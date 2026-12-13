@@ -117,6 +117,7 @@ import {
   frameActionDefinition,
   argumentEventTiming,
   completeClockWindow,
+  missingClockOptions,
   codingEquivalent,
   sourceBackedTimeExtension,
   selectedAdviceFrameMatchesGraph,
@@ -2195,10 +2196,12 @@ function argumentTextFallback(arg: AdviceArgument): string {
 function stockProhibitionTime(time: AdviceArgument, code: string, locale: string): string {
   const label = localizedValue(time.i18n, locale) ?? stockActionFrequencyText(code, locale, time.text) ?? time.text;
   const windows = time.clockAlternatives;
-  if (!windows?.length) return label;
+  const missing = missingClockOptions(time);
+  if (!windows?.length) return missing ? translatedArgument({ ...time, text: label }, locale) : label;
   const cadence = stockActionFrequencyText(code, locale);
   if (label && cadence) {
-    if (coversClockWindows(label, windows, locale)) return joinLocalizedTokens(locale, [cadence, label]);
+    if (coversClockWindows(label, windows, locale))
+      return joinLocalizedTokens(locale, [cadence, missing ? translatedArgument(time, locale) : label]);
     const phrase = label.trim(), lower = phrase.toLowerCase();
     let remainder = phrase;
     for (const value of [cadence, code]) {
@@ -2206,7 +2209,9 @@ function stockProhibitionTime(time: AdviceArgument, code: string, locale: string
       if (lower.startsWith(key)) remainder = phrase.slice(key.length).trim();
       else if (lower.endsWith(key)) remainder = phrase.slice(0, -key.length).trim();
       else continue;
-      if (coversClockWindows(remainder, windows, locale)) return label;
+      if (coversClockWindows(remainder, windows, locale)) return missing
+        ? joinLocalizedTokens(locale, [cadence, translatedArgument({ ...time, text: remainder, i18n: undefined }, locale)])
+        : label;
       break;
     }
     // A partial bound cannot substitute for the window. A label that
@@ -2231,13 +2236,16 @@ export function translatedArgument(
 ): string {
   // A summary label does not establish coverage of the selected limits.
   // Retain its wording and state each live window exactly once.
-  if (arg.clockAlternatives?.length) {
+  const missing = missingClockOptions(arg);
+  if (arg.clockAlternatives?.length || missing) {
     const label = localizedValue(arg.i18n, locale)?.trim() || arg.text?.trim();
-    if (label && coversClockWindows(label, arg.clockAlternatives, locale)) return label;
+    const covered = label && arg.clockAlternatives && coversClockWindows(label, arg.clockAlternatives, locale);
+    if (covered && !missing) return label;
     const adapter = getInstructionActionLocaleAdapter(locale);
     const words = adapter.joinConditionOperands ? undefined : resolveCourseLanguage(locale);
     const choices: string[] = [];
-    for (const option of arg.clockAlternatives) {
+    if (covered) choices.push(label);
+    else for (const option of arg.clockAlternatives ?? []) {
       const bounds: string[] = [];
       for (const limit of option.and?.length ? [option, ...option.and] : [option]) {
         const selectedTime: AdviceArgument = { role: AdviceArgumentRole.Time, text: limit.time,
@@ -2259,10 +2267,17 @@ export function translatedArgument(
       if (!completeClockWindow(option)) choices.push((words ?? resolveCourseLanguage(locale)).reviewTiming(window));
       else if (window) choices.push(window);
     }
+    if (missing) for (const option of missing) {
+      const language = words ?? resolveCourseLanguage(locale);
+      const relation = option.url === "beforeClockOption" ? AdviceRelation.Before
+        : option.url === "afterClockOption" ? AdviceRelation.After : undefined;
+      const bound = relation && realizeTimeArgument({ locale, time: language.unspecified, timeRelation: relation });
+      choices.push(language.reviewTiming(bound ?? language.unspecified));
+    }
     if (choices.length) {
       const limits = choices.length === 1 ? choices[0] : words
         ? choices.join(words.anySeparator) : adapter.joinConditionOperands!("any", choices);
-      return label ? label + " (" + limits + ")" : limits;
+      return label && !covered ? label + " (" + limits + ")" : limits;
     }
   }
   // A comparator alone does not identify a numeric administration amount.
@@ -2359,8 +2374,9 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
-  return !!preferred && !frame.args.some(arg => arg.clockAlternatives?.length &&
-    (!arg.text?.trim() || !coversClockWindows(arg.text, arg.clockAlternatives, locale)));
+  // A complete Time label may live outside an authored action's own span.
+  return !!preferred && (!frame.args.some(arg => arg.clockAlternatives?.length || missingClockOptions(arg)) ||
+    sourceTextCoversFrameMeaning(frame, locale));
 }
 
 function actionLabel(
@@ -3857,9 +3873,8 @@ function localizeConditionRelationText(
         const measured = measurementTextTranslation(condition, targetLocale)
           ? realizeCodedCondition(condition, targetLocale)
           : uncoveredGuardMeasurement(targetAdapter, condition.measurement, condition.normalized);
-        if (measured) return joinLocalizedTokens(targetLocale, [
-          /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
-        ]);
+        // Keep the comparison inside the guard that qualifies the action.
+        if (measured) return joinLocalizedTokens(targetLocale, [retained, "(" + measured + ")"]);
       }
     }
     return retained;

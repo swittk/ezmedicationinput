@@ -5301,12 +5301,31 @@ export function suppliedClockWindows(
   text: string, selectedLocale?: string, wordingOnly = false
 ): AdviceArgument["clockAlternatives"] {
   const parts = lexInput(text, undefined, selectedLocale);
-  const limit = referenceClocksAt(parts, 0, text, 0, undefined, true);
-  if (limit?.extent === parts.length) return limit.args[0].clockAlternatives;
-  const lead = clockMeasureAt(parts, 0, text, 0, wordingOnly);
-  if (!lead) return undefined;
-  const measured = referenceClocksAt(parts, lead.end, text, 0, undefined, true, undefined, lead.duration.quantity);
-  return measured?.extent === parts.length ? measured.args[0].clockAlternatives : undefined;
+  const end = semanticArgumentBounds(parts, 0, parts.length).endExclusive;
+  let selected = referenceClocksAt(parts, 0, text, 0, undefined, true);
+  if (selected?.extent !== end) {
+    const lead = clockMeasureAt(parts, 0, text, 0, wordingOnly);
+    if (!lead) return undefined;
+    selected = referenceClocksAt(parts, lead.end, text, 0, undefined, true, undefined, lead.duration.quantity);
+    if (selected?.extent !== end) return undefined;
+  }
+  // A disjunction already owns its grouping. Otherwise all the selected
+  // limits are simultaneous bounds of the same window.
+  return selected.args[0].clockAlternatives ?? clockWindowsFromLimits(selected.args);
+}
+
+function clockWindowsFromLimits(args: AdviceArgument[], conjuncts?: ReadonlySet<number>): AdviceArgument["clockAlternatives"] {
+  const windows: NonNullable<AdviceArgument["clockAlternatives"]> = [];
+  for (let i = 0; i < args.length; i++) {
+    const limit = args[i];
+    if (!limit.normalized || limit.relation !== AdviceRelation.Before && limit.relation !== AdviceRelation.After)
+      return undefined;
+    const window = !conjuncts || conjuncts.has(i) ? windows[windows.length - 1] : undefined;
+    const limits = window ? window.and ??= [] : windows;
+    limits.push({ relation: limit.relation, time: limit.normalized,
+      ...(limit.quantity ? { quantity: limit.quantity } : {}) });
+  }
+  return windows;
 }
 
 function referenceClocksAt(
@@ -5380,16 +5399,8 @@ function referenceClocksAt(
     // choice as authored Time wording without assigning either relation to both.
     if (relativeLimits && alternative) {
       const span = rangeFor(parts, start, extent, offset);
-      const clockAlternatives: NonNullable<AdviceArgument["clockAlternatives"]> = [];
-      for (let i = 0; i < args.length; i++) {
-        const limit = args[i];
-        if (!limit.normalized || limit.relation !== AdviceRelation.Before && limit.relation !== AdviceRelation.After)
-          return undefined;
-        const window = conjuncts?.has(i) ? clockAlternatives[clockAlternatives.length - 1] : undefined;
-        const limits = window ? window.and ??= [] : clockAlternatives;
-        limits.push({ relation: limit.relation, time: limit.normalized,
-          ...(limit.quantity ? { quantity: limit.quantity } : {}) });
-      }
+      const clockAlternatives = clockWindowsFromLimits(args, conjuncts ?? new Set<number>());
+      if (!clockAlternatives) return undefined;
       return { args: [{ role: AdviceArgumentRole.Time, span, clockAlternatives,
         text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent,
         clockAlternatives: args };

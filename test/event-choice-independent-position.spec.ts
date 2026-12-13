@@ -516,6 +516,9 @@ describe("next-day selected event option counts", () => {
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
         const [heading, choice] = text.split(locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ");
         expect(choice).toBeDefined();
+        const live = text.replace(/;\s*(?:original directions|ข้อความเดิม):[^.]*?(?=\s+(?:or Current|หรือ ปัจจุบัน):|\.|$)/giu, "");
+        expect(live).not.toMatch(locale === "en"
+          ? /\b(?:daily|every day|onward)\b/iu : /ทุกวัน|เป็นต้นไป/u);
         const options = choice.split(/\.\s/u, 1)[0].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u)
           .map(option => option.split(/;\s*(?:original directions|ข้อความเดิม):/iu, 1)[0]);
         expectDayTwoChoice(heading, options, locale);

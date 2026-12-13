@@ -1134,6 +1134,15 @@ export function completeClockWindow(option: NonNullable<AdviceArgument["clockAlt
     field.url === "beforeClockOption" || field.url === "afterClockOption");
 }
 
+/** An option with no usable clock stays on the argument as a source field.
+ * It is a separate choice, not a missing limit inside a known window. */
+export function missingClockOptions(arg: AdviceArgument) {
+  if (arg.role !== AdviceArgumentRole.Time || !arg.sourceExtensions?.length) return undefined;
+  const missing = arg.sourceExtensions.filter(field => field.url === "beforeClockOption" ||
+    field.url === "afterClockOption" || field.url === "clockWindowOption");
+  return missing.length ? missing : undefined;
+}
+
 /** Compare civil times without changing the precision of the retained wire. */
 function sameClockBound(left: string, right: string): boolean {
   if (left === right) return true;
@@ -1170,7 +1179,7 @@ export function sourceTextCoversFrameMeaning(frame: AdviceFrame, locale?: string
   return frame.args.every((arg) => {
     const surface = normalizedInstructionSurface(arg.text ?? arg.normalized ?? "");
     // A summary or a point time cannot stand in for the supplied bounds.
-    if (arg.clockAlternatives?.length && (!surface || !source.includes(surface) ||
+    if (missingClockOptions(arg) || arg.clockAlternatives?.length && (!surface || !source.includes(surface) ||
         !coversClockWindows(arg.text, arg.clockAlternatives, locale))) return false;
     if (!surface) return true;
     return source.includes(surface) || surface.includes(source);

@@ -1544,8 +1544,8 @@ export function lexInput(
       // token alone is a word or the denominator of a written fraction.
       const last = previous.canonical ?? previous.lower;
       const beforeNoun = !connector && (previous.kind === LexKind.NumberRange || doseNumberValue(previous) !== undefined ||
-        (DOSE_FRACTION_WORDS.has(last) || DOSE_FRACTION_DENOMINATOR_WORDS.has(last)) &&
-        completesMixedCount(output));
+        DOSE_FRACTION_WORDS.has(last) || DOSE_FRACTION_DENOMINATOR_WORDS.has(last) &&
+        (doseNumberValue(output[output.length - 2]) !== undefined || completesMixedCount(output)));
       const countEnd = output.length - (connector ? 1 : 0);
       const amount = !beforeNoun && (connector || enclosed) && countEnd >= 2
         ? medicationAmountAt({ tokens: output, options, limit: countEnd }, countEnd - 2) : undefined;

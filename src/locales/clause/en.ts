@@ -12,7 +12,7 @@ import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
-import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, type LocalizedTimingGrammar } from "../../localized-timing";
+import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, separateClockAdvice, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, resolveSigWordingLocale, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
@@ -1385,7 +1385,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
     const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-    if (temporal?.placement === "independent") {
+    if (temporal && (temporal.placement === "independent" || separateClockAdvice(schedule, instruction))) {
       (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
       continue;
     }

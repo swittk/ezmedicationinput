@@ -985,6 +985,7 @@ describe("FULL622901 complete Until clock wording", () => {
         if (fixture.weekday) {
           expect(until![1]).toMatch(/\bmonday\b/iu);
           expect(until![1]).not.toMatch(/\b(?:after|before|later|earlier|past)\b/iu);
+          expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\s+on monday\b/iu);
         }
         if (fixture.followed) {
           expect(until![1]).not.toMatch(/\bcall\b/iu);
@@ -3250,6 +3251,9 @@ describe("Counted continuations and qualified conditions", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(3);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.match(/right eye/gi)).toHaveLength(2);
+      expect(nextDueDosesDetailed(input, query).map(d => d.administration.target?.coding?.[0].code))
+        .toEqual(["1290032005", "1290032005", "1290032005"]);
+      expect(en).toMatch(/\bthen instill [^.]*every 6 hours for 2 doses in the right eye\b/iu);
     }
   });
 
@@ -5174,4 +5178,50 @@ describe("Independent appointment precision and selected round limits", () => {
       expect(() => due("09:00")).toThrow(/time limits/);
     }
   });
+});
+
+it("closes each independently opened recurrence at the next authored restart", () => {
+  const member: Member = {
+    kind: "administration", amounts: amounts(2),
+    phaseStart: { anchor: "treatment-start", displacement: { value: 2, unit: day } },
+    schedule: { recurrence: { ...daily, clocks: ["09:00:00"] } }
+  };
+  const course: CanonicalCourse = { kind: "course", stages: [
+    { administrations: [induction(2)] }, { administrations: [member, once(4, 20)] },
+    { start: { anchor: "treatment-start", displacement: { value: 4, unit: day } }, administrations: [once(3, 10)] }
+  ] };
+  const p = projectCanonicalCourse(course);
+  for (const dosage of [course, JSON.parse(JSON.stringify(p.fhir)), JSON.parse(JSON.stringify(p.fhirNext))]) {
+    const opts = { orderedAt, from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 6 };
+    const points = ["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00", "2027-01-06T10:00:00+00:00"];
+    expect(nextDueDoses(dosage, opts)).toEqual(points);
+    expect(nextDueDosesDetailed(dosage, opts).map(d => [d.time, d.administration.amounts?.[0].quantity?.value]))
+      .toEqual([[points[0], 2], [points[1], 2], [points[2], 3]]);
+    expect(calculateTotalUnits({ dosage, ...opts, durationValue: 3, durationUnit: day }).totalUnits).toBe(7);
+  }
+});
+
+it.each([true, false])("keeps later meals available under the daily PRN cap with a dated event %s", dated => {
+  for (const asNeeded of [true, false]) {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: amounts(1), asNeeded, schedule: {
+        ...(dated ? { explicitEvents: ["2027-01-02"] } : {}),
+        recurrence: { ...daily, anchors: [EventTiming["Before Meal"]], courseLength: { value: 1, unit: "d" } }
+      }
+    }] }] };
+    const p = projectCanonicalCourse(course);
+    for (const dosage of [course, JSON.parse(JSON.stringify(p.fhir)), JSON.parse(JSON.stringify(p.fhirNext))]) {
+      for (const recorded of [false, true]) {
+        const opts = {
+          orderedAt, from: "2027-01-02T12:00:00Z", limit: 3, timeZone: "UTC",
+          eventClock: { CM: "08:00", CD: "12:30", CV: "18:30" },
+          ...(recorded ? { priorDoseTimes: ["2027-01-02T08:00:00Z"] } : {})
+        };
+        const due = asNeeded && !recorded ? ["2027-01-02T12:30:00+00:00"] : [];
+        expect(nextDueDoses(dosage, opts)).toEqual(due);
+        expect(nextDueDosesDetailed(dosage, opts).map(d => d.time)).toEqual(due);
+        expect(calculateTotalUnits({ ...opts, dosage, durationValue: 1, durationUnit: day }).totalUnits).toBe(due.length);
+      }
+    }
+  }
 });

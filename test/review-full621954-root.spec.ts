@@ -5749,6 +5749,12 @@ describe("Selected clock leads and administration counts", () => {
         for (const dosage of views("Take 1 tablet daily only when " + phrase + " for the next 2 days")) {
           const a = importCanonicalCourse(dosage).stages[0].administrations[0];
           const state = a.predicate?.kind === "any" ? a.predicate.conditions[1] : a.predicate;
+          if (phrase === "fever or you have a rash") {
+            expect(a.predicate).toMatchObject({ kind: "any", conditions: [
+              { kind: "state", expected: true, name: "fever", finding: { code: "386661006" } },
+              { kind: "state", expected: true, name: "you have a rash", finding: { code: "271807003" } }
+            ] });
+          } else expect(a.predicate?.kind).toBe("state");
           expect(state).toMatchObject({ kind: "state", name: phrase === "rash" ? "rash" : "you have a rash",
             finding: { code: "271807003" } });
           const length = a.schedule?.recurrence?.courseLength;

@@ -62,7 +62,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   if (!value) return false;
   if (kind === "method" && value._text) {
     const selected = methodTextWording(value, locale);
-    if (selected) return !!selected.retained;
+    if (selected) return !!selected.retained &&
+      (selected.text !== value.text?.trim() || !compatibleLocale(getPrimitiveLanguage(value._text) ?? sourceLocale, locale));
   }
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) {
@@ -423,15 +424,18 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
   const missingOffsetUnit = (value: CanonicalMeasure | undefined) =>
-    untranslatedCourseUnit(value, locale) && !measureUnitTranslation(value, locale);
+    untranslatedCourseUnit(value, locale) && !measureUnitTranslation(value, locale) ||
+    untranslatedPeriodQualifier(value, locale);
   if (missingOffsetUnit(boundary.displacement) || missingOffsetUnit(boundary.displacementRange?.low) ||
       missingOffsetUnit(boundary.displacementRange?.high)) return true;
   const coding = boundaryContextCoding(boundary, locale);
-  const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
+  const { context: event, whole, separateReference } = boundaryEventWording(boundary, coding, locale);
   if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange) {
     // A whole label can be the raw description of this occurrence. A
     // translation of just its event does not cover that description.
-    return !suppliedTranslation(locale, boundary.provenance?._text as FhirR6PrimitiveElement | undefined);
+    return !suppliedTranslation(locale, boundary.provenance?._text as FhirR6PrimitiveElement | undefined) ||
+      !!separateReference && !suppliedTranslation(locale,
+        (boundary.contextReference as { _display?: FhirR6PrimitiveElement } | undefined)?._display);
   }
   const display = !boundary.contextCode?.text && coding?.display?.trim();
   const context = display && !instructionConceptDefinitionForWording(display, coding) &&

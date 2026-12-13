@@ -97,7 +97,7 @@ import {
   joinTokenText,
   lexicalRule,
   maximumDosePerPeriodAt,
-  medicationAmountAt, directDoseUnitAfter,
+  medicationAmountAt, directDoseUnitAfter, doseUnitIndexAfter,
   compoundDoseUnitAt,
   normalizeTokenLower,
   parseClockToken,
@@ -1395,6 +1395,48 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const denominator = denominatorLower
       ? DOSE_FRACTION_DENOMINATOR_WORDS.get(denominatorLower)
       : undefined;
+    const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
+    // A product strength modifies the presentation, leaving the entire
+    // number (including an additive fraction) as the prescribed quantity.
+    const wordFraction = numerator === undefined ? DOSE_FRACTION_WORDS.get(lower) : undefined;
+    const count = !rangedNumber && (wordFraction !== undefined || numerator !== undefined &&
+      (denominator !== undefined || followingLower && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(followingLower)))
+      ? plainClinicalNumberAt(context, start, numerator ?? wordFraction) : undefined;
+    const value = count?.value ?? numerator;
+    const numberEnd = (rangedNumber?.numericIndex ?? count?.numericIndex ?? start) + 1;
+    // The partitive and determiner introduce the same counted presentation
+    // even when an attributive product strength precedes its unit.
+    const countEnd = value !== undefined && value > 0 && value < 1
+      ? doseUnitIndexAfter(context, numberEnd) ?? numberEnd : numberEnd;
+    const strength = context.tokens[countEnd];
+    if ((rangedNumber || value !== undefined) && strength?.productStrength === "attributive" &&
+        tokensAvailable(context, start, countEnd + 1 - start)) {
+      const presentation = unitAfter(context, countEnd + 1);
+      // A proper fraction may be a dose by itself, but is not a second
+      // complete dose if this same terminal number continues a whole.
+      if (presentation && value !== undefined && value > 0 && value < 1) {
+        const connector = start - (start > 0 && DOSE_FRACTION_ARTICLES.has(
+          normalizeTokenLower(context.tokens[start - 1])) ? 2 : 1);
+        if (connector > 0 && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(normalizeTokenLower(context.tokens[connector]))) {
+          const whole = plainClinicalNumberAt(context, connector - 1);
+          if (whole?.mixed && whole.numericIndex === numberEnd - 1) return [];
+        }
+        // Articles inside the licensed count have no independent numeral reading.
+        const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+        for (let i = start + 1; i < countEnd; ++i) owned.add(context.tokens[i].index);
+      }
+      if (presentation) return [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.strengthQualifiedForm",
+        tokens: [...context.tokens.slice(start, countEnd), strength, ...presentation.tokens],
+        synsem: {
+          head: { dose: rangedNumber ? { range: rangedNumber.range, unit: presentation.unit }
+            : { value, unit: presentation.unit } },
+          valence: { patientInstruction: { text: strength.original } },
+          cont: { clauseKind: "administration" }
+        },
+        score: 10
+      })];
+    }
     if (numerator !== undefined && denominatorToken && denominator !== undefined) {
       const fraction = numerator * denominator;
       const scaled = millionDoseNumberAt(context.tokens, start + 1, context.limit, fraction);
@@ -1419,39 +1461,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           score: scaled && unit ? 19 + numberTokens.length + unit.tokens.length : unit ? 10 : 5
         })
       ];
-    }
-    const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
-    // A product strength modifies the presentation, leaving the entire
-    // number (including an additive fraction) as the prescribed quantity.
-    const count = !rangedNumber && numerator !== undefined && followingLower &&
-      DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(followingLower)
-      ? plainClinicalNumberAt(context, start, numerator) : undefined;
-    const countEnd = (rangedNumber?.numericIndex ?? count?.numericIndex ?? start) + 1;
-    const strength = context.tokens[countEnd];
-    if ((rangedNumber || numerator !== undefined) && strength?.productStrength === "attributive" &&
-        tokensAvailable(context, start, countEnd + 1 - start)) {
-      const presentation = unitAfter(context, countEnd + 1);
-      // A proper fraction may be a dose by itself, but is not a second
-      // complete dose if this same terminal number continues a whole.
-      if (presentation && numerator !== undefined && numerator > 0 && numerator < 1) {
-        const connector = start - (start > 0 && DOSE_FRACTION_ARTICLES.has(
-          normalizeTokenLower(context.tokens[start - 1])) ? 2 : 1);
-        if (connector > 0 && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(normalizeTokenLower(context.tokens[connector]))) {
-          const whole = plainClinicalNumberAt(context, connector - 1);
-          if (whole?.mixed && whole.numericIndex === start) return [];
-        }
-      }
-      if (presentation) return [lexicalSign({
-        type: "dose-sign", rule: "hpsg.lex.dose.strengthQualifiedForm",
-        tokens: [...context.tokens.slice(start, countEnd), strength, ...presentation.tokens],
-        synsem: {
-          head: { dose: rangedNumber ? { range: rangedNumber.range, unit: presentation.unit }
-            : { value: count?.value ?? numerator, unit: presentation.unit } },
-          valence: { patientInstruction: { text: strength.original } },
-          cont: { clauseKind: "administration" }
-        },
-        score: 10
-      })];
     }
     if (rangedNumber && tokensAvailable(context, start, rangedNumber.numericIndex + 1 - start)) {
       const unit = unitAfter(context, rangedNumber.numericIndex + 1);
@@ -1490,7 +1499,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // Ordinary spelled million and comparator-qualified million share
     // one numeric multiplier; do not issue a fictitious 1-unit dose when
     // the actual known amount is 1,000,000 units.
-    const wordFraction = numerator === undefined ? DOSE_FRACTION_WORDS.get(lower) : undefined;
     const millionNumerator = numerator ?? wordFraction;
     if (millionNumerator !== undefined && Number.isFinite(millionNumerator)) {
       const millions = millionDoseNumberAt(context.tokens, start, context.limit, millionNumerator);

@@ -2472,7 +2472,7 @@ describe("FULL623589 complete locale and wording owners", () => {
           expect(call.polarity).toBe("negate");
           expect(long.en).toMatch(/\bDo not call the clinic after\s+15\s+minutes\b/u);
           if (fixture.id === "negated-time-complete-source")
-            expect(long.th).toContain("after 15 minutes");
+            expect(long.th).toMatch(/ห้ามโทรติดต่อคลินิก\s*after 15 minutes/u);
           else {
             expect(long.th).toMatch(/ห้ามโทรติดต่อคลินิกหลัง\s*15\s*นาที/u);
             expect(long.th).not.toContain("after 15 minutes");

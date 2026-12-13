@@ -1219,7 +1219,7 @@ function exactTimingEventOccurrences(
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
   const qualified = repeat && singleQualifiedClock(dosage, repeat, capture, config);
-  const expanded = qualified ? [qualified] : repeat ? selectDailyMealClockEntries(repeat,
+  const expanded = qualified ? [qualified] : repeat ? selectDailyMealClockEntries(dosage, repeat,
     expandWhenCodes(whenCodes, config, repeat, repeat.clocks?.length ? "named-meals" : true, capture)) : [];
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
     expanded.push(clockEntry(clock, capture));
@@ -1252,7 +1252,7 @@ function exactTimingEventOccurrences(
     ? whenCodes.filter(code => code !== TimingEvent.Immediate).map(code => {
       const a = signedEventOffset(code, repeat.offsetMin!), b = signedEventOffset(code, repeat.offsetMax!);
       return { low: Math.min(a, b), high: Math.max(a, b),
-        clocks: selectDailyMealClockEntries(repeat, expandWhenCodes([code], config,
+        clocks: selectDailyMealClockEntries(dosage, repeat, expandWhenCodes([code], config,
           { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }, !repeat.clocks?.length)) };
     }) : undefined;
   let low = Number.POSITIVE_INFINITY, high = Number.NEGATIVE_INFINITY;
@@ -4394,7 +4394,8 @@ function clippedAdmissionEnd(
 function* independentAppointments(
   course: CanonicalCourse, step: PlannedTreatmentStep, nextStageIndex: number, anchor: Date, timeZone: string,
   sourceClock: TreatmentWallClock | undefined, options: NextDueDoseOptions | undefined,
-  deferFiniteCompletion: boolean, capContext?: MedicationContext, cycleEnd?: Date, detail?: DetailedExecution
+  deferFiniteCompletion: boolean, capContext?: MedicationContext, cycleEnd?: Date, detail?: DetailedExecution,
+  replacementEnd?: Date
 ): Generator<PlannedTreatmentStep> {
   const { window } = step;
   const next = course.stages[nextStageIndex];
@@ -4413,7 +4414,7 @@ function* independentAppointments(
       ? { ...options, from: options?.from ?? opening, unlocatedVisitDate: true } : options;
     const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
       timeZone, sourceClock, window.capClock, visitOptions, undefined, closed, deferFiniteCompletion,
-      capContext, undefined, cycleEnd, undefined, detail, undefined, false, clinicalOpeningKnown);
+      capContext, undefined, cycleEnd, replacementEnd, detail, undefined, false, clinicalOpeningKnown);
     dated.sourceIndex = sourceIndex;
     dated.unlocatedVisitDate = eligible.unlocatedVisitDate;
     yield { index: nextStageIndex, stage: next, repetition: 0, nextStageIndex: nextStageIndex + 1,
@@ -4480,16 +4481,26 @@ function* treatmentStepWindows(
         // A closed admission can expose later dated visits without opening
         // any intervening NEXT. Let the first fixed stage own its whole tail.
         if (!clippedAdmissionEnd(window)) return;
+        const firstVisit = nextStageIndex;
         for (; nextStageIndex < stopBeforeStage; nextStageIndex++) {
           const next = course.stages[nextStageIndex];
           if (next.start && !isPreviousPhaseAnchor(next.start.anchor)) break;
-          yield* independentAppointments(course, step, nextStageIndex, anchor, timeZone, sourceClock, options,
-            deferFiniteCompletion, capContext, cycleEnd, detail);
         }
         const restart = nextStageIndex < stopBeforeStage ? course.stages[nextStageIndex] : undefined;
-        if (!restart?.start || options?.orderedAt === undefined ||
-            (options as PhaseCountOptions).clinicalOpeningKnown === false ||
-            restart.start.anchor !== "treatment-start" && restart.start.anchor !== "treatment-day-start" ||
+        // Only the authored restart can end an independently opened
+        // member here. Its boundary cannot complete the induction or
+        // open another member that depends on the induction's end.
+        const origin = restart?.start;
+        const fixed = origin && options?.orderedAt !== undefined &&
+          (options as PhaseCountOptions).clinicalOpeningKnown !== false &&
+          (origin.anchor === "treatment-start" || origin.anchor === "treatment-day-start");
+        const replacementEnd = fixed && firstVisit < nextStageIndex
+          ? treatmentRelativeInstant(origin, anchor, timeZone, sourceClock) : undefined;
+        for (let visit = firstVisit; visit < nextStageIndex; visit++) {
+          yield* independentAppointments(course, step, visit, anchor, timeZone, sourceClock, options,
+            deferFiniteCompletion, capContext, cycleEnd, detail, replacementEnd);
+        }
+        if (!fixed ||
             isPreviousPhaseAnchor(restart.end?.anchor) || restart.administrations.some(member =>
               isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor))) return;
         previousEnd = predecessorPoint = undefined;
@@ -12236,7 +12247,15 @@ function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
 }
 type ClockEntry = ExpandedTime;
 /** Select the authored daily cardinality from the existing generic meal opportunities. */
-function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: ExpandedTime[]): ExpandedTime[] {
+function selectDailyMealClockEntries(
+  dosage: CanonicalAdministration, repeat: CanonicalRecurrence, entries: ExpandedTime[]
+): ExpandedTime[] {
+  // For an exact daily PRN allowance, history and local-day admission
+  // select among the eligible meals after the query window is applied.
+  if (dosage.asNeeded && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+      (repeat.periodMax === undefined || repeat.periodMax === repeat.period) &&
+      (repeat.frequencyMax === undefined || repeat.frequencyMax === repeat.frequency) &&
+      positiveInteger(repeat.frequency)) return entries;
   const when = repeat.anchors ?? [], clocks = repeat.clocks ?? [];
   // An unspecific meal anchor supplies eligible opportunities. The authored
   // daily frequency selects evenly across those existing clocks, retaining
@@ -12347,7 +12366,7 @@ function resolveExplicitClockEntries(
       (positiveInteger(repeat.frequency) ?? 0) > entries.length)
     throw new MedicationQuantityCalculationError("timing-required",
       "The daily administration count exceeds the available times at the named meal. Retain the authored count and meal, and resolve the remaining administration times before execution.");
-  const selected = selectDailyMealClockEntries(repeat, entries);
+  const selected = selectDailyMealClockEntries(dosage, repeat, entries);
   // Count authored positions before merging equal times. A generic meal
   // can resolve to more than one time, and a one-dose cap ends the course.
   if (independent && selected.length && frequency > positions && frequency > selected.length &&

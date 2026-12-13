@@ -201,13 +201,18 @@ export function realizeMedicationMeasurement(
   return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
+function temporalInstructionLabel(text: string): string {
+  return text.trim().replace(/[.!?。]+$/u, "").trim();
+}
+
 /** A complete registered governor can introduce the same selected Time head.
  * The whole remaining nominal must match; additional authored qualifiers stay intact. */
 function isRegisteredTemporalInstructionText(
   text: string, concept: MedicationInstructionConceptDefinition, locale: string
 ): boolean {
-  const exact = resolveMedicationInstructionConcept(text);
-  return exact ? exact === concept : isGovernedTemporalInstructionText(text, concept, locale);
+  const label = temporalInstructionLabel(text);
+  const exact = resolveMedicationInstructionConcept(label);
+  return exact ? exact === concept : isGovernedTemporalInstructionText(label, concept, locale);
 }
 
 function isGovernedTemporalInstructionText(
@@ -231,8 +236,8 @@ function isGovernedTemporalInstructionText(
 /** Sentence punctuation does not make a whole selected Time label a different
  * phrase. Internal punctuation and every lexical qualifier remain significant. */
 function sameCompleteTemporalInstructionLabel(text: string, display: string): boolean {
-  const selected = text.trim().replace(/[.!?。]+$/u, "").trim();
-  return Boolean(selected) && selected === display.trim().replace(/[.!?。]+$/u, "").trim();
+  const selected = temporalInstructionLabel(text);
+  return Boolean(selected) && selected === temporalInstructionLabel(display);
 }
 
 /** A translated Coding labels its own display, never a separate direction. */

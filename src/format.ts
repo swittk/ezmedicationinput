@@ -64,6 +64,28 @@ export function methodDisplayWording(
   return source ? { text: source, retained: true } : undefined;
 }
 
+/** The method head and its placement may appear in either order, on
+ * either the scalar or a companion translation. */
+function includesMethodHead(
+  label: string, head: string, action: NonNullable<ReturnType<typeof resolveMedicationInstructionAction>>
+): boolean {
+  const lower = label.toLowerCase();
+  const includesHead = (head: string) => {
+    if (!head) return false;
+    const key = head.toLowerCase();
+    for (let i = lower.indexOf(key); i >= 0; i = lower.indexOf(key, i + 1)) {
+      if (i && !/[\s,;:()]/u.test(label[i - 1])) continue;
+      if (i + head.length === label.length || extendsInstructionWording(label.slice(i), head)) return true;
+    }
+    return false;
+  };
+  if (includesHead(head.trim()) || includesHead(action.display)) return true;
+  for (const alias of action.aliases ?? []) if (includesHead(alias)) return true;
+  for (const alias of flattenLocaleAliases(action.localeAliases)) if (includesHead(alias)) return true;
+  for (const locale in action.i18n) if (includesHead(action.i18n[locale])) return true;
+  return false;
+}
+
 /** A translated verb alone cannot replace a whole method that also
  * specifies placement or technique. Share the selection with the audit. */
 export function methodTextWording(
@@ -83,25 +105,24 @@ export function methodTextWording(
     // boundary so an unrelated label cannot restore an edited method.
     const source = firstTranslationContent(method._text, label => {
       if (!qualified(label)) return false;
-      const lower = label.toLowerCase();
-      const includesHead = (head: string) => {
-        if (!head) return false;
-        const key = head.toLowerCase();
-        for (let i = lower.indexOf(key); i >= 0; i = lower.indexOf(key, i + 1)) {
-          if (i && !/[\s,;:()]/u.test(label[i - 1])) continue;
-          if (i + head.length === label.length || extendsInstructionWording(label.slice(i), head)) return true;
-        }
-        return false;
-      };
-      if (includesHead(method.text!.trim()) || includesHead(action.display)) return true;
-      for (const alias of action.aliases ?? []) if (includesHead(alias)) return true;
-      for (const alias of flattenLocaleAliases(action.localeAliases)) if (includesHead(alias)) return true;
-      for (const locale in action.i18n) if (includesHead(action.i18n[locale])) return true;
-      return false;
+      return includesMethodHead(label, method.text!, action);
     });
     if (source) return { text: source, retained: true };
   }
   const text = getPrimitiveTranslation(method._text, locale);
+  const scalar = method.text?.trim();
+  if (text && scalar && !action) {
+    // The qualification may instead be on the scalar, with only its verb
+    // translated. Try another complete label in the requested language.
+    const complete = (label: string) => {
+      const head = resolveMedicationInstructionAction(label);
+      return !head || !includesMethodHead(scalar, label, head);
+    };
+    if (!complete(text)) {
+      const selected = getPrimitiveTranslation(method._text, locale, complete);
+      return selected ? { text: selected } : { text: scalar, retained: true };
+    }
+  }
   return text ? { text } : undefined;
 }
 
@@ -881,7 +902,6 @@ export function selectedCycleDayOneWording(
 ): { text?: string; sourceText?: string; retainedText?: string } {
   const event = cycle.dayOneEvent;
   const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
-  const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
   // A stock onset display cannot discharge a more specific definition
   // retained on its primitive. A supplied complete local label still wins.
   const baseDisplay = event?.display?.trim();
@@ -889,10 +909,10 @@ export function selectedCycleDayOneWording(
     ? baseDisplay : firstTranslationContent(event?._display,
       text => !instructionConceptDefinitionForWording(text, event)) ?? baseDisplay;
   const displayDefinition = instructionConceptDefinitionForWording(display, event);
-  const onlyOnset = display && !displayDefinition && suppliedTranslation &&
-    instructionConceptDefinitionForWording(suppliedTranslation, event);
-  const translated = onlyOnset ? undefined
-    : suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
+  const complete = (label: string) => !display || !!displayDefinition || !instructionConceptDefinitionForWording(label, event);
+  const local = localizedValue(event?.i18n, locale);
+  const suppliedTranslation = local && complete(local) ? local : getPrimitiveTranslation(event?._display, locale, complete);
+  const translated = suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
   const label = translated ?? (displayDefinition ? displayDefinition.display : display);
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);

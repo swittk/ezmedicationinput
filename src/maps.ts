@@ -30,7 +30,8 @@ import {
   type SymptomDictionaryEntry
 } from "./symptom-terminology";
 import { objectEntries, objectFromEntries } from "./utils/object";
-import { normalizeLoosePhraseKey } from "./utils/text";
+import { isLoosePhraseSeparatorChar, normalizeLoosePhraseKey } from "./utils/text";
+import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { localizedValue } from "./localization";
 import type { FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
@@ -93,6 +94,19 @@ export function routeCodingForDisplay(
     if (routeCodingTranslation(coding, locale) !== undefined) return coding;
   }
   return codings?.find(item => item.display) ?? codings?.find(item => item._display);
+}
+
+/** A short event or route label must stand on its own, not just occur
+ * inside another word. Respect the locale's joined spelling as well. */
+export function wordingIncludesLabel(phrase: string, label: string): boolean {
+  const text = phrase.toLowerCase(), key = label.trim().toLowerCase();
+  if (!key) return false;
+  for (let i = text.indexOf(key); i >= 0; i = text.indexOf(key, i + 1)) {
+    const end = i + key.length;
+    if (i && !isLoosePhraseSeparatorChar(text[i - 1]) && !shouldJoinAdjacentSourceTokens(text[i - 1], key)) continue;
+    if (end === text.length || isLoosePhraseSeparatorChar(text[end]) || shouldJoinAdjacentSourceTokens(key, text[end])) return true;
+  }
+  return false;
 }
 
 export function stockRouteLabel(route: RouteCode, text: string): boolean {
@@ -198,7 +212,12 @@ export function routeDisplayForFormat(
   if (!code && labelCode && translated !== undefined) {
     const separateText = route.text === coding?.display ? undefined : route.text;
     const retained = retainedRouteQualification(route.coding, labelCode, locale, separateText, hasNativeRouteWording);
-    if (retained) return { codingDisplay: retained.translated ? retained.text : translated + " (" + retained.text + ")" };
+    if (retained) {
+      const aliases = (lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>)[labelCode];
+      const namesRoute = wordingIncludesLabel(retained.text, translated) ||
+        aliases?.some(alias => wordingIncludesLabel(retained.text, alias));
+      return { codingDisplay: namesRoute ? retained.text : translated + " (" + retained.text + ")" };
+    }
     if (!route.text || stockRouteLabel(labelCode, route.text)) return translated;
   }
   if (code) {

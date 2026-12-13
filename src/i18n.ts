@@ -52,7 +52,7 @@ import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, l
 import {
   collectLocalizedWhenPhrases,
   combineLocalizedFrequencyAndEvents,
-  appendLocalizedClockAndQualifiers,
+  appendLocalizedClockAndQualifiers, separateClockAdvice,
   type LocalizedTimingGrammar
 } from "./localized-timing";
 import {
@@ -2595,7 +2595,7 @@ function formatLongThai(
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
       const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-      if (temporal?.placement === "independent") {
+      if (temporal && (temporal.placement === "independent" || separateClockAdvice(schedule, instruction))) {
         (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
         continue;
       }

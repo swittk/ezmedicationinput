@@ -27,7 +27,7 @@ import { cloneStructuredValue, equalStructuredValues } from "../stable-structure
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
-import { getDoseQuantityUnit } from "../maps";
+import { getDoseQuantityUnit, wordingIncludesLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getMedicationLexerLocalePack } from "../lexer/locale";
@@ -445,16 +445,24 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
   }
   const whole = boundary.anchor === "coded-event"
     ? named?.qualifier
-    : (external || boundary.anchor === "unresolved") && (boundary.displacement?.value !== undefined || boundary.displacementRange)
+    : external || boundary.anchor === "unresolved" &&
+        (boundary.displacement?.value !== undefined || boundary.displacementRange)
       ? boundaryDescriptionText(boundary, locale)
-      : external
-        ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
-        : undefined;
+      : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
-  return { context, whole };
+  // A note can independently qualify the appointment. A whole occurrence
+  // already naming it (or translating that wording) needs no second label.
+  const reference = !context ? boundary.contextReference : undefined;
+  const referenceLabel = getPrimitiveTranslation((reference as { _display?: FhirR6PrimitiveElement } | undefined)?._display, locale);
+  const display = reference?.display?.trim();
+  const label = referenceLabel ?? display;
+  const separateReference = whole && label && !wordingIncludesLabel(whole, label) &&
+    !(display && boundary.description && (!referenceLabel || whole !== boundary.description) &&
+      wordingIncludesLabel(boundary.description, display)) ? label : undefined;
+  return { context, whole, referenceLabel, separateReference };
 }
 
 /** Show a known external event and displacement without inventing its date. */
@@ -467,10 +475,7 @@ function boundaryEventText(
       (boundary.displacement || boundary.displacementRange) &&
       !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
   const selectedCoding = boundaryContextCoding(boundary, locale);
-  const { context, whole } = boundaryEventWording(boundary, selectedCoding, locale);
-  const referenceLabel = !context && boundary.contextReference
-    ? getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement })._display, locale)
-    : undefined;
+  const { context, whole, referenceLabel, separateReference } = boundaryEventWording(boundary, selectedCoding, locale);
   const event = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
     : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart
     : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
@@ -493,9 +498,7 @@ function boundaryEventText(
     position = relativeBoundaryRangeText(boundary.displacementRange, words, event, locale);
   if (whole) {
     if (position) return whole + " (" + position + ")";
-    // With no position to carry the event, retain a separately selected
-    // translation of that event beside the whole boundary wording.
-    if (referenceLabel) return referenceLabel === whole ? whole : referenceLabel + " (" + whole + ")";
+    if (separateReference) return separateReference + " (" + whole + ")";
     const selected = localizedValue(boundary.contextCode?.i18n, locale) ??
       getPrimitiveTranslation(selectedCoding?._display, locale) ?? localizedValue(selectedCoding?.i18n, locale);
     return selected && context && context !== whole ? context + " (" + whole + ")" : whole;
@@ -554,8 +557,9 @@ export function rateRangePreview(
 ): string | undefined {
   const low = range.low,
     high = range.high;
-  const unit = (q: CanonicalMeasure | undefined) => measureUnitTranslation(q, locale) ??
-    (doseStyle && nativeDoseEndpointLabel(q, localization)?.[doseStyle]) ?? q?.unit ?? getDoseQuantityUnit(q);
+  const unit = (q: CanonicalMeasure | undefined) => doseStyle
+    ? measureUnitTranslation(q, locale) ?? nativeDoseEndpointLabel(q, localization)?.[doseStyle] ?? q?.unit ?? getDoseQuantityUnit(q)
+    : rateUnit(q, locale, getDoseQuantityUnit(q));
   const lowComparator = getQuantityComparator(low);
   const highComparator = getQuantityComparator(high);
   const lower = low?.value === undefined ? undefined : (lowComparator ?? "") + low.value;
@@ -2176,8 +2180,9 @@ function courseChoiceLabels(
   return { labels, labelIndex };
 }
 
-function rateUnit(measure: (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined, locale?: string): string | undefined {
-  return measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? measure?.code;
+function rateUnit(measure: (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined,
+    locale?: string, fallback = measure?.code): string | undefined {
+  return measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? fallback;
 }
 
 /** Add only the separate terms that this amount supplies. The primary

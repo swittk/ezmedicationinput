@@ -63,6 +63,10 @@ describe("complete clinical owners after measured and selected nominals", () => 
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(thai).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
       expect(thai).not.toContain("when pain starts");
+      if (negative) {
+        expect(english).toMatch(/\bdo not swallow the rinse\b/iu);
+        expect(thai).toMatch(/ห้ามกลืน\s*(?:the rinse|น้ำยาบ้วนปาก)/u);
+      }
       if (!negative) expect(thai).toMatch(tail.includes("if bleeding continues call")
         ? /ถ้าbleeding continues ให้โทรติดต่อแพทย์ของคุณ/u
         : /โทรติดต่อแพทย์ของคุณถ้าbleeding continues/u);
@@ -3981,6 +3985,43 @@ describe("Anatomical scope and translated condition qualifiers on imported order
         expect(review628034.compareDosages(left, source(a, r), { mode: "clinical" }).status).toBe("equivalent");
         expect(review628034.compareDosages(left, right, { mode: "clinical" }).status).toBe("indeterminate");
       }
+    }
+  });
+});
+
+describe("Strength-qualified fractional presentations", () => {
+  it.each([
+    ["half a 5 mg tablet", 0.5, "5 mg"],
+    ["half an 8 mg tablet", 0.5, "8 mg"],
+    ["half of a 5 mg tablet", 0.5, "5 mg"],
+    ["half 5 mg tablet", 0.5, "5 mg"],
+    ["a quarter of a 10 mg tablet", 0.25, "10 mg"],
+    ["one half of a 5 mg tablet", 0.5, "5 mg"],
+    ["0.5 5 mg tablet", 0.5, "5 mg"],
+    ["a 5 mg tablet", 1, "5 mg"],
+    ["one and a half 5 mg tablets", 1.5, "5 mg"],
+    ["three quarters of a 20 mg tablet", 0.75, "20 mg"],
+    ["one and three quarters 4 mg tablets", 1.75, "4 mg"],
+    ["half a tablet", 0.5, ""]
+  ] as const)("keeps %s as one counted dose", (amount, value, strength) => {
+    for (const dosage of views(parseSig("Take " + amount + " daily"))) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages).toHaveLength(1);
+      const orders = stages[0].administrations;
+      expect(orders).toHaveLength(1);
+      expect(orders[0].amounts).toMatchObject([{ quantity: { value, unit: "tab" } }]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: value * 4, unit: "tab" });
+      const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label.match(/(?<![\d.])\d+(?:\.\d+)?\s*mg\b/giu) ?? []).toEqual(strength ? [strength] : []);
+    }
+  });
+
+  it("keeps a measured mass without a counted presentation", () => {
+    for (const dosage of views(parseSig("Take half a milligram daily"))) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toMatchObject([{ amounts: [{ quantity: { value: 0.5, unit: "mg" } }] }]);
     }
   });
 });

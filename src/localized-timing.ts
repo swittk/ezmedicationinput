@@ -205,6 +205,24 @@ function isBedtimeOnlyWhen(
   return filtered.length === 1 && filtered[0] === EventTiming["Before Sleep"];
 }
 
+function soleClock(schedule: CanonicalScheduleExpr): boolean {
+  return isUnshiftedSingleDailyPosition(schedule) ||
+    schedule.frequency === undefined && schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+    schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+    inferExplicitDailyFrequency(schedule) === 1;
+}
+
+/** A standalone bedtime instruction is advice when the explicit clocks
+ * cannot accept it. An actual scheduled Event keeps its own position. */
+export function separateClockAdvice(schedule: CanonicalScheduleExpr, instruction: CanonicalAdditionalInstructionExpr): boolean {
+  const clocks = schedule.timeOfDay;
+  if (!clocks?.length || schedule.when?.length || schedule.timingCode ||
+      temporalInstructionPosition(instruction) !== EventTiming["Before Sleep"]) return false;
+  return clocks.length !== 1 || !soleClock(schedule) ||
+    !positionQualifiesClock(EventTiming["Before Sleep"], clocks[0]) &&
+    !isSingleDailyClockAnchor(EventTiming["Before Sleep"], clocks[0]);
+}
+
 /** Only an inline qualifier and one explicit clock describe the same selected
  * position. Independent event phrases remain in the caller's existing list. */
 export function appendLocalizedClockAndQualifiers(
@@ -230,11 +248,7 @@ export function appendLocalizedClockAndQualifiers(
     return;
   }
   const candidate = separate ? independent : !events.length ? qualifiers : undefined;
-  if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && candidate?.size === 1 &&
-      (isUnshiftedSingleDailyPosition(schedule) ||
-        schedule.frequency === undefined && schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
-        schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
-        inferExplicitDailyFrequency(schedule) === 1)) {
+  if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && candidate?.size === 1 && soleClock(schedule)) {
     const [instruction, phrase] = candidate.entries().next().value!;
     const position = temporalInstructionPosition(instruction);
     const when = schedule.when?.length ? schedule.when : schedule.timingCode && !bareBedtime

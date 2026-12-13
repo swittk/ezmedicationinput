@@ -30,7 +30,7 @@ import {
   preservesAdviceCoding
 } from "../advice";
 import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
@@ -367,7 +367,26 @@ function sameSelectedStateWording(
     return a.name === b.name && a.text === b.text && equalStructuredValues(a.wording, b.wording);
   // Joining has no indeterminate result. An independent wording must be
   // identical, explicitly translated, or a proved whole registered label.
-  if (state?.policy.unknownContent === "ignore" || !state && !a.wording && !b.wording) return true;
+  if (state?.policy.unknownContent === "ignore") return true;
+  // A broad observation code may carry its only qualifier in a display,
+  // including a repeated argumentCoding. Pair the displays by code, not
+  // by array index. Repeated representations of one label add no meaning.
+  const codes = (value: typeof a) => [value.finding, value.wording?.coding, ...(value.wording?.codings ?? [])]
+    .filter((entry): entry is FhirCoding => !!entry?.code);
+  const firstCodes = codes(a), secondCodes = codes(b);
+  if (firstCodes.length && secondCodes.length) {
+    const matches = (x: FhirCoding, y: FhirCoding) => {
+      if (codedIdentity(x) !== codedIdentity(y)) return false;
+      const left = x.display?.trim(), right = y.display?.trim();
+      if (left === right || (!left || left === a.name) && (!right || right === b.name)) return true;
+      const known = resolveWholePrnSymptom(left || a.name);
+      return !!known?.text && known.text === resolveWholePrnSymptom(right || b.name)?.text;
+    };
+    if (!firstCodes.every(x => secondCodes.some(y => matches(x, y))) ||
+        !secondCodes.every(y => firstCodes.some(x => matches(x, y))))
+      return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+  }
+  if (!state && !a.wording && !b.wording) return true;
   // A generic display need not repeat a qualifier from the observation.
   // Require agreement on that independent text as well as the selected label.
   if (a.text !== b.text && (a.wording && a.text && a.text !== a.name && a.text !== a.wording.text ||
@@ -561,16 +580,6 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               x?.restrictions?.length || y?.restrictions?.length)
             return !!state && uncertain(state, path, a, b, "uncompared-modifier");
         }
-        // A broad finding can carry the only side or placement in its
-        // display. Observation keys were already checked above.
-        if ((a.finding || b.finding) && (!state || state.policy.unknownContent === "indeterminate")) {
-          const left = first?.display?.trim(), right = second?.display?.trim();
-          if (left !== right && (left && left !== a.name || right && right !== b.name)) {
-            const known = resolveWholePrnSymptom(left || a.name);
-            if (!known?.text || known.text !== resolveWholePrnSymptom(right || b.name)?.text)
-              return !!state && uncertain(state, path, a, b, "uncompared-modifier");
-          }
-        }
         return sameSelectedStateWording(a, b, state, path);
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));
@@ -692,6 +701,15 @@ function sameArgumentQuantity(left: AdviceArgument["quantity"], right: AdviceArg
   });
 }
 
+// The primary round can carry a separate civil bound alongside a
+// choice. Match both kinds of clock using execution's precision. Keep
+// malformed values literal, never promote them to executable limits.
+function comparisonClock(clock: string | undefined) {
+  if (clock && /^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
+    try { return normalizeClock(clock); } catch { return clock; }
+  }
+}
+
 function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
@@ -702,15 +720,6 @@ function sameClockAlternatives(
     uncertain(state, "clockAlternatives", left, right, "unknown-value"));
   if (left === right) return matched(true);
   type Window = NonNullable<typeof left>[number];
-  const normalizedTime = (limit: Window) => {
-    let clock = limit.time;
-    // Invalid external values can still be compared literally. Comparison
-    // never upgrades malformed input to a valid executable time.
-    if (/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
-      try { clock = normalizeClock(clock); } catch { /* outside the civil clock range */ }
-    }
-    return clock;
-  };
   const sameMetadata = (a: Window, b: Window) =>
     (state?.policy.generatedIds !== "preserve" || a.windowId === b.windowId) &&
     (state?.policy.unknownContent !== "exact" || equalStructuredValues(a.windowExtensions, b.windowExtensions));
@@ -725,7 +734,7 @@ function sameClockAlternatives(
   };
   const sameBound = (a: Window, b: Window, comparison?: ComparisonState) =>
     a.relation === b.relation && a.quantity?.comparator === b.quantity?.comparator &&
-    normalizedTime(a) === normalizedTime(b) &&
+    (comparisonClock(a.time) ?? a.time) === (comparisonClock(b.time) ?? b.time) &&
     (state?.policy.unknownContent !== "exact" || a.time === b.time && equalStructuredValues(a.source, b.source) &&
       equalStructuredValues(a.quantity, b.quantity)) &&
     sameLead(a.quantity, b.quantity, comparison);
@@ -793,6 +802,9 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
     sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
+    (left.role !== AdviceArgumentRole.Time || !left.clockAlternatives?.length ||
+      (state?.policy.unknownContent === "exact" ? left.normalized === right.normalized :
+        comparisonClock(left.normalized) === comparisonClock(right.normalized))) &&
     (!left.clockAlternatives?.length || left.text === right.text ||
       ((!left.text || sameClockAlternatives(left.clockAlternatives, suppliedClockWindows(left.text))) &&
        (!right.text || sameClockAlternatives(right.clockAlternatives, suppliedClockWindows(right.text))))) &&
@@ -1019,9 +1031,26 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
           comparisonPath(state, path, "operands", index), primaryLocale, otherLocale)) return false;
     return true;
   }
-  return left.aspect === right.aspect &&
-    sameCondition(left.measurement, right.measurement, state, comparisonPath(state, path, "measurement")) &&
-    sameArgumentMeaning(left, right, state, path);
+  if (left.aspect !== right.aspect ||
+      !sameCondition(left.measurement, right.measurement, state, comparisonPath(state, path, "measurement")) ||
+      !sameArgumentMeaning(left, right, state, path)) return false;
+  // A retained measurement primitive can independently qualify the
+  // observation. Check only the wording the instruction can select,
+  // after comparing the definite facts (including the cutoff).
+  if (left.measurement && right.measurement && state?.policy.unknownContent !== "ignore") {
+    const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
+      field.url === "measurement")?.extension?.find(field => field.url === "text")?._valueString);
+    const first = labels(left), second = labels(right);
+    for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {})])) {
+      const selected = (node: typeof left) => measurementConditionWordingCovered(node, locale)
+        ? localizedValue(node.i18n, locale) : measurementTextTranslation(node, locale);
+      const a = selected(left), b = selected(right);
+      if (a === b || (a ?? left.measurement.text) === (b ?? right.measurement.text)) continue;
+      if (!state || state.policy.unknownContent === "exact") return false;
+      return uncertain(state, path, a, b, "uncompared-modifier");
+    }
+  }
+  return true;
 }
 
 export function administrationDifference(
