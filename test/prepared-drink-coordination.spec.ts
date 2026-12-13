@@ -3,9 +3,7 @@ import { getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, reg
 
 it.each([false, true])("selects the consumer of a measured preparation with stock or forwarded action wording (%s)", forwarding => {
   const saved = getInstructionActionLocaleAdapter("en");
-  let calls = 0;
   if (forwarding) registerInstructionActionLocaleAdapter({ ...saved, render(...args) {
-    calls++;
     return saved.render(...args);
   } });
   try {
@@ -25,7 +23,6 @@ it.each([false, true])("selects the consumer of a measured preparation with stoc
         expect(actions[1].args[0].text).toBe(liquid);
       }
     }
-    if (forwarding) expect(calls).toBeGreaterThan(0);
     const mixed = parseSig("Measure 10 mL, mix with water and juice twice daily");
     expect(mixed.fhir[0].method?.text).toBeUndefined();
     expect(mixed.longText).toContain("with water and juice");

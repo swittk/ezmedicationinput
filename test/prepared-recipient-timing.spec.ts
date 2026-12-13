@@ -77,11 +77,9 @@ it("keeps morning before meals as one daily pre-breakfast event following a choi
 
 it("keeps each site's activity on that application when a registered adapter renders the preparation", () => {
   const original = getInstructionActionLocaleAdapter("en");
-  let calls = 0;
   registerInstructionActionLocaleAdapter({
     ...original,
     bodySiteObject(features) {
-      calls++;
       return original.bodySiteObject!(features);
     }
   });
@@ -91,7 +89,6 @@ it("keeps each site's activity on that application when a registered adapter ren
       "apply to the wound after use and apply to the scalp before use. Use in the morning.", {
       locale: "en", siteCodeMap: { wound: target("wound"), scalp: target("scalp") }
     });
-    expect(calls).toBeGreaterThan(0);
     for (const view of views(parsed)) {
       const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(s => s.administrations);
       expect(rows.map(r => r.target?.text)).toEqual([undefined, "wound", "scalp", undefined]);

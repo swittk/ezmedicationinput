@@ -1,4 +1,3 @@
-import { nativeGrammarCallbacks } from "../native-unification-context";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
 import { compactCadenceAt, semanticActivityWindowAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
@@ -199,7 +198,7 @@ function coordinatedRightSiteTokens(
     if (span > 1 && (siteCoordinatorSpan(context, rightStart + span - 1) || siteBoundary(last, context))) break;
     const resolved = resolveBodySiteLexeme(joinTokenText(tokens), context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
-    }, nativeGrammarCallbacks());
+    }, true);
     if (resolved?.coding || resolved?.definition) rightTokens = tokens;
   }
   return rightTokens;
@@ -331,7 +330,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
       getPrimarySiteMeaningCandidate(token)) return false;
   const site = resolveBodySiteLexeme(lower, context.options?.siteCodeMap, {
     bodySiteContext: context.options?.context?.bodySiteContext
-  }, nativeGrammarCallbacks());
+  }, true);
   if (site?.coding || site?.definition) return false;
   if (!BODY_SITE_PARTITIVE_HEADS.has(lower) && !BODY_SITE_LOCATIVE_LEAD_TOKENS.has(lower)) return true;
   // A complete registered site phrase can also own an ambiguous route head.
@@ -1340,7 +1339,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
             bodySiteContext: context.options?.context?.bodySiteContext,
             allowTerminalModifierInheritance: selectedSiteEnd !== undefined,
             nominalTokens: tokens
-          }, nativeGrammarCallbacks());
+          }, true);
       let completeNominal: AdviceArgument | undefined;
       if (!resolved?.coding && !resolved?.definition) {
         // The intrinsic Site valence may already contain a registered determiner

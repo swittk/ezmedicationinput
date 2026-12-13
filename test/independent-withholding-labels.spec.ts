@@ -87,17 +87,18 @@ describe("localized withholding on independently supplied advice", () => {
     }
   });
 
-  it("does not invoke live relation wording to compare an existing row label", () => {
+  it("preserves the stored withholding wording with an alternative postposed condition formatter", () => {
     const parsed = parseSig("Take 1 tablet once daily. Do not take if dizzy.", { locale: "en" });
     const stock = getInstructionActionLocaleAdapter("th");
     try {
       registerInstructionActionLocaleAdapter({
-        ...stock, postposedCondition() { throw new Error("unexpected translation probe"); }
+        ...stock, postposedCondition(text) { return " เมื่อ " + text; }
       });
       for (const input of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
         const th = formatSig(input, "long", { locale: "th" });
         expect(th).toContain("1 เม็ด วันละครั้ง");
         expect(th).toContain("เว้นแต่ เวียนศีรษะ");
+        expect(th).not.toContain(" เมื่อ ");
       }
     } finally {
       registerInstructionActionLocaleAdapter(stock);

@@ -66,7 +66,6 @@ import {
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
 import { FhirPeriodUnit } from "./types";
-import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import { localAsNeededLabels, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, registeredTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
@@ -2729,7 +2728,7 @@ function sameWithholdingTranslation(
     const target = frame.args[0], events = schedule?.when;
     if (frame.predicate.semanticClass !== "withhold-administration" || frame.args.length !== 1 ||
         target.conceptId !== "medication-dose" || !events || events.length !== 1 ||
-        condition.i18n || condition.sourceExtensions?.length || !nativeGrammarCallbacks() ||
+        condition.i18n || condition.sourceExtensions?.length ||
         !selectedConditionCoversMeasurementSource(condition)) return false;
     const nominal = localizedValue(medicationDoseSlotNominalLabels(events[0]), locale);
     const definition = instructionActionDefinitionForRealization(frame);

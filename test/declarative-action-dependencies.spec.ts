@@ -33,22 +33,24 @@ it("keeps the selected native analysis when the additional vocabulary is unrelat
   expect(parseSig(source, vocabulary)).toEqual(parseSig(source));
 });
 
-it("passes the selected material words to the registered qualifier on its own receiver", () => {
+it("keeps qualified warm water on a twice-daily tablet with a registered qualifier", () => {
   const original = getInstructionActionLocaleAdapter("en");
-  const calls: string[][] = [];
   const qualifier = {
     ...original.materialQualifier!,
     compose(head: string, modifier: string): string {
-      expect(this).toBe(qualifier);
-      calls.push([head, modifier]);
       return original.materialQualifier!.compose(head, modifier);
     }
   };
   try {
     registerInstructionActionLocaleAdapter({ ...original, materialQualifier: qualifier });
-    parseSig("Dissolve 1 tablet in warm water BID");
-    expect(calls).toHaveLength(1);
-    expect(calls[0].map(word => word.toLowerCase())).toEqual(["water", "warm"]);
+    const result = parseSig("Dissolve 1 tablet in warm water BID");
+    expect(result.longText).toMatch(/warm water/i);
+    for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0].quantity?.value).toBe(1);
+      expect(rows[0].schedule?.recurrence?.frequency).toBe(2);
+    }
   } finally {
     registerInstructionActionLocaleAdapter(original);
   }

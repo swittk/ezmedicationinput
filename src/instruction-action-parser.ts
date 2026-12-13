@@ -1,5 +1,4 @@
 import { parseClauseSign, projectInstructionActions } from "./parser";
-import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import { registerIntrinsicActionDirective } from "./hpsg/action-binding";
 import type { HpsgInstructionDirective } from "./hpsg/signature";
 import { governedActionComplement, isClockTimeArgument } from "./hpsg/action-complements";
@@ -648,7 +647,7 @@ function internalArgument(
       // Keep ordinary grammatical inflection when the dictionary omits
       // it. Never execute a registered formatter or detector for this
       // extra lexical lookup. A callback supplies no definition by itself.
-      if (nativeGrammarCallbacks() && !options.siteCodeResolvers && !options.siteCodeSuggestionResolvers) {
+      if (!options.siteCodeResolvers && !options.siteCodeSuggestionResolvers) {
         const recipient = codingFromSite(sourceText, options);
         if (recipient?.coding?.code === entry.coding.code && recipient.coding.system === entry.coding.system)
           return recipient;
@@ -1441,8 +1440,6 @@ export function coordinatedTypedArgumentFromParts(
     }
     // A relative clause is local to this selected daughter. It provides
     // a typed Site without coding the whole phrase as its bare head.
-    // An additional lexical probe must never call a registered provider.
-    if (!nativeGrammarCallbacks()) return undefined;
     const qualified = qualifiedSiteArgumentFromParts(parts, member.start, member.end, input, options);
     if (!qualified) return undefined;
     daughters.push({ argument: qualified, connector: member.connector, qualifiedSite: true });
@@ -9452,12 +9449,12 @@ export function instructionActionLexicalCandidates(
             !PRN_STANDALONE_REASON_LEADS.has(key(parts[boundary])) &&
             isExplicitPrnClauseLead(parts, boundary)) {
           const next = heads[end + 1];
-          const offerSiteAlternative = definition.procedural && nativeGrammarCallbacks() &&
+          const offerSiteAlternative = definition.procedural &&
             !options?.siteCodeResolvers && !options?.siteCodeSuggestionResolvers &&
             !options?.prnReasonResolvers && !options?.prnReasonSuggestionResolvers &&
             completeSiteIndication(parts, argumentStart, boundary, end, sourceText, options);
           if (offerSiteAlternative || (cadenceBoundary === end ? !primary : definition.procedural && next && !next.prefix &&
-              nativeGrammarCallbacks() && !options?.siteCodeResolvers && !options?.siteCodeSuggestionResolvers &&
+              !options?.siteCodeResolvers && !options?.siteCodeSuggestionResolvers &&
               !options?.prnReasonResolvers && !options?.prnReasonSuggestionResolvers &&
               actionAtDirectiveBoundary(parts, end + 1) &&
               definitionCanRepresentPrimaryAdministration(next.match.definition) &&
@@ -9474,7 +9471,7 @@ export function instructionActionLexicalCandidates(
               // A dual-use Method has selected a direct Site before
               // this indication. Retain that very argument so a
               // locative or a different Method keeps its own scope.
-              else if (next && !next.prefix && nativeGrammarCallbacks() && !options?.siteCodeResolvers &&
+              else if (next && !next.prefix && !options?.siteCodeResolvers &&
                   !options?.siteCodeSuggestionResolvers && !options?.prnReasonResolvers &&
                   !options?.prnReasonSuggestionResolvers && actionAtDirectiveBoundary(parts, end + 1) &&
                   definitionCanRepresentPrimaryAdministration(next.match.definition) &&

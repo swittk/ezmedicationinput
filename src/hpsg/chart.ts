@@ -1,4 +1,3 @@
-import { providerReads, providerRevision } from "../native-callbacks";
 import { DaughterRelationIndex } from "./daughter-relation";
 import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest, type ForestDaughterRelations } from "./constraint-forest";
@@ -2612,11 +2611,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     ? (resolve ? argumentsBound?.observed : undefined) ??
       lexicalClosure.observedGoal?.(context, grammar, argumentsToBind, byStart, byEnd)
     : undefined);
-  // A completed provider call belongs to the original rule and its actual
-  // daughters. On reopening, keep the signed result, including rejection.
-  // Retain the producing ancestry so replay reaches those same objects.
-  const issued = observed ? new Map<HpsgPhraseRule<TContext>,
-    WeakMap<HpsgSign, WeakMap<HpsgSign, HpsgSign | false>>>() : undefined;
   let issuing = observed;
   let observerScope: LocalChartDomains | undefined;
   // Complete terminal mothers cannot become adjacent operands. Compare
@@ -2665,10 +2659,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   type Products = WeakMap<HpsgSign, WeakMap<HpsgSign, Proof>>;
   let stable: Map<HpsgPhraseRule<TContext>, Products> | undefined;
   let confirmed: WeakSet<HpsgSign> | undefined;
-  let revision = -1;
   let prior: Proof | undefined;
   function retain(): HpsgSign | false | undefined {
-    if (!prior || providerRevision !== revision) return;
+    if (!prior) return;
     // A newly licensed earlier product may displace an old mother. A
     // rejected product stays dominated once its exact witness was admitted,
     // since replacement strictly improves the same typed meaning.
@@ -2695,37 +2688,24 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         const prior = excludedEnd?.[start];
         if (prior === undefined || end < prior) (excludedEnd ??= [])[start] = end;
       }
-      if (!resume && !stable && projectRootRanks && lexicalClosure?.retainsDeductions?.(context, grammar)) {
+      if (!resume && !stable && projectRootRanks && lexicalClosure?.retainsDeductions?.(context, grammar))
         stable = new Map();
-        revision = providerRevision;
-      }
       resume ??= { turn: agendaCursor - 1, length: turnStart };
       return;
     }
     pendingAdmission = undefined;
-    const reads = providerReads;
     if (confirmed) prior = stable!.get(rule)?.get(left)?.get(right);
     else dominatedBy = undefined;
-    const receipt = issued && !issuing ? issued.get(rule)?.get(left)?.get(right) : undefined;
-    const combined = receipt !== undefined ? receipt || undefined : recordingOrder && stagedRules.has(rule)
+    const combined = recordingOrder && stagedRules.has(rule)
       ? rule.restricted!.seed?.(context, left, right, acceptMother)
       : rule.combine(context, left, right, acceptMother);
     if (confirmed) prior = undefined;
-    else if (stable && (combined || dominatedBy) && reads === providerReads && revision === providerRevision) {
+    else if (stable && (combined || dominatedBy)) {
       let rows = stable.get(rule);
       if (!rows) stable.set(rule, rows = new WeakMap());
       let row = rows.get(left);
       if (!row) rows.set(left, row = new WeakMap());
       row.set(right, combined ? { mother: combined } : { incumbent: dominatedBy! });
-    }
-    // Widening can admit additional provider calls. Preserve their
-    // exact positive and negative receipts for a subsequent full replay.
-    if (issued && (issuing || observerScope && receipt === undefined) && (combined || reads !== providerReads)) {
-      let rows = issued.get(rule);
-      if (!rows) issued.set(rule, rows = new WeakMap());
-      let row = rows.get(left);
-      if (!row) rows.set(left, row = new WeakMap());
-      row.set(right, combined || false);
     }
     const admission = pendingAdmission;
     pendingAdmission = undefined;

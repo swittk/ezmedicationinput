@@ -1,6 +1,6 @@
 import { SNOMED_SYSTEM } from "./snomed";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
-import { changeProvider, nativeCallbackFieldsMatch, readProvider } from "./native-callbacks";
+import { changeProvider, nativeCallbackFieldsMatch } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
@@ -274,20 +274,10 @@ export function localizedTemporalInstruction(
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
-let adapterRevision = 0;
 const NATIVE_ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
 const registeredCallbackLocales = new Set<string>();
 
 export function hasRegisteredInstructionActionCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
-
-/** Material composition is a nested callback. Native chart planning
- * may defer lexical work only when this actual provider is native too.
- * Wording and unrelated adapter capabilities remain independent. */
-const registeredMaterialQualifiers = new Set<string>();
-
-export function hasRegisteredMaterialQualifier(): boolean {
-  return registeredMaterialQualifiers.size !== 0;
-}
 
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   changeProvider();
@@ -295,33 +285,22 @@ export function registerInstructionActionLocaleAdapter(adapter: InstructionActio
   // Wording replacements retain omitted optional language capabilities.
   ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
   const native = NATIVE_ADAPTERS.get(locale);
-  const qualifier = ADAPTERS.get(locale)!.materialQualifier;
-  if (qualifier && qualifier.compose !== native?.materialQualifier?.compose) registeredMaterialQualifiers.add(locale);
-  else registeredMaterialQualifiers.delete(locale);
   if (native && nativeCallbackFieldsMatch(ADAPTERS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
   else registeredCallbackLocales.add(locale);
-  adapterRevision += 1;
 }
 
-/** Native language modules declare their own callback implementations. Public
- * registrations still preserve every observable provider invocation. */
+/** Retain built-in wording for comparison when a pack supplies overrides. */
 export function registerNativeInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   NATIVE_ADAPTERS.set(locale, { ...NATIVE_ADAPTERS.get(locale), ...adapter, locale });
   registerInstructionActionLocaleAdapter(adapter);
 }
 
-export function instructionActionLocaleAdapterRevision(): number {
-  return adapterRevision;
-}
-
 export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {
-  if (registeredCallbackLocales.size || registeredMaterialQualifiers.size) readProvider();
   return ADAPTERS.values();
 }
 
 export function getInstructionActionLocaleAdapter(locale: string): InstructionActionLocaleAdapter {
-  if (registeredCallbackLocales.size || registeredMaterialQualifiers.size) readProvider();
   // Standard calls already carry a normalized language key. Avoid regex/tag
   // normalization when the registered locale is an exact match; region and
   // mixed-case fallback semantics remain unchanged for other callers.

@@ -1,5 +1,5 @@
 import type { ParseOptions } from "../types";
-import { changeProvider, nativeCallbackFieldsMatch, readProvider } from "../native-callbacks";
+import { changeProvider } from "../native-callbacks";
 import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
 import { inferMedicationLocale } from "../locale-detection";
@@ -51,9 +51,6 @@ type NativeLocalePack = Omit<MedicationLexerLocalePack, "apply"> & {
   apply(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[];
 };
 const NATIVE_PACKS = new Map<string, NativeLocalePack>();
-const registeredCallbackLocales = new Set<string>();
-
-export function hasRegisteredMedicationLexerCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
 
 
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
@@ -90,9 +87,6 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
       }
     }
   }
-  const native = NATIVE_PACKS.get(locale);
-  if (native && nativeCallbackFieldsMatch(LOCALE_PACKS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
-  else registeredCallbackLocales.add(locale);
   localePackRevision += 1;
 }
 
@@ -111,7 +105,6 @@ export function medicationLexerLocalePackRevision(): number {
 }
 
 export function getMedicationLexerLocalePack(locale: string): MedicationLexerLocalePack | undefined {
-  if (registeredCallbackLocales.size) readProvider();
   return LOCALE_PACKS.get(baseLanguageTag(locale) ?? locale.toLowerCase());
 }
 

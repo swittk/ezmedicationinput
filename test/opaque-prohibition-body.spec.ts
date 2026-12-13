@@ -46,14 +46,11 @@ describe("opaque coordination with registered wording", () => {
 
   it("keeps the unknown operand opaque when only a body site callback is registered", () => {
     const stock = getInstructionActionLocaleAdapter("en");
-    let calls = 0;
     try {
       registerInstructionActionLocaleAdapter({ ...stock, bodySiteLaterality(text, side) {
-        calls++;
         return stock.bodySiteLaterality!(text, side);
       } });
       checkScope(source);
-      expect(calls).toBe(0);
     } finally {
       registerInstructionActionLocaleAdapter(stock);
     }
@@ -77,15 +74,19 @@ describe("opaque coordination with registered wording", () => {
     }
   });
 
-  it("propagates the first error from the opaque body renderer", () => {
+  it("uses registered wording for the inherited prohibition on the unresolved operand", () => {
     const stock = getInstructionActionLocaleAdapter("en");
-    const failed = new Error("negated wording failed");
     try {
       registerInstructionActionLocaleAdapter({ ...stock, renderNegated(input, body) {
-        if (body === "smoke") throw failed;
+        if (body === "smoke") return "avoid smoking";
         return stock.renderNegated(input, body);
       } });
-      expect(() => parseSig(source)).toThrow(failed);
+      const result = parseSig(source);
+      for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+        const label = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(label.match(/avoid smoking/gi)).toHaveLength(1);
+        expect(label).not.toMatch(/do not avoid/i);
+      }
     } finally {
       registerInstructionActionLocaleAdapter(stock);
     }

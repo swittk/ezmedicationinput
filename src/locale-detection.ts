@@ -1,4 +1,4 @@
-import { changeProvider, readProvider } from "./native-callbacks";
+import { changeProvider } from "./native-callbacks";
 import { baseLanguageTag } from "./localization";
 
 export interface MedicationLocaleDetector {
@@ -12,9 +12,8 @@ export interface MedicationLocaleDetector {
 
 const DETECTORS: MedicationLocaleDetector[] = [];
 const NATIVE_TESTS = new Map<string, MedicationLocaleDetector["test"]>();
-const registeredCallbackLocales = new Set<string>();
+const registeredSourceLocales = new Set<string>();
 
-export function hasRegisteredLocaleDetectors(): boolean { return registeredCallbackLocales.size !== 0; }
 const DETECTOR_INDEX = new Map<string, { position: number; priority: number }>();
 
 export function registerMedicationLocaleDetector(detector: MedicationLocaleDetector): void {
@@ -22,8 +21,8 @@ export function registerMedicationLocaleDetector(detector: MedicationLocaleDetec
   const locale = baseLanguageTag(detector.locale) ?? detector.locale.toLowerCase();
   const normalized: MedicationLocaleDetector = Object.assign({}, detector);
   normalized.locale = locale;
-  if (NATIVE_TESTS.get(locale) === normalized.test) registeredCallbackLocales.delete(locale);
-  else registeredCallbackLocales.add(locale);
+  if (NATIVE_TESTS.get(locale) === normalized.test) registeredSourceLocales.delete(locale);
+  else registeredSourceLocales.add(locale);
   const previous = DETECTOR_INDEX.get(locale),
     priority = normalized.priority ?? 0;
   if (previous) {
@@ -45,14 +44,12 @@ export function registerMedicationLocaleDetector(detector: MedicationLocaleDetec
 }
 
 export function shouldJoinAdjacentSourceTokens(left: string, right: string): boolean {
-  if (registeredCallbackLocales.size) readProvider();
   return DETECTORS.some(
     (detector) => detector.joinsAdjacentSourceTokens === true && detector.test(left) && detector.test(right)
   );
 }
 
 function matchingMedicationLocaleDetector(text: string): MedicationLocaleDetector | undefined {
-  if (registeredCallbackLocales.size) readProvider();
   for (const detector of DETECTORS) if (detector.test(text)) return detector;
   return undefined;
 }
@@ -65,10 +62,10 @@ export function inferMedicationLocale(text: string, fallback = "en"): string {
 export function withMedicationSourceI18n(
   sourceText: string, i18n: Record<string, string> | undefined, registeredOnly = false
 ): Record<string, string> | undefined {
-  if (registeredOnly && !registeredCallbackLocales.size) return i18n;
+  if (registeredOnly && !registeredSourceLocales.size) return i18n;
   const detector = matchingMedicationLocaleDetector(sourceText);
   if (!detector || detector.preserveSourceI18n === false ||
-      registeredOnly && !registeredCallbackLocales.has(detector.locale)) return i18n;
+      registeredOnly && !registeredSourceLocales.has(detector.locale)) return i18n;
   return { ...(i18n ?? {}), [detector.locale]: sourceText };
 }
 

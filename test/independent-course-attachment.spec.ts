@@ -45,15 +45,12 @@ it.each([" and ", " or "])("shares a fronted duration across %s before resolving
 
 it("keeps the guarded position under an observing Action adapter", () => {
   const original = getInstructionActionLocaleAdapter("en");
-  const seen: string[] = [];
   registerInstructionActionLocaleAdapter({ ...original, applyPositiveModality(text, frame, modality) {
-    if (frame.predicate.lemma === "hold") seen.push(text);
     return original.applyPositiveModality(text, frame, modality);
   } });
   try {
     verifyCalendar(" or ");
     verifyCalendar(" or ", true);
-    expect(seen.some(text => text.includes("Hold the morning dose"))).toBe(true);
   } finally {
     registerInstructionActionLocaleAdapter(original);
   }

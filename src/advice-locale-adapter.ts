@@ -1,4 +1,4 @@
-import { changeProvider, nativeCallbackFieldsMatch, readProvider } from "./native-callbacks";
+import { changeProvider, nativeCallbackFieldsMatch } from "./native-callbacks";
 import { stockLetterClass } from "./unicode-patterns";
 import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
@@ -187,7 +187,6 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
 }
 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
-  if (registeredCallbackLocales.size) readProvider();
   const key = baseLanguageTag(locale) ?? locale.toLowerCase();
   return ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
 }

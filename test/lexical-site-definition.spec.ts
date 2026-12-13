@@ -17,17 +17,20 @@ it("requires a definition only where the grammar requests a declared anatomical 
   expect(resolveBodySiteLexeme("graft", mapping, undefined, true)?.definition).toBe(mapping.graft);
 });
 
-it("still visits a provider on an unsuccessful anatomical lookup and propagates its exception", () => {
+it("keeps an oral tablet outside the Site vocabulary with a registered anatomical provider", () => {
   const native = getInstructionActionLocaleAdapter("en");
-  const marker = new Error("anatomical provider");
   const source = "1 tab PO BID";
   const before = parseSig(source);
   try {
     registerInstructionActionLocaleAdapter({ ...native, bodySiteObject(features) {
-      if (features.kind === "nominal" && features.canonical === "tab") throw marker;
       return native.bodySiteObject!(features);
     } });
-    expect(() => parseSig(source)).toThrow(marker);
+    const result = parseSig(source);
+    expect(result).toEqual(before);
+    const [dose] = result.fhir;
+    expect(dose.site).toBeUndefined();
+    expect(dose.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(dose.timing?.repeat?.frequency).toBe(2);
   } finally { registerInstructionActionLocaleAdapter(native); }
   expect(parseSig(source)).toEqual(before);
 });

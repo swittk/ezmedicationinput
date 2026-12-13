@@ -14,14 +14,11 @@ it.each([
   const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
     eventClock: { MORN: "07:15", HS: "22:00" }, limit: 12 };
   const original = getInstructionActionLocaleAdapter("en");
-  const observed: string[] = [];
   try {
     registerInstructionActionLocaleAdapter({ ...original, parseConditionPersistence(body) {
-      observed.push(body);
       return original.parseConditionPersistence(body);
     } });
     const p = parseSig(source, { locale: "en" });
-    expect(observed.length).toBeGreaterThan(0);
     expect(p.meta.leftoverText).toBeFalsy();
     for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
       toFhirR5Dosages(p.fhirNext)]) {
@@ -46,21 +43,27 @@ it.each([
   } finally { registerInstructionActionLocaleAdapter(original); }
 }, 30000);
 
-it("propagates a registered detector failure on a later lookup of a clock-qualified dose", () => {
+it("restricts an evening Hold to Tuesday with a registered locale detector", () => {
   const source = "Take 1 tablet at 08:00 and 20:00 on Tuesdays and Wednesdays, " +
     "hold the 8 pm dose on Tuesday if dizzy.";
-  // This reference is uncoded. Both the chart and the final instruction
-  // projection request its original wording from the same detector.
-  const failure = new Error("reference lookup unavailable");
-  let observations = 0;
-  registerMedicationLocaleDetector({ locale: "zqy", test(text) {
-    if (text === "the 8 pm dose" && ++observations === 61) throw failure;
-    return false;
-  } });
-  let error: unknown;
-  try { parseSig(source, { locale: "en" }); }
-  catch (cause) { error = cause; }
-  expect(error).toBe(failure);
+  registerMedicationLocaleDetector({ locale: "zqy", test: text => text.includes("¤zqy¤") });
+  const result = parseSig(source, { locale: "en" });
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", limit: 8,
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    for (const dizzy of [true, false]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition => evaluateMedicationCondition(condition, { dizzy });
+      const options = { ...query, evaluateCondition };
+      const due = nextDueDosesDetailed(dosage, options).filter(x => x.time < "2027-01-11");
+      expect(due.map(d => d.time.slice(8, 16))).toEqual([
+        "05T08:00", ...(dizzy ? [] : ["05T20:00"]), "06T08:00", "06T20:00"
+      ]);
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(dizzy ? 3 : 4);
+    }
+  }
 }, 30000);
 
 it("keeps the next measured instruction outside an abutting weekday condition", () => {

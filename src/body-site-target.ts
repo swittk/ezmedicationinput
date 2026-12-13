@@ -1,7 +1,7 @@
 import { BODY_SITE_ATTRIBUTIVE_LATERALITY } from "./hpsg/lexical-classes";
 import { getDoseUnitKind } from "./unit-lexicon";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { providerReads, providerRevision } from "./native-callbacks";
+import { providerRevision } from "./native-callbacks";
 import type { InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText, registeredBodySiteCoding } from "./body-site-lookup";
@@ -648,16 +648,15 @@ export function resolveBodySiteTargetText(
     if (compatible !== undefined) return compatible;
   }
   if (coding?.code) {
-    const revision = targetVocabularyRevision();
+    refreshTargetVocabulary();
     const cacheKey = options?.siteCodeMap ? undefined :
       (codingSystemWithSnomedDefault(coding) ?? "") + "\0" + coding.code;
     let resolved: string | undefined;
     if (cacheKey !== undefined && defaultCodedSiteTexts.has(cacheKey)) {
       resolved = defaultCodedSiteTexts.get(cacheKey);
     } else {
-      const reads = providerReads;
       resolved = getBodySiteText(coding as BodySiteCode, { siteCodeMap: options?.siteCodeMap });
-      if (cacheKey !== undefined && reads === providerReads && revision === providerRevision) {
+      if (cacheKey !== undefined) {
         if (defaultCodedSiteTexts.size >= TARGET_COUNT_CACHE_LIMIT) defaultCodedSiteTexts.clear();
         defaultCodedSiteTexts.set(cacheKey, resolved);
       }
@@ -759,15 +758,13 @@ const defaultCodedSiteTexts = new Map<string, string | undefined>();
 let targetRevision = -1;
 const TARGET_COUNT_CACHE_LIMIT=2048;
 // Both terminology and target inference may consult registered wording.
-// Invalidate native results together and never memoize a provider read,
-// including a nested registration during an active lookup.
-function targetVocabularyRevision(): number {
+// Registration between calls changes the vocabulary for both caches.
+function refreshTargetVocabulary(): void {
   if (targetRevision !== providerRevision) {
     defaultCodedSiteTexts.clear();
     defaultTargetCounts.clear();
     targetRevision = providerRevision;
   }
-  return targetRevision;
 }
 
 export function getBodySiteAdministrationTargetCount(
@@ -815,18 +812,17 @@ function inferredBodySiteTargetCount(
 ):number|undefined {
   const text = resolveBodySiteTargetText(site, options);
   const key=text && !options?.siteCodeMap?(options?.bodySiteContext??"")+"\u0000"+text:undefined;
-  const revision = targetVocabularyRevision();
+  refreshTargetVocabulary();
   const known = key === undefined ? undefined : defaultTargetCounts.get(key);
   let count: number | undefined;
   if (known !== undefined) count = known || undefined;
   else if (text) {
-    const reads = providerReads;
     const resolved = resolveBodySitePhrase(text, options?.siteCodeMap, {
       bodySiteContext: options?.bodySiteContext
     });
     count = normalizeAdministrationTargetCount(resolved?.definition?.administrationTargetCount);
     if (count === undefined) count = bodySiteCodingTargetCount(resolved?.definition?.coding);
-    if (key !== undefined && reads === providerReads && revision === providerRevision) {
+    if (key !== undefined) {
       if (defaultTargetCounts.size >= TARGET_COUNT_CACHE_LIMIT)
         defaultTargetCounts.delete(defaultTargetCounts.keys().next().value!);
       defaultTargetCounts.set(key, count ?? 0);

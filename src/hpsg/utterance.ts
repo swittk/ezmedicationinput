@@ -2,8 +2,7 @@ import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
-import { providerReads, providerRevision } from "../native-callbacks";
-import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks, nativeNonActionCallbacks, nativeOutsideAction } from "./native-unification-context";
+import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
 import { splitsMeasurementUnit } from "./rules/condition-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
@@ -109,7 +108,7 @@ function closed(sign: HpsgSign, lateralComplement = false, doseOwner?: HpsgSynse
         site.range.end <= arg.span.end && arg.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd &&
         // A governor can provisionally select raw text across the next
         // Amount. Only facts of the nominal itself license its full span.
-        hasAdviceArgumentFacts({ ...arg, relation: undefined }) && nativeGrammarCallbacks()) return false;
+        hasAdviceArgumentFacts({ ...arg, relation: undefined })) return false;
   }
   return true;
 }
@@ -5844,7 +5843,6 @@ type DelimiterRule = `hpsg.cx.utterance.${string}`;
 interface SelectedDaughter {
   operation: "scope" | DelimiterRule | "reference" | "recipient" | "terminal-source";
   flags: number;
-  revision: number;
   sign: HpsgSign | undefined;
 }
 
@@ -5853,33 +5851,26 @@ const selectedDaughters = new WeakMap<HpsgClauseContext, DaughterIndex>();
 
 /** Multiple parents can request the same local deduction. Its complete
  * inputs are the two immutable signs in this context and the selection
- * flags. Keep registration, parent choice and admission outside. A
- * provider lookup, even one that declines, keeps the deduction local. */
+ * flags. Parent admission is independent of the shared result. */
 function selectedDaughter(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
   operation: SelectedDaughter["operation"], flags: number, compose: () => HpsgSign | undefined
 ): HpsgSign | undefined {
-  if (!isNativeUnificationContext(context.deps) ||
-      !(nativeDependencyOptions(context) || nativeOutsideAction() && nativeDependencyOptions(context, "action"))) return compose();
+  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context)) return compose();
   let heads = selectedDaughters.get(context);
   if (!heads) selectedDaughters.set(context, heads = new WeakMap());
   let index = heads.get(left);
   if (!index) heads.set(left, index = new WeakMap());
   const selections = index.get(right);
-  const revision = providerRevision;
   if (selections) for (let i = 0; i < selections.length; i++) {
     const entry = selections[i];
-    if (entry.operation === operation && entry.flags === flags && entry.revision === revision) return entry.sign;
+    if (entry.operation === operation && entry.flags === flags) return entry.sign;
   }
-  const reads = providerReads;
   const sign = compose();
-  if (reads === providerReads && revision === providerRevision) {
-    const entry = { operation, flags, revision, sign };
-    // A recipient may just have established its underlying scope
-    // deduction for the same two signs.
-    const existing = selections ?? index.get(right);
-    if (existing) existing.push(entry);
-    else index.set(right, [entry]);
-  }
+  const entry = { operation, flags, sign };
+  // Composition may have established another selection for the same pair.
+  const existing = selections ?? index.get(right);
+  if (existing) existing.push(entry);
+  else index.set(right, [entry]);
   return sign;
 }
 
@@ -14280,7 +14271,6 @@ function scheduledProcedureRecipient(
 interface SharedGuardFactor {
   value?: HpsgUtterance;
   parent: number[];
-  revision: number;
 }
 interface GuardFactors {
   ids: WeakMap<object, number>;
@@ -14356,7 +14346,7 @@ function extend(
     terminalScopeFactor(phrase, adjunct, context, acceptance);
   if (!factor) return extendCore(phrase, adjunct, headSide, context, scope);
   const saved = factor.cache.results.get(factor.key);
-  if (saved?.revision === providerRevision) {
+  if (saved) {
     if (!saved.value) return undefined;
     const members = new Array<HpsgUtteranceMember>(saved.value.members.length);
     for (let i = 0; i < members.length; i++) {
@@ -14370,13 +14360,11 @@ function extend(
     }
     return { ...saved.value, members };
   }
-  const revision = providerRevision, reads = providerReads;
   const value = extendCore(phrase, adjunct, headSide, context, scope);
-  if (revision !== providerRevision || reads !== providerReads) return value;
   // A terminal predicate with this exact fixed clinical read-set
   // may fail on all aliases of an immutable recipient vector.
   if (!value) {
-    factor.cache.results.set(factor.key, { parent: [], revision });
+    factor.cache.results.set(factor.key, { parent: [] });
     return undefined;
   }
   if (value.pending) return value;
@@ -14390,7 +14378,7 @@ function extend(
         member.daughters?.length || !memberSigns.get(member)) return value;
     parent.push(index);
   }
-  factor.cache.results.set(factor.key, { value, parent, revision });
+  factor.cache.results.set(factor.key, { value, parent });
   return value;
 }
 
@@ -18183,10 +18171,8 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   requireOpen = false, complete?: (rows: GuardLexicon) => HpsgSign | undefined) {
   const fragmentEnd = unfilledAlternative(starts, context.limit);
   if (requireOpen && !fragmentEnd) return;
-  const ordinary = nativeNonActionCallbacks();
   const native = !!complete && canPlanNativeUnification(context.deps);
-  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context, native ? "native" : "stock") ||
-      !ordinary && (!complete || fragmentEnd || !nativeOutsideAction())) return;
+  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context, native ? "native" : "stock")) return;
   const { limit } = context;
   const prefix = new Uint8Array(limit + 1);
   const rows: ({ sign: HpsgSign }[] | undefined)[] = [];
@@ -18258,7 +18244,7 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   // the original observed agenda for any unproved continuation.
   const root = !fragmentEnd && complete?.(completeLexicalRows(rows, limit));
   if (root) return root;
-  if (ordinary && !states && !locative && !requiredSite && !need) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
+  if (!states && !locative && !requiredSite && !need) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
 /** A new predicate can be introduced by a conjunction or by a

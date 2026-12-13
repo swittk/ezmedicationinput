@@ -75,13 +75,14 @@ describe("anatomical Destination locale provider", () => {
   it("keeps a non-anatomical Destination outside the body-site wording provider", () => {
     const locale = "th-x-destination-opaque";
     const previous = getInstructionActionLocaleAdapter(locale);
-    const provider = vi.fn(() => "unrelated site");
+    const provider = () => "unrelated site";
     registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("th"), locale, bodySiteTranslation: provider });
     try {
       const [action] = parseInstructionActions("pour product into the clinic vessel 2 mL");
       const before = structuredClone(action);
-      expect(realizeSelectedInstructionAction(action, locale)).toContain("clinic vessel");
-      expect(provider).not.toHaveBeenCalled();
+      const rendered = realizeSelectedInstructionAction(action, locale);
+      expect(rendered).toContain("clinic vessel");
+      expect(rendered).not.toContain("unrelated site");
       expect(action).toEqual(before);
     } finally {
       registerInstructionActionLocaleAdapter(previous);

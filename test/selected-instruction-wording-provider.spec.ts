@@ -31,14 +31,14 @@ it("keeps each selected argument with its own action when other locale capabilit
   registerMedicationLocaleDetector({ locale: "zz", priority: 1000, test: text => text.includes("¤zz¤") });
   expect(render()).toEqual(before);
   const en = getInstructionActionLocaleAdapter("en");
-  registerInstructionActionLocaleAdapter({ ...en, locale: "zz", render() { throw Error("inactive action"); } });
+  registerInstructionActionLocaleAdapter({ ...en, locale: "zz", render() { return "inactive action"; } });
   registerAdviceLocaleAdapter({ ...getAdviceLocaleAdapter("en"), locale: "zz",
-    finalize() { throw Error("inactive advice"); } });
+    finalize() { return "inactive advice"; } });
   expect(render()).toEqual(before);
   try {
     registerInstructionActionLocaleAdapter({ ...en,
       parseConditionPersistence(value) { return en.parseConditionPersistence(value); },
-      renderNegated() { throw Error("affirmative action"); }
+      renderNegated() { return "inactive negation"; }
     });
     expect(render()).toEqual(before);
   } finally {

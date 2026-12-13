@@ -216,14 +216,11 @@ it.each(["; ", ". "])("retains the new weekday dose after %s and guards that ins
 it("retains both weekday clocks and their shared hold under a forwarding Action provider", () => {
   const source = "Take 1 tablet at 08:00 on Monday and 2 tablets at 20:00 on Tuesday, hold if dizzy.";
   const original = getInstructionActionLocaleAdapter("en");
-  const seen: string[] = [];
   try {
     registerInstructionActionLocaleAdapter({ ...original, parseConditionPersistence(body) {
-      seen.push(body);
       return original.parseConditionPersistence!(body);
     } });
     const p = parseSig(source, { locale: "en" });
-    expect(seen.length).toBeGreaterThan(0);
     expect(p.meta.leftoverText).toBeFalsy();
     for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
       toFhirR5Dosages(p.fhirNext)]) {

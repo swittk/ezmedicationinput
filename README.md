@@ -652,6 +652,20 @@ opaque text into new actions. Independently supplied typed instruction graphs
 remain supported through the native and FHIR input APIs, with their supplied
 provenance retained.
 
+## Language packs and parsing
+
+Install a language pack and its vocabulary before starting an operation. The
+lexer, grammar and wording functions in a curated pack return consistent
+results for the same declared inputs and language context throughout that
+operation. Include any context that affects a reading in its inputs.
+
+The parser can share a deduction across several candidates, defer wording
+until it selects an instruction, or skip unused alternatives. A pack cannot
+rely on the number or order of speculative calls, argument identity, side
+effects or changes to registration during a parse. Selected codes, authored
+wording and evidence still belong to the result. The documented synchronous
+and asynchronous resolution APIs apply to the selected requests.
+
 ## Dictionaries
 
 The library exposes default dictionaries in `maps.ts` for routes, units, frequencies (Timing abbreviations + repeat defaults), and event timing tokens. You can extend or override them via the `ParseOptions` argument.

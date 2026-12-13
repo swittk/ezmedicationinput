@@ -1,32 +1,61 @@
 import { expect, it } from "vitest";
 import {
-  importCanonicalCourse, getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter,
+  formatSig, importCanonicalCourse, getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
 } from "../src";
 
 it("keeps an earlier meal phrase available when the rinse selects a material before alternative sites", () => {
   const source = "Pour 2 mL into the palm, rinse after meals with water, apply to the wound or apply to the scalp";
   const original = getInstructionActionLocaleAdapter("en");
-  const observations: string[] = [];
   registerInstructionActionLocaleAdapter({
     ...original,
     applyPositiveModality(text, frame, modality) {
-      if (frame.predicate.lemma === "rinse") observations.push(source.slice(frame.span.start, frame.span.end));
       return original.applyPositiveModality(text, frame, modality);
     }
   });
   try {
     const result = parseSig(source, { locale: "en" });
-    // The unrestricted grammar offers the provider 49 local material
-    // readings, including 11 from heads already carrying the meal.
-    expect(observations).toEqual(Array(49).fill("with water"));
     const [prep, wound, scalp] = result.meta.canonical.course!.stages[0].administrations;
     expect(prep.choice).toBeUndefined();
     expect(wound.choice?.groupId).toBeTruthy();
     expect(wound.choice?.groupId).toBe(scalp.choice?.groupId);
     expect(wound.choice?.branchId).not.toBe(scalp.choice?.branchId);
-    expect(wound.syntax?.rawText).toBe("rinse after meals with water, apply to the wound");
+    expect(prep.syntax?.rawText).toBe("Pour 2 mL into the palm, rinse after meals with water");
+    expect(wound.syntax?.rawText).toBe("apply to the wound");
     expect(scalp.syntax?.rawText).toBe("apply to the scalp");
+    for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+      const input = JSON.parse(JSON.stringify(view));
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.target?.text)).toEqual([undefined, "wound", "scalp"]);
+      expect(rows.map(row => row.amounts?.length ?? 0)).toEqual([1, 0, 0]);
+      expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(rows[0].choice).toBeUndefined();
+      expect(rows[1].choice?.groupId).toBeTruthy();
+      expect(rows[1].choice?.groupId).toBe(rows[2].choice?.groupId);
+      expect(rows[1].choice?.branchId).not.toBe(rows[2].choice?.branchId);
+      const actions = rows[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["pour", "rinse"]);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: "destination", relation: "into", text: "the palm"
+      }));
+      expect(actions[1].args).toMatchObject([
+        { role: "time", relation: "after", text: "meals" },
+        { role: "substance", relation: "with", text: "water", conceptId: "water" }
+      ]);
+      for (const branch of rows.slice(1)) {
+        const selected = rows.filter(row => !row.choice || row.choice.branchId === branch.choice!.branchId);
+        expect(selected).toEqual([rows[0], branch]);
+        expect(selected.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
+          .filter(action => action.predicate.lemma === "rinse")).toHaveLength(1);
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/rinse after meals with water/gi)).toHaveLength(1);
+      expect(en).toMatch(/rinse after meals with water.*choose one.*wound or .*scalp/i);
+      expect(th.match(/ล้างด้วยน้ำหลังอาหาร/g)).toHaveLength(1);
+      expect(th).toMatch(/ล้างด้วยน้ำหลังอาหาร.*เลือกอย่างใดอย่างหนึ่ง.*แผล หรือ .*หนังศีรษะ/);
+    }
     const amount = { doseAndRate: [{ doseQuantity: { value: 2, unit: "mL" } }] };
     expect(toFhirR5Dosages(result.fhir, result.course)).toMatchObject([
       amount, { site: { text: "wound" } }, { site: { text: "scalp" } }

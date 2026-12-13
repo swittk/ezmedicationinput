@@ -30,13 +30,11 @@ it("keeps a separate handwash on the measured dose when every position has the s
   }
 });
 
-it("keeps a procedure followed by separate measured Times when providers require the full chart", () => {
-  let calls = 0;
+it("keeps a procedure followed by separate measured Times with a registered detector", () => {
   registerMedicationLocaleDetector({ locale: "zz", priority: 1000,
-    test(text) { calls++; return text.includes("¤zz¤"); } });
+    test(text) { return text.includes("¤zz¤"); } });
   const parsed = parseSig("Wash your hands. Take 2 capsules at noon and at bedtime and in the morning " +
     "on Tuesdays and Thursdays, hold the morning dose on Tuesday.");
-  expect(calls).toBeGreaterThan(0);
   const from = "2027-01-04T00:00:00Z";
   const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
     eventClock: { MORN: "08:00", NOON: "12:00", HS: "22:00" }, limit: 6 };
