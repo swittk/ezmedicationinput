@@ -22,3 +22,21 @@ it("keeps the independently authored Event anchors and quantities in a measured 
     }
   }
 });
+
+it("keeps the recurrence, anchor and duration together on each measured phase", () => {
+  const source = "Take 1 tablet every morning for 2 days then Take 2 tablets each evening for 3 days " +
+    "then Take 3 tablets each morning for 4 days then Take 1 tablet every evening for 2 days.";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  expect(parsed.warnings).toEqual([]);
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+    expect(course.stages.map(stage => stage.administrations.map(m => {
+      const r = m.schedule?.recurrence;
+      return [m.amounts?.[0]?.quantity?.value, r?.anchors, r?.period, r?.periodUnit, r?.courseLength?.value];
+    }))).toEqual([
+      [[1, ["MORN"], 1, "d", 2]], [[2, ["EVE"], 1, "d", 3]],
+      [[3, ["MORN"], 1, "d", 4]], [[1, ["EVE"], 1, "d", 2]]
+    ]);
+  }
+});

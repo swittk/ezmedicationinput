@@ -13,6 +13,7 @@ function views(source: string, locale?: string) {
 
 it.each([
   ["Take 2 tablets on 2 or 3 January at 08:00", 2],
+  ["Take 2 tablets on January 2 or 3, 2027 at 08:00", 2],
   ["Take 2 tablets on 2 or 3 or 4 January at 08:00", 3],
   ["Take 2 tablets on January 2 or January 3 at 08:00", 2],
   ["Take 2 tablets on 2027-01-02 or 2027-01-03 at 08:00", 2],
@@ -198,6 +199,35 @@ it("preserves the predicate under a registered date governor", () => {
       const rows = importCanonicalCourse(dosage).stages[0].administrations;
       expect(rows.map(r => r.schedule?.explicitEvents)).toEqual([["2027-01-02"], ["2027-01-03"]]);
       expect(rows.map(r => r.syntax?.prn?.reason?.text)).toEqual(["vomiting", "vomiting"]);
+    }
+  } finally {
+    registerMedicationLexerLocalePack(pack);
+  }
+});
+
+it("keeps month-first days and their year out of the dose, on each timed administration", () => {
+  const source = "Take 1 tablet on January 1 and 3, 2027 at 08:00; Take 1 tablet on January 2 and 4, 2027 at 10:00";
+  for (const dosage of views(source, "en-GB")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 1]);
+    expect(nextDueDoses(dosage, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-02T10:00:00+00:00",
+      "2027-01-03T08:00:00+00:00", "2027-01-04T10:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 4, unit: "tab" });
+  }
+});
+
+it("uses a registered list separator inside a month and leaves the next measured dose separate", () => {
+  const pack = getMedicationLexerLocalePack("en")!;
+  try {
+    registerMedicationLexerLocalePack({ ...pack, dateLexicon: {
+      months: [{ month: 1, forms: ["Alpha"] }], eventLead: "via\\s+", listSeparator: "\\s+plus\\s+"
+    } });
+    for (const dosage of views("Take 1 tablet via Alpha 1 plus 2 plus 3, 2027 and 2 tablets in the evening", "en")) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(rows[0].schedule?.explicitEvents).toEqual(["2027-01-01", "2027-01-02", "2027-01-03"]);
     }
   } finally {
     registerMedicationLexerLocalePack(pack);

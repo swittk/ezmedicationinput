@@ -1,6 +1,14 @@
 import type { HpsgSign } from "./signature";
 import { RetainedDependencies, type RetainedDemand } from "./retained-dependencies";
 
+/** Only a signed cut can certify that its previously read membership
+ * is unchanged. A caller's independent exclusions remain live. */
+export interface DeferredLeaves {
+  has(sign: HpsgSign): boolean;
+  unchangedCuts?(): boolean;
+  replaceBlocked?(prior: HpsgSign, next: HpsgSign): boolean;
+}
+
 export interface DaughterFactors {
   readonly scope?: { key: object; admits(start: number, end: number): boolean };
   /** Interior cuts through an indivisible signed argument. */
@@ -84,6 +92,7 @@ interface Life {
 }
 
 interface Incidence<T, R> {
+  cut?: boolean;
   groups?: Group<T, R>[];
   queries?: Set<Query<T, R>>;
   life?: Life;
@@ -157,6 +166,10 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
   private readonly lexical = new Map<Gate<T, R>, Map<Gate<T, R>, Gate<T, R>>>();
   private readonly ready = new Set<Gate<T, R>>();
   private readonly leaves = new Set<Gate<T, R>>();
+  private readonly cuts = new WeakMap<HpsgSign, Gate<T, R>>();
+  private indexed = 0;
+  private blocked = 0;
+  private cutRevision = 0;
   private turn = 0;
   private lastDrain = 0;
   private readonly dependencies = new RetainedDependencies<Incidence<T, R>>(
@@ -167,6 +180,11 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
 
   private update(handle: Gate<T, R>, live: boolean): void {
     const p = handle.payload;
+    if (p.cut) {
+      this.cutRevision++;
+      this.blocked += live ? -1 : 1;
+      if (!live) this.leaves.add(handle);
+    }
     if (live) {
       this.ready.add(handle);
       p.life = { since: ++this.turn, until: Infinity, drain: Infinity, prior: p.life };
@@ -250,20 +268,48 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
     if (!gate || gate.live) posting.waiting.set(query.slot, query);
   }
 
-  /** The staged grammar consumes the same lexical operands. A leaf
-   * cutting a signed argument needs the same support as an adjacent
-   * daughter, even if it has no adjacent partner yet. */
-  defer(signs: readonly HpsgSign[], prior?: ReadonlySet<HpsgSign>) {
+  /** Replacement preserves the chart slot and both lexical boundaries.
+   * A slot not yet indexed will expose its current occupant on first use. */
+  replaceLeaf(prior: HpsgSign, next: HpsgSign): void {
+    const gate = this.cuts.get(prior);
+    if (!gate) return;
+    this.cutRevision++;
+    this.cuts.delete(prior);
+    this.cuts.set(next, gate);
+  }
+
+  /** The chart appends slots. Each fixed pair of lexical cuts shares one
+   * support gate, even when many leaves depend on it. The forest only
+   * queries membership during this selection, including its own domain. */
+  defer(signs: readonly HpsgSign[], prior?: ReadonlySet<HpsgSign>): DeferredLeaves | undefined {
     const lexical = this.factors.lexical;
     if (!lexical?.length) return prior;
-    let deferred: Set<HpsgSign> | undefined;
-    for (const sign of signs) {
+    for (; this.indexed < signs.length; this.indexed++) {
+      const sign = signs[this.indexed];
       const block = this.block(lexical[sign.span.start], lexical[sign.span.end]);
-      if (!block || block.live) continue;
-      this.leaves.add(block);
-      (deferred ??= new Set(prior)).add(sign);
+      if (!block) continue;
+      this.cuts.set(sign, block);
+      if (block.payload.cut) continue;
+      block.payload.cut = true;
+      if (!block.live) {
+        this.blocked++;
+        this.leaves.add(block);
+      }
     }
-    return deferred ?? prior;
+    if (!this.blocked) return prior;
+    let revision = this.cutRevision;
+    return {
+      has: sign => this.cuts.get(sign)?.live === false || prior?.has(sign) === true,
+      unchangedCuts: prior ? undefined : () => this.cutRevision === revision,
+      // Only the chart's retained reader can acknowledge this transfer.
+      // Other readers keep the old revision and must rebuild.
+      replaceBlocked: prior ? undefined : (old, next) => {
+        if (revision !== this.cutRevision || this.cuts.get(old)?.live !== false) return false;
+        this.replaceLeaf(old, next);
+        revision = this.cutRevision;
+        return true;
+      }
+    };
   }
 
   /** Keep a staged span under the same signed obligation as the live

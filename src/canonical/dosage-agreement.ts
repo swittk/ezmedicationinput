@@ -28,9 +28,9 @@ import {
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
-import { retainedCompoundWording } from "../instruction-graph";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
+import { measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
@@ -43,7 +43,7 @@ import { resolveCompletePrnWording, resolveWholePrnSymptom } from "../prn";
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
-import { AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -385,6 +385,26 @@ function sameStateDetail(
         first.site?.restrictions?.length || second.site?.restrictions?.length)
       return !!state && uncertain(state, path, a, b, "uncompared-modifier");
   }
+  if (!state || state.policy.unknownContent === "indeterminate") {
+    // A broad observation code may carry its only qualifier in a display,
+    // including a repeated argumentCoding. Pair the displays by code, not
+    // by array index. Repeated representations of one label add no meaning.
+    const codes = (value: typeof a) => [value.finding, value.wording?.coding, ...(value.wording?.codings ?? [])]
+      .filter((entry): entry is FhirCoding => !!entry?.code);
+    const firstCodes = codes(a), secondCodes = codes(b);
+    if (firstCodes.length && secondCodes.length) {
+      const matches = (x: FhirCoding, y: FhirCoding) => {
+        if (codedIdentity(x) !== codedIdentity(y)) return false;
+        const left = x.display?.trim(), right = y.display?.trim();
+        if (left === right || (!left || left === a.name) && (!right || right === b.name)) return true;
+        const known = resolveWholePrnSymptom(left || a.name);
+        return !!known?.text && known.text === resolveWholePrnSymptom(right || b.name)?.text;
+      };
+      if (!firstCodes.every(x => secondCodes.some(y => matches(x, y))) ||
+          !secondCodes.every(y => firstCodes.some(x => matches(x, y))))
+        return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+    }
+  }
   // Check selected labels even when the shared observation text is
   // identical. A regional label can supply the base locale and vice versa.
   const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
@@ -614,6 +634,15 @@ function sameClockDisplacement(
   return value !== undefined && Number.isFinite(value) && value === seconds(right);
 }
 
+// The primary round can carry a separate civil bound alongside a
+// choice. Match both kinds of clock using execution's precision. Keep
+// malformed values literal, never promote them to executable limits.
+function comparisonClock(clock: string | undefined) {
+  if (clock && /^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
+    try { return normalizeClock(clock); } catch { return clock; }
+  }
+}
+
 function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
@@ -621,15 +650,7 @@ function sameClockAlternatives(
   // Share the comparison's quantity equivalence within these windows. The
   // same clock with a different displacement denotes a different limit.
   type Window = NonNullable<typeof left>[number];
-  const normalizedTime = (limit: Window) => {
-    let clock = limit.time;
-    // Compare civil values without changing the supplied primitive. Invalid
-    // external values remain distinct from valid clocks.
-    if (/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
-      try { clock = normalizeClock(clock); } catch { /* compare out-of-range values literally */ }
-    }
-    return clock;
-  };
+  const normalizedTime = (limit: Window) => comparisonClock(limit.time) ?? limit.time;
   const sameMetadata = (a: Window, b: Window) =>
     (state?.policy.generatedIds !== "preserve" || a.windowId === b.windowId) &&
     (state?.policy.unknownContent !== "exact" || equalStructuredValues(a.windowExtensions, b.windowExtensions));
@@ -680,7 +701,11 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     (!left.clockAlternatives?.length || !right.clockAlternatives?.length ||
       (left.text === right.text || clockChoicesCoverWording(left.clockAlternatives, left.text) &&
         clockChoicesCoverWording(right.clockAlternatives, right.text)) &&
-      (left.normalized === right.normalized || clockChoicesCoverWording(left.clockAlternatives, left.normalized) &&
+      (left.normalized === right.normalized ||
+        left.role === AdviceArgumentRole.Time && state?.policy.unknownContent !== "exact" &&
+          comparisonClock(left.normalized) !== undefined &&
+          comparisonClock(left.normalized) === comparisonClock(right.normalized) ||
+        clockChoicesCoverWording(left.clockAlternatives, left.normalized) &&
         clockChoicesCoverWording(right.clockAlternatives, right.normalized))) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
     (left.conceptId || left.coding?.code || left.quantity || left.clockAlternatives?.length ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
@@ -839,9 +864,26 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
       if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
     return true;
   }
-  return left.aspect === right.aspect &&
-    sameCondition(left.measurement, right.measurement, state, comparisonPath(state, path, "measurement")) &&
-    sameArgumentMeaning(left, right, state, path);
+  if (left.aspect !== right.aspect ||
+      !sameCondition(left.measurement, right.measurement, state, comparisonPath(state, path, "measurement")) ||
+      !sameArgumentMeaning(left, right, state, path)) return false;
+  // A retained measurement primitive can independently qualify the
+  // observation. Check only the wording the instruction can select,
+  // after comparing the definite facts (including the cutoff).
+  if (left.measurement && right.measurement && state?.policy.unknownContent !== "ignore") {
+    const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
+      field.url === "measurement")?.extension?.find(field => field.url === "text")?._valueString);
+    const first = labels(left), second = labels(right);
+    for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {})])) {
+      const selected = (node: typeof left) => measurementConditionWordingCovered(node, locale)
+        ? localizedValue(node.i18n, locale) : measurementTextTranslation(node, locale);
+      const a = selected(left), b = selected(right);
+      if (a === b || (a ?? left.measurement.text) === (b ?? right.measurement.text)) continue;
+      if (!state || state.policy.unknownContent === "exact") return false;
+      return uncertain(state, path, a, b, "uncompared-modifier");
+    }
+  }
+  return true;
 }
 
 export function administrationDifference(

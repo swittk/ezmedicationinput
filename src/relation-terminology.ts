@@ -597,6 +597,24 @@ export function getRelationLocalePhrases(locale: string): Array<{ parts: string[
   return phrases.sort((left, right) => right.parts.length - left.parts.length);
 }
 
+/** The source description can be in a different language from its preview.
+ * Only complete registered temporal phrases consume additional words. */
+const temporalPhrases: string[][] = [];
+for (const locale of Object.keys(LOCALE_LEXEMES)) {
+  for (const phrase of getRelationLocalePhrases(locale)) {
+    const relations = resolveActionRelationSurfaceCandidates(phrase.parts.join(" "));
+    if (relations.length === 1 && ADVICE_BY_RELATION.get(relations[0])?.semanticClass === "temporal")
+      temporalPhrases.push(phrase.parts);
+  }
+}
+
+export function temporalRelationWidth(words: readonly string[], start: number): number {
+  let width = 1;
+  for (const phrase of temporalPhrases)
+    if (phrase.length > width && phrase.every((word, i) => words[start + i] === word)) width = phrase.length;
+  return width;
+}
+
 export function getRelationSplitPrefixes(locale: string): string[] {
   const result = new Set<string>();
   for (const [surface, candidates] of localeLexemeIndex(locale)) {

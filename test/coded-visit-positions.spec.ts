@@ -291,3 +291,56 @@ describe("independent visits and daily dose limits", () => {
     }
   });
 });
+
+import { courseFromAdministrations } from "../src/canonical/compile";
+import type { CanonicalAdministration } from "../src";
+
+describe("Authored breakfast positions and member-specific waits", () => {
+  const day = FhirPeriodUnit.Day;
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const system = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+  it.each([["QD", undefined, 1], ["QD", 1, 1], ["BID", undefined, 2]] as const)(
+    "keeps the written breakfast clock and only independently prescribed doses (%s, frequency %s)",
+    (code, frequency, units) => {
+      const row: FhirDosage = {
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { code: { coding: [{ system, code }] }, repeat: {
+          ...(frequency === undefined ? {} : { frequency }), period: 1, periodUnit: day,
+          when: [EventTiming.Breakfast], timeOfDay: ["09:00:00"]
+        } }
+      };
+      const expected = units === 1
+        ? ["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]
+        : ["2027-01-04T08:00:00+00:00", "2027-01-04T09:00:00+00:00"];
+      const actual = wireViews(row).map(dosage => ({
+        due: nextDueDoses(dosage, query),
+        units: calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: day }).totalUnits
+      }));
+      for (const result of actual) expect(result).toEqual({ due: expected, units });
+    }
+  );
+
+  it("keeps unequal waits on their own members and refuses an unresolved dialysis opening", () => {
+    const event = { coding: [{ system: "urn:clinic:events", code: "dialysis-slot" }] };
+    const scheduled = (wait: number, value: number): CanonicalAdministration => ({
+      kind: "administration", onsetDays: wait, amounts: [{ quantity: { value, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: day, clocks: ["09:00:00"] } }
+    });
+    const dialysis: CanonicalAdministration = {
+      ...scheduled(3, 2), phaseStart: { anchor: "coded-event", contextCode: event }
+    };
+    const course = courseFromAdministrations([scheduled(1, 1), dialysis], "");
+    const exported = projectCanonicalCourse(course);
+    for (const dosage of [course, exported.fhir, exported.fhirNext]) {
+      const [stage] = importCanonicalCourse(dosage).stages;
+      expect(stage.start).toBeUndefined();
+      expect(stage.administrations[0].phaseOrigin).toMatchObject({ value: 1, unit: "d" });
+      expect(stage.administrations[1]).toMatchObject({
+        onsetDays: 3, phaseStart: { anchor: "coded-event", contextCode: event }
+      });
+      expect(() => nextDueDoses(dosage, query)).toThrowError("requires a treatment-start offset");
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 4, durationUnit: day }))
+        .toThrowError("requires a treatment-start offset");
+    }
+  });
+});

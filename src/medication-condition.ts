@@ -117,6 +117,8 @@ export interface MedicationGuardLeadLexeme {
   marker: "if" | "only-if" | "unless";
   circumstantial?: true;
   intervalEligibility?: true;
+  /** A registered exclusion cue selects an overt conditional complement. */
+  exclusionComplement?: true;
 }
 
 /** Recognize a conditional marker's spelling, leaving its predicate licensing
@@ -143,6 +145,25 @@ export function medicationGuardLeadLexeme(source: string, licensedConsequent = f
     ...(lead === explicit && lexicon.intervalEligibilityLead?.test(lead[0]) ? { intervalEligibility: true as const } : {}),
     ...(lead === circumstance ? { circumstantial: true as const } : {}) };
 
+}
+
+/** Compose a registered exclusion lead with its actual conditional
+ * complement. Calendar, event and nominal exclusions are not conditions
+ * unless this local complement is independently licensed. */
+export function medicationConditionalExclusionLead(
+  source: string, lexicon: MedicationConditionLexicalFeatures,
+  signedConditionalEnd?: (start: number) => number | undefined
+): MedicationGuardLeadLexeme | undefined {
+  const cue = lexicon.calendar.startCue?.exec(source);
+  if (cue?.index !== 0 || !cue[0].length) return;
+  let tail = cue[0].length;
+  while (tail < source.length && /\s/u.test(source[tail])) tail++;
+  const complement = medicationGuardLeadLexeme(source.slice(tail), true, lexicon);
+  const end = complement?.start === 0
+    ? complement.marker === "if" && !complement.circumstantial ? tail + complement.end : undefined
+    : signedConditionalEnd?.(tail);
+  if (end === undefined || end <= tail) return;
+  return { start: 0, end, marker: "unless", exclusionComplement: true };
 }
 
 /** The cycle schedule and adjacent guards use the same provider-owned cap span. */

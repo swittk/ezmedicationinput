@@ -60,3 +60,40 @@ it.each([
     expect(administration.amounts?.length ?? 0).toBe(0);
   }
 });
+
+it.each([
+  ["Do not drive, do not drink alcohol, take 1 tablet daily", "en"],
+  ["Do not drive; do not drink alcohol, take 1 tablet daily", "en"],
+  ["ห้ามขับรถ, ห้ามขับรถ, กินยา 1 เม็ด วันละครั้ง", "th"]
+])("attaches warnings to the separately measured dose in %s", (source, locale) => {
+  const result = parseSig(source, { locale });
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const course = importCanonicalCourse(view);
+    expect(course.stages).toHaveLength(1);
+    const rows = course.stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[0].syntax?.instructionGraph?.actions.map(action => action.polarity))
+      .toEqual(["negate", "negate"]);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  }
+});
+
+it("keeps a fronted prohibition on both amounts with bare dayparts", () => {
+  const warning = "Do not drink alcohol";
+  const result = parseSig(warning + ", take 2 tablets morning and 1 tablet evening.", { locale: "en" });
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const course = importCanonicalCourse(view);
+    expect(course.stages).toHaveLength(1);
+    const rows = course.stages[0].administrations;
+    expect(rows.map(row => [row.amounts?.[0].quantity?.value, row.schedule?.recurrence?.anchors]))
+      .toEqual([[2, ["MORN"]], [1, ["EVE"]]]);
+    for (const row of rows) {
+      expect(row.syntax?.instructionGraph?.actions).toMatchObject([{
+        predicate: { lemma: "drink" }, polarity: "negate", span: { start: 0, end: warning.length }
+      }]);
+    }
+  }
+});

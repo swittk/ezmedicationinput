@@ -1,4 +1,5 @@
 import { selectedUtteranceClauseSigns, selectedUtteranceSourceMembers, memberSigns } from "./hpsg/utterance-model";
+import { normalizedPrnReasonText } from "./prn";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { bindAuthoredInstructionOccurrences } from "./instruction-occurrence";
 import type { FhirR6PrimitiveElement } from "./types";
@@ -12,7 +13,7 @@ import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministrat
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
-import { hasAmountRole } from "./canonical/course";
+import { administrationHasAmountFacts, hasAmountRole } from "./canonical/course";
 import { getDoseQuantityUnit } from "./maps";
 /** Replacement wording replays alone only while its clinical projection agrees.
  * Structured edits own current directions; explicitly replaced prose can be
@@ -655,8 +656,8 @@ function* iterateCoordinatedSegmentStates(
   for (let index = 0; index < selected.length; index++) {
     const segment = segments[index];
     const state = projectSelectedClauseSign(input, whole.tokens, selected[index], options,
-      { start: segment.start, end: segment.end }, sourceTokens[index]);
-    if (sources) projectSequenceEvidence(selected[index], state.primaryClause, sources);
+      { start: segment.start, end: segment.end }, sourceTokens[index], sources?.repeats?.get(index));
+    if (sources) projectSequenceEvidence(selected[index], state.primaryClause, sources.owners);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
     // A shared measured transfer already selected its Destination as
@@ -1754,14 +1755,14 @@ function buildNormalizedMetaFromClause(
     prnReason:
       clause.prn?.reason?.text || clause.prn?.reason?.coding?.code
         ? {
-          text: clause.prn?.reason?.text,
+          text: normalizedPrnReasonText(clause.prn?.reason),
           coding: cloneCoding(clause.prn?.reason?.coding),
           spatialRelation: cloneBodySiteSpatialRelation(clause.prn?.reason?.spatialRelation)
         }
         : undefined,
     prnReasons: clause.prn?.reasons?.length
       ? clause.prn.reasons.map((reason) => ({
-        text: reason.text,
+        text: normalizedPrnReasonText(reason),
         coding: cloneCoding(reason.coding),
         spatialRelation: cloneBodySiteSpatialRelation(reason.spatialRelation)
       }))
@@ -1910,7 +1911,8 @@ function buildParseResult(
   // Mark immutable parser-origin source ownership. Defaulted amounts still
   // do not prove graph authorship; fresh submitted copies use persisted proof.
   markFreshDoseSource(fhir, clause.dose?.defaulted === true, administration
-    ? administration.provenance?.sourceTextAgreed === true
+    ? administration.provenance?.sourceTextAgreed === true &&
+      (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
     !useOriginalText && !customLong);
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>

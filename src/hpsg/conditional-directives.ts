@@ -31,11 +31,9 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   adjacency?: HpsgPhraseRule<HpsgClauseContext>, program?: HpsgPhraseRule<HpsgClauseContext>) {
   const { limit, tokens } = context;
   if (context.clinicalCache.procedureSpans?.pending?.length) return;
-  const members: Member[] = [];
-  let crossing: number[] | undefined;
-  let start = 0, marker: HpsgSign | undefined, closing: HpsgSign | undefined;
-  while (start < limit) {
+  function directive(start: number) {
     let body = limit;
+    let crossing: number[] | undefined;
     // A raw state reading may extend through one or more subsequent
     // directives. Keep the proposed boundary only if a complete typed
     // Action starts there and the entire chain witnesses each crossing.
@@ -66,7 +64,11 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     }
     if (body === limit) return;
     const predicateBodyEnd = body;
-    if (starts[body]?.some(entry => entry.sign?.type === "connector-sign")) {
+    // A consequent marker may also begin a complete signed Action.
+    // Only the measured binding proof below can certify that reading.
+    const connector = starts[body]?.some(entry => entry.sign?.type === "connector-sign");
+    const embedded = connector && starts[body]?.some(entry => entry.sign?.synsem.valence.instructionActions?.length);
+    if (connector && !embedded) {
       for (const { sign } of starts[body]!) {
         if (!sign || sign.span.end !== body + 1 || sign.type !== "event-coordinator-sign" &&
             (sign.type !== "connector-sign" || !sign.synsem.cont.coordinationMarker?.implicit)) return;
@@ -85,8 +87,25 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     if (!action || !action.args.length) return;
     let end = body + 1;
     while (end < limit && tokens[end].sourceEnd <= action.span.end) end++;
-    let last = tokens[end - 1].sourceEnd;
+    const last = tokens[end - 1].sourceEnd;
     if (last !== action.span.end) return;
+    return { start, body, end, action, predicates, predicateBodyEnd, measuredGuard, crossing, embedded };
+  }
+  const first = directive(0);
+  if (!first) return;
+  if (starts.some(row => row?.some(x => x.sign?.synsem.cont.clinicalAdjunct?.treatmentPause))) {
+    const bounded = boundedGuardDomains(context, starts, first, directive);
+    if (bounded) return bounded;
+  }
+  const members: Member[] = [];
+  let crossing: number[] | undefined;
+  let start = 0, marker: HpsgSign | undefined, closing: HpsgSign | undefined;
+  while (start < limit) {
+    const head: ReturnType<typeof directive> = start ? directive(start) : first;
+    if (!head || head.embedded) return;
+    const { body, action, predicates, predicateBodyEnd, measuredGuard } = head;
+    if (head.crossing) for (const edge of head.crossing) (crossing ??= []).push(edge);
+    let end: number = head.end, last = action.span.end;
     for (const argument of action.args) {
       if (!argument.span || argument.span.start < action.span.start || argument.span.end > last ||
           argument.relation) return;
@@ -470,6 +489,122 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
         }
       }
       return (valence.instructionCoordinations?.length ?? 0) === edge;
+    }
+  };
+}
+
+type GuardedHead = Pick<Member, "start" | "body" | "end" | "action" | "predicates"> &
+  { crossing?: number[] };
+
+/** Finite holds have their own selected Duration and guard. A measured
+ * recipient can take each complete hold without opening the interval as
+ * another dose. Keep all ordinary readings available if any proof fails. */
+function boundedGuardDomains(context: HpsgClauseContext, starts: Daughters, first: GuardedHead,
+  directive: (start: number) => GuardedHead | undefined) {
+  const { limit, tokens } = context;
+  const parts: GuardedHead[] = [];
+  let recipient: GuardedHead | undefined;
+  let amount: AdviceArgument | undefined, duration: AdviceArgument | undefined, event: AdviceArgument | undefined;
+  let part: GuardedHead | undefined = first;
+  while (part) {
+    const { body, end, action } = part;
+    if (part.crossing?.some(edge => edge !== action.span.end)) return;
+    const pause = starts[body]?.some(x => x.sign?.span.end === end &&
+      x.sign.synsem.cont.clinicalAdjunct?.treatmentPause);
+    if (pause) {
+      if (action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Duration) return;
+    } else {
+      if (recipient) return;
+      for (const arg of action.args) {
+        if (!arg.span || arg.span.start < action.span.start || arg.span.end > action.span.end) return;
+        if (arg.role === AdviceArgumentRole.Amount && !amount && arg.quantity?.unit) amount = arg;
+        else if (arg.role === AdviceArgumentRole.Duration && !duration && arg.quantity?.unit) duration = arg;
+        else if (arg.role === AdviceArgumentRole.Time && !event) event = arg;
+        else return;
+      }
+      if (!amount) return;
+      recipient = part;
+    }
+    parts.push(part);
+    if (end === limit) break;
+    const edges = starts[end], mark = edges?.length === 1 ? edges[0].sign : undefined;
+    const links = mark?.synsem.cont.instructionRelationMarkers;
+    if (mark?.type !== "connector-sign" || mark.synsem.cont.coordinationMarker || links?.length !== 1 ||
+        links[0].kind !== AdviceRelation.Then || !links[0].implicit || mark.span.end !== end + 1) return;
+    part = directive(mark.span.end);
+  }
+  if (!part || !recipient || !amount?.quantity || !amount.span || parts.length < 2) return;
+  const dose = recipient, quantity = amount.quantity, nominal = amount.span;
+  // Only a closed guard may take its complete consequent. The finite
+  // pause is already a daughter. Inside the measured consequent, grow
+  // the method with its own signed arguments in source order.
+  const complete = new Int32Array(limit), bodyAt = new Int32Array(limit), ends = new Uint8Array(limit + 1);
+  for (const p of parts) {
+    bodyAt[p.start] = p.body;
+    complete[p.start] = p.end;
+    // A fronted pause selects the measured clause to its right.
+    // Its delimiter must therefore span that whole consequent.
+    if (p.start) complete[p.start - 1] = p.start < dose.start ? dose.end : p.end;
+    ends[p.end] = 1;
+  }
+  function admits(a: number, b: number) {
+    if (a === dose.body) return b <= dose.end;
+    if (bodyAt[a] === b || complete[a] === b) return true;
+    if (a < dose.start && bodyAt[a] && b === dose.end) return true;
+    return a === 0 && b > dose.end && !!ends[b];
+  }
+  return {
+    admits, admitsStaged: admits,
+    admitsDaughters(left: HpsgSign, right: HpsgSign) {
+      const start = right.span.start;
+      if (bodyAt[left.span.start] === start && start !== dose.body)
+        return !!right.synsem.cont.clinicalAdjunct?.treatmentPause;
+      if (left.span.start !== dose.body) return true;
+      const onset = tokens[start].sourceStart;
+      if (duration?.span?.start === onset && duration.quantity) {
+        const schedule = right.synsem.head.schedule;
+        return schedule?.duration === duration.quantity.value && schedule?.durationUnit === duration.quantity.unit;
+      }
+      if (event?.span?.start === onset) {
+        const end = event.span.end;
+        return !!right.synsem.cont.eventSelections?.some(e => e.start === start &&
+          e.end === right.span.end && e.source.end === end);
+      }
+      return true;
+    },
+    owns(root: HpsgSign) {
+      const { valence, cont, head } = root.synsem;
+      const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;
+      const target = cont.clinicalAdjunct?.conditionTarget;
+      if (!target || actions?.length !== parts.length || guards?.length !== parts.length ||
+          cont.utterance?.members.length !== 1 || cont.utterance.pending || valence.prn) return false;
+      const pending = [target];
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i], action = actions[i], guard = guards[i];
+        if (!guard?.predicate || p.predicates.indexOf(guard.predicate) < 0 ||
+            guard.sourceStart !== tokens[p.start].sourceStart || guard.sourceEnd !== tokens[p.body - 1].sourceEnd ||
+            guard.targetStart !== tokens[p.body].sourceStart || guard.targetEnd !== p.action.span.end ||
+            action.span.end !== p.action.span.end || guard.frames.length !== 1 ||
+            selectedActionOrigin(guard.frames[0]) !== selectedActionOrigin(action)) return false;
+        if (p === dose) {
+          const binding = head.dose?.actionBinding;
+          if (!binding || selectedActionOrigin(binding.frame) !== selectedActionOrigin(action) ||
+              binding.argument.span?.start !== nominal.start || binding.argument.span.end !== nominal.end ||
+              !head.dose || head.dose.value !== quantity.value || head.dose.unit !== quantity.unit ||
+              !equalStructuredValues(cont.clinicalAdjunct?.condition, guard.clinicalCondition)) return false;
+          continue;
+        }
+        let local = pending.pop();
+        while (local?.members) {
+          for (let j = local.members.length - 1; j >= 0; j--) pending.push(local.members[j]);
+          local = pending.pop();
+        }
+        if (!local?.durationBounded || local.sourceActionRanges?.length !== 1 ||
+            selectedActionOrigin(action) !== p.action) return false;
+        const range = local.sourceActionRanges[0];
+        if (range.start !== action.span.start || range.end !== action.span.end) return false;
+      }
+      return !pending.length;
     }
   };
 }

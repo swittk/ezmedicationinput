@@ -77,3 +77,56 @@ it("keeps a clinician's error and the selected clinic clock intact for a matched
     expect(nextDueDoses(dosage, { ...q, evaluateCondition: () => false })[0]).toBe("2027-01-07T13:45:00+00:00");
   }
 });
+
+it.each([
+  ["Take 5 mL at 9 pm. Withhold 5 mL on Friday if dizzy.", "21:00", 5],
+  ["Take 500 mg at 9 pm. Hold 0.5 g on Friday if dizzy.", "21:00", 500],
+  ["Take 1 tablet at bedtime. Do not take 1 tablet on Friday if dizzy.", "22:00", 1],
+  ["Take 1 tablet in the morning. Avoid 1 tablet on Friday if dizzy.", "07:15", 1],
+  ["กิน 5 มล เวลา 21:00 น. งดยา 5 มล วันศุกร์ ถ้าเวียนศีรษะ", "21:00", 5],
+  ["กิน 1 เม็ด ก่อนนอน งดยา 1 เม็ด วันศุกร์ ถ้าเวียนศีรษะ", "22:00", 1]
+] as const)("binds only Friday at the single daily position in %s", (source, clock, value) => {
+  for (const dosage of views(source)) {
+    for (const dizzy of [true, false, undefined]) {
+      const at: string[] = [];
+      const evaluateCondition: NonNullable<Parameters<typeof nextDueDoses>[1]["evaluateCondition"]> =
+        (condition, time) => {
+          at.push(time);
+          return evaluateMedicationCondition(condition, dizzy === undefined ? {} : { dizzy, เวียนศีรษะ: dizzy });
+        };
+      const q = { ...week, limit: 7, evaluateCondition };
+      const days = ["04", "05", "06", "07", ...(dizzy === false ? ["08"] : []), "09", "10"];
+      expect(calculateTotalUnits({ dosage, ...q }).totalUnits).toBe(value * days.length);
+      expect(at).toEqual(["2027-01-08T" + clock + ":00+00:00"]);
+      const due = nextDueDoses(dosage, q);
+      expect(nextDueDosesDetailed(dosage, q).map(d => d.time)).toEqual(due);
+      expect(due.filter(t => t < "2027-01-11").map(t => t.slice(8, 16))).toEqual(days.map(d => d + "T" + clock));
+      expect(at.every(t => new Date(t).getUTCDay() === 5)).toBe(true);
+    }
+    expect(calculateTotalUnits({ dosage, ...week })).toMatchObject({ totalUnits: 7 * value, quantityKind: "maximum" });
+  }
+});
+
+it("leaves a competing daily position unresolved only when the Friday hold applies", () => {
+  for (const source of [
+    "Take 1 tablet at 9 pm and take 1 tablet at 8 am.",
+    "Take 1 tablet at 8 am and 9 pm.",
+    "Take 2 tablets at 9 pm.",
+    "Take 1 tablet at 9 pm every 2 days.",
+    "Take 1 tablet 30 minutes before bedtime.",
+    "Take 1 tablet at 9 pm if needed.",
+    "Take 1 tablet daily."
+  ]) {
+    for (const dosage of views(source + " Withhold 1 tablet on Friday if dizzy.")) {
+      const q = { ...week, limit: 14, frequencyDefaults: { byFrequency: { "freq:1/d": ["21:00"] } },
+        evaluateCondition: () => false };
+      const short = calculateTotalUnits({ dosage, ...q, durationValue: 3 });
+      const allowed = calculateTotalUnits({ dosage, ...q, evaluateCondition: () => true });
+      expect(short.totalUnits).toBeGreaterThan(0);
+      expect(allowed.totalUnits).toBeGreaterThan(short.totalUnits);
+      for (const read of [() => nextDueDoses(dosage, q), () => nextDueDosesDetailed(dosage, q),
+        () => calculateTotalUnits({ dosage, ...q })])
+        expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    }
+  }
+});

@@ -2,8 +2,9 @@ import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels, recurringEventLabels } from "../locale-realization";
 import { defaultSymptomForWording } from "../symptom-terminology";
 import { repeatAccompaniment, repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
+import { NativePortIndex, type NativeObservedPort } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
-import { selectedUnitPeriod } from "./quantity-lexicon";
+import { introducedAmountRange, selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
@@ -195,6 +196,12 @@ function originOwnsMethod(origin: AdviceFrame, method: HpsgMethodFeature): boole
     return false;
   }
   return method.sourceRange ? originOwnsSourceRange(origin, method.sourceRange) : false;
+}
+
+/** Only the binding that actually consumed this lexical argument
+ * can account for its absence on the selected action. */
+export function dischargedActionArgument(action: AdviceFrame, argument: AdviceArgument): boolean {
+  return (bindings.get(action)?.dischargedArguments?.indexOf(argument) ?? -1) >= 0;
 }
 
 export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodFeature): boolean {
@@ -576,8 +583,11 @@ export function selectLocalActionAdjuncts(
     }
   }
   const span = { start: owner.span.start, end };
-  const frame = preserveSelectedActionOrigin(owner, { ...owner,
-    args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
+  // A local Time can attach before or after the same head is marked.
+  // A localized PRN still owns a separate mutable indication binding.
+  const frame = selectedTimeAction(owner, owner, { ...owner,
+    args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) },
+    prn ? undefined : arguments_[0]);
   if (prn?.enabled && !prn.conditional && prn.instructionArguments?.length) {
     const manner = arguments_.find(argument => argument.role === AdviceArgumentRole.Manner);
     // A reason after the cadence refines the preceding PRN. The
@@ -846,6 +856,45 @@ export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFr
   return copy;
 }
 
+// Different proofs can refine the very same Action with the
+// same selected arguments. Give that refinement a single owner before
+// any of its occurrence references escape to a mother. Actual owners,
+// predecessor bindings and argument aliases remain distinct.
+const selectedRefinements = new WeakMap<HpsgUnificationContext, {
+  ports: NativePortIndex; frames: AdviceFrame[]; arguments: AdviceArgument[];
+}>();
+
+function refinementIndex(context: HpsgUnificationContext) {
+  let table = selectedRefinements.get(context);
+  if (!table) selectedRefinements.set(context, table = { ports: new NativePortIndex(), frames: [], arguments: [] });
+  return table;
+}
+
+// Only locally constructed arguments enter this relation. A lexical
+// or nominated Time, even with equal fields, retains its own identity.
+export function selectedCalendarArgument(context: HpsgUnificationContext, action: AdviceFrame, arg: AdviceArgument): AdviceArgument {
+  const table = refinementIndex(context);
+  const key = table.ports.intern([{ kind: "nominal", origin: action }, { kind: "value", value: arg }]).id;
+  return table.arguments[key] ??= arg;
+}
+
+export function refineSelectedAction(context: HpsgUnificationContext, action: AdviceFrame,
+  change: Partial<Pick<AdviceFrame, "predicate" | "span" | "sourceText" | "relation" | "args" |
+    "polarity" | "polaritySource" | "force" | "modality">>): AdviceFrame {
+  const copy = { ...action, ...change };
+  const table = refinementIndex(context);
+  const ports: NativeObservedPort[] = [
+    { kind: "nominal", origin: action },
+    { kind: "nominal", origin: copy.predicate },
+    { kind: "value", value: [copy.span.start, copy.span.end, copy.sourceText, "relation" in copy, copy.relation,
+      copy.force, "polarity" in copy, copy.polarity, "polaritySource" in copy, copy.polaritySource,
+      "modality" in copy, copy.modality] }
+  ];
+  for (const origin of copy.args) ports.push({ kind: "nominal", origin });
+  const key = table.ports.intern(ports).id;
+  return table.frames[key] ??= preserveSelectedActionOrigin(action, copy);
+}
+
 export interface SelectedActionOccurrenceIndex {
   /** Ordered alternatives of an actual lexical origin; never a unique-owner key. */
   readonly origins: ReadonlyMap<AdviceFrame, readonly AdviceFrame[]>;
@@ -1003,6 +1052,41 @@ export function selectedActionWeekdayTime(
 export interface SelectedEventChange {
   readonly before: HpsgEventSelection;
   readonly after: HpsgEventSelection;
+}
+
+/** The same authored Action may discharge a provisional complement
+ * before or after a delimiter attaches. Share only the exact selection:
+ * same predecessor, ordered discharged arguments and actual arguments.
+ * A binding with Event carriers has its own ownership transitions. */
+interface TimeRefinement {
+  removed?: readonly AdviceArgument[];
+  result: AdviceFrame;
+}
+const timedRefinements = new WeakMap<AdviceFrame, WeakMap<AdviceArgument, TimeRefinement>>();
+function sameArguments(a: readonly AdviceArgument[], b: readonly AdviceArgument[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+export function selectedTimeAction(
+  source: AdviceFrame, base: AdviceFrame, next: AdviceFrame, time: AdviceArgument | undefined,
+  removed?: readonly AdviceArgument[]
+): AdviceFrame {
+  if (!time || time.role !== AdviceArgumentRole.Time || bindings.get(base)?.events.length)
+    return preserveSelectedActionOrigin(base, next);
+  let times = timedRefinements.get(source);
+  if (!times) timedRefinements.set(source, times = new WeakMap());
+  const known = times.get(time);
+  if (known && (known.removed === removed ||
+      known.removed && removed && sameArguments(known.removed, removed))) {
+    const frame = known.result;
+    if (frame.span.start === next.span.start && frame.span.end === next.span.end &&
+        frame.relation === next.relation && frame.sourceText === next.sourceText &&
+        sameArguments(frame.args, next.args)) return frame;
+  }
+  const result = preserveSelectedActionOrigin(base, next);
+  times.set(time, { removed, result });
+  return result;
 }
 
 export function selectActionArguments(frame: AdviceFrame, discharged: readonly AdviceArgument[]): AdviceFrame {
@@ -1463,6 +1547,28 @@ export function closedPreparationConsumerConflict(left: HpsgSynsem, right: HpsgS
   return excluded;
 }
 
+/** A named Event can time a registered material reference without
+ * introducing any periodicity. Its binding still has to select
+ * the matching measured preparation and the same lexical Object. */
+export function selectedIngestionTime(event: HpsgEventSelection): boolean {
+  return !!event.timing && (event.daughters.some(d => d.recurring && d.nominal.kind === "event") ||
+    !!(event.timing.schedule.when?.length || event.timing.schedule.eventAlternatives?.length) &&
+    event.daughters.length > 0 && event.daughters.every(d => d.nominal.kind === "event" &&
+      !!d.nominal.event && !d.quantity && !d.unresolved));
+}
+
+/** A selected Object can close the consuming Method without an
+ * Event. A separate course bound must remain on the same Action. */
+export function directIngestionObject(sign: HpsgSign, action: AdviceFrame) {
+  const [object, duration] = action.args;
+  if (sign.type !== "head-complement-phrase" || action.predicate.semanticClass !== "ingest" ||
+      action.args.length > 2 || object?.role !== AdviceArgumentRole.Object || !object.span ||
+      object.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || sign.synsem.head.schedule) return false;
+  return duration ? duration.role === AdviceArgumentRole.Duration && duration.relation === AdviceRelation.For &&
+    !!duration.quantity && duration.span?.end === action.span.end && duration.span.start > object.span.end
+    : action.span.end === object.span.end;
+}
+
 /** The preparation/use mother selects its actual consumable nominal and
  * adjacent consuming head. Unknown gaps and another measured administration
  * cannot supply this complement. */
@@ -1501,9 +1607,11 @@ export function preparationUseDaughters(
   const reference = (applicationReference || use?.predicate.semanticClass === "ingest") && use && !use.modality && !use.polarity &&
     !binding.frame.polarity && !binding.frame.modality && binding.frame.force === AdviceForce.Sequence &&
     use.force === AdviceForce.Sequence && !rightSynsem.head.dose && (applicationReference ||
-    rightSynsem.cont.eventSelections?.some(event => event.timing && event.owner &&
-      selectedActionOrigin(event.owner) === selectedActionOrigin(use) &&
-      event.daughters.some(daughter => daughter.recurring && daughter.nominal.kind === "event"))) &&
+    directIngestionObject(right, use) &&
+      (leftSynsem.cont.instructionRelationMarkers?.some(m => m.kind === AdviceRelation.Then && !m.implicit) ||
+       leftSynsem.cont.coordinationMarker?.coordination === "conjunction" && !leftSynsem.cont.coordinationMarker.implicit) ||
+    rightSynsem.cont.eventSelections?.some(event => event.owner &&
+      selectedActionOrigin(event.owner) === selectedActionOrigin(use) && selectedIngestionTime(event))) &&
     use.args.find(arg =>
       arg.span && arg.span.end <= right.tokens[right.tokens.length - 1].sourceEnd &&
       registeredMedicationMaterialReference(arg));
@@ -1603,17 +1711,27 @@ export function preparationUseDaughters(
     argument.quantity.unit === course.durationUnit && argument.quantity.comparator === course.durationComparator &&
     rightSynsem.valence.temporal?.durations?.some(duration => duration.kind === "duration" && !duration.selectedScope &&
       duration.sourceRange.start === argument.span!.start && duration.sourceRange.end === argument.span!.end);
-  // A selected bound can follow the first complete weekday position.
+  // A selected bound can follow the first complete Time or weekday.
   // Its source belongs to a later daughter; keep the argument on the
   // consuming Action until the temporal coordination selects the bound.
   const pendingCourse = (argument: AdviceArgument): boolean => {
     if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || argument.relation !== AdviceRelation.For ||
         !argument.span || !use || argument.span.end !== use.span.end ||
         argument.span.start <= right.tokens[right.tokens.length - 1].sourceEnd ||
-        !course?.dayOfWeek?.length || course.duration !== undefined || course.attachmentClass === "procedure") return false;
+        !course || course.duration !== undefined || course.attachmentClass === "procedure") return false;
     const temporal = rightSynsem.valence.temporal;
-    const day = temporal?.constraints?.find(c => c.value.dayOfWeek?.length && c.selectedScope !== "procedure");
-    if (!day || !temporal) return false;
+    if (!temporal) return false;
+    const day = temporal.constraints?.find(c => c.value.dayOfWeek?.length && c.selectedScope !== "procedure");
+    if (!day || !course.dayOfWeek?.length) {
+      // The first Clock fills the opening of a wider Time. Keep the
+      // actual Duration on this Action for the coordination to close.
+      const original = selectedActionOrigin(use);
+      return !!temporal.clocks?.some(clock => clock.selectedScope !== "procedure" &&
+        clock.sourceRange.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+        original.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
+          a.span.start >= clock.sourceRange.start && a.span.start < clock.sourceRange.end &&
+          a.span.end > clock.sourceRange.end && a.span.end <= argument.span!.start));
+    }
     const local = (t: { selectedScope?: string; sourceRange: TextRange }) => t.selectedScope !== "procedure" &&
       use.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
         a.span.start >= t.sourceRange.start && a.span.end <= t.sourceRange.end);
@@ -1867,18 +1985,42 @@ export function selectPreparedDoseAdministration(
   return dose;
 }
 
-/** A lexical argument may wait for its governor. Once a lexical
- * reading of that head has been selected, a competing reading closing
- * at the same head boundary cannot lend it a different argument. */
-function selectedArgumentHeadCompatible(frame: AdviceFrame, actions: readonly AdviceFrame[]): boolean {
-  const origin = selectedActionOrigin(frame);
-  const head = intrinsicActionDirective(origin)?.head;
-  if (!head) return true;
-  for (const action of actions) {
-    if (selectedActionOrigin(action) === origin) continue;
-    if (intrinsicActionDirective(action)?.head.end === head.end) return false;
+/** A carrier is licensed by the exact argument of its declared owner.
+ * The caller chooses the lexical frame or its selected origin. */
+export class ActionArgumentIndex {
+  private readonly owners = new Map<AdviceFrame, Map<AdviceArgument, number>>();
+
+  /** Return the earlier ordinal if this pair has already been offered. */
+  add(owner: AdviceFrame, argument: AdviceArgument, ordinal = 0): number | undefined {
+    let args = this.owners.get(owner);
+    if (!args) this.owners.set(owner, args = new Map());
+    const prior = args.get(argument);
+    if (prior === undefined) args.set(argument, ordinal);
+    return prior;
   }
-  return true;
+}
+
+/** A lexical argument may wait for its governor. At a selected terminal
+ * slot only a single matching origin permits that argument. A contested
+ * slot excludes every competing reading, including its first witness. */
+function selectedArgumentHeads(actions: readonly AdviceFrame[]) {
+  let heads: Map<number, AdviceFrame | null> | undefined;
+  return (frame: AdviceFrame) => {
+    const origin = selectedActionOrigin(frame);
+    const head = intrinsicActionDirective(origin)?.head;
+    if (!head) return true;
+    if (!heads) {
+      heads = new Map();
+      for (const action of actions) {
+        const at = intrinsicActionDirective(action)?.head.end;
+        if (at === undefined) continue;
+        const owner = selectedActionOrigin(action), prior = heads.get(at);
+        if (prior !== owner) heads.set(at, prior === undefined ? owner : null);
+      }
+    }
+    const other = heads.get(head.end);
+    return other === undefined || other === origin;
+  };
 }
 
 export function selectedAmountActionsCompatible(
@@ -1886,9 +2028,10 @@ export function selectedAmountActionsCompatible(
   actions: readonly AdviceFrame[] | undefined
 ): boolean {
   if (!amounts?.length || !actions?.length) return true;
+  const accepts = selectedArgumentHeads(actions);
   for (const amount of amounts) {
     const binding = amount.dose.actionBinding;
-    if (binding && !selectedArgumentHeadCompatible(binding.frame, actions)) return false;
+    if (binding && !accepts(binding.frame)) return false;
   }
   return true;
 }
@@ -1897,14 +2040,23 @@ export function selectedMannerActionsCompatible(
   manners: readonly HpsgInstructionManner[] | undefined, actions: readonly AdviceFrame[] | undefined
 ): boolean {
   if (!manners?.length || !actions?.length) return true;
-  // A free adjunct has no lexical argument obligation. Check only a
-  // Manner for which a selected Method has the competing terminal slot.
-  for (const member of manners) {
-    if (member.frame.args.indexOf(member.argument) < 0 || selectedArgumentHeadCompatible(member.frame, actions)) continue;
-    for (const action of actions) {
-      const declared = intrinsicActionDirective(action)?.terminalMethodManner;
-      if (declared && equalStructuredValues(declared, member.argument)) return false;
+  const accepts = selectedArgumentHeads(actions);
+  const argumentsByFrame = new Map<AdviceFrame, Set<AdviceArgument>>();
+  let terminals: NativePortIndex | undefined;
+  // A free adjunct has no lexical argument obligation. For a contested
+  // head, test the declared terminal Manner by full structural value.
+  for (const { frame, argument } of manners) {
+    let args = argumentsByFrame.get(frame);
+    if (!args) argumentsByFrame.set(frame, args = new Set(frame.args));
+    if (!args.has(argument) || accepts(frame)) continue;
+    if (!terminals) {
+      terminals = new NativePortIndex();
+      for (const action of actions) {
+        const value = intrinsicActionDirective(action)?.terminalMethodManner;
+        if (value) terminals.intern([{ kind: "value", value }]);
+      }
     }
+    if (terminals.lookup([{ kind: "value", value: argument }])) return false;
   }
   return true;
 }
@@ -2759,25 +2911,46 @@ export function selectCoordinatedAdministrationComplements(
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const first = left.synsem, second = right.synsem, method = first.head.method;
   const binding = first.head.dose?.actionBinding, actions = first.valence.instructionActions;
-  if (!binding || !method?.sourceRange || method.headClass === "procedure" || !actions?.length ||
-      !connective.synsem.cont.coordinationMarker) return undefined;
-  const origin = selectedActionOrigin(binding.administration ?? binding.frame);
+  const marker = connective.synsem.cont.coordinationMarker;
+  if (!method?.sourceRange || method.headClass === "procedure" || !actions?.length || !marker) return undefined;
+  // An exact clock can select a primary action even without an Amount.
+  // The bare alternative discharges the same provisional Time.
+  const point = !first.head.dose && marker.coordination === "disjunction" && !marker.implicit &&
+    !second.head.dose && !second.head.method && !second.valence.instructionActions?.length &&
+    second.head.schedule?.timeOfDay?.length && first.valence.temporal?.clocks?.[0];
+  // A fronted Clock can lie in the preceding Action's provisional
+  // lexical extent. Its actual Method recipient and delimiter determine
+  // which Time to discharge, even when neither Method has an Amount.
+  const next = second.head.method, cue = marker.sourceRange;
+  const fronted = marker.implicit && cue && next?.sourceRange && actions.length === 1 &&
+    method.sourceRange.end <= cue.start && actions[0].span.end > cue.end &&
+    second.valence.temporal?.clocks?.find(clock =>
+      cue.end <= clock.sourceRange.start && clock.sourceRange.end <= next.sourceRange!.start &&
+      (clock.owner ? selectedActionOwnsMethod(clock.owner, next) : clock.selectedScope === "administration"));
+  const frontedTime = fronted && actions[0].args.find(arg => arg.span && !arg.quantity && !arg.clockAlternatives?.length &&
+    isClockTimeArgument(arg) && unannotatedCoordinatedArgument(arg) &&
+    fronted.sourceRange.start <= arg.span.start && arg.span.end <= fronted.sourceRange.end &&
+    fronted.values.some(value => value === arg.normalized));
+  const head = binding ? binding.administration ?? binding.frame : frontedTime ? actions[0] :
+    point && point.selectedScope === "administration" && !point.relation && point.owner;
+  if (!head) return undefined;
+  const origin = selectedActionOrigin(head);
   let index = -1;
   for (let i = 0; i < actions.length; i++) {
     if (selectedActionOrigin(actions[i]) === origin) { index = i; break; }
   }
   if (index < 0 || actions[index].polarity === AdvicePolarity.Negate) return undefined;
-  const originalOwner = actions[index], link = connective.synsem.cont.coordinationMarker.sourceRange;
+  const originalOwner = actions[index], link = marker.sourceRange;
   let owner = originalOwner;
   if (!link || !selectedActionOwnsMethod(owner, method)) return undefined;
   const rightBinding = second.head.dose?.actionBinding;
-  const sameHead = second.head.method === method && !second.valence.instructionActions?.length &&
+  const sameHead = binding && second.head.method === method && !second.valence.instructionActions?.length &&
     rightBinding && rightBinding.argument === binding.argument &&
     selectedActionOrigin(rightBinding.administration ?? rightBinding.frame) === origin;
-  const isDisjunction = connective.synsem.cont.coordinationMarker.coordination === "disjunction";
-  const separateDose = (isDisjunction || connective.synsem.cont.coordinationMarker.coordination === "conjunction") &&
+  const isDisjunction = marker.coordination === "disjunction";
+  const separateDose = !!binding && (isDisjunction || marker.coordination === "conjunction") &&
     right.consumedTokenIndices.length === right.span.end - right.span.start &&
-    !connective.synsem.cont.coordinationMarker.implicit &&
+    !marker.implicit &&
     second.head.dose?.unit && !second.head.dose.defaulted && !second.valence.instructionActions?.length &&
     second.valence.temporal?.doseRanges?.length === 1 && second.valence.temporal.doseRanges[0].start >= link.end;
   // The first Event can have discharged the entire provisional Object
@@ -2793,7 +2966,7 @@ export function selectCoordinatedAdministrationComplements(
     first.valence.temporal?.durations?.length === 1 &&
     owner.args.every(a => a.span && a.span.end <= link.start) &&
     owner.args.find(a => a.role === AdviceArgumentRole.Duration);
-  if (!sameHead && !priorObject && !localBound) {
+  if (!sameHead && !priorObject && !localBound && !frontedTime) {
     let candidate = false;
     for (const argument of owner.args) {
       if (separateDose && argument.role === AdviceArgumentRole.Time && argument.span && argument.span.start >= link.end ||
@@ -2867,14 +3040,29 @@ export function selectCoordinatedAdministrationComplements(
       }
     }
   }
-  const ownSite = coordinatedSiteRange(left, owner), ownAmount = binding.argument.span;
+  const ownSite = coordinatedSiteRange(left, owner), ownAmount = binding?.argument.span;
   const coordinatedAmount = second.head.dose?.unit ? rightAmount ??
     (second.valence.temporal?.doseRanges?.length === 1 ? second.valence.temporal.doseRanges[0] : undefined) : undefined;
   const siteCoordination = ownSite && coordinatedAmount &&
-    connective.synsem.cont.coordinationMarker.coordination === "conjunction" &&
-    !connective.synsem.cont.coordinationMarker.implicit && ownSite.end <= link.start &&
+    marker.coordination === "conjunction" &&
+    !marker.implicit && ownSite.end <= link.start &&
     link.end <= coordinatedAmount.start;
-  if (!actualTime.length && !siteCoordination && !localBound) return undefined;
+  // An ungoverned Time may be selected directly by the measured
+  // Action without an Event phrase. Its bare anchor, both authored
+  // Amounts and their link must exhaust the provisional Object.
+  const anchors = first.valence.temporal?.eventAnchors;
+  const anchor = anchors?.length === 1 ? anchors[0] : undefined;
+  const bareObject = separateDose && ownAmount && coordinatedAmount && anchor?.bare && !anchor.relation &&
+    anchor.selectedScope === "administration" && anchor.owner && selectedActionOrigin(anchor.owner) === origin &&
+    ownAmount.end <= anchor.sourceRange.start && anchor.sourceRange.end <= link.start &&
+    owner.args.find(a => {
+      if (a.role !== AdviceArgumentRole.Object || a.relation || a.quantity || !a.span ||
+          a.span.end !== coordinatedAmount.end || !unannotatedCoordinatedArgument(a)) return false;
+      const amount = a.span.start === ownAmount.start ? ownAmount : introducedAmountRange(left, ownAmount);
+      return a.span.start === amount.start && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
+        a.span, [amount, anchor.sourceRange, link, coordinatedAmount]);
+    });
+  if (!actualTime.length && !siteCoordination && !localBound && !bareObject && !frontedTime) return undefined;
   const rightSite = coordinatedSiteRange(right);
   const ranges: TextRange[] = [];
   for (let i = 0; i < clocks.length; i++) ranges.push(clocks[i].sourceRange);
@@ -2920,6 +3108,10 @@ export function selectCoordinatedAdministrationComplements(
   const discharged: AdviceArgument[] = [];
   for (let i = 0; i < owner.args.length; i++) {
     const argument = owner.args[i];
+    if (argument === bareObject || argument === frontedTime) {
+      discharged.push(argument);
+      continue;
+    }
     // An exact Clock and its signed course exhaust this provisional
     // Time only when every intervening token belongs to the pair.
     if (trailing && ownAmount && argument.role === AdviceArgumentRole.Time && argument.span &&
@@ -2935,7 +3127,7 @@ export function selectCoordinatedAdministrationComplements(
     // Binding the first Event can already have consumed the Object
     // crossing the coordinator while its final weekday still points at
     // this Action. Both selected weekday constraints must survive.
-    if (day && weekdayTime === argument && ownAmount && owner.args.length === 2 && owner.args.indexOf(binding.argument) >= 0 &&
+    if (day && weekdayTime === argument && binding && ownAmount && owner.args.length === 2 && owner.args.indexOf(binding.argument) >= 0 &&
         origin.args.some(a =>
         a.role === AdviceArgumentRole.Object && !a.quantity && unannotatedCoordinatedArgument(a) &&
         a.span?.start === ownAmount.start && a.span.end > link.end && a.span.end <= argument.span!.start &&
@@ -2947,7 +3139,7 @@ export function selectCoordinatedAdministrationComplements(
     // nominal crossing the conjunction. Its trailing Time belongs to the
     // second Dose only if its selected Event supplies precisely that argument
     // and the coordinated daughters account for the entire intervening source.
-    if (separateDose && events.length && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
+    if (separateDose && (events.length || bareObject) && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
         argument.span && coordinatedAmount.end <= argument.span.start && !argument.quantity &&
         rightEvents.some(event => event.representation === "schedule" && event.timing!.arguments.some(time =>
           time.role === argument.role && time.relation === argument.relation &&
@@ -2968,7 +3160,7 @@ export function selectCoordinatedAdministrationComplements(
     }
     // A bare Event can realize that same Time without a governor.
     // Retain the actual lexical argument on its selected anchor.
-    if (separateDose && events.length && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
+    if (separateDose && (events.length || bareObject) && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
         argument.span && argument.span.start >= coordinatedAmount.end && !argument.quantity &&
         !argument.relation && !boundAnchor && rightAnchors?.length === 1) {
       const anchor = rightAnchors[0];
@@ -3094,12 +3286,12 @@ export function selectCoordinatedAdministrationComplements(
     if (weekday) end = Math.max(end, weekday.end);
     for (const argument of args) end = Math.max(end, argument.span?.end ?? end);
     const span = { start: owner.span.start, end };
-    const relation = refined.relation && discharged.some(argument => coordinatedRelationChoice(argument, isDisjunction, events) &&
-      argument.relation === refined.relation) && !args.some(argument => argument.relation === refined.relation)
+    const relation = refined.relation && discharged.some(argument => argument.relation === refined.relation &&
+      (argument === frontedTime || coordinatedRelationChoice(argument, isDisjunction, events))) && !args.some(argument => argument.relation === refined.relation)
       ? undefined : refined.relation;
-    frame = preserveSelectedActionOrigin(refined, { ...refined, args, span,
+    frame = selectedTimeAction(owner, refined, { ...refined, args, span,
       ...(relation !== refined.relation ? { relation } : {}),
-      ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) });
+      ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) }, actualTime[0], toDrop);
   }
   const selected = actions.slice();
   selected[index] = frame;
@@ -3559,6 +3751,18 @@ function locallyGovernedActivity(
   });
 }
 
+/** An authored adjunct selects one exact head. Independent chart paths
+ * reaching those same daughters must expose the same nominal occurrence. */
+const headedEvents = new WeakMap<HpsgEventSelection, WeakMap<AdviceFrame, HpsgEventSelection>>();
+function headedEvent(event: HpsgEventSelection, owner: AdviceFrame): HpsgEventSelection {
+  if (event.owner) return event;
+  let owners = headedEvents.get(event);
+  if (!owners) headedEvents.set(event, owners = new WeakMap());
+  let selected = owners.get(owner);
+  if (!selected) owners.set(owner, selected = { ...event, owner });
+  return selected;
+}
+
 /** The actual headed constituent selects an adjacent closed event adjunct.
  * An opaque head must discharge its own obligation first. Ambiguous action
  * heads retain their separate event rather than choosing a source neighbour. */
@@ -3704,7 +3908,7 @@ export function eventHeadDaughters(
     // Actions. Its pending Activity complement is now discharged by that mother.
     retained = retained.filter(candidate => candidate !== event);
   }
-  const selected = retained.map(event => event.owner ? event : { ...event, owner });
+  const selected = retained.map(event => headedEvent(event, owner));
   const syntax = adjunct.cont.eventSyntax;
   const selectedSyntax = syntax?.kind === "phrase"
     ? selected.find(event => event.source === syntax.selection.source) : undefined;
@@ -4083,7 +4287,7 @@ export function opaqueWorkflowArgument(event: HpsgEventSelection): boolean {
 /** Complete the derived row only while its selected binding is still private. */
 function completeBoundEvent(
   frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean,
-  ownerInstruction?: CanonicalAdditionalInstructionExpr
+  ownerInstruction?: CanonicalAdditionalInstructionExpr, effect?: { realizes: boolean }
 ): HpsgEventSelection {
   if (actionEvent) return event.owner === frame ? event : { ...event, owner: frame };
   const full = ownerInstruction ?? event.instruction;
@@ -4191,6 +4395,7 @@ function completeBoundEvent(
     const supplied = (sharedAmount || event.arguments.some(argument => argument.role === AdviceArgumentRole.Object)) &&
       (hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) ||
        hasRegisteredAdviceWording("en"));
+    if (effect) effect.realizes = true;
     const text = !supplied ? realizeSelectedInstructionAction(local, "en")
       : instruction.text && instruction.text === defaultAccompanimentWording(original, "en")
         ? defaultAccompanimentWording(local, "en") : undefined;
@@ -4201,6 +4406,7 @@ function completeBoundEvent(
       !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en")) {
     // The nominal already supplied the body. Its selected head also owns
     // the modal. Keep provider wording and authored phrases intact.
+    if (effect) effect.realizes = true;
     selectedInstruction.text = getInstructionActionLocaleAdapter("en").applyPositiveModality(instruction.text, local);
   }
   return { ...event, instruction: selectedInstruction, owner: frame };
@@ -4238,6 +4444,13 @@ function retainedEventArguments(
   return matched === selected.length;
 }
 
+/** The first Event on an actual owner has no inherited event rows for
+ * the later replacement pass. A separately worded carrier, another
+ * owner or a distinct realization is a different construction. */
+const firstEventFrames = new WeakMap<HpsgEventSelection, {
+  context: HpsgUnificationContext; prior?: BoundAction; frame: AdviceFrame; realized?: HpsgEventSelection
+}>();
+
 function bindEvent(
   frame: AdviceFrame, event: HpsgEventSelection,
   sourceText?: (start: number, end: number) => string,
@@ -4248,6 +4461,11 @@ function bindEvent(
   if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" && !registeredAdvice) return frame;
   const prior = bindings.get(frame);
   if (prior && prior.events.indexOf(event) >= 0) return frame;
+  const first = context && canPlanNativeUnification(context) && sourceText === context.sourceText &&
+    event.owner === frame && !prior?.events.length;
+  const known = first && firstEventFrames.get(event);
+  const same = known && known.context === context && known.prior === prior;
+  if (same && !ownerInstruction && !known.realized) return known.frame;
   const withoutActivity = actionEvent && event.daughters.every(daughter => daughter.relation === "without") &&
     (frame.polarity === AdvicePolarity.Negate || event.daughters.some(daughter => !daughter.nominal.action));
   let selected = actionEvent && !withoutActivity ? [] : event.arguments ?? [];
@@ -4265,6 +4483,23 @@ function bindEvent(
         !frame.args.some(argument => argument.role === AdviceArgumentRole.Activity))
       selected = event.timing.arguments;
   }
+  // An untyped Object can reach through earlier members of a
+  // coordinated Event, leaving only the last Time on the Action.
+  // Use the complete selected timing arguments for that occurrence.
+  // Otherwise an alternative could inherit a different member's Time.
+  const timing = event.timing?.arguments;
+  const completeTime = !selected.length && event.owner === frame && event.kind === "coordination" &&
+    event.representation === "schedule" && timing?.length && timing.every(a => a.role === AdviceArgumentRole.Time) &&
+    event.daughters.every(d => d.nominal.event && !d.quantity && !d.unresolved && !d.relation) &&
+    frame.args.some(a => a.role === AdviceArgumentRole.Object && a.span?.start === event.source.start &&
+      a.span.end < event.source.end && !hasAdviceArgumentFacts(a) && !a.sourceId && !a.authoredPhrase &&
+      !a.sourceExtensions?.length && timing[0].span && timing[0].span.start < a.span.end) &&
+    frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
+      event.source.start < a.span.start && a.span.end === event.source.end) &&
+    frame.args.every(a => a.role !== AdviceArgumentRole.Time || !a.span || !overlaps(a.span, event.source) ||
+      !a.quantity && !a.relation && !a.sourceId && !a.sourceExtensions?.length && !a.authoredPhrase &&
+        !a.components?.length && a.span.end === event.source.end);
+  if (completeTime) selected = timing;
   const previous = prior?.events.find(value =>
     value.source.start === event.source.start && value.source.end === event.source.end);
   const eventRelation = withoutActivity && selected.length === 1 && selected[0].role === AdviceArgumentRole.Activity
@@ -4329,6 +4564,7 @@ function bindEvent(
     // entirely within its coordinated calendar phrase. The selected
     // temporal daughter owns that relation in both cases.
     const provisionalScheduleNominal = argument.role === "object" || argument.role === "theme" ||
+      completeTime && argument.role === AdviceArgumentRole.Time ||
       argument.role === AdviceArgumentRole.Activity && !argument.conceptId && !argument.codings?.length &&
       !argument.coding && !argument.quantity && !argument.components?.length && !argument.i18n &&
       argument.span && event.source.start <= argument.span.start &&
@@ -4406,8 +4642,10 @@ function bindEvent(
   // wording is an independent contribution and must survive the binding.
   const incorporated = ownerInstruction && !(frame.force === AdviceForce.Warning &&
     frame.polarity === AdvicePolarity.Negate);
-  const completed = completeBoundEvent(next, event, actionEvent, incorporated ? undefined : ownerInstruction);
+  const effect = first ? { realizes: false } : undefined;
+  const completed = completeBoundEvent(next, event, actionEvent, incorporated ? undefined : ownerInstruction, effect);
   const row = completed.instruction;
+  let lexicalMaterial = false;
   if (incorporated && row?.attachment === "administration" && row.text && ownerInstruction.text &&
       row.text.toLowerCase() === ownerInstruction.text.toLowerCase() &&
       frame.sourceText === next.sourceText && frame.span.start === next.span.start &&
@@ -4424,11 +4662,23 @@ function bindEvent(
         nominal.relation === AdviceRelation.With && event.arguments[0].relation === nominal.relation &&
         (nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
         nominal.span?.end === frame.span.end && event.source.end === frame.span.end && frame.sourceText) {
+      lexicalMaterial = true;
       instruction.evidence = [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction",
         spans: [{ ...frame.span, text: frame.sourceText }] }];
     }
     selectedEvents.push({ ...completed, owner: next, instruction });
   } else selectedEvents.push(completed);
+  if (first && (!ownerInstruction || lexicalMaterial) && selectedEvents[0].owner === next) {
+    // Wording observes the local frame on every demand. Its result, not
+    // just the selected daughters, participates in the new occurrence.
+    // Compare the actual published row, including the independent
+    // material evidence shared by the Method and Action projections.
+    const published = selectedEvents[0];
+    if (same && known.realized && bindings.get(known.frame)?.events[0] === known.realized &&
+        equalStructuredValues(known.realized.instruction, published.instruction)) return known.frame;
+    firstEventFrames.set(event, { context, prior, frame: next,
+      realized: lexicalMaterial || effect!.realizes ? published : undefined });
+  }
   return next;
 }
 

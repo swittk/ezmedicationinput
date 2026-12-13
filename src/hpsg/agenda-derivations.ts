@@ -67,6 +67,10 @@ export interface NativeDerivation<N> extends OrderedDerivation {
 export interface StructuralDerivationSource<N> {
   leaf(node: N): AgendaOrder | undefined;
   daughters(node: N): readonly { left: N; right: N }[];
+  /** A consumer may distinguish only selected features of a proof.
+   * Missing support cannot join any partner. Explicit enumeration of
+   * proofs observes the derivation itself. */
+  observe?(proof: NativeDerivation<N>): ((left: boolean) => object) | undefined;
   /** Optional unary obligation for an edge's right input. Keep this
    * projection separate from the Cartesian product of admissible peers. */
   rightPremise?(mother: N, left: N, right: N): ((right: NativeDerivation<N>) => boolean) | undefined;
@@ -183,45 +187,82 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     return cmp > 0 || cmp === 0 && !after;
   }
 
-  // A shared unary premise belongs to the stream, independent of the
-  // partner that asks. Distinct predicates keep distinct projections.
+  // Publish the first supported witness of each observed state. Keep
+  // the original node stream for requests that observe the proof itself.
+  // A right premise refines the eligible witnesses before publication.
   type Premise = (d: D) => boolean;
-  let restricted: WeakMap<Seek, WeakMap<Premise, Seek>> | undefined;
-  function restrict(raw: Seek, accepts: Premise): Seek {
-    let byPremise = restricted?.get(raw);
-    const prior = byPremise?.get(accepts);
-    if (prior) return prior;
-    if (!byPremise) (restricted ??= new WeakMap()).set(raw, byPremise = new WeakMap());
-    const filtered = new WeakMap<Band, Band | null>();
-    const read: Seek = (floor, after) => {
-      let row = raw(floor, after), skipped: Band[] | undefined;
-      let selected: Band | null | undefined;
-      while (row) {
-        selected = filtered.get(row);
-        if (selected !== undefined) break;
-        const base = row, values: D[] = [];
-        let at = 0;
-        const current: Band = { order: base.order, at(i) {
-          while (i >= values.length) {
-            const next = base.at(at++);
-            if (!next) return;
-            if (accepts(next)) values.push(next);
+  const observations = new WeakMap<D, ((left: boolean) => object) | false>();
+  function observedPort(proof: D, left: boolean) {
+    if (!source.observe) return proof;
+    let read = observations.get(proof);
+    if (read === undefined) {
+      read = source.observe(proof) ?? false;
+      observations.set(proof, read);
+    }
+    return read && read(left);
+  }
+  const leftPorts = new WeakMap<Seek, Seek>();
+  const rightPorts = new WeakMap<Seek, Seek>();
+  const narrowed = new WeakMap<Premise, WeakMap<Seek, Seek>>();
+  function operand(node: N, left: boolean, accepts?: Premise): Seek {
+    const raw = make(node);
+    if (!accepts && (!source.observe || !spans.get(node)!.height)) return raw;
+    let index = left ? leftPorts : rightPorts;
+    if (accepts) {
+      const existing = narrowed.get(accepts);
+      if (existing) index = existing;
+      else narrowed.set(accepts, index = new WeakMap());
+    }
+    const cached = index.get(raw);
+    if (cached) return cached;
+    const offered = new WeakSet<object>();
+    const bands: Band[] = [];
+    let base: Band | undefined, finished = false;
+    let next = 0;
+    function advance(): boolean {
+      if (finished) return false;
+      // Only a request beyond this order can exhaust an unvisited tie.
+      // One scan per input, shared by all readers of this obligation.
+      const last = bands[bands.length - 1];
+      if (last) while (last.at(next)) next++;
+      while ((base = base ? raw(base.order, true) : raw())) {
+        const row = base, values: D[] = [];
+        let at = 0, done = false;
+        const band: Band = { order: row.order, at(i) {
+          while (!done && values.length <= i) {
+            const proof = row.at(at++);
+            if (!proof) { done = true; break; }
+            if (accepts && !accepts(proof)) continue;
+            const key = observedPort(proof, left);
+            if (!key || offered.has(key)) continue;
+            offered.add(key);
+            values.push(proof);
           }
           return values[i];
         } };
-        if (current.at(0)) {
-          filtered.set(base, selected = current);
-          break;
-        }
-        (skipped ??= []).push(base);
-        row = raw(base.order, true);
+        if (!band.at(0)) continue;
+        bands.push(band);
+        next = 1;
+        return true;
       }
-      // Only an exhausted band can be bypassed. Keep the first surviving
-      // band lazy, including every tied derivation in its original order.
-      if (skipped) for (const empty of skipped) filtered.set(empty, selected ?? null);
-      return selected ?? undefined;
+      finished = true;
+      return false;
+    }
+    const read: Seek = (floor, after) => {
+      let lo = 0, hi = bands.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (permits(bands[mid].order, floor, after)) hi = mid;
+        else lo = mid + 1;
+      }
+      if (lo < bands.length) return bands[lo];
+      while (advance()) {
+        const latest = bands[bands.length - 1];
+        if (permits(latest.order, floor, after)) return latest;
+      }
+      return undefined;
     };
-    byPremise.set(accepts, read);
+    index.set(raw, read);
     return read;
   }
 
@@ -298,9 +339,8 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     };
     memo.set(node, read);
     for (const edge of source.daughters(node)) {
-      const right = make(edge.right);
       const accepts = source.rightPremise?.(node, edge.left, edge.right);
-      edges.push({ left: make(edge.left), right: accepts ? restrict(right, accepts) : right });
+      edges.push({ left: operand(edge.left, true), right: operand(edge.right, false, accepts) });
       const a = spans.get(edge.left)!, b = spans.get(edge.right)!;
       span.low = Math.min(span.low, a.low, b.low);
       span.high = Math.max(span.high, a.high, b.high);

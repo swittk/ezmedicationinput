@@ -24,9 +24,11 @@ export interface MedicationLexerLocalePack {
   /** A registered script can delimit adjacent words without an ICU segmenter. */
   scriptBoundary?: RegExp;
   locale: string;
-  apply(tokens: readonly LexToken[], input: string): LexToken[];
+  /** Options carry the caller's unit vocabulary. A suffix probe supplies
+   * only the bounded clock operand, with offsets into the full input. */
+  apply(tokens: readonly LexToken[], input: string, options?: ParseOptions, clockSuffixProbe?: boolean): LexToken[];
   /** Provider-owned canonical token completion retained by vocabulary replacements. */
-  completeTokens?(tokens: readonly LexToken[], input: string): LexToken[];
+  completeTokens?(tokens: readonly LexToken[], input: string, options?: ParseOptions, clockSuffixProbe?: boolean): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
   /** Raw suffix inventory for this provider's bounded surface lookahead.
    * Its apply/completeTokens owner supplies clockSuffixLength on selected tokens.
@@ -47,11 +49,6 @@ export interface MedicationLexerLocalePack {
 const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
 const JOINED_METHOD_LOCALES = new Map<string, Set<string>>();
 let localePackRevision = 0;
-type NativeLocalePack = Omit<MedicationLexerLocalePack, "apply"> & {
-  apply(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[];
-};
-const NATIVE_PACKS = new Map<string, NativeLocalePack>();
-
 
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
   changeProvider();
@@ -90,12 +87,6 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
   localePackRevision += 1;
 }
 
-function registerNativeMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
-  const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
-  NATIVE_PACKS.set(locale, { ...NATIVE_PACKS.get(locale), ...pack, locale });
-  registerMedicationLexerLocalePack(pack);
-}
-
 export function getJoinedMedicationMethodLocales(lead: string): ReadonlySet<string> | undefined {
   return JOINED_METHOD_LOCALES.get(lead);
 }
@@ -116,18 +107,15 @@ export function applyLocaleLexicon(
   tokens: readonly LexToken[],
   input: string,
   locale?: string,
-  options?: ParseOptions
+  options?: ParseOptions,
+  clockSuffixProbe = false
 ): LexToken[] {
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
   const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
   if (!pack) return cloneAndReindex(tokens);
-  // Keep external pack callbacks on their existing two-argument contract.
-  const native = options?.unitMap && NATIVE_PACKS.get(pack.locale);
-  const applied = native && native.apply === pack.apply
-    ? native.apply.call(pack, tokens, input, options)
-    : pack.apply(tokens, input);
+  const applied = pack.apply(tokens, input, options, clockSuffixProbe);
   return pack.completeTokens && pack.completeTokens !== pack.apply
-    ? pack.completeTokens(applied, input) : applied;
+    ? pack.completeTokens(applied, input, options, clockSuffixProbe) : applied;
 }
 
 /** Parser-owned locale lexemes for bounded autocomplete/discovery surfaces. */
@@ -158,11 +146,11 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
   return result;
 }
 
-registerNativeMedicationLexerLocalePack({
+registerMedicationLexerLocalePack({
   locale: "en", scriptBoundary: englishScriptBoundary, apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
 });
 
-registerNativeMedicationLexerLocalePack({
+registerMedicationLexerLocalePack({
   locale: "th",
   clockSuffixSequences: lexicalSource.clockSuffixSequences,
   joinedMethodAuxiliaries: ["use"],

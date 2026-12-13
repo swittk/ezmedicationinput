@@ -17,6 +17,7 @@ import { sameInstructionSourceOccurrence } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
   AdviceArgumentRole,
+  type AdviceFrame,
   AdviceRelation,
   EventTiming,
   FhirDayOfWeek,
@@ -30,7 +31,8 @@ import {
   type CanonicalEvidence,
   type CanonicalSourceSpan,
   type CanonicalLexicalCategory,
-  type CanonicalScheduleSemanticField
+  type CanonicalScheduleSemanticField,
+  type ParseOptions
 } from "../types";
 import {
   HpsgClinicalAdjunctFeature,
@@ -40,6 +42,7 @@ import {
 } from "./signature";
 
 export interface HpsgProjectionDeps {
+  options?: ParseOptions;
   addDayOfWeekList: (state: ParserState, days: FhirDayOfWeek[]) => void;
   addWhen: (target: EventTiming[], whenCode: EventTiming) => void;
   markToken: (state: ParserState, token: Token) => void;
@@ -783,7 +786,7 @@ export function projectHpsgSignToState(
 
   if (dose && dose.attachmentClass !== "procedure") {
     state.selectedInstructionDoseBinding = dose.actionBinding;
-    if (selectedReviewOnlyFollowUp(sign, selectedActions))
+    if (selectedReviewOnlyFollowUp(sign, selectedActions, deps.options))
       state.unresolvedFollowUpDose = true;
     const clinical = dose.clinicalQuantity;
     if (clinical) {
@@ -977,15 +980,19 @@ export function projectHpsgSignToState(
  * An overt second dose can have the same value with an independent source. */
 export function sequenceEvidenceOwners(value: HpsgUtterance) {
   let owners: Map<object, CanonicalEvidence | undefined> | undefined;
+  let repeats: Map<number, AdviceFrame> | undefined;
   for (const link of value.links) {
     if (link.kind !== "sequence") continue;
     const a = value.members[link.from].synsem, b = value.members[link.to].synsem;
     share(a.head.dose?.actionBinding?.argument ?? a.head.dose, b.head.dose?.actionBinding?.argument ?? b.head.dose);
     share(a.head.method, b.head.method);
+    if (link.repeatedAdministration && a.head.method && a.head.method === b.head.method &&
+        a.head.dose && a.head.dose === b.head.dose)
+      (repeats ??= new Map()).set(link.to, link.repeatedAdministration);
     share(a.head.route, b.head.route);
     share(a.valence.site, b.valence.site);
   }
-  return owners;
+  return owners && { owners, repeats };
 
   function share(source?: object, target?: object): void {
     if (source && source === target) (owners ??= new Map()).set(source, undefined);

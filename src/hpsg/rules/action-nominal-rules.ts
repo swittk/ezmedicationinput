@@ -1,4 +1,4 @@
-import { AdviceArgumentRole, type AdviceArgument } from "../../types";
+import { AdviceArgumentRole, type AdviceArgument, type TextRange } from "../../types";
 import { hasAdviceArgumentFacts } from "../../advice";
 import { countFrequencyNominalAt } from "./timing-rules";
 import { equalStructuredValues } from "../../stable-structure";
@@ -7,7 +7,8 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem } from "../signature";
 import type { HpsgClauseContext } from "../rule-context";
 import { connectorLexicalRule, doseLexicalRule } from "./core-rules";
-import { combineSigns } from "../unification";
+import { nativeDaughterPorts } from "../native-relation-admission";
+import { adjacentEvidence, combineSigns } from "../unification";
 
 const AMOUNT_RULE = doseLexicalRule();
 const CONNECTOR_RULE = connectorLexicalRule();
@@ -74,12 +75,16 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
         if (context.tokens[firstAmountStart]?.sourceStart !== amount.span.start) return [];
       }
       const signs: HpsgSign[] = [];
+      // Preparation positions have nested prefixes. Once a consumed
+      // token enters one, every longer prefix is unavailable as well.
+      let checked = start;
       for (let amountStart = firstAmountStart; amountStart < context.limit &&
           context.tokens[amountStart].sourceStart < nominal.span.end; amountStart++) {
         if (!preparationTheme && amountStart !== firstAmountStart) break;
-        const before = context.tokens.slice(start, amountStart);
-        if (before.some(candidate => context.state.consumed.has(candidate.index))) continue;
-        for (const amountSign of AMOUNT_RULE.match(context, amountStart)) {
+        while (checked < amountStart)
+          if (context.state.consumed.has(context.tokens[checked++].index)) return signs;
+        let before: HpsgSign["tokens"] | undefined;
+        reading: for (const amountSign of AMOUNT_RULE.match(context, amountStart)) {
           const dose = amountSign.synsem.head.dose;
           const amountEnd = amountSign.tokens[amountSign.tokens.length - 1].sourceEnd;
           if (!dose || amountEnd > nominal.span.end || !preparationTheme && amountEnd !== amount.span.end ||
@@ -89,15 +94,14 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
           for (let index = amountSign.span.end; index < context.limit; index++) {
             const candidate = context.tokens[index];
             if (!candidate || nominal.span.end < candidate.sourceEnd) break;
+            if (context.state.consumed.has(candidate.index)) continue reading;
             after.push(candidate);
           }
-          if (after.some(candidate => context.state.consumed.has(candidate.index)) ||
-              (after.length ? after[after.length - 1] : amountSign.tokens[amountSign.tokens.length - 1]).sourceEnd !== nominal.span.end)
-            continue;
+          if ((after.length ? after[after.length - 1].sourceEnd : amountEnd) !== nominal.span.end) continue;
           // An independent occurrence count is not a product name.
           // Require the complete residual nominal to be that exact Count,
           // without displacing qualified, registered or preparation objects.
-          if (!before.length && after.length && !binding.preparation && licensed.attachmentClass === "administration" &&
+          if (start === amountStart && after.length && !binding.preparation && licensed.attachmentClass === "administration" &&
               nominal.argument.role === AdviceArgumentRole.Object && !nominal.argument.authoredPhrase &&
               !hasAdviceArgumentFacts({ ...nominal.argument, quantity: undefined })) {
             const count = countFrequencyNominalAt(context, amountSign.span.end);
@@ -111,7 +115,10 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
             sign = { ...amountSign, synsem, fs: { ...amountSign.fs,
               features: { ...amountSign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
           }
-          if (before.length) sign = combineMeasuredNominal(context, sign, before, nominal.argument, "right", binding);
+          if (start < amountStart) {
+            before ??= context.tokens.slice(start, amountStart);
+            sign = combineMeasuredNominal(context, sign, before, nominal.argument, "right", binding);
+          }
           if (sign && after.length) sign = combineMeasuredNominal(context, sign, after, nominal.argument, "left", binding);
           if (sign) signs.push(sign);
         }
@@ -122,65 +129,91 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
 }
 
 
+interface MeasuredProduct {
+  earliestEnd: number;
+  byEnd: Map<number, AdviceArgument | undefined>;
+}
+
+const measuredProducts = new WeakMap<HpsgSign, MeasuredProduct | null>();
+
+/** A single measured Amount selects its complete product noun. Read
+ * actual source coverage once per signed head, including holes. Multiple
+ * compatible nouns ending at one boundary leave that boundary ambiguous. */
+function measuredProduct(sign: HpsgSign): MeasuredProduct | null {
+  const { dose, route } = sign.synsem.head;
+  const binding = dose?.actionBinding, amount = binding?.argument;
+  if (!binding || binding.nominal || binding.preparation || !amount?.span || !amount.quantity ||
+      !route?.productFormKey) return null;
+  const cached = measuredProducts.get(sign);
+  if (cached !== undefined) return cached;
+  const starts = new Set<number>(), ends = new Set<number>();
+  for (const token of sign.tokens) {
+    starts.add(token.sourceStart);
+    ends.add(token.sourceEnd);
+  }
+  let earliestEnd = Infinity;
+  for (const source of route.sourceRanges ?? (route.sourceRange ? [route.sourceRange] : []))
+    if (amount.span.end <= source.start && starts.has(source.start) && ends.has(source.end))
+      earliestEnd = Math.min(earliestEnd, source.end);
+  const byEnd = new Map<number, AdviceArgument | undefined>();
+  if (earliestEnd !== Infinity) for (const arg of binding.frame.args) {
+    const span = arg.span;
+    if (!span || arg.relation || !arg.quantity || span.start !== amount.span.start ||
+        arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme &&
+        arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material ||
+        !equalStructuredValues(arg.quantity, amount.quantity)) continue;
+    byEnd.set(span.end, byEnd.has(span.end) ? undefined : arg);
+  }
+  const result = byEnd.size ? { earliestEnd, byEnd } : null;
+  measuredProducts.set(sign, result);
+  return result;
+}
+
+function productLocation(sign: HpsgSign) {
+  const site = sign.synsem.valence.site, range = site?.range;
+  if (!site || !range || !(site.locativeGovernor || site.spatialRelation) ||
+      sign.tokens[0]?.sourceStart !== range.start || sign.tokens[sign.tokens.length - 1]?.sourceEnd !== range.end) return;
+  return range;
+}
+
 /** A measured product nominal keeps its selected locative Site daughter.
  * The Action licenses the complete nominal; actual Amount, product and Site
  * daughters own its source instead of treating that whole tail as an opaque noun. */
 export const MEASURED_PRODUCT_SITE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.action.measured-product-site",
+  daughterPorts: context => nativeDaughterPorts((sign, left) =>
+    adjacentEvidence(sign, left, !!context.options?.routeMap)),
   admission: "join",
   daughterRelation() {
-    // Nominal and Site must end at the same authored position. Preserve
-    // competing arguments at that position for quantity and owner checks.
     return {
-      left(sign) {
-        const binding = sign.synsem.head.dose?.actionBinding, ends: number[] = [];
-        if (binding && !binding.nominal && !binding.preparation && binding.argument.span &&
-            binding.argument.quantity && sign.synsem.head.route?.productFormKey) {
-          for (const arg of binding.frame.args) if (arg.quantity && !arg.relation &&
-              arg.span?.start === binding.argument.span.start) ends.push(arg.span.end);
-        }
-        return ends;
-      },
-      right(sign) {
-        const site = sign.synsem.valence.site;
-        return site?.range && (site.locativeGovernor || site.spatialRelation) ? site.range.end : -1;
-      },
+      left: sign => measuredProduct(sign) ?? -1,
+      right: sign => productLocation(sign) ?? -1,
       keys(value, left, emit) {
-        if (left) for (const end of value as number[]) emit(end);
-        else if (value !== -1) emit(value);
+        if (value === -1) return;
+        if (left) {
+          for (const [end, nominal] of (value as MeasuredProduct).byEnd) if (nominal) emit(end);
+        } else emit((value as TextRange).end);
       },
-      admits: (ends, end) => (ends as number[]).indexOf(end as number) >= 0
+      admits(product, site) {
+        if (product === -1 || site === -1) return false;
+        const { earliestEnd, byEnd } = product as MeasuredProduct, range = site as TextRange;
+        return earliestEnd <= range.start && !!byEnd.get(range.end);
+      }
     };
   },
   right: "site-sign",
   daughterKeys: [{ left: sign => !!sign.synsem.head.route?.productFormKey && !!sign.synsem.head.dose?.actionBinding }],
   combine(context, left, right) {
-    const dose = left.synsem.head.dose, binding = dose?.actionBinding;
-    const amount = binding?.argument, product = left.synsem.head.route;
-    const site = right.synsem.valence.site, location = site?.range;
-    if (!binding || binding.nominal || binding.preparation || !amount?.span || !amount.quantity ||
-        !product?.productFormKey || !site || !location || left.span.end !== right.span.start ||
-        !(site.locativeGovernor || site.spatialRelation) ||
-        right.tokens[0]?.sourceStart !== location.start ||
-        right.tokens[right.tokens.length - 1]?.sourceEnd !== location.end) return undefined;
-    const products = product.sourceRanges ?? (product.sourceRange ? [product.sourceRange] : []);
-    if (!products.some(source => amount.span!.end <= source.start && source.end <= location.start &&
-        left.tokens.some(token => token.sourceStart === source.start) &&
-        left.tokens.some(token => token.sourceEnd === source.end))) return undefined;
-    const nominals = binding.frame.args.filter(argument => {
-      const span = argument.span;
-      return span && !argument.relation && argument.quantity &&
-        (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
-         argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material) &&
-        span.start === amount.span!.start && span.end === location.end &&
-        equalStructuredValues(argument.quantity, amount.quantity);
-    });
-    if (nominals.length !== 1) return undefined;
+    const product = measuredProduct(left), range = productLocation(right);
+    if (!product || !range || left.span.end !== right.span.start || product.earliestEnd > range.start) return;
+    const nominal = product.byEnd.get(range.end);
+    if (!nominal) return;
+    const amount = left.synsem.head.dose!.actionBinding!.argument;
     const selected = combineSigns(left, right, context.deps, this.id);
     const selectedDose = selected?.synsem.head.dose, selectedBinding = selectedDose?.actionBinding;
     if (!selected || !selectedDose || !selectedBinding || selectedBinding.argument !== amount) return undefined;
     const synsem: HpsgSynsem = { ...selected.synsem, head: { ...selected.synsem.head,
-      dose: { ...selectedDose, actionBinding: { ...selectedBinding, nominal: nominals[0] } } } };
+      dose: { ...selectedDose, actionBinding: { ...selectedBinding, nominal } } } };
     return { ...selected, synsem, fs: { ...selected.fs,
       features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
   }

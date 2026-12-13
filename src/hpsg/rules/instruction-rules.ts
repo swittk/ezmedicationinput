@@ -9,11 +9,13 @@ import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumb
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
 import { selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
+import { isClockTimeArgument } from "../action-complements";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
-import { combineSigns, directRepeatAmount, unifySynsem } from "../unification";
-import { isLocalRepeatEvent } from "../cadence-argument";
+import { nativeDaughterPorts } from "../native-relation-admission";
+import { type UnificationFact, adjacentEvidence, combineSigns, directRepeatAmount, unifySynsem } from "../unification";
+import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
@@ -39,6 +41,7 @@ import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership"
 import { joinLocalizedTokens } from "../../locale-realization";
 import { coveringFrames, framesStartingAt, actionCandidatePositions, getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
+import { tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
 import { normalizeUnit } from "../../unit-lexicon";
@@ -199,6 +202,8 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
  * The negative marker/target is a separate authored occurrence from that head. */
 export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.instruction-site-ellipsis",
+  daughterPorts: context => nativeDaughterPorts((sign, left) =>
+    adjacentEvidence(sign, left, !!context.options?.routeMap)),
   admission: "join",
   daughterRelation() {
     // Preserve the ordered Site, explicit conjunction, ellipsis sources.
@@ -565,6 +570,7 @@ function withTreatmentPause(
  * selected head can assert a predicate when the phrase closes. */
 export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.procedure.elapsed-complement",
+  daughterPorts: () => nativeDaughterPorts(() => undefined),
   admission: "join",
   daughterRelation() {
     // Intrinsic durations select the actual argument by identity.
@@ -1013,8 +1019,15 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
     const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
       synsem, score: sign.score - (sign.tokens.length - tokens.length) });
     const results = readings ?? [];
+    // The selected Material can be a dictionary and an Action nominal.
+    // Share only the unification and its selected wording for this
+    // exact head and Event. Each proof keeps its own score and evidence.
+    const facts = daughters.length > 1 && canPlanNativeUnification(context.deps)
+      ? new WeakMap<object, UnificationFact | false>() : undefined;
     for (const daughter of daughters) {
-      const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement");
+      const event = facts && daughter.synsem.cont.eventSelections?.[0];
+      const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement",
+        undefined, undefined, undefined, undefined, undefined, event, facts);
       if (complete) results.push(complete);
     }
     return results;
@@ -1289,6 +1302,12 @@ function matchProceduralActionAt(
       // finding's tokens a second role as a medication indication.
       const finding = frame.predicate.semanticClass === "observe" && frame.args.some(arg =>
         arg.role === AdviceArgumentRole.Object && arg.relation === AdviceRelation.For);
+      // A selected point can close its own measured command even when
+      // a separate calendar stands between the quantity and the clock.
+      const terminalPoint = frame.polarity === AdvicePolarity.Negate ||
+        head?.definition.argumentParserConfig?.medicationConditionEffect && frame.args.length === 3
+        ? terminalWithholdingClock(context, frame) : undefined;
+      let measuredWarning: ReturnType<typeof selectedWithholdingDaughter>;
       // A provider's entire direct Object is one nominal. A bare Repeat
       // head could reanalyse its internal words as independent dose, time
       // or indication daughters. A Dose spanning that same Object remains
@@ -1340,8 +1359,48 @@ function matchProceduralActionAt(
             frame.args.length === 1 && binding?.frame === frame && binding.argument === frame.args[0] &&
             binding.argument.role === AdviceArgumentRole.Amount && binding.argument.span?.end === frame.span.end &&
             binding.argument.span.start === context.tokens[actionHead.span.end]?.sourceStart;
-          if (!counted && !measured) signs.push(actionHead);
-          if (nominal) signs.push(nominal);
+          // A withholding head that has selected a direct Object
+          // cannot release that nominal's own measure as an independent
+          // medication Dose. Complete registered names are indivisible too.
+          const target = head.definition.argumentParserConfig?.medicationConditionEffect &&
+            !durationOwner?.dose?.actionBinding && frame.args.some(argument =>
+              argument.role === AdviceArgumentRole.Object && !argument.relation && argument.span &&
+              argument.span.start === context.tokens[actionHead.span.end]?.sourceStart &&
+              (argument.quantity?.unit || medicationAmountAt(context, actionHead.span.end)?.unit ||
+                nominal && argument.span.end === context.tokens[nominal.span.end - 1].sourceEnd &&
+                  countedProcedureObject(context.tokens, actionHead.span.end, nominal.span.end, context.options)));
+          // A complete measured target and its clock restriction form
+          // one selected instruction. Its internal clock window cannot
+          // be offered to the prescription by a detached verb.
+          const window = head.definition.argumentParserConfig?.medicationConditionEffect &&
+            frame.args[0]?.role === AdviceArgumentRole.Amount && frame.args[0].quantity?.unit &&
+            frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase && arg.span &&
+              frame.args[0].span && arg.span.start >= frame.args[0].span.end);
+          // A local Repeat which selected a complete cadence
+          // cannot release that same Time through an argumentless head.
+          const localRepeat = frame.predicate.semanticClass === "repeat" &&
+            !frame.modality && !frame.polarity && frame.args.some(isCadenceArgument) &&
+            (frame.args.length === 2 && frame.args[0].role === AdviceArgumentRole.Site &&
+              !!frame.args[0].coding?.code && isCadenceArgument(frame.args[1]) ||
+             (head.definition.definesDose === false || head.definition.acceptsAmount === false) &&
+               frame.args.every(isCadenceArgument));
+          if (!counted && !measured && !target && !window && !localRepeat) signs.push(actionHead);
+          // A bare nominal cannot detach the selected calendar from its
+          // measured point or limit. Reuse that same signed daughter below.
+          if (nominal && target && !terminalPoint && (frame.args.length === 3 || frame.args.length === 2 &&
+              frame.args.some(a => a.role === AdviceArgumentRole.Time && !a.normalized)))
+            measuredWarning = selectedWithholdingDaughter(context, frame);
+          // A numeric Activity or unresolved Time fills its own governor
+          // even when the measured Object has a non-medication reading.
+          const numericComplement = nominal && target && frame.args.some(arg => {
+            if (arg.role !== AdviceArgumentRole.Activity && arg.role !== AdviceArgumentRole.Object &&
+                !(arg.role === AdviceArgumentRole.Time && !arg.normalized) || !arg.span ||
+                arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) return false;
+            const at = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", arg.span.start);
+            return context.tokens[at]?.kind === LexKind.Number && context.tokens[at].sourceStart === arg.span.start;
+          });
+          if (nominal && !numericComplement && !(target && terminalPoint) &&
+              !measuredWarning?.target.clockLimit && !measuredWarning?.target.incompleteClockWindow) signs.push(nominal);
         }
       }
       // A complete typed reference complement is an independent constituent
@@ -1488,14 +1547,24 @@ function matchProceduralActionAt(
           directiveFrames.push(next);
         }
       }
-      const terminalClock = directiveFrames.length === 1
-        ? terminalWithholdingClock(context, frame) : undefined;
-      const withholdingDaughters = directiveFrames.map(selected => selectedWithholdingDaughter(context, selected, false, terminalClock))
+      const terminalClock = directiveFrames.length === 1 ? terminalPoint : undefined;
+      const withholdingDaughters = directiveFrames.map(selected =>
+        selected === frame && measuredWarning || selectedWithholdingDaughter(context, selected, false, terminalClock))
         .filter((selected): selected is NonNullable<typeof selected> => Boolean(selected));
       const directiveRange = { start: frame.span.start, end: directiveFrames[directiveFrames.length - 1].span.end };
       let tokens = directiveFrames.length === 1 ? frameTokens(context, frame)
         : context.tokens.filter(token => directiveRange.start <= token.sourceStart && token.sourceEnd <= directiveRange.end);
       if (!tokens.length || tokens.some((token) => context.state.consumed.has(token.index))) continue;
+      // Retain a registered suffix on a directional clock before a
+      // predicate. The condition still needs its own complete finding.
+      const unit = tokens[tokens.length - 1];
+      if (unit.clockSuffixLength === 2 && unit.index + 2 < context.limit &&
+          context.tokens[unit.index + 1].original === "." && !context.state.consumed.has(unit.index + 1) &&
+          directiveFrames.length === 1 && frame.args.some(arg => isClockTimeArgument(arg) &&
+            arg.span?.end === unit.sourceEnd && arg.span.start < unit.sourceStart &&
+            (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) &&
+          intrinsicConditionMarkerAt(context, unit.index + 2))
+        tokens = tokens.concat(context.tokens[unit.index + 1]);
       // A coordinated unresolved material cannot be an independent
       // affirmative instruction under the preceding explicit prohibition.
       // Keep each complete reading of its actual connector and operand.
@@ -1564,6 +1633,11 @@ function matchProceduralActionAt(
         if (cadence) (selectedScheduleDaughters ??= []).push(cadence);
         if (meal) (selectedScheduleDaughters ??= []).push(meal);
       }
+      // An incomplete local hour has no executable schedule daughter.
+      // A separately selected weekday can still fill its own slot.
+      const pendingHour = withholdingDaughters.some(d => d.target.incompleteClockWindow)
+        ? frame.args.find(arg => arg.role === AdviceArgumentRole.Time && !arg.normalized &&
+            (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) : undefined;
       // Keep a selected course or preparation Time as an ordinary event/clock daughter.
       // The instruction retains its complete authored frame/text, while its
       // head tokens no longer hide the independently scoped temporal sign.
@@ -1573,7 +1647,7 @@ function matchProceduralActionAt(
       if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
           withholdingDaughters.some(daughter => !daughter.target.hasUnconsumedSource)) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
-        if (withholdingDaughters.length && argument === terminalClock) continue;
+        if (withholdingDaughters.length && (argument === terminalClock || argument === pendingHour)) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
         if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation) {
@@ -1596,12 +1670,14 @@ function matchProceduralActionAt(
               }
             }
           }
-          // Until governs the local weekday complement. Keep that selected
-          // governor with the head; only the nominal is an open daughter.
-          if (withholdingDaughters.length && argument.relation === AdviceRelation.Until)
+          // Under an endpoint or unresolved limit the warning selects
+          // the governor. Only its weekday nominal remains open.
+          if (withholdingDaughters.length && (argument.relation === AdviceRelation.Until ||
+              pendingHour && (argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.In)))
             temporalStart = nominalStart;
           const followingComplement = frame.args.some(candidate => candidate !== argument &&
-            candidate.role !== AdviceArgumentRole.Time && candidate.span &&
+            (candidate.role !== AdviceArgumentRole.Time || candidate === terminalClock || candidate === pendingHour) &&
+            candidate.span &&
             argument.span!.end <= candidate.span.start);
           if (withholdingDaughters.length || followingComplement) {
             let temporal: SelectedScheduleDaughterBuilder | undefined;

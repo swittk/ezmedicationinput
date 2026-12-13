@@ -1,6 +1,6 @@
 import { serializeCanonicalContext } from "../src/fhir";
 import { expect, it } from "vitest";
-import { formatSig, fromFhir, nextDueDosesDetailed, parseSig } from "../src/index";
+import { formatSig, fromFhir, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 
 const query = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-01T00:00:00Z", timeZone: "UTC", limit: 3 };
 
@@ -82,5 +82,31 @@ it.each([
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(JSON.stringify(input)).toBe(original);
     }
+  }
+});
+
+it.each([
+  ["Do not chew or shake twice daily", "BID", "do not shake twice daily", "ห้ามเขย่าวันละ 2 ครั้ง"],
+  ["Do not chew or shake daily for 5 days", "QD", "do not shake once daily for 5 days", "ห้ามเขย่าวันละครั้ง เป็นเวลา 5 วัน"],
+  ["Do not crush or shake every morning", "MORN", "do not shake every morning", "ห้ามเขย่าทุกเช้า"]
+])("retains the cadence on a coded second warning in %s", (source, time, en, th) => {
+  const result = parseSig(source, { locale: "en" });
+  const actions = result.meta.canonical.clauses[0].instructionGraph!.actions;
+  expect(actions.map(action => action.polarity)).toEqual(["negate", "negate"]);
+  expect(actions[1]).toMatchObject({
+    polaritySource: "shared", predicate: { lemma: "shake" },
+    args: expect.arrayContaining([expect.objectContaining({ role: "time", normalized: time })])
+  });
+  for (const row of [result.fhir[0], result.fhirNext.step![0].component![0]]) {
+    expect(row.additionalInstruction?.[1].coding).toContainEqual(expect.objectContaining({
+      system: "http://terminology.hl7.org/CodeSystem/v3-EntityHandling", code: "PSA"
+    }));
+  }
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir), toFhirR5Dosages(result.fhirNext)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    expect(nextDueDosesDetailed(input, query)).toEqual([]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(en);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
   }
 });

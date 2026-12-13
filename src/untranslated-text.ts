@@ -7,8 +7,8 @@ import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
-import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
-import { measureUnitTranslation, registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
+import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, administrationOwnsSourceDirections, retainsUnverifiedMemberText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
+import { measureUnitTranslation, qualifiedMethodWording, registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { translatedCadenceTime, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedClockWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { qualifiedSiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
@@ -31,7 +31,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { conditionWordingRelation, inlineTranslationCoversCondition, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, conditionDisplayTranslation, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { conditionWordingRelation, translatedCompoundBody, inlineTranslationCoversCondition, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, conditionDisplayTranslation, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalSigClause, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -69,7 +69,21 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   i18n?: Record<string, string>, sourceLocale?: string, selectedCoding?: FhirCoding): boolean {
   if (!value) return false;
   const text = value.text?.trim();
-  if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) return false;
+  if (kind === "method") {
+    const wording = qualifiedMethodWording(value, locale);
+    if (wording) return wording.retained &&
+      (wording.text !== text || !compatibleLocale(getPrimitiveLanguage(value._text) ?? sourceLocale, locale));
+  }
+  if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) {
+    if (kind !== "route") return false;
+    const shown = routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale);
+    if (!shown || typeof shown === "string" || shown.translatedTechnique) return false;
+    const selected = routeCodingForDisplay(value.coding, locale);
+    return shown.codingDisplay !== getPrimitiveTranslation(value._text, locale) &&
+      shown.codingDisplay !== getPrimitiveTranslation(selected?._display, locale) &&
+      shown.codingDisplay !== localizedValue(selected?.i18n, locale) &&
+      !compatibleLocale(getPrimitiveLanguage(selected?._display), locale);
+  }
   const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value) :
     kind === "route" ? routeCodingForDisplay(value.coding, locale) : undefined) ??
     value.coding?.[0]) as FhirCoding | undefined;
@@ -366,15 +380,26 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
   return Boolean(text && graph?.actions.length && graph.coverage?.complete && graph.sourceText.includes(text));
 }
 
+function untranslatedPeriodQualifier(period: CanonicalMeasure | undefined, locale: string): boolean {
+  const unit = (period as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement } | undefined)?._unit;
+  if (!unit?.extension?.length || measureUnitTranslation(period, locale)) return false;
+  const code = getQuantityDurationUnit(period);
+  return !!code && !!firstTranslationContent(unit, label => getQuantityDurationUnit({ unit: label }) !== code);
+}
+
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
+  if (untranslatedPeriodQualifier(boundary.displacement, locale) ||
+      untranslatedPeriodQualifier(boundary.displacementRange?.low, locale) ||
+      untranslatedPeriodQualifier(boundary.displacementRange?.high, locale)) return true;
   const context = boundary.contextCode, coding = boundaryContextCoding(boundary);
   const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
-  const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
+  const { context: event, whole, separateReference } = boundaryEventWording(boundary, coding, locale);
   // An unmeasured opening can be expressed by the whole occurrence label
   // alone. Its translation and the event's own translation are independent.
   if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange)
-    return !suppliedTranslation(locale, companion);
+    return !suppliedTranslation(locale, companion) || !!separateReference &&
+      !suppliedTranslation(locale, (boundary.contextReference as { _display?: FhirR6PrimitiveElement } | undefined)?._display);
   const registered = context?.text && instructionConceptDefinitionForWording(context.text.trim(), coding);
   if (!(registered && registeredTranslation(locale, registered.i18n)) &&
       untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
@@ -402,9 +427,7 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
     const periodUnit = limit.period?.value !== undefined && Number.isFinite(limit.period.value)
       ? getQuantityDurationUnit(limit.period) : undefined;
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
-    const period = limit.period as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined;
-    if (temporalWording && period?._unit?.extension?.length && !measureUnitTranslation(period, locale) &&
-        firstTranslationContent(period._unit, label => getQuantityDurationUnit({ unit: label }) !== periodUnit)) return true;
+    if (temporalWording && untranslatedPeriodQualifier(limit.period, locale)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
@@ -479,6 +502,8 @@ function untranslatedSpatialTarget(
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
+  // The first rate ratio can name the carrier even without a separate volume.
+  const carrierMaterial = a.carrierMaterial ?? syntax?.clinicalQuantity?.carrierMaterial?.text;
   // The graph's locale covers authored instructions. A separately supplied
   // method can have its own wording and its own language metadata.
   const methodLocale = graph && a.method?.text && compatibleLocale(sourceLocale, locale) &&
@@ -489,7 +514,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
-      a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
+      carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
       untranslatedCondition(a.predicate, locale, sourceLocale) ||
       untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||
@@ -507,9 +532,13 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       : missingCompanionWording(reference._display, locale))) return true;
   }
 
-  const sourceOnly = sourceOnlyAdministrationText(a);
+  // A rate without a duration may leave the authored directions alongside
+  // structured facts. Use the preview's ownership proof for that text.
+  const retainedDirections = sourceOnlyAdministrationText(a) ||
+    a.text?.trim() && (retainsUnverifiedMemberText(a, graph, a.text) ||
+      !administrationOwnsSourceDirections(a, graph, a.text));
   const memberText = a.provenance?.data._text as FhirR6PrimitiveElement | undefined;
-  if (sourceOnly && !suppliedTranslation(locale, memberText, undefined, sourceLocale)) return true;
+  if (retainedDirections && !suppliedTranslation(locale, memberText, undefined, sourceLocale)) return true;
   if (!a.text?.trim() && missingCompanionWording(memberText, locale)) return true;
 
   const patient = a.patientInstruction;
@@ -559,8 +588,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
       if (inlineTranslationCoversCondition(graph, relation, locale)) continue;
+      const wording = conditionWordingRelation(graph, relation);
+      if (translatedCompoundBody(wording, sourceLocale ?? "en", locale)) continue;
       if (!compatibleLocale(sourceLocale, locale) &&
-          instructionConditionRetainsAuthoredQualifier(conditionWordingRelation(graph, relation), sourceLocale ?? "en", locale)) return true;
+          instructionConditionRetainsAuthoredQualifier(wording, sourceLocale ?? "en", locale)) return true;
       if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;

@@ -1,0 +1,145 @@
+import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
+import { selectedActionOrigin } from "./action-binding";
+import { isCadenceArgument } from "../timing-coding";
+import type { HpsgClinicalAdjunctFeature } from "./signature";
+
+type Target = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+interface Occurrence {
+  positions?: number[];
+  cadence?: AdviceArgument;
+  site?: boolean;
+  nominal?: boolean;
+  amounts?: Set<AdviceArgument>;
+}
+
+/** One binding/closure only. Equal spans share eligibility, never frame order
+ * or arguments across spans. Only the first frame can own the cadence. */
+export class WithholdingSources {
+  private readonly spans = new Map<number, Map<number, Occurrence>>();
+  private readonly amounts = new Map<number, Map<string, AdviceArgument>>();
+  private readonly common = new Map<readonly TextRange[], Set<AdviceArgument> | true>();
+
+  constructor(ranges?: readonly TextRange[]) {
+    if (ranges) for (const range of ranges) this.add(range);
+  }
+
+  private add({ start, end }: TextRange): Occurrence {
+    let ends = this.spans.get(start);
+    if (!ends) this.spans.set(start, ends = new Map());
+    const row: Occurrence = {};
+    ends.set(end, row);
+    return row;
+  }
+
+  at({ start, end }: TextRange): Occurrence | undefined {
+    return this.spans.get(start)?.get(end);
+  }
+
+  /** The same immutable Action list serves every recipient of a calendar.
+   * Post original positions, so source list order can never select a
+   * different first frame. A missing source does not nominate any frame. */
+  private static readonly postings = new WeakMap<readonly AdviceFrame[], WithholdingSources>();
+  private readonly selections = new WeakMap<readonly TextRange[], {
+    first?: AdviceFrame; origins: Set<AdviceFrame>;
+  }>();
+
+  static selected(frames: readonly AdviceFrame[] | undefined, ranges: readonly TextRange[] | undefined) {
+    if (!frames?.length || !ranges?.length) return;
+    let sources = this.postings.get(frames);
+    if (!sources) {
+      sources = new WithholdingSources();
+      for (let i = 0; i < frames.length; i++) {
+        const span = frames[i].span;
+        const row = sources.at(span) ?? sources.add(span);
+        (row.positions ??= []).push(i);
+      }
+      this.postings.set(frames, sources);
+    }
+    let selection = sources.selections.get(ranges);
+    if (!selection) {
+      let first = frames.length;
+      const origins = new Set<AdviceFrame>(), seen = new Set<Occurrence>();
+      for (const range of ranges) {
+        const row = sources.at(range);
+        if (!row?.positions || seen.has(row)) continue;
+        seen.add(row);
+        first = Math.min(first, row.positions[0]);
+        for (const index of row.positions) origins.add(selectedActionOrigin(frames[index]));
+      }
+      selection = { first: first < frames.length ? frames[first] : undefined, origins };
+      sources.selections.set(ranges, selection);
+    }
+    return selection;
+  }
+
+  static covers(frames: readonly AdviceFrame[], ranges: readonly TextRange[]): boolean {
+    const sources = new WithholdingSources();
+    for (const frame of frames) sources.add(frame.span);
+    for (const range of ranges) if (!sources.at(range)) return false;
+    return true;
+  }
+
+  static nominal(frames: readonly AdviceFrame[]): WithholdingSources {
+    const sources = new WithholdingSources();
+    for (const frame of frames) {
+      let row = sources.at(frame.span);
+      if (!row) {
+        row = sources.add(frame.span);
+        row.cadence = frame.args.find(isCadenceArgument);
+      }
+      for (const argument of frame.args) {
+        const nominal = argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme;
+        if (nominal) row.nominal = true;
+        if (nominal || argument.role === AdviceArgumentRole.Site) row.site = true;
+        const q = argument.quantity;
+        if (!q || q.value === undefined || Number.isNaN(q.value) || !q.unit || q.range || q.comparator ||
+            !(argument.role === AdviceArgumentRole.Amount ||
+              nominal && (argument.conceptId === "medication-dose" || argument.conceptId === "product"))) continue;
+        // Intern the exact scalar pair once so intersections use a single key.
+        let units = sources.amounts.get(q.value);
+        if (!units) sources.amounts.set(q.value, units = new Map());
+        if (!units.has(q.unit)) units.set(q.unit, argument);
+        if (!row.amounts) row.amounts = new Set();
+        row.amounts.add(units.get(q.unit)!);
+      }
+    }
+    return sources;
+  }
+
+  supports(selected: Target, target: Target): boolean {
+    const ranges = selected.sourceActionRanges!;
+    if (selected.site) return ranges.every(range => this.at(range)?.site);
+    const dose = selected.dose!;
+    const amount = this.amounts.get(dose.value!)?.get(dose.unit!);
+    const shared = !!(target.members && target.clockRanges?.length && ranges === target.sourceActionRanges);
+    if (ranges.length === 1) {
+      const row = this.at(ranges[0]);
+      return !!(shared && row?.nominal || amount && row?.amounts?.has(amount));
+    }
+    // All selectors referencing this list have the same parent. A shared
+    // nominal licenses any dose at its own span only. Intersect the remaining
+    // distinct spans once, probing no more than the smaller set per step.
+    let common = this.common.get(ranges);
+    if (!common) {
+      common = true;
+      const seen = new Set<Occurrence>();
+      for (const range of ranges) {
+        const row = this.at(range);
+        if (row && (seen.has(row) || shared && row.nominal)) continue;
+        if (!row?.amounts) { common = new Set(); break; }
+        seen.add(row);
+        if (common === true) common = row.amounts;
+        else {
+          const keep = new Set<AdviceArgument>();
+          const other = row.amounts;
+          const smaller = common.size < other.size ? common : other;
+          for (const key of smaller) if (common.has(key) && other.has(key)) keep.add(key);
+          common = keep;
+          if (!common.size) break;
+        }
+      }
+      this.common.set(ranges, common);
+    }
+    return common === true || !!amount && common.has(amount);
+  }
+}

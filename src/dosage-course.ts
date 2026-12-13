@@ -899,9 +899,13 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
   const logic = value.extension?.find(extension =>
     extension.url === DOSAGE_CONDITION_R6_LOGIC_URL)?.extension
     ?.find(child => child.url === "predicate");
+  let state: Extract<MedicationCondition, { kind: "state" }> | undefined;
   if (logic) {
     const parsed = decodeConditionPredicate(logic);
-    if (isMedicationCondition(parsed)) return parsed;
+    if (isMedicationCondition(parsed)) {
+      if (parsed.kind !== "state" || parsed.finding || !value.details?.coding?.length) return parsed;
+      state = parsed;
+    }
     // The original extension remains attached when its meaning is unfamiliar.
   }
   let problem = value.details?.text ?? value.details?.coding?.find(coding => coding.display)?.display;
@@ -942,12 +946,20 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
       }
       const stateName = problem ?? finding?.code;
       if (!stateName) continue;
+      const expected = value.operation === "ne" ? !value.valueBoolean : value.valueBoolean;
+      // The logic can add wording while the same observation carries its
+      // finding only in native details. Keep the decoded predicate intact.
+      if (state) {
+        if (finding && state.name === stateName && state.expected === expected) state.finding = finding;
+        return state;
+      }
       return {
-        kind: "state", name: stateName, expected: value.operation === "ne" ? !value.valueBoolean : value.valueBoolean,
+        kind: "state", name: stateName, expected,
         text: value.text ?? stateName, ...(finding ? { finding } : {})
       };
     }
   }
+  if (state) return state;
   if (value.valueQuantity?.value !== undefined && value.operation && name &&
     ["gt", "ge", "lt", "le", "eq", "ne"].indexOf(value.operation) >= 0) {
     return {

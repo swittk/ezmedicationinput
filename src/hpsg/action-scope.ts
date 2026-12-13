@@ -1,11 +1,16 @@
+import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
+export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
+import { isClockTimeArgument } from "./action-complements";
 import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules";
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { getMedicationInstructionConcept, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
-import { hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
-import { clinicalDurationAt, TIMED_COUNSEL_OBJECTS, normalizeTokenLower, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
+import { hasDayOfWeekMeaning, hasEventTimingMeaning, hasTimingAbbreviationMeaning, hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
+import { LexKind } from "../lexer/token-types";
+import { actionMatchAt } from "../instruction-action-parser";
+import { clinicalDurationAt, TIMED_COUNSEL_OBJECTS, normalizeTokenLower, coordinationConnectorKind, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope, isFollowUpAction } from "./action-directives";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -14,7 +19,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -565,20 +570,12 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
     }
   }
   const result: HpsgInstructionAmount[] = [];
+  const positions = new ActionArgumentIndex();
   const add = (member: HpsgInstructionAmount) => {
     const binding = member.dose.actionBinding;
     if (!binding) return;
-    const bindingOrigin = selectedActionOrigin(binding.frame);
-    let index = -1;
-    for (let i = 0; i < result.length; i++) {
-      const priorBinding = result[i].dose.actionBinding;
-      if (priorBinding && priorBinding.argument === binding.argument &&
-          selectedActionOrigin(priorBinding.frame) === bindingOrigin) {
-        index = i;
-        break;
-      }
-    }
-    if (index < 0) result.push(member);
+    const index = positions.add(selectedActionOrigin(binding.frame), binding.argument, result.length);
+    if (index === undefined) result.push(member);
     else if (member.dose !== result[index].dose) result[index] = {
       dose: binding.administration || !result[index].dose.actionBinding?.administration ? member.dose : result[index].dose,
       method: member.method ?? result[index].method
@@ -653,7 +650,7 @@ function timedCounselObject(action: AdviceFrame, sign: HpsgSign): boolean {
  * its Amount. A direct reference on a single member remains open.
  * Never copy the Dose into the action's argument list or schedule. */
 export function selectedReviewOnlyFollowUp(
-  sign: HpsgSign, actions: readonly AdviceFrame[]
+  sign: HpsgSign, actions: readonly AdviceFrame[], options?: ParseOptions
 ): true | undefined {
   const { synsem } = sign;
   const dose = synsem.head.dose, binding = dose?.actionBinding;
@@ -715,6 +712,15 @@ export function selectedReviewOnlyFollowUp(
     // Its quantity cannot discharge a full supply calculation, nor
     // does it independently license a second administration.
     const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
+    // Only a dose-eligible Repeat can select the prior Amount through
+    // a qualified Site and its own interval. Keep the optional quantity
+    // open without scheduling the preceding Immediate again.
+    const site = action.args[0], time = prnTime ?? action.args[1];
+    if (prior && prior.end <= action.span.start && site?.role === AdviceArgumentRole.Site && site.coding?.code &&
+        time && isCadenceArgument(time) && (guarded || prnTime === time || choice && cadence === time ||
+          scope && time.span && scope.condition.sourceEnd <= time.span.start &&
+          predicateSelectsRepeat(action, scope.condition)) &&
+        (!options?.instructionActionMap || acceptsElidedRepeatDose(frameActionDefinition(action, options)))) return true;
     // A coded head inside a single qualified reference establishes
     // a dosage obligation, never the identity of the whole Object.
     const object = action.args[0], parts = object?.components;
@@ -819,10 +825,20 @@ export function mergeInstructionReferences(
   if (!left?.length) return right;
   if (!right?.length) return left;
   const result = left.slice();
-  for (const reference of right) if (!result.some(prior =>
-      selectedActionOrigin(prior.frame) === selectedActionOrigin(reference.frame) && prior.argument === reference.argument))
-    result.push(reference);
+  const seen = new ActionArgumentIndex();
+  for (const prior of left) seen.add(selectedActionOrigin(prior.frame), prior.argument);
+  for (const reference of right) {
+    if (seen.add(selectedActionOrigin(reference.frame), reference.argument) === undefined) result.push(reference);
+  }
   return result;
+}
+
+function referenceOrigins(target: HpsgSynsem): Set<AdviceFrame> | undefined {
+  const references = target.valence.instructionReferences;
+  if (!references?.length) return;
+  const owners = new Set<AdviceFrame>();
+  for (const reference of references) owners.add(selectedActionOrigin(reference.frame));
+  return owners;
 }
 
 /** A selected Activity referring to administration binds to one actual earlier
@@ -832,7 +848,7 @@ export function referencedAdministrationDaughter(
   actions: readonly AdviceFrame[] | undefined
 ): HpsgInstructionAmount | undefined {
   if (!amounts || amounts.length < 2 || !actions?.length) return undefined;
-  const references: Array<{ source: TextRange; owner?: AdviceFrame }> = [];
+  const references: AdministrationReference[] = [];
   for (const source of [left, right]) {
     for (const reference of source.valence.instructionReferences ?? [])
       references.push({ source: reference.sourceRange, owner: reference.frame });
@@ -845,25 +861,94 @@ export function referencedAdministrationDaughter(
           references.push({ source: argument.span, owner: event.owner });
       }
   }
+  if (!references.length) return;
+  const first = new Map<AdviceFrame, AdviceFrame>();
+  for (const frame of actions) {
+    const origin = selectedActionOrigin(frame);
+    if (!first.has(origin)) first.set(origin, frame);
+  }
+  // An owner has to carry an Amount itself. Earlier eligible Amounts
+  // are occurrences, so a second one from the same origin is ambiguous.
+  const measured = new Set<AdviceFrame>();
+  const prior = new Map<AdviceFrame, HpsgInstructionAmount | null>();
+  for (const member of amounts) {
+    const binding = member.dose.actionBinding!;
+    const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+    measured.add(owner);
+    if (member.method && owner.polarity !== AdvicePolarity.Negate && first.has(owner))
+      prior.set(owner, prior.has(owner) ? null : member);
+  }
+  // Only zero, one, or multiple predecessors are observable. Keep the
+  // three owners with earliest ends. One can be the reference
+  // owner itself, which does not count toward the other two.
+  const earliest: AdviceFrame[] = [];
+  for (const owner of prior.keys()) {
+    let at = earliest.length;
+    while (at && earliest[at - 1].span.end > owner.span.end) at--;
+    if (at < 3) {
+      earliest.splice(at, 0, owner);
+      if (earliest.length > 3) earliest.pop();
+    }
+  }
+  if (!earliest.length) return;
+  const implicit = references.filter(reference => !reference.owner);
+  if (implicit.length) selectActivityOwners(implicit, actions);
   for (const reference of references) {
-    const source = reference.source;
-    const owner = reference.owner ? actions.find(frame => selectedActionOrigin(frame) === selectedActionOrigin(reference.owner!))
-      : actions.find(frame => frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
-      (argument.conceptId === "medication-administration" || argument.coding?.code === "18629005" &&
-        argument.coding.system === "http://snomed.info/sct") && argument.span &&
-      source.start <= argument.span.start && argument.span.end <= source.end));
+    const owner = reference.owner ? first.get(selectedActionOrigin(reference.owner)) : reference.selected;
     if (!owner || owner.polarity === AdvicePolarity.Negate) continue;
     const origin = selectedActionOrigin(owner);
-    if (!amounts.some(member => selectedActionOrigin(member.dose.actionBinding!.administration ??
-        member.dose.actionBinding!.frame) === origin)) continue;
-    const prior = amounts.filter(member => {
-      const binding = member.dose.actionBinding!, frame = selectedActionOrigin(binding.administration ?? binding.frame);
-      return frame !== origin && frame.span.end <= origin.span.start && member.method &&
-        frame.polarity !== AdvicePolarity.Negate && actions.some(action => selectedActionOrigin(action) === frame);
-    });
-    if (prior.length === 1) return prior[0];
+    if (!measured.has(origin)) continue;
+    let chosen: HpsgInstructionAmount | null | undefined;
+    for (const other of earliest) {
+      if (other === origin || other.span.end > origin.span.start) continue;
+      if (chosen) { chosen = null; break; }
+      chosen = prior.get(other);
+      if (!chosen) break;
+    }
+    if (chosen) return chosen;
   }
-  return undefined;
+}
+
+interface AdministrationReference {
+  source: TextRange;
+  owner?: AdviceFrame;
+  selected?: AdviceFrame;
+}
+
+/** An Event without a named owner selects the first Action having an
+ * Activity wholly inside its source. Sweep starts from right to left.
+ * Each subtree records the least eligible end in declaration order.
+ * Crossing and duplicate intervals never require enumerating matches. */
+function selectActivityOwners(references: AdministrationReference[], actions: readonly AdviceFrame[]) {
+  const spans: { start: number; end: number; index: number }[] = [];
+  for (let index = 0; index < actions.length; index++) for (const argument of actions[index].args) {
+    if (argument.role === AdviceArgumentRole.Activity && argument.span &&
+        (argument.conceptId === "medication-administration" ||
+          argument.coding?.code === "18629005" && argument.coding.system === "http://snomed.info/sct"))
+      spans.push({ start: argument.span.start, end: argument.span.end, index });
+  }
+  if (!spans.length) return;
+  spans.sort((a, b) => b.start - a.start);
+  references.sort((a, b) => b.source.start - a.source.start);
+  let width = 1;
+  while (width < actions.length) width *= 2;
+  const ends = new Array<number>(2 * width).fill(Infinity);
+  let i = 0;
+  for (const reference of references) {
+    const { start, end } = reference.source;
+    while (i < spans.length && spans[i].start >= start) {
+      const span = spans[i++];
+      for (let node = width + span.index; node && span.end < ends[node]; node = Math.floor(node / 2))
+        ends[node] = span.end;
+    }
+    if (ends[1] > end) continue;
+    let node = 1;
+    while (node < width) {
+      node *= 2;
+      if (ends[node] > end) node++;
+    }
+    reference.selected = actions[node - width];
+  }
 }
 
 export interface SelectedActionScope {
@@ -2221,10 +2306,10 @@ export function conditionTargetIsAdministration(
   target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false,
   predicate?: HpsgSynsem["valence"]["instructionCondition"]
 ): boolean {
+  const referenced = frames.length ? referenceOrigins(target) : undefined;
   if (frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
-      target.valence.instructionReferences?.some(reference =>
-        selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return false;
+      referenced?.has(selectedActionOrigin(frame)))) return false;
   const dose = target.head.dose, binding = dose?.actionBinding;
   const method = target.head.method, schedule = target.head.schedule;
   if (binding?.preparation && !binding.administration && binding.frame.predicate.semanticClass === "prepare") return false;
@@ -2253,6 +2338,7 @@ export function conditionTargetIsAdministration(
   if (!method && !frames.length && schedule && schedule.attachmentClass !== "procedure" &&
       schedule.sourceRanges?.length)
     return Boolean(schedule.frequency !== undefined || schedule.period !== undefined ||
+      predicate?.prnReading?.conditional && medicationLimit(schedule) ||
       schedule.timeOfDay?.length || schedule.when?.length || schedule.activityTiming?.length);
   // A selected directive can carry a measured administration even when the
   // Method/Dose daughters were not selected. Its own independent cadence
@@ -2338,21 +2424,104 @@ export function measuredRepeat(s: HpsgSynsem, options?: ParseOptions): AdviceFra
   return owner;
 }
 
-/** An overt intervening guard closes its own recipient. Follow the
- * selected occurrences so a predecessor inside that guard still counts.
- * A PRN interpretation without an actual scope remains available. */
+type GuardScopes = NonNullable<HpsgSynsem["cont"]["scopedAdministrations"]>;
+type Occurrences = ReturnType<typeof selectedActionOccurrences>;
+
+function currentRecipients(condition: HpsgConditionFeature, occurrences: Occurrences) {
+  const recipients = new Set<AdviceFrame>();
+  for (const frame of condition.frames) {
+    const current = occurrences.current(frame);
+    if (current) recipients.add(current);
+  }
+  return recipients;
+}
+
+/** The furthest start (or earliest end) outside the selected recipients
+ * witnesses an intervening action. Every skipped action must be an
+ * explicit recipient, even if the lexical inventory repeats a frame. */
+function separatesRecipients(scopes: GuardScopes, actions: AdviceFrame[]) {
+  const occurrences = selectedActionOccurrences(actions);
+  const positions = [];
+  for (const frame of new Set(actions)) positions.push({ frame, start: frame.span.start, end: frame.span.end });
+  const latest = positions.slice().sort((a, b) => b.start - a.start);
+  const earliest = positions.sort((a, b) => a.end - b.end);
+  for (const { condition } of scopes) {
+    if (!condition.predicate || !condition.frames.length) continue;
+    const before = condition.targetEnd <= condition.sourceStart;
+    const after = condition.sourceEnd <= condition.targetStart;
+    if (!before && !after) continue;
+    const owners = currentRecipients(condition, occurrences);
+    if (!owners.size) continue;
+    if (before) for (const { frame, start } of latest) {
+      if (start < condition.sourceEnd) break;
+      if (!owners.has(frame)) return true;
+    }
+    if (after) for (const { frame, end } of earliest) {
+      if (end > condition.sourceStart) break;
+      if (!owners.has(frame)) return true;
+    }
+  }
+  return false;
+}
+
+interface GuardWitness {
+  start: number;
+  owners: ReadonlySet<AdviceFrame>;
+}
+interface RecipientGuards {
+  witnesses: GuardWitness[];
+  excluding?: Map<AdviceFrame, number>;
+}
+const guardRecipients = new WeakMap<GuardScopes, WeakMap<Occurrences, Map<AdviceFrame, RecipientGuards>>>();
+
+/** Project only the preposed guards of each actual selected recipient.
+ * Resolve predecessors before indexing. No marker or admission decision
+ * is stored here. */
+function preposedGuards(scopes: GuardScopes, occurrences: Occurrences) {
+  let readings = guardRecipients.get(scopes);
+  if (!readings) guardRecipients.set(scopes, readings = new WeakMap());
+  const prior = readings.get(occurrences);
+  if (prior) return prior;
+  const byRecipient = new Map<AdviceFrame, RecipientGuards>();
+  const candidates = [];
+  for (const { condition } of scopes) {
+    const owners = currentRecipients(condition, occurrences);
+    if (owners.size) candidates.push({ start: condition.sourceStart, end: condition.sourceEnd, owners });
+  }
+  candidates.sort((a, b) => b.start - a.start);
+  for (const witness of candidates) {
+    for (const owner of witness.owners) {
+      if (witness.end > owner.span.start) continue;
+      let row = byRecipient.get(owner);
+      if (!row) byRecipient.set(owner, row = { witnesses: [] });
+      row.witnesses.push(witness);
+    }
+  }
+  readings.set(occurrences, byRecipient);
+  return byRecipient;
+}
+
+/** An overt intervening guard closes its own recipient. The latest
+ * such guard decides unless it also selects the left conjunct. Only
+ * actual co-owners can require an earlier witness. */
 export function independentlyGuardedConjunct(
-  scopes: NonNullable<HpsgSynsem["cont"]["scopedAdministrations"]>,
-  occurrences: ReturnType<typeof selectedActionOccurrences>,
+  scopes: GuardScopes, occurrences: Occurrences,
   range: TextRange, left: AdviceFrame, right: AdviceFrame
 ): boolean {
   if (left.span.end > range.start) return false;
-  for (const { condition } of scopes) {
-    if (range.end <= condition.sourceStart && condition.sourceEnd <= right.span.start &&
-        condition.frames.some(frame => occurrences.current(frame) === right) &&
-        !condition.frames.some(frame => occurrences.current(frame) === left)) return true;
+  const row = preposedGuards(scopes, occurrences).get(right);
+  if (!row || range.end > row.witnesses[0].start) return false;
+  if (!row.witnesses[0].owners.has(left)) return true;
+  let last = row.excluding?.get(left);
+  if (last === undefined) {
+    last = -Infinity;
+    for (const witness of row.witnesses) if (!witness.owners.has(left)) {
+      last = witness.start;
+      break;
+    }
+    (row.excluding ??= new Map()).set(left, last);
   }
-  return false;
+  return range.end <= last;
 }
 
 /** A complete calendar prohibition and an independent follow-up have
@@ -2384,16 +2553,6 @@ function calendarFollowUp(target: HpsgSynsem, end: number): boolean {
   return false;
 }
 
-/** A strong delimiter owns the clause boundary. Only an explicitly
- * licensed measurement may interpret a period across its consequent. */
-export function hardConditionDelimiter(token: HpsgSign["tokens"][number]): boolean {
-  return /^[;.!?]$/u.test(token.original);
-}
-
-export function conditionTargetToken(token: HpsgSign["tokens"][number]): boolean {
-  return !/^[,;.!?:]$/u.test(token.original);
-}
-
 // A medication indication can share wording with an instruction
 // predicate. The registered predicate and a clinical guard each have
 // their own license. A plain indication requires an administration
@@ -2407,6 +2566,28 @@ export function permitsIndicationCadence(frame: AdviceFrame): boolean {
   return frame.predicate.semanticClass === "repeat" || frame.polarity === AdvicePolarity.Negate;
 }
 
+/** A clock abbreviation can precede a complete clinical finding.
+ * Each leaf of a coordinated finding needs its own lexical evidence. */
+function completeClockFinding(finding: NonNullable<HpsgConditionFeature["predicate"]>): boolean {
+  if (!("operator" in finding)) return !!finding.measurement || hasAdviceArgumentFacts(finding);
+  if (finding.operands.length < (finding.operator === "not" ? 1 : 2)) return false;
+  for (const operand of finding.operands) if (!completeClockFinding(operand)) return false;
+  return true;
+}
+
+// Keep a selected, explicitly marked state in its author's words. An
+// uncoded predicate cannot consume a dose, timing or separate directive.
+function uncodedClockState(tokens: HpsgSign["tokens"], start: number, end: number, options?: ParseOptions): boolean {
+  if (start >= end) return false;
+  for (let i = start; i < end; i++) {
+    const token = tokens[i];
+    if (token.kind !== LexKind.Word || hasDayOfWeekMeaning(token) ||
+        hasTimingAbbreviationMeaning(token) || hasEventTimingMeaning(token) ||
+        actionMatchAt(tokens, i, options) || hasCadenceOrLimit({ tokens, options }, i)) return false;
+  }
+  return true;
+}
+
 export function selectedInstructionCondition(
   conditionSign: HpsgSign, targetSign: HpsgSign,
   sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
@@ -2414,6 +2595,7 @@ export function selectedInstructionCondition(
 ): HpsgConditionFeature | undefined {
   const daughter = conditionSign.synsem.valence.instructionCondition;
   if (!daughter || targetSign.synsem.valence.instructionCondition) return undefined;
+  if ((!sourceTokens || conditionSourceCanSeparate(sourceTokens)) && nonlocalConditionTarget(targetSign)) return undefined;
   if (!daughter.predicate) {
     // Outside an antecedent-bearing guard an anaphoric alternative can
     // govern communication, but it cannot license a medication choice.
@@ -2427,44 +2609,48 @@ export function selectedInstructionCondition(
         actions[0].span.start !== targetSign.tokens[0]?.sourceStart ||
         actions[0].span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd) return undefined;
   }
-  // Periods inside selected clock, calendar and quantity arguments
-  // do not separate the clauses. A terminal stop remains a boundary.
-  const argumentPeriod = (token: HpsgSign["tokens"][number]) => {
-    if (token.original !== ".") return false;
-    // Nominal trimming can leave the final stop outside the displayed
-    // argument. Require its actual clock unit and the same selected Hold.
-    const index = targetSign.tokens.indexOf(token) - 1, unit = targetSign.tokens[index];
-    const abbreviation = dottedDoseUnitAt(targetSign.tokens, index);
-    if (abbreviation && targetSign.synsem.valence.instructionActions?.some(frame =>
-        frame.span.end > token.sourceEnd && frame.args.some(arg =>
-          arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit === abbreviation &&
-          arg.span?.end === token.sourceEnd && arg.span.start < unit.sourceStart))) return true;
-    if (unit?.clockSuffixLength === 2 && targetSign.synsem.valence.instructionWithholding?.some(member =>
-        member.target.timeOfDay?.length === 1 && member.frame.span.end > token.sourceEnd &&
-        member.frame.args.some(argument =>
-          (argument.role === AdviceArgumentRole.Time || argument.conceptId === "medication-dose") &&
-          argument.span?.end === unit.sourceEnd))) return true;
-    const calendar = targetSign.synsem.head.schedule;
-    if ((calendar?.unresolvedCalendar || calendar?.calendarEvents?.length || calendar?.boundsStart || calendar?.boundsEnd) &&
-        calendar.sourceRanges?.some(range => range.start < token.sourceStart && token.sourceEnd <= range.end))
-      return true;
-    return targetSign.synsem.valence.instructionActions?.some(frame =>
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase && arg.span &&
-        arg.span.start < token.sourceStart && token.sourceEnd <= arg.span.end &&
-        selectedActionOrigin(frame).args.indexOf(arg) >= 0));
-  };
+  // A fronted indication after a command boundary can select its
+  // own limit without borrowing the preceding Amount. A unit
+  // abbreviation still allows the first head to take a postfix PRN.
+  const { dose: nominal, method } = targetSign.synsem.head;
+  const start = conditionSign.span.start;
+  const before = sourceTokens?.[start - 1], precedingUnit = sourceTokens?.[start - 2];
+  const initial = start === 0 || targetSign.span.start === 0 ||
+    start < targetSign.span.start && !!daughter.prnReading?.conditional && !!before &&
+    hardConditionDelimiter(before) && !(before.original === "." && precedingUnit && sourceTokens &&
+      (precedingUnit.clockSuffixLength === 2 || precedingUnit.dottedCanonical || dottedDoseUnitAt(sourceTokens, start - 2)));
+  if (initial && nominal?.occurrenceMaximum && !nominal.actionBinding && !method) return undefined;
   const members = targetSign.tokens.filter(conditionTargetToken);
   // A signed or measured action owns the period of its selected clock unit.
-  // A complete trailing finding can close that instruction. An opaque
-  // tail or a predicate with a following consequent cannot prove this.
+  // A trailing finding can close that instruction. A predicate with
+  // a following consequent belongs to that consequent instead.
   const endToken = targetSign.tokens[targetSign.tokens.length - 1];
   const finding = daughter.predicate;
-  const terminalPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
-    sourceTokens && (!sourceTokens[conditionSign.span.end] || /^[;.!?]$/u.test(sourceTokens[conditionSign.span.end].original));
-  const clockPeriod = terminalPeriod && finding && !("operator" in finding) &&
-    (finding.measurement || hasAdviceArgumentFacts(finding)) &&
-    targetSign.synsem.valence.temporal?.clocks?.some(clock => clock.owner &&
-      (targetSign.synsem.valence.instructionWithholding?.some(member => member.frame === clock.owner) ||
+  const boundary = conditionSign.span.end;
+  const following = sourceTokens?.[boundary];
+  const period = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart;
+  const terminalPeriod = period && !!sourceTokens && (!following || hardConditionDelimiter(following));
+  // An overt conjunction before a registered action starts the next
+  // conjunct. A bare action may instead be this condition's consequent.
+  const beforeAction = period && sourceTokens && following &&
+    coordinationConnectorKind(normalizeTokenLower(following)) === "conjunction" &&
+    boundary + 1 < sourceTokens.length && actionMatchAt(sourceTokens, boundary + 1, options);
+  const closedFinding = (terminalPeriod || beforeAction) && finding && (completeClockFinding(finding) ||
+    daughter.clinicalCondition && sourceTokens &&
+    uncodedClockState(sourceTokens, conditionSign.span.start + 1, boundary, options));
+  // A selected directional Time can be internal to the Action.
+  // Its suffix belongs to that action even without a Schedule daughter.
+  const unit = targetSign.tokens[targetSign.tokens.length - 2];
+  const directedClock = closedFinding && unit?.clockSuffixLength === 2 &&
+    targetSign.synsem.valence.instructionActions?.some(action => action.span.end === unit.sourceEnd &&
+      action.args.some(arg => isClockTimeArgument(arg) && arg.span?.end === unit.sourceEnd &&
+        (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)));
+  const boundaryClocks = targetSign.choiceClockStops ?? targetSign.synsem.valence.temporal?.clocks;
+  const clockPeriod = closedFinding &&
+    boundaryClocks?.some(clock => clock.owner &&
+      (targetSign.synsem.valence.instructionWithholding?.some(member => member.frame === clock.owner ||
+         member.target.dose && member.target.timeOfDay?.length === 1 && clock.values.length === 1 &&
+         member.target.timeOfDay[0] === clock.values[0] && selectedActionOrigin(member.frame) === selectedActionOrigin(clock.owner!)) ||
        targetSign.synsem.head.dose?.actionBinding && targetSign.synsem.valence.instructionActions?.length === 1 &&
        (daughter.clinicalGuard || daughter.prnReading?.conditional) &&
        conditionTargetIsAdministration(targetSign.synsem, [clock.owner], false, daughter)) &&
@@ -2475,7 +2661,6 @@ export function selectedInstructionCondition(
   // period immediately before a postfix PRN and its cadence or maximum.
   const binding = targetSign.synsem.head.dose?.actionBinding;
   const amount = binding?.argument;
-  const boundary = conditionSign.span.end;
   const quantityPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
     daughter.prnReading?.conditional && binding && !binding.preparation && amount?.quantity?.unit &&
     (amount.span?.end === endToken.sourceEnd &&
@@ -2483,7 +2668,7 @@ export function selectedInstructionCondition(
       targetSign.tokens[targetSign.tokens.length - 2]?.dottedCanonical &&
       targetSign.synsem.valence.temporal?.recurrenceRanges?.some(range => range.end === endToken.sourceEnd)) &&
     (terminalPeriod || sourceTokens && hasCadenceOrLimit({ tokens: sourceTokens, options }, boundary));
-  const first = members[0], last = quantityPeriod || clockPeriod || terminalPeriod && argumentPeriod(endToken)
+  const first = members[0], last = quantityPeriod || directedClock || clockPeriod || terminalPeriod && selectedFinalArgumentPeriod(targetSign)
     ? endToken : members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
   // An alternative marker introduces its following consequent. Its selected
@@ -2513,8 +2698,8 @@ export function selectedInstructionCondition(
   // both indications with the same administration.
   if (marker) {
     const range = marker.sourceRange;
-    if (!range || !daughter.prnReading || last.sourceEnd !== range.end ||
-        range.end > daughter.sourceStart) return undefined;
+    if (!conditionCanCloseMarker(daughter.sourceStart, !!daughter.prnReading, range?.end ?? null) ||
+        !range || last.sourceEnd !== range.end) return undefined;
     const partner = marker.coordination === "conjunction"
       ? targetSign.synsem.head.schedule?.sourceRanges?.some(r =>
           first.sourceStart <= r.start && r.end <= range.start)
@@ -2548,13 +2733,7 @@ export function selectedInstructionCondition(
   }
   // A complete separate sentence cannot become this condition's target merely
   // because it was composed with the adjacent instruction earlier in the chart.
-  if (targetSign.tokens.some(token => /^[;.!?]$/u.test(token.original) &&
-      first.sourceStart < token.sourceStart && token.sourceEnd < last.sourceEnd &&
-      !targetSign.synsem.valence.temporal?.clocks?.some(clock =>
-        clock.sourceRange.start <= token.sourceStart && token.sourceEnd <= clock.sourceRange.end) &&
-      !targetSign.synsem.valence.temporal?.doseRanges?.some(range =>
-        range.start <= token.sourceStart && token.sourceEnd <= range.end) &&
-      !argumentPeriod(token))) return undefined;
+  if (nonlocalConditionTarget(targetSign, last.sourceEnd, !!terminalPeriod)) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
   const coordinations = targetSign.synsem.valence.instructionCoordinations;
   const directives = targetSign.synsem.valence.instructionDirectives;
@@ -2607,14 +2786,17 @@ export function selectedInstructionCondition(
         end < sourceTokens.length && !/^[;.!?]$/u.test(sourceTokens[end].original)) return undefined;
   }
   if (!actions.length && !targetSign.synsem.head.dose) {
-    // A fronted predicate may form a guarded timing daughter for coordination.
-    // A postfix condition still requires its action or Amount; an adjacent
-    // procedure clock alone cannot become a medication target.
-    if (!opaqueTarget && !conditionTargetIsAdministration(targetSign.synsem, actions) ||
-        daughter.sourceEnd > first.sourceStart) return undefined;
+    // The medication limit itself supplies the consequent in
+    // either order. A bare procedure clock still cannot be a PRN target.
+    const indicatedLimit = initial && !!daughter.prnReading?.conditional &&
+      medicationLimit(targetSign.synsem.head.schedule);
+    const preposed = daughter.sourceEnd <= first.sourceStart;
+    if (!opaqueTarget && !conditionTargetIsAdministration(targetSign.synsem, actions, preposed,
+        indicatedLimit ? daughter : undefined) ||
+        !preposed && !indicatedLimit) return undefined;
     // With no overt medication head, an actual consequent delimiter separates
     // its timing from an event still inside the predicate ("if fever after dinner").
-    let consequent = false;
+    let consequent = indicatedLimit;
     for (let side = 0; side < 2 && !consequent; side++) {
       const sign = side ? targetSign : conditionSign;
       for (const token of sign.tokens) if (/^[,:]$/u.test(token.original) &&
@@ -2655,20 +2837,7 @@ export function selectedInstructionCondition(
     // reach back across it. Fronted guards and nested predicates on a
     // single action still compose normally.
     if (actions.length > 1 && daughter.predicate && !daughter.alternative &&
-        last.sourceEnd <= daughter.sourceStart) {
-      const occurrences = selectedActionOccurrences(actions);
-      for (const { condition } of nested) {
-        if (!condition.predicate || !condition.frames.length) continue;
-        const before = condition.targetEnd <= condition.sourceStart;
-        const after = condition.sourceEnd <= condition.targetStart;
-        if ((!before && !after) || !condition.frames.some(frame => occurrences.current(frame))) continue;
-        for (const other of actions) {
-          if ((before && condition.sourceEnd <= other.span.start ||
-              after && other.span.end <= condition.sourceStart) &&
-              !condition.frames.some(frame => occurrences.current(frame) === other)) return undefined;
-        }
-      }
-    }
+        last.sourceEnd <= daughter.sourceStart && separatesRecipients(nested, actions)) return undefined;
     // A coordinate that starts with its own preposed condition is
     // a sibling, not an additional recipient of this fronted predicate.
     // Consecutive guards of one action still compose as nested scopes.
@@ -2693,8 +2862,7 @@ export function selectedInstructionCondition(
     if (head.route?.sourceRange) owned.push(head.route.sourceRange);
     if (valence.site?.range) owned.push(valence.site.range);
     if (valence.prn?.sourceRange) owned.push(valence.prn.sourceRange);
-    if (members.some(token => !owned.some(range =>
-        range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
+    if (!coversConditionTarget(targetSign.tokens, owned)) return undefined;
   }
   // A positive administration can already have closed a governed WITHOUT
   // Activity into a negative warning. It stays on the selected target sign,
@@ -2747,11 +2915,14 @@ export function selectedInstructionCondition(
   // procedure cannot make that amount part of its own postfix condition.
   const administration = !opaqueTarget && conditionTargetIsAdministration(
     targetSign.synsem, frames, daughter.sourceEnd <= first.sourceStart, daughter);
-  if (binding && !administration && !sharedProhibitionAmount(targetSign.synsem, frames) &&
-      frames.some(frame => selectedActionOrigin(frame) !==
-      selectedActionOrigin(binding.administration ?? binding.frame) &&
-      !targetSign.synsem.valence.instructionReferences?.some(reference =>
-        selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return undefined;
+  if (binding && !administration && !sharedProhibitionAmount(targetSign.synsem, frames)) {
+    const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+    const referenced = referenceOrigins(targetSign.synsem);
+    for (const frame of frames) {
+      const origin = selectedActionOrigin(frame);
+      if (origin !== owner && !referenced?.has(origin)) return undefined;
+    }
+  }
   const prn = targetSign.synsem.valence.prn;
   if (!administration && prn?.sourceRange && !prn.conditional && frames.length &&
       frames.every(frame => prn.sourceRange!.end <= frame.span.start)) return undefined;

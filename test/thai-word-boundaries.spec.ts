@@ -4,10 +4,8 @@ import {
   nextDueDosesDetailed, parseSig, registerMedicationSurfaceSegmenter, toFhirR5Dosages
 } from "../src";
 import { thaiWordSegmenter } from "../src/lexer/locales/th";
-import { registerNativeMedicationSurfaceSegmenter } from "../src/lexer/surface-segmenter";
 
-// Observed Thai word partitions from two Intl services. Feed the native
-// integration point, leaving separately registered host providers untouched.
+// Register Thai word partitions observed with two Intl services.
 const grouped = [
   "หยอดตาขวา", "ม ล", "เช้าเย็น", "เทลง ฝ่า มือ", "ผสม น้ำ เล็กน้อย แล้ว ถู ให้ เกิด ฟอง",
   "ใช้ ล้าง เฉพาะ อวัยวะ เพศ ภาย นอก", "ห้ามสวน ล้าง ช่อง คลอด"
@@ -30,7 +28,7 @@ function parseWithWords(source: string, words: string[]) {
     });
   });
   try {
-    registerNativeMedicationSurfaceSegmenter({ ...saved, segment });
+    registerMedicationSurfaceSegmenter({ ...saved, segment });
     return parseSig(source, { locale: "th" });
   } finally {
     registerMedicationSurfaceSegmenter(saved);
@@ -53,7 +51,8 @@ it("keeps the right ophthalmic target and four daily drops across Thai word boun
     for (const input of views(parsed)) {
       const course = importCanonicalCourse(input);
       expect(course.instruction).toBe(source);
-      const members = course.stages.flatMap(stage => stage.administrations);
+      const members = [];
+      for (const stage of course.stages) members.push(...stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "drop" });
       expect(members[0].target?.coding?.[0].code).toBe("1290032005");
@@ -165,4 +164,39 @@ it.each([
   ]);
   const noun = "เครื่อง" + words[1];
   expect(Array.from(split(noun))).toEqual([{ segment: noun, index: 0 }]);
+});
+
+it("keeps a calendar onset executable when a word breaker divides its marker", () => {
+  const source = "รับประทาน 1 เม็ด ทุกวัน วันที่ 28/9/2569 เป็นต้นไป";
+  for (const marker of ["เป็นต้น ไป", "เป็น ต้น ไป", "เป็นต้นไป"]) {
+    const parsed = parseWithWords(source, ["รับ ประทาน", "เม็ด", "ทุก วัน", "วัน ที่", marker]);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(parsed.items[0].fhir.timing?.repeat?.boundsPeriod?.start).toBe("2026-09-28");
+    for (const dosage of views(parsed)) {
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 7, unit: "tab" });
+    }
+  }
+});
+
+it.each([
+  ["วันละมากกว่า 3 ครั้ง", "วัน ละมา กก ว่า"],
+  ["วันละมากกว่า 3 ครั้ง", "วัน ละ มากกว่า"],
+  ["สัปดาห์ละมากกว่าสามครั้ง", "สัปดาห์ ละมา กก ว่า สาม ครั้ง"],
+  ["เดือนละมากกว่า 3 ครั้ง", "เดือน ละมา กก ว่า"]
+])("keeps a distributive comparator and its observed count together in %s (%s)", (count, partition) => {
+  const reason = "อาเจียน" + count;
+  const source = "กิน 1 เม็ด ทุก 6 ชั่วโมง ถ้า" + reason + " ไม่เกิน 2 ครั้ง";
+  const parsed = parseWithWords(source, ["ถ้า อาเจียน " + partition, "ไม่ เกิน"]);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of views(parsed)) {
+    const course = importCanonicalCourse(input);
+    expect(course.instruction).toBe(source);
+    expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = course.stages[0].administrations[0];
+    expect(row.syntax?.prn?.reasons?.map(r => r.text)).toEqual([reason]);
+    expect(row.schedule?.recurrence).toMatchObject({ countMax: 2, period: 6, periodUnit: "h" });
+    expect(row.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+    expect(nextDueDosesDetailed(input, query).map(d => d.asNeeded)).toEqual([true, true]);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
 });

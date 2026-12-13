@@ -420,8 +420,10 @@ function modifiedBodySiteDefinition(
       // A coded alias already owns nominal identity and cannot re-enter the
       // uncoded fallback; its registered display may expose a partitive head.
       const structuralHead = headCoding ? definition?.text ?? head : head;
-      const features = parseBodySiteFeatures(structuralHead, headCoding, customSiteMap);
-      const spatial = features.kind === "partitive"
+      // Only a structural part can supply a relation here. Resolving an
+      // unrelated bare head would reopen this same modifier succession.
+      const features = bodySiteStructure(structuralHead, normalizeBodySiteKey(structuralHead), headCoding, customSiteMap);
+      const spatial = features?.kind === "partitive"
         ? buildSpatialRelation(features, head, customSiteMap) : undefined;
       if (spatial) definition = {
         ...definition, spatialRelation: { ...spatial, sourceText: canonical }
@@ -669,31 +671,36 @@ export function withoutBodySiteNominalArticles(text: string, determiners = EVENT
   return nominal;
 }
 
+/** A partitive whole is a nominal slot. Unlike a flattened locative
+ * target it has not already selected its own article complement. */
+function partitiveWhole(
+  text: string,
+  canonical: string,
+  customSiteMap?: Record<string, BodySiteDefinition>
+): BodySiteNominalFeatures {
+  const definition = resolveBodySiteAnatomyDefinition(canonical, customSiteMap);
+  if (!definition) {
+    const nominal = withoutBodySiteNominalArticles(text);
+    if (nominal !== text) {
+      const site = resolveBodySiteLexeme(nominal, customSiteMap);
+      if (site?.features.kind === "nominal" && (site.coding || site.definition)) return site.features;
+    }
+  }
+  return buildNominalFeatures(text, canonical, buildBodySiteCoding(definition));
+}
+
 function buildNominalFeatures(
   text: string,
   canonical: string,
-  coding?: FhirCoding,
-  customSiteMap?: Record<string, BodySiteDefinition>
+  coding?: FhirCoding
 ): BodySiteNominalFeatures {
-  const normalized = normalizeBodySiteKey(text);
-  const firstWord = normalized.split(/\s+/)[0];
-  const definition = coding ? undefined : lookupDefinitionForCanonical(canonical, customSiteMap) ??
-    modifiedBodySiteDefinition(canonical, customSiteMap, false)?.definition;
-  if (!coding && !definition) {
-    const nominal = withoutBodySiteNominalArticles(text);
-    if (nominal !== text) {
-      const resolved = resolveBodySiteLexeme(nominal, customSiteMap);
-      // A partitive whole is a nominal slot; complete locative targets are
-      // admitted before feature selection in parseBodySiteFeatures.
-      if (resolved?.features.kind === "nominal" && (resolved.coding || resolved.definition))
-        return resolved.features;
-    }
-  }
+  const boundary = canonical.indexOf(" ");
+  const firstWord = boundary < 0 ? canonical : canonical.slice(0, boundary);
   return {
     kind: "nominal",
     text,
     canonical,
-    coding: coding ?? buildBodySiteCoding(definition),
+    coding,
     article: firstWord && (BODY_SITE_BARE_NOMINAL_PREFIXES.has(firstWord) ||
       BODY_SITE_POSTPOSITIVE_MODIFIERS.has(firstWord)) ? "bare" : "definite"
   };
@@ -732,14 +739,20 @@ function parseBodySiteFeatures(
   customSiteMap?: Record<string, BodySiteDefinition>
 ): BodySiteFeatureStructure {
   const normalized = normalizeBodySiteKey(text);
-  if (!normalized) {
-    return buildNominalFeatures(text, normalized, coding, customSiteMap);
-  }
-  const words = normalized.split(/\s+/).filter((word) => word.length > 0);
-  if (!words.length) {
-    return buildNominalFeatures(text, normalized, coding, customSiteMap);
-  }
+  return bodySiteStructure(text, normalized, coding, customSiteMap) ??
+    buildNominalFeatures(text, normalized, coding ??
+      buildBodySiteCoding(resolveBodySiteAnatomyDefinition(normalized, customSiteMap)));
+}
 
+/** Relational syntax and licensed article complements outrank a bare nominal. */
+function bodySiteStructure(
+  text: string,
+  normalized: string,
+  coding?: FhirCoding,
+  customSiteMap?: Record<string, BodySiteDefinition>
+): BodySiteFeatureStructure | undefined {
+  if (!normalized) return;
+  const words = normalized.split(" ");
   const firstWord = words[0];
   // Resolve the complete constituent before selecting nominal/partitive shape.
   // A grammatical article cannot flatten a recognized finer or lateralized site.
@@ -753,32 +766,22 @@ function parseBodySiteFeatures(
     }
   }
   const firstRelation = matchBodySiteLocativeRelation(words);
-  if (firstRelation && words.length > firstRelation.length) {
-    const targetText = words.slice(firstRelation.length).join(" ");
-    const targetFeatures = parseBodySiteFeatures(targetText, undefined, customSiteMap);
-    // Nested locatives are flattened to a nominal target to avoid recursive
-    // relation stacks such as "inside below ear"; we preserve the outer relation.
+  const direct = firstRelation && words.length > firstRelation.length;
+  const relation = direct ? firstRelation : BODY_SITE_SPATIAL_HEADS.has(firstWord)
+    ? matchBodySiteLocativeRelation(words, 1) : undefined;
+  const offset = direct ? 0 : 1;
+  if (relation && words.length > offset + relation.length) {
+    const targetText = words.slice(offset + relation.length).join(" ");
+    const target = parseBodySiteFeatures(targetText, undefined, customSiteMap);
+    // A nested locative has already resolved its own determiner. Flatten
+    // that relation to the authored nominal without asking for it again.
     return {
       kind: "locative",
-      relation: firstRelation.relation,
-      target: targetFeatures.kind === "locative"
-        ? buildNominalFeatures(targetText, normalizeBodySiteKey(targetText), undefined, customSiteMap)
-        : targetFeatures
-    };
-  }
-
-  const areaRelation = firstWord && BODY_SITE_SPATIAL_HEADS.has(firstWord)
-    ? matchBodySiteLocativeRelation(words, 1)
-    : undefined;
-  if (areaRelation && words.length > 1 + areaRelation.length) {
-    const targetText = words.slice(1 + areaRelation.length).join(" ");
-    const targetFeatures = parseBodySiteFeatures(targetText, undefined, customSiteMap);
-    return {
-      kind: "locative",
-      relation: areaRelation.relation,
-      target: targetFeatures.kind === "locative"
-        ? buildNominalFeatures(targetText, normalizeBodySiteKey(targetText), undefined, customSiteMap)
-        : targetFeatures
+      relation: relation.relation,
+      target: target.kind === "locative"
+        ? buildNominalFeatures(targetText, targetText,
+            buildBodySiteCoding(resolveBodySiteAnatomyDefinition(targetText, customSiteMap)))
+        : target
     };
   }
 
@@ -795,7 +798,7 @@ function parseBodySiteFeatures(
       canonical: normalized,
       part: firstWord,
       relationKey: firstWord,
-      whole: buildNominalFeatures(wholeText, normalizeBodySiteKey(wholeText), undefined, customSiteMap)
+      whole: partitiveWhole(wholeText, normalizeBodySiteKey(wholeText), customSiteMap)
     };
   }
 
@@ -815,7 +818,7 @@ function parseBodySiteFeatures(
       canonical: normalized,
       part: `${firstWord} ${words[1]}`,
       relationKey: head,
-      whole: buildNominalFeatures(wholeText, normalizeBodySiteKey(wholeText), undefined, customSiteMap)
+      whole: partitiveWhole(wholeText, normalizeBodySiteKey(wholeText), customSiteMap)
     };
   }
 
@@ -832,7 +835,7 @@ function parseBodySiteFeatures(
     const wholeDefinition = lookupDefinitionForCanonical(wholeCanonical, customSiteMap);
     if (wholeDefinition?.coding?.code) return {
       kind: "partitive", canonical: normalized, part: partRelation, relationKey: partRelation,
-      whole: buildNominalFeatures(wholeText, wholeCanonical, undefined, customSiteMap),
+      whole: partitiveWhole(wholeText, wholeCanonical, customSiteMap),
       attributive: true
     };
   }
@@ -854,13 +857,13 @@ function parseBodySiteFeatures(
         canonical: normalized,
         part: BODY_SITE_ATTRIBUTIVE_LATERALITY.get(firstWord)!,
         relationKey: "side",
-        whole: buildNominalFeatures(wholeText, wholeCanonical, undefined, customSiteMap),
+        whole: partitiveWhole(wholeText, wholeCanonical, customSiteMap),
         attributive: true
       };
     }
   }
 
-  return buildNominalFeatures(text, normalized, coding, customSiteMap);
+  return undefined;
 }
 
 function renderBodySiteObject(features: BodySiteFeatureStructure): string {
@@ -1233,9 +1236,12 @@ export function resolveBodySiteLexeme(
     : modifiedBodySiteDefinition(canonical, customSiteMap, Boolean(context?.allowTerminalModifierInheritance), context?.nominalTokens);
   const baseDefinition = directDefinition ?? terminal?.definition;
   const finalDisplayText = directDefinition?.text ?? displayText;
+  // The same analysis determines inheritance and realizes uncoded sites.
+  // Reopening the target here duplicates every nested article complement.
   let inheritedDefinition: BodySiteDefinition | undefined;
+  let candidateFeatures: BodySiteFeatureStructure | undefined;
   if (!baseDefinition) {
-    const candidateFeatures = parseBodySiteFeatures(finalDisplayText, undefined, customSiteMap);
+    candidateFeatures = parseBodySiteFeatures(finalDisplayText, undefined, customSiteMap);
     if (candidateFeatures.kind === "partitive" && candidateFeatures.attributive) {
       inheritedDefinition = lookupDefinitionForCanonical(candidateFeatures.whole.canonical, customSiteMap);
     }
@@ -1260,7 +1266,8 @@ export function resolveBodySiteLexeme(
     }
   }
   const coding = buildBodySiteCoding(definition);
-  const features = parseBodySiteFeatures(finalDisplayText, coding, customSiteMap);
+  const features = candidateFeatures && !coding ? candidateFeatures
+    : parseBodySiteFeatures(finalDisplayText, coding, customSiteMap);
   // The exact registered nominal can provide English wording without replacing
   // its authored target text or a caller's English synonym. Opaque longer labels
   // and independently supplied coding never enter this selected lexical path.

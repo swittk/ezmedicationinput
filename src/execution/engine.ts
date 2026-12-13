@@ -644,6 +644,19 @@ function prepareExecutionCadence(dosage: CanonicalAdministration): CanonicalAdmi
       ...repeat, frequency: allowance, period: 1, periodUnit: DurationUnit.Day
     } } };
   }
+  // A daily code can supply the count used by position validation.
+  // Complete the execution copy only when those same positions name
+  // one dose. Neither an independent meal nor a visit is a qualifier.
+  if (!dosage.asNeeded && timing?.code?.coding && !timing.explicitEvents?.length &&
+      repeat?.anchors?.length === 1 && repeat.clocks?.length === 1 &&
+      repeat.frequency === undefined && !repeat.frequencyUnresolved && !repeat.frequencyWithinDay &&
+      repeat.frequencyMax === undefined && repeat.periodMax === undefined) {
+    for (const coding of timing.code.coding) {
+      const cadence = positionCadence(repeat, coding);
+      if (cadence && qualifiesDailyPosition(cadence, repeat.anchors[0]))
+        return { ...dosage, schedule: { ...timing, recurrence: cadence } };
+    }
+  }
   if (!timing?.code || timing.explicitEvents?.length || repeat && (
       repeat.frequencyMax !== undefined ||
       repeat.periodMax !== undefined && (repeat.period !== undefined || repeat.periodUnit === undefined) ||
@@ -1274,7 +1287,7 @@ function exactTimingEventOccurrences(
     repeat = { ...repeat, clocks: cadence.clocks };
     derived = cadence.origins;
   }
-  const expanded = repeat ? expandRecurrenceClocks(repeat, config, !repeat.clocks?.length, capture, derived) : [];
+  const expanded = repeat ? expandRecurrenceClocks(repeat, config, !repeat.clocks?.length, capture, daily, derived) : [];
   if (eventStatus?.requireClock && !expanded.length && !unresolvedOffset) return [];
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
@@ -1310,7 +1323,7 @@ function exactTimingEventOccurrences(
       const a = signedEventOffset(code, repeat.offsetMin!), b = signedEventOffset(code, repeat.offsetMax!);
       return { low: Math.min(a, b), high: Math.max(a, b),
         clocks: selectDailyMealClockEntries(repeat, expandWhenCodes([code], config,
-          { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }, !repeat.clocks?.length)) };
+          { ...repeat, offset: 0, offsetMin: undefined, offsetMax: undefined }, !repeat.clocks?.length), daily) };
     }) : undefined;
   const possibleRangeMayIntersect = (opening: number, closing: number, inclusiveEnd: boolean): boolean => {
     const first = Math.max(opening, begin.getTime());
@@ -3834,24 +3847,29 @@ function independentAppointmentOpening(
   const visitFloor = repeat?.count === undefined && repeat?.countMax === undefined ? isolated : undefined;
   // A complete visit date and a resolved Event can supply an independent
   // instant. The query floor alone does not supply a time of day.
-  if (isolated && !displacement && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow?.start &&
+  if (isolated && (!displacement || scope === "visit") &&
+      (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow?.start &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
       events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
     // An end-only boundary clips the eligible visits without supplying
     // an opening for the stage or any undated sibling.
+    // The dated reader sees nominal clocks. Move the actual admission
+    // cutoff back by the displacement for both of its opening probes.
+    const nominal = displacement ? new Date(isolated.getTime() - displacement) : isolated;
     const end = resolveRepeatBoundsEndExclusive(repeat, zone);
-    if (repeat.calendarWindow?.end && (!end || isolated >= end)) return null;
+    if (repeat.calendarWindow?.end && (!end || nominal >= end)) return null;
     // Only an isolated uncounted visit can use the admission floor.
     // The event reader keeps exact timestamps and checks the offset
     // range against the supply horizon. No stage starts at that floor.
+    const admission = displacement > 0 ? nominal : isolated;
     if (scope === "visit" && visitFloor && resolvedEventOffsetMinutes(repeat) === null)
-      return events.some(event => event.length > 10) ? visitFloor : null;
+      return events.some(event => event.length > 10) ? admission : null;
     const status: ExplicitEventStatus = { possible: false, requireClock: true };
     const config = resolveExecutionConfig(options ?? {}, zone);
-    const visit = exactTimingEventOccurrences(member, repeat, config, isolated,
+    const visit = exactTimingEventOccurrences(member, repeat, config, nominal,
       null, end, zone, 1, 0, false, false, status)?.[0];
-    if (status.possible && scope === "visit" && visitFloor) return visitFloor;
+    if (status.possible && scope === "visit" && visitFloor) return admission;
     if (!visit) return null;
     const opening = new Date(occurrenceTime(visit));
     if (status.possible) {
@@ -3859,11 +3877,11 @@ function independentAppointmentOpening(
       // contribute by that instant. Keep the same eligibility and offset.
       status.possible = false;
       status.end = new Date(opening.getTime() + 1);
-      exactTimingEventOccurrences(member, repeat, config, isolated,
+      exactTimingEventOccurrences(member, repeat, config, nominal,
         null, end, zone, 1, 0, false, false, status);
       if (status.possible) return null;
     }
-    return opening;
+    return displacement < 0 ? new Date(opening.getTime() + displacement) : opening;
   }
   // Negative offsets already shift the opening. Positive delays are
   // applied once by the dated reader, so compare in nominal time.
@@ -4497,6 +4515,7 @@ function* independentAppointments(
   const { window } = step;
   const closed = clippedAdmissionEnd(window);
   if (!closed) return;
+  let replacementEnd: Date | null | undefined;
   // Later appointments can have independent dates even when a parallel
   // member has no date. Stop at a stage that owns a new treatment opening.
   for (let nextStageIndex = step.nextStageIndex; nextStageIndex < stopBeforeStage; nextStageIndex++) {
@@ -4507,11 +4526,25 @@ function* independentAppointments(
       const member = next.administrations[sourceIndex];
       const opening = admittedAppointmentOpening(member, timeZone, closed, options, anchor, sourceClock);
       if (!opening) continue;
+      // A suspended traversal can offer only the immediate successor.
+      // Its appointments still end at the next authored treatment restart,
+      // even when that stage lies beyond the current offer. This boundary
+      // never establishes completion for the predecessor or its siblings.
+      if (replacementEnd === undefined && hasClinicalOrder(options)) {
+        replacementEnd = null;
+        for (let index = nextStageIndex + 1; index < course.stages.length; index++) {
+          const start = course.stages[index].start;
+          if (!start || isPreviousPhaseAnchor(start.anchor)) continue;
+          if (start.anchor === "treatment-start" || start.anchor === "treatment-day-start")
+            replacementEnd = treatmentRelativeInstant(start, anchor, timeZone, sourceClock);
+          break;
+        }
+      }
       // An isolated visit can use the eligibility floor to read exact events.
       // Neither the floor nor the visit proves a predecessor's endpoint.
       const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
-        timeZone, sourceClock, window.capClock, options, undefined, undefined, deferFiniteCompletion,
-        capContext, undefined, cycleEnd, undefined, detail);
+        timeZone, sourceClock, window.capClock, options, undefined, closed, deferFiniteCompletion,
+        capContext, undefined, cycleEnd, replacementEnd ?? undefined, detail);
       dated.sourceIndex = sourceIndex;
       dated.unlocatedVisitDate = hasUnclockedVisitDate(member);
       yield { index: nextStageIndex, stage: next, repetition: 0, nextStageIndex: nextStageIndex + 1,
@@ -4983,7 +5016,7 @@ function outsideExplicitClocks(
 ): boolean {
   const repeat = member.schedule?.recurrence;
   if (!repeat?.clocks?.length || repeat.anchors?.length || member.schedule?.explicitEvents?.length ||
-      repeat.clockWindow || repeat.activityTiming?.length) return false;
+      repeat.clockWindow || repeat.activityTiming?.length || elapsedGridClock(repeat) !== undefined) return false;
   const delay = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
   const nominalFrom = new Date(from.getTime() - delay);
   const nominalEnd = new Date(end.getTime() - delay);
@@ -6684,7 +6717,8 @@ function selectedAlternativeMembership(
 // Private execution-only identity. A choice carried into a titration
 // keeps its cadence, while the new count determines the phase boundary.
 const retainedChoice = Symbol("retainedChoice");
-type SelectedAdministration = CanonicalAdministration & { [retainedChoice]?: true };
+const competingWeekday = Symbol("competingWeekday");
+type SelectedAdministration = CanonicalAdministration & { [retainedChoice]?: true; [competingWeekday]?: true };
 
 /** Keep exact step timing while choosing one branch in a whole course.
  * @param course Native R6 course whose modifier fields survived R5/R6 lowering.
@@ -7404,10 +7438,10 @@ function scheduleDue(
   if (Array.isArray(dosage))
     return scheduleDue(courseFromCanonicalRows(dosage), options, detail);
   if (dosage && "stages" in dosage) {
-    const course = executionCourseWithPeriodOffsets(
+    const selected = executionCourseWithPeriodOffsets(
       selectedAlternativeCourse(dosage as CanonicalCourse, options, detail), detail
     );
-    requireExecutableCourseContext(course, "scheduling", options);
+    const course = requireExecutableCourseContext(selected, "scheduling", options, undefined, undefined, detail);
     const tracks = independentExecutionTracks(course, options);
     if (tracks) {
       const limit = Math.floor(options.limit ?? 10);
@@ -7972,15 +8006,18 @@ function weekdayPositionRecipient(one: CanonicalAdministration) {
   const weekly = repeat?.periodUnit === DurationUnit.Week && repeat.period === 1 &&
     repeat.dayOfWeek?.length && repeat.frequency === repeat.dayOfWeek.length &&
     new Set(repeat.dayOfWeek).size === repeat.dayOfWeek.length && target?.timeOfDay?.length === 1;
-  // A daily regimen with one named position also occurs on the
-  // selected weekday. Leave the actual weekday and predicate checks
-  // to targetAllowsOccurrence. Neither a bare amount nor a pair
-  // licenses a position inferred from an unspecified calendar.
-  if (!target?.condition || !target.excludedWeekdays?.length || target.site || !repeat ||
-      (repeat.dayOfWeek?.length ? !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0)
-        : !target.when?.length || target.dose || target.quantifier ||
-          repeat.anchors?.length !== 1 || namedDailyEventCount(repeat.anchors) !== 1) ||
-      timing?.explicitEvents?.length || repeat.activityTiming?.length ||
+  if (!target?.condition || !target.excludedWeekdays?.length || target.site || !repeat) return;
+  if (repeat.dayOfWeek?.length) {
+    if (!repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0)) return;
+  } else if (target.dose) {
+    // A single daily clock or named event is also a position on the
+    // selected weekday. Check the full measure and position below.
+    if (target.quantifier || one.asNeeded || one.choice || one.cycleDays ||
+        repeat.monthDays?.length || repeat.weekdayOrdinal !== undefined ||
+        (one as SelectedAdministration)[competingWeekday]) return;
+  } else if (!target.when?.length || target.quantifier ||
+      repeat.anchors?.length !== 1 || namedDailyEventCount(repeat.anchors) !== 1) return;
+  if (timing?.explicitEvents?.length || repeat.activityTiming?.length ||
       repeat.clockWindow || repeat.eventWindow || repeat.offset !== undefined ||
       repeat.offsetMin !== undefined || repeat.offsetMax !== undefined ||
       repeat.frequencyUnresolved || !weekly && repeat.period !== undefined && (repeat.period !== 1 || repeat.periodUnit !== "d") ||
@@ -8573,7 +8610,7 @@ function nextDueDosesSingle(
     (options as PhaseCountOptions).countedActualTimes, !!detail);
   if (rounds || whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = rounds ?? resolveExplicitClockEntries(repeat, config, enforceDayFilter,
+    const expanded = rounds ?? resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter,
       requiresCompleteSupplyTiming(options) ? "supply" : "query", !!detail, clockOrigins?.derived,
       dosage.asNeeded ? undefined : (options as PhaseCountOptions).clockReview);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
@@ -8831,7 +8868,7 @@ function derivePriorCountFromHistory(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter);
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       if (recordCandidate(orderedAt) && normalizedCount !== undefined && seen.size >= normalizedCount) {
         return count;
@@ -8956,17 +8993,9 @@ function derivePriorCountFromHistory(
   }
   return count;
 }
-/** A single explicit clock anchors an elapsed-time recurrence; it does not erase its period.
- * Calendar-day recurrences and explicit clock lists keep their existing wall-clock semantics.
- * @param repeat Typed interval and clock, never interpreted source text.
- * @param baseTime Effective start of the treatment phase.
- * @param timeZone Calendar zone for the first explicit wall-clock instant only.
- */
-function clockAnchoredElapsedOrigin(
-  repeat: CanonicalRecurrence,
-  baseTime: Date,
-  timeZone: string
-): Date | undefined {
+/** When a clock seeds an elapsed grid it does not enumerate the possible
+ * local administration times, even on the opening day. */
+function elapsedGridClock(repeat: CanonicalRecurrence): string | undefined {
   if (
     repeat.clocks?.length !== 1 ||
     repeat.anchors?.length ||
@@ -8978,7 +9007,22 @@ function clockAnchoredElapsedOrigin(
     !usesIntervalCadence(repeat)
   )
     return undefined;
-  const clock = normalizeClock(repeat.clocks[0]);
+  return repeat.clocks[0];
+}
+/** A single explicit clock anchors an elapsed-time recurrence; it does not erase its period.
+ * Calendar-day recurrences and explicit clock lists keep their existing wall-clock semantics.
+ * @param repeat Typed interval and clock, never interpreted source text.
+ * @param baseTime Effective start of the treatment phase.
+ * @param timeZone Calendar zone for the first explicit wall-clock instant only.
+ */
+function clockAnchoredElapsedOrigin(
+  repeat: CanonicalRecurrence,
+  baseTime: Date,
+  timeZone: string
+): Date | undefined {
+  const origin = elapsedGridClock(repeat);
+  if (origin === undefined) return undefined;
+  const clock = normalizeClock(origin);
   let day = startOfLocalDay(baseTime, timeZone);
   const first = makeZonedDateFromDay(day, timeZone, clock);
   if (first && first >= baseTime) return first;
@@ -9914,7 +9958,7 @@ function countScheduleEvents(
   const rounds = dailyPrnRounds(dosage, timing, repeat, config, countedActualTimes);
   if (rounds || whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = rounds ?? resolveExplicitClockEntries(repeat, config, enforceDayFilter, "supply",
+    const expanded = rounds ?? resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, "supply",
       false, undefined, dosage.asNeeded ? undefined : clockReview);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       const immediateSource = orderedAt ?? from;
@@ -10062,8 +10106,9 @@ function requireExecutableCourseContext(
   operation: "scheduling" | "calculating",
   options: Pick<NextDueDoseOptions, "from" | "orderedAt" | "timeZone" | "config" | "evaluateCondition">,
   cycleIndex?: number,
-  scalarSupply?: CanonicalAdministration
-): void {
+  scalarSupply?: CanonicalAdministration,
+  detail?: DetailedExecution
+): CanonicalCourse {
   if (course.cycleCountUnresolved)
     throw new MedicationQuantityCalculationError("course-cycle-count-unresolved",
       "The authored finite course count is unknown. Resolve that count before " + operation +
@@ -10087,7 +10132,9 @@ function requireExecutableCourseContext(
     treatmentRelativeInstant(boundary, anchor, zone);
   };
   let incompletePredecessor = false;
-  for (const stage of course.stages) {
+  let stages = course.stages;
+  for (let i = 0; i < course.stages.length; i++) {
+    const stage = course.stages[i];
     // The primary schedule remains usable on its own. Its last occurrence
     // cannot establish completion of a distinct review-only follow-up.
     if (incompletePredecessor && stageUsesPreviousCompletion(stage))
@@ -10100,7 +10147,9 @@ function requireExecutableCourseContext(
         "; the stage and original count annotation remain retained.");
     checkBoundary(stage.start);
     checkBoundary(stage.end);
-    for (const member of stage.administrations) {
+    let recipients = stage.administrations;
+    for (let j = 0; j < stage.administrations.length; j++) {
+      let member = stage.administrations[j];
       requireResolvedOccurrenceCount(member);
       // The last dose cannot prove completion of a separate timed
       // procedure. Keep its own supply calculable without opening a
@@ -10118,19 +10167,34 @@ function requireExecutableCourseContext(
       // requested count unresolved. Do not choose by member order.
       if (member.conditionAllocationUnresolved && stage.administrations.length > 1) {
         const target = weekdayPositionRecipient(member);
-        if (target && stage.administrations.some(other => {
-          if (other === member) return false;
+        if (target && stage.administrations.some((other, index) => {
+          if (index === j) return false;
           const repeat = other.schedule?.recurrence;
           if (repeat?.dayOfWeek?.length && !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0))
             return false;
           return !!target.dose || target.quantifier === "both" ||
             target.when && repeat?.anchors?.some(event => target.when!.indexOf(event) >= 0) ||
             repeat?.clocks?.some(clock => targetSelectsClock(target, clock));
-        })) unresolvedConditionAllocation(member);
+        })) {
+          if (!target.dose || member.schedule?.recurrence?.dayOfWeek?.length)
+            unresolvedConditionAllocation(member);
+          // An otherwise unique daily position has a competing recipient.
+          // Keep the ordinary unresolved predicate on this execution copy.
+          // only an active hold on the named weekday needs an allocation.
+          const pending: SelectedAdministration = { ...member, [competingWeekday]: true };
+          if (detail) detail.owners.set(pending, dueOwner(detail, member));
+          if (recipients === stage.administrations) recipients = recipients.slice();
+          recipients[j] = pending;
+          member = pending;
+        }
       }
       if (operation === "calculating") requireResolvedConditionAllocation(member, options);
       checkBoundary(member.phaseStart);
       checkBoundary(member.phaseEnd);
+    }
+    if (recipients !== stage.administrations) {
+      if (stages === course.stages) stages = stages.slice();
+      stages[i] = { ...stage, administrations: recipients };
     }
   }
   const issue = getCourseContextIssue(course);
@@ -10141,6 +10205,7 @@ function requireExecutableCourseContext(
         ? `Resolve conflicting course phase metadata before ${operation}; the surviving rows remain editable.`
         : `Supply the complete dosage array or restore its shared course metadata before ${operation}; the surviving rows remain editable.`
     );
+  return stages === course.stages ? course : { ...course, stages };
 }
 function calculationHorizon(options: CanonicalSupplyOptions, zone: string): Date {
   if (!Number.isFinite(options.durationValue) || options.durationValue <= 0)
@@ -12060,7 +12125,7 @@ function calculateCourseTotalUnits(
     options = Object.assign({}, options, { quantityEstimation: true }) as CanonicalSupplyOptions & PhaseCountOptions;
   // Choice validation belongs to the complete group before local repetition.
   if (course.trackCycles?.length) course = selectedAlternativeCourse(course, options);
-  if (course.trackCycles?.length) requireExecutableCourseContext(course, "calculating", options);
+  if (course.trackCycles?.length) course = requireExecutableCourseContext(course, "calculating", options);
   const tracks = independentExecutionTracks(course, options);
   if (tracks) {
     // Only the aggregate can tell whether another track supplies a known subtotal.
@@ -12123,7 +12188,7 @@ function calculateCourseTotalUnits(
   // Finite phase completion and supply must see the same quantity dimensions.
   // This execution copy changes neither cadence nor source/phase provenance.
   course = weightResolvedSupplyCourse(course, options.patientWeightKg, options.context);
-  requireExecutableCourseContext(course, "calculating", options, cycleIndex);
+  course = requireExecutableCourseContext(course, "calculating", options, cycleIndex);
   const zone = requireCourseSupplyTimeZone(options);
   const queryStart = coerceDate(options.from, "from");
   const queryEnd = calculationHorizon(options, zone);
@@ -12585,7 +12650,13 @@ function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
 }
 type ClockEntry = ExpandedTime;
 /** Select the authored daily cardinality from the existing generic meal opportunities. */
-function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: ExpandedTime[]): ExpandedTime[] {
+function selectDailyMealClockEntries(
+  repeat: CanonicalRecurrence, entries: ExpandedTime[], dailyPrn: number | undefined
+): ExpandedTime[] {
+  // The PRN visitor charges accepted opportunities and recorded use
+  // against the source day. Selecting breakfast before the query and
+  // eligibility filters would spend that allowance on an unused meal.
+  if (dailyPrn !== undefined) return entries;
   const when = repeat.anchors ?? [], clocks = repeat.clocks ?? [];
   // An unspecific meal anchor supplies eligible opportunities. The authored
   // daily frequency selects evenly across those existing clocks, retaining
@@ -12616,18 +12687,21 @@ function incompleteDailyPositions(): never {
   throw new MedicationQuantityCalculationError("timing-required",
     "The available dosing times do not resolve every position of the prescribed daily frequency.");
 }
+function qualifiesDailyPosition(repeat: CanonicalRecurrence, event: TimingEvent): boolean {
+  return repeat.clockQualifier
+    ? repeat.clockQualifier === event && canQualifyDailyClock(repeat, event)
+    : singleDailyEventClock(repeat, event);
+}
 /** One daily dose can carry both an exact clock and a named meal or
  * bedtime. Preserve both origins at the precise time. Coarse dayparts
  * still require explicit qualification, and other daily counts keep
  * their own positions. */
 function expandRecurrenceClocks(
   repeat: SupplyRecurrence, config: NextDueDoseConfig, allowFallback: boolean,
-  capture: boolean, derived?: ClockOrigins, requirePositions = false
+  capture: boolean, dailyPrn: number | undefined, derived?: ClockOrigins, requirePositions = false
 ): ExpandedTime[] {
   const when = repeat.anchors ?? [], clocks = repeat.clocks ?? [];
-  if (!derived && when.length === 1 && (repeat.clockQualifier
-      ? repeat.clockQualifier === when[0] && canQualifyDailyClock(repeat, when[0])
-      : singleDailyEventClock(repeat, when[0]))) {
+  if (!derived && when.length === 1 && qualifiesDailyPosition(repeat, when[0])) {
     const entry = clockEntry(clocks[0], capture);
     entry.origins?.unshift(timingAnchorOrigin(when[0]));
     return [entry];
@@ -12644,7 +12718,7 @@ function expandRecurrenceClocks(
     repeat.period === 1 && repeat.periodUnit === DurationUnit.Day && repeat.frequency !== undefined &&
     repeat.frequency >= when.length + clocks.length;
   const entries = selectDailyMealClockEntries(repeat,
-    expandWhenCodes(when, config, repeat, allowFallback || independentMeals, capture, independent));
+    expandWhenCodes(when, config, repeat, allowFallback || independentMeals, capture, independent), dailyPrn);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
   // Use the number of selected sources before coalescing equal
   // instants. Generic meals can contribute several resolved slots.
@@ -12656,6 +12730,7 @@ function expandRecurrenceClocks(
 }
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
 function resolveExplicitClockEntries(
+  dosage: CanonicalAdministration,
   repeat: SupplyRecurrence,
   config: NextDueDoseConfig,
   dayFiltered: boolean,
@@ -12681,7 +12756,8 @@ function resolveExplicitClockEntries(
     namedDailyEventCount(when) !== undefined;
   const allowFallback = calendarPositions || !clocks.length && (dayFiltered || dailyBedtime || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
-  const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, derived, purpose === "supply");
+  const dailyPrn = dosage.asNeeded && !repeat[upperFrequencyPlan] ? exactDailyFrequency(repeat) : undefined;
+  const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, dailyPrn, derived, purpose === "supply");
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
   // The visitor merges coincident times. An exact independent daily
   // count makes this loss of a distinct position relevant to supply.
@@ -12807,7 +12883,7 @@ function successorIntervalStart(
       ? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase())) : undefined;
     const eventConfig = eventDays ? resolveExecutionConfig(options ?? {}, zone) : undefined;
     const eventEntries = eventDays && eventConfig
-      ? resolveExplicitClockEntries(repeat, eventConfig, eventDays.size > 0) : undefined;
+      ? resolveExplicitClockEntries(dosage, repeat, eventConfig, eventDays.size > 0) : undefined;
     if (eventEntries && canFallbackToCadence(repeat, eventEntries, eventDays!.size > 0))
       return { recurrenceOrigin: fallback, eligibleFrom: fallback };
     // Event offsets retain their existing source-day grid. The first actual
@@ -12829,7 +12905,7 @@ function successorIntervalStart(
       const dayFilter = eventDays ?? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
       const enforceDayFilter = dayFilter.size > 0;
       const config = eventConfig ?? resolveExecutionConfig(options ?? {}, zone);
-      const expanded = eventEntries ?? resolveExplicitClockEntries(repeat, config, enforceDayFilter);
+      const expanded = eventEntries ?? resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter);
       if (expanded.length && !canFallbackToCadence(repeat, expanded, enforceDayFilter) &&
           !hasDistributedClockFrequency(repeat, expanded, enforceDayFilter)) {
         const from = new Date(nominalPredecessor.getTime() + 1);

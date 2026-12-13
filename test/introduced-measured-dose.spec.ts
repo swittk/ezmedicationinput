@@ -33,3 +33,23 @@ for (const [source, amount, unit, clocks] of [
     }
   });
 }
+
+it.each([
+  ["รับประทานครั้งละ 1 เม็ด เวลา 08:00 น. ทุกวันจันทร์และศุกร์", 1,
+    ["2026-01-02T08:00", "2026-01-05T08:00"], 2],
+  ["กินครั้งละ 2 เม็ด เช้าและเย็น", 2,
+    ["2026-01-02T07:15", "2026-01-02T18:20"], 28]
+] as const)("keeps the marked amount and both scheduled positions in %s", (source, amount, first, totalUnits) => {
+  const p = parseSig(source, { locale: "th" });
+  const clause = p.meta.canonical.clauses[0];
+  expect(clause.evidence.some(e => e.lexicalCategory === "connector" &&
+    e.spans.some(span => span.text === "ครั้งละ"))).toBe(true);
+  expect(clause.dose).toMatchObject({ value: amount, unit: "tab" });
+  const options = { ...query, eventClock: { MORN: "07:15", EVE: "18:20" } };
+  for (const view of [p.meta.canonical.course!, p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const dosage = structuredClone(view);
+    const times = nextDueDosesDetailed(dosage, options).slice(0, 2).map(d => d.time.slice(0, 16));
+    expect(times).toEqual(first);
+    expect(calculateTotalUnits({ ...options, dosage })).toMatchObject({ totalUnits, unit: "tab" });
+  }
+});

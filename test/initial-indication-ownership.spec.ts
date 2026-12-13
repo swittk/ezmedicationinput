@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig,
+import { type CanonicalAdministration, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig,
   toFhirR5Dosages } from "../src";
 
 const start = "2027-01-04T00:00:00Z";
@@ -14,12 +14,23 @@ function views(source: string) {
     JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course)))];
 }
 
+function administrations(v: Parameters<typeof importCanonicalCourse>[0]) {
+  const rows: CanonicalAdministration[] = [];
+  for (const stage of importCanonicalCourse(v).stages) {
+    for (const row of stage.administrations) rows.push(row);
+  }
+  return rows;
+}
+
 function checkWash(source: string) {
   for (const v of views(source)) {
-    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    const rows = administrations(v);
     expect(rows).toHaveLength(2);
-    const wash = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
-      .find(a => a.predicate.lemma === "wash");
+    let wash;
+    for (const row of rows) {
+      wash = row.syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "wash");
+      if (wash) break;
+    }
     expect(wash?.sourceText).toBe("Wash your hands as needed");
     expect(rows.some(row => row.asNeeded)).toBe(false);
     expect(rows.map(row => row.amounts?.[0]?.quantity)).toMatchObject([
@@ -51,7 +62,7 @@ it("retains the targeted morning hold even without final punctuation", () => {
 
 it("retains the complete initial pain indication and its eight-hour recipient", () => {
   for (const v of views("As needed for pain, take 2 capsules every 8 hours.")) {
-    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    const rows = administrations(v);
     expect(rows).toHaveLength(1);
     expect(rows[0].asNeeded).toBe(true);
     expect(rows[0].syntax?.prn?.reason).toMatchObject({ text: "pain", coding: { code: "22253000" } });
@@ -68,8 +79,73 @@ it("retains the complete initial pain indication and its eight-hour recipient", 
 
 it("keeps the initial indication on its phase before a later scheduled administration", () => {
   for (const v of views("As needed for pain, take 1 tablet daily, then take 2 tablets daily.")) {
-    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    const rows = administrations(v);
     expect(rows.map(row => Boolean(row.asNeeded))).toEqual([true, false]);
     expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+  }
+});
+
+it.each([
+  ["Take 1 tablet now; if dizzy up to 2 doses", false, false, false],
+  ["Take 1 tablet at 8 am. If dizzy up to 2 doses every 6 hours", true, true, false],
+  ["Take 1 tablet at 8 am. If dizzy every 6 hours up to 2 doses", true, true, false],
+  ["Take 1 tablet now; if dizzy up to 2 doses per day", false, false, true],
+  ["Take 1 tablet now; if dizzy up to twice daily", false, false, true],
+  ["กิน 1 เม็ด ทันที; ถ้าเวียนศีรษะ ไม่เกิน 2 ครั้ง", false, false, false],
+  ["กิน 1 เม็ด ทันที; ถ้าเวียนศีรษะ ทุก 6 ชั่วโมง ไม่เกิน 2 ครั้ง", false, true, false],
+  ["กิน 1 เม็ด ทันที; ถ้าเวียนศีรษะ ไม่เกิน 2 ครั้ง ทุก 6 ชั่วโมง", false, true, false],
+  ["กิน 1 เม็ด ทันที; ถ้าเวียนศีรษะ ไม่เกินวันละ 2 ครั้ง", false, false, true]
+] as const)("keeps an independent indicated limit separate from the preceding dose in %s", (source, clock, timed, daily) => {
+  for (const v of views(source)) {
+    const c = importCanonicalCourse(v);
+    expect(c.instruction).toBe(source);
+    expect(c.stages.map(s => s.administrations.length)).toEqual([2]);
+    const [first, second] = c.stages[0].administrations;
+    expect(first.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(first.asNeeded).toBeFalsy();
+    // Import also records which FHIR Timing fields supplied this recurrence.
+    const { provenance, ...timing } = first.schedule!.recurrence!;
+    expect(timing).toEqual(clock ? { clocks: ["08:00:00"] } : { anchors: ["IMD"] });
+    if (provenance) expect(provenance).toEqual(clock ? { timeOfDay: ["08:00:00"] } : { when: ["IMD"] });
+    expect(second.amounts?.[0]).toBeUndefined();
+    expect(second.asNeeded).toBe(true);
+    expect(second.syntax?.prn?.reason?.coding?.code).toBe("404640003");
+    const recurrence = second.schedule?.recurrence;
+    if (daily) {
+      expect(recurrence?.occurrenceCap).toMatchObject({ max: 2, period: 1, periodUnit: "d" });
+      expect(recurrence?.countMax).toBeUndefined();
+    } else expect(recurrence?.countMax).toBe(2);
+    if (timed) expect(recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+    const due = nextDueDosesDetailed(v, query);
+    expect(due.filter(d => !d.asNeeded)[0].time).toBe(clock ? "2027-01-04T08:00:00+00:00" : "2027-01-04T00:00:00+00:00");
+    expect(due.filter(d => d.asNeeded).map(d => d.time)).toEqual(timed
+      ? ["2027-01-04T00:00:00+00:00", "2027-01-04T06:00:00+00:00"] : []);
+    expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+});
+
+it("keeps a further unlinked condition for review after an independent indicated limit", () => {
+  const source = "Take one tablet now; if dizzy up to 2 doses if fever";
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBe("if fever");
+  for (const v of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
+    const c = importCanonicalCourse(v);
+    expect(c.instruction).toBe(source);
+    const [first, second] = c.stages[0].administrations;
+    expect(first.asNeeded).toBeFalsy();
+    expect(second.syntax?.prn?.reasons?.map(r => r.text)).toEqual(["dizziness"]);
+    expect(second.schedule?.recurrence?.countMax).toBe(2);
+    expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+});
+
+it("keeps a postposed indication and limit on the preceding dose within one command", () => {
+  for (const v of views("Take 1 tablet every 6 hours if dizzy up to 2 doses")) {
+    const c = importCanonicalCourse(v);
+    expect(c.stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = c.stages[0].administrations[0];
+    expect(row.asNeeded).toBe(true);
+    expect(row.schedule?.recurrence).toMatchObject({ countMax: 2, period: 6, periodUnit: "h" });
+    expect(calculateTotalUnits({ ...query, dosage: v }).totalUnits).toBe(2);
   }
 });

@@ -1013,7 +1013,27 @@ export function primaryActionCoveredByCanonicalClause(
   selectedClockArguments?: readonly AdviceArgument[]
 ): boolean {
   // Coverage requires the selected action; graph order cannot supply one.
-  if (!selectedOwner || sourceFrame !== selectedOwner || !actionMatchesCanonicalMethod(frame, clause)) return false;
+  if (!selectedOwner || sourceFrame !== selectedOwner) return false;
+  const graph = clause.instructionGraph, index = graph?.primaryOwnership?.administrationActionIndex;
+  // The source Method and Amount belong to the antecedent. Only
+  // the explicitly bound repeat is rendered with that inherited dose.
+  if (sourceFrame.predicate.semanticClass === "repeat" && index !== undefined &&
+      graph?.actions[index] === sourceFrame && sourceFrame.force === AdviceForce.Sequence &&
+      !sourceFrame.modality && sourceFrame.polarity !== AdvicePolarity.Negate &&
+      (sourceFrame.predicate.realizer === "relation-duration" || sourceFrame.predicate.realizer === "default") &&
+      !sourceFrame.predicate.realizerConfig &&
+      !sourceFrame.predicate.semanticComponents?.length && graph.primaryAdministrationSpan &&
+      graph.primaryAdministrationSpan.end <= sourceFrame.span.start &&
+      clause.method && clause.dose && clause.site && clause.schedule?.period) {
+    const target = sourceFrame.args[0];
+    if (!target) return !sourceFrame.relation;
+    return sourceFrame.args.length === 1 && target.role === AdviceArgumentRole.Site &&
+      !target.quantity && !target.components?.length && !target.relationAlternatives?.length &&
+      (!target.relation || !!selectedActionSiteRelation(sourceFrame, target)) &&
+      (!sourceFrame.relation || sourceFrame.relation === target.relation) &&
+      codingEquivalent(target.coding, clause.site.coding);
+  }
+  if (!actionMatchesCanonicalMethod(frame, clause)) return false;
   // Site and schedule equality do not represent this valence's direct
   // object beside its temporal complement. Keep their composition together.
   const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;

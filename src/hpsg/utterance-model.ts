@@ -48,6 +48,8 @@ export interface HpsgUtteranceLink {
   cadenceDonor?: number;
   /** This actual Then daughter selects an Amount from its complete predecessor phase. */
   prnAmountEllipsis?: true;
+  /** Overt recipient of this sequence's inherited Method and Amount. */
+  repeatedAdministration?: AdviceFrame;
   /** A selected coordinated recipient nominal owns its following Time. */
   recipientDomain?: HpsgRecipientDomain;
   /** The actual OTHERWISE marker, with its selected antecedent after closure. */
@@ -79,7 +81,7 @@ export interface HpsgUtterance {
   links: readonly HpsgUtteranceLink[];
   adjuncts?: readonly HpsgUtteranceAdjunct[];
   /** A marked clause still needs its actual left conjunct. */
-  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "replacedPosition" | "cadenceDonor" | "recipientDomain" | "prnAmountEllipsis">;
+  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "replacedPosition" | "cadenceDonor" | "recipientDomain" | "prnAmountEllipsis" | "repeatedAdministration">;
 }
 
 export const memberSigns = new WeakMap<HpsgUtteranceMember, HpsgSign>();

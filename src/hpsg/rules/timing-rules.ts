@@ -12,7 +12,7 @@ import { incompleteClockRangeAt, clinicalMassTerm, directDoseUnitAfter, medicati
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveRegisteredAdditionalInstruction } from "../../advice";
-import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, isRecurringWeekdayForm } from "../../instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition } from "../../instruction-graph";
@@ -78,7 +78,7 @@ import {
   doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
-  parseClockAt, clockRangeAt, clockOperandStartBefore, framedClockRangeAt,
+  parseClockAt, relativeNoonAt, clockRangeAt, clockOperandStartBefore, framedClockRangeAt,
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
@@ -145,6 +145,7 @@ import {
   isPunctuation,
   lexicalRule,
   contextDateAt,
+  sourceRangeOverlapsContextDate,
   normalizeTokenLower,
   precedingMethodDurationAt,
   rangeFromTokens,
@@ -855,38 +856,38 @@ function cadenceFirstFrequencyAt(context: QuantityLexicalContext, start: number)
 
 export function cadenceFirstFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.cadenceFirstFrequency", (context, start) =>
-    cadenceSigns(context.tokens, start, cadenceFirstFrequencyAt(context, start)));
+    context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[start]?.index)
+      ? [] : cadenceSigns(context.tokens, start, cadenceFirstFrequencyAt(context, start)));
+}
+
+export function singleOccurrencePhraseAt(context: HpsgClauseContext, start: number) {
+  if (!quantityTokenAvailable(context, start)) return;
+  const first = normalizeTokenLower(context.tokens[start]);
+  for (const phrase of SINGLE_OCCURRENCE_PHRASES) {
+    if (first !== phrase[0]) continue;
+    const tokens = tokensAvailable(context, start, phrase.length);
+    if (!tokens) continue;
+    let i = 1;
+    while (i < tokens.length && normalizeTokenLower(tokens[i]) === phrase[i]) i++;
+    if (i === tokens.length) return tokens;
+  }
 }
 
 export function singleOccurrencePhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.singleOccurrencePhrase", (context, start) => {
-    if (!quantityTokenAvailable(context, start)) return [];
-    const firstLower = normalizeTokenLower(context.tokens[start]);
-    for (const phrase of SINGLE_OCCURRENCE_PHRASES) {
-      if (firstLower !== phrase[0]) continue;
-      const tokens = tokensAvailable(context, start, phrase.length);
-      if (!tokens) continue;
-      let matches = true;
-      for (let index = 0; index < phrase.length; index += 1) {
-        if (normalizeTokenLower(tokens[index]) !== phrase[index]) {
-          matches = false;
-          break;
-        }
-      }
-      if (!matches) continue;
-      return [lexicalSign({
-        type: "schedule-sign",
-        rule: "hpsg.lex.schedule.singleOccurrencePhrase",
-        tokens,
-        synsem: {
-          head: { schedule: { count: 1 } },
-          valence: {},
-          cont: { clauseKind: "administration" }
-        },
-        score: 20 + tokens.length
-      })];
-    }
-    return [];
+    const tokens = singleOccurrencePhraseAt(context, start);
+    if (!tokens) return [];
+    return [lexicalSign({
+      type: "schedule-sign",
+      rule: "hpsg.lex.schedule.singleOccurrencePhrase",
+      tokens,
+      synsem: {
+        head: { schedule: { count: 1 } },
+        valence: {},
+        cont: { clauseKind: "administration" }
+      },
+      score: 20 + tokens.length
+    })];
   });
 }
 
@@ -949,6 +950,17 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
   };
 }
 
+/** Only an expressly repeated weekday licenses a count per selected day.
+ * A singular weekday can still locate a one-off occurrence. */
+function repeatedWeekdayAt(context: QuantityLexicalContext, cursor: number, surface: string): boolean {
+  const governed = resolveActionRelationSurface(surface) === AdviceRelation.On;
+  const first = governed ? cursor + 1 : cursor;
+  if (!quantityTokenAvailable(context, first)) return false;
+  const word = normalizeTokenLower(context.tokens[first]);
+  return !!weeklyWeekdayFromSurface(word) || isRecurringWeekdayForm(word) ||
+    EVERY_INTERVAL_TOKENS.has(word) && weekdayRangeAt(context, first)?.rule === "hpsg.lex.schedule.distributiveWeekday";
+}
+
 /** A complete count selects a cadence daughter or denotes the course count.
  * Action boundaries share this reading without allocating a chart sign. */
 export function countFrequencyNominalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
@@ -989,6 +1001,10 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   let score = 10;
   while (quantityTokenAvailable(context, cursor)) {
     const surface = normalizeTokenLower(context.tokens[cursor]);
+    if (sawCue && repeatedWeekdayAt(context, cursor, surface)) {
+      cadence = { period: 1, periodUnit: FhirPeriodUnit.Day };
+      break;
+    }
     if (SCHEDULE_UNIT_SEPARATOR_TOKENS.has(surface) && quantityTokenAvailable(context, cursor + 1)) {
       cadence = singleUnitCadence(normalizeTokenLower(context.tokens[cursor + 1]));
       if (cadence) cursor += 2;
@@ -1031,6 +1047,13 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   }
   if (!cadence) {
     if (valueMax !== undefined || !sawCue) return undefined;
+    // A final restrictor can close the count. Before a condition or
+    // calendar it belongs to that following constituent instead.
+    if (quantityTokenAvailable(context, cursor) &&
+        fixedLexicalTreatmentPeriodRestrictors.indexOf(normalizeTokenLower(context.tokens[cursor])) >= 0 &&
+        (!quantityTokenAvailable(context, cursor + 1) || context.tokens[cursor + 1].kind === LexKind.Separator ||
+          ACTION_COORDINATION_CONNECTORS.has(normalizeTokenLower(context.tokens[cursor + 1]))))
+      return { end: cursor + 1, schedule: { count: value }, rule: "hpsg.lex.schedule.singleOccurrence", score };
     if (simple !== undefined && cursor > start + 1) cadence = { period: 1, periodUnit: FhirPeriodUnit.Day };
     else return { end: cursor, schedule: { count: value }, rule: "hpsg.lex.schedule.singleOccurrence", score };
   }
@@ -1411,6 +1434,10 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 32 + members.length
       })];
     }
+    // A distributive adverb belongs to the following complete bound.
+    // Its timing abbreviation cannot impose a separate once-per-period schedule.
+    if (token.distributivePeriod && (context.clinicalCache.maximumRangeTokenIndices?.has(token.index) ||
+        maximumConstituentAt(context, start)?.headStart === start)) return [];
     const descriptor = timingAbbreviationAt(token, lower);
     // A registered meridiem on a relative clock cannot introduce
     // a separate daypart recurrence when the hour is already consumed.
@@ -1497,6 +1524,9 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ];
     }
     if (wordFrequency) {
+      // An exact occurrence count has no period. A legacy frequency
+      // alias cannot supply its missing day.
+      if (FREQUENCY_SIMPLE_WORDS[lower] !== undefined && independentCountFrequencyAt(context, start)?.schedule.count) return [];
       // A fused occurrence selected as the Repeat's own Time has
       // no period. It cannot also supply a daily frequency to a dose.
       if (FREQUENCY_SIMPLE_WORDS[lower] !== undefined) {
@@ -1945,7 +1975,7 @@ export function monthlyDayOfMonthLexicalRule(): HpsgLexicalRule<HpsgClauseContex
 
 /** Existing weekday lexical atoms, shared by schedule signs and complete
  * calendar nominals. No action or execution policy is selected here. */
-function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
+export function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const first = context.tokens[start], firstLower = normalizeTokenLower(first);
   const abbreviation = (fixedLexicalClinicalWeekdayAbbreviations as Record<string, FhirDayOfWeek[]>)[firstLower];
@@ -2106,7 +2136,7 @@ function maximumRangeAt<T extends QuantityLexicalContext>(
 ) {
   const { headStart, comparative } = head;
   const valueIndex = maximumCountValueIndex(context, head);
-  const leading = occurrenceCapPeriodAt(context, valueIndex);
+  const leading = !head.tokens[0].distributivePeriod ? occurrenceCapPeriodAt(context, valueIndex) : undefined;
   const leadingPeriod = leading?.tokens.length === 1 ? leading : undefined;
   const range = doseRangeNumberAt(context.tokens, valueIndex + (leadingPeriod ? 1 : 0), context.limit ?? context.tokens.length, false);
   if (!range) return;
@@ -2124,11 +2154,12 @@ function maximumRangeAt<T extends QuantityLexicalContext>(
   const end = unit?.end ?? index + 1;
   const terminal = end === index + 1 ? compact :
     compactMaximumPeriodAt(context, end - 1, normalizeTokenLower(context.tokens[end - 1]));
-  const period = leadingPeriod ?? terminal?.period ?? maximumDosePeriodAt(context, end);
+  const prefix = head.tokens[0].distributivePeriod ? occurrenceCapPeriodAt(context, headStart) : undefined;
+  const period = prefix ?? leadingPeriod ?? terminal?.period ?? maximumDosePeriodAt(context, end);
   if (!count && comparative && !period) return;
   if (unit && period && "periodUnit" in period && period.unitDenominator &&
       clinicalRatePeriodUnit(period.periodUnit) && volumeOrMassTerm(range.range.low, unit.unit)) return;
-  const stop = leadingPeriod ? end : end + (period?.tokens.length ?? 0);
+  const stop = prefix || leadingPeriod ? end : end + (period?.tokens.length ?? 0);
   const tokens = tokensAvailable(context, headStart, stop - headStart);
   if (!tokens) return;
   const bound: NonNullable<CanonicalAdditionalInstructionExpr["textualMaximum"]> = {
@@ -3157,7 +3188,8 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     const maximumStart = durationRelation === AdviceRelation.For ? start + 1 : start;
     const maximumLower = maximumStart === start ? lower : context.tokens[maximumStart] &&
       normalizeTokenLower(context.tokens[maximumStart]);
-    const maximumHead = maximumLower && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(maximumLower)
+    const maximumHead = maximumLower && (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(maximumLower) ||
+      context.tokens[maximumStart].distributivePeriod)
       ? maximumCountLeadAt(context, maximumStart, maximumLower) : undefined;
     const maximum = maximumHead ? maximumOccurrenceAt(context, maximumStart, maximumHead) : undefined;
     if (maximum?.headStart === maximumStart) {
@@ -3545,7 +3577,9 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
           context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) {
         break;
       }
-      const parsed = parseClockAt(context.tokens, cursor, context.limit, context.state.consumed);
+      const parsed = parseClockAt(context.tokens, cursor, context.limit, context.state.consumed) ??
+        (cursor === start && !context.options?.eventClock?.[EventTiming.Noon]
+          ? relativeNoonAt(context.tokens, cursor, context.limit, context.state.consumed) : undefined);
       if (!parsed) {
         if (cursor === start + 1 && CLOCK_LEAD_TOKENS.has(leadLower)) {
           const unresolved = unresolvedClockSign(context, start);
@@ -3698,7 +3732,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     mapIntervalUnit(lower) ||
     weekdayRangeAt(context, index) ||
     getDayOfWeekMeaning(token) ||
-    parseClockToken(token, context.tokens[index + 1])
+    parseClockAt(context.tokens, index, context.limit, context.state.consumed)
   ) {
     return true;
   }
@@ -3736,51 +3770,48 @@ interface OpenEndedMarkerMatch {
 
 function openEndedMarkerEnd(tokens: readonly Token[], index: number): { end: number; requiresStartRelation?: boolean } | undefined {
   const surface = (offset: number) => tokens[offset] && normalizeTokenLower(tokens[offset]).replace(/^[.,;:]+|[.,;:]+$/gu, '');
+  const head = surface(index);
   for (const marker of OPEN_ENDED_MARKERS) {
-    if ((marker.excludedPredecessors?.indexOf(surface(index - 1) ?? '') ?? -1) >= 0) continue;
-    if (marker.parts.every((part, offset) => surface(index + offset) === part))
+    if (marker.parts[0] !== head ||
+        (marker.excludedPredecessors?.indexOf(surface(index - 1) ?? '') ?? -1) >= 0) continue;
+    if (marker.parts.every((part, offset) => !offset || surface(index + offset) === part))
       return { end: tokens[index + marker.parts.length - 1].sourceEnd, requiresStartRelation: marker.requiresStartRelation };
   }
   return undefined;
 }
 
-function openEndedHasBlockingBoundary(tokens: readonly Token[], start: number, end: number): boolean {
-  return tokens.some(token => token.sourceStart >= start && token.sourceEnd <= end && (
-    ACTION_COORDINATION_CONNECTORS.has(normalizeTokenLower(token)) ||
-    ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token)) ||
-    /[;!?]/u.test(token.original)
-  ));
-}
+const OPEN_ENDED_CONTEXT_MARKERS = new WeakMap<HpsgClauseContext, Map<number, OpenEndedMarkerMatch>>();
 
-function resolveOpenEndedMarkers(
-  tokens: readonly Token[],
-  spans: readonly MedicationDateListMatch[]
-): OpenEndedMarkerMatch[] {
-  const output: OpenEndedMarkerMatch[] = [];
-  for (let index = 0; index < tokens.length; index++) {
-    const marker = openEndedMarkerEnd(tokens, index);
-    if (!marker) continue;
-    const end = marker.end;
-    const markerStart = tokens[index].sourceStart;
-    const date = [...spans]
-      .filter(span => span.end <= markerStart && !openEndedHasBlockingBoundary(tokens, span.end, markerStart))
-      .sort((left, right) => right.end - left.end)[0];
-    if (!date) continue;
-    if (marker.requiresStartRelation && date.relation !== 'start-inclusive' && date.relation !== 'start-exclusive') continue;
-    const event = date.events.length === 1 && !date.unresolved ? date.events[0] : undefined;
-    if (!event || (date.relation !== 'event' && date.relation !== 'start-inclusive' && date.relation !== 'start-exclusive')) continue;
-    output.push({ start: date.start, markerStart, end, date });
-  }
-  return output;
-}
-
-const OPEN_ENDED_CONTEXT_MARKERS = new WeakMap<HpsgClauseContext, OpenEndedMarkerMatch[]>();
-function openEndedContextMarkers(context: HpsgClauseContext): OpenEndedMarkerMatch[] {
+function openEndedContextMarker(context: HpsgClauseContext, start: number): OpenEndedMarkerMatch | undefined {
+  const { tokens, dateSpans } = context;
+  if (!dateSpans.length) return;
   const cached = OPEN_ENDED_CONTEXT_MARKERS.get(context);
-  if (cached) return cached;
-  const markers = resolveOpenEndedMarkers(context.tokens, context.dateSpans);
+  if (cached) return cached.get(start);
+
+  // A marker selects the nearest preceding date, even when that date
+  // cannot take the marker. A boundary blocking it blocks every earlier
+  // date too. Visit each interval once and retain its first licensed end.
+  const markers = new Map<number, OpenEndedMarkerMatch>();
+  let index = 0;
+  for (let i = 0; i < dateSpans.length; i++) {
+    const date = dateSpans[i];
+    if (date.unresolved || date.events.length !== 1 ||
+        date.relation !== 'event' && date.relation !== 'start-inclusive' && date.relation !== 'start-exclusive') continue;
+    while (index < tokens.length && tokens[index].sourceStart < date.end) index++;
+    let limit = dateSpans[i + 1]?.end ?? Infinity;
+    for (; index < tokens.length && tokens[index].sourceStart < limit; index++) {
+      const token = tokens[index], marker = openEndedMarkerEnd(tokens, index);
+      if (marker && (!marker.requiresStartRelation || date.relation !== 'event')) {
+        markers.set(date.start, { start: date.start, markerStart: token.sourceStart, end: marker.end, date });
+        break;
+      }
+      const lower = normalizeTokenLower(token);
+      if (ACTION_COORDINATION_CONNECTORS.has(lower) || ACTION_SEQUENCE_MARKERS.has(lower) || /[;!?]/u.test(token.original))
+        limit = Math.min(limit, token.sourceEnd);
+    }
+  }
   OPEN_ENDED_CONTEXT_MARKERS.set(context, markers);
-  return markers;
+  return markers.get(start);
 }
 
 /** Retain an authored relative day ending whose clock remains unresolved. */
@@ -3853,7 +3884,7 @@ function clockQualifiedBoundaryActivity(
 function codedCourseStartCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const lead = context.tokens[start];
   if (!lead || !NEXT_DAY_START_LEADS.has(normalizeTokenLower(lead)) ||
-      context.dateSpans.some(span => span.start <= lead.sourceStart && span.end > lead.sourceStart)) return undefined;
+      sourceRangeOverlapsContextDate(context, lead.sourceStart, lead.sourceStart + 1)) return undefined;
   let next = start + 1;
   if (context.tokens[next] && EVENT_PREPOSITIONS.has(normalizeTokenLower(context.tokens[next]))) next++;
   const nominal = activityEventNominalAt(context, next);
@@ -3871,7 +3902,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const lead = context.tokens[start];
   if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
   // A dated bound has executable calendar semantics and owns this span.
-  if (context.dateSpans.some(span => span.start <= lead.sourceStart && span.end > lead.sourceStart)) {
+  if (sourceRangeOverlapsContextDate(context, lead.sourceStart, lead.sourceStart + 1)) {
     return undefined;
   }
   let next = start + 1;
@@ -3979,14 +4010,14 @@ export function openEndedScheduleRule() {
   return lexicalRule('hpsg.lex.schedule.openEndedDate', (context: HpsgClauseContext, start: number) => {
     const first = context.tokens[start];
     if (!first) return [];
-    const match = openEndedContextMarkers(context).find(value => value.start === first.sourceStart);
+    const match = openEndedContextMarker(context, first.sourceStart);
     if (!match) {
       const condition = codedCourseStartCondition(context, start) ?? codedCourseEndCondition(context, start);
       return condition ? [condition] : [];
     }
-    const members = context.tokens
-      .slice(start, context.limit)
-      .filter(token => token.sourceStart >= match.start && token.sourceEnd <= match.end);
+    let end = start;
+    while (end < context.limit && context.tokens[end].sourceEnd <= match.end) end++;
+    const members = context.tokens.slice(start, end);
     const event = match.date.events[0];
     const boundsStart = match.date.relation === 'start-exclusive'
       ? shiftCalendarIsoDate(event.isoDate, 1) : event.isoDate;

@@ -1,4 +1,5 @@
 import { overlapKeys } from "./daughter-relation";
+import { nativeDaughterPorts } from "./native-relation-admission";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { closedCadenceNominalEnd, countFrequencyNominalAt, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
@@ -191,14 +192,27 @@ function available(context: HpsgClauseContext, start: number, end: number): bool
     if (!quantityTokenAvailable(context, index)) return false;
   return true;
 }
+/** The lexical and modifier productions can request the very same
+ * dictionary occurrence. Its argument belongs to this token interval
+ * in this clause, independently of the derivation that requested it.
+ * An authored Action argument is a separate owner until WITH selects it. */
+const dictionaryNominals = new WeakMap<HpsgClauseContext, Map<number, AdviceArgument>>();
 function nominalArgument(context: HpsgClauseContext, start: number, end: number): AdviceArgument | undefined {
+  const position = start * (context.tokens.length + 1) + end;
+  let words = dictionaryNominals.get(context);
+  const prior = words?.get(position);
+  if (prior) return prior;
   const text = source(context, start, end);
-  const direct = resolveMedicationInstructionConcept(text, context.options);
-  if (direct) return argumentFromConceptDefinition(direct, text);
-  const canonical = context.tokens.slice(start, end).map(normalizeTokenLower).join(" ");
-  const selected = canonical === text ? undefined : resolveMedicationInstructionConcept(canonical, context.options);
-  return selected ? argumentFromConceptDefinition(selected, text)
-    : resolveAdviceNominalArgument(canonical, text);
+  let concept = resolveMedicationInstructionConcept(text, context.options);
+  if (!concept) {
+    const canonical = context.tokens.slice(start, end).map(normalizeTokenLower).join(" ");
+    if (canonical !== text) concept = resolveMedicationInstructionConcept(canonical, context.options);
+    if (!concept) return resolveAdviceNominalArgument(canonical, text);
+  }
+  const argument = argumentFromConceptDefinition(concept, text);
+  if (!words) dictionaryNominals.set(context, words = new Map());
+  words.set(position, argument);
+  return argument;
 }
 function callerSelectedNominal(context: HpsgClauseContext, start: number, end: number): boolean {
   if (!context.options?.instructionConceptMap) return false;
@@ -1013,6 +1027,23 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
       daughter.nominal.action && daughter.nominal.actionSynsem))
     return { head: {}, valence: {}, cont };
   selection.instruction = eventInstruction(context, selection, selection.arguments, registered);
+  // A dictionary sign and its Action projection can both select the
+  // very same Material. Realize each demand before sharing the occurrence.
+  const inventory = context.clinicalCache.eventDaughters;
+  const material = selection.arguments?.length === 1 && selection.arguments[0];
+  if (inventory && !registered && material && material.relation === AdviceRelation.With &&
+      (material.role === AdviceArgumentRole.Material || material.role === AdviceArgumentRole.Substance) &&
+      selection.kind === "complement" && selection.daughters.length === 1 &&
+      selection.daughters[0].nominal.argument === material && canPlanNativeUnification(context.deps)) {
+    const occurrences = inventory.materials ??= new Map();
+    const prior = occurrences.get(material);
+    if (prior?.context === context && equalStructuredValues(prior.selection, selection)) {
+      cont.eventSyntax = { kind: "phrase", selection: prior.selection };
+      cont.eventSelections = [prior.selection];
+      return { head: {}, valence: { instructions: [prior.selection.instruction!] }, cont };
+    }
+    occurrences.set(material, { context, selection });
+  }
   return { head: {}, valence: { instructions: [selection.instruction] }, cont };
 }
 
@@ -1090,16 +1121,19 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
   const requirements = [...(left.synsem.nonlocal?.scopeRequirements ?? []),
     ...(right.synsem.nonlocal?.scopeRequirements ?? [])];
   if (requirements.length) synsem.nonlocal = { scopeRequirements: [...new Set(requirements)] };
+  const construction: HpsgSign["construction"] = {
+    kind: syntax.kind === "meal-qualifier" ? "head-adjunct"
+      : type === "event-coordination-phrase" ? "coordination" : "head-complement",
+    operation: "unify", headSide, leftType: left.type, rightType: right.type
+  };
   if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem,
       left.tokens.length + right.tokens.length, left.score + right.score + 8,
-      left.evidence.length + right.evidence.length + 1)) return undefined;
+      left.evidence.length + right.evidence.length + 1, undefined, undefined, { construction })) return undefined;
   const fs = combineSignFeatureStructures(left.fs, right.fs, type, headSide, synsem);
   if (!fs) return undefined;
   const tokens = left.tokens.concat(right.tokens), consumedTokenIndices = tokens.map(token => token.index);
   return { type, synsem, fs, tokens, span: { start: left.span.start, end: right.span.end },
-    construction: { kind: syntax.kind === "meal-qualifier" ? "head-adjunct"
-        : type === "event-coordination-phrase" ? "coordination" : "head-complement",
-      operation: "unify", headSide, leftType: left.type, rightType: right.type },
+    construction,
     consumedTokenIndices, evidence: [...left.evidence, ...right.evidence, {
       rule: "hpsg.cx.event." + syntax.kind, tokenIndices: consumedTokenIndices,
       ...(syntax.kind === "phrase" && opaqueWorkflowArgument(syntax.selection)
@@ -1782,19 +1816,24 @@ function combineEventLeftWithClinicalRight(
           ? { text: concept.display, i18n: concept.i18n,
               coding: concept.coding ?? concept.externalCodings?.[0] ?? medicationInstructionConceptCodings(concept)[0] }
           : undefined;
-        // A bare support Action has no independent valence under an
-        // unmeasured temporal governor. Its coextensive Event daughter
-        // owns the projection only when both complete typed readings
-        // agree. The argument range is already supplied by the lexeme.
-        if (registeredActivity && temporalActivity && !measured && !targeted && !args.length &&
-            l.kind === "head" && l.heads.length === 1 && method?.supportVerb) {
-          const other = context.clinicalCache.supportActivities?.get(right)?.synsem.cont.eventSyntax;
+        // A support Action with no remaining dependency selects its
+        // complete temporal noun. The registered whole must realize any
+        // selected product as well as the support head itself.
+        if (registeredActivity && temporalActivity && !measured && !targeted &&
+            l.kind === "head" && l.heads.length === 1) {
+          const other = !args.length && method?.supportVerb
+            ? context.clinicalCache.supportActivities?.get(right)?.synsem.cont.eventSyntax : undefined;
+          const reference = args.length === 1 && completed === action
+            ? context.clinicalCache.referenceActivities?.get(action) : undefined;
+          const equivalent = other?.kind === "nominal" ? other.nominal :
+            reference?.span.start === left.span.start && reference.span.end === right.span.end
+              ? reference.synsem.cont.eventSelections?.[0].daughters[0].nominal : undefined;
           const governor = l.heads[0];
-          if (other?.kind === "nominal" && (governor.relation === "before" || governor.relation === "after") &&
+          if (equivalent && (governor.relation === "before" || governor.relation === "after") &&
               !governor.quantity && !governor.cadence && !governor.recurring && !governor.unresolved &&
-              !governor.nominalRelation && !governor.argumentRelation && !other.nominal.argument?.span &&
-              equalStructuredValues(other.nominal.argument, { ...argument, span: undefined }) &&
-              equalStructuredValues(other.nominal.temporalActivity, temporalActivity)) return undefined;
+              !governor.nominalRelation && !governor.argumentRelation && !equivalent.argument?.span &&
+              equalStructuredValues(equivalent.argument, { ...argument, span: undefined }) &&
+              equalStructuredValues(equivalent.temporalActivity, temporalActivity)) return undefined;
         }
         const nominal: HpsgEventNominal = { start: right.span.start, end: right.span.end,
           kind: "activity", lead: normalizeTokenLower(context.tokens[right.span.start]),
@@ -1881,18 +1920,23 @@ export function timedAccompaniment(meal: HpsgEventSelection, other: HpsgEventSel
       d.nominal.event.timing !== EventTiming.Meal && !d.quantity && !d.nominal.action);
 }
 
+export function recurringMealDaypart(event: HpsgEventSelection): boolean {
+  return event.kind === "complement" && event.representation === "schedule" &&
+    event.daughters.length === 1 && !event.coordination && recurringDaypart(event.daughters[0]);
+}
+
+export function mealAtDaypart(meal: HpsgEventSelection, start: number): boolean {
+  if (meal.kind !== "complement" || meal.representation !== "schedule" ||
+      meal.daughters.length !== 1 || start !== meal.start || meal.coordination) return false;
+  const relation = meal.daughters[0];
+  return !relation.quantity && !relation.recurring && !relation.cadence && !!sharedMealRelation(relation);
+}
+
 /** Two adjacent selections on one measured conjunct must not
  * publish separate doses for a daypart and its own meal relation. */
 export function sharedDaypartMeal(events: readonly HpsgEventSelection[]): boolean {
   if (events.length !== 2) return false;
-  const [event, meal] = events;
-  if (event.kind !== "complement" || meal.kind !== "complement" ||
-      event.representation !== "schedule" || meal.representation !== "schedule" ||
-      event.daughters.length !== 1 || meal.daughters.length !== 1 ||
-      event.end !== meal.start || event.coordination || meal.coordination) return false;
-  const daypart = event.daughters[0], relation = meal.daughters[0];
-  return recurringDaypart(daypart) &&
-    !relation.quantity && !relation.recurring && !relation.cadence && !!sharedMealRelation(relation);
+  return recurringMealDaypart(events[0]) && mealAtDaypart(events[1], events[0].end);
 }
 
 function combineEventNonHeadNominal(
@@ -2542,7 +2586,7 @@ function eventDemand(sign: HpsgSign): number {
     case "measure": return clinical | EventSlot.Head | EventSlot.HeadList | EventSlot.Phrase |
       (value.quantity.minutes !== undefined && licensesTrailingEventOffset(value.quantity) ? EventSlot.MeasureList : 0) |
       (value.quantity.bound ? EventSlot.Bounded : 0) |
-      (!value.quantity.ranged && licensesTrailingEventOffset(value.quantity) ? EventSlot.Clock : 0);
+      (licensesTrailingEventOffset(value.quantity) ? EventSlot.Clock : 0);
     case "connector": return clinical | EventSlot.Nominal | EventSlot.Phrase | EventSlot.Head |
       (value.coordination === "disjunction" ? EventSlot.Displacement : 0) |
       (LIST_SEPARATORS.has(value.connector) ? EventSlot.Connector : 0);
@@ -2592,6 +2636,48 @@ function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
  * and shared-relation constructions produce actual typed daughter graphs. */
 export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.event.constituents",
+  daughterPorts(context) {
+    const cache = context.clinicalCache;
+    // Only a nominated head can own a later activity obligation. Its
+    // live admission may change, but the subscribed lexical identities
+    // cannot. The right daughter is tested by SYNSEM identity.
+    const nominees = cache.activityNominees;
+    let candidates: Map<HpsgSynsem, number> | undefined;
+    if (nominees) for (const nominee of nominees.values()) {
+      if (!nominee?.candidate) continue;
+      const key = nominee.candidate.synsem;
+      candidates ??= new Map();
+      if (!candidates.has(key)) candidates.set(key, candidates.size);
+    }
+    return nativeDaughterPorts((sign, left) => {
+      if (left) return nominees?.get(sign.span.start)?.head === sign;
+      // Only individual conjunction positions and the lexical Site
+      // ranges can change the closure of the right-hand Action.
+      let sites: Set<number> | undefined, selected: Set<number> | undefined, conjunctions: Set<number> | undefined;
+      const range = sign.synsem.valence.site?.range;
+      for (const proof of sign.evidence) {
+        const indices = proof.tokenIndices;
+        if (proof.lexicalCategory === "site" && indices.length) {
+          const matches = range && context.tokens[indices[0]]?.sourceStart <= range.start &&
+            context.tokens[indices[indices.length - 1]]?.sourceEnd === range.end;
+          for (const index of indices) {
+            (sites ??= new Set()).add(index);
+            if (matches) (selected ??= new Set()).add(index);
+          }
+        }
+        if (proof.lexicalCategory === "connector" && proof.coordination === "conjunction" &&
+            indices.length === 1) (conjunctions ??= new Set()).add(indices[0]);
+      }
+      const syntax = sign.synsem.cont.eventSyntax;
+      const parts = syntax?.kind === "tail" && cache.accompanimentCounts ? asComplements(syntax.daughter) : undefined;
+      const counted = parts?.length === 1 && cache.accompanimentCounts?.has(parts[0].nominal);
+      const indices = (set?: Set<number>) => set && Array.from(set).sort((a, b) => a - b);
+      return [indices(sites), indices(selected), indices(conjunctions), !!counted, candidates?.get(sign.synsem),
+        cache.supportActivities?.get(sign)?.synsem.cont.eventSyntax, !!cache.leftDependentFragments?.has(sign),
+        cache.referenceActivities && sign.synsem.valence.instructionActions?.length ?
+          cache.referenceActivities.get(sign.synsem.valence.instructionActions[0])?.synsem.cont.eventSyntax : undefined];
+    });
+  },
   admission: "join",
   daughterRelation: eventDaughterRelation,
   daughterKeys: [
@@ -2632,9 +2718,20 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
         const clocks = right.synsem.valence.temporal?.clocks;
         const clock = clocks?.length === 1 && clocks[0];
         if (!clock || clock.owner || clock.selectedScope || clock.arguments?.length !== 1 ||
-            clock.values.length !== 1 || l.quantity.ranged || !licensesTrailingEventOffset(l.quantity) ||
+            clock.values.length !== 1 || !licensesTrailingEventOffset(l.quantity) ||
             clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) return undefined;
         const span = sourceRange(context, left.span.start, right.span.end);
+        if (l.quantity.ranged) {
+          // A range is authored wording, never a scalar displacement.
+          const prior = context.tokens[left.span.start - 1];
+          if (!prior || !getProceduralFrames(context).some(action =>
+              action.span.end === prior.sourceEnd && action.args.length === 1 &&
+              action.args[0].role === AdviceArgumentRole.Object)) return;
+          const argument: AdviceArgument = { role: AdviceArgumentRole.Time, relation: clock.relation,
+            normalized: clock.values[0], span, text: source(context, left.span.start, right.span.end), authoredPhrase: true };
+          return eventMother(context, acceptMother, left, right, "event-complement-phrase",
+            { kind: "measured-clock", clock: { ...clock, sourceRange: span, arguments: [argument] } }, "right");
+        }
         const { value, unit, bound } = l.quantity;
         const comparator = l.quantity.comparator ?? (bound === "minimum" ? ">=" : bound === "maximum" ? "<=" : undefined);
         // A typed point and a scalar displacement have a complete normal
@@ -2700,60 +2797,101 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
 export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   rule: EVENT_CONSTITUENT_PHRASE_RULE,
   apply(modifiers, lexicalEnd, starting, ending, offer, context) {
-    for (const entry of modifiers) {
-      const modifier = entry.sign;
+    if (!modifiers.length) return;
+    type Entry = typeof modifiers[number];
+    type Endpoint = { material: boolean; origins?: Set<Entry[]>; ordered?: Entry[] };
+    type Row = { noun: Entry; end: Endpoint }[];
+    const rows = new Map<number, Map<number, Row>>();
+    function eligible(start: number, split: number): Row {
+      const adjacent = starting(split), whole = starting(start), preceding = ending(start);
+      if (!adjacent || !whole || !preceding) return [];
+      // Whole lexical nominals and phrases are existential witnesses.
+      // Index their endpoints before pairing any modifier with a noun.
+      const ends = new Map<number, Endpoint>();
+      for (const entry of whole) {
+        if (entry.agendaIndex >= lexicalEnd) break;
+        const sign = entry.sign, syntax = sign?.synsem.cont.eventSyntax;
+        if (!sign || syntax?.kind !== "nominal") continue;
+        const material = syntax.nominal.kind === "material" &&
+          syntax.nominal.argument?.role === AdviceArgumentRole.Material && canPlanNativeUnification(context.deps);
+        if (!material && syntax.nominal.kind !== "substance") continue;
+        const prior = ends.get(sign.span.end);
+        if (!prior) ends.set(sign.span.end, { material });
+        else if (material) prior.material = true;
+      }
+      if (!ends.size) return [];
+      const nouns: Entry[] = [];
+      for (const entry of adjacent) {
+        if (entry.agendaIndex >= lexicalEnd) break;
+        const noun = entry.sign, syntax = noun?.synsem.cont.eventSyntax;
+        if (!noun || syntax?.kind !== "nominal") continue;
+        const end = ends.get(noun.span.end);
+        if (end && (syntax.nominal.kind === "substance" ||
+            end.material && syntax.nominal.kind === "material")) nouns.push(entry);
+      }
+      if (!nouns.length) return [];
+      const heads: Entry[] = [];
+      for (const entry of preceding) {
+        if (entry.agendaIndex >= lexicalEnd) break;
+        if (entry.sign?.synsem.cont.eventSyntax?.kind === "head") heads.push(entry);
+      }
+      if (!heads.length) return [];
+      // A whole phrase licenses its governor's origin. Link the row
+      // once, even if several lexical proofs support that same span.
+      const origins = new Map<number, Entry[]>();
+      for (const entry of offer.representatives(heads, true)) {
+        const origin = entry.sign!.span.start;
+        let group = origins.get(origin);
+        if (!group) {
+          origins.set(origin, group = []);
+          for (const phrase of starting(origin) ?? []) {
+            if (phrase.agendaIndex >= lexicalEnd) break;
+            const sign = phrase.sign;
+            if (sign?.synsem.cont.eventSyntax?.kind !== "phrase") continue;
+            const end = ends.get(sign.span.end);
+            if (end) (end.origins ??= new Set()).add(group);
+          }
+        }
+        group.push(entry);
+      }
+      const row: Row = [];
+      for (const noun of offer.representatives(nouns, false)) {
+        const end = ends.get(noun.sign!.span.end)!;
+        if (end.origins) row.push({ noun, end });
+      }
+      return row;
+    }
+    for (const { sign: modifier } of modifiers) {
       if (!modifier) continue;
-      const adjacent = starting(modifier.span.end);
-      const atModifier = starting(modifier.span.start);
-      const governors = ending(modifier.span.start);
-      if (!adjacent || !atModifier || !governors) continue;
-      for (let i = 0, n = adjacent.length; i < n; i++) {
-        if (adjacent[i].agendaIndex >= lexicalEnd) break;
-        const noun = adjacent[i].sign, syntax = noun?.synsem.cont.eventSyntax;
-        if (!noun || syntax?.kind !== "nominal" ||
-            syntax.nominal.kind !== "substance" && syntax.nominal.kind !== "material") continue;
-        // An authored Material may also have a modifier + noun
-        // derivation. Admit both through the same registered rule before
-        // another Event consumes the argument. A registered callback
-        // must still observe its original order.
-        let whole = false;
-        for (const { sign, agendaIndex } of atModifier) {
-          if (agendaIndex >= lexicalEnd) break;
-          const value = sign?.synsem.cont.eventSyntax;
-          if (sign?.span.end !== noun.span.end || value?.kind !== "nominal") continue;
-          if (syntax.nominal.kind === "substance" && value.nominal.kind === "substance" ||
-              value.nominal.kind === "material" && value.nominal.argument?.role === AdviceArgumentRole.Material &&
-              canPlanNativeUnification(context.deps)) {
-            whole = true;
-            break;
-          }
+      const { start, end } = modifier.span;
+      let bySplit = rows.get(start);
+      if (!bySplit) rows.set(start, bySplit = new Map());
+      let row = bySplit.get(end);
+      if (!row) bySplit.set(end, row = eligible(start, end));
+      for (const { noun, end: target } of row) {
+        if (!noun.sign) continue;
+        const nominal = offer(modifier, noun.sign);
+        if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+        // Only an admitted nominal demands these live heads. Preserve
+        // lexical order when more than one governor length is licensed.
+        if (!target.ordered) {
+          const ordered: Entry[] = [];
+          for (const group of target.origins!) for (const head of group) ordered.push(head);
+          if (target.origins!.size > 1) ordered.sort((a, b) => a.agendaIndex - b.agendaIndex);
+          target.ordered = ordered;
         }
-        if (!whole) continue;
-        let nominal: HpsgSign | undefined;
-        for (let j = 0, count = governors.length; j < count; j++) {
-          if (governors[j].agendaIndex >= lexicalEnd) break;
-          const head = governors[j].sign;
-          if (head?.synsem.cont.eventSyntax?.kind !== "head" ||
-              !starting(head.span.start)?.some(({ sign, agendaIndex }) => agendaIndex < lexicalEnd && sign?.span.end === noun.span.end &&
-                sign.synsem.cont.eventSyntax?.kind === "phrase")) continue;
-          if (!nominal) {
-            nominal = offer(modifier, noun);
-            if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal") break;
-          }
-          offer(head, nominal);
-        }
+        for (const { sign: head } of target.ordered) if (head) offer(head, nominal);
       }
     }
   }
 };
 
-/** A lexical Time may be requested by several constructions. Share its
- * completed edge only for the very same context and ordered daughters.
- * Material relations, coordinated heads and instruction realization can
- * call a provider. They retain every invocation in its original order. */
+/** The same lexical head and nominal can be requested by several
+ * constructions. The signed complement includes its resolved arguments
+ * and wording, which belong to these exact daughters in this clause. */
 export function lexicalEventComplement(context: HpsgClauseContext, head: HpsgSign, noun: HpsgSign) {
   const inventory = context.clinicalCache.eventDaughters;
-  const row = inventory?.timings?.get(head);
+  const row = inventory?.complements?.get(head);
   if (row?.context === context) {
     if (row.noun === noun) return row.phrase;
     const alternative = row.alternatives?.get(noun);
@@ -2762,13 +2900,9 @@ export function lexicalEventComplement(context: HpsgClauseContext, head: HpsgSig
   const phrase = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, noun);
   if (!phrase || !inventory || row && row.context !== context) return phrase;
   const event = phrase.synsem.cont.eventSelections?.[0];
-  if (event?.representation !== "schedule" || event.kind !== "complement" || event.daughters.length !== 1)
-    return phrase;
-  const { nominal, relation } = event.daughters[0];
-  if (nominal.kind === "event" && nominal.event && relation !== "with" && relation !== "without") {
-    if (row) (row.alternatives ??= new Map()).set(noun, phrase);
-    else (inventory.timings ??= new Map()).set(head, { context, noun, phrase });
-  }
+  if (event?.kind !== "complement" || event.daughters.length !== 1) return phrase;
+  if (row) (row.alternatives ??= new Map()).set(noun, phrase);
+  else (inventory.complements ??= new Map()).set(head, { context, noun, phrase });
   return phrase;
 }
 

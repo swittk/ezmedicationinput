@@ -56,32 +56,56 @@ function symptomSurfaces(configuredSurface: string, definition: SymptomDefinitio
   ];
 }
 
+type SymptomCatalog = Record<string, SymptomDefinition>;
+interface SymptomPostings {
+  exact: Map<string, SymptomDefinition>;
+  ordered?: string[];
+}
+
+const symptomPostings = new WeakMap<SymptomCatalog, SymptomPostings>();
+
+/** Exact and prefix lookups share one vocabulary per configured catalog. */
+function findingPostings(catalog: SymptomCatalog): SymptomPostings {
+  const known = symptomPostings.get(catalog);
+  if (known) return known;
+  const exact = new Map<string, SymptomDefinition>();
+  for (const key of Object.keys(catalog)) {
+    const definition = catalog[key];
+    for (const surface of symptomSurfaces(key, definition)) {
+      if (!surface) continue;
+      const normalized = normalizeLoosePhraseKey(surface, false);
+      // Match the original first-definition priority, including aliases.
+      if (!exact.has(normalized)) exact.set(normalized, definition);
+    }
+  }
+  const postings = { exact };
+  symptomPostings.set(catalog, postings);
+  return postings;
+}
+
 /** The same aliases that can own an exact finding can extend through
  * a proposed predicate boundary. */
-export function hasSymptomPrefix(prefix: string, map: Record<string, SymptomDefinition> | undefined): boolean {
+export function hasSymptomPrefix(prefix: string, map: SymptomCatalog | undefined): boolean {
   if (!map) return false;
   const key = normalizeSymptomKey(prefix);
-  for (const surface of Object.keys(map)) {
-    if (symptomSurfaces(surface, map[surface]).some(s => s && normalizeSymptomKey(s).startsWith(key))) return true;
+  const index = findingPostings(map);
+  const terms = index.ordered ??= Array.from(index.exact.keys()).sort();
+  let low = 0, high = terms.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (terms[mid] < key) low = mid + 1;
+    else high = mid;
   }
-  return false;
+  return terms[low]?.startsWith(key) ?? false;
 }
 
 function resolveSymptomDefinitionFromMap(
   surface: string,
-  map: Record<string, SymptomDefinition> | undefined
+  map: SymptomCatalog | undefined
 ): SymptomDefinition | undefined {
   if (!map) return undefined;
-  const target = normalizeSymptomKey(surface);
-  for (const configuredSurface in map) {
-    if (!Object.prototype.hasOwnProperty.call(map, configuredSurface)) continue;
-    const definition = map[configuredSurface];
-    const surfaces = symptomSurfaces(configuredSurface, definition);
-    if (surfaces.some((candidate) => candidate && normalizeSymptomKey(candidate) === target)) {
-      return cloneDefinition(definition);
-    }
-  }
-  return undefined;
+  const definition = findingPostings(map).exact.get(normalizeSymptomKey(surface));
+  return definition ? cloneDefinition(definition) : undefined;
 }
 
 /** Internal stock read view; callers inspect immutable terminology and do not own it. */

@@ -13,7 +13,8 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
+import { negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme,
+  normalizeMedicationConditionStateText } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
 import { guardHasMeasurement, instructionConditionDaughter, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt,
   selectedNeedOperand, indicationMother } from "../constructions";
@@ -37,12 +38,14 @@ import { normalizeUnit } from "../../unit-lexicon";
 import {
   EVERY_INTERVAL_TOKENS,
   FREQUENCY_NUMBER_WORDS,
+  FREQUENCY_SIMPLE_WORDS,
   FREQUENCY_TIMES_WORDS,
   mapFrequencyAdverb,
   mapIntervalUnit
 } from "../timing-lexicon";
 import {
   ACTION_COORDINATION_CONNECTORS,
+  doseComparatorPrefixAt,
   ACTION_DIRECTIVE_PREFIXES,
   AS_NEEDED_LEAD_PHRASES,
   CLOCK_LEAD_TOKENS,
@@ -51,6 +54,7 @@ import {
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
   INSTRUCTION_START_WORDS,
+  MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
   MAXIMUM_COUNT_LEAD_TOKENS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   OBSERVATION_EPISODE_WORDS,
@@ -63,6 +67,7 @@ import {
   PRN_LEADS,
   PRN_PREDICATE_REASON_NORMALIZATIONS,
   PRN_REASON_COORDINATORS,
+  RECURRING_EVENT_RESTRICTORS,
   PRN_REASON_LEAD_INS,
   PRN_REASON_MULTIWORD_LEAD_INS,
   PRN_REASON_SITE_CONNECTORS,
@@ -74,7 +79,7 @@ import {
   SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS,
   SYMPTOM_ONSET_PREFIX_PATTERNS,
   SYMPTOM_ONSET_SUFFIX_PATTERNS,
-  coordinationConnectorKind
+  coordinationConnectorKind, isPerDoseMarker, parseClockAt
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
@@ -86,6 +91,8 @@ import {
   HpsgClauseContext,
   maximumCountLeadAt,
   maximumDosePeriodAt,
+  compactMaximumPeriodAt,
+  maximumConstituentAt,
   exactCountCardinalValue,
   maximumOccurrenceAt,
   hasLexicalSeparator,
@@ -100,7 +107,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { weekdayNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
+import { weekdayNominalAt, weekdayRangeAt, singleOccurrencePhraseAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { selectedAnchoredSites } from "./site-rules";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
@@ -181,13 +188,17 @@ function medicationPurposeAt(context: HpsgClauseContext, start: number) {
   return { end, reasonEnd };
 }
 
+/** A marked Amount starts at its introducer. A number or modifier
+ * alone cannot supply the boundary of an otherwise open indication. */
+export function indicationDoseAt(context: HpsgClauseContext, start: number) {
+  const token = context.tokens[start];
+  if (!token || !quantityTokenAvailable(context, start)) return;
+  if (isPerDoseMarker(normalizeTokenLower(token))) start++;
+  return medicationAmountAt(context, start);
+}
+
 function startsDoseComplement(context: HpsgClauseContext, start: number): boolean {
-  const amount = context.tokens[start];
-  const unit = context.tokens[start + 1];
-  if (!amount || amount.kind !== LexKind.Number || !unit || context.state.consumed.has(unit.index)) {
-    return false;
-  }
-  return Boolean(normalizeUnit(normalizeTokenLower(unit), context.options));
+  return !!indicationDoseAt(context, start);
 }
 
 export function startsMaximumCountLead(context: HpsgClauseContext, start: number): boolean {
@@ -227,6 +238,7 @@ interface ParsedPrnReasonAtom {
 
 interface PrnReasonParseOptions {
   predicative?: boolean;
+  observedTokens?: ReadonlySet<Token>;
 }
 
 function isKnownPrnReasonText(context: HpsgClauseContext, text: string): boolean {
@@ -367,14 +379,41 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
   return false;
 }
 
+function countedCadenceAt(context: HpsgClauseContext, cursor: number, lower: string, allowCount = false): boolean {
+  const kind = context.tokens[cursor].kind;
+  return (kind === LexKind.Number || kind === LexKind.NumberRange ||
+    FREQUENCY_SIMPLE_WORDS[lower] !== undefined || FREQUENCY_NUMBER_WORDS[lower] !== undefined) &&
+    !!cadenceBoundaryNominalAt(context, cursor, allowCount) || allowCount && !!singleOccurrencePhraseAt(context, cursor);
+}
+
 /** A timed adjunct need not be preceded by an indication. Its complete
  * temporal complement keeps the governor with the Event or Clock. */
+/** A word naming an Event can also begin an indication. Require
+ * its complete extent. A following marked need belongs to its own position. */
+function completePrnEvent(context: HpsgClauseContext, at: number): boolean {
+  if (!quantityTokenAvailable(context, at)) return false;
+  const word = normalizeTokenLower(context.tokens[at]);
+  const complete = (end: number) => end === context.limit || isPunctuation(normalizeTokenLower(context.tokens[end])) ||
+    startsMedicationGuard(context, end) || isExplicitPrnClauseLead(context.tokens, end, context.state.consumed);
+  const event = eventTimingExpressionAt(context.tokens, at, context.state.consumed, context.limit);
+  if (event && complete(at + event.length) || EVENT_TIMING_TOKENS[word] && complete(at + 1)) return true;
+  return EVENT_PREPOSITIONS.has(word) && eventTimingPhraseRule().match(context, at).some(sign =>
+    sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure" &&
+    complete(sign.span.end));
+}
+
 function prnTimeAt(context: HpsgClauseContext, cursor: number, lower: string, hasReason: boolean): boolean {
+  if (EVENT_TIMING_TOKENS[lower] && cursor + 1 < context.limit &&
+      PRN_REASON_COORDINATORS.has(normalizeTokenLower(context.tokens[cursor + 1])) &&
+      completePrnEvent(context, cursor + 2)) return true;
   // A measured relative interval keeps its governor. Neither the
   // governor nor its number can be part of an open indication.
   const relation = resolveActionRelationSurface(lower, ["temporal"]);
   if ((relation === AdviceRelation.In || relation === AdviceRelation.After) &&
       clinicalDurationAt(context, cursor + 1, true)) return true;
+  // A complete need can take a standalone count. A named symptom
+  // can itself contain a count, so require a period there.
+  if (countedCadenceAt(context, cursor, lower, !hasReason) || !hasReason && weekdayRangeAt(context, cursor)) return true;
   if ((hasReason || CLOCK_LEAD_TOKENS.has(lower) || MEAL_RELATION_BY_TOKEN.has(lower) ||
       context.tokens[cursor].kind === LexKind.Number) && isScheduleLead(context, cursor)) return true;
   if (MEAL_RELATION_BY_TOKEN.has(lower) &&
@@ -413,6 +452,18 @@ function endsPrnReasonAt(
 ): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
+  // A coordinator opening a selected Time complement cannot be
+  // the preceding need's reason. Keep the governor and nominal intact.
+  if (PRN_REASON_COORDINATORS.has(lower) && coordinationConnectorKind(lower) !== "unknown" &&
+      quantityTokenAvailable(context, cursor + 1)) {
+    const next = cursor + 1, word = normalizeTokenLower(context.tokens[next]);
+    const clock = CLOCK_LEAD_TOKENS.has(word) ? next + 1 : next;
+    const day = resolveActionRelationSurface(word) === AdviceRelation.On ? next + 1 : next;
+    if ((quantityTokenAvailable(context, clock) &&
+        parseClockAt(context.tokens, clock, context.limit, context.state.consumed) || weekdayRangeAt(context, day) ||
+        completePrnEvent(context, next)) &&
+        selectedPrnReasonEnd(context, [], next, true) === undefined) return true;
+  }
   // A repeated PRN or onset head introduces its own indication daughter.
   // Its phase cannot be absorbed into the preceding reason noun phrase.
   if (hasReason && PRN_REASON_COORDINATORS.has(lower) && (
@@ -565,7 +616,10 @@ function parseLocatedPrnAtom(
   previousLocatedHead?: ParsedPrnReasonAtom["locatedHead"],
   options?: PrnReasonParseOptions
 ): ParsedPrnReasonAtom | undefined {
-  const directText = joinTokenText(tokens);
+  const observed = options?.observedTokens;
+  const directText = observed && tokens.some(token => observed.has(token))
+    ? context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd)
+    : joinTokenText(tokens);
   const cleanDirectText = directText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
   if (!cleanDirectText) {
     return undefined;
@@ -676,8 +730,10 @@ function parsePrnReasonAtoms(
   // also governs commas. A comma or slash alone remains OR.
   const atoms: ParsedPrnReasonAtom[] = [];
   let previousLocatedHead: ParsedPrnReasonAtom["locatedHead"];
+  const insideObservation = (token: Token) => options?.observedTokens?.has(token);
   let sharedConjunction = false;
   for (const token of reasonTokens) {
+    if (insideObservation(token)) continue;
     const lower = normalizeTokenLower(token);
     if (!PRN_REASON_COORDINATORS.has(lower) || lower === ",") continue;
     sharedConjunction = coordinationConnectorKind(lower) === "conjunction";
@@ -689,7 +745,7 @@ function parsePrnReasonAtoms(
   while (start < reasonTokens.length) {
     let end = start;
     while (end < reasonTokens.length &&
-        !PRN_REASON_COORDINATORS.has(normalizeTokenLower(reasonTokens[end]))) end++;
+        (insideObservation(reasonTokens[end]) || !PRN_REASON_COORDINATORS.has(normalizeTokenLower(reasonTokens[end])))) end++;
     // Resolve a separator run together (including an Oxford comma).
     // A trailing separator cannot open another symptom.
     let next = end, joined = sharedConjunction;
@@ -1143,19 +1199,64 @@ function preposedNeedCondition(
  * period directly. A generic count must also fill the comparison on
  * this symptom. An independent interval or event stays outside it. */
 function observedFrequencyEnd(context: HpsgClauseContext, first: Token, cursor: number): number | undefined {
-  if (cursor + 1 >= context.limit || !quantityTokenAvailable(context, cursor + 1)) return;
-  const count = context.tokens[cursor], unit = normalizeTokenLower(context.tokens[cursor + 1]);
+  const marker = context.tokens[cursor];
+  const observation = { tokens: context.tokens, options: context.options,
+    limit: context.limit, state: context.state, observation: true as const };
+  // A named episode noun can be governed by a maximum too. Require
+  // the actual observation noun, since medication counts remain separate.
+  if (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(marker))) {
+    const maximum = maximumConstituentAt(observation, cursor);
+    if (maximum?.kind === "occurrence" && maximum.period && "periodUnit" in maximum.period &&
+        maximum.tokens.some(token => OBSERVATION_EPISODE_WORDS.has(normalizeTokenLower(token))))
+      return cursor + maximum.tokens.length;
+    return;
+  }
+  const leading = marker.distributivePeriod ? mapFrequencyAdverb(normalizeTokenLower(marker)) : undefined;
+  let at = leading ? cursor + 1 : cursor;
+  if (leading && at < context.limit) {
+    const operator = doseComparatorPrefixAt(context.tokens, at, context.limit, normalizeTokenLower(context.tokens[at]));
+    if (operator) {
+      if (startsMaximumCountLead(context, cursor)) return;
+      for (let i = at; i < operator.numericIndex; i++) if (!quantityTokenAvailable(context, i)) return;
+      at = operator.numericIndex;
+    }
+  }
+  const value = exactCountCardinalValue(context.tokens[at]);
+  if (value === undefined || at + 1 >= context.limit || !quantityTokenAvailable(context, at) ||
+      !quantityTokenAvailable(context, at + 1)) return;
+  const surface = normalizeTokenLower(context.tokens[at + 1]);
+  const compact = compactMaximumPeriodAt(context, at + 1, surface);
+  const unit = compact?.unitSurface ?? surface;
   const episode = OBSERVATION_EPISODE_WORDS.has(unit);
-  if (!episode && !FREQUENCY_TIMES_WORDS.has(unit) || exactCountCardinalValue(count) === undefined) return;
-  const period = maximumDosePeriodAt(context, cursor + 2);
-  if (!period || !("periodUnit" in period)) return;
-  const end = cursor + 2 + period.tokens.length;
+  if (!episode && !FREQUENCY_TIMES_WORDS.has(unit)) return;
+  const period = compact?.period ?? maximumDosePeriodAt(observation, at + 2);
+  if (leading && period) return;
+  // A count can complete a measured predicate before an independent
+  // treatment interval. Only the observation's own period joins it.
+  const measured = leading || period && "periodUnit" in period;
+  if (!measured && !countedCadenceAt(context, at, normalizeTokenLower(context.tokens[at]))) return;
+  const end = at + 2 + (measured && period ? period.tokens.length : 0);
   if (episode) return end;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
-  const observed = medicationConditionAtomLexeme(context.state.input.slice(first.sourceStart, count.sourceEnd), lexicon);
+  // Use the licensed cardinal in the measurement probe. The indication
+  // itself retains all original tokens, including localized numerals.
+  const input = context.state.input;
+  const operator = leading ? input.slice(marker.sourceEnd, context.tokens[at].sourceStart) : "";
+  const subject = input.slice(first.sourceStart, marker.sourceStart);
+  // A marked observation window can select a registered finding
+  // inside a finite state. Keep the authored predicate and count
+  // intact. A standalone dosing frequency has no such window.
+  if (period?.observation) {
+    const state = subject.trim();
+    if (isKnownPrnReasonText(context, state) ||
+        isKnownPrnReasonText(context, input.slice(first.sourceStart, context.tokens[end - 1].sourceEnd))) return end;
+    const finding = normalizeMedicationConditionStateText(state, lexicon, true);
+    if (finding && finding !== state && isKnownPrnReasonText(context, finding)) return end;
+  }
+  const observed = medicationConditionAtomLexeme(subject + operator + value, lexicon);
   const predicate = observed.expression;
   if (predicate?.kind === "predicate" && predicate.value.kind === "measurement" &&
-      predicate.value.value === count.value) return end;
+      predicate.value.value === value) return end;
 }
 
 const prnOperands = new WeakMap<HpsgSign, ReturnType<typeof instructionConditionDaughter>>();
@@ -1382,6 +1483,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const reason = lower && PRN_REASON_LEAD_INS.has(lower) &&
         resolveActionRelationSurface(lower) === AdviceRelation.For && !prnBoundAt(context, next, lower);
       closedNeed = !reason && (next >= context.limit || endsPrnReasonAt(context, next, true) ||
+        !!lower && countedCadenceAt(context, next, lower, true) && selectedPrnReasonEnd(context, [predicate], next, true) === undefined ||
         !!lower && separateAdministration(context, next, lower, [predicate]));
       if (!reason && !closedNeed && durationAfterNeed(context, next)) {
         needReasonEnd = selectedPrnReasonEnd(context, [predicate], next, true) ?? -1;
@@ -1451,16 +1553,26 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const prefixes: Array<{ tokens: Token[]; reasonTokens: Token[] }> = [];
     let selectedReasonEnd = needReasonEnd;
     let observedFrequency: TextRange | undefined;
+    let observedTokens: Set<Token> | undefined;
+    let atomStart = 0;
     for (; !closedNeed && cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
-      if (hasConditionalReasonLead && reasonTokens.length && cursor >= selectedReasonEnd && candidate.kind === LexKind.Number) {
-        const end = observedFrequencyEnd(context, reasonTokens[0], cursor);
+      if (reasonTokens.length && cursor >= selectedReasonEnd &&
+          (candidate.distributivePeriod || candidate.kind === LexKind.Number ||
+           FREQUENCY_NUMBER_WORDS[normalizeTokenLower(candidate)] !== undefined ||
+           MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(candidate)))) {
+        const end = atomStart < reasonTokens.length
+          ? observedFrequencyEnd(context, reasonTokens[atomStart], cursor) : undefined;
         if (end !== undefined) {
           selectedReasonEnd = end;
           observedFrequency ??= { start: candidate.sourceStart, end: context.tokens[end - 1].sourceEnd };
+          // Each count owns its denominator. Keep actual coordinators between
+          // observations free to join or separate the surrounding predicates.
+          if (!observedTokens) observedTokens = new Set<Token>();
+          for (let i = cursor; i < end; i++) observedTokens.add(context.tokens[i]);
         }
       }
       if (cursor >= selectedReasonEnd && reasonTokens.length &&
@@ -1471,10 +1583,23 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const lead = normalizeTokenLower(candidate);
         if (!EVENT_TIMING_TOKENS[lead] && !CLOCK_LEAD_TOKENS.has(lead) &&
             !MEAL_RELATION_BY_TOKEN.has(lead) && !EVENT_PREPOSITIONS.has(lead) &&
-            !WORD_FREQUENCIES[lead] && !mapFrequencyAdverb(lead) && !mapIntervalUnit(lead) &&
+            !weekdayRangeAt(context, cursor) && !countedCadenceAt(context, cursor, lead, !reasonTokens.length) && !WORD_FREQUENCIES[lead] && !mapFrequencyAdverb(lead) && !mapIntervalUnit(lead) &&
             !EVERY_INTERVAL_TOKENS.has(lead)) break;
-        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor, true) ?? -1;
-        if (selectedReasonEnd <= cursor) break;
+        selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor, true) ??
+          (atomStart ? selectedPrnReasonEnd(context, reasonTokens.slice(atomStart), cursor, true) : undefined) ?? -1;
+        if (selectedReasonEnd <= cursor) {
+          // After a reason coordinator an unregistered nominal can
+          // start with a daypart. Keep its complete opaque wording if
+          // the nominal continues and no clinical complement starts.
+          const next = context.tokens[cursor + 1];
+          const word = next && normalizeTokenLower(next);
+          if (!atomStart || atomStart !== reasonTokens.length || !EVENT_TIMING_TOKENS[lead] ||
+              !word || next.kind !== LexKind.Word || !quantityTokenAvailable(context, cursor + 1) ||
+              completePrnEvent(context, cursor) || prnReasonBoundary(word, context) ||
+              PRN_REASON_COORDINATORS.has(word) || RECURRING_EVENT_RESTRICTORS.has(word) ||
+              resolveActionRelationSurface(word) || ACTION_SEQUENCE_MARKERS.has(word) || isScheduleLead(context, cursor + 1) ||
+              actionMatchAt(context.tokens, cursor + 1, context.options)) break;
+        }
       }
       // A registered indication ends at another marked action condition.
       // Exact provider wording spanning that marker has precedence.
@@ -1498,7 +1623,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       // Keep the full nominal alongside its possible prefix. The chart
       // must still bind the next predicate or Event to an actual target.
-      if (reasonTokens.length && cursor >= needReasonEnd &&
+      if (reasonTokens.length && cursor >= needReasonEnd && (!observedFrequency || cursor >= selectedReasonEnd) &&
           (predicateBoundary || eventOffsetQuantityAt(context, cursor)))
         prefixes.push({ tokens: tokens.slice(), reasonTokens: reasonTokens.slice() });
       if (
@@ -1512,6 +1637,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       tokens.push(candidate);
       reasonTokens.push(candidate);
+      if (cursor >= selectedReasonEnd &&
+          PRN_REASON_COORDINATORS.has(normalizeTokenLower(candidate))) atomStart = reasonTokens.length;
     }
 
     const series = !operand && !prefixes.length && !observedFrequency && reasonTokens.length &&
@@ -1531,7 +1658,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const reasonText = rawReasonText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
       const range = rangeFromTokens(reasonTokens);
       const reasonAtoms = series?.atoms ?? parsePrnReasonAtoms(context, reasonTokens, {
-        predicative: hasConditionalReasonLead
+        predicative: hasConditionalReasonLead, observedTokens
       });
       const primaryRequest = reasonAtoms[0]?.request;
       const canonical = normalizeSymptomKey(reasonText);
@@ -1783,42 +1910,58 @@ function terminalIndicationModifier(context: HpsgClauseContext, end: number): bo
   return cadence !== undefined && indicationEnd(context, cadence);
 }
 
+/** The two sides of a repeated indication have the same lexical type
+ * and mode. Read only already-selected source and reason facts here.
+ * Terminal scope and registered reason lookup belong to the bound pair. */
+export function indicationMember(sign: HpsgSign) {
+  const marked = sign.type === "head-marker-phrase";
+  const type = marked ? sign.construction?.rightType : sign.type;
+  if (type !== "prn-sign" && type !== "medication-guard-phrase" ||
+      sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+  const edge = sign.synsem.cont.coordinationMarker;
+  const all = edge?.coordination === "conjunction";
+  if (marked ? !edge?.sourceRange || edge.implicit || sign.construction?.leftType !== "connector-sign" ||
+      sign.tokens.length < 2 || edge.sourceRange.start !== sign.tokens[0].sourceStart ||
+      edge.sourceRange.end !== sign.tokens[0].sourceEnd : !sign.span.start) return;
+  const v = sign.synsem.valence;
+  const reading = v.instructionCondition?.prnReading ?? v.prn;
+  const request = reading?.lookupRequest;
+  if (!reading?.reasonText || !request?.range || reading.reasons?.length !== 1 ||
+      marked && !reading.conditional && !all || reading.reasons[0].conjuncts ||
+      reading.triggerPhase || reading.observedFrequency || request.isProbe ||
+      reading.sourceRange?.start !== sign.tokens[marked ? 1 : 0].sourceStart ||
+      reading.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      request.range.end !== reading.sourceRange.end) return;
+  const key = (type === "prn-sign" ? 1 : 2) + (reading.conditional ? 2 : 0);
+  return { key, marked, all, request, range: request.range, source: reading.sourceRange,
+    reason: reading.reasons[0], text: reading.reasonText, conditional: reading.conditional,
+    instructionArguments: reading.instructionArguments };
+}
+
 /** A repeated PRN head owns a separate nominal. A conjunction requires
  * both findings, while a disjunction licenses either one. The ordinary
  * disjunction rule already handles unconditional alternatives. */
 export function coordinatedIndication(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign) {
-  const edge = right.synsem.cont.coordinationMarker, end = right.span.end;
-  if (!edge?.sourceRange || edge.implicit || !left.span.start || left.span.end !== right.span.start ||
-      right.construction?.leftType !== "connector-sign" || right.construction.rightType !== left.type ||
-      left.warnings?.length || right.warnings?.length || left.synsem.nonlocal?.scopeRequirements?.length ||
-      right.synsem.nonlocal?.scopeRequirements?.length || right.tokens.length < 2 ||
-      edge.sourceRange.start !== right.tokens[0].sourceStart || edge.sourceRange.end !== right.tokens[0].sourceEnd) return;
-  const first = left.synsem.valence, last = right.synsem.valence;
-  const a = first.instructionCondition?.prnReading ?? first.prn, b = last.instructionCondition?.prnReading ?? last.prn;
-  const all = edge.coordination === "conjunction";
-  if (!a?.reasonText || !b?.reasonText || !a.lookupRequest?.range || !b.lookupRequest?.range ||
-      a.reasons?.length !== 1 || b.reasons?.length !== 1 || a.conditional !== b.conditional || !a.conditional && !all ||
-      a.reasons[0].conjuncts || b.reasons[0].conjuncts || a.triggerPhase || b.triggerPhase ||
-      a.observedFrequency || b.observedFrequency || a.lookupRequest.isProbe || b.lookupRequest.isProbe ||
-      a.sourceRange?.start !== left.tokens[0].sourceStart || a.sourceRange.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
-      b.sourceRange?.start !== right.tokens[1].sourceStart || b.sourceRange.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
-      a.lookupRequest.range.end !== a.sourceRange.end || b.lookupRequest.range.end !== b.sourceRange.end ||
+  if (left.span.end !== right.span.start) return;
+  const a = indicationMember(left), b = indicationMember(right);
+  if (!a || a.marked || !b?.marked || a.key !== b.key ||
       coordinationConnectorKind(normalizeTokenLower(context.tokens[left.span.start - 1])) !== "unknown") return;
+  const all = b.all, end = right.span.end;
   const terminal = indicationEnd(context, end);
   if (!terminal && !terminalIndicationModifier(context, end)) return;
   // A shared modifier closes the pair before either marker can
   // introduce a competing dose. Otherwise a bare OR needs two
   // registered indications, since either can license a dose alone.
   if ((!a.conditional || terminal && !all) &&
-      (!isKnownPrnReasonText(context, a.reasonText) || !isKnownPrnReasonText(context, b.reasonText))) return;
-  const from = a.lookupRequest.range.start, to = b.lookupRequest.range.end;
+      (!isKnownPrnReasonText(context, a.text) || !isKnownPrnReasonText(context, b.text))) return;
+  const from = a.range.start, to = b.range.end;
   const text = context.state.input.slice(from, to);
   const tokens = left.tokens.filter(t => t.sourceStart >= from).concat(right.tokens);
   const joint = createPrnReasonRequest(context, text, tokens).request;
   return indicationMother(left, right, {
-    enabled: true, sourceRange: { start: a.sourceRange.start, end: to }, conditional: a.conditional, reasonText: text,
-    reasons: all ? [{ text, lookupRequest: joint, conjuncts: [a.lookupRequest, b.lookupRequest] }] : [a.reasons[0], b.reasons[0]],
-    lookupRequest: joint, lookupRequests: all ? [joint] : [a.lookupRequest, b.lookupRequest],
+    enabled: true, sourceRange: { start: a.source.start, end: to }, conditional: a.conditional, reasonText: text,
+    reasons: all ? [{ text, lookupRequest: joint, conjuncts: [a.request, b.request] }] : [a.reason, b.reason],
+    lookupRequest: joint, lookupRequests: all ? [joint] : [a.request, b.request],
     instructionArguments: a.instructionArguments && b.instructionArguments
       ? [...a.instructionArguments, ...b.instructionArguments] : undefined
   }, all ? "all" : "any");

@@ -115,3 +115,24 @@ it("keeps earlier records in rolling limits without spending a delayed phase's t
     }
   }
 });
+
+it.each([
+  ["treatment-start", 2, true],
+  ["treatment-day-start", 2, true],
+  ["treatment-start", 5, false]
+] as const)("closes independently opened recurrences at the next authored restart (%s, day +%i)",
+  (anchor, days, hasVisit) => {
+    const member: Member = {
+      kind: "administration", amounts: amounts(2),
+      phaseStart: { anchor: "treatment-start", displacement: { value: days, unit: day } },
+      schedule: { recurrence: { ...daily, clocks: ["09:00:00"] } }
+    };
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [induction(2)] }, { administrations: [member, once(4, 20)] },
+      { start: { anchor, displacement: { value: 4, unit: day } }, administrations: [once(3, 10)] }
+    ] };
+    const points: [string, number][] = hasVisit
+      ? [["2027-01-04T09:00:00+00:00", 2], ["2027-01-05T09:00:00+00:00", 2]] : [];
+    points.push(["2027-01-06T10:00:00+00:00", 3]);
+    check(course, 4, 3, points, true);
+  });

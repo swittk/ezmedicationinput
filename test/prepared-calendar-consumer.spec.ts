@@ -65,3 +65,26 @@ it("retains one follow-up with the bedtime guard and the full preparation at bot
     expect(JSON.stringify(input)).toBe(before);
   }
 });
+
+it.each([
+  ["in the morning or at bedtime", "morning", 0, "22:00"],
+  ["at bedtime or in the morning", "morning", 1, "22:00"],
+  ["at bedtime or in the morning", "bedtime", 0, "08:00"]
+] as const)("attaches the %s choice's %s hold to its selected dose", (times, target, held, retained) => {
+  const source = "Dissolve 1 tablet in water then drink " + times + ", hold the " + target + " dose if pulse < 55.";
+  for (const input of views(source)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    for (let index = 0; index < members.length; index++) {
+      const member = members[index], choice = member.choice!;
+      expect(member.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(
+        index === held ? ["dissolve", "drink", "hold"] : ["dissolve", "drink"]);
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { pulse: 50 });
+      const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId }, evaluateCondition };
+      expect(nextDueDoses(input, { ...selected, limit: 1 })).toEqual(
+        index === held ? [] : ["2027-01-04T" + retained + ":00+00:00"]);
+      expect(calculateTotalUnits({ ...selected, dosage: input }).totalUnits).toBe(index === held ? 0 : 7);
+    }
+  }
+});

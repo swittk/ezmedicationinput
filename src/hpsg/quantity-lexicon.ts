@@ -3,12 +3,12 @@ import lexicalVocabulary from "./lexical-classes.json";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import type { Token } from "../parser-state";
 import { resolveActionRelationSurface } from "../relation-terminology";
-import { AdviceRelation, type CanonicalDoseRange, type ParseOptions } from "../types";
+import { AdviceRelation, type CanonicalDoseRange, type ParseOptions, type TextRange } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
-  parseClockToken, parseClockAt, clockRangeAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
+  isPerDoseMarker, parseClockToken, parseClockAt, clockRangeAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
   DURATION_LEAD_TOKENS, PRN_STANDALONE_REASON_LEADS,
   quantityTokenAvailable, declaredDoseUnitAt, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
@@ -96,6 +96,22 @@ export function doseUnitIndexAfter(context: QuantityLexicalContext, start: numbe
   while (quantityTokenAvailable(context, cursor) &&
       DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   return quantityTokenAvailable(context, cursor) ? cursor : undefined;
+}
+
+/** Source coverage of a bound Amount and its adjacent lexical introducer.
+ * The numeric argument itself keeps its original range. */
+export function introducedAmountRange(sign: HpsgSign, amount: TextRange): TextRange {
+  for (let i = 1; i < sign.tokens.length; i++) {
+    const token = sign.tokens[i];
+    if (token.sourceStart > amount.start) break;
+    if (token.sourceStart !== amount.start) continue;
+    const previous = sign.tokens[i - 1];
+    if (previous.index + 1 === token.index && isPerDoseMarker(normalizeTokenLower(previous)) &&
+        sign.consumedTokenIndices.indexOf(previous.index) >= 0)
+      return { start: previous.sourceStart, end: amount.end };
+    break;
+  }
+  return amount;
 }
 
 const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
@@ -353,6 +369,18 @@ export function hasPrecedingMedicationAmount(context: QuantityLexicalContext, be
 }
 
 export function precedingMedicationAmountEnd(context: QuantityLexicalContext, before: number): number | undefined {
+  return precedingAmountBoundary(context, before, "end");
+}
+
+/** A following modifier requires an immediately adjacent amount, rather
+ * than the looser preceding-amount evidence used by free instructions. */
+export function adjacentMedicationAmountStart(context: QuantityLexicalContext, before: number): number | undefined {
+  return precedingAmountBoundary(context, before, "adjacent-start");
+}
+
+function precedingAmountBoundary(
+  context: QuantityLexicalContext, before: number, boundary: "end" | "adjacent-start"
+): number | undefined {
   for (let index = before - 1; index >= 0; index--) {
     const lower = normalizeTokenLower(context.tokens[index]);
     if (ACTION_SEQUENCE_MARKERS.has(lower) || HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) ||
@@ -361,7 +389,10 @@ export function precedingMedicationAmountEnd(context: QuantityLexicalContext, be
     // A quantity extending through this position still owns the word; it
     // cannot license a new constituent inside its own qualifier or nominal.
     const amount = medicationAmountAt(context, index);
-    if (amount) return amount.end <= before ? amount.end : undefined;
+    if (amount) {
+      if (boundary === "adjacent-start") return amount.end === before ? index : undefined;
+      return amount.end <= before ? amount.end : undefined;
+    }
   }
   return undefined;
 }

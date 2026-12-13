@@ -1,4 +1,5 @@
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
+import { getBodySiteText } from "./body-site-lookup";
 import { ParserState } from "./parser-state";
 import { mergeI18nRecords } from "./fhir-translations";
 import {
@@ -306,10 +307,11 @@ function applySiteDefinition(
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
     // Local identifiers stay on the Site. A registered translation inherits
     // a side only from the selected anatomical head of this same Site.
-    const selectedNominal = suppliedI18n && selectedText && (local || modifiers?.length)
-      ? resolveBodySitePhrase(selectedText) : undefined;
-    const translationHead = local && selectedText
-      ? selectedNominal?.resolutionCanonical : internal.siteLookupRequest?.canonical;
+    const selectedNominal = suppliedI18n && selectedText ? resolveBodySitePhrase(selectedText) : undefined;
+    const selectedHead = selectedNominal?.resolutionCanonical ??
+      (suppliedI18n && !selectedText && !local && coding?.code ? getBodySiteText(coding) : undefined);
+    const translationHead = local && selectedText || selectedHead && splitBodySiteLaterality(selectedHead)
+      ? selectedHead : internal.siteLookupRequest?.canonical;
     const wholeI18n = suppliedI18n
       ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
         const adapter = getInstructionActionLocaleAdapter(locale);

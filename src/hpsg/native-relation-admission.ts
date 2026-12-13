@@ -1,4 +1,6 @@
-import type { HpsgSign } from "./signature";
+import { ObligationAgenda } from "./obligation-agenda";
+import type { HpsgDaughterPorts, HpsgMotherSource, HpsgMotherTraits, HpsgSign } from "./signature";
+import { equalFeatureGraphs, type HpsgFeatureNode, type HpsgFeatureValue } from "./type-system";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import type {
   AdviceArgument,
@@ -120,7 +122,7 @@ type CompleteUtteranceMemberFields = AssertNoMissingFields<
 type CompleteUtteranceLinkFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceLink,
     "from" | "to" | "kind" | "sourceRange" | "implicit" | "phaseBoundary" | "replacedPosition" | "cadenceDonor" |
-    "recipientDomain" | "condition" | "prnAmountEllipsis">
+    "recipientDomain" | "condition" | "prnAmountEllipsis" | "repeatedAdministration">
 >;
 type CompleteUtteranceAdjunctFields = AssertNoMissingFields<
   Exclude<keyof HpsgUtteranceAdjunct,
@@ -326,6 +328,7 @@ const K_DAUGHTERS = hashKey("daughters"), K_DAUGHTER_LINKS = hashKey("daughterLi
 const K_PHASE_BOUNDARY = hashKey("phaseBoundary"), K_CADENCE_DONOR = hashKey("cadenceDonor");
 const K_REPLACED_POSITION = hashKey("replacedPosition");
 const K_PRN_AMOUNT_ELLIPSIS = hashKey("prnAmountEllipsis");
+const K_REPEATED_ADMINISTRATION = hashKey("repeatedAdministration");
 const K_RECIPIENT_DOMAIN = hashKey("recipientDomain"), K_CONDITION = hashKey("condition");
 const K_ALT_GROUP = hashKey("alternativeGroup"), K_BOUNDARY_PENDING = hashKey("boundaryPending");
 const K_FRAME = hashKey("frame"), K_HEAD = hashKey("head"), K_EXPLICIT = hashKey("explicit");
@@ -1151,6 +1154,7 @@ function equalUtteranceLink(a: HpsgUtteranceLink, b: HpsgUtteranceLink): boolean
       a.implicit !== b.implicit || a.phaseBoundary !== b.phaseBoundary || a.replacedPosition !== b.replacedPosition ||
       a.cadenceDonor !== b.cadenceDonor || a.prnAmountEllipsis !== b.prnAmountEllipsis ||
       a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) return false;
+  if (!equalAdviceFrame(a.repeatedAdministration, b.repeatedAdministration)) return false;
   if (a.recipientDomain !== b.recipientDomain && !equalStructuredValues(a.recipientDomain, b.recipientDomain)) return false;
   return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
 }
@@ -2375,6 +2379,7 @@ export class NativeRelationAdmissionHash {
       if (l.replacedPosition !== undefined) { lh = (lh + Math.imul(K_REPLACED_POSITION ^ hashBool(l.replacedPosition), 0x01000193)) >>> 0; cnt++; }
       if (l.cadenceDonor !== undefined) { lh = (lh + Math.imul(K_CADENCE_DONOR ^ hashInt(l.cadenceDonor), 0x01000193)) >>> 0; cnt++; }
       if (l.prnAmountEllipsis !== undefined) { lh = (lh + Math.imul(K_PRN_AMOUNT_ELLIPSIS ^ hashBool(l.prnAmountEllipsis), 0x01000193)) >>> 0; cnt++; }
+      if (l.repeatedAdministration !== undefined) { lh = (lh + Math.imul(K_REPEATED_ADMINISTRATION ^ this.hashAdviceFrame(l.repeatedAdministration), 0x01000193)) >>> 0; cnt++; }
       if (l.recipientDomain !== undefined) { lh = (lh + Math.imul(K_RECIPIENT_DOMAIN ^ hashStructuredValue(l.recipientDomain, this.values), 0x01000193)) >>> 0; cnt++; }
       if (l.condition !== undefined) { lh = (lh + Math.imul(K_CONDITION ^ hashStructuredValue(l.condition, this.values), 0x01000193)) >>> 0; cnt++; }
       hash = Math.imul(hash ^ (Math.imul(lh ^ cnt, 0x01000193) >>> 0), 0x01000193);
@@ -2480,9 +2485,14 @@ export class NativeRelationAdmissionHash {
  * Snapshot only the live postings of one anchored source. */
 export function rankedInterfaceWitnesses(type: HpsgSign["type"], project: (source: HpsgSynsem) => HpsgSynsem | undefined) {
   type Posting = { sign?: HpsgSign };
+  type Rank = { entry: Posting; score: number; evidence: number };
+  const better = (a: Rank, b: Rank) => a.score > b.score || a.score === b.score && a.evidence < b.evidence;
   let seen = 0, last: Posting | undefined;
-  const hash = new NativeRelationAdmissionHash();
-  const index = new Map<number, Map<number, { entry: Posting; projected: HpsgSynsem }[]>>();
+  let classes = new NativePortIndex();
+  const index = new Map<NativePortClass, ObligationAgenda<Posting, Rank>>();
+  function ports(end: number, synsem: HpsgSynsem): NativeObservedPort[] {
+    return [{ kind: "value", value: end }, { kind: "synsem", synsem }];
+  }
   return (row: readonly Posting[] | undefined, end: number, source: HpsgSynsem,
     score: number, evidence: number): boolean => {
     const projected = project(source);
@@ -2490,6 +2500,7 @@ export function rankedInterfaceWitnesses(type: HpsgSign["type"], project: (sourc
     if (seen && row?.[seen - 1] !== last) {
       seen = 0;
       last = undefined;
+      classes = new NativePortIndex();
       index.clear();
     }
     if (row) while (seen < row.length) {
@@ -2498,20 +2509,510 @@ export function rankedInterfaceWitnesses(type: HpsgSign["type"], project: (sourc
       if (sign?.type !== type || sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) continue;
       const term = project(sign.synsem);
       if (!term) continue;
-      let prior = index.get(sign.span.end);
-      if (!prior) index.set(sign.span.end, prior = new Map());
-      const digest = hash.hash(term);
-      const cell = prior.get(digest);
-      const item = { entry, projected: term };
-      if (cell) cell.push(item); else prior.set(digest, [item]);
+      const key = classes.intern(ports(sign.span.end, term));
+      let live = index.get(key);
+      if (!live) index.set(key, live = new ObligationAgenda(better));
+      live.set(entry, { entry, score: sign.score, evidence: sign.evidence.length });
     }
-    const bucket = index.get(end)?.get(hash.hash(projected));
-    if (!bucket) return false;
-    for (const { entry, projected: witness } of bucket) {
-      const sign = entry.sign;
-      if (sign?.type === type && (sign.score > score || sign.score === score && sign.evidence.length <= evidence) &&
-          equalSynsemMeaning(witness, projected)) return true;
+    // Entries append once and retirement clears the sign permanently.
+    // Only the strongest live witness can affect the answer. A retired
+    // witness is removed at most once, even when weaker ones survive.
+    const key = classes.lookup(ports(end, projected));
+    const live = key && index.get(key);
+    if (!live) return false;
+    let best = live.first();
+    while (best && !best.entry.sign) {
+      live.delete(best.entry);
+      best = live.first();
     }
-    return false;
+    return !!best && (best.score > score || best.score === score && best.evidence <= evidence);
   };
+}
+
+/** A rule supplies one ordered observation tuple for each daughter.
+ * Nominal slots are actual identities exposed to another constituent.
+ * Typed slots are local variables compared jointly up to renaming.
+ * An unfilled variable names its obligation, never a wildcard. */
+export type NativeObservedPort =
+  | { readonly kind: "absent" }
+  | { readonly kind: "open"; readonly obligation: object }
+  | { readonly kind: "nominal"; readonly origin: object }
+  | { readonly kind: "typed"; readonly feature: HpsgFeatureValue }
+  | { readonly kind: "value"; readonly value: unknown }
+  | { readonly kind: "synsem"; readonly synsem: HpsgSynsem };
+
+export interface NativePortClass {
+  readonly id: number;
+  readonly open: boolean;
+}
+
+interface PortBinding {
+  ports: readonly NativeObservedPort[];
+  state: NativePortClass;
+  meanings?: Map<number, PortBinding>;
+  variants?: Map<number, PortBinding[]>;
+}
+
+/** One graph comparison preserves reentrancies across feature slots.
+ * In particular, a shared slot and two equal but separate slots differ. */
+function equalPortBindings(a: readonly NativeObservedPort[], b: readonly NativeObservedPort[]): boolean {
+  if (a.length !== b.length) return false;
+  let first: HpsgFeatureValue | undefined, second: HpsgFeatureValue | undefined;
+  let left: HpsgFeatureNode | undefined, right: HpsgFeatureNode | undefined;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    if (x.kind !== y.kind) return false;
+    switch (x.kind) {
+      case "absent": break;
+      case "nominal": if (y.kind !== "nominal" || x.origin !== y.origin) return false; break;
+      case "open": if (y.kind !== "open" || x.obligation !== y.obligation) return false; break;
+      case "value": if (y.kind !== "value" || !equalStructuredValues(x.value, y.value)) return false; break;
+      case "synsem": if (y.kind !== "synsem" || !equalSynsemMeaning(x.synsem, y.synsem)) return false; break;
+      case "typed":
+        if (y.kind !== "typed") return false;
+        if (!first || !second) {
+          first = x.feature;
+          second = y.feature;
+        } else {
+          left ??= { type: "ports", kind: "node", features: { first } };
+          right ??= { type: "ports", kind: "node", features: { first: second } };
+          left.features[i] = x.feature;
+          right.features[i] = y.feature;
+        }
+    }
+  }
+  return equalFeatureGraphs(left ?? first, right ?? second);
+}
+
+/** A second, joint partition is needed only when a rule observes
+ * distinct graphs behind the same surface tuple. Number variables on
+ * first visit in sorted feature order. Revisiting a shared variable
+ * emits its earlier number, including in cyclic feature structures. */
+function featurePartition(ports: readonly NativeObservedPort[], values: WeakMap<object, number>): number {
+  let hash = 0;
+  const ids = new Map<HpsgFeatureValue, number>();
+  const nodes: HpsgFeatureValue[] = [];
+  function mix(key: number) { hash = Math.imul(hash ^ key, 0x01000193); }
+  function visit(node: HpsgFeatureValue) {
+    let id = ids.get(node);
+    if (id === undefined) {
+      id = nodes.push(node);
+      ids.set(node, id);
+    }
+    mix(id);
+  }
+  for (const port of ports) if (port.kind === "typed") visit(port.feature);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    mix(hashStructuredValue(node.type));
+    if (node.kind === "atom") {
+      mix(hashStructuredValue(node.value, values));
+    } else {
+      const keys = Object.keys(node.features).sort();
+      mix(keys.length);
+      for (const key of keys) {
+        mix(hashStructuredValue(key));
+        visit(node.features[key]);
+      }
+    }
+  }
+  return hash;
+}
+
+/** Scoped to one rule, side and parse. Only observations are retained.
+ * A matched tuple never stands in for a live derivation or its evidence. */
+export class NativePortIndex {
+  private readonly cells = new Map<number, PortBinding>();
+  private readonly names = new WeakMap<object, number>();
+  private readonly values = new WeakMap<object, number>();
+  private readonly meanings = new NativeRelationAdmissionHash();
+  private nextName = 0;
+  private nextState = 0;
+
+  private identity(value: object): number {
+    let id = this.names.get(value);
+    if (id === undefined) this.names.set(value, id = ++this.nextName);
+    return id;
+  }
+
+  intern(ports: readonly NativeObservedPort[]): NativePortClass {
+    return this.resolve(ports, true)!;
+  }
+
+  lookup(ports: readonly NativeObservedPort[]): NativePortClass | undefined {
+    return this.resolve(ports, false);
+  }
+
+  private meaningKey(ports: readonly NativeObservedPort[]): number {
+    let hash = 0;
+    for (const port of ports) if (port.kind === "synsem") {
+      const s = port.synsem;
+      let key = this.meanings.hash(s);
+      if (s.cont.instructionRelations) key ^= hashStructuredValue(s.cont.instructionRelations, this.values);
+      if (s.cont.instructionRelationMarkers) key ^= hashStructuredValue(s.cont.instructionRelationMarkers, this.values);
+      hash = Math.imul(hash ^ key, 0x01000193);
+    }
+    return hash;
+  }
+
+  private resolve(ports: readonly NativeObservedPort[], insert: boolean): NativePortClass | undefined {
+    let hash = 0x811c9dc5, open = false, hasMeaning = false;
+    for (const port of ports) {
+      let key: number;
+      switch (port.kind) {
+        case "nominal": key = this.identity(port.origin); break;
+        case "open": key = ~this.identity(port.obligation); open = true; break;
+        case "absent": key = 0; break;
+        case "value": key = hashStructuredValue(port.value, this.values); break;
+        case "synsem": hasMeaning = true; key = 1; break;
+        case "typed":
+          // The graph may be cyclic or lazy. Only its root is needed for
+          // partitioning. Equality checks the complete demanded graph.
+          key = hashStructuredValue(port.feature.type);
+          break;
+      }
+      hash = Math.imul(hash ^ key, 0x01000193);
+    }
+    // Most source tuples name only one meaning. Index SYNSEM when
+    // that source is reused, before opening any lazy feature graphs.
+    let cells = this.cells;
+    let cell = cells.get(hash);
+    if (cell && hasMeaning) {
+      if (!cell.meanings) {
+        if (equalPortBindings(cell.ports, ports)) return cell.state;
+        if (!insert) return;
+        cell.meanings = new Map([[this.meaningKey(cell.ports), cell]]);
+      }
+      cells = cell.meanings;
+      hash = this.meaningKey(ports);
+      cell = cells.get(hash);
+    }
+    let variants: PortBinding[] | undefined;
+    if (cell) {
+      if (equalPortBindings(cell.ports, ports)) return cell.state;
+      if (!insert && !cell.variants) return;
+      const key = featurePartition(ports, this.values);
+      const groups = cell.variants ??= new Map();
+      variants = groups.get(key);
+      if (variants) {
+        for (const item of variants) if (equalPortBindings(item.ports, ports)) return item.state;
+      } else if (insert) groups.set(key, variants = []);
+    }
+    if (!insert) return;
+    const state = { id: ++this.nextState, open };
+    const item = { ports: ports.slice(), state };
+    if (variants) variants.push(item);
+    else cells.set(hash, item);
+    return state;
+  }
+}
+
+/** SYNSEM records the values of selected arguments. A later rule can
+ * additionally ask if an argument is the very object selected by the
+ * other daughter. Publish those external names in their grammar order.
+ * Internal phrase daughters, proof objects and caches are not owners. */
+export function observedOwners(s: HpsgSynsem, ports: NativeObservedPort[],
+  relations?: HpsgInstructionRelationView): void {
+  function name(origin?: object) {
+    if (origin) ports.push({ kind: "nominal", origin });
+  }
+  function binding(dose?: HpsgDoseFeature) {
+    const b = dose?.actionBinding;
+    if (!b) return;
+    name(b.frame);
+    name(b.argument);
+    name(b.nominal);
+    name(b.administration);
+  }
+  // A later weekday or guard can revisit the actual lexical dose
+  // through either the selected nominal or its clinical projection.
+  // Merging an unrelated equal value may instead create a second hold.
+  function target(item: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>) {
+    if (item.dose) {
+      name(item.dose);
+      name(item.clockWindow);
+      name(item.clockLimit);
+      name(item.when);
+      name(item.timeOfDay);
+      if (item.timeOfDay && item.excludedWeekdays) {
+        name(item.excludedWeekdays);
+        name(item.sourceActionRanges);
+      }
+    }
+    if (item.members) for (const member of item.members) {
+      if (item.clockRanges?.length || item.when?.length)
+        ports.push({ kind: "value", value: member.sourceActionRanges === item.sourceActionRanges });
+      target(member);
+    }
+  }
+  function clinical(item: HpsgClinicalAdjunctFeature) {
+    if (item.conditionTarget) target(item.conditionTarget);
+    name(item.condition);
+    if (item.withholding) for (const frame of item.withholding.frames) name(frame);
+  }
+  function administration(h: HpsgSynsem["head"], site?: HpsgSiteFeature, prn?: HpsgSynsem["valence"]["prn"]) {
+    name(h.method?.actionOwner);
+    name(h.method?.doseReference?.frame);
+    name(h.method?.doseReference?.argument);
+    binding(h.dose);
+    name(site?.actionOwner);
+    name(site?.administrationOwner);
+    name(site?.destination);
+    for (const frame of site?.preparationHeads ?? []) name(frame);
+    for (const arg of prn?.instructionArguments ?? []) name(arg);
+  }
+  function condition(selected: NonNullable<HpsgSynsem["cont"]["condition"]>) {
+    name(selected.predicateDaughter);
+    name(selected.predicate);
+    name(selected.predicateTiming);
+    for (const frame of selected.frames) name(frame);
+    for (const frame of selected.boundWithholdingActions ?? []) name(frame);
+  }
+  const { head: h, valence: v, cont: c } = s;
+  administration(h, v.site, v.prn);
+  name(v.nominalArgument);
+  for (const action of v.instructionActions ?? []) name(action);
+  for (const directive of v.instructionDirectives ?? []) name(directive.frame);
+  for (const pair of v.instructionCoordinations ?? []) { name(pair.left); name(pair.right); }
+  for (const item of v.instructionAmounts ?? []) { binding(item.dose); name(item.method?.actionOwner); }
+  for (const item of v.instructionReferences ?? []) { name(item.frame); name(item.argument); }
+  for (const item of v.instructionSupports ?? []) { name(item.frame); name(item.administration); }
+  for (const item of v.instructionManners ?? []) { name(item.frame); name(item.argument); }
+  for (const item of v.instructionWithholding ?? []) {
+    name(item.frame);
+    target(item.target);
+  }
+  if (c.clinicalAdjunct) clinical(c.clinicalAdjunct);
+  // Both prepared and calendar recipients require the actual selected
+  // guard, including when it survives only inside an administration.
+  name(v.instructionCondition);
+  name(v.instructionCondition?.predicate);
+  name(v.instructionCondition?.predicateTiming);
+  for (const condition of v.instructionConditionAntecedents ?? []) {
+    name(condition.predicate);
+    name(condition.predicateTiming);
+    for (const frame of condition.frames) name(frame);
+  }
+  if (c.condition) condition(c.condition);
+  for (const scope of c.scopedAdministrations ?? []) {
+    condition(scope.condition);
+    if (scope.clinicalAdjunct) clinical(scope.clinicalAdjunct);
+    administration(scope.head, scope.site, scope.prn);
+  }
+  name(v.instructionSiteEllipsis?.governor);
+  name(v.instructionSiteEllipsis?.argument);
+  for (const slot of v.temporal?.clocks ?? []) {
+    name(slot.owner);
+    for (const arg of slot.arguments ?? []) name(arg);
+  }
+  for (const slot of v.temporal?.constraints ?? []) {
+    name(slot.owner);
+    name(slot.argument);
+    if (slot.value.clockWindow)
+      ports.push({ kind: "value", value: slot.value.clockWindow === h.schedule?.clockWindow });
+  }
+  for (const slot of v.temporal?.eventAnchors ?? []) { name(slot.owner); name(slot.lexicalArgument); }
+  if (relations) {
+    for (let i = 0; i < relations.relationSlots; i++) {
+      const edge = relations.relationAtSlot(i);
+      if (edge) { name(edge.from.action); name(edge.to.action); }
+    }
+  } else for (const edge of c.instructionRelations ?? []) { name(edge.from.action); name(edge.to.action); }
+  name(c.affirmativeDirective?.frame);
+  name(c.administrationTechnique?.head);
+  name(c.administrationTechnique?.complement);
+  name(c.administrationTechnique?.continuation);
+  const syntax = c.eventSyntax;
+  if (syntax?.kind === "nominal") { name(syntax.nominal.action); name(syntax.nominal.argument); }
+  for (const event of c.eventSelections ?? []) {
+    name(event.owner);
+    for (const d of event.daughters) { name(d.nominal.action); name(d.nominal.argument); }
+  }
+  // Event composition unions these outstanding conditions by identity.
+  // Utterance productions separately observe selected member, adjunct
+  // and connective signs. Their container records are not owners.
+  for (const item of s.nonlocal?.scopeRequirements ?? []) ports.push({ kind: "open", obligation: item });
+}
+
+/** A chart may compare weights only after proving that subsequent
+ * consumers can address the same arguments. Keep lexical ownership
+ * independent of semantic value equality and of derivation identity.
+ * The projected and materialized proposals expose identical endpoints. */
+export class NativePacking extends NativeRelationAdmissionHash {
+  private readonly owners = new NativePortIndex();
+  private readonly ownerClasses = new WeakMap<HpsgSynsem, number>();
+  private readonly sources = new WeakMap<HpsgMotherSource, number>();
+
+  /** Omitted schedule slots and their exact token support can select
+   * different partners even at the same width. Zero names the ordinary
+   * contiguous interval, already fixed by the chart cell. */
+  source(start: number, end: number, source?: HpsgMotherSource): number {
+    if (!source) return 0;
+    const known = this.sources.get(source);
+    if (known !== undefined) return known;
+    const { consumedTokenIndices: tokens, selectedScheduleDaughters: slots, ownedScheduleDaughterStart: owned } = source;
+    if (owned === undefined && !slots && tokens.length === end - start) {
+      let i = 0;
+      while (i < tokens.length && tokens[i] === start + i) i++;
+      if (i === tokens.length) {
+        this.sources.set(source, 0);
+        return 0;
+      }
+    }
+    const key = this.owners.intern([{ kind: "value", value: [tokens, slots, owned] }]).id;
+    this.sources.set(source, key);
+    return key;
+  }
+
+  signSource(sign: HpsgSign): number {
+    return this.source(sign.span.start, sign.span.end, sign);
+  }
+
+  /** Partition by the same observable traits before comparing the full
+   * meaning. A prohibited alternative is the actual selected frame.
+   * Hash matches still require sameTraits and exact source equality. */
+  typedHash(type: HpsgSign["type"], traits: HpsgMotherTraits, meaning: number): number {
+    const { construction, prohibitedAlternative, warnings, siteTokenIndices } = traits;
+    let key = Math.imul(meaning ^ hashStr(type), 0x01000193);
+    key = Math.imul(key ^ observedConstruction(type, construction), 0x01000193);
+    if (prohibitedAlternative) {
+      const owner = this.owners.intern([{ kind: "nominal", origin: prohibitedAlternative }]);
+      key = Math.imul(key ^ owner.id, 0x01000193);
+    }
+    if (warnings) key = Math.imul(key ^ hashStringList(warnings), 0x01000193);
+    if (siteTokenIndices) key = Math.imul(key ^ hashNumberList(siteTokenIndices), 0x01000193);
+    return key;
+  }
+
+  // Rank cannot retire the only eligible input to a later production.
+  // Use the same construction distinctions on proposals and live signs.
+  sameTraits(a: HpsgSign, type: HpsgSign["type"], b: HpsgMotherTraits): boolean {
+    return a.type === type && observedConstruction(type, a.construction) === observedConstruction(type, b.construction) &&
+      a.prohibitedAlternative === b.prohibitedAlternative &&
+      (a.warnings === b.warnings || equalStructuredValues(a.warnings, b.warnings)) &&
+      (a.siteTokenIndices === b.siteTokenIndices || equalStructuredValues(a.siteTokenIndices, b.siteTokenIndices));
+  }
+
+  sameSign(a: HpsgSign, b: HpsgSign): boolean {
+    return this.sameTraits(a, b.type, b) && this.equal(a.synsem, b.synsem) && this.signSource(a) === this.signSource(b);
+  }
+
+
+  private ownership(s: HpsgSynsem, view?: HpsgInstructionRelationView): number {
+    if (!view) {
+      const known = this.ownerClasses.get(s);
+      if (known !== undefined) return known;
+    }
+    const ports: NativeObservedPort[] = [];
+    observedOwners(s, ports, view);
+    const body = s.cont.utterance;
+    if (body) {
+      for (const member of body.members) ports.push({ kind: "value", value: this.ownership(member.synsem) });
+      for (const adjunct of body.adjuncts ?? []) ports.push({ kind: "value", value: this.ownership(adjunct.synsem) });
+    }
+    const key = ports.length ? this.owners.intern(ports).id : 0;
+    if (!view) this.ownerClasses.set(s, key);
+    return key;
+  }
+
+  packingHash(s: HpsgSynsem, view?: HpsgInstructionRelationView): number {
+    return Math.imul(this.hash(s) ^ this.ownership(s, view), 0x01000193);
+  }
+
+  equal(existing: HpsgSynsem, candidate: HpsgSynsem, view?: HpsgInstructionRelationView): boolean {
+    if (!view && existing === candidate) return true;
+    if (view ? !equalNativeRelationMeaning(existing, candidate, view) : !equalSynsemMeaning(existing, candidate))
+      return false;
+    return this.ownership(existing) === this.ownership(candidate, view);
+  }
+}
+
+/** For a production that replaces both SYNSEMs with a new authored
+ * source interval. The construction combines the actual FS daughters
+ * with a SYNSEM override. Only their types and the presence of SYNSEM
+ * enter that operation. Carry the lexical proof and coverage of the
+ * emitted sign without carrying unused internal predicate readings. */
+export function sourceDaughterPorts(
+  start: (sign: HpsgSign) => number | undefined,
+  end: (sign: HpsgSign) => number | undefined
+): HpsgDaughterPorts {
+  function side(endpoint: typeof start) {
+    const index = new NativePortIndex();
+    return (sign: HpsgSign) => {
+      const ports: NativeObservedPort[] = [{ kind: "value", value: [
+        sign.type, sign.span.start, sign.span.end, sign.fs.type, !!sign.fs.features.SYNSEM,
+        endpoint(sign), sign.consumedTokenIndices, sign.score, sign.evidence.length, observedEvidence(sign)
+      ] }];
+      for (const origin of sign.tokens) ports.push({ kind: "nominal", origin });
+      return index.intern(ports);
+    };
+  }
+  return { left: side(start), right: side(end) };
+}
+
+/** A mother retains both actual daughters for the winning derivation.
+ * Only lexical Clock status, procedure and marker traits, marked PRN
+ * type, terminal connective and the supporting Method are inspected
+ * from that construction when it becomes another rule's input. */
+function observedConstruction(type: HpsgSign["type"], c: HpsgSign["construction"]): number {
+  if (!c) return 0;
+  const marker = c.kind === "head-marker", indication = type === "head-marker-phrase";
+  return 1 | (c.kind === "procedure-sequence" ? 2 : 0) | (marker ? 4 : 0) |
+    ((marker || indication) && c.leftType === "connector-sign" ? 8 : 0) |
+    (indication && c.rightType === "prn-sign" ? 16 : 0) |
+    (indication && c.rightType === "medication-guard-phrase" ? 32 : 0) |
+    (c.kind === "utterance" && c.rightType === "connector-sign" ? 64 : 0) |
+    (c.rightType === "method-sign" ? 128 : 0);
+}
+
+/** Structural proof labels and their token lists travel on the witness.
+ * Retain the actual argument contributions used by semantic projections,
+ * the two observed workflow positions and lexical control predicates. */
+function observedEvidence(sign: HpsgSign) {
+  const proof = sign.evidence;
+  let contributions: HpsgSign["evidence"] | undefined, ordered = false;
+  for (const item of proof) {
+    if (item.lexicalCategory || item.scheduleFields || item.scheduleDefault ||
+        item.routeLexeme || item.configuredRoute || item.coordination) (contributions ??= []).push(item);
+    if (item.rule === "hpsg.cx.utterance.ordered-administration-point") ordered = true;
+  }
+  return [contributions, ordered, proof[0]?.rule === "hpsg.lex.action.resultComplement",
+    proof[0]?.lexicalCategory === "workflow", proof[1]?.lexicalCategory === "connector"];
+}
+
+/** Native unification reads FS type and SYNSEM. LEFT_DTR, RIGHT_DTR
+ * and the headed daughter links belong to the actual support edge.
+ * The evidence projection is specific to the consuming construction. */
+export function nativeDaughterPorts(
+  observeEvidence?: (sign: HpsgSign, left: boolean) => unknown,
+  separateRank = false
+): HpsgDaughterPorts {
+  const meanings = separateRank ? new WeakMap<object, object>() : undefined;
+  function side(left: boolean) {
+    const index = new NativePortIndex(), ranked = meanings && new NativePortIndex();
+    return (sign: HpsgSign): NativePortClass => {
+      const feature = sign.fs.features.SYNSEM;
+      const ports: NativeObservedPort[] = [
+        { kind: "value", value: [sign.type, sign.span.start, sign.span.end, sign.fs.type,
+          observedConstruction(sign.type, sign.construction), sign.ownedScheduleDaughterStart,
+          sign.selectedScheduleDaughters, sign.consumedTokenIndices, sign.siteTokenIndices, sign.warnings,
+          separateRank ? undefined : sign.score, separateRank ? undefined : sign.evidence.length] },
+        { kind: "synsem", synsem: sign.synsem },
+        feature ? { kind: "typed", feature } : { kind: "absent" },
+        { kind: "value", value: observeEvidence ? observeEvidence(sign, left) : observedEvidence(sign) },
+        sign.prohibitedAlternative ? { kind: "nominal", origin: sign.prohibitedAlternative } : { kind: "absent" }
+      ];
+      for (const origin of sign.tokens) ports.push({ kind: "nominal", origin });
+      observedOwners(sign.synsem, ports);
+      const meaning = index.intern(ports);
+      if (!ranked) return meaning;
+      const port = ranked.intern([
+        meaning.open ? { kind: "open", obligation: meaning } : { kind: "nominal", origin: meaning },
+        { kind: "value", value: [sign.score, sign.evidence.length] }
+      ]);
+      meanings!.set(port, meaning);
+      return port;
+    };
+  }
+  return { left: side(true), right: side(false), meaning: meanings && (port => meanings.get(port)!) };
 }

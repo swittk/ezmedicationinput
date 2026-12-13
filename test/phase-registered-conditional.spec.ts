@@ -63,3 +63,39 @@ it("keeps a terminal indication local after a fully conditional clock phase", ()
   }
   expect(actual).toEqual(codes);
 });
+
+it.each(["; then ", ", then ", " then ", ". Then "])("keeps the registered WHEN on each measured position across %j", separator => {
+  const first = point.replace("if pain", "when pain");
+  const second = first.replace("7 am", "8 am").replace("2 tablets at 8 pm", "3 tablets at 9 pm");
+  const parsed = parseSig(first + separator + second + ".", options);
+  expect(parsed.items).toHaveLength(6);
+  expect(parsed.fhirNext.step).toHaveLength(2);
+  for (const row of parsed.items) {
+    expect(row.fhir.asNeeded).toBe(true);
+    expect(row.fhir.asNeededFor?.[0]?.coding?.[0]?.code).toBe("clinic-pain");
+    expect(row.fhir.timing?.repeat?.boundsDuration?.value).toBe(2);
+  }
+});
+
+it.each(["; then ", ", then ", " then ", ". Then "])(
+  "retains a full signed exception on the actual final dose across %j", separator => {
+    const phase = point.replace("if pain", "unless pain");
+    const parsed = parseSig(Array(4).fill(phase).join(separator) + ".", options);
+    expect(parsed.items).toHaveLength(12);
+    expect(parsed.fhirNext.step).toHaveLength(4);
+    const stages = parsed.meta.canonical.course!.stages;
+    expect(stages).toHaveLength(4);
+    for (let i = 0; i < stages.length; i++) {
+      const administrations = stages[i].administrations;
+      expect(administrations).toHaveLength(3);
+      for (let j = 0; j < administrations.length; j++) {
+        const condition = administrations[j].syntax!.clinicalAdjuncts?.condition;
+        if (j < 2) expect(condition).toBeUndefined();
+        else expect(condition).toMatchObject({ kind: "not", condition: {
+          kind: "state", finding: { code: "persistent-pain" }
+        } });
+      }
+      expect(parsed.fhirNext.step![i].component[2].condition?.length).toBeGreaterThan(0);
+      for (const component of parsed.fhirNext.step![i].component) expect(component.asNeeded).toBeUndefined();
+    }
+  });

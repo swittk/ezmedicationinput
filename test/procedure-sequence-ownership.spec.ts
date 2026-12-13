@@ -32,3 +32,24 @@ it.each([
     }
   }
 });
+
+it("retains the destination and both local Activities across sentence boundaries", () => {
+  const text = "Shake bottle before use. Pour into the palm. Wash hands after use.";
+  const result = parseSig(text);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const data of [result.meta.canonical.course, result.fhir, result.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(data)));
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "wash"]);
+    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before" }));
+    expect(graph.actions[1].args).toMatchObject([{ role: "destination", text: "the palm" }]);
+    expect(graph.actions[2].args).toMatchObject([{ role: "site", text: "hands" }, { role: "activity", relation: "after" }]);
+    expect(graph.relations).toMatchObject([
+      { fromActionIndex: 0, toActionIndex: 1, kind: "then", implicit: true },
+      { fromActionIndex: 1, toActionIndex: 2, kind: "then", implicit: true }
+    ]);
+  }
+});

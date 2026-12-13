@@ -1153,6 +1153,10 @@
     "consecutive",
     "any"
   ],
+  "observationPeriodModifiers": [
+    ["last"], ["past"], ["previous"], ["preceding"],
+    ["ช่วง"], ["เวลา"], ["รอบ"], ["ระยะ", "เวลา"], ["ระยะเวลา"]
+  ],
   "observationEpisodeWords": ["episode", "episodes"],
   "occurrenceCountWords": [
     "dose",
@@ -3148,6 +3152,9 @@
     "till",
     "before",
     "by"
+  ],
+  "nextDayPhrases": [
+    { "parts": ["ใน", "วัน", "ถัด", "ไป"], "headIndex": 1 }
   ],
   "nextDayModifiers": [
     "next",

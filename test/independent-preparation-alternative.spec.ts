@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const week = {
   orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
-  durationValue: 7, durationUnit: "d" as const,
+  durationValue: 7, durationUnit: FhirPeriodUnit.Day,
   frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } }
 };
 
@@ -99,5 +99,41 @@ it("does not supply an unselected nasal administration for an unresolved second 
     expect(nextDueDoses(input, week)).toEqual([]);
     expect(() => calculateTotalUnits({ dosage: input, ...week })).toThrowError(
       expect.objectContaining({ code: "missing-dose" }));
+  }
+});
+
+it.each([
+  { source: "Mix 1 sachet or take 1 tablet at 8 am or 8 pm.", hours: ["08", "20"] },
+  { source: "Mix 1 sachet in water or take 1 tablet at 8 am or 8 pm.", hours: ["08", "20"] },
+  { source: "ผสมยา 1 ซอง ในน้ำ หรือ รับประทานยา 1 เม็ด เวลา 08:00 หรือ 20:00", hours: ["08", "20"] },
+  { source: "Mix 1 sachet in water or take 1 tablet at 8 am or 1 pm or 8 pm.", hours: ["08", "13", "20"] },
+  { source: "ผสมยา 1 ซอง ในน้ำ หรือ รับประทานยา 1 เม็ด เวลา 08:00 หรือ 13:00 หรือ 20:00", hours: ["08", "13", "20"] }
+])("keeps the clocks on the measured alternative in $source", ({ source, hours }) => {
+  for (const input of views(parseSig(source))) {
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows).toHaveLength(hours.length + 1);
+    const [prep, ...branches] = rows;
+    expect(prep.amounts).toBeUndefined();
+    expect(prep.schedule).toBeUndefined();
+    expect(prep.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["mix"]);
+    const group = prep.choice!.groupId;
+    expect(rows.every(row => row.choice?.groupId === group)).toBe(true);
+    expect(new Set(rows.map(row => row.choice!.branchId)).size).toBe(rows.length);
+    const branch = (row: typeof prep) => ({ ...week, alternativeChoices: { [group]: row.choice!.branchId } });
+    expect(() => nextDueDoses(input, week)).toThrowError(
+      expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(nextDueDoses(input, branch(prep))).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: input, ...branch(prep) })).toThrowError(
+      expect.objectContaining({ code: "timing-required" }));
+    for (let i = 0; i < branches.length; i++) {
+      const row = branches[i], hour = hours[i];
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(nextDueDoses(input, branch(row))).toEqual([
+        "2027-01-04T" + hour + ":00:00+00:00", "2027-01-05T" + hour + ":00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...branch(row) })).toMatchObject({ totalUnits: 7, unit: "tab" });
+    }
   }
 });

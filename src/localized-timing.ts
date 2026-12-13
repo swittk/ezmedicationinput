@@ -179,6 +179,18 @@ function isBedtimeOnlyWhen(
   return filtered.length === 1 && filtered[0] === EventTiming["Before Sleep"];
 }
 
+function clockQualifiesEvent(schedule: CanonicalScheduleExpr, event: EventTiming): boolean {
+  return schedule.timeOfDay?.length === 1 && (schedule.clockQualifier ? schedule.clockQualifier === event :
+    singleDailyEventClock(schedule, event, schedule.timeOfDay));
+}
+
+/** A named position on the actual schedule remains a scheduled event.
+ * Bedtime attached only as advice must not add another administration. */
+export function separateClockAdvice(schedule: CanonicalScheduleExpr, event: EventTiming | undefined): boolean {
+  return event === EventTiming["Before Sleep"] && !!schedule.timeOfDay?.length &&
+    !schedule.when?.length && !schedule.timingCode && !clockQualifiesEvent(schedule, event);
+}
+
 /** Keep a qualified clock in the same phrase as its event. Independent
  * clock and event positions use the locale's ordinary list grammar. */
 export function addLocalizedClock(
@@ -187,9 +199,8 @@ export function addLocalizedClock(
 ): void {
   const code = schedule.when?.length === 1 ? schedule.when[0]
     : !schedule.when?.length && instructionEvent === EventTiming["Before Sleep"] ? instructionEvent : undefined;
-  if (code && schedule.timeOfDay?.length === 1 && parts.length && parts[0] === grammar.whenText[code] &&
-      (schedule.clockQualifier ? schedule.clockQualifier === code :
-        singleDailyEventClock(schedule, code, schedule.timeOfDay))) parts[0] += " " + clock;
+  if (code && parts.length && parts[0] === grammar.whenText[code] && clockQualifiesEvent(schedule, code))
+    parts[0] += " " + clock;
   else parts.push(clock);
 }
 

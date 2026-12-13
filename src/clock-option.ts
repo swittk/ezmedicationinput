@@ -1,4 +1,14 @@
-import type { AdviceArgument } from "./types";
+import type { AdviceArgument, FhirExtension } from "./types";
+
+/** Unreadable top-level alternatives remain separate from a missing
+ * limit inside a known window. They never qualify a scheduled round. */
+export function retainedClockOption(field: FhirExtension): boolean {
+  return field.url === "beforeClockOption" || field.url === "afterClockOption" || field.url === "clockWindowOption";
+}
+
+export function hasRetainedClockOptions(arg: AdviceArgument): boolean {
+  return !!arg.sourceExtensions?.some(retainedClockOption);
+}
 
 /** A retained limit with no clock cannot be treated as an open endpoint. */
 export function completeClockWindow(option: NonNullable<AdviceArgument["clockAlternatives"]>[number]): boolean {

@@ -20,7 +20,7 @@ import {
   appendLongAdministrationTiming,
   composeNativePrimaryDirections,
   describeClockWindow,
-  dayOfMonthUsesSingleMonth, singleWeeklyDayChoice,
+  dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions,
   richGraphAdministrationTail,
   instructionGraphActionHasSequenceSuccessor,
   instructionGraphCanStandAlone,
@@ -50,7 +50,7 @@ import {
 } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 import {
-  addLocalizedClock, collectLocalizedWhenPhrases,
+  addLocalizedClock, separateClockAdvice, collectLocalizedWhenPhrases,
   combineLocalizedFrequencyAndEvents,
   type LocalizedTimingGrammar
 } from "./localized-timing";
@@ -1347,6 +1347,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
       const unitValue = rangeEnd === undefined ? period : undefined;
       const unit = words.timeUnit(periodUnit!, unitValue) ??
         THAI_COURSE.timeUnit(periodUnit!, unitValue) ?? periodUnit;
+      if (sharesWeeklyPositions(schedule)) return `รวม ${countPrefix}ทุก ${interval} ${unit}`;
       return `${countPrefix}ทุก ${interval} ${unit}`;
     }
     case "calendar-count":
@@ -1355,6 +1356,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
       const unit = words.timeUnit(periodUnit!, 1) ?? THAI_COURSE.timeUnit(periodUnit!, 1) ?? periodUnit;
       if (display.mode === "calendar-maximum") return `${unit}ละไม่เกิน ${stripTrailingZero(frequencyMax!)} ครั้ง`;
       if (display.mode === "calendar-range") return `${unit}ละ ${stripTrailingZero(frequency!)} ถึง ${stripTrailingZero(frequencyMax!)} ครั้ง`;
+      if (sharesWeeklyPositions(schedule)) return `รวม ${stripTrailingZero(frequency!)} ครั้งต่อ${unit}`;
       // Authored weekday positions use the established explicit numeral form.
       if (periodUnit === FhirPeriodUnit.Week && schedule?.dayOfWeek?.length && frequency !== undefined)
         return `${unit}ละ ${stripTrailingZero(frequency)} ครั้ง`;
@@ -2021,6 +2023,7 @@ function describeDayOfWeekThai(schedule: CanonicalScheduleExpr | undefined): str
     return schedule.weekdayOrdinal === -1 ? `ใน${joinWithAndThai(days)}สุดท้าย${monthly ? "ของทุกเดือน" : ""}` :
       `ใน${joinWithAndThai(days)}ครั้งที่ ${schedule.weekdayOrdinal}${monthly ? " ของแต่ละเดือน" : ""}`;
   }
+  if (days.length && sharesWeeklyPositions(schedule)) return "ในวันที่ให้ยาได้ (" + joinWithAndThai(days) + ")";
   if (schedule && days.length && singleWeeklyDayChoice(schedule)) return "ใน" + joinLocalizedList(days, "หรือ");
   return days.length ? `ใน${joinWithAndThai(days)}` : undefined;
 }
@@ -2427,13 +2430,14 @@ function formatLongThai(
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
       const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-      if (temporal?.placement === "independent") {
+      const event = temporal?.argument && argumentEventTiming(temporal.argument);
+      if (temporal && (temporal.placement === "independent" || separateClockAdvice(schedule, event))) {
         (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
         continue;
       }
       if (temporal && hasCanonicalAdministration) {
         const qualifier = displayedTimingQualifier(schedule);
-        instructionEvent = temporal.argument && argumentEventTiming(temporal.argument);
+        instructionEvent = event;
         const covered = qualifier && instructionEvent === qualifier &&
           temporal.text === TH_TIMING_GRAMMAR.whenText[qualifier];
         (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
@@ -2534,7 +2538,7 @@ function formatLongThai(
       if (clock) timeStrings.push(clock);
     }
     if (timeStrings.length) {
-      clockPart = `เวลา ${singleWeeklyDayChoice(schedule) ? joinLocalizedList(timeStrings, "หรือ") : timeStrings.join(", ")}`;
+      clockPart = `เวลา ${singleWeeklyAllowance(schedule) ? joinLocalizedList(timeStrings, "หรือ") : timeStrings.join(", ")}`;
       addLocalizedClock(schedule, eventParts, clockPart, TH_TIMING_GRAMMAR,
         temporalQualifiers?.size === 1 ? instructionEvent : undefined);
     }
@@ -2670,8 +2674,8 @@ function prepareRichThaiInstructions(
   displayedWarnings: Set<string> | undefined
 ) {
   const richPrimaryGraphAction = roundTrip
-    ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause)
-    : instructionGraphRichPrimaryAction(clause);
+    ? instructionGraphRoundTripPrimaryAction(clause) ?? instructionGraphRichPrimaryAction(clause, "th")
+    : instructionGraphRichPrimaryAction(clause, "th");
   const richPrimaryCoverage: ActionRealizationCoverage | undefined = richPrimaryGraphAction &&
     (clause.schedule?.when?.length === 1 || clause.schedule?.activityTiming?.length)
     ? { singleScheduledEvent: false, trackTime: clause.schedule?.when?.length === 1 } : undefined;

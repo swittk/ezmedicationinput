@@ -227,6 +227,39 @@ export function getPrnReasonTextFallbackI18n(
   return { ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text };
 }
 
+/** The entire stock finding must remain a word at the end of the
+ * qualified label. The scalar can name it in a language absent from
+ * the translation map. Callers first exclude whole-symptom aliases. */
+function hasPrefixedPrnQualifier(label: string, scalar: string | undefined,
+  translations: Readonly<Record<string, string>>): boolean {
+  const phrase = normalizeSymptomKey(label);
+  if (scalar && phrase.endsWith(" " + normalizeSymptomKey(scalar))) return true;
+  for (const key in translations) {
+    const noun = normalizeSymptomKey(translations[key]);
+    if (noun && phrase.endsWith(" " + noun)) return true;
+  }
+  return false;
+}
+
+/** Normalized metadata has a scalar label and no translation map.
+ * Keep locale-specific alternatives on the canonical reason. Promote
+ * only an unambiguous qualification of the same stock finding. */
+export function normalizedPrnReasonText(reason?: CanonicalPrnReasonExpr): string | undefined {
+  if (!reason?.text || !reason.i18n) return reason?.text;
+  const finding = resolveWholePrnSymptom(reason.text, readDefaultSymptomDefinition);
+  if (!finding?.i18n || reason.coding?.code && !wholeSymptomMatchesStockCoding(reason.coding, finding))
+    return reason.text;
+  let qualified: string | undefined;
+  for (const locale in reason.i18n) {
+    const label = reason.i18n[locale];
+    if (!label || label === reason.text || label === qualified ||
+        resolveWholePrnSymptom(label, readDefaultSymptomDefinition)?.i18n === finding.i18n) continue;
+    if (qualified || !hasPrefixedPrnQualifier(label, reason.text, finding.i18n)) return reason.text;
+    qualified = label;
+  }
+  return qualified ?? reason.text;
+}
+
 /** A supplied regional name can qualify a stock symptom. Prefer a
  * complete requested translation. When only the stock noun is available,
  * keep the authored qualifier without rewriting the source or its Coding. */
@@ -241,14 +274,7 @@ export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, loc
   for (const key in reason.i18n) {
     const name = reason.i18n[key];
     if (!name || name === selected || same(name)) continue;
-    const phrase = normalizeSymptomKey(name);
-    // The scalar can supply the stock name even when its translation
-    // map contains only other languages. Compare whole words.
-    if (phrase.endsWith(" " + normalizeSymptomKey(reason.text))) return name;
-    for (const language in finding.i18n) {
-      const noun = normalizeSymptomKey(finding.i18n[language]);
-      if (noun && phrase.endsWith(" " + noun)) return name;
-    }
+    if (hasPrefixedPrnQualifier(name, reason.text, finding.i18n)) return name;
   }
   return selected;
 }

@@ -27,7 +27,9 @@ it.each([
 ])("keeps the %s bounded hold separate from the recipient's eligibility", (locale, hold, order) => {
   for (const text of [hold + "; " + order, order + "; " + hold]) for (const dosage of views(text, locale)) {
     const saved = JSON.stringify(dosage);
-    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const { stages } = importCanonicalCourse(dosage);
+    const members: typeof stages[number]["administrations"] = [];
+    for (const stage of stages) members.push(...stage.administrations);
     expect(members).toHaveLength(1);
     expect(members[0]).toMatchObject({
       amounts: [{ quantity: { value: 2, unit: "tab" } }],
@@ -100,8 +102,14 @@ it.each([
   ["th", "ถ้าความดันตัวบนต่ำกว่า 90 งดยา 7 วัน", "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเย็น 3 วัน",
     "ถ้าเวียนศีรษะ งดยา 2 วัน"]
 ])("preserves both independent %s holds and their own durations on one recipient", (locale, a, dose, b) => {
-  for (const dosage of views([a, dose, b].join("; "), locale)) {
-    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+  const orders = [[a, dose, b], [a, b, dose], [dose, a, b]];
+  for (const order of orders) for (const dosage of views(order.join("; "), locale)) {
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const row = stages[0].administrations[0];
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(row.schedule?.recurrence).toMatchObject({ anchors: ["EVE"], courseLength: { value: 3 } });
     expect(row.predicate).toMatchObject({ kind: "measurement", operation: "lt", value: 60 });
     expect(row.conditionTarget?.condition).toMatchObject({ kind: "all", conditions: [
       { kind: "not", condition: { kind: "measurement", value: 90 } },
@@ -117,6 +125,7 @@ it.each([
     });
     for (const active of [q(89, false), q(90, true), q(89, true)]) {
       expect(() => nextDueDoses(dosage, active)).toThrow(/hold interval/);
+      expect(() => nextDueDosesDetailed(dosage, active)).toThrow(/hold interval/);
       expect(() => calculateTotalUnits({ ...active, dosage })).toThrow(/hold interval/);
     }
     expect(nextDueDoses(dosage, q(90, false))).toHaveLength(3);

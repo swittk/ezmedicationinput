@@ -167,7 +167,7 @@ it("shares an exhausted right premise across left partners without affecting ano
   const reject = () => { checked++; return false; };
   const read = nativeDerivationReader<Packed>({
     leaf, daughters, rightPremise: node => node === other ? proof => proof.left?.node === choices[8] :
-      roots.includes(node) ? reject : undefined
+      roots.indexOf(node) >= 0 ? reject : undefined
   }, 0);
   expect(read(roots).peek()).toBeUndefined();
   expect(checked).toBe(choices.length);
@@ -175,4 +175,49 @@ it("shares an exhausted right premise across left partners without affecting ano
   expect(accepted.take()!.right!.left!.node).toBe(choices[8]);
   expect(accepted.peek()).toBeUndefined();
   expect(read([right]).take()).toBeDefined();
+});
+
+it.each([false, true])("discards a failed subtree before joining independent operands (left %s)", failedLeft => {
+  const empty = atom(0), end = atom(64);
+  const failed: Packed = { pairs: Array.from({ length: 32 }, (_, i) => ({ left: atom(i + 1), right: end })) };
+  let other = join(empty, end);
+  for (let i = 0; i < 7; i++) other = { pairs: [{ left: other, right: other }, { left: other, right: other }] };
+  const roots = Array.from({ length: 16 }, () => failedLeft ? join(failed, other) : join(other, failed));
+  let misses = 0, peers = 0;
+  const read = nativeDerivationReader<Packed>({
+    leaf, daughters, observe(proof) {
+      if (proof.node === failed) { misses++; return undefined; }
+      peers++;
+      return () => proof.node;
+    }
+  }, 0);
+  expect(read(roots).take()).toBeUndefined();
+  expect(misses).toBe(32);
+  expect(peers).toBeLessThanOrEqual(8);
+  // The owner of an unconstrained root can still ask for its proofs.
+  expect(read([failed]).take()!.node).toBe(failed);
+});
+
+it("keeps distinct observations on either side and projects a premise before packing", () => {
+  const keys = [{}, {}, {}];
+  const end = atom(20);
+  const branch = (): Packed => ({ pairs: Array.from({ length: 24 }, (_, i) => ({
+    left: { ...atom(i >> 1), id: i }, right: end
+  })) });
+  const a = branch(), b = branch(), first = join(a, b), other = join(a, b);
+  const read = nativeDerivationReader<Packed>({
+    leaf, daughters,
+    observe: proof => left => keys[proof.left!.node.id! % (left ? 2 : 3)],
+    rightPremise: node => node === other ? proof => proof.left!.node.id! >= 12 : undefined
+  }, 0);
+  for (const target of [first, other, first]) {
+    const cursor = read([target]);
+    const pairs: number[] = [];
+    for (let p = cursor.take(); p; p = cursor.take()) {
+      const l = p.left!.left!.node.id!, r = p.right!.left!.node.id!;
+      expect(r).toBeGreaterThanOrEqual(target === other ? 12 : 0);
+      pairs.push(l % 2 * 3 + r % 3);
+    }
+    expect(pairs.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+  }
 });

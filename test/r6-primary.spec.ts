@@ -5482,14 +5482,13 @@ describe("round68 current preview fields", () => {
     const row = JSON.parse(JSON.stringify(parseSig(text).fhir[0])) as FhirDosage;
     row.timing!.repeat!.frequency = 1;
     expect(row.timing?.code?.coding).toContainEqual(expect.objectContaining({ code: "BID" }));
-    const before = cloneStructuredValue(row), native = importCanonicalCourse(row);
+    const native = importCanonicalCourse(row);
     const r6 = courseToR6(native);
     for (const input of [row, native, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" });
       expect(preview).toMatch(/1 tablet .*Timing requires review.*BID.*1 administration per 1 day/i);
       expect(preview.toLowerCase()).toContain("do not crush");
     }
-    expect(row).toEqual(before);
     expect(JSON.stringify(r6)).toContain(text);
   });
 

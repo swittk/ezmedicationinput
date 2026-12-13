@@ -583,12 +583,14 @@ export function bodySiteWordingIncludesTarget(
 
 function includesSelectedAnatomy(
   wording: string, code: string, targetIdentity: ReturnType<typeof bodySiteSelectionIdentity>,
-  codedText: string | undefined
+  codedText: string | undefined, targetCount?: number
 ): boolean {
   if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;
   for (const alias in DEFAULT_BODY_SITE_SNOMED) {
     if (!wording.includes(" " + alias + " ")) continue;
-    const candidate = DEFAULT_BODY_SITE_SNOMED[alias].coding;
+    const definition = DEFAULT_BODY_SITE_SNOMED[alias];
+    if (targetCount !== undefined && definition.administrationTargetCount !== targetCount) continue;
+    const candidate = definition.coding;
     if (candidate && codingCoversWordingTarget(candidate, code, targetIdentity)) return true;
   }
   return false;
@@ -836,5 +838,13 @@ function inferredBodySiteTargetCount(
   const coding = Array.isArray(codings)
     ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
     : codings;
-  return bodySiteCodingTargetCount(coding);
+  const intrinsic = bodySiteCodingTargetCount(coding);
+  const display = coding?.display?.trim();
+  if (intrinsic || site.text || !display || !coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM)
+    return intrinsic;
+  // A paired alias and its singular anatomy may share a code. A qualified
+  // display must name a registered pair compatible with this selected site.
+  const target = bodySiteSelectionIdentity({ coding: { code: coding.code } });
+  return includesSelectedAnatomy(" " + normalizeBodySiteKey(display) + " ", coding.code, target, undefined, 2)
+    ? 2 : undefined;
 }

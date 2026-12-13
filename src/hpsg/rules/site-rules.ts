@@ -1,4 +1,4 @@
-import { quantityTokenAvailable } from "../quantity-lexicon";
+import { adjacentMedicationAmountStart, quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
 import { compactCadenceAt, semanticActivityWindowAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
@@ -16,7 +16,7 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type AdviceArgument, type BodySiteDefinition, type TextRange } from "../../types";
 import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, lookupBodySiteDefinition, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { lateralBodySiteDefinition } from "../../body-site-target";
+import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { directiveSurfaceLicensed } from "../../instruction-action-parser";
@@ -114,13 +114,14 @@ function inheritedLateralSite(context: HpsgClauseContext, token: Token) {
 
 /** A side alone is an open anatomical complement, not a completed Site. */
 function lateralSiteComplementSign(
-  context: HpsgClauseContext, tokens: Token[], nominal: Token
+  context: HpsgClauseContext, tokens: Token[], nominal: Token,
+  suffix?: typeof BODY_SITE_LATERALITIES[number]
 ): HpsgSign | undefined {
   const lower = normalizeTokenLower(nominal);
-  const laterality = BODY_SITE_LATERALITIES.find(value =>
+  const laterality = suffix ?? BODY_SITE_LATERALITIES.find(value =>
     value.textPrefix === lower && value.code !== SNOMED_CT_BILATERAL_QUALIFIER_CODE);
   if (!laterality) return undefined;
-  const range = { start: nominal.sourceStart, end: nominal.sourceEnd };
+  const range = { start: nominal.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
   const sourceText = context.state.input.slice(range.start, range.end);
   const governor = tokens[0] === nominal ? undefined
     : resolveActionRelationSurface(normalizeTokenLower(tokens[0]));
@@ -129,10 +130,10 @@ function lateralSiteComplementSign(
     synsem: { head: {}, valence: { site: {
       lateralComplement: laterality.code, lateralComplementRequired: true, text: sourceText, source: "text", range,
       locativeGovernor: relationHasSemanticClass(governor, "locative") ? governor : undefined,
-      lookupRequest: { originalText: sourceText, text: sourceText, normalized: lower,
-        canonical: lower, isProbe: false, inputText: context.state.input, sourceText, range }
+      lookupRequest: { originalText: sourceText, text: sourceText, normalized: suffix ? sourceText : lower,
+        canonical: suffix ? sourceText : lower, isProbe: false, inputText: context.state.input, sourceText, range }
     } }, cont: { clauseKind: "administration" } },
-    siteTokenIndices: [nominal.index], score: tokens[0] === nominal ? 9 : 11
+    siteTokenIndices: suffix ? tokens.map(token => token.index) : [nominal.index], score: tokens[0] === nominal ? 9 : 11
   });
 }
 
@@ -1219,12 +1220,40 @@ export function directArticleSite(context: HpsgClauseContext, start: number): Hp
   });
 }
 
+const pairedSide = BODY_SITE_LATERALITIES.find(value => value.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE);
+const pairedSuffixes = pairedSide ? Object.keys(pairedSide.localeSuffixes).reduce<string[]>((all, key) =>
+  all.concat(pairedSide.localeSuffixes[key as keyof typeof pairedSide.localeSuffixes]), []) : [];
+
 export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.site.bare", (context, start) =>
     context.clinicalCache.siteLookahead?.get(start) ?? matchBareSite(context, start));
 }
 
 function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
+  const sites = closedBareSite(context, start);
+  const first = context.tokens[start];
+  if (sites.length || !first || !start || !pairedSide) return sites;
+  // The lexical lookahead used by generic advice must see the same open
+  // complement. Only the selected measured site can discharge it.
+  for (const suffix of pairedSuffixes) {
+    if (!context.state.input.startsWith(suffix, first.sourceStart)) continue;
+    const amount = adjacentMedicationAmountStart(context, start);
+    if (!amount) return sites;
+    const head = context.tokens[amount - 1];
+    const anatomy = resolveBodySiteAnatomyDefinition(normalizeBodySiteKey(normalizeTokenLower(head)), context.options?.siteCodeMap);
+    if (!registeredBilateralBodySiteDefinition(anatomy?.coding)) return sites;
+    const end = first.sourceStart + suffix.length;
+    let next = start;
+    while (next < context.limit && context.tokens[next].sourceEnd <= end) next++;
+    if (next === start || context.tokens[next - 1].sourceEnd !== end) continue;
+    const tokens = tokensAvailable(context, start, next - start);
+    const marker = tokens && lateralSiteComplementSign(context, tokens, first, pairedSide);
+    if (marker) return [marker];
+  }
+  return sites;
+}
+
+function closedBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     const signs: HpsgSign[] = [];
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!first) {

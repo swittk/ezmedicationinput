@@ -16,7 +16,7 @@ import { lookupBodySiteDefinition } from "../body-site-grammar";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { AdviceArgumentRole, type AdviceFrame, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type CanonicalSigClause, type MedicationInstructionActionDefinition } from "../types";
+import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type CanonicalSigClause, type MedicationInstructionActionDefinition, type TextRange } from "../types";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { MAX_EVENT_TIMING_EXPRESSION_PARTS, eventTimingNominalFacts, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
@@ -51,7 +51,7 @@ import {
   DOSE_COMPARATOR_PREFIXES,
   MAXIMUM_COUNT_LEAD_SEQUENCES,
   MAXIMUM_PERIOD_PREPOSITIONS,
-  MAXIMUM_PERIOD_MODIFIERS,
+  MAXIMUM_PERIOD_MODIFIERS, OBSERVATION_PERIOD_LEAD, OBSERVATION_PERIOD_MODIFIERS,
   OCCURRENCE_CAP_PERIOD_PHRASES,
   OBSERVATION_EPISODE_WORDS, OCCURRENCE_COUNT_WORDS,
   parseClockAt,
@@ -59,6 +59,7 @@ import {
   MEAL_RELATION_BY_TOKEN,
   MEAL_TIMING_BY_RELATION,
   SLEEP_EVENT_ALIASES,
+  NEXT_DAY_PHRASES,
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
@@ -69,9 +70,17 @@ import {
 } from "./lexical-classes";
 export { normalizeTokenLower, parseClockToken } from "./lexical-classes";
 import type { HpsgEventSelection } from "./event-constituents";
-import { type HpsgDoseFeature, type HpsgPatientInstructionFeature, type HpsgInstructionCoordination, type HpsgInstructionRelationMarker, HpsgLexicalRule, HpsgSign } from "./signature";
+import { type HpsgDaughterRelation, type HpsgDoseFeature, type HpsgPatientInstructionFeature, type HpsgInstructionCoordination, type HpsgInstructionRelationMarker, HpsgLexicalRule, HpsgSign } from "./signature";
 import { HpsgProjectionDeps } from "./projection";
 import { HpsgUnificationContext } from "./unification";
+
+/** Lexical identities subscribed by a workflow. A nomination is not
+ * evidence that its candidate has won the live Event competition. */
+export interface ActivityNomination {
+  head: HpsgSign;
+  relation: "before" | "after";
+  candidate?: HpsgSign;
+}
 
 /** An actual lexical pairing under a temporal governor. The boundary
  * retains live chart entries, so a replaced projection cannot prove it. */
@@ -84,6 +93,12 @@ export interface PendingActivity {
 }
 
 export const UNRESOLVED_CALENDAR_WARNING = "Unresolved calendar restriction. Confirm the dates before scheduling.";
+
+/** Only guards with known append-only chart rows can certify an unchanged
+ * result. Replacing a cell retires its entry and appends in the same row. */
+type ChartGuard = ((left: HpsgSign, right: HpsgSign) => boolean) & {
+  readonly sources?: readonly (readonly { readonly sign?: HpsgSign }[])[];
+};
 
 export interface HpsgClauseContext {
   state: ParserState;
@@ -102,6 +117,11 @@ export interface HpsgClauseContext {
   clinicalCache: {
     /** Whether source start and end offsets each increase monotonically. */
     orderedSourceTokens?: boolean;
+    sourceWidths?: {
+      sources: readonly TextRange[];
+      measure(start: number, end: number, ranges: TextRange[]): number;
+    };
+    unorderedSourceRanges?: (start: number, end: number, emit: (position: number) => void) => void;
     /** Course source bounds and their selected nonfinal alternative. */
     internalAlternativeCourses?: Map<number, { owner: AdviceFrame; end: number }>;
     procedureIndication?: true;
@@ -116,7 +136,8 @@ export interface HpsgClauseContext {
     /** Exact Event words and their closed timing edges in this lexical inventory. */
     eventDaughters?: {
       words: (HpsgSign[] | undefined)[];
-      timings?: Map<HpsgSign, { context: HpsgClauseContext; noun: HpsgSign; phrase: HpsgSign;
+      materials?: Map<AdviceArgument, { context: HpsgClauseContext; selection: HpsgEventSelection }>;
+      complements?: Map<HpsgSign, { context: HpsgClauseContext; noun: HpsgSign; phrase: HpsgSign;
         alternatives?: Map<HpsgSign, HpsgSign> }>;
     };
     /** An open lexical noun and the actual recurrence starting inside it. */
@@ -156,6 +177,7 @@ export interface HpsgClauseContext {
     };
     procedureSpans?: import("./procedure-spans").ProcedureSpans;
     procedureInterior?: (left: HpsgSign, right: HpsgSign) => boolean;
+    unificationFacts?: WeakMap<object, import("./unification").UnificationFact | false>;
     scheduleConstituents?: import("./schedule-constituents").ScheduleConstituents;
     closedProcedureCover?: boolean;
     /** Bare Site daughters already discharged by their unique full Action. */
@@ -164,6 +186,7 @@ export interface HpsgClauseContext {
     preparationDestinations?: Map<HpsgSign, NonNullable<HpsgDoseFeature["actionBinding"]>>;
     /** Fallback daughters awaiting the actual native Activity construction. */
     temporalWorkflows?: HpsgSign[];
+    activityNominees?: Map<number, ActivityNomination | null>;
     /** Actual fallback rows with competing anatomical governors. */
     pendingTemporalFragments?: Map<HpsgPatientInstructionFeature, PendingActivity>;
     pendingActivities?: Map<HpsgSign, PendingActivity>;
@@ -171,6 +194,8 @@ export interface HpsgClauseContext {
     boundTemporalFragments?: Set<HpsgSign>;
     /** Unique intrinsic temporal noun for this actual unqualified support Method. */
     supportActivities?: Map<HpsgSign, HpsgSign | null>;
+    /** Temporal noun of the complete support head and its selected object. */
+    referenceActivities?: Map<AdviceFrame, HpsgSign>;
     /** Exact temporal heads whose Activity has a selected governed argument. */
     activityComplements?: Map<HpsgSign, HpsgSign>;
     /** Admitted coordination of the same locally governed temporal endpoint. */
@@ -204,14 +229,14 @@ export interface HpsgClauseContext {
       procedure?: AdviceFrame;
     };
     /** Complete procedure projections at the current prepared boundary. */
-    coveredTransfer?: (left: HpsgSign, right: HpsgSign) => boolean;
+    coveredTransfer?: ChartGuard;
     /** An argument fragment may still combine to its left with its owner. */
     leftDependentFragments?: Set<HpsgSign>;
     /** A directive with a shorter reading awaiting an external Time owner. */
     hasPendingCalendar?: true;
     /** A signed relation immediately after a parallel measured head. */
     openCalendar?: { owner: AdviceFrame; governor: HpsgSign };
-    crossesSelectedTime?: (left: HpsgSign, right: HpsgSign) => boolean;
+    crossesSelectedTime?: ChartGuard;
     /** Only a unique selected Object constrains later Event closure. */
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
     /** Delimiters following a locally displaced Event can coordinate
@@ -222,7 +247,8 @@ export interface HpsgClauseContext {
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
     /** Live chart admission of the opening Action and all of its arguments. */
-    measuredOpening?: (left: HpsgSign, right: HpsgSign) => boolean;
+    measuredOpening?: ChartGuard;
+    measuredInterval?: HpsgDaughterRelation;
     /** Live dose entries for a locative whose interior has no other governor. */
     measuredLocatives?: Map<number, {
       dose: HpsgSign;
@@ -291,10 +317,17 @@ export function sourceRangeOverlapsContextDate(
   start: number,
   end: number
 ): boolean {
-  for (const span of context.dateSpans) {
-    if (start < span.end && span.start < end) return true;
+  // The date scanner emits maximal spans in source order, so both
+  // boundaries increase. Only the first span ending after start can
+  // establish an overlap before end.
+  const dates = context.dateSpans;
+  let lo = 0, hi = dates.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (dates[mid].end <= start) lo = mid + 1;
+    else hi = mid;
   }
-  return false;
+  return lo < dates.length && dates[lo].start < end;
 }
 
 export function isPunctuation(lower: string): boolean {
@@ -653,17 +686,19 @@ export function maximumCountLeadAt(
     headStart++;
   }
   const first = context.tokens[headStart];
-  const lower = headStart === start && firstLower !== undefined ? firstLower
-    : first && normalizeTokenLower(first);
+  const marker = first?.distributivePeriod && quantityTokenAvailable(context, headStart) ? headStart + 1 : headStart;
+  const token = context.tokens[marker];
+  const lower = marker === start && firstLower !== undefined ? firstLower : token && normalizeTokenLower(token);
   if (!lower || !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)) return undefined;
   for (const parts of MAXIMUM_COUNT_LEAD_SEQUENCES) {
     if (parts[0] !== lower) continue;
-    const tokens = maximumTokensAvailable(context, headStart, parts.length);
+    const tokens = maximumTokensAvailable(context, marker, parts.length);
     if (!tokens) continue;
     if (tokens.every((candidate, offset) => offset === 0 || normalizeTokenLower(candidate) === parts[offset])) {
       const comparative = (DOSE_COMPARATOR_PREFIXES.get(lower) ?? []).some(candidate =>
         candidate.comparator === "<=" && candidate.words.length === tokens.length &&
         candidate.words.every((word, index) => normalizeTokenLower(tokens[index]) === word));
+      if (marker !== headStart) tokens.unshift(first);
       return { tokens, headStart, comparative };
     }
   }
@@ -704,7 +739,7 @@ type MaximumDosePeriod = (
   | { tokens: Token[]; period: number; periodUnit: FhirPeriodUnit }
   | { tokens: Token[]; daypart: true }
   | { tokens: Token[]; administration: true }
-) & { unitDenominator?: boolean; numericWindow?: true; rolling?: true };
+) & { unitDenominator?: boolean; numericWindow?: true; rolling?: true; observation?: true };
 
 /** The existing compact maximum denominator is shared by quantity and count nouns. */
 export function compactMaximumPeriodAt(
@@ -732,7 +767,7 @@ export function compactMaximumPeriodAt(
 }
 
 export function maximumDosePeriodAt(
-  context: QuantityLexicalContext,
+  context: QuantityLexicalContext & { observation?: true },
   start: number
 ): MaximumDosePeriod | undefined {
   const defined = occurrenceCapPeriodAt(context, start);
@@ -747,13 +782,28 @@ export function maximumDosePeriodAt(
   // reading. Its declared preposition is licensed by this denominator.
   const connectorFeatures = MAXIMUM_PERIOD_PREPOSITIONS.get(connectorLower) ??
     MAXIMUM_PERIOD_PREPOSITIONS.get(connector.lower);
-  if (!connectorFeatures) return undefined;
+  if (!connectorFeatures && !(context.observation && OBSERVATION_PERIOD_LEAD.test(connector.lower))) return undefined;
 
   let cursor = start + 1;
   const articleLower = normalizeTokenLower(first);
   const article = DOSE_FRACTION_ARTICLES.has(articleLower) || EVENT_ARTICLE_TOKENS.has(articleLower) ||
     INSTRUCTION_NOMINAL_ARTICLES.has(articleLower);
   if (article) cursor++;
+  // A retrospective adjunct can modify an observed count. A bare
+  // course leader retains its ordinary treatment-duration reading.
+  if (context.observation && !connectorFeatures?.unitDenominator) {
+    for (const words of OBSERVATION_PERIOD_MODIFIERS) {
+      let i = 0;
+      while (i < words.length && quantityTokenAvailable(context, cursor + i) &&
+          context.tokens[cursor + i].lower === words[i]) i++;
+      if (i !== words.length) continue;
+      const duration = clinicalDurationAt(context, cursor + i);
+      if (!duration || duration.comparator || duration.value <= 0) return;
+      return { tokens: context.tokens.slice(start, duration.end), period: duration.value, periodUnit: duration.unit,
+        observation: true };
+    }
+  }
+  if (!connectorFeatures) return;
   const modifier = context.tokens[cursor];
   const rollingModifier = modifier && !context.state?.consumed.has(modifier.index) &&
     MAXIMUM_PERIOD_MODIFIERS.has(normalizeTokenLower(modifier));
@@ -816,38 +866,44 @@ export function maximumConstituentAt(
   const { headStart, comparative } = maximumHead;
   let cursor = maximumCountValueIndex(context, maximumHead);
   const matched = context.tokens.slice(headStart, cursor);
-  const leadingPeriod = occurrenceCapPeriodAt(context, cursor);
+  // A distributive period may precede the maximum head or intervene
+  // between it and its count. Its tokens enter the constituent once.
+  const before = maximumHead.tokens[0].distributivePeriod;
+  const leadingPeriod = occurrenceCapPeriodAt(context, before ? headStart : cursor);
   const periodFirst = leadingPeriod?.tokens.length === 1 ? leadingPeriod : undefined;
-  if (periodFirst) {
+  if (!before && periodFirst) {
     matched.push(...periodFirst.tokens);
     cursor += periodFirst.tokens.length;
-  } else {
-    // Fused cardinal/count words and explicit occurrence nouns select their
-    // own category. Generic episode counts remain distinct from medication
-    // occurrences even when their period is structurally identical.
-    const valueToken = context.tokens[cursor], occurrenceToken = context.tokens[cursor + 1];
-    const fusedCount = valueToken ? FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(valueToken)] : undefined;
-    const count = fusedCount ?? exactCountCardinalValue(valueToken);
-    const occurrenceSurface = occurrenceToken && normalizeTokenLower(occurrenceToken);
-    const compact = occurrenceSurface ? compactMaximumPeriodAt(context, cursor + 1, occurrenceSurface) : undefined;
-    // Episode nouns belong only to observation modifiers. They cannot
-    // introduce a medication maximum in the ordinary schedule lexicon.
-    const episode = context.observation && occurrenceSurface && OBSERVATION_EPISODE_WORDS.has(occurrenceSurface);
-    const explicitOccurrence = occurrenceToken && quantityTokenAvailable(context, cursor + 1) &&
-      (episode || OCCURRENCE_COUNT_WORDS.has(compact?.unitSurface ?? occurrenceSurface!));
-    if (valueToken && quantityTokenAvailable(context, cursor) && count !== undefined &&
-        (explicitOccurrence || fusedCount !== undefined)) {
-      const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
-      const period = compact?.period ?? maximumDosePeriodAt(context, cursor + countTokens.length);
-      return { kind: "occurrence", tokens: [...matched, ...countTokens, ...(period?.tokens ?? [])],
-        headStart, count, comparative,
-        occurrenceScope: episode || fusedCount !== undefined && !explicitOccurrence ||
-          explicitOccurrence && FREQUENCY_TIMES_WORDS.has(compact?.unitSurface ?? occurrenceSurface!)
-          ? "generic" : "medication",
-        ...(period ? { period } : {}) };
-    }
+    if (periodFirst.tokens[0].countedFrequency)
+      return { kind: "occurrence", tokens: matched, headStart, count: 1, comparative,
+        occurrenceScope: "generic", period: periodFirst };
   }
-  const valueToken = context.tokens[cursor];
+  // Fused cardinal/count words and explicit occurrence nouns select their
+  // own category. Generic episode counts remain distinct from medication
+  // occurrences even when their period is structurally identical.
+  const valueToken = context.tokens[cursor], occurrenceToken = context.tokens[cursor + 1];
+  const fusedCount = valueToken ? FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(valueToken)] : undefined;
+  const count = fusedCount ?? exactCountCardinalValue(valueToken);
+  const occurrenceSurface = occurrenceToken && normalizeTokenLower(occurrenceToken);
+  const countPeriod = occurrenceSurface ? compactMaximumPeriodAt(context, cursor + 1, occurrenceSurface) : undefined;
+  // Episode nouns belong only to observation modifiers. They cannot
+  // introduce a medication maximum in the ordinary schedule lexicon.
+  const episode = context.observation && occurrenceSurface && OBSERVATION_EPISODE_WORDS.has(occurrenceSurface);
+  const explicitOccurrence = occurrenceToken && quantityTokenAvailable(context, cursor + 1) &&
+    (episode || OCCURRENCE_COUNT_WORDS.has(countPeriod?.unitSurface ?? occurrenceSurface!));
+  if (valueToken && quantityTokenAvailable(context, cursor) && count !== undefined &&
+      (explicitOccurrence || fusedCount !== undefined)) {
+    const countTokens = explicitOccurrence ? [valueToken, occurrenceToken] : [valueToken];
+    const trailing = countPeriod?.period ?? maximumDosePeriodAt(context, cursor + countTokens.length);
+    if (periodFirst && trailing) return;
+    const period = periodFirst ?? trailing;
+    return { kind: "occurrence", tokens: [...matched, ...countTokens, ...(trailing?.tokens ?? [])],
+      headStart, count, comparative,
+      occurrenceScope: episode || fusedCount !== undefined && !explicitOccurrence ||
+        explicitOccurrence && FREQUENCY_TIMES_WORDS.has(countPeriod?.unitSurface ?? occurrenceSurface!)
+        ? "generic" : "medication",
+      ...(period ? { period } : {}) };
+  }
   const initial = valueToken?.kind === LexKind.Number ? valueToken.value
     : valueToken ? FREQUENCY_NUMBER_WORDS[normalizeTokenLower(valueToken)] : undefined;
   const attached = valueToken && valueToken.kind !== LexKind.Number
@@ -1009,6 +1065,14 @@ export function nextDayOnsetAt(tokens: readonly Token[], start: number, limit: n
   { headIndex: number; tokenEnd: number; explicitStart: boolean } | undefined {
   const first = tokens[start];
   if (!first || start >= limit) return undefined;
+  // Keep postnominal modifiers inside the onset daughter. Other
+  // consumers still need the original preposition and object boundaries.
+  for (const phrase of NEXT_DAY_PHRASES) {
+    if (phrase.parts[0] !== first.lower || start + phrase.parts.length > limit ||
+        !phrase.parts.every((part, i) => tokens[start + i].lower === part)) continue;
+    if (hasRelativeTimeEndGovernor(tokens, start)) return undefined;
+    return { headIndex: start + phrase.headIndex, tokenEnd: start + phrase.parts.length, explicitStart: false };
+  }
   const explicitStart = NEXT_DAY_START_LEADS.has(first.canonical ?? first.lower);
   let cursor = start + (explicitStart ? 1 : 0);
   const preposition = tokens[cursor];

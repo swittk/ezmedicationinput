@@ -22,6 +22,35 @@ describe("Eligible appointments after a clipped induction", () => {
     return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
   };
 
+  const hour = FhirPeriodUnit.Hour;
+  it.each([["h", false], ["d", false], ["h", true]] as const)(
+    "distinguishes a clock list from a grid after a clipped visit (%s, stage restart %s)", (period, restart) => {
+      const unit = period === "h" ? hour : day;
+      expect(unit).toBe(period);
+      const opening = { anchor: "treatment-start" as const, displacement: { value: 1, unit: day } };
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [{ ...amount(1), schedule: { recurrence: {
+          ...daily, clocks: ["08:00:00"], count: 2, courseLength: { value: 1, unit: "d", comparator: "~" }
+        } } }] },
+        // A visit can start independently without restarting the whole stage.
+        { start: restart ? opening : undefined,
+          administrations: [{ ...amount(2),
+            phaseStart: restart ? undefined : opening, schedule: { recurrence: {
+            ...daily, clocks: ["07:00:00"], count: 1
+          } } }] },
+        { administrations: [{ ...amount(3), schedule: { recurrence: {
+          frequency: 1, period: unit === hour ? 6 : 1, periodUnit: unit, clocks: ["08:00:00"]
+        } } }] }
+      ] };
+      for (const dosage of forms(course)) {
+        const supply = () => calculateTotalUnits({ dosage, timeZone: "UTC", orderedAt: "2027-01-02T00:00:00Z",
+          from: "2027-01-03T13:30:00Z", durationValue: 1, durationUnit: hour });
+        if (restart) expect(supply().totalUnits).toBe(3);
+        else if (unit === hour) expect(supply).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+        else expect(supply().totalUnits).toBe(0);
+      }
+    });
+
   it("checks partial periods against the first eligible anchored appointment", () => {
     const options = { ...query, eventClock: { CM: "08:00" }, orderedAt: "2027-01-31T00:00:00Z", from: "2027-02-01T00:00:00Z" };
     for (const partial of ["2027-01", "2026", "2027-02"]) {

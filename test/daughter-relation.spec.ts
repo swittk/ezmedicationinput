@@ -1,4 +1,7 @@
 import { expect, it } from "vitest";
+import { AdviceRelation } from "../src/types";
+import { tokenize } from "../src/parser";
+import { constructionDaughterJoin } from "../src/hpsg/constructions";
 import { DaughterRelationIndex, overlapKeys } from "../src/hpsg/daughter-relation";
 import { orderedRightOperands } from "../src/hpsg/selected-operands";
 import type { HpsgDaughterRelation, HpsgSign } from "../src/hpsg/signature";
@@ -170,6 +173,102 @@ it("reuses only the shared projection and observes the first later value in a pr
   }
 });
 
+it("does not reopen rejected wildcard rows when only an explicit origin changes", () => {
+  for (const left of [false, true]) for (const n of [1, 2, 4, 8, 16, 32, 64]) {
+    const rows = Array.from({ length: 3 * n }, (_, i) => ({ sign: sign(i) }));
+    const origin = (s: HpsgSign) => s.span.start < n ? undefined : s.span.start - n;
+    const prior = (s: HpsgSign) => s.span.start < n ? s.span.start : undefined;
+    const role = (s: HpsgSign) => Number(s.span.start < n);
+    let checks = 0;
+    const admits = (a: object | number, b: object | number) => { checks++; return a === b; };
+    const index = new DaughterRelationIndex<typeof rows[number]>([
+      { left: origin, right: origin, keys(key, _, emit) { emit(key); }, admits },
+      { left: prior, right: prior, admits },
+      { left: role, right: role, admits }
+    ]);
+    for (let i = n; i < 2 * n; i++) {
+      const found: number[] = [];
+      index.select(sign(i), left, rows, group => {
+        for (const entry of group) found.push(entry.sign.span.start);
+      });
+      expect(found).toEqual([i]);
+    }
+    expect(checks).toBeLessThanOrEqual(6 * n);
+  }
+});
+
+it("matches only jointly bound equations while keeping later origin-specific supports", () => {
+  for (const left of [false, true]) for (const keyed of [false, true])
+    for (const n of [1, 2, 4, 8, 16, 32, 64]) {
+      const limit = 3 * n;
+      const entries = Array.from({ length: limit }, (_, i) => ({ sign: sign(i) }));
+      const first = (s: HpsgSign) => s.span.start % 2;
+      const second = (s: HpsgSign) => s.span.start < limit ? first(s) : 1 - first(s);
+      const origin = (s: HpsgSign) => s.span.start < limit ? s.span.start : undefined;
+      let checks = 0;
+      const index = new DaughterRelationIndex<typeof entries[number]>(
+        [first, second, origin].map((project): HpsgDaughterRelation => ({
+          left: project, right: project,
+          keys: keyed ? (term, _, emit) => emit(term) : undefined,
+          admits(a, b) { checks++; return a === b; }
+        }))
+      );
+      function read(at: number) {
+        const hits: number[] = [];
+        index.select(sign(at), left, entries, rows => {
+          for (const row of rows) hits.push(row.sign.span.start);
+        });
+        return hits;
+      }
+      for (let i = 0; i < n; i++) expect(read(limit + i)).toEqual([]);
+      expect(checks).toBeLessThanOrEqual(3 * n);
+      expect(read(1)).toEqual([1]);
+      entries.push({ sign: sign(1) }, { sign: sign(limit) });
+      expect(read(limit)).toEqual([limit]);
+      expect(read(limit + 1)).toEqual([]);
+      expect(read(1)).toEqual([1, 1]);
+    }
+});
+
+it("rejects incompatible joint values before crossing unrelated bound source coordinates", () => {
+  for (const left of [true, false]) for (const keyed of [true, false])
+    for (const n of [1, 2, 4, 8, 16, 32, 64, 128]) {
+      const limit = 3 * n, stride = Math.ceil(Math.sqrt(limit));
+      const entries = Array.from({ length: limit }, (_, i) => ({ sign: sign(i) }));
+      const id = (s: HpsgSign) => s.span.start;
+      const day = (s: HpsgSign) => id(s) % 2;
+      const clock = (s: HpsgSign) => id(s) < limit ? day(s) : 1 - day(s);
+      const row = (s: HpsgSign) => id(s) < limit ? Math.floor(id(s) / stride) : id(s);
+      const offset = (s: HpsgSign) => id(s) < limit ? id(s) % stride : id(s);
+      let checks = 0;
+      const source = (project: typeof id): HpsgDaughterRelation => ({
+        left: project, right: project, keys: keyed ? (k, _, emit) => { emit(0); emit(k); } : undefined,
+        admits(a, b) { checks++; return a !== b; }
+      });
+      const same = (project: typeof id): HpsgDaughterRelation => ({
+        left: project, right: project, keys: keyed ? (k, _, emit) => emit(k) : undefined,
+        admits(a, b) { checks++; return a === b; }
+      });
+      const index = new DaughterRelationIndex<typeof entries[number]>([source(row), source(offset), same(day), same(clock)]);
+      function read(at: number) {
+        const hits: number[] = [];
+        index.select(sign(at), left, entries, rows => {
+          for (const entry of rows) hits.push(id(entry.sign));
+        });
+        return hits;
+      }
+      for (let i = 0; i < n; i++) expect(read(limit + i)).toEqual([]);
+      expect(checks).toBeLessThanOrEqual(16 * n);
+      // A previously absent combination appears. Its own source still
+      // rejects it, while a distinct source can now select both supports.
+      entries.push({ sign: sign(limit) }, { sign: sign(limit + 1) }, { sign: sign(limit) });
+      expect(read(limit)).toEqual([]);
+      expect(read(limit + 2)).toEqual([limit, limit]);
+      expect(read(limit + 3)).toEqual([limit + 1]);
+      expect(read(limit + 1)).toEqual([]);
+    }
+});
+
 it("retains independent failed equations when no one column excludes the product", () => {
   const n = 128, code = (s: HpsgSign) => s.span.start;
   const first = (s: HpsgSign) => code(s) < n ? code(s) % 2 : 0;
@@ -227,4 +326,39 @@ it("retains distinct and repeated direct daughters in source order across role b
   expect(right(sign(7), entries).map(row => row.ordinal)).toEqual([0, 2, 3, 4, 5]);
   expect(right(sign(1), [{ sign: b }])).toEqual([]);
   expect(right(sign(3), [{ sign: sign(6) }])).toEqual([]);
+});
+
+it("binds only the matching overt indication without closing an ordinary schema", () => {
+  const inputText = "Take 1 tablet if pain and if fever";
+  const tokens = tokenize(inputText);
+  const member = (marked: boolean, conditional: boolean, implicit = false): HpsgSign => {
+    const start = marked ? 5 : 3, end = marked ? 8 : 5;
+    const token = tokens[end - 1], text = token.original;
+    const range = { start: token.sourceStart, end: token.sourceEnd };
+    const request = { inputText, text, originalText: text, normalized: text, canonical: text, isProbe: false, range };
+    const sourceStart = tokens[end - 2].sourceStart, sourceEnd = token.sourceEnd;
+    const prn = { enabled: true, conditional: conditional ? true : undefined, reasonText: text,
+      sourceRange: { start: sourceStart, end: sourceEnd }, lookupRequest: request, reasons: [{ text }] } as const;
+    const type = conditional ? "medication-guard-phrase" : "prn-sign";
+    const reading = { ...prn, reasons: [...prn.reasons] };
+    const valence = conditional ? { instructionCondition: {
+      relation: AdviceRelation.If, sourceStart, sourceEnd, text, prnReading: reading
+    } } : { prn: reading };
+    return { ...sign(start), type: marked ? "head-marker-phrase" : type,
+      span: { start, end }, tokens: tokens.slice(start, end),
+      construction: marked ? { kind: "head-marker", leftType: "connector-sign", rightType: type } : undefined,
+      synsem: { head: {}, valence, cont: marked ? { coordinationMarker: {
+        coordination: "conjunction", implicit: implicit ? true : undefined,
+        sourceRange: { start: tokens[start].sourceStart, end: tokens[start].sourceEnd }
+      } } : {} } };
+  };
+  const adjacent = constructionDaughterJoin("adjacent"), gap = constructionDaughterJoin("fragment");
+  const a = member(false, true), b = member(true, true);
+  const left = adjacent.left(a);
+  expect(adjacent.admits(left, adjacent.right(b))).toBe(true);
+  expect(adjacent.admits(left, adjacent.right(member(true, true, true)))).toBe(false);
+  expect(adjacent.admits(left, adjacent.right(member(true, false)))).toBe(false);
+  expect(gap.admits(gap.left(a), gap.right(b))).toBe(false);
+  for (const join of [adjacent, gap])
+    expect(join.admits(join.left(member(false, false)), join.right(member(true, false, true)))).toBe(true);
 });

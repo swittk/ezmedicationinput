@@ -599,12 +599,13 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
       // determiner of a following Event. Keep the wider opaque reading.
       if (nominalSign && actionValence && selectedAction?.predicate.semanticClass === "ingest" &&
           headClass === "administration" && !selectedAction.polarity && !selectedAction.modality &&
-          nominalSign.span.end === sign.span.end + 2) {
+          nominalSign.span.end >= sign.span.end + 2) {
         const head = context.tokens[sign.span.end], next = context.tokens[sign.span.end + 1];
-        const determiner = normalizeTokenLower(next);
-        if (!EVERY_INTERVAL_TOKENS_DATA.has(determiner)) continue;
+        const last = context.tokens[nominalSign.span.end - 1];
+        if (!EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(next)) ||
+            next !== last && !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(last))) continue;
         const object = selectedAction.args.find(arg => arg.role === AdviceArgumentRole.Object &&
-          arg.span?.start === head.sourceStart && arg.span.end === next.sourceEnd &&
+          arg.span?.start === head.sourceStart && arg.span.end === last.sourceEnd &&
           !arg.authoredPhrase && !arg.sourceId && !arg.sourceExtensions?.length && !hasAdviceArgumentFacts(arg));
         if (!object) continue;
         const span = { start: head.sourceStart, end: head.sourceEnd };
@@ -1688,7 +1689,11 @@ export function selectedDoseArgumentBinding(
        action.dose.actionBinding.argument.span?.end === sourceEnd - 1) && dose.unit &&
       sourceTokenStart !== undefined && context.state.input[sourceEnd - 1] === ".") {
     const end = medicationAmountAt(context, sourceTokenStart)?.end;
-    if (end && context.tokens[end]?.sourceEnd === sourceEnd && dottedDoseUnitAt(context.tokens, end - 1) === dose.unit)
+    // Preserve an exact argument, including a unit period it already
+    // owns. Shorten only for a daughter that actually ends at the unit.
+    if (end && context.tokens[end]?.sourceEnd === sourceEnd && dottedDoseUnitAt(context.tokens, end - 1) === dose.unit &&
+        action.complements.some(candidate => candidate.span?.start === sourceStart &&
+          candidate.span.end === context.tokens[end - 1].sourceEnd))
       sourceEnd = context.tokens[end - 1].sourceEnd;
   }
   let unfilledHead = false;
@@ -2193,21 +2198,29 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       : undefined;
     const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
     const wordFraction = numerator === undefined ? DOSE_FRACTION_WORDS.get(lower) : undefined;
-    // A mixed count selects one presentation. Its product strength
-    // begins after the complete numeral, including the fraction.
-    if (numerator !== undefined && denominatorLower && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(denominatorLower)) {
-      const count = plainClinicalNumberAt(context, start, numerator);
-      if (count?.mixed) {
-        const product = countedStrengthPresentation(context, start, count.value, count.numericIndex + 1);
-        if (product) return [product];
+    // A fraction selects one counted presentation. Its partitive and
+    // determiner can precede the product strength that modifies the unit.
+    if (!rangedNumber && (wordFraction !== undefined || numerator !== undefined &&
+        (denominator !== undefined || numerator > 0 && numerator < 1 && denominatorLower && DOSE_UNIT_CONNECTORS.has(denominatorLower) ||
+          denominatorLower && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(denominatorLower)))) {
+      const count = plainClinicalNumberAt(context, start, numerator ?? wordFraction);
+      if (count) {
+        const end = count.numericIndex + 1;
+        const first = count.mixed ? end : doseUnitIndexAfter(context, end) ?? end;
+        const product = countedStrengthPresentation(context, start, count.value, first);
+        if (product) {
+          // A determiner of the same form cannot supply a second dose.
+          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+          for (let i = start + 1; i < first; ++i) owned.add(context.tokens[i].index);
+          return [product];
+        }
       }
     }
-    // A complete coordinated Duration owns its numeral. Ellipsis needs
-    // an independent cardinal. Registered medication units and ambiguous
-    // dayparts still have their own dose readings.
-    if (!amount && (numerator !== undefined || wordFraction !== undefined) && start > 0 &&
-        (coordinationConnectorKind(normalizeTokenLower(context.tokens[start - 1])) !== "unknown" ||
-         LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[start - 1])))) {
+    // A complete signed Duration owns its numeral. An omitted-Unit
+    // Amount cannot consume only the number in that lexical daughter.
+    // Registered medication units and ambiguous dayparts still have
+    // their own dose readings.
+    if (!amount && (numerator !== undefined || wordFraction !== undefined) && start > 0) {
       const elapsed = clinicalDurationAt(context, start, true);
       if (elapsed && elapsed.end > start + 1 && !EVENT_TIMING_TOKENS[elapsed.unitSurface!]) return [];
     }

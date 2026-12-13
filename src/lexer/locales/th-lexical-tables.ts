@@ -14,6 +14,7 @@ export interface LocalePhrase {
   canonical: string;
   unitDenominator?: true;
   countedFrequency?: true;
+  distributivePeriod?: true;
 }
 
 export interface UnitTerminologySource {
@@ -381,11 +382,11 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["ต่อ", "วัน"], canonical: "daily", unitDenominator: true },
   { parts: ["ต่อ", "ชั่วโมง"], canonical: "hourly", unitDenominator: true },
   { parts: ["สวน", "ล้าง"], canonical: "douche" },
-  { parts: ["ชั่วโมง", "ละ"], canonical: "hourly" },
-  { parts: ["สัปดาห์", "ละ"], canonical: "weekly" },
-  { parts: ["เดือน", "ละ"], canonical: "monthly" },
-  { parts: ["ปี", "ละ"], canonical: "yearly" },
-  { parts: ["วัน", "ละ"], canonical: "daily", unitDenominator: true }
+  { parts: ["ชั่วโมง", "ละ"], canonical: "hourly", distributivePeriod: true },
+  { parts: ["สัปดาห์", "ละ"], canonical: "weekly", distributivePeriod: true },
+  { parts: ["เดือน", "ละ"], canonical: "monthly", distributivePeriod: true },
+  { parts: ["ปี", "ละ"], canonical: "yearly", distributivePeriod: true },
+  { parts: ["วัน", "ละ"], canonical: "daily", unitDenominator: true, distributivePeriod: true }
 ];
 
 const DOSE_UNIT_CANONICALS = new Set(

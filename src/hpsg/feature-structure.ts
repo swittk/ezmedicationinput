@@ -657,6 +657,8 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
       ...("prnAmountEllipsis" in link && link.prnAmountEllipsis
         ? { PRN_AMOUNT_ELLIPSIS: featureAtom(true, "boolean") } : {}),
       ...(link.condition ? { CONDITION: instructionConditionFeature(link.condition) } : {}),
+      ...("repeatedAdministration" in link && link.repeatedAdministration
+        ? { REPEATED_ADMINISTRATION: selectedActionFeature(link.repeatedAdministration) } : {}),
       ...("recipientDomain" in link && link.recipientDomain ? {
         RECIPIENT_DOMAIN: featureNode("recipient-domain-feature", {
           OWNER: selectedActionFeature(link.recipientDomain.owner),

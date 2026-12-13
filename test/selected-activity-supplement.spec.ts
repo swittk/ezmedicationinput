@@ -54,3 +54,26 @@ it("keeps the provider's wording on the full action while its timing row stays l
     registerInstructionActionLocaleAdapter(original);
   }
 });
+
+it("keeps each temporal Activity when the registered action renderer delegates the full frame", () => {
+  const source = "Shake the bottle after use and mix the solution before use";
+  const stock = parseSig(source, { locale: "en" });
+  const saved = ["en", "th"].map(locale => getInstructionActionLocaleAdapter(locale));
+  const observed: string[] = [];
+  try {
+    for (const original of saved) registerInstructionActionLocaleAdapter({
+      ...original,
+      render(key, input) {
+        if (input.selectedActivity?.relation) observed.push(input.selectedActivity.relation);
+        return original.render(key, input);
+      }
+    });
+    const result = parseSig(source, { locale: "en" });
+    expect(observed).toContain("before");
+    expect(result.items[0].longText).toContain("after use and mix the solution before use");
+    expect(result.fhir).toEqual(stock.fhir);
+    expect(result.fhirNext).toEqual(stock.fhirNext);
+  } finally {
+    for (const original of saved) registerInstructionActionLocaleAdapter(original);
+  }
+});

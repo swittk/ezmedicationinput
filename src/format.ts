@@ -1,4 +1,4 @@
-import { productStrength } from "./hpsg/lexical-classes.json";
+import { productMethodRealizations, productStrength } from "./hpsg/lexical-classes.json";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { timedRepeatFollowUp, type CanonicalMeasure } from "./canonical/course";
@@ -16,8 +16,9 @@ import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClau
 
 import { hasAdviceArgumentFacts, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
-import { getMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
-import { localizedValue, quantityComparatorText } from "./localization";
+import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { getMedicationInstructionAction, resolveMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { flattenLocaleAliases, localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, realizeClauseInstructions, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
@@ -66,6 +67,67 @@ export function registeredMethodManner(
   return findAdditionalInstructionDefinitionByCoding(coding.system ?? "http://snomed.info/sct", coding.code);
 }
 
+/** A registered product may have a one-word translation that is also a
+ * verb. Match the entire registered pair, including the product. */
+function completeProductMethod(source: string, label: string, locale: string): boolean {
+  const methods: Record<string, Record<string, Record<string, string>>> = productMethodRealizations;
+  for (const head in methods) for (const product in methods[head]) {
+    const words = methods[head][product];
+    if (words.en === source && localizedValue(words, locale) === label) return true;
+  }
+  return false;
+}
+
+function includesMethodHead(
+  label: string, verb: string, action: NonNullable<ReturnType<typeof resolveMedicationInstructionAction>>
+): boolean {
+  const lower = label.toLowerCase();
+  const head = (verb: string) => {
+    if (!verb) return false;
+    const key = verb.toLowerCase();
+    for (let i = lower.indexOf(key); i >= 0; i = lower.indexOf(key, i + 1)) {
+      if (i && !/[\s,;:()]/u.test(label[i - 1])) continue;
+      const end = i + key.length;
+      if (end === label.length || /[\s,;:()]/u.test(label[end]) ||
+          shouldJoinAdjacentSourceTokens(verb, label.slice(end))) return true;
+    }
+    return false;
+  };
+  if (head(verb.trim()) || head(action.display) || action.aliases?.some(head)) return true;
+  if (flattenLocaleAliases(action.localeAliases).some(head)) return true;
+  for (const key in action.i18n) if (head(action.i18n[key])) return true;
+  return false;
+}
+
+/** A placement can precede or follow the method. An unrelated translation
+ * of an earlier method must not overwrite a newly selected verb. */
+export function qualifiedMethodWording(method: { text?: string; _text?: FhirR6PrimitiveElement } | undefined, locale: string) {
+  if (!method?._text?.extension?.length || !method.text) return;
+  const action = resolveMedicationInstructionAction(method.text);
+  if (!action) {
+    const scalar = method.text.trim();
+    const selected = getPrimitiveTranslation(method._text, locale);
+    if (!scalar || !selected) return;
+    const complete = (label: string) => {
+      const verb = resolveMedicationInstructionAction(label);
+      return !verb || !includesMethodHead(scalar, label, verb) ||
+        completeProductMethod(scalar, label, locale);
+    };
+    if (complete(selected)) return { text: selected, retained: false };
+    const alternative = getPrimitiveTranslation(method._text, locale, complete);
+    return alternative ? { text: alternative, retained: false } : { text: scalar, retained: true };
+  }
+  const qualified = (label: string) => resolveMedicationInstructionAction(label)?.code !== action.code &&
+    !Object.keys(action.i18n ?? {}).some(key => action.i18n![key] === label);
+  const translated = getPrimitiveTranslation(method._text, locale, qualified);
+  if (translated) return { text: translated, retained: false };
+  const source = firstTranslationContent(method._text, label => {
+    if (!qualified(label)) return false;
+    return includesMethodHead(label, method.text!, action);
+  });
+  return source ? { text: source, retained: true } : undefined;
+}
+
 /** The selected local method may have only a translated Coding.display.
  * Keep its label in the presentation slot, separate from the verb used
  * for action identity, route agreement and argument realization. */
@@ -73,10 +135,14 @@ export function companionMethodWording(
   method: CanonicalSigClause["method"], requestedLocale: string,
   resolvedMethod?: SigLongContext["resolvedMethod"], options?: TimingSummaryOptions
 ): string | undefined {
+  const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
+  if (method?._text && (!resolvedMethod || resolvedMethod === getMedicationInstructionAction(resolvedMethod.code))) {
+    const wording = qualifiedMethodWording(method, locale);
+    if (wording) return wording.text;
+  }
   const coding = method?.coding;
   if (!coding?._display?.extension?.length || !coding.code || method?.text?.trim() || coding.display?.trim() ||
       resolvedMethod || resolveMedicationInstructionActionByMethod(coding) || registeredMethodManner(method)) return undefined;
-  const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
   return getPrimitiveTranslation(method?._text, locale) ?? localizedValue(coding.i18n, locale) ??
     getPrimitiveTranslation(coding._display, locale) ?? firstTranslationContent(coding._display);
 }
@@ -182,13 +248,27 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
     ? descriptor?.code ?? code : code;
 }
 
-/** One explicit administration in a whole-week period is shared across
- * the eligible days. An independent list keeps its own repetition count. */
-export function singleWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
+/** A whole-week allowance covers all permitted positions. Execution
+ * defaults the allowance to one, while an omitted count stays implicit. */
+export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean {
   const period = schedule.period;
   return period !== undefined && Number.isInteger(period) && period > 0 && schedule.periodUnit === FhirPeriodUnit.Week &&
-    schedule.frequency === 1 && (schedule.frequencyMax ?? 1) === 1 &&
-    (schedule.periodMax === undefined || schedule.periodMax === period) && (schedule.dayOfWeek?.length ?? 0) > 1;
+    (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
+    (schedule.periodMax === undefined || schedule.periodMax === period);
+}
+
+/** The clocks on each eligible weekday draw from one fixed weekly count. */
+export function sharesWeeklyPositions(schedule: CanonicalScheduleExpr | undefined): boolean {
+  if (!schedule || schedule.periodUnit !== FhirPeriodUnit.Week || schedule.frequencyWithinDay) return false;
+  const { period, frequency, frequencyMax, periodMax, dayOfWeek, timeOfDay } = schedule;
+  return period !== undefined && period > 0 && Number.isInteger(period) && (periodMax ?? period) === period &&
+    frequency !== undefined && frequency > 1 && Number.isInteger(frequency) && (frequencyMax ?? frequency) === frequency &&
+    !!dayOfWeek && dayOfWeek.length > 1 && !!timeOfDay && timeOfDay.length > 1 &&
+    frequency < period * dayOfWeek.length * timeOfDay.length;
+}
+
+export function singleWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
+  return (schedule.dayOfWeek?.length ?? 0) > 1 && singleWeeklyAllowance(schedule);
 }
 
 /** Select clinical display meaning once; each locale retains its wording. */
@@ -211,7 +291,7 @@ export function frequencyDisplay(
       codePeriod: { period: hours, periodUnit: FhirPeriodUnit.Hour } };
   const rangedPeriod = periodMax !== undefined && periodMax !== period;
   // An explicit weekly allowance can cover several weekdays and positions.
-  // An omitted count leaves the listed positions independent.
+  // Show a count beside those positions only when it was supplied.
   const weeklyChoice = periodUnit === FhirPeriodUnit.Week && frequency === 1 &&
     (schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0) > 1;
   const countPrefix = frequency !== undefined &&
@@ -256,11 +336,10 @@ export function frequencyDisplay(
       else if (frequency !== undefined && frequencyMax !== undefined && frequencyMax !== frequency)
         mode = "calendar-range";
       else if (frequency === undefined && ((schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0) > 1 ||
-          periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfWeek?.length ?? 0) > 1)) mode = "period";
-      else if (frequency === undefined && (
-        periodUnit === FhirPeriodUnit.Week && (schedule?.dayOfWeek?.length ?? 0) > 1 ||
-        periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfMonth?.length ?? 0) > 1
-      )) return undefined;
+          (periodUnit === FhirPeriodUnit.Month || periodUnit === FhirPeriodUnit.Week) &&
+          (schedule?.dayOfWeek?.length ?? 0) > 1)) mode = "period";
+      else if (frequency === undefined && periodUnit === FhirPeriodUnit.Month &&
+          (schedule?.dayOfMonth?.length ?? 0) > 1) return undefined;
       else mode = "calendar-count";
     } else {
       mode = "period";
@@ -934,7 +1013,6 @@ export function selectedCycleDayOneWording(
   cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>, locale: string, words: CourseLanguage
 ): { text?: string; sourceText?: string; retainedText?: string } {
   const event = cycle.dayOneEvent;
-  const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
   // A stock onset display cannot discharge a more specific definition
   // retained on its primitive. A supplied complete local label still wins.
   const baseDisplay = event?.display?.trim();
@@ -942,10 +1020,10 @@ export function selectedCycleDayOneWording(
     ? baseDisplay : firstTranslationContent(event?._display,
       text => !instructionConceptDefinitionForWording(text, event)) ?? baseDisplay;
   const displayDefinition = instructionConceptDefinitionForWording(display, event);
-  const onlyOnset = display && !displayDefinition && suppliedTranslation &&
-    instructionConceptDefinitionForWording(suppliedTranslation, event);
-  const translated = onlyOnset ? undefined
-    : suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
+  const complete = (label: string) => !display || !!displayDefinition || !instructionConceptDefinitionForWording(label, event);
+  const local = localizedValue(event?.i18n, locale);
+  const suppliedTranslation = local && complete(local) ? local : getPrimitiveTranslation(event?._display, locale, complete);
+  const translated = suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
   const label = translated ?? (displayDefinition ? displayDefinition.display : display);
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
@@ -1116,7 +1194,12 @@ export function formatNativeCanonicalClause(
     const hold = !clause.clinicalAdjuncts?.condition &&
       graph.relations?.some(edge => edge.condition &&
         graph.actions[edge.toActionIndex]?.predicate.semanticClass === "withhold-administration");
-    if (sequence || conjunction || hold) {
+    // A conditional instruction can precede a separately scheduled
+    // administration. Keep the predicate on its own action.
+    const prior = graph.relations?.find(edge => edge.administrationTarget && edge.kind === "then");
+    const guarded = prior && graph.relations?.some(edge => edge.condition && !edge.administrationTarget &&
+      edge.toActionIndex === prior.toActionIndex);
+    if (sequence || conjunction || hold || guarded) {
       const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
       // The primary administration can be represented by its clause alone.
       // Use the full label's selected connector at the actual boundary.
@@ -1124,8 +1207,12 @@ export function formatNativeCanonicalClause(
       const preview = realizeClauseInstructions(clause, locale ?? graph.sourceLocale ?? "en", {
         omitCanonicalAdministration: clause, instructionActionMap: options?.instructionActionMap
       }, () => undefined);
+      if (guarded && preview.pre) {
+        const before = preview.preAdministrationSeparator ?? ". ";
+        rendered = rendered ? preview.pre + before + rendered : preview.pre;
+      }
       const separator = preview.postAdministrationSeparator ?? (sequence || hold ? words.stageSeparator : undefined);
-      if (preview.post && separator !== undefined)
+      if ((sequence || conjunction || hold) && preview.post && separator !== undefined)
         rendered = rendered ? rendered + separator + preview.post : preview.post;
     }
   }

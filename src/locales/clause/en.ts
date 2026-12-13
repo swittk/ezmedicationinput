@@ -11,7 +11,7 @@ import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
-import { addLocalizedClock, collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
+import { addLocalizedClock, separateClockAdvice, collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { prnPredicateWording, getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
@@ -29,7 +29,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { matchesCadenceArgument } from "../../locale-realization";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyDayChoice, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -416,12 +416,14 @@ function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: C
       const unitValue = rangeEnd === undefined ? period : undefined;
       const unit = words.timeUnit(periodUnit!, unitValue) ??
         ENGLISH_COURSE.timeUnit(periodUnit!, unitValue) ?? periodUnit;
+      if (sharesWeeklyPositions(schedule)) return `${countPrefix}in total every ${interval} ${unit}`;
       return `${countPrefix}every ${interval} ${unit}`;
     }
     case "calendar-count":
     case "calendar-range":
     case "calendar-maximum": {
       const unit = periodUnit === FhirPeriodUnit.Week ? "weekly" : periodUnit === FhirPeriodUnit.Month ? "monthly" : "yearly";
+      if (sharesWeeklyPositions(schedule)) return `${countPrefix}in total each week`;
       if (display.mode === "calendar-maximum") return `up to ${stripTrailingZero(frequencyMax!)} times ${unit}`;
       if (display.mode === "calendar-range") return `${stripTrailingZero(frequency!)} to ${stripTrailingZero(frequencyMax!)} times ${unit}`;
       if (frequency === 2) return `twice ${unit}`;
@@ -1075,6 +1077,7 @@ function describeDayOfWeek(schedule: CanonicalScheduleExpr | undefined): string 
     const period = dayOfMonthUsesSingleMonth(schedule) ? " of each month" : "";
     return `on the ${names[schedule.weekdayOrdinal]} ${joinWithAnd(days)}${period}`;
   }
+  if (days.length && sharesWeeklyPositions(schedule)) return "on eligible days (" + joinWithAnd(days) + ")";
   if (schedule && singleWeeklyDayChoice(schedule)) return "on " + joinLocalizedList(days, "or");
   return days.length ? `on ${joinWithAnd(days)}` : undefined;
 }
@@ -1358,13 +1361,14 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
   for (const instruction of clause.additionalInstructions ?? []) {
     const temporal = roundTrip ? undefined : localizedTemporalInstruction(instruction, adviceLocale);
-    if (temporal?.placement === "independent") {
+    const event = temporal?.argument && argumentEventTiming(temporal.argument);
+    if (temporal && (temporal.placement === "independent" || separateClockAdvice(schedule, event))) {
       (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
       continue;
     }
     if (temporal && hasCanonicalAdministration) {
       const qualifier = displayedTimingQualifier(schedule);
-      instructionEvent = temporal.argument && argumentEventTiming(temporal.argument);
+      instructionEvent = event;
       const covered = qualifier && instructionEvent === qualifier &&
         temporal.text === EN_TIMING_GRAMMAR.whenText[qualifier];
       (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
@@ -1401,14 +1405,17 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const verb = applyEnglishAdministrationModality(
     companionVerb ?? (counted ? methodDefinition.administrationMethod?.display : undefined) ?? baseVerb, clause);
   let directSiteObject = !explicitDosePart && Boolean(wording?.directSiteObject);
-  // The material is already expressed in the preparation. A procedure
-  // taking the Site itself as its object keeps it beside the verb.
-  if (!directSiteObject && preparationSuppliesDose && clause.site &&
+  // A cleansing action whose sole complement is the selected direct Site
+  // takes that Site as its object. A preparation can also name the material
+  // separately. Neither calls for inserting a generic medication.
+  if (!directSiteObject && clause.site &&
       methodDefinition?.realizer === "site-relation" && !methodDefinition.applicationVerb) {
     const graph = clause.instructionGraph;
     const index = graph?.primaryOwnership?.administrationActionIndex;
     const action = index === undefined ? undefined : graph?.actions[index];
-    if (action && actionMatchesCanonicalMethod(action, clause))
+    const unmeasured = !clause.dose && !graph?.primaryOwnership?.dose && wording?.directSiteObject === undefined &&
+      action?.predicate.semanticClass === "cleanse" && action.args.length === 1;
+    if ((preparationSuppliesDose || unmeasured) && action && actionMatchesCanonicalMethod(action, clause))
       directSiteObject = action.args.some(arg => !arg.relation && siteArgumentCoveredByClause(arg, clause));
   }
   const dosePart = explicitDosePart ?? (
@@ -1439,7 +1446,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     !preparationSuppliesDose && !instructionGraphMatchesDose(clause) && instructionGraphSourceConflictsWithDose(clause, options)
   ));
   const richPrimaryGraphAction = !roundTrip || !primaryGraphAction
-    ? instructionGraphRichPrimaryAction(clause)
+    ? instructionGraphRichPrimaryAction(clause, locale)
     : needsCurrentPrimary ? primaryGraphAction : undefined;
   const richPrimaryCoverage: ActionRealizationCoverage | undefined = richPrimaryGraphAction &&
     (clause.schedule?.when?.length === 1 || clause.schedule?.activityTiming?.length)
@@ -1522,7 +1529,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
       }
       if (timeStrings.length) {
-        clockPart = `at ${singleWeeklyDayChoice(schedule) ? joinLocalizedList(timeStrings, "or") : timeStrings.join(", ")}`;
+        clockPart = `at ${singleWeeklyAllowance(schedule) ? joinLocalizedList(timeStrings, "or") : timeStrings.join(", ")}`;
         addLocalizedClock(schedule, eventParts, clockPart, EN_TIMING_GRAMMAR,
           temporalQualifiers?.size === 1 ? instructionEvent : undefined);
       }

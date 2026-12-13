@@ -3,7 +3,7 @@ import { INSTRUCTION_NOMINAL_ARTICLES, EVENT_ARTICLE_TOKENS,
   ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, PRN_STANDALONE_REASON_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
   DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_QUANTIFIERS,
-  MEAL_TIMING_BY_RELATION, resolveEventTimingExpression, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
+  MEAL_TIMING_BY_RELATION, eventTimingForRelation, resolveEventTimingExpression, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveAdviceRelationSurface } from "./relation-terminology";
 import { medicationInstructionActionSpanLimit, resolveMedicationInstructionAction } from "./instruction-action-terminology";
@@ -34,6 +34,7 @@ export interface MedicationDoseSlotEventSelection {
   timing?: EventTiming;
   restrictive?: boolean;
   relation?: AdviceRelation;
+  governed?: EventTiming;
 }
 
 /** A dose head owns its complete registered event modifiers. Return the
@@ -44,7 +45,7 @@ export function medicationDoseSlotNominalEnd(
 ): number | undefined {
   let head = false, event = false, pendingMember = false;
   let singleEvent: EventTiming | undefined, simple = true, restrictive = false;
-  let singleRelation: AdviceRelation | undefined;
+  let singleRelation: AdviceRelation | undefined, governed: EventTiming | undefined;
   let completeEnd: number | undefined;
   for (let index = 0; index < words.length;) {
     const word = words[index];
@@ -77,6 +78,11 @@ export function medicationDoseSlotNominalEnd(
           if (singleEvent) simple = false;
           singleEvent = selected.timing;
           singleRelation = eventStart > index ? relation : undefined;
+          // A dose exception selects the same relative event as the
+          // corresponding scheduled position, including sleep and waking.
+          if (singleRelation === AdviceRelation.Before || singleRelation === AdviceRelation.After ||
+              singleRelation === AdviceRelation.With)
+            governed = eventTimingForRelation(selected, words[eventStart], singleRelation)?.timing;
         }
         event = true;
         pendingMember = false;
@@ -93,6 +99,7 @@ export function medicationDoseSlotNominalEnd(
     selectedEvent.timing = simple && completeEnd === words.length ? singleEvent : undefined;
     selectedEvent.restrictive = selectedEvent.timing && restrictive ? true : undefined;
     selectedEvent.relation = selectedEvent.timing ? singleRelation : undefined;
+    selectedEvent.governed = selectedEvent.relation ? governed : undefined;
   }
   return completeEnd;
 }

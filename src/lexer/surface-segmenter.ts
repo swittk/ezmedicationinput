@@ -11,18 +11,6 @@ export interface MedicationSurfaceSegmenter {
 }
 
 const SEGMENTERS: MedicationSurfaceSegmenter[] = [];
-const nativeSegmentFunctions = new WeakSet<MedicationSurfaceSegmenter["segment"]>();
-const registeredCallbackLocales = new Set<string>();
-
-export function hasRegisteredMedicationSurfaceCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
-
-/** ICU and the built-in lexical segmenter own pure input-to-segment functions.
- * Other registrations remain observable callbacks. */
-export function registerNativeMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {
-  nativeSegmentFunctions.add(segmenter.segment);
-  registerMedicationSurfaceSegmenter(segmenter);
-}
-
 const SEGMENTER_INDEX=new Map<string,number>();
 
 function statelessScript(script: RegExp): RegExp {
@@ -46,8 +34,6 @@ export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceS
   const normalized: MedicationSurfaceSegmenter = Object.assign({}, segmenter);
   normalized.script = statelessScript(segmenter.script);
   const locale = normalized.locale;
-  if (nativeSegmentFunctions.has(normalized.segment)) registeredCallbackLocales.delete(locale);
-  else registeredCallbackLocales.add(locale);
   const existing=SEGMENTER_INDEX.get(locale);
   if(existing!==undefined)SEGMENTERS[existing]=normalized;
   else{SEGMENTER_INDEX.set(locale,SEGMENTERS.length);SEGMENTERS.push(normalized);}
@@ -93,7 +79,7 @@ export function intlMedicationWordSegmenter(locale: string): MedicationSurfaceSe
 
 export function registerIntlMedicationSurfaceSegmenter(locale: string, script: RegExp): void {
   const segment = intlMedicationWordSegmenter(locale);
-  if (segment) registerNativeMedicationSurfaceSegmenter({ locale, script, segment });
+  if (segment) registerMedicationSurfaceSegmenter({ locale, script, segment });
 }
 
 function segmenterForChar(char: string): MedicationSurfaceSegmenter | undefined {

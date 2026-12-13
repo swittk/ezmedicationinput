@@ -38,6 +38,159 @@ function choice(course: CanonicalCourse) {
   return graph.actions[0].args.find(arg => arg.clockAlternatives)!;
 }
 
+describe("procedure clocks without a measured dose", () => {
+  const daily = (clock: string) => ({ from: start, orderedAt: start, timeZone: "UTC", limit: 1,
+    frequencyDefaults: { byCode: { QD: [clock] }, byFrequency: { "freq:1/d": [clock] } } });
+  it.each([
+    "Wash the wound once daily before 08:00 or after 17:00",
+    "Wash the wound once daily, before 08:00 or after 17:00",
+    "ล้างแผลวันละครั้ง, ก่อน08:00น. หรือหลัง17:00น.",
+    "ล้างแผลวันละครั้งก่อน 08:00 หรือ หลัง 17:00",
+    "ล้างแผลวันละครั้งก่อน 8 น. หรือ หลัง 17 น.",
+    "ล้างแผลวันละครั้งก่อน8น. หรือหลัง17น.",
+    "ล้างแผลวันละครั้งก่อน8 น. หรือหลัง17 น.",
+    "ล้างแผลวันละครั้งก่อน๘นาฬิกา หรือหลัง๑๗นาฬิกา",
+    "ล้างแผลวันละครั้งก่อน08:00หรือหลัง17:00",
+    "ล้างแผลวันละครั้งก่อน๐๘:๐๐ หรือ หลัง๑๗:๐๐"
+  ])("checks configured rounds against the alternatives in %s", text => {
+    for (const input of views(text)) {
+      const course = importCanonicalCourse(input);
+      const row = course.stages[0].administrations[0];
+      expect(row.amounts?.length ?? 0).toBe(0);
+      expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(choice(course).clockAlternatives).toMatchObject([
+        { relation: AdviceRelation.Before, time: "08:00:00" },
+        { relation: AdviceRelation.After, time: "17:00:00" }
+      ]);
+      for (const time of ["07:30", "18:00"])
+        expect(nextDueDoses(input, daily(time))).toEqual(["2027-01-01T" + time + ":00+00:00"]);
+      for (const time of ["08:00", "12:00", "17:00"]) {
+        const review = expect.objectContaining({ code: "timing-required" });
+        expect(() => nextDueDoses(input, daily(time))).toThrowError(review);
+        expect(() => nextDueDosesDetailed(input, daily(time))).toThrowError(review);
+      }
+    }
+  });
+
+  it.each(["Wash the wound at 08:00 and 17:00", "ล้างแผลเวลา08:00และ17:00"])(
+    "preserves both exact appointments in %s", text => {
+      for (const input of views(text))
+        expect(nextDueDoses(input, rounds(["07:30", "18:00"])).map(time => time.slice(11, 16)))
+          .toEqual(["08:00", "17:00"]);
+    });
+});
+
+it.each([
+  ["Wash the wound, before 09:00 take 1 tablet", AdviceRelation.Before, "09:00:00"],
+  ["Apply to the wound, after 07:30 take 1 tablet", AdviceRelation.After, "07:30:00"],
+  ["ล้างแผล, หลัง 9 น. กินยา 1 เม็ด", AdviceRelation.After, "09:00:00"],
+  ["Wash the wound, after 3 pm take 1 tablet", AdviceRelation.After, "15:00:00"],
+  ["ล้างแผล, ก่อน 09:00 กินยา 1 เม็ด", AdviceRelation.Before, "09:00:00"]
+] as const)("binds a fronted clock only to the following action in %s", (text, relation, normalized) => {
+  for (const input of views(text)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    const times = members.map(member => (member.syntax?.instructionGraph?.actions ?? [])
+      .map(action => action.args.filter(arg => arg.role === AdviceArgumentRole.Time))
+      .filter(args => args.length));
+    expect(times).toEqual([[], [[expect.objectContaining({ relation, normalized })]]]);
+    expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+  }
+});
+
+it("keeps the first time local when a second time introduces the next action", () => {
+  for (const input of views("Wash the wound before 07:00, after 09:00 take 1 tablet")) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members.map(row => row.syntax!.instructionGraph!.actions[0].args
+      .filter(arg => arg.role === AdviceArgumentRole.Time).map(arg => [arg.relation, arg.normalized])))
+      .toEqual([[[AdviceRelation.Before, "07:00:00"]], [[AdviceRelation.After, "09:00:00"]]]);
+  }
+});
+
+it.each([
+  "Call the clinic daily, before 08:00 take 1 tablet",
+  "โทรหาคลินิกทุกวัน, ก่อน 08:00 กินยา 1 เม็ด"
+])("keeps the call cadence and the following tablet limit separate in %s", text => {
+  for (const input of views(text)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const actions = members[0].syntax!.instructionGraph!.actions;
+    expect(actions.map(action => action.args.filter(arg => arg.role === AdviceArgumentRole.Time)
+      .map(arg => arg.normalized))).toEqual([["QD"], ["08:00:00"]]);
+    expect(actions[1].args.find(arg => arg.role === AdviceArgumentRole.Time)?.relation)
+      .toBe(AdviceRelation.Before);
+    expect(members[0].schedule?.recurrence).toBeUndefined();
+  }
+});
+
+it.each(["Wash the wound, at 09:00 take 1 tablet", "ล้างแผล, เวลา 09:00 กินยา 1 เม็ด"])(
+  "keeps the following appointment off the first action in %s", text => {
+    for (const input of views(text)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members.map(row => row.schedule?.recurrence?.clocks)).toEqual([undefined, ["09:00:00"]]);
+      expect(members[0].syntax?.instructionGraph?.actions.some(action =>
+        action.args.some(arg => arg.role === AdviceArgumentRole.Time))).toBeFalsy();
+    }
+  });
+
+it.each([
+  "Take 1 tablet at noon. Call the clinic daily at 07:00.",
+  "Call the clinic daily at 07:00. Take 1 tablet at noon.",
+  "Take 1 tablet at noon; call the clinic daily at 07:00.",
+  "Notify the doctor daily at 07:00; take 1 tablet at noon.",
+  "กินยา 1 เม็ดตอนเที่ยง โทรหาคลินิกทุกวันเวลา07:00",
+  "โทรหาคลินิกทุกวันเวลา07:00 กินยา 1 เม็ดตอนเที่ยง",
+  "โทรหาคลินิกทุกวันเวลา07:00 กินยา 1 เม็ดเวลา12:00"
+])("keeps the communication schedule off the tablet in %s", text => {
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2 };
+  for (const input of views(text)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const actions = members[0].syntax!.instructionGraph!.actions;
+    expect(actions).toHaveLength(1);
+    expect(actions[0].predicate.semanticClass).toBe("communicate");
+    expect(actions[0].args.filter(a => a.role === AdviceArgumentRole.Time).map(a => a.normalized))
+      .toEqual(["QD", "07:00:00"]);
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
+  }
+});
+
+it.each([
+  "Wash the wound at 07:00 or 17:00.",
+  "Wash the wound at 07:00 or at 17:00.",
+  "Wash the wound daily at 07:00 or 17:00.",
+  "Apply cream at 07:00 or 17:00.",
+  "ล้างแผลเวลา07:00หรือ17:00",
+  "Take 1 tablet at noon. Wash the wound at 07:00 or 17:00.",
+  "Wash the wound at 07:00 or 17:00. Take 1 tablet at noon."
+])("assigns only the chosen appointment to the unmeasured action in %s", text => {
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2 };
+  for (const input of views(text)) {
+    const course = importCanonicalCourse(input);
+    const choices = course.stages[0].administrations.filter(member => member.choice);
+    expect(choices).toHaveLength(2);
+    expect(() => nextDueDoses(input, query)).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [index, member] of choices.entries()) {
+      const clock = index === 0 ? "07:00" : "17:00";
+      const choice = member.choice!;
+      const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      const expected = text.includes("tablet") ? [clock, "12:00"].sort() : [clock, clock];
+      expect(nextDueDoses(input, selected).map(time => time.slice(11, 16))).toEqual(expected);
+      for (const action of member.syntax?.instructionGraph?.actions ?? [])
+        for (const arg of action.args) if (arg.role === AdviceArgumentRole.Time)
+          expect(arg.normalized).toBe(clock + ":00");
+    }
+    const label = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    for (const clock of ["07:00", "17:00"]) expect(label.split(clock)).toHaveLength(2);
+    if (text.includes("cream")) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.match(/cream/g)).toHaveLength(2);
+    }
+  }
+});
+
 describe("relative clock limits of one selected procedure", () => {
   const pairs = [["07:00", "21:00"], ["06:00", "07:30"], ["07:00", "23:00"],
     ["08:00", "20:00"], ["21:00", "22:00"], ["09:00", "15:00"], ["05:00", "07:30"], ["20:30", "21:00"]];

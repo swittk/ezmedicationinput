@@ -52,7 +52,9 @@ it("keeps a named position with its own untimed weekday and declines an unalloca
       const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).split(" or ");
       const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }).split("หรือ");
       expect(en[index]).toMatch(/hold/);
-      if (source.includes("08:00")) expect(th[index]).toContain("Hold the 08:00 dose on Monday");
+      // The clock nominal now has native Thai realization. Keep the
+      // withholding action, its exact time and weekday on the same branch.
+      if (source.includes("08:00")) expect(th[index]).toMatch(/งด[^.]*มื้อ\s*08:00\s*น\.\s*เมื่อวันจันทร์/u);
       else expect(th[index]).toMatch(/งด/u);
       expect(en[1 - index]).not.toMatch(/hold/);
       expect(th[1 - index]).not.toMatch(/งด|hold/iu);

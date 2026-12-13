@@ -124,3 +124,50 @@ it("retains the conjunction and an independent prohibition without creating a ch
     expect(nextDueDoses(dosage, week)).toEqual([]);
   }
 });
+
+it.each([
+  ["Take 1 tablet Monday and Wednesday or Friday", "en"],
+  ["Take 1 tablet on Monday and Wednesday or Friday", "en"],
+  ["กิน 1 เม็ด วันจันทร์และวันพุธหรือวันศุกร์", "th"]
+] as const)("requires a choice between the complete weekday list and its alternative in %s", (source, locale) => {
+  const p = parseSig(source, { locale });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of views(p)) {
+    const { members, due, totals } = alternatives(input);
+    expect(members.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon", "wed"], ["fri"]]);
+    expect(due.map(branch => branch.map(time => time.slice(0, 2)))).toEqual([["04", "06"], ["08"]]);
+    expect(totals()).toEqual([2, 1]);
+  }
+});
+
+it.each([
+  ["Take 1 tablet Friday or Monday and Wednesday", "en", ["fri"], ["08"]],
+  ["กิน 1 เม็ด วันศุกร์หรือวันจันทร์และวันพุธ", "th", ["fri"], ["08"]],
+  ["Take 1 tablet Tuesday and Thursday or Monday and Wednesday", "en", ["tue", "thu"], ["05", "07"]]
+] as const)("keeps the complete second weekday list under one choice in %s", (source, locale, first, dates) => {
+  const p = parseSig(source, { locale });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of views(p)) {
+    const { members, due, totals } = alternatives(input);
+    expect(members.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([first, ["mon", "wed"]]);
+    expect(due.map(branch => branch.map(time => time.slice(0, 2)))).toEqual([dates, ["04", "06"]]);
+    expect(totals()).toEqual([dates.length, 2]);
+  }
+});
+
+it.each([
+  ["Take 2 capsules at bedtime on Tuesdays or Thursdays, hold on Thursday", [["05T22:00"], []], [2, 0]],
+  ["Take 2 capsules at bedtime on Tuesdays or Thursdays, hold on Tuesday.", [[], ["07T22:00"]], [0, 2]],
+  ["Take 2 capsules at bedtime on Tuesdays or Thursdays, hold on Friday.", [["05T22:00"], ["07T22:00"]], [2, 2]]
+] as const)("applies the weekday of a bare hold to the matching choice in %s", (source, dates, units) => {
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of views(p)) {
+    const { members, due, totals } = alternatives(input);
+    expect(members.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["tue"], ["thu"]]);
+    expect(due).toEqual(dates);
+    expect(totals()).toEqual(units);
+    const held = members.filter(m => m.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "hold"));
+    expect(held).toHaveLength(1);
+  }
+});

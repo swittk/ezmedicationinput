@@ -1,7 +1,7 @@
 import type { HpsgFeatureValue } from "./type-system";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgUtterance } from "./utterance-model";
-import { intrinsicActionDirective } from "./action-binding";
+import { ActionArgumentIndex, intrinsicActionDirective } from "./action-binding";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import type { HpsgSigSegment } from "./segmenter";
 import type { HpsgEventSyntax, HpsgEventSelection } from "./event-constituents";
@@ -949,6 +949,9 @@ export interface HpsgSign {
   construction?: HpsgConstruction;
   /** Clause-local start of an exact schedule daughter selected by this sign. */
   ownedScheduleDaughterStart?: number;
+  /** During postposed condition attachment, a clock choice owns
+   * all its abbreviation stops. Each member keeps its own schedule. */
+  choiceClockStops?: readonly HpsgClockDaughter[];
   /** Lexically governed disjunct inside a complete opaque prohibition.
    * Its own positive lexical form cannot stand alone as a fragment. */
   prohibitedAlternative?: AdviceFrame;
@@ -966,12 +969,24 @@ export interface HpsgLexicalRule<TContext> {
   match(context: TContext, start: number): HpsgSign[];
 }
 
+/** Source information needed for competition before the graph exists.
+ * A plain contiguous mother has no extra obligations. */
+export type HpsgMotherSource = Pick<HpsgSign,
+  "consumedTokenIndices" | "selectedScheduleDaughters" | "ownedScheduleDaughterStart">;
+
+/** Daughter observations available before constructing a proposed graph. */
+export type HpsgMotherTraits = Pick<HpsgSign,
+  "construction" | "warnings" | "siteTokenIndices" | "prohibitedAlternative">;
+
 /** Existing chart packing for a completed mother, before its derivation is
- * materialized. The accepting rule returns that same meaning and rank. */
+ * materialized. The accepting rule returns that same meaning and rank.
+ * Supply the construction, warnings, site indices and prohibited frame
+ * in traits, or an empty object when none applies. If omitted, admission
+ * waits for the actual sign so a rival cannot erase an eligible reading. */
 export type HpsgMotherAcceptance = ((
   type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
   consumedTokenCount: number, score: number, evidenceCount: number,
-  nativeRelations?: HpsgInstructionRelationView
+  nativeRelations?: HpsgInstructionRelationView, source?: HpsgMotherSource, traits?: HpsgMotherTraits
 ) => boolean) & {
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
@@ -988,13 +1003,30 @@ export type HpsgMotherAcceptance = ((
 
 /** Active filtering state of a grammar-owned terminal constraint family.
  * Constructive values remain attached to correlated daughter edges. */
-export interface HpsgActiveConstraint { key: string }
+export interface HpsgActiveConstraint {
+  key: string;
+  /** Equivalent for all subsequent compositions, selections and rank
+   * bounds when the family has no external member-count constraint. */
+  countFreeKey?: string;
+}
+
+/** A family source bound observes both appended leaves and any
+ * replacement inside the prefix already measured by this reader. */
+export interface HpsgSourceBoundProof {
+  unchanged(from: number): boolean;
+  sameInput(prior: HpsgSign, next: HpsgSign): boolean;
+}
 export interface HpsgRestrictedProduction<TContext> {
   /** Native compose is a pure relation on the classified daughter nodes.
    * Its compiled edges may supply obligations between all live values. */
   nativeConstraintEdges?(context: TContext): boolean;
-  /** The staged production for these exact signs depends only on their
-   * content and fixed chart context, apart from mother admission. */
+  /** Guard observed on the current chart, including before replay. */
+  liveAdmits?(context: TContext, left: HpsgSign, right: HpsgSign): boolean;
+  /** Snapshot the sources of this guard for closed-query extensions.
+   * Without this proof, recheck every observation at each extension. */
+  unchangedAdmission?(context: TContext): (() => boolean) | undefined;
+  /** Once admitted by the live guard the staged production depends only
+   * on the signs and fixed context, apart from mother competition. */
   stableDaughters?(left: HpsgSign, right: HpsgSign): boolean;
   /** A signed independent-scope witness separates this complete operand
    * from its terminal input. Return false only for a source-owned port
@@ -1029,6 +1061,9 @@ export interface HpsgRestrictedProduction<TContext> {
      * slot. A failed check discards the entire competition and its proof. */
     memberFeatures(context: TContext, signs: readonly HpsgSign[],
       retain?: (unchanged: (from: number) => boolean) => void): number | undefined;
+    /** A retained suffix proof may outlive a blocked replacement only
+     * when its previous member contribution is unchanged. */
+    sameMemberRankInput?(prior: HpsgSign, next: HpsgSign, context: TContext, bound: number): boolean;
     /** A distributed argument may project onto several leaf spans. Such a
      * domain can require every edge of each demanded source/feature tier. */
     sharedSources?(signs: readonly HpsgSign[], memberFeatures?: number): readonly TextRange[] | undefined;
@@ -1038,7 +1073,8 @@ export interface HpsgRestrictedProduction<TContext> {
     ownedSourceBound?(active: HpsgActiveConstraint): number | undefined;
     /** Optional source bound for every construction in this certified family. */
     familyOwnedSourceBound?(context: TContext, signs: readonly HpsgSign[],
-      rankFeatureLimit: number | undefined): number | undefined;
+      rankFeatureLimit: number | undefined,
+      retain?: (proof: HpsgSourceBoundProof) => void): number | undefined;
     /** Whether this active constraint represents a pending/open utterance that cannot win complete selection. */
     isPending?(active: HpsgActiveConstraint): boolean;
     scoreIncrement: number;
@@ -1096,7 +1132,28 @@ export interface HpsgDaughterJoin extends HpsgDaughterRelation {
 type DaughterEquations = HpsgDaughterJoin | readonly [HpsgDaughterJoin, ...HpsgDaughterRelation[]];
 type Nominations = readonly { start: number; end: number }[];
 
+export interface HpsgDaughterDeduction {
+  readonly meaning?: object;
+}
+
+/** Per-production congruence on each input. Equal ports must be
+ * interchangeable for every partner under the caller's observations,
+ * including source aliases, provider bindings and competing rank.
+ * A compatibility projection alone does not establish that property.
+ * The supporting derivations themselves stay on the input edge. */
+export interface HpsgDaughterPorts {
+  /** Only a producer that re-evaluates rank and live witness selection
+   * after semantic composition can share this smaller deduction. */
+  meaning?(port: object): object;
+  left(sign: HpsgSign): object;
+  right(sign: HpsgSign): object;
+}
+
 interface PhraseBody<TContext> {
+  daughterPorts?(context: TContext): HpsgDaughterPorts;
+  /** The producer reads only its inputs and fixed lexical context.
+   * An admission decision is never a negative grammatical proof. */
+  readonly immutableDaughters?: true;
   id: string;
   left?: HpsgType;
   right?: HpsgType;
@@ -1112,7 +1169,8 @@ interface PhraseBody<TContext> {
     ((left: HpsgSign, right: HpsgSign) => boolean) | undefined;
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */
   acrossUnparsed?: true;
-  combine(context: TContext, left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;
+  combine(context: TContext, left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance,
+    deduction?: HpsgDaughterDeduction): HpsgSign | undefined;
 }
 
 /** A direct construction already has both actual operands. It is
@@ -1121,14 +1179,20 @@ export type HpsgNominatedRule<TContext> = Pick<PhraseBody<TContext>, "id" | "com
   admission: "nominated";
 };
 
-export type HpsgNativePhraseRule<TContext> = PhraseBody<TContext> & {
+type RelationalPhrase<TContext> = PhraseBody<TContext> & {
   daughterRelation(context: TContext, gaps?: ReadonlyMap<number, number>): DaughterEquations;
 } & ({ admission: "join"; selectedDaughters?: never } |
      { admission: "selected"; selectedDaughters(context: TContext, owner: HpsgSign): Nominations });
 
+/** Production grammar builders must specify the observations used by
+ * each rule. A retrieval equation alone cannot establish equivalence. */
+export type HpsgNativePhraseRule<TContext> = RelationalPhrase<TContext> & {
+  daughterPorts(context: TContext): HpsgDaughterPorts;
+};
+
 /** Synthetic grammars can explicitly request enumeration of their own
  * output. Native grammar builders accept only HpsgNativePhraseRule. */
-export type HpsgPhraseRule<TContext> = HpsgNativePhraseRule<TContext> | (PhraseBody<TContext> & {
+export type HpsgPhraseRule<TContext> = RelationalPhrase<TContext> | (PhraseBody<TContext> & {
   admission: "exhaustive";
   selectedDaughters?(context: TContext, owner: HpsgSign): Nominations;
   daughterRelation?(context: TContext, gaps?: ReadonlyMap<number, number>):
@@ -1225,31 +1289,46 @@ export function lexicalSign(args: {
     args.synsem.valence.instructionAmounts = [{ dose: args.synsem.head.dose }];
   // An independently selected instruction row declares its command carrier.
   // Administration adjunct frames are deliberately excluded from this valence.
-  for (const instruction of args.synsem.valence.instructions ?? []) {
+  const valence = args.synsem.valence;
+  let actions: AdviceFrame[] | undefined, knownActions: Set<AdviceFrame> | undefined;
+  for (const instruction of valence.instructions ?? []) {
     if (instruction.attachment !== "independent") continue;
     for (const frame of instruction.frames ?? []) {
-      const actions = args.synsem.valence.instructionActions;
-      if (!actions) args.synsem.valence.instructionActions = [frame];
-      else if (actions.indexOf(frame) < 0) args.synsem.valence.instructionActions = [...actions, frame];
+      knownActions ??= new Set(valence.instructionActions);
+      if (knownActions.has(frame)) continue;
+      knownActions.add(frame);
+      (actions ??= valence.instructionActions?.slice() ?? []).push(frame);
     }
   }
-  for (const frame of args.synsem.valence.instructionActions ?? []) {
+  if (actions) valence.instructionActions = actions;
+  let directives: HpsgInstructionDirective[] | undefined, knownDirectives: Set<HpsgInstructionDirective> | undefined;
+  let references: HpsgInstructionReference[] | undefined, selected: ActionArgumentIndex | undefined;
+  for (const frame of valence.instructionActions ?? []) {
     const directive = intrinsicActionDirective(frame);
-    if (!directive || args.tokens[0].sourceStart > directive.head.start ||
-        directive.head.end > args.tokens[args.tokens.length - 1].sourceEnd) continue;
-    if (!args.synsem.valence.instructionDirectives?.some(value => value === directive))
-      args.synsem.valence.instructionDirectives = [...(args.synsem.valence.instructionDirectives ?? []), directive];
+    if (directive && args.tokens[0].sourceStart <= directive.head.start &&
+        directive.head.end <= args.tokens[args.tokens.length - 1].sourceEnd) {
+      knownDirectives ??= new Set(valence.instructionDirectives);
+      if (!knownDirectives.has(directive)) {
+        knownDirectives.add(directive);
+        (directives ??= valence.instructionDirectives?.slice() ?? []).push(directive);
+      }
+    }
+    // A head cannot activate a future Time. Preserve the exact selected
+    // frame and argument here. Origin equivalence starts at unification.
+    for (const argument of frame.args) {
+      const span = argument.span;
+      if (!span || !isFirstAdministrationReference(argument) ||
+          args.tokens[0].sourceStart > span.start || span.end > args.tokens[args.tokens.length - 1].sourceEnd) continue;
+      if (!selected) {
+        selected = new ActionArgumentIndex();
+        for (const prior of valence.instructionReferences ?? []) selected.add(prior.frame, prior.argument);
+      }
+      if (selected.add(frame, argument) === undefined)
+        (references ??= valence.instructionReferences?.slice() ?? []).push({ frame, argument, sourceRange: span });
+    }
   }
-  // A head-only sign cannot activate a future Time. The complete selected
-  // constituent must contain the reference nominal before its mother binds it.
-  for (const frame of args.synsem.valence.instructionActions ?? []) for (const argument of frame.args) {
-    const span = argument.span;
-    if (!span || !isFirstAdministrationReference(argument) ||
-        args.tokens[0].sourceStart > span.start || span.end > args.tokens[args.tokens.length - 1].sourceEnd) continue;
-    if (!args.synsem.valence.instructionReferences?.some(value => value.frame === frame && value.argument === argument))
-      args.synsem.valence.instructionReferences = [...(args.synsem.valence.instructionReferences ?? []),
-        { frame, argument, sourceRange: span }];
-  }
+  if (directives) valence.instructionDirectives = directives;
+  if (references) valence.instructionReferences = references;
   if (scheduleContribution?.treatmentStartOffsetDays !== undefined &&
       !args.synsem.valence.temporal?.singleDayOnset && !args.synsem.valence.temporal?.continuingOnset)
     args.synsem.valence.temporal = { ...args.synsem.valence.temporal, independentPhaseOrigin: true };

@@ -860,7 +860,8 @@ describe("HPSG structural equality hygiene", () => {
           if (left !== first || right !== second) return undefined;
           const synsem = proposal.value <= incumbents.length ? incumbents[proposal.value - 1].synsem
             : { ...incumbents[0].synsem, head: { dose: { value: proposal.value, unit: "tab" } } };
-          const accepted = acceptMother!("dose-sign", 0, 2, synsem, 2, proposal.score, 1);
+          // makeSign publishes a bare lexical dose with no additional traits.
+          const accepted = acceptMother!("dose-sign", 0, 2, synsem, 2, proposal.score, 1, undefined, undefined, {});
           admitted.push(accepted);
           if (!accepted || proposal.failsMaterialization) return undefined;
           materialized.push(proposal.value);
@@ -1157,25 +1158,38 @@ it.each([
 
 it("preserves utterance admission with an unused configured route", () => {
   const source = "Take half a tablet in the morning and one tablet at bedtime for 7 days, then one tablet in the morning and one tablet at bedtime for 7 days.";
-  const expected = parsePublicSig(source);
   const original = chartParser.parseHpsgChart;
   let admissions = 0;
-  const spy = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation((context, grammar, options) =>
-    original(context, { ...grammar, phraseRules: grammar.phraseRules.map(rule =>
-      rule.id !== "hpsg.phrase.utterance" ? rule : {
-        ...rule,
-        combine(ctx, left, right, acceptMother) {
-          return rule.combine(ctx, left, right, (...args) => {
-            admissions++;
-            return acceptMother!(...args);
-          });
-        }
-      }) }, options));
+  // Preserve the native grammar, lexical closure and ranking arguments.
+  // Substituting a custom production asks for the opaque grammar instead.
+  const spy = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation((context, grammar, options, closure, ranks) => {
+    const rule = grammar.phraseRules.find(r => r.id === "hpsg.phrase.utterance")!;
+    const combine = rule.combine;
+    const watch = vi.spyOn(rule, "combine").mockImplementation((ctx, left, right, accept, deduction) => {
+      if (!accept) return combine.call(rule, ctx, left, right, accept, deduction);
+      const observe: typeof accept = (...args) => {
+        const admitted = accept(...args);
+        if (admitted && args[1] === 0 && args[2] === options?.limit) admissions++;
+        return admitted;
+      };
+      return combine.call(rule, ctx, left, right, Object.assign(observe, accept), deduction);
+    });
+    try {
+      return original(context, grammar, options, closure, ranks);
+    } finally {
+      watch.mockRestore();
+    }
+  });
   try {
+    const expected = parsePublicSig(source);
+    const native = admissions;
+    admissions = 0;
     const parsed = parsePublicSig(source, { routeMap: { "peripheral line": RouteCode["Intravenous route"] } });
     expect(parsed.fhir).toEqual(expected.fhir);
     expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
     expect(admissions).toBeGreaterThan(0);
+    expect(admissions).toBe(native);
+    expect(parsed).toEqual(expected);
   } finally {
     spy.mockRestore();
   }

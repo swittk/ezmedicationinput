@@ -450,6 +450,8 @@ export const MAXIMUM_COUNT_LEAD_SEQUENCES = (source.maximumCountLeadSequences ??
 export const MAXIMUM_COUNT_LEAD_FIRST_TOKENS = new Set(
   MAXIMUM_COUNT_LEAD_SEQUENCES.map((parts) => parts[0]).filter(Boolean)
 );
+export const OBSERVATION_PERIOD_LEAD = new RegExp("^(?:" + source.medicationConditionLexicon.observationLead + ")$", "iu");
+export const OBSERVATION_PERIOD_MODIFIERS = source.observationPeriodModifiers;
 export const OBSERVATION_EPISODE_WORDS = setOf(source.observationEpisodeWords);
 export const OCCURRENCE_COUNT_WORDS = setOf(source.occurrenceCountWords ?? []);
 export const OCCURRENCE_COUNT_MODIFIERS = setOf(source.occurrenceCountModifiers);
@@ -900,6 +902,7 @@ export const CYCLE_COUNT_HEADS = setOf(source.cycleCountHeads);
 /** Cheap source-lexical gate for typed treatment-relative phase onsets. */
 export const TREATMENT_PERIOD_START_LEADS = setOf(source.treatmentPeriodStartLeads);
 export const RELATIVE_TIME_END_LEADS = setOf(source.relativeTimeEndLeads);
+export const NEXT_DAY_PHRASES = source.nextDayPhrases;
 export const NEXT_DAY_MODIFIERS = setOf(source.nextDayModifiers);
 export const NEXT_DAY_HEADS = setOf(source.nextDayHeads);
 export const NEXT_DAY_PREPOSITIONS = setOf(source.nextDayPrepositions);
@@ -1488,6 +1491,32 @@ function clockBoundaryAt<T extends LexToken>(tokens: readonly T[], at: number, l
   if (EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[at])] === EventTiming.Noon)
     return { value: "12:00:00", tokens: [tokens[at]], secondsSpecified: false, explicitMeridiem: true };
   return parseClockAt(tokens, at, limit);
+}
+
+/** Noon has its civil reading under a relative governor paired with
+ * another governed clock. A single or configured Event stays an Event. */
+export function relativeNoonAt<T extends LexToken>(
+  tokens: readonly T[], at: number, limit: number, consumed?: ReadonlySet<number>
+): (ClockReading<T> & { choiceStart: number; choiceEnd: number }) | undefined {
+  if (at < 1 || at >= limit || EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[at])] !== EventTiming.Noon) return;
+  const relative = (i: number) => {
+    if (i < 0 || i >= limit || consumed?.has(tokens[i].index)) return false;
+    const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[i]));
+    return relation === AdviceRelation.Before || relation === AdviceRelation.After;
+  };
+  const choice = (i: number) => i >= 0 && i < limit && !consumed?.has(tokens[i].index) &&
+    coordinationConnectorKind(normalizeTokenLower(tokens[i])) === "disjunction";
+  if (!relative(at - 1) || consumed?.has(tokens[at].index)) return;
+  if (choice(at + 1) && relative(at + 2)) {
+    const next = parseClockAt(tokens, at + 3, limit, consumed);
+    if (next && next.tokens.every(t => !consumed?.has(t.index)))
+      return { ...clockBoundaryAt(tokens, at, limit)!, choiceStart: at - 1, choiceEnd: at + 3 + next.tokens.length };
+  }
+  if (choice(at - 2)) {
+    const point = clockOperandStartBefore(tokens, at - 2, consumed ?? new Set<number>());
+    if (point !== undefined && relative(point - 1))
+      return { ...clockBoundaryAt(tokens, at, limit)!, choiceStart: point - 1, choiceEnd: at + 1 };
+  }
 }
 
 /** The registered circumposition and both Clock daughters form one

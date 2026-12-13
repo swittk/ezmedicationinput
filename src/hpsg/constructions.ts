@@ -1,3 +1,5 @@
+import { medicationLimit, conditionCanCloseMarker, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
+import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "./action-complements";
 import { clockAlternativeOwner, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
@@ -25,8 +27,8 @@ import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
-import { closedCadenceNominalEnd, durationNominalAt, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
-import { hasSymptomOnsetPrnAt } from "./rules/prn-rules";
+import { cadenceBoundaryNominalAt, weekdayNominalAt, closedCadenceNominalEnd, durationNominalAt, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
+import { hasSymptomOnsetPrnAt, indicationMember } from "./rules/prn-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgNominatedRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
@@ -599,7 +601,7 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
  * construction. Only the actual signs can witness a scope or Action
  * link, so those obligations remain on the surviving pair. */
 function selectSchema(leftTraits: number, rightTraits: number,
-  left?: HpsgSign, right?: HpsgSign): HpsgConstructionSelection | undefined {
+  left?: HpsgSign, right?: HpsgSign, scopePossible = true): HpsgConstructionSelection | undefined {
   let ambiguousHeadedMatch = false;
   const leftSchemas = schemasForTraits(leftTraits), rightSchemas = schemasForTraits(rightTraits);
   for (let word = 0; word < SCHEMA_WORD_COUNT; word++) {
@@ -612,7 +614,8 @@ function selectSchema(leftTraits: number, rightTraits: number,
       const entry = INDEXED_CONSTRUCTION_SCHEMAS[(word << 5) + 31 - Math.clz32(bit)];
       const schema = entry.schema;
       const match = (direct & bit ? 1 : 0) | (swapped & bit ? 2 : 0);
-      if (schema.operation === "scope" && left && right && !scopeRequirementSatisfied(left, right)) continue;
+      if (schema.operation === "scope" &&
+          (!scopePossible || left && right && !scopeRequirementSatisfied(left, right))) continue;
       if (schema.operation === "coordinate-actions" && left && right && !actionCoordinationSatisfied(left, right)) continue;
 
       const headed = Boolean(schema.headFrom && schema.headFrom !== "none");
@@ -642,7 +645,7 @@ function excludesPostfixTarget(sign: HpsgSign, traits: number): boolean {
   if (hasTrait(traits, "marker") || valence.instructionCondition || cont.condition ||
       cont.eventSyntax?.kind === "phrase") return false;
   const actions = valence.instructionActions, dose = head.dose;
-  if (!actions?.length) return !dose;
+  if (!actions?.length) return !dose && (sign.span.start !== 0 || !medicationLimit(head.schedule));
   const binding = dose?.actionBinding;
   if (!binding || actions.length < 2 || binding.preparation || dose?.attachmentClass === "procedure" ||
       valence.instructionReferences?.length) return false;
@@ -654,11 +657,16 @@ function excludesPostfixTarget(sign: HpsgSign, traits: number): boolean {
 interface ConstructionOperand {
   readonly traits: number;
   readonly condition: number;
-  readonly indication: boolean;
+  readonly indication: number;
   readonly marked: boolean;
   readonly adjustment: boolean;
   readonly postfix: boolean;
   readonly excludesPostfix: boolean;
+  readonly intrinsicCondition: boolean;
+  readonly unownedBoundary: boolean;
+  readonly plainPredicateStart?: number;
+  readonly indicationPredicate: boolean;
+  readonly pendingMarkerEnd?: number | null;
 }
 
 /** The rule consumes only construction and head roles here. Preselection
@@ -667,15 +675,22 @@ interface ConstructionOperand {
  * can only remove the marked-action license, never add a schema.
  * Branch, target, origin, rank and provider data stay on the original
  * signs for the exact construction. A posting is not a sign equivalence. */
-export function constructionDaughterJoin(ordered?: HpsgSign["tokens"]): HpsgDaughterJoin {
-  const domains = new Map<number, Map<number, ConstructionOperand>>();
+export function constructionDaughterJoin(
+  mode: "adjacent" | "fragment", ordered?: HpsgSign["tokens"], source = ordered
+): HpsgDaughterJoin {
+  const separated = !source || conditionSourceCanSeparate(source);
+  type Conditions = Map<number, ConstructionOperand>;
+  type Roles = Map<number, Conditions>;
+  const unscoped = new Map<number, Conditions>();
+  let scoped: Map<number, Roles> | undefined;
   function project(sign: HpsgSign): ConstructionOperand {
     const { valence, cont } = sign.synsem;
     const traits = signTraits(sign);
     const condition = (valence.instructionCondition && !valence.instructionCondition.alternative ||
       cont.eventSyntax?.kind === "phrase") ? signTraits(sign, true) : traits;
-    const indication = sign.type === "prn-sign" || sign.type === "medication-guard-phrase";
-    const marked = sign.type === "head-marker-phrase";
+    const member = mode === "adjacent" ? indicationMember(sign) : undefined;
+    const indication = member?.key ?? 0;
+    const marked = member?.marked ?? false;
     const adjustment = !!cont.regimenAdjustment;
     const predicate = valence.instructionCondition;
     const postfix = !!(ordered && predicate?.predicate && !predicate.alternative && !cont.condition &&
@@ -684,12 +699,45 @@ export function constructionDaughterJoin(ordered?: HpsgSign["tokens"]): HpsgDaug
     const excludesPostfix = !!(ordered && sign.tokens.length &&
       sign.tokens[sign.tokens.length - 1].sourceEnd <= ordered[sign.span.end - 1]?.sourceEnd &&
       excludesPostfixTarget(sign, traits));
-    const role = (traits << 5) | (indication ? 1 : 0) | (marked ? 2 : 0) | (adjustment ? 4 : 0) |
-      (postfix ? 8 : 0) | (excludesPostfix ? 16 : 0);
+    // Already selected scope, Activity predicates and a rate whose
+    // consequent can be reified are different observed operand plans.
+    const intrinsicCondition = !!(predicate && !cont.condition && !cont.eventSyntax);
+    const unownedBoundary = separated && !predicate && !cont.condition && !cont.eventSyntax &&
+      sign.synsem.head.dose?.clinicalQuantity?.representation !== "rate-quantity" &&
+      nonlocalConditionTarget(sign);
+    // The ordinary guard cannot discharge a different source connector.
+    // A licensed measured/cadence daughter may: its constructor keeps the
+    // existing open dependency instead of observing an unchanged marker.
+    const plainPredicateStart = intrinsicCondition && !sign.synsem.head.dose &&
+      !sign.synsem.head.schedule && !valence.relativeInterval && predicate!.sourceStart >= 0
+      ? predicate!.sourceStart : undefined;
+    const indicationPredicate = plainPredicateStart !== undefined && !!predicate?.prnReading;
+    const pendingMarkerEnd = !predicate && !cont.condition && !cont.eventSyntax &&
+      sign.synsem.head.dose?.clinicalQuantity?.representation !== "rate-quantity" && cont.coordinationMarker
+      ? cont.coordinationMarker.sourceRange?.end ?? null : undefined;
+    const role = (traits << 9) | (indication << 2) | (marked ? 1 : 0) | (adjustment ? 2 : 0) |
+      (postfix ? 32 : 0) | (excludesPostfix ? 64 : 0) |
+      (intrinsicCondition ? 128 : 0) | (unownedBoundary ? 256 : 0);
+    // Intrinsic predicates and their unscoped target operands are disjoint.
+    // Only an indication compares its source position with a pending
+    // marker. Other plain predicates reject every such marker. Their
+    // actual positions stay on the signed daughters for construction.
+    const scopeKey = plainPredicateStart !== undefined ? (indicationPredicate ? plainPredicateStart + 2 : 1)
+      : pendingMarkerEnd === null ? -1 : pendingMarkerEnd === undefined ? 0 : -(pendingMarkerEnd + 2);
+    let domains = unscoped;
+    if (scopeKey) {
+      const source = scoped ??= new Map();
+      let observed = source.get(scopeKey);
+      if (!observed) source.set(scopeKey, observed = new Map());
+      domains = observed;
+    }
     let variants = domains.get(role);
     if (!variants) domains.set(role, variants = new Map());
     let operand = variants.get(condition);
-    if (!operand) variants.set(condition, operand = { traits, condition, indication, marked, adjustment, postfix, excludesPostfix });
+    if (!operand) variants.set(condition, operand = {
+      traits, condition, indication, marked, adjustment, postfix, excludesPostfix, intrinsicCondition, unownedBoundary,
+      plainPredicateStart, indicationPredicate, pendingMarkerEnd
+    });
     return operand;
   }
   return {
@@ -698,13 +746,19 @@ export function constructionDaughterJoin(ordered?: HpsgSign["tokens"]): HpsgDaug
       const left = a as ConstructionOperand, right = b as ConstructionOperand;
       // The rule can first coordinate a marked indication. At most
       // one daughter is selected as a Condition by preselection.
-      if (left.indication && right.marked) return true;
+      if (!left.marked && right.marked && left.indication === right.indication) return true;
       if (right.postfix && left.excludesPostfix) return false;
+      const scope = !(left.intrinsicCondition && right.unownedBoundary ||
+        right.intrinsicCondition && left.unownedBoundary) &&
+        (left.plainPredicateStart === undefined ||
+          conditionCanCloseMarker(left.plainPredicateStart, left.indicationPredicate, right.pendingMarkerEnd)) &&
+        (right.plainPredicateStart === undefined ||
+          conditionCanCloseMarker(right.plainPredicateStart, right.indicationPredicate, left.pendingMarkerEnd));
       if (!right.adjustment || !hasTrait(left.traits, "dose")) {
-        if (selectSchema(left.traits, right.traits) ||
-            right.condition !== right.traits && selectSchema(left.traits, right.condition)) return true;
+        if (selectSchema(left.traits, right.traits, undefined, undefined, scope) ||
+            right.condition !== right.traits && selectSchema(left.traits, right.condition, undefined, undefined, scope)) return true;
       }
-      return left.condition !== left.traits && !!selectSchema(left.condition, right.traits);
+      return left.condition !== left.traits && !!selectSchema(left.condition, right.traits, undefined, undefined, scope);
     }
   };
 }
@@ -894,12 +948,23 @@ export function guardHasMeasurement(value: MedicationCondition): boolean {
     value.kind === "not" && guardHasMeasurement(value.condition);
 }
 
-/** A bounded observation is a complete predicate only before an explicitly
- * prospective treatment course. Its duration cannot become a course itself. */
+/** A recognized finding or a complete observation window can close
+ * before a separately marked prospective course. Only the last selected
+ * predicate can supply this boundary. Keep an opaque history intact. */
 function licensesFollowingCourse(
-  scope: MaximumPredicateScope, predicate: HpsgSign | undefined, prospective?: boolean
+  scope: MaximumPredicateScope, predicate: HpsgSign | undefined,
+  prospective: boolean | undefined, condition: MedicationCondition | undefined
 ): boolean {
-  return scope === "measurement" || !!(prospective && predicate?.synsem.cont.guard?.observationDuration);
+  if (scope === "measurement") return true;
+  if (!prospective) return false;
+  if (predicate?.synsem.cont.guard?.observationDuration) return true;
+  while (condition) {
+    if (condition.kind === "not") condition = condition.condition;
+    else if (condition.kind === "any" || condition.kind === "all")
+      condition = condition.conditions[condition.conditions.length - 1];
+    else return condition.kind === "state" && !!condition.finding;
+  }
+  return false;
 }
 
 /** Only the final predicate daughter supplies scope for a following limit or prospective course. */
@@ -1305,7 +1370,8 @@ function guardPredicateConstituent(
     if (!guard.licensesBareIf && guard.expression?.kind === "predicate" && !guard.expression.instruction) {
       const lexical = { tokens: members, limit: members.length, options: context.options, observation: true as const };
       for (let index = members.length - 1; index > 0; index--) {
-        if (!MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(members[index]))) continue;
+        if (!members[index].distributivePeriod &&
+            !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(members[index]))) continue;
         const count = maximumConstituentAt(lexical, index);
         if (count?.kind !== "occurrence" || count.occurrenceScope !== "generic" ||
             count.headStart !== index || index + count.tokens.length !== members.length ||
@@ -1338,14 +1404,20 @@ function guardPredicateConstituent(
           members.length === 1 && context.lexicon.medicationTargetReferences?.has(normalizeTokenLower(members[0])) ||
           coordinated && completeGuardMedicationOperand(members, context.options)) return undefined;
     }
-    // A completed need predicate can be followed by Repeat and a named
-    // task. The Repeat head cannot also extend an opaque predicate up to
-    // that task. A registered whole predicate retains its own reading.
-    if (context.proceduralList && members.length > 1 && guard.expression?.kind === "predicate" &&
+    // A complete need predicate may precede a selected cadence and
+    // calendar. A weekday list must not turn those Time daughters into
+    // Boolean states. An exact registered whole predicate still wins.
+    if (members.length > 1 && guard.expression?.kind === "predicate" &&
         !guard.expression.instruction && guard.expression.value.kind === "state" &&
         resolveMedicationInstructionConcept(members[0].original, context.options)?.code === "needed") {
-      const head = actionMatchAt(members, 1, context.options);
-      if (head?.definition.semanticClass === "repeat" && head.length + 1 === members.length) return undefined;
+      const lexical = { tokens: members, options: context.options };
+      const cadence = cadenceBoundaryNominalAt(lexical, 1, true);
+      if (weekdayNominalAt(lexical, cadence?.end ?? 1)?.end === members.length) return undefined;
+      // A Repeat head introducing a named task is also separate.
+      if (context.proceduralList) {
+        const head = actionMatchAt(members, 1, context.options);
+        if (head?.definition.semanticClass === "repeat" && head.length + 1 === members.length) return undefined;
+      }
     }
     // An opaque predicate is one lexical atom. A clause delimiter or an
     // actual sequence marker and action head belongs to a selected mother,
@@ -1508,6 +1580,27 @@ function guardPredicateConstituent(
         const sign = listOperator ? listAtom(term.start, term.end, operators.length > 0) ??
           atom(term.start, term.end, operators.length > 0) : atom(term.start, term.end, operators.length > 0);
         if (!sign) return undefined;
+        // A state selected after a weekday may close that position.
+        // A second signed weekday can then select its own predicate.
+        // Keep coordinated day conditions and registered terms intact.
+        if (operators.length && context.proceduralList && context.marker === "if" &&
+            !context.withholdingConsequent && sign.synsem.cont.guard?.expression?.kind === "predicate" &&
+            !sign.synsem.cont.guard.expression.instruction) {
+          const prior = nodes[nodes.length - 1]?.synsem.cont.guard?.expression;
+          const day = prior?.kind === "predicate" && prior.value.kind === "state" && !prior.dayInvariant &&
+            weekdayNominalAt({ tokens: sign.tokens, options: context.options }, 0);
+          if (day && !knownLeaf(term.start, term.end)) {
+            const at = tokenBoundaryAtOrAfter(tokens, "sourceStart", context.range.start);
+            if (at && weekdayNominalAt({ tokens, options: context.options }, at - 1)?.end === at) {
+              const after = sign.tokens[day.end];
+              if (!after) return undefined;
+              const rest = context.source.slice(after.sourceStart, term.end);
+              const lead = medicationGuardLeadLexeme(rest, true, context.lexicon);
+              if (lead?.start === 0 && lead.marker === "if" && rest.slice(lead.end).trim() &&
+                  !knownLeaf(term.start, after.sourceStart)) return undefined;
+            }
+          }
+        }
         if (operators.length && completeGuardMaximumOperand(sign,
             nodes[nodes.length - 1]?.synsem.cont.guard?.expression, context) &&
             !knownLeaf(term.start, term.end)) return undefined;
@@ -1933,7 +2026,8 @@ function intrinsicConditionSign(
     if (!expression) return undefined;
     const scope = guardFinalPredicateScope(expression, lexicon, context.options);
     if (requiredPredicate === "measurement" || requiredPredicate === "prospective-course") {
-      if (!licensesFollowingCourse(scope, selected.sign, requiredPredicate === "prospective-course")) return undefined;
+      if (!licensesFollowingCourse(scope, selected.sign, requiredPredicate === "prospective-course",
+          selected.clinicalCondition)) return undefined;
     } else if (scope === "unresolved" &&
         !(expression.kind === "predicate" && expression.instruction)) {
       if (requiredPredicate === "known") return undefined;
@@ -1996,7 +2090,17 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
   const lead = context.tokens[start];
   if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, undefined); return undefined; }
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
-  const lexical = medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon);
+  const source = context.state.input.slice(lead.sourceStart);
+  const intrinsic = medicationGuardLeadLexeme(source, true, lexicon);
+  const lexical = intrinsic?.start === 0 ? intrinsic : medicationConditionalExclusionLead(source, lexicon, relative => {
+    const onset = lead.sourceStart + relative;
+    const at = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", onset, start);
+    const right = context.tokens[at];
+    if (right?.sourceStart !== onset || at >= context.limit || context.state.consumed.has(right.index)) return;
+    const relation = resolveActionRelationSurface(normalizeTokenLower(right));
+    return relation === AdviceRelation.If || relation === AdviceRelation.When
+      ? right.sourceEnd - lead.sourceStart : undefined;
+  }) ?? intrinsic;
   const selectedRelation = resolveActionRelationSurface(normalizeTokenLower(lead));
   const relation = lexical?.start === 0
     ? lexical.marker === "unless" ? AdviceRelation.Unless
@@ -2605,7 +2709,8 @@ function parseMedicationGuardAt(
       // An observation window closes its predicate before a separately
       // marked prospective course. Preserve the full observation as text.
       if (maximum ? !isIndependentMaximum(lexicalContext, index, maximum, predicateScope) :
-          !licensesFollowingCourse(predicateScope, predicate, header?.prospective)) continue;
+          !licensesFollowingCourse(predicateScope, predicate, header?.prospective,
+            guard.synsem.cont.clinicalAdjunct.condition)) continue;
       end = boundary;
       scopedGuard = guard;
       break;

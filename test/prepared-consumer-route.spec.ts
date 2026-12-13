@@ -5,6 +5,21 @@ describe("an explicit route on the consumer of a measured preparation", () => {
   const lead = "Measure 5 mL with oral syringe and take ";
   const from = "2027-01-01T00:00:00Z";
   const query = { from, orderedAt: from, timeZone: "UTC", limit: 4, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+  it("keeps both weekday mornings on the measured oral dose", () => {
+    const p = parseSig("Measure 5 mL and take by mouth on Monday and Wednesday mornings.");
+    expect(p.meta.leftoverText).toBeFalsy();
+    const week = { ...query, durationValue: 7, limit: 2, eventClock: { MORN: "08:00" } };
+    for (const dosage of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+      const { stages } = importCanonicalCourse(dosage);
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const dose = stages[0].administrations[0];
+      expect(dose.amounts).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
+      expect(dose.route?.coding).toContainEqual(expect.objectContaining({ code: "26643006" }));
+      expect(nextDueDoses(dosage, week)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-06T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...week, dosage })).toMatchObject({ totalUnits: 10, unit: "mL" });
+    }
+  });
+
   it.each([
     [lead + "by mouth PRN nausea", "nausea"],
     [lead + "by mouth as needed for nausea", "nausea"],
@@ -210,4 +225,53 @@ it("retains a separate bedtime tablet after the measured liquid and its explicit
     expect(() => calculateTotalUnits({ dosage: v, ...q, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
+});
+
+describe("an occurrence limit without a selected amount", () => {
+  const from = "2027-01-04T00:00:00Z";
+  const q = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day, limit: 4 };
+  it.each([
+    ["If dizzy up to 2 doses", "404640003", false, false],
+    ["Up to 2 doses if fever", "386661006", false, false],
+    ["If dizzy up to 2 doses every 6 hours", "404640003", true, false],
+    ["If dizzy every 6 hours up to 2 doses", "404640003", true, false],
+    ["PRN pain up to 2 doses q6h", "22253000", true, false],
+    ["ถ้าเวียนศีรษะ ไม่เกิน 2 ครั้ง ทุก 6 ชั่วโมง", "404640003", true, false],
+    ["ถ้าเวียนศีรษะ ทุก 6 ชั่วโมง ไม่เกิน 2 ครั้ง", "404640003", true, false],
+    ["If dizzy up to 2 doses per day", "404640003", false, true],
+    ["If dizzy up to twice daily", "404640003", false, true],
+    ["ถ้าเวียนศีรษะ ไม่เกิน 2 ครั้งต่อวัน", "404640003", false, true]
+  ] as const)("preserves the indication and leaves the dose unknown in %s", (source, code, timed, daily) => {
+    const p = parseSig(source);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const v of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
+      const { stages } = importCanonicalCourse(v);
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const row = stages[0].administrations[0];
+      expect(row.asNeeded).toBe(true);
+      expect(row.syntax?.prn?.reason?.coding?.code).toBe(code);
+      expect(row.amounts?.[0]).toBeUndefined();
+      const recurrence = row.schedule?.recurrence;
+      if (daily) {
+        expect(recurrence?.occurrenceCap).toMatchObject({ max: 2, period: 1, periodUnit: "d" });
+        expect(recurrence?.countMax).toBeUndefined();
+      } else expect(recurrence?.countMax).toBe(2);
+      if (timed) expect(recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+      expect(nextDueDoses(v, q)).toEqual(timed
+        ? ["2027-01-04T00:00:00+00:00", "2027-01-04T06:00:00+00:00"] : []);
+      expect(() => calculateTotalUnits({ ...q, dosage: v })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+
+  it.each(["If dizzy up to 2 mL every 6 hours", "If dizzy up to 2 tablets every 6 hours"])(
+    "keeps an actual comparative quantity in %s", source => {
+      const p = parseSig(source);
+      for (const v of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
+        const row = importCanonicalCourse(v).stages[0].administrations[0];
+        expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, comparator: "<=" });
+        expect(row.schedule?.recurrence?.countMax).toBeUndefined();
+        expect(row.asNeeded).toBe(true);
+        expect(calculateTotalUnits({ ...q, dosage: v }).totalUnits).toBe(56);
+      }
+    });
 });

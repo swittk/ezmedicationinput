@@ -413,11 +413,14 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
 
 /** Lower one actual selected clause daughter using the original token coordinates. */
 export function projectSelectedClauseSign(
-  input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange, sourceTokens?: Token[]
+  input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange, sourceTokens?: Token[],
+  repeatedAdministration?: AdviceFrame
 ): ParserState {
   const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
   projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options));
+  if (repeatedAdministration && !state.selectedAdministrationHead)
+    state.selectedAdministrationHead = repeatedAdministration;
   // Evidence uses the original token coordinates; only authored local tokens
   // participate in this daughter's leftover view.
   if (sourceTokens) state.tokens = sourceTokens;

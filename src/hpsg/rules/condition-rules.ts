@@ -1,9 +1,9 @@
-import { absorbsIndicationAndPredicate, prnAt } from "./prn-rules";
+import { absorbsIndicationAndPredicate, indicationDoseAt, prnAt } from "./prn-rules";
 import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
-import { actionMatchAt } from "../../instruction-action-parser";
+import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, unresolvedHourAt } from "../../instruction-action-parser";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
@@ -33,13 +33,13 @@ import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, sequenceConnectorEnd, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, DOSE_INTERVAL_DETERMINERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../../maps";
 import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type MedicationDoseSlotEventSelection, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { closedCadenceNominalEnd, coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
+import { CLOCK_WINDOW_HEADS, hasCadenceOrLimit, closedCadenceNominalEnd, coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { isClockTimeArgument } from "../action-complements";
 import { dottedDoseUnitAt, tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
-import { getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
+import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
 import { siteLexicalRule } from "./site-rules";
 import { mapIntervalUnit, weekdayComplementNominalEnd } from "../timing-lexicon";
@@ -493,6 +493,63 @@ function isCompleteWithholdingWeekdayArgument(
   return completeWithholdingCalendar(context, tokens, argument.relation);
 }
 
+/** A scalar medication measure must exhaust its own nominal. A registered
+ * object, including a configured sense of a unit, retains its own reading.
+ * False means a provider proved a physical object. Undefined leaves other
+ * nominal readings open, including separately licensed dose references. */
+function selectedMedicationMeasure(
+  context: HpsgClauseContext, frame: AdviceFrame, amount: AdviceFrame["args"][number]
+) {
+  if (amount.relation || amount.coding || amount.conceptId ||
+      amount.role !== AdviceArgumentRole.Amount && amount.role !== AdviceArgumentRole.Object &&
+      amount.role !== AdviceArgumentRole.Theme) return;
+  const span = actionArgumentSpan(context.state.input, frame, amount);
+  const tokens = span ? argumentTokens(context.tokens, span) : [];
+  if (!span || !tokens.length) return;
+  const parsed = amount.role === AdviceArgumentRole.Amount ? amount :
+    parseQuantityArgument(tokens, 0, tokens.length, context.state.input, 0, context.options);
+  const quantity = parsed?.quantity;
+  if (parsed?.span?.start !== span.start || parsed.span.end !== span.end ||
+      !quantity?.value || !quantity.unit || quantity.comparator || quantity.range) return;
+  const last = tokens[tokens.length - 1];
+  const surface = context.state.input.slice(last.sourceStart, last.sourceEnd);
+  const head = resolveMedicationInstructionConcept(surface, context.options);
+  if (context.options?.instructionConceptMap && head && head !== resolveMedicationInstructionConcept(surface) &&
+      head.code !== "product" && head.code !== "medication-dose" && !isMedicationDosageFormConcept(head.code))
+    return false;
+  // A counted presentation may be a physical container.
+  const kind = getDoseUnitKind(quantity.unit);
+  if (head ? isMedicationDosageFormConcept(head.code) :
+      quantity.unit === "tab" || quantity.unit === "cap" || kind === "metric" ||
+      kind === "biologic_unit" || kind === "device_actuation" || kind === "product_specific_amount") return quantity;
+}
+
+/** A weekday scopes an actual clock limit. An incomplete hour remains
+ * a local Time even without a day, and cannot supply a new Amount. */
+function measuredWeekdayLimit(context: HpsgClauseContext, frame: AdviceFrame) {
+  if (frame.modality || frame.args.length !== 3 && frame.args.length !== 2) return;
+  const clock = frame.args.find(arg => arg.role === AdviceArgumentRole.Time &&
+    (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
+  if (!clock || clock.quantity || clock.clockAlternatives?.length ||
+      clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) return;
+  const day = frame.args.find(arg => arg !== clock && arg.role === AdviceArgumentRole.Time);
+  if (frame.args.length === 3 && (!day || day.relation !== AdviceRelation.On && day.relation !== AdviceRelation.In ||
+      !isCompleteWithholdingWeekdayArgument(context, frame, day))) return;
+  const complete = isClockTimeArgument(clock);
+  if (complete && !day) return;
+  if (!complete) {
+    if (clock.normalized || !clock.span || clock.coding || clock.conceptId || clock.authoredPhrase) return;
+    const at = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", clock.span.start);
+    if (context.tokens[at]?.sourceEnd !== clock.span.end ||
+        !unresolvedHourAt(context.tokens, at, context.limit, context.options)) return;
+  }
+  const amount = frame.args.find(arg => arg !== clock && arg !== day);
+  const dose = amount && selectedMedicationMeasure(context, frame, amount);
+  if (!dose) return;
+  return complete ? { dose, clockLimit: { relation: clock.relation, time: clock.normalized } } as const
+    : { dose, incompleteClockWindow: true } as const;
+}
+
 /** Direction belongs to the complete selected Time, never to its bare clock. */
 function withholdingDirectionalTargetScope(
   context: HpsgClauseContext, frame: AdviceFrame
@@ -541,7 +598,7 @@ function selectMedicationWithholdingFrame(
   context: HpsgClauseContext,
   frame: AdviceFrame,
   action: ReturnType<typeof frameActionDefinition>,
-  prohibitedAdministration: boolean
+  prohibitedAdministration: boolean, limit: ReturnType<typeof measuredWeekdayLimit>
 ): AdviceFrame | undefined {
   const effect = prohibitedAdministration ? "withhold" : action?.argumentParserConfig?.medicationConditionEffect;
   if (!effect) return undefined;
@@ -563,20 +620,43 @@ function selectMedicationWithholdingFrame(
     if (span && argumentTokens(context.tokens, span).some(token =>
       SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return undefined;
   }
+  // Unit normalization does not override a physical classifier. Check
+  // both the Amount and Object valences before a typed head can accept it.
+  if (context.options?.instructionConceptMap) {
+    for (const arg of frame.args) if (selectedMedicationMeasure(context, frame, arg) === false) return;
+  }
   const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
     action, frame.args, Boolean(prohibitedAdministration));
   if (typedTarget !== undefined) return typedTarget ? frame : undefined;
-  // A measured target followed by a complete clock window licenses
+  if (limit) return frame;
+  // A measured target followed by a point or clock window licenses
   // the medication reading. A physical location, duration or extra
   // material requires its own interpretation.
-  if (frame.args.length === 2 && !frame.modality) {
-    const [amount, time] = frame.args;
-    if (amount.role === AdviceArgumentRole.Amount && amount.quantity?.unit && amount.quantity.value &&
+  if ((frame.args.length === 2 || frame.args.length === 3) && !frame.modality) {
+    const [amount, first, second] = frame.args;
+    // A complete weekday restricts the Time and supplies no other Object.
+    const time = !second || isCompleteWithholdingWeekdayArgument(context, frame, second) ? first :
+      isCompleteWithholdingWeekdayArgument(context, frame, first) ? second : undefined;
+    // A complete weekday can select a measured Object on its own.
+    // A direct clock can also narrow the choice to one position. The
+    // recipient still has to agree with the measure and calendar.
+    if (effect === "withhold-selected-dose" && time &&
+        (selectedDirectClock(frame, time) &&
+          (!frame.relation || relationHasGrammarFeature(frame.relation, "directTimeRealization")) ||
+         !second && (time.relation === AdviceRelation.On || time.relation === AdviceRelation.In) &&
+          isCompleteWithholdingWeekdayArgument(context, frame, time)) &&
+        (amount.role === AdviceArgumentRole.Object || amount.role === AdviceArgumentRole.Theme) &&
+        selectedMedicationMeasure(context, frame, amount)) return frame;
+    if (time && amount.role === AdviceArgumentRole.Amount && amount.quantity?.unit && amount.quantity.value &&
         !amount.quantity.comparator && !amount.relation && time.role === AdviceArgumentRole.Time &&
         time.span && !time.quantity && !time.relation) {
       const tokens = argumentTokens(context.tokens, time.span);
       const window = framedClockRangeAt(tokens, 0, tokens.length) ?? clockRangeAt(tokens, 0, tokens.length);
       if (window?.end === tokens.length) return frame;
+      // A framed range with an unresolved endpoint still targets this
+      // measured dose. Its unproved endpoint stays unavailable for use.
+      if (time.authoredPhrase && tokens.length && CLOCK_WINDOW_HEADS.has(normalizeTokenLower(tokens[0])) &&
+          incompleteClockRangeAt({ tokens, options: context.options }, 0) === tokens.length) return frame;
     }
   }
   // Only a selected conditional/calendar constituent licenses an omitted
@@ -646,24 +726,6 @@ function selectMedicationWithholdingFrame(
       const concept = resolveMedicationInstructionConcept(word, context.options)?.code;
       return concept === "medication-dose" || concept === "product";
     })) return true;
-    // A timed avoidance can select a measured dosage form even when
-    // its classifier has no standalone nominal sense. The whole Object
-    // must be that Amount. A container or qualified object stays advice.
-    if (effect === "withhold-selected-dose" && span && !argument.relation &&
-        !argument.coding && !argument.conceptId && frame.args.length === 2 &&
-        frame.args.some(member => member.role === AdviceArgumentRole.Time && selectedDirectClock(frame, member))) {
-      const amount = parseQuantityArgument(nominalTokens, 0, nominalTokens.length, context.state.input, 0, context.options);
-      const quantity = amount?.quantity;
-      if (amount?.span?.start === span.start && amount.span.end === span.end && quantity?.value &&
-          !quantity.comparator && (quantity.unit === "tab" || quantity.unit === "cap")) {
-        // A classifier can be normalized to its unit before this lookup.
-        // Preserve the configured nominal sense of the original surface.
-        const last = nominalTokens[nominalTokens.length - 1];
-        const surface = context.state.input.slice(last.sourceStart, last.sourceEnd);
-        const head = resolveMedicationInstructionConcept(surface, context.options);
-        if (!head || isMedicationDosageFormConcept(head.code)) return true;
-      }
-    }
     if (effect === "withhold") {
       // An explicit medication hold supplies the medication sense of a
       // quantified slot noun even without an event modifier. A general
@@ -723,15 +785,16 @@ function doseTargetEventFamily(event: EventTiming): readonly EventTiming[] {
 }
 
 /** A complete clock suffix can also close a directive. The selected
- * day and point must exhaust their own measured head. A pending governor,
+ * point and optional weekday must exhaust their measured head. A pending governor,
  * coordination or guard still needs the ordinary open Time daughter. */
 export function terminalWithholdingClock(
   context: HpsgClauseContext, frame: AdviceFrame
 ): AdviceFrame["args"][number] | undefined {
-  if (frame.polarity !== AdvicePolarity.Negate || frame.modality) return;
+  if (frame.modality) return;
   const point = frame.args.find(isClockTimeArgument);
   if (!point?.span || point.span.end !== frame.span.end ||
-      point.relation !== AdviceRelation.On || point.quantity) return;
+      point.relation !== AdviceRelation.On && point.relation !== AdviceRelation.Before &&
+      point.relation !== AdviceRelation.After || point.quantity) return;
   const tokens = context.tokens;
   const at = tokens.findIndex(t => t.sourceStart === point.span!.start);
   if (at < 2 || !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[at - 1]))) return;
@@ -746,13 +809,28 @@ export function terminalWithholdingClock(
   if (last + 1 < context.limit && !ACTION_DIRECTIVE_PREFIXES.some(prefix =>
       last + prefix.parts.length < context.limit &&
       prefix.parts.every((part, i) => normalizeTokenLower(tokens[last + 1 + i]) === part))) return;
+  const governor = point.relation === AdviceRelation.On ? at - 1 : at - 2;
+  if (governor < 1 || governor < at - 1 &&
+      resolveActionRelationSurface(normalizeTokenLower(tokens[governor])) !== point.relation) return;
   const day = frame.args.find(a => a.role === AdviceArgumentRole.Time &&
-    a.relation === AdviceRelation.On && a.span?.end === tokens[at - 2].sourceEnd);
-  if (!day?.span || !isCompleteWithholdingWeekdayArgument(context, frame, day)) return;
-  const first = tokens.findIndex(t => t.sourceStart === day.span!.start);
-  const amount = frame.args.find(a => a.role === AdviceArgumentRole.Amount && a.quantity);
-  if (!amount?.span || first < 1 || tokens[first - 1].sourceEnd !== amount.span.end ||
-      !frame.args.every(a => a === amount || a === day || a === point)) return;
+    (a.relation === AdviceRelation.On || a.relation === AdviceRelation.In) && a.span?.end === tokens[governor - 1].sourceEnd);
+  if (!day && governor !== at - 1) return;
+  if (day && (!day.span || !isCompleteWithholdingWeekdayArgument(context, frame, day))) return;
+  let first = day ? tokens.findIndex(t => t.sourceStart === day.span!.start) : at - 1;
+  if (day && first > 0 && resolveActionRelationSurface(normalizeTokenLower(tokens[first - 1])) === day.relation) first--;
+  // The same measure can occupy an Object slot on an affirmative head.
+  // Require the entire unit, preserving any separately named object.
+  const amount = frame.args.find(a => a.role === AdviceArgumentRole.Amount && a.quantity ||
+    day && a.role === AdviceArgumentRole.Object && !a.relation && !a.coding && !a.conceptId);
+  if (!amount?.span || first < 1 || !frame.args.every(a => a === amount || a === day || a === point)) return;
+  if (amount.role === AdviceArgumentRole.Object) {
+    const lower = tokenBoundaryAtOrAfter(tokens, "sourceStart", amount.span.start);
+    const dose = medicationAmountAt({ tokens, options: context.options, limit: first }, lower);
+    if (!dose?.unit || dose.range || dose.end > first) return;
+    if (dose.end + 1 === first && dottedDoseUnitAt(tokens, dose.end - 1) === dose.unit) first--;
+    if (dose.end !== first) return;
+  }
+  if (tokens[first - 1].sourceEnd !== amount.span.end) return;
   return point;
 }
 
@@ -898,6 +976,9 @@ function withholdingDoseTarget(
       }
       return undefined;
     };
+    // A Time nominal can stop just before a period that also closes a
+    // registered clock suffix. Only the clock grammar may consume it.
+    const clockEnd = !span.allowsSite && context.tokens[end]?.original === "." ? end + 1 : end;
     // Keep each quantity with its own slot's clock/site qualifiers even when
     // HOLD has no independent Amount valence.
     let amount = span.allowsSite ? amountAt(start) : undefined;
@@ -905,7 +986,7 @@ function withholdingDoseTarget(
     // its Time complements. A separate unqualified slot would also
     // withhold that amount at every other clock.
     if (amount?.quantity && amount.span?.start === span.start && amount.span.end === span.end &&
-        nominalSpans.length > 1 &&
+        (nominalSpans.length > 1 || terminalClock) &&
         !nominalSpans.some(other => other !== span &&
           (other.allowsSite || other.start < span.end && other.end > span.start))) {
       target.dose = amount.quantity;
@@ -962,7 +1043,7 @@ function withholdingDoseTarget(
       }
       // Quantity daughters were consumed above; remaining dotted, colon,
       // meridiem and registered suffix clocks keep their temporal meaning.
-      const clock = parseClockAt(context.tokens, index, end);
+      const clock = parseClockAt(context.tokens, index, clockEnd);
       if (clock) {
         const window = clockRangeAt(context.tokens, index, end, undefined, clock);
         if (window) {
@@ -1099,6 +1180,10 @@ function withholdingDoseTarget(
   return target;
 }
 
+// Lexical and phrasal projections may request the same sense of one
+// immutable head. Its actual predecessor and predicate must agree.
+const withholdingSenses = new WeakMap<HpsgClauseContext, WeakMap<AdviceFrame, AdviceFrame>>();
+
 /** One typed effect shared by prefix/postfix IF constructions and the
  * medication adjunct sign. The condition owner and nominal target survive
  * until the related regimen daughters have been composed. */
@@ -1117,15 +1202,26 @@ export function selectedWithholdingDaughter(
   const pendingNegation = includePositiveAdministration && !negative && administration;
   if (negative && !administration || (negative || pendingNegation) && frame.modality === AdviceModality.Need)
     return undefined;
-  const selected = selectMedicationWithholdingFrame(context, frame, definition, negative || pendingNegation);
+  const limit = measuredWeekdayLimit(context, frame);
+  const selected = selectMedicationWithholdingFrame(context, frame, definition, negative || pendingNegation, limit);
   if (!selected) return undefined;
-  const targetScope = withholdingDirectionalTargetScope(context, selected);
-  const candidate = preserveSelectedActionOrigin(frame, Object.assign({}, selected, {
-    polarity: frame.polarity, predicate: Object.assign({}, selected.predicate)
-  }));
-  if (!pendingNegation) refineMedicationInstructionWithholdingSense(candidate, definition);
+  const targetScope = limit ? "medication-target" : withholdingDirectionalTargetScope(context, selected);
+  // A pending negative reading has a different valence. A refined
+  // reference can also carry a newly selected nominal argument.
+  const shared = !pendingNegation && selected === frame;
+  let senses = shared ? withholdingSenses.get(context) : undefined;
+  let candidate = senses?.get(frame);
+  if (!candidate) {
+    candidate = preserveSelectedActionOrigin(frame, { ...selected,
+      polarity: frame.polarity, predicate: { ...selected.predicate } });
+    if (!pendingNegation) refineMedicationInstructionWithholdingSense(candidate, definition);
+    if (shared) {
+      if (!senses) withholdingSenses.set(context, senses = new WeakMap());
+      senses.set(frame, candidate);
+    }
+  }
   const selection: Pick<HpsgInstructionWithholdingDaughter, "clockWindowRange"> = {};
-  const target = withholdingDoseTarget(context, selected, selection, terminalClock);
+  const target = limit ?? withholdingDoseTarget(context, selected, selection, terminalClock);
   return { frame: candidate, target, ...selection,
     ...(targetScope === "calendar-advice" ? { calendarAdviceOnly: true as const }
       : targetScope === "advice" ? { adviceOnly: true as const } : {}),
@@ -1233,9 +1329,8 @@ function excludedDoseNominal(
     if (!count) return;
     if (!selected.timing || selected.restrictive) return own(count, { when: [] });
     const event = selected.timing;
-    const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
-      .find(([relation]) => relation === selected.relation)?.[1].get(event);
-    if (selected.relation && !governed) return;
+    const governed = selected.governed;
+    if (selected.relation && !governed) return own(count, { when: [] });
     const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
     const clock = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
     return own(count, { when: exact ? [exact] : doseTargetEventFamily(event), clock });
@@ -1316,6 +1411,11 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       // falling back to source-only unknown-calendar preservation.
       const activityDay = registeredActivityDayAt(context, start);
       if (activityDay) return [activityDay];
+      // An actual conditional complement owns a resolved exception.
+      // Keep genuine calendar alternatives, not a second unresolved
+      // interpretation of that same complete lexical relation.
+      if (intrinsicConditionMarkerAt(context, start)?.lexical?.exclusionComplement &&
+          intrinsicConditionCandidatesAt(context, start).some(sign => sign.synsem.valence.instructionCondition?.clinicalGuard)) return [];
       const range = {
         start: lead.sourceStart,
         end: scopeEnd
@@ -1372,6 +1472,41 @@ function boundariesAfter(tokens: HpsgClauseContext["tokens"], sourceEnd: number)
   return positions.get(sourceEnd) ?? [];
 }
 
+function endsInOpaqueState(atom: MedicationCondition): boolean {
+  while (atom.kind === "not" || "conditions" in atom) {
+    if (atom.kind === "not") atom = atom.condition;
+    else {
+      if (!atom.conditions.length) return false;
+      atom = atom.conditions[atom.conditions.length - 1];
+    }
+  }
+  return atom.kind === "state" && !atom.finding && !atom.wording;
+}
+
+/** After a measured hold, a fronted indication can license its own
+ * Amount. Neither the indication alone nor its opaque extension over
+ * the command can then serve as the hold's postfix predicate. */
+function selectsFollowingAmount(context: HpsgClauseContext, state: HpsgSign, atom: MedicationCondition): boolean {
+  const { tokens, options } = context;
+  for (const sign of prnAt(context, state.span.start)) {
+    const end = sign.span.end;
+    if (!sign.synsem.valence.prn?.conditional || end > state.span.end || end >= context.limit) continue;
+    const action = actionMatchAt(tokens, end, options);
+    // A dependent activity or a governed quantity ("after two doses")
+    // remains inside the condition. A maximum cannot supply a new dose.
+    if (action && (!action.definition.acceptsAmount || action.definition.procedural ||
+        actionDirectiveLicenseAt(tokens, end) === false ||
+        actionActivityForm(tokens, end, end + action.length, action.definition, options) === "nonfinite")) continue;
+    const amount = indicationDoseAt(context, action ? end + action.length : end);
+    if (!amount || amount.end < context.limit && intrinsicConditionMarkerAt(context, amount.end) ||
+        hasCadenceOrLimit(context, end) ||
+        sign.tokens.some(token => token.index > state.span.start &&
+          resolveActionRelationSurface(normalizeTokenLower(token)))) continue;
+    if (end === state.span.end || amount.end <= state.span.end && endsInOpaqueState(atom)) return true;
+  }
+  return false;
+}
+
 /** A complete selected head may take its own lexical predicate. It
  * cannot take an opaque extension of that predicate across an adjacent
  * finite action with its own condition or cadence. Consult only the signed
@@ -1381,6 +1516,9 @@ export function crossesGuardedAction(
 ): boolean {
   const whole = state.synsem.valence.instructionCondition;
   const atom = whole?.clinicalCondition;
+  if (whole?.predicate && atom && !whole.alternative && !whole.predicateTiming &&
+      owner.span.end === state.span.start && owner.synsem.valence.instructionWithholding?.some(d => !d.requiresNegation && d.target.dose) &&
+      selectsFollowingAmount(context, state, atom)) return true;
   if (!whole?.predicate || whole.alternative || whole.prnReading || whole.predicateTiming ||
       atom?.kind !== "state" || atom.finding || atom.wording || whole.predicate.span?.end !== whole.sourceEnd)
     return false;
@@ -1449,15 +1587,7 @@ function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, reading
   // the whole phrase even when its final operand swallowed the command.
   // Test just that operand for opacity. The shorter selected predicate
   // retains the full original polarity and Boolean structure.
-  let atom = whole.clinicalCondition;
-  while (atom.kind === "not" || "conditions" in atom) {
-    if (atom.kind === "not") atom = atom.condition;
-    else {
-      if (!atom.conditions.length) return false;
-      atom = atom.conditions[atom.conditions.length - 1];
-    }
-  }
-  if (atom.kind !== "state" || atom.finding || atom.wording) return false;
+  if (!endsInOpaqueState(whole.clinicalCondition)) return false;
   // Only a fronted indication can select an otherwise unlinked
   // administration on its right. A postfix indication may already
   // belong to the preceding command. Test the entire registered

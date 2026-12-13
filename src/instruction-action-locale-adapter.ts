@@ -1,7 +1,7 @@
 import { SNOMED_SYSTEM } from "./snomed";
-import { completeClockWindowWording } from "./clock-option";
+import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOption } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
-import { changeProvider, nativeCallbackFieldsMatch } from "./native-callbacks";
+import { changeProvider } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { ALTERNATE_INTERVAL_QUANTITY, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
@@ -10,7 +10,7 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt, CLOCK_LEAD_TOKENS, normalizeTokenLower } from "./hpsg/lexical-classes";
+  INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt, relativeNoonAt, CLOCK_LEAD_TOKENS, normalizeTokenLower } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
@@ -205,13 +205,18 @@ export function realizeMedicationMeasurement(
   return authored ? comparison + " (" + authored + ")" : comparison;
 }
 
+function temporalInstructionLabel(text: string): string {
+  return text.trim().replace(/[.!?。]+$/u, "").trim();
+}
+
 /** A complete registered governor can introduce the same selected Time head.
  * The whole remaining nominal must match; additional authored qualifiers stay intact. */
 function isRegisteredTemporalInstructionText(
   text: string, concept: MedicationInstructionConceptDefinition
 ): boolean {
-  const exact = resolveMedicationInstructionConcept(text);
-  return exact ? exact === concept : isGovernedTemporalInstructionText(text, concept);
+  const label = temporalInstructionLabel(text);
+  const exact = resolveMedicationInstructionConcept(label);
+  return exact ? exact === concept : isGovernedTemporalInstructionText(label, concept);
 }
 
 function isGovernedTemporalInstructionText(
@@ -236,8 +241,8 @@ export function temporalDisplayWording(
   const translation = getPrimitiveTranslation(coding._display, locale);
   if (!translation) return undefined;
   const label = text ?? coding.display;
-  const body = label.trim().replace(/[.!?。]+$/u, "").trim();
-  if (!body || body !== coding.display.trim().replace(/[.!?。]+$/u, "").trim() ||
+  const body = temporalInstructionLabel(label);
+  if (!body || body !== temporalInstructionLabel(coding.display) ||
       isRegisteredTemporalInstructionText(translation, selected) && !isRegisteredTemporalInstructionText(label, selected))
     return { text: label, retained: true };
   return { text: translation, retained: false };
@@ -276,18 +281,11 @@ export function localizedTemporalInstruction(
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
 const NATIVE_ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
-const registeredCallbackLocales = new Set<string>();
-
-export function hasRegisteredInstructionActionCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
-
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   changeProvider();
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   // Wording replacements retain omitted optional language capabilities.
   ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
-  const native = NATIVE_ADAPTERS.get(locale);
-  if (native && nativeCallbackFieldsMatch(ADAPTERS.get(locale)!, native)) registeredCallbackLocales.delete(locale);
-  else registeredCallbackLocales.add(locale);
 }
 
 /** Retain built-in wording for comparison when a pack supplies overrides. */
@@ -708,6 +706,10 @@ function suppliedTimeContext(label: string, locale: string) {
   let limit = tokens.length;
   while (limit > 0 && (tokens[limit - 1].kind === LexKind.Punctuation ||
       tokens[limit - 1].kind === LexKind.Separator)) limit--;
+  // A registered clock suffix can end with punctuation. Preserve its
+  // extent for the clock reader, excluding any later sentence delimiter.
+  const suffix = tokens[limit - 1]?.clockSuffixLength;
+  if (suffix && suffix > 1 && limit + suffix - 1 <= tokens.length) limit += suffix - 1;
   return { tokens, limit };
 }
 
@@ -722,7 +724,7 @@ function selectedTimeAnchorEnd(
   const event = eventTimingExpressionAt(tokens, start);
   if (event?.timing === normalized) return start + event.length;
   if (CLOCK_ARGUMENT.test(normalized)) {
-    const clock = parseClockAt(tokens, start, limit);
+    const clock = parseClockAt(tokens, start, limit) ?? relativeNoonAt(tokens, start, limit);
     if (clock) {
       const actual = clock.value.split(":"), expected = normalized.split(":");
       let matches = true;
@@ -1325,18 +1327,17 @@ function retainedTimeWording(
   return source;
 }
 
-/** Keep a supplied phrase in its own language. In a different language
- * realize the selected windows in order, including every conjunct. */
 /** A heading or a partial list cannot stand for the selected limits.
  * Compare the supplied wording against every bound in order, retaining
  * any trailing qualifications when the full expression is present. */
 export function typedClockWordingCovered(
-  options: NonNullable<AdviceArgument["clockAlternatives"]>, label: string, locale: string
+  options: NonNullable<AdviceArgument["clockAlternatives"]>, label: string, locale: string,
+  wholeLabel = false
 ): boolean {
   if (!label?.trim() || !options.length || !options.every(completeClockWindowWording)) return false;
   if (clockChoicesCoverWording(options, label)) return true;
   const context = suppliedTimeContext(label, locale);
-  let cursor = 0;
+  let cursor = 0, previous: typeof options[number] | undefined;
   const matches = (bound: typeof options[number], connector: "conjunction" | "disjunction") => {
     if (cursor) {
       if (context.tokens[cursor]?.original === ",") cursor++;
@@ -1344,35 +1345,38 @@ export function typedClockWordingCovered(
           coordinationConnectorKind(normalizeTokenLower(context.tokens[cursor])) !== connector) return false;
       cursor++;
     }
+    // A duration range has no scalar Advice quantity. It remains part of
+    // the full label, and cannot stand for a separately supplied offset.
+    const lead = !bound.quantity && clinicalDurationAt(context, cursor, true);
+    if (lead && lead.range) cursor = lead.end;
+    const relation = previous && !previous.quantity && !bound.quantity &&
+      previous.relation === bound.relation && parseClockAt(context.tokens, cursor, context.limit)
+      ? undefined : bound.relation;
     const end = selectedTimeEnd(context, label, cursor, {
-      role: AdviceArgumentRole.Time, text: "", normalized: bound.time,
-      relation: bound.relation, quantity: bound.quantity
+      role: AdviceArgumentRole.Time, text: "", normalized: bound.time, relation, quantity: bound.quantity
     }, locale);
     if (end === undefined) return false;
+    previous = bound;
     cursor = end;
     return true;
   };
   return options.every(option => matches(option, "disjunction") &&
-    (!option.and || option.and.every(bound => matches(bound, "conjunction"))));
+    (!option.and || option.and.every(bound => matches(bound, "conjunction")))) && (!wholeLabel || cursor === context.limit);
 }
 
 function clockChoiceWording(arg: AdviceArgument, locale: string, review?: CourseLanguage): string {
   const supplied = localizedValue(arg.i18n, locale);
-  if (!arg.clockAlternatives?.length) return supplied ?? arg.text;
-  if (review) {
-    const limits = clockChoiceWords(arg.clockAlternatives, locale, review);
-    const label = supplied ?? arg.text;
-    return clockChoicesCoverWording(arg.clockAlternatives, label) ? limits : joinLocalizedTokens(locale, [label, limits]);
-  }
-  if (supplied) return supplied;
-  const limits = clockChoiceWords(arg.clockAlternatives, locale);
-  if (!arg.text?.trim()) return limits;
-  if (clockChoicesCoverWording(arg.clockAlternatives, arg.text))
-    return baseLanguageTag(locale) === inferMedicationLocale(arg.text) ? arg.text : limits;
-  if (typedClockWordingCovered(arg.clockAlternatives, arg.text, inferMedicationLocale(arg.text) ?? locale)) return arg.text;
-  // Retain the authored qualification. A summary without the typed
-  // limits cannot substitute for the limits in either language.
-  return joinLocalizedTokens(locale, [arg.text, limits]);
+  const options = arg.clockAlternatives ?? [];
+  const label = supplied ?? arg.text;
+  const limits = clockChoiceWords(options, locale, review, arg.sourceExtensions);
+  if (!label?.trim()) return limits;
+  const language = inferMedicationLocale(label) ?? locale;
+  if (clockChoicesCoverWording(options, temporalInstructionLabel(label)))
+    return review || !supplied && baseLanguageTag(locale) !== language ? limits : label;
+  if (!review && typedClockWordingCovered(options, label, language, true)) return label;
+  // A partial label or an additional qualification does not replace
+  // the typed alternatives. Keep the two distinct in the display.
+  return label + " (" + limits + ")";
 }
 
 /** A label containing independent qualifications does not become redundant
@@ -1385,15 +1389,30 @@ export function clockChoicesCoverWording(
   // whitespace. Keep every lexical, numeric and punctuation character.
   const compact = (value: string) => value.replace(/\s+/gu, "").toLowerCase();
   const text = label && compact(label);
-  if (!text) return true;
-  for (const language of NATIVE_ADAPTERS.keys()) {
-    if (compact(clockChoiceWords(options, language)) === text) return true;
+  if (!text || !label) return true;
+  const complete = (value: string) => {
+    for (const language of NATIVE_ADAPTERS.keys()) {
+      if (compact(clockChoiceWords(options, language)) === value) return true;
+    }
+    return false;
+  };
+  if (complete(text)) return true;
+  // Normalize only the registered noon operand of a complete relative
+  // choice. The full wording must still match, including every offset.
+  if (options.length > 1 && options.some(option => option.time === "12:00:00" || option.time === "12:00")) {
+    const { tokens, limit } = suppliedTimeContext(label, inferMedicationLocale(label) ?? "en");
+    for (let i = 0; i < limit; i++) {
+      const noon = relativeNoonAt(tokens, i, limit);
+      if (noon) return complete(compact(label.slice(0, tokens[i].sourceStart) + noon.value.slice(0, 5) +
+        label.slice(tokens[i].sourceEnd)));
+    }
   }
   return false;
 }
 
 function clockChoiceWords(
-  options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string, review?: CourseLanguage
+  options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string, review?: CourseLanguage,
+  retained?: AdviceArgument["sourceExtensions"]
 ): string {
   const and = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.and, locale) ?? "and";
   const or = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
@@ -1414,6 +1433,14 @@ function clockChoiceWords(
     if (review && !completeClockWindowWording(option))
       words.push(review.reviewTiming(joinLocalizedTokens(locale, words.splice(start))));
   }
+  if (review && retained) for (const field of retained) {
+    if (!retainedClockOption(field)) continue;
+    if (words.length) words.push(or);
+    const relation = field.url === "beforeClockOption" ? AdviceRelation.Before :
+      field.url === "afterClockOption" ? AdviceRelation.After : undefined;
+    const bound = relation && localizeAdviceRelation(relation, locale, "temporal");
+    words.push(review.reviewTiming(joinLocalizedTokens(locale, [bound, review.unspecified])));
+  }
   return joinLocalizedTokens(locale, words);
 }
 
@@ -1426,10 +1453,11 @@ export function retainedTimeNeedsSpace(arg: AdviceArgument | undefined, phrase: 
 }
 
 export function realizeTimeArgument(c: SelectedTimeInput, review?: CourseLanguage): string | undefined {
-  if (c.selectedTime?.clockAlternatives?.length) {
+  if (c.selectedTime && (c.selectedTime.clockAlternatives?.length || hasRetainedClockOptions(c.selectedTime))) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
     // The graph already localized the incomplete branch for this action.
-    if (c.time && !c.selectedTime.clockAlternatives.every(completeClockWindowWording)) return c.time;
+    if (c.time && (hasRetainedClockOptions(c.selectedTime) ||
+        !c.selectedTime.clockAlternatives?.every(completeClockWindowWording))) return c.time;
     return clockChoiceWording(c.selectedTime, c.locale, review);
   }
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
@@ -1591,7 +1619,10 @@ function relationDurationContent(c: InstructionActionRealizationInput, wording: 
       complement?.relation === AdviceRelation.In && complement.quantity
     : relationHasGrammarFeature(targetRelation, "activityFallback"))
     ? localizeAdviceRelation(targetRelation, c.locale, c.duration ? "duration" : undefined) ?? targetRelation : undefined;
-  const objectRelation = !c.amount && !target && !c.time && object &&
+  // A separately selected procedural cadence does not govern the Site.
+  const site = c.site && c.frame.predicate.semanticClass === "repeat" &&
+    c.frame.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.relation === c.frame.relation);
+  const objectRelation = !c.amount && !target && (!c.time || site) && object &&
     relationHasSemanticClass(c.frame.relation, "locative")
     ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation : undefined;
   // A course bounds the cadence. Keep the recurrence beside its
@@ -1760,6 +1791,9 @@ function mixArgumentContent(c: InstructionActionRealizationInput & { presentatio
 
 const WEEKDAY_ARGUMENTS = new Map<string, { day: string; labels: Record<string, string> }>();
 const RECURRING_ENGLISH_WEEKDAYS = new Set<string>();
+export function isRecurringWeekdayForm(surface: string): boolean {
+  return RECURRING_ENGLISH_WEEKDAYS.has(surface);
+}
 for (const entry of lexicalClasses.calendarWeekdayLexemes) {
   const weekday = { day: entry.day, labels: { en: ENGLISH_DAY_NAMES[entry.day], th: THAI_DAY_NAMES[entry.day] } };
   for (const form of entry.en) WEEKDAY_ARGUMENTS.set(form, weekday);
@@ -1999,6 +2033,17 @@ function transferArgumentContent(c: InstructionActionRealizationInput) {
   return { theme, destination, amount, preposition };
 }
 
+/** A provider may delegate a complete action to the locale renderer.
+ * The material, device or duration owns its participants, and a selected
+ * temporal Activity still owns its own relation. In a split realization
+ * the graph already handles that adjunct and supplies no Activity here. */
+function actionTemporalAdjuncts(input: InstructionActionRealizationInput): string | undefined {
+  const time = realizeTimeArgument(input);
+  const relation = input.selectedActivity?.relation;
+  if (!input.activity || !relation || !relationHasSemanticClass(relation, "temporal")) return time;
+  return joinLocalizedTokens(input.locale, [time, localizeAdviceRelation(relation, input.locale) ?? relation, input.activity]);
+}
+
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
   switch (realizer) {
     case "source-faithful": {
@@ -2034,7 +2079,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
           relationHasSemanticClass(vehicleRelation, "locative"))
         ? localizeAdviceRelation(vehicleRelation, c.locale) ?? vehicleRelation
         : "with";
-      const time = realizeTimeArgument(c);
+      const time = actionTemporalAdjuncts(c);
       let companionsText = "";
       if (additionalCompanions) for (const arg of additionalCompanions) {
         const { amount, text } = instructionCompanionContent(c, arg);
@@ -2077,7 +2122,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "prime": {
       const object = c.theme ?? c.container;
-      const time = realizeTimeArgument(c);
+      const time = actionTemporalAdjuncts(c);
       return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` with ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "amount-duration": {
@@ -2128,7 +2173,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site) ?? durationContainer(c);
-      const time = realizeTimeArgument(c);
+      const time = actionTemporalAdjuncts(c);
       return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "duration-activity": return renderDurationActivity(c);
@@ -2235,7 +2280,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
           : themeText ? "กับ" : vehicleRelation === AdviceRelation.With ? "ด้วย" : "";
       const substanceText = substance || substanceAmount
         ? `${materialRelation}${substance ?? ""}${substanceAmount ? (substance ? amountSeparator : "") + substanceAmount : ""}` : "";
-      const time = realizeTimeArgument(c);
+      const time = actionTemporalAdjuncts(c);
       let companionsText = "";
       if (additionalCompanions) for (const arg of additionalCompanions) {
         const { amount, text } = instructionCompanionContent(c, arg);
@@ -2278,7 +2323,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "prime": {
       const object = c.theme ?? c.container;
-      const time = realizeTimeArgument(c);
+      const time = actionTemporalAdjuncts(c);
       const fallback = medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.fallbackObject ?? "";
       // A named device may have its own measured WITH complement.
       // Keep its governor distinct from a following temporal adjunct.
@@ -2309,8 +2354,11 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const time = realizeTimeArgument(c);
       const amount = c.amount ? " " + c.amount : "";
       const site = c.theme && c.site ? "บริเวณ" + c.site : "";
-      return c.label + (object ?? "") + amount + site +
-        (c.duration ? " " + realizeDurationArgument(c, "") : "") + (time ?? "");
+      // A retained foreign nominal needs its own word boundary beside
+      // a localized clock. Keep translated Thai nominals attached.
+      const gap = time && object && !amount && !site && !c.duration && /[A-Za-z0-9]$/u.test(object) ? " " : "";
+      return c.label + thaiAsciiSeparated(object) + amount + site +
+        (c.duration ? " " + realizeDurationArgument(c, "") : "") + gap + (time ?? "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
@@ -2337,7 +2385,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       // as a qualifier; retain its full translated label, including laterality.
       const qualifier = !c.theme && c.site && object &&
         medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.suppressSiteConcepts?.length;
-      const time = realizeTimeArgument(c);
+      const time = actionTemporalAdjuncts(c);
       return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${thaiAsciiSeparated(c.manner)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
     }
     case "duration-activity": return renderDurationActivity(c);

@@ -993,10 +993,11 @@ function baseAdministration(
     // label to presentation; native amounts still own every dose/rate value.
     if (carrier?.carrierMaterial) output.syntax.clinicalQuantity = carrier;
   }
-  // Execution-only imports omit syntax. Decode the same typed graph for a
-  // measured administration, without rebuilding a clause from its text.
+  // A scheduled procedure can own clock limits without a dose amount.
+  // Execution reads its typed graph without rebuilding syntax from text.
   const graph = output.syntax?.instructionGraph ??
-    (!sourceContext && hasInstructionGraph && amounts?.length ? parseInstructionGraphExtension(raw.extension) : undefined);
+    (!sourceContext && hasInstructionGraph && (amounts?.length || schedule)
+      ? parseInstructionGraphExtension(raw.extension) : undefined);
   // Retain the selected graph only for a primary clock limit or
   // a timed procedure that can delay a subsequent stage.
   if (!sourceContext && graph && (primaryRoundLimits(graph) ||
@@ -1021,7 +1022,8 @@ function baseAdministration(
       }
     }
   }
-  if (format === "r5" && sourceTextVerified === false && !amounts?.length && graph && !graph.primaryAdministrationSpan) {
+  if (sourceContext && format === "r5" && sourceTextVerified === false &&
+      !amounts?.length && graph && !graph.primaryAdministrationSpan) {
     const owner = savedR5DoseOwner(input, graph);
     if (owner) output.syntax!.instructionGraph = {
       ...graph, primaryAdministrationSpan: { start: owner.span.start, end: owner.span.end }

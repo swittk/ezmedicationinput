@@ -6,7 +6,8 @@ import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import { intrinsicActionDirective, originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
+import type { HpsgUnificationContext } from "./unification";
+import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
 import { localizedValue } from "../localization";
@@ -1415,8 +1416,9 @@ function coordinatedWarningSlot(left: HpsgSign, right: HpsgSign, marker: HpsgSyn
  * argument candidates cannot establish a relation to a neighboring command. */
 export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
   leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, coordinate: boolean,
-  sourceText?: (start: number, end: number) => string, shareActions = false
+  context: HpsgUnificationContext, shareActions = false
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | null | undefined {
+  const { sourceText } = context;
   const leftDirectives = leftSynsem.valence.instructionDirectives;
   const rightDirectives = rightSynsem.valence.instructionDirectives;
   if (!leftDirectives?.length && !rightDirectives?.length) return undefined;
@@ -1689,10 +1691,10 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
         rightSynsem.valence.temporal.recurrenceRanges?.some(range => range.start >= to.span.end)) continue;
     directiveScope.set(toOrigin, scope);
     if (to.polarity !== AdvicePolarity.Negate || to.polaritySource !== "shared" || !to.modality && from.modality)
-      selected.set(toOrigin, preserveSelectedActionOrigin(to, Object.assign({}, to, {
-        polarity: AdvicePolarity.Negate, polaritySource: "shared" as const, force: AdviceForce.Warning,
+      selected.set(toOrigin, refineSelectedAction(context, to, {
+        polarity: AdvicePolarity.Negate, polaritySource: "shared", force: AdviceForce.Warning,
         modality: to.modality ?? from.modality
-      })));
+      }));
     // A Time inside this actual closed warning-list member belongs to its
     // selected action. A shorter action cannot leave that complement as an
     // independent administration schedule. WITHOUT keeps its separate scope.
@@ -1911,7 +1913,8 @@ function completeSelectedDirectiveRows(
 /** A complete trailing complement selects the already coordinated directive.
  * This runs at its actual binary mother, after that complement has bound. */
 export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
-  sourceText?: (start: number, end: number) => string, sourceLocale?: string): HpsgSynsem {
+  context: HpsgUnificationContext): HpsgSynsem {
+  const { sourceText, sourceLocale } = context;
   const coordinations = synsem.valence.instructionCoordinations;
   let directives = synsem.valence.instructionDirectives;
   const actions = synsem.valence.instructionActions;
@@ -2059,7 +2062,7 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       if (!exists) missing.push(argument);
     }
     if (!missing.length) continue;
-    const next = preserveSelectedActionOrigin(from, Object.assign({}, from, { args: from.args.concat(missing) }));
+    const next = refineSelectedAction(context, from, { args: from.args.concat(missing) });
     selected.set(fromSource!, next); sources.set(next, fromSource!);
     changed = changedArguments = true;
   }

@@ -661,7 +661,7 @@ function clockWithFollowingSuffix(
     // Only the bounded operand is local. The suffix surfaces already
     // refer to the complete source supplied to the registered provider.
     const head = slashOperandSourceOffset(token, operandStart);
-    const localized = applyLocaleLexicon([head, ...following], input, locale);
+    const localized = applyLocaleLexicon([head, ...following], input, locale, undefined, true);
     clock = parseClockAt(localized, 0);
   }
   return clock && clock.tokens.length > 1 ? clock : undefined;
@@ -683,7 +683,7 @@ function clockEndsAtRegisteredSuffix(
       const joined = preceding[first];
       if (joined?.kind !== LexKind.Word || joined.sourceStart !== surfaces[start].start ||
           !joined.lower.endsWith(words[0])) continue;
-      const localized = applyLocaleLexicon(preceding.slice(first), input, locale);
+      const localized = applyLocaleLexicon(preceding.slice(first), input, locale, undefined, true);
       const clock = parseClockAt(localized, 0);
       if (clock && clock.tokens.length === localized.length &&
           clock.tokens[0].sourceStart === joined.sourceStart &&

@@ -26,9 +26,10 @@ import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
-import { getDoseQuantityUnit } from "../maps";
+import { getDoseQuantityUnit, wordingIncludesLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
+import { temporalRelationWidth } from "../relation-terminology";
 import { eventPrepositions, nextDayStartLeads, temporalRelationLeadWords } from "../hpsg/lexical-classes.json";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
@@ -404,14 +405,14 @@ function calendarBoundaryNote(
  * restate the selected event or an earlier value of its typed offset. */
 function codedEventDescription(
   boundary: CanonicalBoundary, coding: FhirCoding | undefined, locale: string
-): string | undefined {
+): { qualifier?: string; occurrence?: string } | undefined {
   const translated = getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale);
-  if (translated) return translated;
+  if (translated) return { qualifier: translated };
   const description = boundary.description?.trim();
   if (!description) return undefined;
   const event = (boundary.contextCode?.text?.trim() || coding?.display?.trim())?.toLowerCase();
   const text = description.toLowerCase();
-  if (!event || !text.endsWith(event)) return description;
+  if (!event || !text.endsWith(event)) return { qualifier: description };
   const lead = text.slice(0, -event.length).trim();
   if (!lead) return undefined;
   const parts = lead.split(/\s+/u);
@@ -422,18 +423,17 @@ function codedEventDescription(
     // current fields even when the incoming scalar still has the old value.
     if (parts.length >= 3 && Number.isFinite(Number(parts[0])) && getQuantityDurationUnit({ unit: parts[1] }) &&
         temporalRelationLeadWords.indexOf(parts[2]) >= 0) {
-      if (parts.length === 3) return undefined;
-      // The remaining phrase can identify an occurrence of this event.
-      return description.replace(/^\S+\s+\S+\s+/u, "");
+      const start = 2 + temporalRelationWidth(parts, 2);
+      return parts.length === start ? undefined : { occurrence: description.split(/\s+/u).slice(start).join(" ") };
     }
   }
-  return description;
+  return { qualifier: description };
 }
 
 /** Select the event label once under the same precedence for preview and translation coverage. */
 export function boundaryEventWording(
   boundary: CanonicalBoundary, selectedCoding: FhirCoding | undefined, locale: string
-): { context?: string; whole?: string } {
+) {
   let context = localizedInstructionConceptText({
     text: boundary.contextCode?.text, coding: selectedCoding, i18n: boundary.contextCode?.i18n
   }, locale)?.trim();
@@ -444,18 +444,30 @@ export function boundaryEventWording(
   // The whole label can identify a specific occurrence. Keep any typed
   // displacement relative to the event itself, independently of that label.
   const external = boundary.anchor === "resource-reference" || boundary.anchor === "definition" || boundary.anchor === "path";
+  const named = boundary.anchor === "coded-event" ? codedEventDescription(boundary, selectedCoding, locale) : undefined;
+  if (named?.occurrence) {
+    const event = boundary.contextCode?.text?.trim() || selectedCoding?.display?.trim();
+    // Preserve an independent translation of the selected event.
+    if (!context || context.toLowerCase() === event?.toLowerCase()) context = named.occurrence;
+    else return { context, whole: named.occurrence };
+  }
   const whole = boundary.anchor === "coded-event"
-    ? codedEventDescription(boundary, selectedCoding, locale)
-    : external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
-      ? boundaryDescriptionText(boundary, locale)
-      : external
-        ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
-        : undefined;
+    ? named?.qualifier
+    : external ? boundaryDescriptionText(boundary, locale) : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
-  return { context, whole };
+  // A note can independently qualify the appointment. A whole occurrence
+  // already naming it (or translating that wording) needs no second label.
+  const reference = !context ? boundary.contextReference : undefined;
+  const referenceLabel = getPrimitiveTranslation((reference as { _display?: FhirR6PrimitiveElement } | undefined)?._display, locale);
+  const display = reference?.display?.trim();
+  const label = referenceLabel ?? display;
+  const separateReference = whole && label && !wordingIncludesLabel(whole, label) &&
+    !(display && boundary.description && (!referenceLabel || whole !== boundary.description) &&
+      wordingIncludesLabel(boundary.description, display)) ? label : undefined;
+  return { context, whole, referenceLabel, separateReference };
 }
 
 /** Show a known external event and displacement without inventing its date. */
@@ -468,10 +480,7 @@ function boundaryEventText(
       (boundary.displacement || boundary.displacementRange) &&
       !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
   const selectedCoding = boundaryContextCoding(boundary);
-  const { context, whole } = boundaryEventWording(boundary, selectedCoding, locale);
-  const referenceLabel = !context && boundary.contextReference
-    ? getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement })._display, locale)
-    : undefined;
+  const { context, whole, referenceLabel, separateReference } = boundaryEventWording(boundary, selectedCoding, locale);
   const event = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
     : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart
     : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
@@ -494,9 +503,7 @@ function boundaryEventText(
     position = relativeBoundaryRangeText(boundary.displacementRange, words, event, locale);
   if (whole) {
     if (position) return whole + " (" + position + ")";
-    // With no position to carry the event, retain a separately selected
-    // translation of that event beside the whole boundary wording.
-    if (referenceLabel) return referenceLabel === whole ? whole : referenceLabel + " (" + whole + ")";
+    if (separateReference) return separateReference + " (" + whole + ")";
     const selected = localizedValue(boundary.contextCode?.i18n, locale) ??
       getPrimitiveTranslation(selectedCoding?._display, locale) ?? localizedValue(selectedCoding?.i18n, locale);
     return selected && context && context !== whole ? context + " (" + whole + ")" : whole;
@@ -537,7 +544,7 @@ function formatCalendarStepWindow(
 export function rateRangePreview(range: CanonicalRange, locale?: string): string | undefined {
   const low = range.low,
     high = range.high;
-  const unit = (q: CanonicalMeasure | undefined) => measureUnitTranslation(q, locale) ?? q?.unit ?? getDoseQuantityUnit(q);
+  const unit = (q: CanonicalMeasure | undefined) => rateUnitText(q, locale, getDoseQuantityUnit(q));
   const lowComparator = getQuantityComparator(low);
   const highComparator = getQuantityComparator(high);
   const lower = low?.value === undefined ? undefined : (lowComparator ?? "") + low.value;
@@ -1095,6 +1102,17 @@ export function sourceOnlyAdministrationText(a: CanonicalAdministration): string
   return a.text?.trim() && !administrationHasClinicalFacts(a, false, false, false) ? a.text : undefined;
 }
 
+/** The preview retains unverified member directions unless an agreed
+ * projection or the complete selected graph covers that same text. */
+export function retainsUnverifiedMemberText(
+  source: CanonicalAdministration,
+  graph: CanonicalSigClause["instructionGraph"],
+  text: string | undefined
+): boolean {
+  return source.provenance?.sourceTextVerified === false && source.provenance.sourceTextAgreed !== true &&
+    !(graph?.coverage?.complete && graph.sourceText === text);
+}
+
 /** Current amount owners and a graph with retained source content can own their
  * wording; a head or ancillary advice cannot supply a missing dose. */
 export function administrationOwnsSourceDirections(
@@ -1182,6 +1200,11 @@ export function independentAmountRoleText(role: CanonicalAmount["role"], coding:
 
 /** Amount roles qualify their own dose/rate; neither array position nor a
  * preferred role selects a prescription from multiple authored amounts. */
+function rateUnitText(measure: (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined,
+    locale?: string, fallback = measure?.code) {
+  return measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? fallback;
+}
+
 function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage,
   locale?: string, roleAlreadyCovered = false, expression = false): string {
   const ordinary = expression ? "" : kind === "dose" ? words.doseLabel : kind === "rate" ? words.rateLabel : words.rateRangeLabel;
@@ -1420,11 +1443,8 @@ function formatCanonicalBaseNative(
     hasPrimaryQualifiers && selectedText?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
   const sourceOwnsPrimary = !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
-  const graphOwnsDirections = clause.instructionGraph?.coverage?.complete &&
-    clause.instructionGraph.sourceText === a.text;
   const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
-    (independentLabel || sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
-      source.provenance.sourceTextAgreed !== true && !graphOwnsDirections);
+    (independentLabel || sourceOwnsPrimary || retainsUnverifiedMemberText(source, clause.instructionGraph, a.text));
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
   let displayClause = authoredQualifiers
     ? Object.assign({}, clause, { clinicalAdjuncts: Object.assign({}, clause.clinicalAdjuncts, {
@@ -2222,10 +2242,9 @@ export function formatCanonicalCourse(
             // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
             // Keep their actual amount visible in source-less R6 suggestions,
             // without introducing invalid R5 dose/rate choices.
-            const rateUnit = measureUnitTranslation(amount.rate, environment.locale);
-            if (amount.rate && (amount.rate.value !== undefined || rateUnit || amount.rate.unit || amount.rate.code)) {
+            const unit = rateUnitText(amount.rate, environment.locale);
+            if (amount.rate && (amount.rate.value !== undefined || unit)) {
               const rate = amount.rate;
-              const unit = rateUnit ?? rate.unit ?? rate.code;
               expressions.push(
                 rateLabel("rate") +
                   (rate.value === undefined
@@ -2236,8 +2255,8 @@ export function formatCanonicalCourse(
             }
             const numerator = amount.rateRatio?.numerator;
             const denominator = amount.rateRatio?.denominator;
-            const numeratorUnit = measureUnitTranslation(numerator, environment.locale) ?? numerator?.unit ?? numerator?.code;
-            const denominatorUnit = measureUnitTranslation(denominator, environment.locale) ?? denominator?.unit ?? denominator?.code;
+            const numeratorUnit = rateUnitText(numerator, environment.locale);
+            const denominatorUnit = rateUnitText(denominator, environment.locale);
             // The existing carrier quantity belongs to the first dose/rate entry.
             const carrierMaterial = amountIndex === 0
               ? component.syntax?.clinicalQuantity?.carrierMaterial?.text : undefined;

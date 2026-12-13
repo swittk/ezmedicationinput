@@ -21,7 +21,9 @@ it("keeps a newly stated target with its own instilled quantity when the route i
     for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
       structuredClone(parsed.fhirNext)]) {
       const before = structuredClone(input);
-      const [first, second] = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      const stages = importCanonicalCourse(input).stages;
+      const [first, second] = stages.reduce<typeof stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
       expect(first.amounts?.[0].quantity?.value).toBe(1);
       expect(second).toMatchObject({ target: { text: following }, targetCount: 2, doseAllocation: "per-target" });
       expect(second.amounts?.[0].quantity?.value).toBe(amount);
@@ -67,4 +69,47 @@ it("distinguishes independently supplied per-target and total amounts in the abs
       expect(input).toStrictEqual(before);
     }
   }
+});
+
+it.each([
+  "หยอดตา 2 หยด ทั้งสองข้าง วันละครั้ง",
+  "หยอดตา2หยดสองข้างวันละครั้ง"
+])("binds the postposed side to the measured eye dose in %s", source => {
+  const result = parseSig(source, { locale: "th" });
+  const [clause] = result.meta.canonical.clauses;
+  expect(clause).toMatchObject({
+    dose: { value: 2, unit: "drop" },
+    site: { coding: { code: "40638003" }, administrationTargetCount: 2 }
+  });
+  const head = clause.site!.range!;
+  expect(source.slice(head.start, head.end)).toBe("ตา");
+  for (const input of [result.meta.canonical.course!, structuredClone(result.fhir), structuredClone(result.fhirNext),
+    toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+    expect(formatSig(input, "long", { ...thai, locale: "en" })).toBe("Instill 2 drops once daily in each eye.");
+    expect(formatSig(input, "long", thai)).toBe("หยอดตาข้างละ 2 หยด วันละครั้ง.");
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 8, unit: "drop" });
+  }
+});
+
+it("keeps a postposed side with its own measured administration", () => {
+  const result = parseSig("หยอดตาซ้าย 1 หยด ตอนเช้า. หยอดตา 2 หยด ทั้งสองข้าง วันละครั้ง", { locale: "th" });
+  expect(result.meta.canonical.clauses).toMatchObject([
+    { dose: { value: 1 }, site: { coding: { code: "1290031003" } } },
+    { dose: { value: 2 }, site: { coding: { code: "40638003" }, administrationTargetCount: 2 } }
+  ]);
+  expect(calculateTotalUnits({ dosage: result.fhirNext, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+    .toMatchObject({ totalUnits: 10, unit: "drop" });
+});
+
+it.each([
+  ["หยอดตาซ้าย 2 หยด ทั้งสองข้าง วันละครั้ง", "1290031003"],
+  ["หยอด 2 หยด ทั้งสองข้าง วันละครั้ง", undefined]
+] as const)("does not replace a unilateral or absent site with a postposed side in %s", (source, code) => {
+  const result = parseSig(source, { locale: "th" });
+  const site = result.meta.canonical.clauses[0].site;
+  expect(site?.coding?.code).toBe(code);
+  expect(site?.administrationTargetCount).toBeUndefined();
+  expect(calculateTotalUnits({ dosage: result.fhirNext, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+    .toMatchObject({ totalUnits: 4, unit: "drop" });
 });

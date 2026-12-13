@@ -39,8 +39,8 @@ export function isLoosePhraseSeparatorChar(char: string): boolean {
  * changes behavior when custom dictionaries/locale packs are registered. */
 const loosePhraseKeys=new Map<string,string>();
 const LOOSE_KEY_CACHE_LIMIT=4096;
-export function normalizeLoosePhraseKey(value: string): string {
-  const retain=value.length<=128;
+export function normalizeLoosePhraseKey(value: string, cache = true): string {
+  const retain=cache&&value.length<=128;
   if(retain){const cached=loosePhraseKeys.get(value);if(cached!==undefined)return cached;}
   const lowered = value.trim().toLowerCase();
   let normalized = "";

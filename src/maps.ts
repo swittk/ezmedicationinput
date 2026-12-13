@@ -33,7 +33,8 @@ import {
   type SymptomDictionaryEntry
 } from "./symptom-terminology";
 import { objectEntries, objectFromEntries } from "./utils/object";
-import { normalizeLoosePhraseKey } from "./utils/text";
+import { isLoosePhraseSeparatorChar, normalizeLoosePhraseKey } from "./utils/text";
+import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { localizedValue } from "./localization";
 import type { FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
@@ -148,6 +149,19 @@ export function selectedRouteQualification(
   return routeQualification(coding, route);
 }
 
+/** A short event or route label must stand on its own, not just occur
+ * inside another word. Respect the locale's joined spelling as well. */
+export function wordingIncludesLabel(phrase: string, label: string): boolean {
+  const text = phrase.toLowerCase(), key = label.trim().toLowerCase();
+  if (!key) return false;
+  for (let i = text.indexOf(key); i >= 0; i = text.indexOf(key, i + 1)) {
+    const end = i + key.length;
+    if (i && !isLoosePhraseSeparatorChar(text[i - 1]) && !shouldJoinAdjacentSourceTokens(text[i - 1], key)) continue;
+    if (end === text.length || isLoosePhraseSeparatorChar(text[end]) || shouldJoinAdjacentSourceTokens(key, text[end])) return true;
+  }
+  return false;
+}
+
 function stockRouteLabel(route: RouteCode, text: string): boolean {
   const key = normalizeLoosePhraseKey(text);
   const stock = DEFAULT_ROUTE_SYNONYMS[key];
@@ -177,7 +191,7 @@ export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
     coding?: readonly (FhirCoding | FhirR6Coding)[] } | undefined,
   code: RouteCode | undefined, locale: string
-): string | { codingDisplay: string } | undefined {
+): string | { codingDisplay: string; translatedTechnique?: true } | undefined {
   if (!route) return undefined;
   if (code && route._text && (!route.text?.trim() || stockRouteLabel(code, route.text))) {
     // A regional stock label must not displace a compatible technique.
@@ -186,8 +200,44 @@ export function routeDisplayForFormat(
     if (selected) return selected;
   }
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
-  if (translated !== undefined) return translated;
   const coding = routeCodingForDisplay(route.coding, locale, code);
+  // A local code can carry a standard display. Use that display to
+  // recognize stock wording without assigning a standard code.
+  if (!code && coding?.display && route._text) {
+    let labelCode = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code;
+    // A technique may have only a bare route translation. Recognize its
+    // stock wording without inventing a standard identity for a local code.
+    if (!labelCode && translated) {
+      labelCode = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(translated)]?.code;
+      if (!labelCode) for (const key in ROUTE_TEXT) {
+        if (stockRouteLabel(key as RouteCode, translated) || isStockRouteWording(key as RouteCode, translated)) {
+          labelCode = key as RouteCode;
+          break;
+        }
+      }
+    }
+    // A local display and a supplied translation can both be outside the
+    // stock vocabulary. The scalar itself can name the generic route.
+    const scalarRoute = route.text ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(route.text)]?.code : undefined;
+    const named = !labelCode && scalarRoute && route.text && stockRouteLabel(scalarRoute, route.text);
+    if (named) labelCode = scalarRoute;
+    if (labelCode && (named || !translated || stockRouteLabel(labelCode, translated) || isStockRouteWording(labelCode, translated))) {
+      const specific = !named && routePrimitiveQualification(route.text, route._text, labelCode);
+      if (specific) return { codingDisplay: specific };
+      const detail = translated && selectedRouteQualification(coding, labelCode,
+        route.text === coding.display ? undefined : route.text);
+      if (detail) {
+        const selected = routeCodingTranslation(coding, locale);
+        if (selected && !stockRouteLabel(labelCode, selected) && !isStockRouteWording(labelCode, selected)) {
+          const phrase = ROUTE_TERMS.th[labelCode]?.routePhrase;
+          const namesRoute = wordingIncludesLabel(selected, translated) || phrase && wordingIncludesLabel(selected, phrase);
+          return { codingDisplay: namesRoute ? selected : translated + " (" + selected + ")", translatedTechnique: true };
+        }
+        return { codingDisplay: translated + " (" + detail + ")" };
+      }
+    }
+  }
+  if (translated !== undefined) return translated;
   if (code) {
     const specific = routePrimitiveQualification(route.text, route._text, code);
     if (specific) return { codingDisplay: specific };

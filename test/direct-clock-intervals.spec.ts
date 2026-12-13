@@ -753,7 +753,11 @@ describe("Direct clock intervals and independent amounts", () => {
     "Do not press patch on skin 10 seconds or take 2 tablets if dizzy.",
     "Do not crush or take 2 tablets if needed.",
     "Do not crush or take 2 tablets if SBP < 90.",
-    "ห้ามบดหรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ"
+    "ห้ามบดหรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ",
+    "ห้ามเคี้ยวหรือกิน 2 เม็ด ถ้าปวด",
+    "ห้ามบดหรือรับประทาน 2 เม็ด ถ้ามีไข้",
+    "Do not crush or take 2 tablets if dizzy",
+    "Do not chew or take 2 tablets if pain"
   ])("keeps both prohibited actions under their trailing condition in %s", source => {
     for (const order of orders(source)) {
       const rows = importCanonicalCourse(order).stages[0].administrations;
@@ -952,6 +956,31 @@ describe("Direct clock intervals and independent amounts", () => {
     for (const order of orders(source)) {
       const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
         evaluateMedicationCondition(condition, { dizzy: false }) };
+      expect(calculateTotalUnits({ ...options, dosage: order }).totalUnits).toBe(7);
+      expect(nextDueDoses(order, options)[0]).toBe("2027-01-04T12:00:00+00:00");
+    }
+  });
+
+  it.each([
+    "ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 2 เม็ด วันละสองครั้ง วันศุกร์. รับประทาน 1 เม็ด เวลา 12:00.",
+    "รับประทาน 1 เม็ด เวลา 12:00. ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 2 เม็ด วันละสองครั้ง วันศุกร์.",
+    "If dizzy, do not chew or take 2 tablets twice daily on Fridays. Take 1 tablet at noon.",
+    "Take 1 tablet at noon. If dizzy, do not chew or take 2 tablets twice daily on Fridays."
+  ])("keeps both local warning times off the separate dose in %s", source => {
+    for (const order of orders(source)) {
+      const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { dizzy: false, เวียนศีรษะ: false }) };
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.actions).toHaveLength(2);
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      for (const action of graph.actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args.some(arg => arg.role === "time" && arg.normalized === "BID")).toBe(true);
+        expect(action.args.some(arg => arg.role === "time" && arg.normalized === "fri")).toBe(true);
+      }
       expect(calculateTotalUnits({ ...options, dosage: order }).totalUnits).toBe(7);
       expect(nextDueDoses(order, options)[0]).toBe("2027-01-04T12:00:00+00:00");
     }

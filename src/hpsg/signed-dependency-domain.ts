@@ -1,4 +1,81 @@
+import { AdviceForce, AdviceRelation } from "../types";
 import type { HpsgSign } from "./signature";
+
+type LexicalBoundaries = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+/** A separate coordination reading can leave the preceding argument open. */
+export function soleSequenceLink(entries: LexicalBoundaries[number]): HpsgSign | undefined {
+  if (entries?.length !== 1) return;
+  const sign = entries[0].sign;
+  if (sign?.type !== "connector-sign" || sign.synsem.cont.coordinationMarker) return;
+  const links = sign.synsem.cont.instructionRelationMarkers;
+  return links?.length === 1 && links[0].kind === AdviceRelation.Then ? sign : undefined;
+}
+
+/** A cut is closed if every lexical path crossing it is a longer
+ * realization of its explicit Then, with a separate path ending
+ * at that cut in the same row. Only the last closed cut is used. */
+export function earlierSequenceLink(starts: LexicalBoundaries, tokens: HpsgSign["tokens"], before: number) {
+  const candidates = new Map<number, HpsgSign>();
+  const heads = new Map<number, boolean>();
+  let last = 0;
+  for (let cut = 1; cut < before; cut++) {
+    const edge = soleSequenceLink(starts[cut]);
+    if (!edge || edge.span.end > before || edge.synsem.cont.instructionRelationMarkers![0].implicit) continue;
+    const boundary = edge.span.end;
+    let actual = heads.get(boundary);
+    if (actual === undefined) {
+      const start = tokens[boundary]?.sourceStart;
+      actual = !!starts[boundary]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.some(a =>
+        a.span.start === start && a.force === AdviceForce.Sequence && !a.polarity && !a.modality));
+      heads.set(boundary, actual);
+    }
+    if (actual) {
+      candidates.set(cut, edge);
+      last = cut;
+    }
+  }
+  if (!last) return;
+  // Count the open interior of each span once. A matching shorter
+  // realization releases exactly the occurrences ending with its edge.
+  const changes = new Float64Array(last + 1), licensed = new Float64Array(last + 1);
+  for (let i = 0; i < last; i++) {
+    const row = starts[i];
+    if (!row) continue;
+    let longer: Map<number, number> | undefined;
+    for (const { sign } of row) {
+      if (!sign || sign.span.end <= i + 1) continue;
+      const end = sign.span.end;
+      changes[i + 1]++;
+      if (end <= last) changes[end]--;
+      if (!i || sign.type !== "connector-sign" || sign.synsem.cont.coordinationMarker) continue;
+      const links = sign.synsem.cont.instructionRelationMarkers;
+      if (links?.length !== 1 || links[0].implicit || links[0].kind !== AdviceRelation.Then) continue;
+      longer ??= new Map();
+      longer.set(end, (longer.get(end) ?? 0) + 1);
+    }
+    if (!longer) continue;
+    const seen = new Set<number>();
+    for (const { sign } of row) {
+      if (!sign || seen.has(sign.span.end)) continue;
+      const cut = sign.span.end, edge = candidates.get(cut);
+      if (!edge || cut <= i) continue;
+      seen.add(cut);
+      licensed[cut] += longer.get(edge.span.end) ?? 0;
+    }
+  }
+  let active = 0, cut = 0;
+  for (let at = 1; at <= last; at++) {
+    active += changes[at];
+    if (active === licensed[at] && candidates.has(at)) cut = at;
+  }
+  if (!cut) return;
+  let alternatives: Set<HpsgSign> | undefined;
+  if (licensed[cut]) for (let i = 1; i < cut; i++) for (const { sign } of starts[i] ?? []) {
+    if (sign && sign.span.end > cut) (alternatives ??= new Set()).add(sign);
+  }
+  return { cut, connector: candidates.get(cut)!, alternatives };
+}
 
 /** Join a certified source dependency once at the complete prefix.
  * Callers prove the actual lexical delimiter and owners with native
@@ -6,26 +83,25 @@ import type { HpsgSign } from "./signature";
  * chart, which continues to own all materialization and ranking. */
 export function signedDependencyPrefixDomain(marker: HpsgSign,
   ownsSource: (prefix: HpsgSign) => boolean, ownsProduct: (prefix: HpsgSign) => boolean,
-  alternatives?: readonly HpsgSign[]) {
+  alternatives?: ReadonlySet<HpsgSign>) {
   const cut = marker.span.start, body = marker.span.end;
   const localSpan = (start: number, end: number) => end <= (alternatives ? body : cut) || start >= body;
   // Competing realizations may mark either daughter. Keep the full
   // competition through the shared endpoint, including a prefix with
   // the linker already attached. On the right, each realization still
   // opens only at its own lexical boundary.
-  function begins(at: number): boolean {
-    if (at === cut) return true;
-    if (alternatives) for (const edge of alternatives) if (edge.span.start === at) return true;
-    return false;
-  }
+  let positions: Set<number> | undefined;
+  if (alternatives) for (const edge of alternatives) (positions ??= new Set()).add(edge.span.start);
+  const begins = (at: number) => at === cut || !!positions?.has(at);
   return {
+    begins,
     admits(start: number, end: number) {
       return localSpan(start, end) || start === 0 || begins(start);
     },
     admitsDaughters(left: HpsgSign, right: HpsgSign) {
       const start = left.span.start, split = left.span.end, end = right.span.end;
       if (localSpan(start, end)) return true;
-      if (start !== 0) return left === marker || !!alternatives && alternatives.indexOf(left) >= 0;
+      if (start !== 0) return left === marker || !!alternatives?.has(left);
       if (split === body || begins(split)) return ownsSource(left);
       // An already composed prefix can attach subsequent local
       // dependents without reconstructing all interior boundary spans.

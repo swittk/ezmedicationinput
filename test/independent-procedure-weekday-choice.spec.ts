@@ -7,7 +7,7 @@ const week = {
   limit: 60, durationValue: 7, durationUnit: FhirPeriodUnit.Day, eventClock: { MORN: "07:15", HS: "21:45" }
 };
 
-function checkProcedure(prefix: string, end: string, expected: string[][]) {
+function checkProcedure(prefix: string, end: string, expected: string[][], steps?: string[]) {
   const parsed = parseSig(prefix + " Take 2 capsules in the morning and at bedtime on " + end);
   for (const raw of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
     const input = JSON.parse(JSON.stringify(raw)) as typeof raw;
@@ -16,6 +16,7 @@ function checkProcedure(prefix: string, end: string, expected: string[][]) {
     const rows = stages[0].administrations;
     expect(rows[0].choice).toBeUndefined();
     const actions = rows[0].syntax?.instructionGraph?.actions;
+    if (steps) expect(actions?.map(a => a.predicate.lemma)).toEqual(steps);
     expect(actions?.some(a => a.predicate.lemma === "rinse")).toBe(true);
     expect(rows[0].asNeeded || actions?.some(a => a.args.some(arg => arg.text === "as needed"))).toBe(true);
     const group = rows[1].choice!.groupId;
@@ -45,6 +46,17 @@ function checkProcedure(prefix: string, end: string, expected: string[][]) {
 it("keeps the rinse indication outside the measured alternatives when a hold splits the first day", () => {
   checkProcedure("Shake well. Pour 2 mL into the palm. Rub into the scalp, then rinse the scalp once daily as needed.",
     "Tuesdays or Thursdays, hold the morning dose on Tuesday.", [["05T21:45"], ["07T07:15", "07T21:45"]]);
+});
+
+it("keeps the full transferred procedure when the hold belongs to the second alternative", () => {
+  checkProcedure("Shake well. Pour 3 mL into the palm. Rub into the scalp, then rinse the scalp twice daily as needed.",
+    "Thursdays or Tuesdays, hold the morning dose on Tuesday.", [["07T07:15", "07T21:45"], ["05T21:45"]],
+    ["shake", "pour", "rub", "rinse"]);
+});
+
+it("keeps the preceding transfer local when a hold splits the last day without a terminal stop", () => {
+  checkProcedure("Pour 3 mL into the palm. Rub into the scalp, then rinse the scalp twice daily as needed.",
+    "Fridays or Mondays, hold the bedtime dose on Monday", [["08T07:15", "08T21:45"], ["04T07:15"]]);
 });
 
 it("keeps a local procedure independent of the second weekday and its hold in source order", () => {

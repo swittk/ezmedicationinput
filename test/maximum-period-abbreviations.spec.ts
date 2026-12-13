@@ -64,3 +64,78 @@ it.each(["per day", "a day"])("keeps an explicit %s denominator after a dotted u
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+const bounded = "กิน 1 เม็ด ทุก 6 ชั่วโมง ถ้าเวียนศีรษะ ";
+it.each([
+  ["ไม่เกินวันละ 2 ครั้ง", 2, "d", 4],
+  ["วันละไม่เกิน 2 ครั้ง", 2, "d", 4],
+  ["ไม่เกินวันละสองครั้ง", 2, "d", 4],
+  ["ไม่เกินวันละ๒ครั้ง", 2, "d", 4],
+  ["ไม่เกินวันละครั้ง", 1, "d", 2],
+  ["สัปดาห์ละไม่เกิน 2 ครั้ง", 2, "wk", 2],
+  ["ไม่เกินเดือนละ 2 ครั้ง", 2, "mo", 2],
+  ["ไม่เกิน 2 ครั้งต่อวัน", 2, "d", 4],
+  ["maximum daily 2 doses", 2, "d", 4]
+] as const)("keeps the leading period on the occurrence maximum in %s", (tail, max, unit, total) => {
+  for (const dosage of forms(bounded + tail)) {
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages.map(stage => stage.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBe(true);
+    expect(row.syntax?.prn?.reason?.coding?.code).toBe("404640003");
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(row.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h",
+      occurrenceCap: { period: 1, periodUnit: unit, max } });
+    expect(row.schedule?.recurrence?.countMax).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
+    const dates = nextDueDoses(dosage, query);
+    expect(dates[0]).toBe("2027-01-01T00:00:00+00:00");
+    if (unit === "d") expect(dates[max]).toBe("2027-01-02T00:00:00+00:00");
+  }
+});
+
+it.each(["วันละไม่เกิน 2 ลูนา", "ไม่เกินวันละ 2 ลูนา"])(
+  "keeps the leading period and the configured quantity unit in %s", tail => {
+    for (const dosage of forms(bounded + tail, { unitMap: { ลูนา: "tab" } })) {
+      const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.limits).toMatchObject([{ scope: "period", amount: { value: 2, unit: "tab" },
+        period: { value: 1, unit: "d" } }]);
+      expect(row.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(4);
+    }
+  });
+
+it.each(["ถ้าเวียนศีรษะ วันละไม่เกิน 2 เม็ด", "If dizzy maximum daily 2 tablets"])(
+  "keeps the leading period on a limit without an administered amount in %s", source => {
+    for (const dosage of forms(source)) {
+      const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(row.asNeeded).toBe(true);
+      expect(row.amounts?.[0]).toBeUndefined();
+      expect(row.limits).toMatchObject([{ scope: "period", amount: { value: 2, unit: "tab" } }]);
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+
+it.each(["กิน 1 เม็ดต่อวัน ไม่เกิน 2 ครั้ง", "กิน 1 เม็ด วันละครั้ง ไม่เกิน 2 ครั้ง"])(
+  "keeps a preceding complete cadence separate from a lifetime limit in %s", source => {
+    for (const dosage of forms(source)) {
+      const recurrence = importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ countMax: 2, period: 1, periodUnit: "d" });
+      expect(recurrence?.occurrenceCap).toBeUndefined();
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 7 }).totalUnits).toBe(2);
+    }
+  });
+
+it.each(["วันละไม่เกิน 2-3 ครั้ง", "ไม่เกินวันละ 2-3 ครั้ง"])(
+  "keeps the leading period and both endpoints for review in %s", tail => {
+    for (const dosage of forms(bounded + tail)) {
+      const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(row.safety?.requiresReview).toBe(true);
+      expect(row.limits).toMatchObject([{ scope: "period", valueAsText: "count", text: tail }]);
+      expect(row.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(row.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(row.schedule?.recurrence?.frequencyMax).toBeUndefined();
+    }
+  });

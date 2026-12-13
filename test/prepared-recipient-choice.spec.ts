@@ -194,3 +194,37 @@ it("keeps a later explicit dose outside both timed alternatives of the earlier d
     [["rash", 3, "2027-01-06T12:00:00+00:00"], ["scalp", 2, "2027-01-08T19:00:00+00:00"]]
   ]);
 });
+
+it.each([
+  ["Dissolve 1 tablet in water and drink at 08:00 or at 12:00 or at 20:00 for 3 days.",
+    ["08:00", "12:00", "20:00"], 1, 3],
+  ["Pour 2 mL into the palm and rub onto the scalp at 09:00 or at 18:00 or at 22:00.",
+    ["09:00", "18:00", "22:00"], 2, 7]
+] as const)("binds one preparation and one local Clock per alternative in %s", (source, times, dose, days) => {
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day, limit: 10 };
+  const parsed = parseSig(source);
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhir, parsed.course), toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows).toHaveLength(times.length);
+    expect(new Set(rows.map(row => row.choice?.groupId)).size).toBe(1);
+    expect(new Set(rows.map(row => row.choice?.branchId)).size).toBe(times.length);
+    expect(() => calculateTotalUnits({ ...week, dosage })).toThrowError(
+      expect.objectContaining({ code: "alternative-choice-required" }));
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i], { groupId, branchId } = row.choice!;
+      const selected = { ...week, alternativeChoices: { [groupId]: branchId } };
+      const actions = row.syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(2);
+      expect(actions[1].args.filter(a => a.role === "time").map(a => a.text)).toEqual([times[i]]);
+      expect(row.amounts?.[0].quantity?.value).toBe(dose);
+      const due = nextDueDosesDetailed(dosage, selected).filter(event => event.time < "2027-01-11");
+      expect(due.map(event => event.time.slice(11, 16))).toEqual(Array(days).fill(times[i]));
+      expect(calculateTotalUnits({ ...selected, dosage }).totalUnits).toBe(days * dose);
+    }
+  }
+});

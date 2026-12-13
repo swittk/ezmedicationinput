@@ -91,17 +91,22 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   for (const entry of dateLexicon.months) for (const form of entry.forms) NAMED_MONTHS.set(form.toLowerCase(), entry.month);
   const NAMED_MONTH_NAME_SOURCE = "(?:" + [...NAMED_MONTHS.keys()].map(form =>
     form.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|") + ")";
+  const DATE_LIST_SEPARATOR_SOURCE = `(?:${dateLexicon.listSeparator})`;
+  const MD_HEAD = String.raw`${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2}(?!\d)`;
+  const DAY_YEAR = String.raw`\d{1,2}(?:,\s*|\s+)\d{4}(?![\d/-])`;
+  // A named month and a closing year can enclose coordinated days.
+  // Keep the components separate so each disjunct retains its own span.
+  const SHARED_MDY = String.raw`${MD_HEAD}(?:${DATE_LIST_SEPARATOR_SOURCE}\d{1,2}(?!\d))*${DATE_LIST_SEPARATOR_SOURCE}${DAY_YEAR}`;
   const TEXTUAL_DMY_DATE_SOURCE = String.raw`\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}\s+\d{4}`;
   const TEXTUAL_MDY_DATE_SOURCE = String.raw`${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2}(?:,\s*|\s+)\d{4}`;
   // Only a calendar governor or a licensed date context can supply
   // a missing year. Leave a bare dose followed by a month word alone.
-  const YEARFUL_TEXTUAL_DATE_SOURCE = String.raw`(?:${TEXTUAL_DMY_DATE_SOURCE}|${TEXTUAL_MDY_DATE_SOURCE})`;
+  const YEARFUL_TEXTUAL_DATE_SOURCE = String.raw`(?:${TEXTUAL_DMY_DATE_SOURCE}|${TEXTUAL_MDY_DATE_SOURCE}|${SHARED_MDY})`;
   const YEARLESS_SUFFIX = String.raw`(?=$|[\s,.;:()])(?!(?:,\s*|\s+)\d{2,}(?![\d:]))`;
   const YEARLESS_DMY = String.raw`\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}`;
   const YEARLESS_TEXTUAL_DATE_SOURCE = String.raw`(?:${YEARLESS_DMY}|${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2})${YEARLESS_SUFFIX}`;
   const TEXTUAL_DATE_SOURCE = String.raw`(?:${YEARFUL_TEXTUAL_DATE_SOURCE}|${YEARLESS_TEXTUAL_DATE_SOURCE})`;
   const CALENDAR_DATE_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE})`;
-  const DATE_LIST_SEPARATOR_SOURCE = `(?:${dateLexicon.listSeparator})`;
   const DATE_LIST_PART_SOURCE = String.raw`(?:${CALENDAR_DATE_SOURCE}|\d{1,2})`;
   const DATE_LIST_TAIL = `(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
   const DATE_LIST_SOURCE = CALENDAR_DATE_SOURCE + DATE_LIST_TAIL;
@@ -109,7 +114,7 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   // member's named month. Never look for bare numbers in a free scan
   // where they could be quantities, clock components or fractions.
   const SHARED_MONTH = String.raw`(?:\d{1,2}(?!\d)${DATE_LIST_SEPARATOR_SOURCE})+(?:${TEXTUAL_DMY_DATE_SOURCE}|${YEARLESS_DMY}${YEARLESS_SUFFIX})`;
-  const CHOICE_ELEMENT = String.raw`(?:${TEXTUAL_DATE_SOURCE}|\d{1,2}(?!\d))`;
+  const CHOICE_ELEMENT = String.raw`(?:${TEXTUAL_DATE_SOURCE}|${DAY_YEAR}|\d{1,2}(?!\d))`;
   const CHOICE_MEMBER = `${CHOICE_ELEMENT}(?:${DATE_LIST_SEPARATOR_SOURCE}${CHOICE_ELEMENT})*`;
   const LED_DATE_LIST = `(?:${CALENDAR_DATE_SOURCE}|${SHARED_MONTH})${DATE_LIST_TAIL}`;
   const UNANCHORED_YEARFUL_DATE_LIST_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${YEARFUL_SLASH_DATE_SOURCE}|${YEARFUL_TEXTUAL_DATE_SOURCE})(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
@@ -159,7 +164,7 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     "iu"
   );
   const DATE_COMPONENT_RE = new RegExp(
-    `${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE}|\\d{1,2}`,
+    String.raw`${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DMY_DATE_SOURCE}|${TEXTUAL_MDY_DATE_SOURCE}|${YEARLESS_DMY}${YEARLESS_SUFFIX}|${MD_HEAD}|(${DAY_YEAR})|\d{1,2}`,
     "giu"
   );
   // Stock month words use their declared boundaries. Registered forms may
@@ -197,7 +202,9 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
 }
 const DEFAULT_DATE_LEXICON = compileMedicationDateLexicon({});
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
-const NUMERIC_DATE_RE = /^(\d{1,2})([/-])(\d{1,2})(?:\2(\d{2,4}))?$/u;
+// NUMERIC_DATE_SOURCE has already required matching separators. Read the
+// fields directly, including numeric dates sliced out of a Thai run.
+const NUMERIC_DATE_RE = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/u;
 
 function dateLexicalFeatures(locale: string): MedicationDateLexicalFeatures {
   return getMedicationLexerLocalePack(locale)?.dateLexicalFeatures ?? DEFAULT_DATE_LEXICON;
@@ -398,9 +405,21 @@ interface NumericDatePart {
 
 function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFeatures): { parts: NumericDatePart[]; effectiveEnd: number } {
   const parts: NumericDatePart[] = [];
+  let monthHead: NumericDatePart | undefined;
   lexicon.components.lastIndex = 0;
   for (let match = lexicon.components.exec(listText); match; match = lexicon.components.exec(listText)) {
     const text = match[0];
+    if (match[1]) {
+      if (!monthHead) break;
+      // Resolve the calendar once on its closing day. Earlier days
+      // borrow that result just as in a day-first list.
+      parts.push({ sourceText: text, start: match.index, end: match.index + text.length,
+        namedMonth: true, month: monthHead.month, day: parseInt(text, 10),
+        year: Number(text.slice(-4)), yearDigits: 4, yearWasExplicit: true });
+      monthHead.month = undefined;
+      monthHead = undefined;
+      continue;
+    }
     const iso = text.match(ISO_DATE_RE);
     const full = iso ? null : text.match(NUMERIC_DATE_RE);
     const textualDmy = text.match(lexicon.textualDmy);
@@ -422,10 +441,10 @@ function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFe
         : full
         ? {
             day: Number(full[1]),
-            month: Number(full[3]),
-            year: full[4] !== undefined ? Number(full[4]) : undefined,
-            yearDigits: full[4]?.length,
-            yearWasExplicit: full[4] !== undefined
+            month: Number(full[2]),
+            year: full[3] !== undefined ? Number(full[3]) : undefined,
+            yearDigits: full[3]?.length,
+            yearWasExplicit: full[3] !== undefined
           }
         : textualDmy && textualMonth !== undefined
           ? {
@@ -445,6 +464,8 @@ function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFe
               }
             : { day: Number(text), yearWasExplicit: false })
     });
+    const part = parts[parts.length - 1];
+    if (part.month !== undefined) monthHead = textualMdy && !part.yearWasExplicit ? part : undefined;
   }
   if (!parts.length) return { parts, effectiveEnd: 0 };
 

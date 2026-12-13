@@ -320,11 +320,24 @@ describe("hasUntranslatedText", () => {
       expect(hasUntranslatedText(input, "en-US")).toBe(false);
   });
 
-  it("ignores generated narrative fields in R5 and R6", () => {
+  it("distinguishes independent wording from generated narrative in R5 and R6", () => {
     const r5 = { ...tablet(), text: "untranslated generated narrative" };
     const r6: FhirR6DosageInstruction = { renderedInstruction: "untranslated generated narrative",
       step: [{ component: [{ ...tablet(), text: "another generated summary" }] }] };
-    for (const input of [r5, [r5]]) expect(hasUntranslatedText(input, "th")).toBe(false);
+    // This literal R5 text was supplied without any projection agreement.
+    const preview = { locale: "th", realizationMode: "normalized" } as const;
+    for (const input of [r5, [r5]]) {
+      const shown = formatSig(input, "long", preview);
+      expect(shown).toContain(r5.text);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+    const generated = fresh(parseSig("Take 1 tablet orally twice daily").fhir);
+    for (const input of [generated[0], generated]) {
+      const shown = formatSig(input, "long", preview);
+      expect(shown).toContain("รับประทาน");
+      expect(shown).not.toContain("Take");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
     expect(formatSig(r6, "long", { locale: "th", realizationMode: "normalized" }))
       .toContain("untranslated generated narrative");
     expect(hasUntranslatedText(r6, "th")).toBe(true);
@@ -911,6 +924,54 @@ describe("selected rendering and translation obligations", () => {
       expect(text).not.toContain("Clinic target label");
       expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each([
+    ["Infuse 25 mL/h IV", "Infuse 25 mL/h IV"],
+    ["Infuse 25 mL/h IV for 2 hours", ""],
+    ["Infuse 20 mg in 500 mL normal saline over 4 hours", "normal saline"],
+    ["Infuse 20 mg in 500 mL over 4 hours", ""]
+  ])("audits retained infusion wording for %s", (source, retained) => {
+    const parsed = parseSig(source);
+    const course = parsed.meta.canonical.course!;
+    const wire = projectCanonicalCourse(course);
+    for (const input of [course, fresh(parsed.fhir), fresh(parsed.fhirNext), fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (retained) expect(text).toContain(retained);
+      else expect(text).not.toContain("Infuse");
+      expect(hasUntranslatedText(input, "th")).toBe(Boolean(retained));
+    }
+  });
+
+  it("recognizes a supplied translation of retained rate-only directions", () => {
+    const rate = fresh(parseSig("Infuse 5 mcg/kg/min IV").fhirNext);
+    const text = "ให้ยาทางหลอดเลือดดำ 5 ไมโครกรัมต่อกิโลกรัมต่อนาที";
+    const component = rate.step![0].component![0];
+    component._text = withPrimitiveTranslation(component._text, "th", text);
+    const native = importCanonicalCourse(rate), wire = projectCanonicalCourse(native);
+    for (const input of [rate, native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(text);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+  });
+
+  it("checks an independent infusion restriction beside a complete rate and duration", () => {
+    const english = "Infuse only through the existing line";
+    const thai = "ให้ยาผ่านสายเดิมเท่านั้น";
+    for (const translated of [false, true]) {
+      const supplied: FhirR6DosageInstruction = { step: [{ component: [{
+        text: english,
+        _text: translated ? withPrimitiveTranslation(undefined, "th", thai) : undefined,
+        doseAndRate: [{ rateQuantity: { value: 30, unit: "mL/h" } }],
+        timing: { repeat: { duration: 2, durationUnit: FhirPeriodUnit.Hour } }
+      }] }] };
+      const native = importCanonicalCourse(supplied), wire = projectCanonicalCourse(native);
+      for (const input of [supplied, native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+        const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(text).toContain(translated ? thai : english);
+        expect(hasUntranslatedText(input, "th"), text).toBe(!translated);
+      }
     }
   });
 

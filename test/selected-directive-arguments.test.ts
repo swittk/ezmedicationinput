@@ -366,3 +366,27 @@ it("applies a conditional hold to only its selected branch of a prepared drink",
     }
   }
 });
+
+it.each([
+  ["Rinse mouth. Take 5 mL in the morning on Tuesday.", "en", 5],
+  ["Shake well. Apply 2 mL to the wound in the morning on Tuesday.", "en", 2],
+  ["เขย่าขวด แล้วรับประทาน 5 มล ตอนเช้าในวันอังคาร", "th", 5]
+] as const)("preserves the measured recipient's day and event in %s", (source, locale, amount) => {
+  const parsed = parseSig(source, { locale });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  const clock = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00" } };
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: amount, unit: "mL" });
+    expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["MORN"], dayOfWeek: ["tue"] });
+    expect(nextDueDoses(input, { ...clock, limit: 2 })).toEqual([
+      "2027-01-05T08:00:00+00:00", "2027-01-12T08:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...clock, durationValue: 7, durationUnit: FhirPeriodUnit.Day, dosage: input }))
+      .toMatchObject({ totalUnits: amount, unit: "mL" });
+  }
+});

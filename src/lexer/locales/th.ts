@@ -39,8 +39,9 @@ import lexicalSource, {
   clockSuffixSequences as fixedLexicalClockSuffixSequences
 } from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
-import { hasRegisteredMedicationSurfaceCallbacks, intlMedicationWordSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
-import { declaredDoseUnitAt, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt, parseClockAt,
+import { intlMedicationWordSegmenter, registerMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
+import { declaredDoseUnitAt, DOSE_COMPARATOR_PREFIXES, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, FREQUENCY_NUMBER_WORDS_DATA,
+  doseComparatorNumberAt, parseClockAt,
   ACTION_SEQUENCE_MARKERS, ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, CLOCK_LEAD_TOKENS } from "../../hpsg/lexical-classes";
 
@@ -100,6 +101,22 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
   }
 }
 
+// A declared calendar marker supplies its own word boundaries, even
+// when the platform splits one part of the marker into smaller words.
+const calendarMarkerParts = new Map<string, readonly string[]>();
+for (const { parts } of lexicalSource.openEndedMarkers) {
+  if (parts.length > 1) calendarMarkerParts.set(parts.join(""), parts);
+}
+
+function phraseSegments(parts: readonly string[]): MedicationSurfaceSegment[] {
+  let index = 0;
+  return parts.map(segment => {
+    const start = index;
+    index += segment.length;
+    return { segment, index: start };
+  });
+}
+
 /** A complete known phrase or a unique cover of registered words can
  * supply the lexical cuts that a general word breaker omits. */
 function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) => MedicationSurfaceSegment[] {
@@ -151,15 +168,8 @@ function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) =
   let maxLength = 0;
   for (const word of words) maxLength = Math.max(maxLength, word.length);
   return (text, run, offset = 0) => {
-    const exact = phrases.get(text);
-    if (exact) {
-      let index = 0;
-      return exact.map(segment => {
-        const start = index;
-        index += segment.length;
-        return { segment, index: start };
-      });
-    }
+    const exact = calendarMarkerParts.get(text) ?? phrases.get(text);
+    if (exact) return phraseSegments(exact);
     const whole = [{ segment: text, index: 0 }];
     if (words.has(text)) return whole;
     // Positive values are the successor of a unique cover, -1 is ambiguous,
@@ -215,6 +225,8 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
   if (!platform) return lexicalThaiSegmenter();
   let lexical: ReturnType<typeof lexicalThaiSegmenter> | undefined;
   return (text: string): Iterable<MedicationSurfaceSegment> => {
+    const marker = calendarMarkerParts.get(text);
+    if (marker) return phraseSegments(marker);
     const original = platform(text);
     if (text.length < 2) return original;
     const parts: MedicationSurfaceSegment[] = [];
@@ -258,7 +270,7 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
   };
 }
 
-registerNativeMedicationSurfaceSegmenter({
+registerMedicationSurfaceSegmenter({
   locale: "th", script: /[\u0E00-\u0E7F]/u, segment: thaiWordSegmenter(intlMedicationWordSegmenter("th"))
 });
 
@@ -291,6 +303,31 @@ function clockGovernorBoundary(tokens: readonly LexToken[], index: number, input
   }
 }
 
+/** A word breaker can cross the boundary between a distributive
+ * period and its comparator. Restore the cut only for a complete
+ * registered comparison followed by a cardinal. */
+function distributiveComparison(tokens: readonly LexToken[], index: number, input: string) {
+  const previous = tokens[index - 1], token = tokens[index];
+  if (previous?.sourceEnd !== token.sourceStart) return;
+  const period = LOCALE_PHRASES_BY_FIRST_WORD.get(previous.lower)?.find(p => p.distributivePeriod &&
+    p.parts.length === 2 && token.lower.length > p.parts[1].length && token.lower.startsWith(p.parts[1]));
+  if (!period) return;
+  const split = token.sourceStart + period.parts[1].length;
+  for (const [word, entries] of DOSE_COMPARATOR_PREFIXES) {
+    if (!input.startsWith(word, split) || !entries.some(entry => entry.words.length === 1)) continue;
+    const end = split + word.length;
+    let last = index;
+    while (tokens[last].sourceEnd < end && tokens[last + 1]?.sourceStart === tokens[last].sourceEnd) last++;
+    const count = tokens[last + 1];
+    if (tokens[last].sourceEnd !== end || !count || count.kind !== LexKind.Number &&
+        !FREQUENCY_NUMBER_WORDS_DATA[canonicalLocaleLexeme(count.lower) ?? count.lower]) continue;
+    const parts = tokens.slice(index, last + 1);
+    parts[0] = fragmentToken(token, input, split, token.sourceEnd);
+    return { particle: fragmentToken(token, input, token.sourceStart, split),
+      operator: mergeSourceSpan(parts, 0, parts.length - 1, input), last };
+  }
+}
+
 /** Intermediate locale passes reuse unchanged readonly lexical objects.
  * Only final normalization emits independently owned tokens before reindexing;
  * avoiding repeated spreads is safe because no intermediate pass mutates them.
@@ -301,6 +338,12 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[], input: string
     const token = tokens[i];
     if (token.kind !== LexKind.Word || isKnownThaiDomainTerm(token.lower)) {
       result.push(token);
+      continue;
+    }
+    const comparison = distributiveComparison(tokens, i, input);
+    if (comparison) {
+      result.push(comparison.particle, comparison.operator);
+      i = comparison.last;
       continue;
     }
     const boundary = clockGovernorBoundary(tokens, i, input);
@@ -441,12 +484,12 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
 }
 
 /** A leading numeral can leave a whole run outside script segmentation.
- * Reuse the native word boundaries only when the initial words realize
+ * Use the registered word boundaries only when the initial words name
  * a clinical unit. Keep unknown runs and invalid fractions intact. */
 function segmentedQuantityAt(token: LexToken, input: string, options?: ParseOptions): LexToken[] | undefined {
   if (token.kind !== LexKind.Word || !/^[0-9.]/u.test(token.original)) return undefined;
   const number = /^(?:[0-9]+\/[0-9]+|[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?=[\u0E00-\u0E7F])/u.exec(token.original);
-  if (!number || hasRegisteredMedicationSurfaceCallbacks()) return undefined;
+  if (!number) return undefined;
   const value = medicationNumberValue(number[0]);
   if (value === undefined) return undefined;
   const suffix = token.original.slice(number[0].length);
@@ -484,18 +527,35 @@ function clockSuffixMatches(
   return true;
 }
 
+function governsClock(lead: string): boolean {
+  const relation = resolveActionRelationSurface(lead);
+  return CLOCK_LEAD_TOKENS.has(lead) || relation === "before" || relation === "after";
+}
+
 function attachedClockParts(tokens: readonly LexToken[], index: number, input: string): LexToken[] | undefined {
   const token = tokens[index];
-  if (token.kind !== LexKind.Word || token.canonical || !/^[0-9๐-๙]/u.test(token.original)) return undefined;
+  if (token.kind !== LexKind.Word || token.canonical) return;
+  const digit = token.original.search(/[0-9๐-๙]/u);
+  if (digit < 0) return;
+  // A relative governor can be fused to a whole hour. The same
+  // registered suffix is required whether attached or separated.
+  const start = token.sourceStart + digit;
+  const prefix = token.lower.slice(0, digit);
+  if (prefix && !governsClock(canonicalLocaleLexeme(prefix) ?? prefix)) return;
+  const lead = digit ? fragmentToken(token, input, token.sourceStart, start) : undefined;
+  if (lead && /^[0-9๐-๙]{1,2}$/u.test(token.original.slice(digit)) && tokens[index + 1] &&
+      fixedLexicalClockSuffixSequences.some(parts =>
+      clockSuffixMatches(tokens, index + 1, tokens[index + 1], parts)))
+    return [lead, fragmentToken(token, input, start, token.sourceEnd)];
   for (const suffix of fixedLexicalClockSuffixSequences) {
     if (!token.lower.endsWith(suffix[0])) continue;
     const boundary = token.sourceEnd - suffix[0].length;
     const unit = fragmentToken(token, input, boundary, token.sourceEnd);
     if (!clockSuffixMatches(tokens, index, unit, suffix)) continue;
-    const time = fragmentToken(token, input, token.sourceStart, boundary);
+    const time = fragmentToken(token, input, start, boundary);
     unit.clockSuffixLength = suffix.length;
     if (parseClockAt([time, unit, ...tokens.slice(index + 1, index + suffix.length)], 0))
-      return [time, unit];
+      return lead ? [lead, time, unit] : [time, unit];
   }
   return undefined;
 }
@@ -580,8 +640,10 @@ function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): r
       token.kind === LexKind.Word && !token.canonical &&
       /^([0-9๐-๙]*)([^0-9๐-๙]+)([0-9๐-๙]{1,2})$/u.exec(token.original);
     const link = fields && (canonicalLocaleLexeme(fields[2]) ?? fields[2]);
+    // A registered governor and a directly attached hour are separate
+    // lexemes. Keep their original offsets for the ordinary clock reader.
     if (fields && link && (RANGE_CONNECTORS.has(link) || ACTION_COORDINATION_CONNECTORS.has(link) ||
-        !fields[1] && CLOCK_LEAD_TOKENS.has(link))) {
+        !fields[1] && governsClock(link))) {
       const start = token.sourceStart + fields[1].length, stop = start + fields[2].length;
       result ??= tokens.slice(0, i);
       if (fields[1]) result.push(fragmentToken(token, input, token.sourceStart, start));
@@ -605,11 +667,16 @@ function thaiDigitClockAt(
   const matched = /^[0-9๐-๙]{1,2}(?::[0-9๐-๙]+|\.[0-9๐-๙]{2})(?::[0-9๐-๙]+)*(?:\.[0-9๐-๙]+)?(?![0-9๐-๙:]|\.[0-9๐-๙])/u.exec(input.slice(at));
   if (!matched) return;
   if (!/[๐-๙]/u.test(matched[0])) {
-    // Only join ASCII digits if splitting a Thai connector has just
-    // exposed their hour. Keep already licensed times unchanged.
     const previous = tokens[start - 1];
-    if (!first.derived || !previous?.derived || previous.sourceEnd !== at ||
-        first.sourceEnd !== at + matched[0].search(/[:.]/u) ||
+    if (!previous || previous.sourceEnd !== at) return;
+    // A word breaker can split the individual digits of an hour after
+    // a clock lead. Join the contiguous colon fields before interpreting
+    // the first digit as a separate amount.
+    const hourEnd = at + matched[0].search(/[:.]/u);
+    if (first.sourceEnd < hourEnd && input[hourEnd] === ":") {
+      const lead = previous.canonical ?? canonicalLocaleLexeme(previous.lower) ?? previous.lower;
+      if (!governsClock(lead)) return;
+    } else if (!first.derived || !previous.derived || first.sourceEnd !== hourEnd ||
         !previous.surfaceIndices.some(i => first.surfaceIndices.indexOf(i) >= 0)) return;
   }
   const stop = at + matched[0].length;
@@ -624,7 +691,10 @@ function thaiDigitClockAt(
   if (attached || !matched[0].includes(":")) {
     const cursor = attached ? end : end + 1;
     const unit = attached ? fragmentToken(last, input, stop, last.sourceEnd) : tokens[cursor];
-    if (!unit || !fixedLexicalClockSuffixSequences.some(parts =>
+    if (!unit) return;
+    const connector = attached && matched[0].includes(":") &&
+      ACTION_COORDINATION_CONNECTORS.has(canonicalLocaleLexeme(unit.lower) ?? unit.lower);
+    if (!connector && !fixedLexicalClockSuffixSequences.some(parts =>
         clockSuffixMatches(tokens, cursor, unit, parts))) return;
     if (attached) suffix = unit;
   }
@@ -698,10 +768,16 @@ function daypartClockAt(tokens: readonly LexToken[], start: number, input: strin
   if (parseClockAt([clock], 0)) return { clock, last };
 }
 
-function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
-  const hasDaypartClock = /โมง[ \t]*(?:เช้า|เย็น)/u.test(input);
+function splitThaiQuantityTokens(
+  tokens: readonly LexToken[], input: string, options?: ParseOptions, clockSuffixProbe = false
+): LexToken[] {
+  if (!tokens.length) return [];
+  // Bound only the presence checks. Token construction still uses absolute
+  // source positions against the full instruction supplied by the caller.
+  const window = clockSuffixProbe ? input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd) : input;
+  const hasDaypartClock = /โมง[ \t]*(?:เช้า|เย็น)/u.test(window);
   if (hasDaypartClock) tokens = splitDaypartHours(tokens, input);
-  const hasDigitClock = input.includes(":") || /[๐-๙]/u.test(input) && input.includes(".");
+  const hasDigitClock = window.includes(":") || /[๐-๙]/u.test(window) && window.includes(".");
   if (hasDigitClock) tokens = splitThaiClockConnectors(tokens, input);
   const result: LexToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
@@ -899,6 +975,7 @@ function mergePhrase(
   );
   if (phrase.unitDenominator) token.unitDenominator = true;
   if (phrase.countedFrequency) token.countedFrequency = true;
+  if (phrase.distributivePeriod) token.distributivePeriod = true;
   return token;
 }
 
@@ -1166,20 +1243,23 @@ function splitTokensAtRecognizedThaiDateBoundaries(
   }
   if (!cuts.size) return tokens.slice();
 
+  // Numeric cuts are shared by all tokens in this source. Advance by
+  // start so overlapping token readings can still use the same cuts.
+  const ordered = [...cuts].sort((left, right) => left - right);
   const output: LexToken[] = [];
+  let first = 0;
   for (const token of tokens) {
-    const boundaries = [...cuts]
-      .filter(cut => token.sourceStart < cut && cut < token.sourceEnd)
-      .sort((left, right) => left - right);
-    if (!boundaries.length) {
+    while (first < ordered.length && ordered[first] <= token.sourceStart) first++;
+    if (first === ordered.length || ordered[first] >= token.sourceEnd) {
       output.push({ ...token });
       continue;
     }
     let start = token.sourceStart;
-    for (const end of [...boundaries, token.sourceEnd]) {
-      if (end > start) output.push(fragmentToken(token, input, start, end));
-      start = end;
+    for (let index = first; index < ordered.length && ordered[index] < token.sourceEnd; index++) {
+      output.push(fragmentToken(token, input, start, ordered[index]));
+      start = ordered[index];
     }
+    output.push(fragmentToken(token, input, start, token.sourceEnd));
   }
   for (let index = 0; index < output.length; index++) output[index].index = index;
   return output;
@@ -1189,7 +1269,8 @@ function splitTokensAtRecognizedThaiDateBoundaries(
  * instead select that fraction ("ครึ่งวัน"), and a joined opaque word keeps
  * its full source without donating a fractional dose. */
 function foldThaiPostunitFraction(
-  tokens: LexToken[], end: number, fraction: LexToken, following: LexToken | undefined, input: string
+  tokens: LexToken[], end: number, fraction: LexToken, following: LexToken | undefined, input: string,
+  pairedStart?: number
 ): boolean {
   if (end < 2) return false;
   const whole = tokens[end - 2], unit = tokens[end - 1];
@@ -1202,6 +1283,7 @@ function foldThaiPostunitFraction(
     const next = following.canonical ?? following.lower;
     if (isClinicalNumericUnit(next) || INSTRUCTION_DURATION_UNITS.has(next)) return false;
     if (fraction.sourceEnd === following.sourceStart && following.kind !== LexKind.Separator &&
+        !(elapsed && pairedStart === end - 3 && thaiDurationBridge(following)) &&
         !FREQUENCY_ADVERB_UNITS_DATA.has(next) && !TIMING_ABBREVIATIONS[next] && !EVENT_TIMING_TOKENS[next] &&
         !EVERY_INTERVAL_TOKENS_DATA.has(next) && !RANGE_CONNECTORS.has(next) && !ACTION_SEQUENCE_MARKERS.has(next)) {
       const relation = resolveActionRelationSurface(next);
@@ -1239,6 +1321,11 @@ function thaiRangeNumber(token: LexToken): boolean {
 }
 
 /** A numeric duration licenses the range sense of the ambiguous Thai relation. */
+function thaiDurationBridge(connector: LexToken): boolean {
+  const bridge = connector.canonical ?? connector.lower;
+  return bridge === "and" || bridge === "with" && connector.lower === "กับ" || RANGE_CONNECTORS.has(bridge);
+}
+
 function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   const lowerComplement = tokens[start + 2];
   if (!lowerComplement) return;
@@ -1248,22 +1335,22 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   const upper = tokens[connectorIndex + 1];
   const unit = tokens[connectorIndex + 2];
   if (!connector || !upper || !unit) return;
-  const bridge = connector.canonical ?? connector.lower;
-  const pairedWith = bridge === "with" && connector.lower === "กับ";
-  if ((bridge !== "and" && !pairedWith && !RANGE_CONNECTORS.has(bridge)) || !thaiRangeNumber(upper) ||
+  if (!thaiDurationBridge(connector) || !thaiRangeNumber(upper) ||
       !INSTRUCTION_DURATION_UNITS.has(unit.canonical ?? unit.lower)) return;
   tokens[start].canonical = "between";
   connector.canonical = "and";
 }
 
-export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
+export function applyThaiLocaleLexicon(
+  tokens: readonly LexToken[], input: string, options?: ParseOptions, clockSuffixProbe = false
+): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
   // structural numeric-date token split. Ordinary Thai SIGs skip the date
   // list scanner; English textual dates contain no numeric token cuts here.
-  const dateBounded = /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
+  const dateBounded = !clockSuffixProbe && /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
     ? splitTokensAtRecognizedThaiDateBoundaries(tokens, input, { locale: "th" })
     : tokens;
-  const quantities = splitThaiQuantityTokens(dateBounded, input, options);
+  const quantities = splitThaiQuantityTokens(dateBounded, input, options, clockSuffixProbe);
   const prepared = splitThaiGrammarPrefixTokens(splitClockLinks(quantities, input), input);
   const normalized: LexToken[] = [];
   let cursor = 0;
@@ -1340,7 +1427,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   let durationRangeStarts: number[] | undefined;
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
-    if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input)) continue;
+    if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input,
+        durationRangeStarts?.[durationRangeStarts.length - 1])) continue;
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;

@@ -586,6 +586,7 @@ const NATIVE_HPSG_TYPES: HpsgTypeDefinition[] = [
     PHASE_BOUNDARY: { valueType: "boolean" }, IMPLICIT: { valueType: "boolean" },
     CONDITION: { valueType: "instruction-condition-daughter-feature" }, CADENCE_DONOR: { valueType: "number" },
     PRN_AMOUNT_ELLIPSIS: { valueType: "boolean" },
+    REPEATED_ADMINISTRATION: { valueType: "selected-action-feature" },
     RECIPIENT_DOMAIN: { valueType: "recipient-domain-feature" }
   } },
   { name: "recipient-domain-feature", parents: ["top"], features: {

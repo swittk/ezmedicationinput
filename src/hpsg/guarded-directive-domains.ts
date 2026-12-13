@@ -1,3 +1,4 @@
+import { preparedRecipientDomains } from "./procedure-sequence-domains";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { selectedDirectiveDomains } from "./directive-domains";
@@ -12,44 +13,58 @@ function matchesGuardExtent(g: { sourceStart: number; sourceEnd: number }, port:
   return g.sourceStart === port.low && (g.sourceEnd === port.high || g.sourceEnd === port.delimiterEnd);
 }
 
-function sourceGroundedGuard(context: HpsgClauseContext, starts: Daughters, start: number,
-  ports: readonly (Port | undefined)[]): Guard | undefined {
-  let result: Guard | undefined, fallback: Guard | undefined, fallbackAmbiguous = false;
-  for (const { sign } of starts[start] ?? []) {
-    const g = sign?.synsem.valence.instructionCondition;
-    if (!sign || !g?.predicate || g.alternative || g.restrictive || g.calendarDayCondition ||
-        !(("coding" in g.predicate && g.predicate.coding) ||
-          g.clinicalCondition?.kind === "state" && g.clinicalCondition.expected === true &&
-          g.predicate.span?.end === g.sourceEnd) ||
-        g.sourceStart !== context.tokens[start].sourceStart ||
-        g.sourceEnd !== context.tokens[sign.span.end - 1].sourceEnd) continue;
-    let next = sign.span.end;
-    if (!ports[next]) {
-      // A typed implicit sequence delimiter may be part of the guard's
-      // interface. It must select the same adjacent finite Action port;
-      // the guard itself still owns only its authored predicate span.
-      for (const { sign: delimiter } of starts[next] ?? []) {
-        const links = delimiter?.synsem.cont.instructionRelationMarkers;
-        if (delimiter?.type !== "connector-sign" || !ports[delimiter.span.end] ||
-            links?.length !== 1 || links[0].kind !== AdviceRelation.Then || !links[0].implicit ||
-            delimiter.synsem.cont.coordinationMarker && !delimiter.synsem.cont.coordinationMarker.implicit) continue;
-        if (next !== sign.span.end && next !== delimiter.span.end) return;
-        next = delimiter.span.end;
+// The selected Action ports are fixed before guard resolution. Index
+// their incoming implicit delimiters by the authored predicate end.
+// Distinct connectors with the same port agree. Two different ports
+// make this cut ambiguous even when another predicate is also available.
+function sourceGroundedGuards(context: HpsgClauseContext, starts: Daughters,
+  ports: readonly (Port | undefined)[]) {
+  const after: number[] = [];
+  const guards: (Guard | null)[] = [];
+  function destination(end: number): number {
+    if (ports[end]) return end;
+    if (after[end] !== undefined) return after[end];
+    let next = 0;
+    for (const { sign } of starts[end] ?? []) {
+      if (sign?.type !== "connector-sign" || !ports[sign.span.end]) continue;
+      const { instructionRelationMarkers: links, coordinationMarker: marker } = sign.synsem.cont;
+      if (links?.length !== 1 || links[0].kind !== AdviceRelation.Then || !links[0].implicit ||
+          marker && !marker.implicit) continue;
+      if (next && next !== sign.span.end) return after[end] = -1;
+      next = sign.span.end;
+    }
+    return after[end] = next;
+  }
+  function select(start: number): Guard | undefined {
+    let result: Guard | undefined, fallback: Guard | undefined, fallbackAmbiguous = false;
+    for (const { sign } of starts[start] ?? []) {
+      const g = sign?.synsem.valence.instructionCondition;
+      if (!sign || !g?.predicate || g.alternative || g.restrictive || g.calendarDayCondition ||
+          !(("coding" in g.predicate && g.predicate.coding) ||
+            g.clinicalCondition?.kind === "state" && g.clinicalCondition.expected === true &&
+            g.predicate.span?.end === g.sourceEnd) ||
+          g.sourceStart !== context.tokens[start].sourceStart ||
+          g.sourceEnd !== context.tokens[sign.span.end - 1].sourceEnd) continue;
+      const next = destination(sign.span.end);
+      if (next < 0) return;
+      if (!next) continue;
+      const selected: Guard = { start, end: next, low: g.sourceStart, high: g.sourceEnd,
+        delimiterEnd: next > sign.span.end ? context.tokens[next - 1].sourceEnd : undefined };
+      if ("coding" in g.predicate && g.predicate.coding) {
+        if (result && result.end !== next) return;
+        result = selected;
+      } else {
+        if (fallback && fallback.end !== next) fallbackAmbiguous = true;
+        fallback = selected;
       }
     }
-    if (!ports[next]) continue;
-    const selected: Guard = { start, end: next, low: g.sourceStart, high: g.sourceEnd,
-      delimiterEnd: next > sign.span.end ? context.tokens[next - 1].sourceEnd : undefined };
-    if ("coding" in g.predicate && g.predicate.coding) {
-      if (result && result.end !== next) return;
-      result = selected;
-    } else {
-      if (fallback && fallback.end !== next) fallbackAmbiguous = true;
-      fallback = selected;
-    }
+    if (result && fallback && fallback.end < result.end) return;
+    return result ?? (fallbackAmbiguous ? undefined : fallback);
   }
-  if (result && fallback && fallback.end < result.end) return;
-  return result ?? (fallbackAmbiguous ? undefined : fallback);
+  return (start: number): Guard | undefined => {
+    if (guards[start] === undefined) guards[start] = select(start) ?? null;
+    return guards[start] ?? undefined;
+  };
 }
 
 function temporalSyntax(sign: HpsgSign): boolean {
@@ -65,6 +80,106 @@ function temporalSyntax(sign: HpsgSign): boolean {
     (event.kind !== "phrase" || event.selection.daughters[0].nominal.kind !== "qualified-meal");
 }
 
+/** A single condition may select several withholding Actions on a
+ * complete measured directive. Their Objects and Durations belong to
+ * the individual heads. Only the coordinated warning can choose the
+ * actual recipients. */
+function coordinatedRestrictions(context: HpsgClauseContext, starts: Daughters) {
+  const { tokens, limit } = context;
+  const head = starts[0]?.find(d => d.sign?.synsem.head.method)?.sign;
+  const source = head?.synsem.valence.instructionActions;
+  if (!head || source?.length !== 1) return;
+  const owner = selectedActionOrigin(source[0]);
+  if (owner.span.end >= tokens[limit - 1].sourceEnd || !owner.args.some(a => a.role === AdviceArgumentRole.Time)) return;
+  const dose = starts[head.span.end]?.find(({ sign }) => sign?.synsem.head.dose?.actionBinding)?.sign;
+  const binding = dose?.synsem.head.dose?.actionBinding;
+  if (!binding || binding.preparation || selectedActionOrigin(binding.frame) !== owner) return;
+  let pivot = head.span.end;
+  while (pivot < limit && tokens[pivot - 1].sourceEnd < owner.span.end) pivot++;
+  const boundary = starts[pivot]?.length === 1 && starts[pivot]![0].sign;
+  if (!boundary || boundary.type !== "connector-sign" || tokens[pivot - 1].sourceEnd !== owner.span.end ||
+      boundary.synsem.cont.instructionRelationMarkers?.length !== 1 ||
+      !boundary.synsem.cont.instructionRelationMarkers[0].implicit) return;
+  const start = boundary.span.end;
+  if (!starts[start]?.some(d => d.sign?.synsem.valence.instructionCondition)) return;
+  const ports: (Port | undefined)[] = [];
+  const targets = new Map<AdviceFrame, string>();
+
+  for (let i = start; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    const v = sign.synsem.valence, w = v.instructionWithholding?.[0];
+    if (!v.instructionActions?.length) continue;
+    if (v.instructionActions.length !== 1 || v.instructionWithholding?.length !== 1 || !w ||
+        w.requiresNegation || w.adviceOnly || w.calendarAdviceOnly || w.target.when?.length !== 1 ||
+        w.target.dose || w.target.site || w.target.quantifier || w.target.members || w.target.hasUnconsumedSource) return;
+    const action = selectedActionOrigin(w.frame);
+    if (action.span.start !== tokens[i].sourceStart || action !== selectedActionOrigin(v.instructionActions[0]) ||
+        action.modality || action.polarity || action.args.some(a => a.role !== AdviceArgumentRole.Object &&
+          a.role !== AdviceArgumentRole.Duration)) return;
+    const prior = ports[i];
+    if (prior && prior.origin !== action) return;
+    if (tokens[sign.span.end - 1].sourceEnd === action.span.end) {
+      ports[i] = { start: i, end: sign.span.end, origin: action };
+      targets.set(action, w.target.when[0]);
+    }
+  }
+  if (targets.size < 2) return;
+  const guard = sourceGroundedGuards(context, starts, ports)(start);
+  if (!guard) return;
+  const predicates = new Set<NonNullable<HpsgSynsem["valence"]["instructionCondition"]>>();
+  for (const { sign } of starts[start] ?? []) {
+    const g = sign?.synsem.valence.instructionCondition;
+    if (g && matchesGuardExtent(g, guard)) predicates.add(g);
+  }
+  let pos = guard.end, count = 0;
+  for (;;) {
+    const port = ports[pos];
+    if (!port || port.end <= pos) return;
+    count++;
+    pos = port.end;
+    const link = starts[pos]?.find(d => d.sign?.type === "connector-sign")?.sign;
+    if (pos === limit || link?.span.end === limit && link.synsem.cont.instructionRelationMarkers?.[0].implicit) break;
+    if (link?.synsem.cont.coordinationMarker?.coordination !== "conjunction" ||
+        link.synsem.cont.coordinationMarker.implicit || link.span.end <= pos) return;
+    pos = link.span.end;
+  }
+  if (targets.size !== count) return;
+  const admits = (i: number, j: number) => {
+    if (j <= pivot) return true;
+    if (i < pivot) return !i && j >= pos;
+    if (i === pivot) return j === pos;
+    if (i < guard.end) return j <= guard.end || i === start && j === pos;
+    return j <= pos;
+  };
+  return {
+    admits, admitsStaged: admits,
+    unrestricted: (i: number, j: number) => j <= pivot || i >= guard.end && j <= pos,
+    owns(root: HpsgSign) {
+      const u = root.synsem.cont.utterance;
+      if (!u || u.pending) return false;
+      const seen = new Set<AdviceFrame>();
+      for (const { synsem: s } of u.members) {
+        const actual = s.head.dose?.actionBinding;
+        if (actual?.argument !== binding.argument || selectedActionOrigin(actual.frame) !== owner) return false;
+        for (const scope of s.cont.scopedAdministrations ?? []) {
+          const condition = scope.condition;
+          if (!condition.predicateDaughter || !predicates.has(condition.predicateDaughter)) return false;
+          for (const action of condition.boundWithholdingActions ?? []) {
+            const origin = selectedActionOrigin(action), when = targets.get(origin);
+            if (!when || seen.has(origin) || s.head.schedule?.when?.[0] !== when) return false;
+            const target = s.cont.clinicalAdjunct?.conditionTarget;
+            const bounded = origin.args.some(a => a.role === AdviceArgumentRole.Duration);
+            if (bounded !== !!target?.durationBounded || bounded &&
+                !target?.sourceActionRanges?.some(r => r.start === origin.span.start && r.end === origin.span.end)) return false;
+            seen.add(origin);
+          }
+        }
+      }
+      return seen.size === targets.size;
+    }
+  };
+}
+
 // A native directive domain may begin with a typed guard; its selected
 // Action and local Event are the ports. Both shared and separate conditions
 // remain live. When the selected root cannot prove both authored directive
@@ -72,6 +187,8 @@ function temporalSyntax(sign: HpsgSign): boolean {
 export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daughters, registered = false) {
   const { tokens, limit } = context;
   if (!tokens[0]) return;
+  const restrictions = coordinatedRestrictions(context, starts);
+  if (restrictions) return restrictions;
   const ports: (Port | undefined)[] = new Array(limit);
   const temporal = new Uint8Array(limit + 1);
   const measured: { start: number; end: number; value: number; unit: string }[] = [];
@@ -96,6 +213,9 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
         if (!schedules.some(x => x.start === i && x.end === sign.span.end && x.period === schedule.period && x.unit === schedule.periodUnit))
           schedules.push({ start: i, end: sign.span.end, period: schedule.period, unit: schedule.periodUnit });
       }
+      // Only one measured successor with one cadence can discharge
+      // this dependency. Once there are two, no later sign can undo it.
+      if (measured.length > 1 || schedules.length > 1) return;
       const event = c.eventSyntax;
       // All lexical requests have already run. A registered Action adapter
       // can still be consulted while composing a Material, meal, measured
@@ -127,14 +247,15 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     }
   }
   for (let i = 0; i < limit; i++) if (ports[i] && !temporal[ports[i]!.end] && !ports[i]!.quantity) ports[i] = undefined;
-  const firstGuard = sourceGroundedGuard(context, starts, 0, ports);
+  const guardAt = sourceGroundedGuards(context, starts, ports);
+  const firstGuard = guardAt(0);
   const left = ports[firstGuard?.end ?? 0];
   if (!left) return;
   let right: Port | undefined, rightGuard: Guard | undefined, seam = 0, seamEnd = 0;
   let requireLocal = registered;
   let coordination: "conjunction" | "disjunction" | undefined;
   for (let i = left.end + 1; i < limit; i++) {
-    const guard = firstGuard && sourceGroundedGuard(context, starts, i, ports);
+    const guard = firstGuard && guardAt(i);
     if (guard) {
       if (right && right.start !== guard.end) return;
       right = ports[guard.end];
@@ -162,7 +283,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       }
       if (!marker || (marker.coordination !== "conjunction" && marker.coordination !== "disjunction") ||
           marker.implicit || !marker.sourceRange) continue;
-      const g = sourceGroundedGuard(context, starts, sign.span.end, ports);
+      const g = guardAt(sign.span.end);
       const p = ports[g?.end ?? sign.span.end];
       if (!p) continue;
       if (marker.coordination === "disjunction" && !g) requireLocal = true;
@@ -201,29 +322,45 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   type Terminal = { cut: number; range: { start: number; end: number }; origin: AdviceFrame };
   let terminal: Terminal | undefined;
   let conflictingTerminal = false;
+  // The boundary can license a local directive even without a
+  // terminal reading. Retain that distinction and check every origin
+  // once per tail start, independently of the number of Then signs.
+  type Tail = AdviceFrame | "none" | "local" | "ambiguous";
+  const tails: Tail[] = [];
+  function terminalAt(start: number): Tail {
+    if (tails[start] !== undefined) return tails[start];
+    let origin: Tail = "none";
+    for (const { sign } of starts[start] ?? []) {
+      const directives = sign?.synsem.valence.instructionDirectives;
+      if (!sign || !directives?.length) continue;
+      if (origin === "none") origin = "local";
+      if (sign.span.end !== limit || sign.synsem.head.dose || sign.synsem.head.schedule) continue;
+      const frames = sign.synsem.valence.instructionActions;
+      if (directives.length !== 1 || frames?.length !== 1 || directives[0].frame !== frames[0] ||
+          directives[0].dependent || directives[0].complementRelation ||
+          directives[0].head.start !== tokens[start].sourceStart ||
+          frames[0].span.end !== tokens[limit - 1].sourceEnd) continue;
+      const action = selectedActionOrigin(frames[0]);
+      if (origin !== "local" && action !== origin) return tails[start] = "ambiguous";
+      origin = action;
+    }
+    return tails[start] = origin;
+  }
   if (!firstGuard) for (let i = successor.end + 1; i < limit; i++) {
     for (const { sign } of starts[i] ?? []) {
       const links = sign?.synsem.cont.instructionRelationMarkers;
       if (sign?.type === "connector-sign" && links?.length === 1 &&
-          links[0].kind === AdviceRelation.Then && !links[0].implicit && sign.span.end < limit &&
-          starts[sign.span.end]?.some(e => e.sign?.synsem.valence.instructionDirectives?.length)) {
+          links[0].kind === AdviceRelation.Then && !links[0].implicit && sign.span.end < limit) {
+        const origin = terminalAt(sign.span.end);
+        if (origin === "none") continue;
         localBoundary[i] = localBoundary[sign.span.end] = 1;
         const range = links[0].sourceRange;
         if (coordination === "disjunction" || rightGuard || range.start !== tokens[i].sourceStart ||
             range.end !== tokens[sign.span.end - 1].sourceEnd) continue;
-        for (const { sign: tail } of starts[sign.span.end] ?? []) {
-          if (!tail || tail.span.end !== limit || tail.synsem.head.dose || tail.synsem.head.schedule) continue;
-          const directives = tail.synsem.valence.instructionDirectives;
-          const frames = tail.synsem.valence.instructionActions;
-          if (directives?.length !== 1 || frames?.length !== 1 || directives[0].frame !== frames[0] ||
-              directives[0].dependent || directives[0].complementRelation ||
-              directives[0].head.start !== tokens[sign.span.end].sourceStart ||
-              frames[0].span.end !== tokens[limit - 1].sourceEnd) continue;
-          const origin = selectedActionOrigin(frames[0]);
-          if (terminal && (terminal.cut !== i || terminal.range.end !== range.end || terminal.origin !== origin))
-            conflictingTerminal = true;
-          else terminal = { cut: i, range, origin };
-        }
+        if (origin === "local") continue;
+        if (origin === "ambiguous" || terminal && (terminal.cut !== i || terminal.range.end !== range.end ||
+            terminal.origin !== origin)) conflictingTerminal = true;
+        else terminal = { cut: i, range, origin };
       }
     }
   }
@@ -431,12 +568,87 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   return domain;
 }
 
+/** An explicit consequent binds the fronted predicate to its own
+ * measured head. An independent sentence link can transport the
+ * completed condition, but an interior Time cannot select a head on
+ * its other side. Both attachments of the consequent marker stay live. */
+function independentCondition(context: HpsgClauseContext, starts: Daughters,
+  measured: (starts: Daughters, marker: HpsgSign) => AdviceFrame | undefined, head: number,
+  independent: (at: number) => boolean | undefined) {
+  const { limit, tokens } = context;
+  let marker: HpsgSign | undefined, predicate = 0, cut = 0;
+  for (let i = head - 1; i > 0; i--) {
+    if (!independent(i)) continue;
+    const row = starts[i + 1];
+    if (!row?.length) return;
+    for (const { sign } of row) {
+      const guard = sign?.synsem.valence.instructionCondition;
+      if (!sign || !guard?.predicate || guard.alternative || guard.restrictive || guard.antecedent ||
+          guard.sourceStart !== tokens[i + 1].sourceStart ||
+          guard.sourceEnd !== tokens[sign.span.end - 1].sourceEnd) return;
+      const link = starts[sign.span.end]?.find(d => d.sign?.type === "connector-sign" && d.sign.span.end === head)?.sign;
+      const relation = link?.synsem.cont.instructionRelationMarkers;
+      if (!link || marker && marker !== link || link.synsem.cont.coordinationMarker ||
+          relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then || relation[0].implicit) return;
+      marker = link;
+    }
+    cut = i;
+    predicate = i + 1;
+    break;
+  }
+  if (!marker) return;
+  const consequent = marker.span.start;
+  const owner = measured(starts, marker);
+  if (!owner || owner.span.end !== tokens[limit - 1].sourceEnd) return;
+  const method = starts[head]?.[0].sign, amount = method && starts[method.span.end]?.[0].sign;
+  const argument = amount?.synsem.head.dose?.actionBinding?.argument;
+  if (!argument) return;
+  let priorAmount = false;
+  for (let i = 0; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const { valence, cont, nonlocal } = sign.synsem;
+    if (sign.warnings?.length || nonlocal?.scopeRequirements?.length || valence.instructionReferences ||
+        cont.coordinationMarker?.coordination === "disjunction" || cont.guard || cont.condition ||
+        valence.instructionCondition && i !== predicate) return;
+    if (i < cut && sign.span.end > cut || i < head && sign.span.end > head) return;
+    if (i < cut && sign.synsem.head.dose?.unit) priorAmount = true;
+    if (i > head && (sign.synsem.head.method || sign.synsem.head.dose && sign !== amount)) return;
+    for (const frame of valence.instructionActions ?? [])
+      if (i < cut ? frame.span.end > tokens[cut - 1].sourceEnd : selectedActionOrigin(frame) !== owner) return;
+  }
+  // An elided object without an earlier measure can still depend
+  // on a dose outside its clause. It cannot close this boundary.
+  if (!priorAmount) return;
+  function admits(start: number, end: number) {
+    if (end <= cut || start >= head) return true;
+    if (start === 0) return end === predicate || end === limit;
+    if (start === cut) return end === limit;
+    return start >= predicate && (end <= head || end === limit && (start === predicate || start === consequent));
+  }
+  return {
+    admits, admitsStaged: admits,
+    unrestricted: (start: number, end: number) => end <= cut || start >= head,
+    owns(root: HpsgSign) {
+      const course = root.synsem.cont.utterance;
+      if (!course || course.pending) return false;
+      const last = course.members.length - 1, target = course.members[last];
+      const binding = target?.synsem.head.dose?.actionBinding;
+      return !!binding && binding.argument === argument && selectedActionOrigin(binding.frame) === owner &&
+        target.sourceRange.start === tokens[predicate].sourceStart && target.sourceRange.end === owner.span.end &&
+        course.links.some(link => link.kind === "independent" && link.to === last &&
+          link.sourceRange.start === tokens[cut].sourceStart && link.sourceRange.end === tokens[predicate - 1].sourceEnd) &&
+        !!target.synsem.valence.instructionConditionAntecedents?.some(g =>
+          g.sourceStart === target.sourceRange.start && g.targetStart <= owner.span.start && g.targetEnd === owner.span.end);
+    }
+  };
+}
+
 /** A separate conditional action takes its own selector and guard.
  * Keep all readings on either side of the delimiter. Only the
  * complete governed action can attach across the delimiter, and
  * the final chart has to prove the selected predicate and owner. */
 export function postposedConditionDomains(context: HpsgClauseContext, starts: Daughters,
-  measured: (starts: Daughters, marker: HpsgSign) => AdviceFrame | undefined) {
+  measured: (starts: Daughters, marker: HpsgSign) => AdviceFrame | undefined, preparedOnly = false) {
   const { limit, tokens } = context;
   const marker = (i: number) => {
     const cell = starts[i], sign = cell?.[0]?.sign;
@@ -479,8 +691,11 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
       // A following Action with its own measured argument cannot
       // donate the Time of the preceding Hold. Keep its full agenda.
       if (!condition && !successor && sign.synsem.head.method) {
+        if (preparedOnly) return;
         const link = boundary(i - 1);
-        if (!link || !(successor = measured(starts, link))) return;
+        if (!link) return end === limit ?
+          independentCondition(context, starts, measured, i, marker) : undefined;
+        if (!(successor = measured(starts, link))) return;
         end = i - 1;
         i--;
         break;
@@ -505,6 +720,38 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
   }
   if (!action || !condition || pivot < 1) return;
   const owner = selectedActionOrigin(action), guard = condition.synsem.valence.instructionCondition!;
+  if (preparedOnly) {
+    if (successor || position || !delimited || action.args.length || action.predicate.semanticClass !== "withhold-administration" ||
+        action.modality || action.polarity || guard.prnReading || starts.some(row =>
+          row?.some(({ sign }) => !sign || sign.warnings?.length || sign.synsem.cont.coordinationMarker))) return;
+    const prefix = selectedDirectiveDomains(context, starts, pivot, "guarded-preparation");
+    const preparation = prefix?.guardedPreparation;
+    if (!prefix || !preparation) return;
+    const receiver = prefix.final.origin, predicate = condition.span.start;
+    return {
+      heldDose: { selected: preparation.selected, delimiter: starts[pivot]![0].sign!,
+        closing: end < limit ? starts[end]![0].sign : undefined,
+        actionStart, predicate, guards, owner },
+      // The guarded product supplies complete readings only. Partial
+      // witnesses do not license a cut in ordinary chart competition.
+      admits: (start: number, through: number) => through > pivot || prefix.admits(start, through),
+      owns(root: HpsgSign) {
+        const members = root.synsem.cont.utterance?.members;
+        if (members && (members.length !== 1 || members[0].choice || members[0].allowance)) return false;
+        const s = members?.[0]?.synsem ?? root.synsem, binding = s.head.dose?.actionBinding;
+        const scopes = s.cont.scopedAdministrations, adj = s.cont.clinicalAdjunct;
+        if (!s.cont.scopeClosed || !binding?.preparation || !binding.administration ||
+            selectedActionOrigin(binding.frame) !== preparation.origin || selectedActionOrigin(binding.administration) !== receiver ||
+            !s.valence.site?.actionOwner || selectedActionOrigin(s.valence.site.actionOwner) !== receiver ||
+            !adj?.condition || adj.conditionTarget || adj.unresolved || scopes?.length !== 1) return false;
+        const scope = scopes[0].condition, bound = scope.boundWithholdingActions;
+        return scope.targetStart === owner.span.start && scope.targetEnd === owner.span.end &&
+          !!scope.predicateDaughter && guards.has(scope.predicateDaughter) && bound?.length === 1 &&
+          selectedActionOrigin(bound[0]) === owner && (s.valence.instructionActions?.indexOf(bound[0]) ?? -1) >= 0 &&
+          prefix.owns(root, undefined, bound[0]);
+      }
+    };
+  }
   // Prove the link with both the argument's source and the selected
   // weekday. A target absent from the regimen cannot discharge it.
   const time = action.args[action.args.length - 1], range = time?.span;
@@ -541,15 +788,36 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
   // condition has taken scope. Prove its own valence independently,
   // then check the actual bound action in the final constituents.
   const calendar = selectedDirectiveDomains(context, starts, pivot, false, true);
-  if (!calendar && (!delimited && !position || !support || choice)) return;
+  // A calendar can contain several independently timed projections.
+  // Only its first head discharges the selected preparation and Site.
+  const transfer = !position && preparedRecipientDomains(context, starts, pivot);
+  const prepared = transfer && (calendar ? calendar.final.end === transfer.end &&
+    calendar.final.origin === transfer.consumer && calendar.prior?.origin === transfer.preparer :
+    transfer.end === pivot && transfer.consumer.span.end === tokens[pivot - 1].sourceEnd) ? transfer : undefined;
+  // A measured recipient with an explicit calendar keeps an unmatched
+  // weekday as an unresolved argument of its own signed restriction.
+  if (!calendar && (choice || !prepared && !delimited && !position || !support && !prepared?.shared)) return;
+  const predicateStart = condition.span.start;
+  function within(start: number, through: number) {
+    if (calendar && !calendar.admits(start, through)) return false;
+    if (!prepared) return true;
+    if (through <= prepared.end) return prepared.admits(start, through);
+    return !start || start >= prepared.end;
+  }
   function admits(start: number, through: number) {
     if (successor && through > end) return start >= end || !start;
-    if (through <= pivot) return !calendar || calendar.admits(start, through);
+    if (through <= pivot) return within(start, through);
+    if (prepared && start >= pivot) {
+      // The delimiter selects the whole conditional directive. Its
+      // predicate already spans the complete lexical guard.
+      if (start === pivot && pivot < actionStart) return through === end;
+      if (through > predicateStart) return start === actionStart && through === end;
+    }
     return start >= pivot || start === 0 && through >= end;
   }
   function owns(s: HpsgSynsem): boolean {
     const clinical = s.cont.clinicalAdjunct, target = clinical?.conditionTarget;
-    if (!s.cont.scopeClosed || !s.head.dose || !clinical || clinical.unresolved) return false;
+    if (!s.cont.scopeClosed || !s.head.dose || !clinical || clinical.unresolved || !calendar && prepared && !prepared.owns(s)) return false;
     if (position) {
       const schedule = s.head.schedule;
       if (!support || (schedule?.dayOfWeek?.indexOf(day) ?? -1) < 0 || !target?.condition ||
@@ -582,8 +850,9 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
   return {
     admits,
     admitsStaged: admits,
+    admitsDaughters: prepared ? prepared.admitsDaughters : undefined,
     unrestricted: (start: number, through: number) =>
-      start >= pivot || through <= pivot && (!calendar || calendar.unrestricted(start, through)),
+      !prepared && (start >= pivot || through <= pivot && (!calendar || calendar.unrestricted(start, through))),
     owns(root: HpsgSign) {
       const members = root.synsem.cont.utterance?.members;
       if (!members) return !successor && !calendar && owns(root.synsem);
@@ -594,6 +863,7 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
             !head.valence.instructionActions?.some(a => selectedActionOrigin(a) === successor) ||
             head.cont.scopedAdministrations?.length) return false;
       }
+      if (prepared && (!members.length || !prepared.owns(members[0].synsem))) return false;
       const member = members.find(m => owns(m.synsem));
       return !!member && (!calendar || calendar.owns(root, undefined,
         member.synsem.cont.scopedAdministrations![0].condition.boundWithholdingActions![0]));

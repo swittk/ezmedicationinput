@@ -1,4 +1,4 @@
-import { completeClockWindow } from "./clock-option";
+import { completeClockWindow, hasRetainedClockOptions } from "./clock-option";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { argumentEventTiming } from "./instruction-graph-ownership";
 import { equalStructuredValues } from "./stable-structure";
@@ -633,8 +633,7 @@ export function completeClockOptions(argument: AdviceArgument): AdviceArgument["
   if (argument.clockAlternatives?.length) {
     return argument.clockAlternatives.filter(completeClockWindow);
   }
-  if (argument.sourceExtensions?.some(field => field.url === "clockWindowOption" ||
-      field.url === "beforeClockOption" || field.url === "afterClockOption")) return [];
+  if (hasRetainedClockOptions(argument)) return [];
   return undefined;
 }
 

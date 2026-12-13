@@ -1,12 +1,12 @@
-import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
 import { orderedIntervals } from "./closed-native-product";
 import type { EventOffsetQuantity } from "./event-lexicon";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgUtterance } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
-import { atClauseEnd, type ClinicalMemberInput, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
+import { atClauseEnd, type ClinicalMemberInput, ownsAccompaniment, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
 
-import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { type HpsgEventNominal, isCalendarGovernor, selectedEventNominalOrigin, eventMeasureArgument } from "./event-constituents";
 import { equalEventComplement } from "./native-relation-admission";
 
@@ -65,6 +65,8 @@ export interface SignedArgumentSpan {
   /** Lexical Action selecting this Event inside its own source extent. */
   readonly selectedBy?: AdviceFrame;
   readonly lexical?: HpsgSign;
+  readonly incoming?: HpsgSign;
+  readonly closed?: boolean;
   readonly selector?: HpsgSign;
   readonly nominal?: HpsgSign;
   readonly slots?: HpsgSign["selectedScheduleDaughters"];
@@ -86,11 +88,50 @@ export interface SignedMemberFactors {
   readonly scope?: { key: SignedMemberDependency; admits(start: number, end: number): boolean };
   readonly dependencies: readonly Obligation[];
   suppliedBy(operands: readonly HpsgSign[]): boolean;
-  readonly lexical?: readonly (SignedMemberDependency | undefined)[];
+  readonly lexical?: readonly (Obligation | undefined)[];
   project(sign: HpsgSign): SignedMemberPosition | undefined;
   conflict(left: HpsgSign, right: HpsgSign): Obligation | undefined;
   missing(root: HpsgSign): Obligation | undefined;
   unmet(root: HpsgSign, visit: (key: Obligation) => void): void;
+}
+
+// One scan can validate many independent prohibitions. Index just the
+// negative readings and retain every refinement of each lexical Action.
+function prohibitedActions(root: HpsgSynsem) {
+  const negative: AdviceFrame[] = [];
+  function collect(s: HpsgSynsem) {
+    const actions = s.valence.instructionActions;
+    if (actions) for (const action of actions)
+      if (action.polarity === AdvicePolarity.Negate) negative.push(action);
+  }
+  collect(root);
+  const u = root.cont.utterance;
+  if (u) for (const member of u.members) collect(member.synsem);
+  if (u?.adjuncts) for (const adjunct of u.adjuncts) collect(adjunct.synsem);
+  return selectedActionOccurrences(negative).origins;
+}
+
+// A reference requires the selected nominal on this exact Event.
+// Only the root and its members can supply it, never a free adjunct.
+function referencedActions(root: HpsgSynsem) {
+  const starts = new Map<number, Map<number, Set<AdviceFrame>>>();
+  function collect(s: HpsgSynsem) {
+    const events = s.cont.eventSelections;
+    if (!events) return;
+    for (const event of events) for (const daughter of event.daughters) {
+      const action = daughter.nominal?.action;
+      if (!action) continue;
+      let ends = starts.get(event.start);
+      if (!ends) starts.set(event.start, ends = new Map());
+      let owners = ends.get(event.end);
+      if (!owners) ends.set(event.end, owners = new Set());
+      owners.add(selectedActionOrigin(action));
+    }
+  }
+  collect(root);
+  const u = root.cont.utterance;
+  if (u) for (const member of u.members) collect(member.synsem);
+  return starts;
 }
 
 function realizes(dep: SignedMemberDependency, actual: HpsgSynsem, timePosition?: number): boolean {
@@ -137,6 +178,7 @@ function realizes(dep: SignedMemberDependency, actual: HpsgSynsem, timePosition?
     }
     if (realizesClinicalDaughter(d.synsem, actual, input.owner, true, false,
         input.calendarList ? "dayOfWeek" : undefined, d === input.time ? timePosition : undefined)) continue;
+    if (ownsAccompaniment(input, d, actual)) continue;
     const event = d === input.time && d.synsem.cont.eventSelections?.[0];
     if (!event || !input.owner || event.daughters.length !== 1 ||
         !conjunctEvent(actual, input.owner, event.source.start, event.source.end) ||
@@ -235,7 +277,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
     return true;
   }
   const dependencies: SignedMemberDependency[] = [];
-  const lexical: (SignedMemberDependency | undefined)[] = [];
+  const lexical: (Obligation | undefined)[] = [];
+  let staged: (Obligation | undefined)[] | undefined;
   const inside: (SignedMemberDependency | undefined)[] = [];
   const before: (SignedMemberDependency | undefined)[] = [];
   const after: (SignedMemberDependency | undefined)[] = [];
@@ -266,7 +309,26 @@ export function signedMemberFactors(context: HpsgClauseContext,
         // actual daughters of the marked operand before extending left.
         argumentsAt[prior.span.start] = argumentsAt[d.span.start] = { end: input.time.span.end, dep };
       }
-      if (governed || prior.synsem.head.method && d.synsem.head.dose?.actionBinding) {
+      // A local introducer or Route can sit inside a measured head.
+      // Allow either attachment order inside the phrase. Extend only
+      // the whole phrase to the next argument, subject to the same
+      // live dependency and its selected source and owner checks.
+      const binding = d.synsem.head.dose?.actionBinding;
+      if (binding && !binding.preparation && !dep.input.sharedSchedule && !input.prohibition &&
+          input.owner === dep.owner && selectedActionOrigin(binding.frame) === input.owner) {
+        const introduced = prior.type === "route-sign" || prior.type === "connector-sign" &&
+          !prior.synsem.cont.coordinationMarker && !prior.synsem.cont.instructionRelationMarkers?.length;
+        const head = introduced ? input.daughters[i - 2] : prior;
+        const next = input.daughters[i + 1];
+        const last = next?.type === "route-sign" && next.span.start === d.span.end ? next : d;
+        if ((introduced || last !== d) && head?.synsem.head.method &&
+            (!introduced || head.span.end === prior.span.start) && prior.span.end === d.span.start &&
+            selectedActionOwnsMethod(dep.owner, head.synsem.head.method)) {
+          const span = { dep, prefix: head.span.start, end: last.span.end };
+          for (let k = head.span.end; k <= last.span.end; k++) local[k] = span;
+        }
+      }
+      if (governed || prior.synsem.head.method && binding) {
         governors[d.span.start] = { start: prior.span.start, calendar: !!governed, dep };
         const shared = !!governed && dep.input.sharedSchedule && !input.antecedent && d.span.end < input.end;
         if (!governed || d.span.end === input.end || input.antecedent || shared)
@@ -276,6 +338,26 @@ export function signedMemberFactors(context: HpsgClauseContext,
               input.daughters[input.daughters.length - 1].synsem.head.schedule?.dayOfWeek?.length))
           argumentsAt[prior.span.start] = { end: input.end, dep };
         if (shared) argumentsAt[prior.span.start] = { end: dep.end, shared, dep };
+      }
+    }
+    // When the selected Time is the Calendar itself, the first Day
+    // takes each signed conjunction and Day in turn. Its governor or
+    // Action selects the complete argument even if an alternative
+    // inherits its Amount. A local Clock or Event keeps its own sites.
+    const days = input.calendarList;
+    if (days && days.first === input.time && days.end === input.end && days.end === dep.end &&
+        !input.sharedSchedule && (input.owner ?? input.antecedent?.owner) === dep.owner) {
+      const start = days.first.span.start, governor = governors[start];
+      argumentsAt[start] = { end: days.end, shared: true, dep };
+      if (governor?.calendar) argumentsAt[governor.start] = { end: days.end, dep };
+      const head = { start, calendar: false, dep };
+      // The ordinary daughter rule still needs these cuts to grow
+      // the list. The utterance rule can consume only the complete
+      // Calendar until this same dependency is released.
+      staged ??= [];
+      for (let k = days.first.span.end; k < days.end; k++) {
+        governors[k] = head;
+        staged[k] = dep;
       }
     }
     for (const d of input.daughters) if (!d.prohibitedAlternative && !(dep.elapsed && (d === input.time || d.synsem.valence.site)) &&
@@ -586,6 +668,51 @@ export function signedMemberFactors(context: HpsgClauseContext,
   const nested = prefix?.[0]?.lexical ? prefix : undefined;
   const argumentsBefore = nested || prefix?.[0]?.slots || !inputs.length || first?.input === inputs[0] ? prefix : undefined;
   const coordinated = !nested && !inputs.length && argumentsBefore && !argumentsBefore[0]?.slots;
+  // An overt Method selects its Site and a postposed Activity.
+  // A complete instruction selecting its own Site and Event is
+  // also a modifier when its lexical head provides an alternative
+  // Method view of the same Action. A second independent Method
+  // does not supply that argument.
+  function activityModifiers() {
+    if (first?.kind !== "coordination" || !first.mark || !argumentsBefore?.length ||
+        argumentsBefore[0].start || argumentsBefore[argumentsBefore.length - 1].end !== first.mark.span.start) return;
+    let activity: SignedArgumentSpan | undefined, adjunct: SignedArgumentSpan | undefined;
+    let composed: Set<SignedArgumentSpan> | undefined;
+    for (let i = 0; i < argumentsBefore.length; i += 2) {
+      const arg = argumentsBefore[i], time = argumentsBefore[i + 1], action = arg.owner;
+      const selection = time?.event?.synsem.cont.eventSelections;
+      if (!action || action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+          action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Site ||
+          selection?.length !== 1 || time.start !== arg.end || selection[0].owner ||
+          selection[0].daughters.length !== 1 || !selection[0].daughters[0].nominal.temporalActivity) return;
+      const row = starts[arg.start];
+      if (!i) {
+        if (!row?.some(x => x.sign?.synsem.head.method && selectedActionOwnsMethod(action, x.sign.synsem.head.method))) return;
+        activity = time;
+        continue;
+      }
+      if (!row || !starts[argumentsBefore[i - 1].end]?.some(x => x.sign?.type === "connector-sign" &&
+            x.sign.span.end === arg.start && x.sign.synsem.cont.coordinationMarker?.coordination === "conjunction")) return;
+      let instruction = false, complete = false, method = false;
+      for (const { sign } of row) {
+        if (sign?.synsem.head.method) {
+          if (!selectedActionOwnsMethod(action, sign.synsem.head.method)) return;
+          method = true;
+        }
+        const frames = sign?.synsem.valence.instructionActions;
+        if (sign?.type !== "instruction-sign" || frames?.length !== 1 || selectedActionOrigin(frames[0]) !== action) continue;
+        instruction = true;
+        if (sign.span.end === arg.end) complete = true;
+      }
+      if (!instruction || !complete && !method) return;
+      // A Method may expose its Site as a daughter of the instruction.
+      // Only this signed Action can then supply the composed argument.
+      if (!complete) (composed ??= new Set()).add(arg);
+      adjunct ??= time;
+    }
+    return activity && adjunct && { activity, adjunct, end: first.mark.span.start, composed };
+  }
+  const modifiers = activityModifiers();
   const finalEvent = coordinated && argumentsBefore ? argumentsBefore[argumentsBefore.length - 1] : undefined;
   const interior: (SignedArgumentSpan | undefined)[] = [];
   const ends: (SignedArgumentSpan | undefined)[] = [];
@@ -646,6 +773,13 @@ export function signedMemberFactors(context: HpsgClauseContext,
   const common = transfer && (!next || warning || event?.event && event.end === choice?.span.start ||
       next?.owner?.args.some(a => a.role === AdviceArgumentRole.Substance))
     ? choice : undefined;
+  // A complete lexical Action between sequence markers already
+  // exposes the required signed arguments. Retain both edges (and all
+  // full-width readings). Delay strictly internal lexical cuts until
+  // this owner's ordinary obligation is released.
+  if (common && argumentsBefore) for (const arg of argumentsBefore) {
+    if (arg.closed) for (let cut = arg.start + 1; cut < arg.end; cut++) lexical[cut] ??= arg;
+  }
   const time = common && independentTime?.(last.end);
   const support = time && time.first === last.end ? time : undefined;
   const origin = common ? first.start : transfer ? next!.start : 0;
@@ -660,6 +794,17 @@ export function signedMemberFactors(context: HpsgClauseContext,
         x.span.start <= slot.sourceRange.start && x.span.end >= slot.sourceRange.end)));
     if (arg.owner) return s.valence.instructionActions?.some(a => selectedActionOrigin(a) === arg.owner);
     return s.cont.eventSelections?.some(e => e.start === arg.start && e.end === arg.end);
+  }
+
+  // The lexical Action may take its incoming marker before its Event.
+  // Only that Action may still extend at this edge, either on its own
+  // or at the end of the resulting prefix. scan() checks both arguments.
+  function markedGovernor(s: HpsgSign, arg: SignedArgumentSpan) {
+    const incoming = arg.incoming?.span.start;
+    if (s.span.end !== arg.end || incoming === undefined ||
+        s.span.start && s.span.start !== incoming && s.span.start !== arg.start) return false;
+    const frames = s.synsem.valence.instructionActions;
+    return !!frames?.length && selectedActionOrigin(frames[frames.length - 1]) === arg.owner;
   }
 
   // A complete operand must retain the actual signed Action arguments.
@@ -728,11 +873,15 @@ export function signedMemberFactors(context: HpsgClauseContext,
     if (open?.reference && (end < open.end || end === open.end && !selectedReference(s.synsem, open))) right = open;
     if (after[end]?.input.sharedSchedule && start > after[end]!.group.time!.span.start) left = after[end];
     if (after[end]?.input.prohibition && start > after[end]!.start) left = after[end];
+    // A signed head may enclose an open Calendar. Allow the actual
+    // slot's daughters to meet on its internal cuts in both directions.
+    // Its outer edges still belong to the prohibition.
     if (l?.input.prohibition) {
       const head = l.input.daughters[0];
       if (start < l.start && s !== l.mark ||
           start > l.start && end >= l.input.prohibition[start - l.start] ||
-          !head.prohibitedAlternative && end > l.start && end < head.span.end) left = l;
+          !head.prohibitedAlternative && end > l.start && end < head.span.end &&
+            !head.selectedScheduleDaughters?.some(slot => slot.span.start <= start && end < slot.span.end)) left = l;
     } else if (l) {
       const edge = l.mark?.span.start ?? l.start;
       if (l.mark && start < edge && (l.group !== l.input || end !== l.start || start > origin && s.synsem.valence.instructionActions?.length) ||
@@ -766,7 +915,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
     } else if (r?.input.prohibition) {
       const head = r.input.daughters[0];
       if (start === r.start && end < r.end || start > r.start && end > r.input.prohibition[start - r.start] ||
-          !head.prohibitedAlternative && start > r.start && start < head.span.end) right = r;
+          !head.prohibitedAlternative && start > r.start && start < head.span.end &&
+            !head.selectedScheduleDaughters?.some(slot => slot.span.start < start && end <= slot.span.end)) right = r;
     } else if (r) {
       if (end > r.end || r.mark && start === r.start &&
           (r.group === r.input && end < r.end || end === r.end && !fulfilled(s, r, true))) right = r;
@@ -789,19 +939,56 @@ export function signedMemberFactors(context: HpsgClauseContext,
       // A single Action can still own either or both of its markers.
       if (start && end <= common.span.start && (s.synsem.valence.instructionActions?.length ?? 0) > 1)
         left = right = transfer;
+      // Only an anchored prefix can take the next Action. Attach the
+      // connective at this cut to the prefix or to the next governor.
+      if (start && c?.closed && bears(s.synsem, c)) left = c;
       const next = begins[end];
       // At the next governor the left phrase already has an Action.
       // Either side may select the intervening connective itself.
       if (start && next?.owner && s.synsem.valence.instructionActions?.length) left = next;
-      if (c?.owner && next?.event && start < c.start) left = c;
-      if (d?.owner && begins[d.end]?.event && end < begins[d.end]!.end) right = d;
-      if (d?.event && s !== d.event) right = d;
-      if (c?.event && ends[c.start]?.owner) {
+      if (c?.owner && next?.event && start < c.start && !markedGovernor(s, c)) left = c;
+      if (d?.owner && begins[d.end]?.event && end < begins[d.end]!.end && !markedGovernor(s, d)) right = d;
+    }
+    // The transfer and the recipient may have separate timed Actions.
+    // The Event belongs to the immediately preceding signed Action
+    // before an instruction or a following marker can extend it.
+    if (transfer) {
+      // Two adjacent Event complements may fill the same Action's
+      // arguments. Allow them to compose before assigning the owner.
+      if (d?.event && s !== d.event) {
+        const following = begins[d.end];
+        if (!following?.event || end !== following.end ||
+            !bears(s.synsem, d) || !bears(s.synsem, following)) right = d;
+      }
+      if (c?.event && ends[c.start]?.owner && !(s === c.event && begins[c.end]?.event)) {
         // The last member owns its Event on a composed prefix, just
         // as in scan(). An utterance shell has no Event of its own.
         const members = s.synsem.cont.utterance?.members;
         const actual = members?.[members.length - 1]?.synsem ?? s.synsem;
         if (start > ends[c.start]!.start || !bears(actual, c)) left = c;
+      }
+    }
+    if (modifiers && end <= modifiers.end) {
+      // The first Activity introduces its modifier on the overt
+      // conjunction. Close that argument before extending the Method.
+      // Subsequent instructions take their Events locally so they
+      // cannot qualify the Method a second time.
+      const { activity, adjunct } = modifiers;
+      if (!start && (end === activity.start && !s.synsem.head.method ||
+          end > activity.start && end < adjunct.end)) left = activity;
+      if (start === activity.start) {
+        if (end < adjunct.end) right = activity;
+        else left = activity;
+      } else if (start > activity.start) {
+        const signed = d?.owner && end === d.end && !s.synsem.head.method &&
+          s.type === (modifiers.composed?.has(d) ? "clause-sign" : "instruction-sign") && bears(s.synsem, d);
+        if (c && !(c === d && start > adjunct.end && signed)) left = c;
+        if (d?.owner && (start > adjunct.end ? end < begins[d.end]!.end : !signed)) right = d;
+        if (d?.event && s !== d.event) right = d;
+        if (!d && ends[start]) {
+          left = activity;
+          if (s.type !== "connector-sign") right = activity;
+        }
       }
     }
     // Only material within a selected slot can compose inside a
@@ -990,6 +1177,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
         visit(arg);
       }
     }
+    let references: ReturnType<typeof referencedActions> | undefined;
+    let prohibitions: ReadonlyMap<AdviceFrame, readonly AdviceFrame[]> | undefined;
     for (const dep of dependencies) {
       if (dep.nominals) {
         const nouns = dep.nominals, syntax = dep.displacement?.synsem.cont.eventSyntax;
@@ -1014,7 +1203,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
         continue;
       }
       if (dep.reference) {
-        if (!selectedReference(root.synsem, dep) && !u?.members.some(m => selectedReference(m.synsem, dep))) {
+        references ??= referencedActions(root.synsem);
+        if (!references.get(dep.start)?.get(dep.end)?.has(dep.owner)) {
           if (!visit) return dep;
           visit(dep);
         }
@@ -1035,9 +1225,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
         continue;
       }
       if (dep.input.prohibition) {
-        const has = (s: HpsgSynsem) => s.valence.instructionActions?.some(a => {
-          if (a.polarity !== AdvicePolarity.Negate || selectedActionOrigin(a) !== selectedActionOrigin(dep.owner))
-            return false;
+        prohibitions ??= prohibitedActions(root.synsem);
+        const matches = prohibitions.get(selectedActionOrigin(dep.owner))?.some(a => {
           // A Clock list can realize several daughters with one argument.
           // A modifier such as an Event can carry its own preposition.
           for (let i = 1; i < dep.input.daughters.length; i++) {
@@ -1059,10 +1248,18 @@ export function signedMemberFactors(context: HpsgClauseContext,
           }
           return true;
         });
-        if (!(has(root.synsem) || u?.members.some(m => has(m.synsem)) || u?.adjuncts?.some(a => has(a.synsem)))) {
+        if (!matches) {
           if (!visit) return dep;
           visit(dep);
         }
+        continue;
+      }
+      // A local predicate or an apparent alternative can still be
+      // governed by the preceding directive. A suffix starting at the
+      // measured head has skipped that governor or the OR itself.
+      if (dep.start && root.span.start === dep.start && (dep.postposed || dep.kind === "alternative")) {
+        if (!visit) return dep;
+        visit(dep);
         continue;
       }
       if (!u && (bare || dep.input.calendarList && dependencies.length === 1) && realizes(dep, root.synsem)) continue;
@@ -1110,7 +1307,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
       }
     }
   }
-  return { lexical, scope, localArguments: bare, dependencies: dependencies.length ? dependencies : argumentsBefore ?? [],
+  if (staged) for (let i = 0; i < lexical.length; i++) if (lexical[i]) staged[i] = lexical[i];
+  return { lexical: staged ?? lexical, scope, localArguments: bare, dependencies: dependencies.length ? dependencies : argumentsBefore ?? [],
     suppliedBy(operands) {
       if (argumentsBefore?.length || !dependencies.length) return false;
       // A complete independent interval may already be one joined

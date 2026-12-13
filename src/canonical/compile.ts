@@ -329,10 +329,12 @@ export function administrationFromClause(
   // A selected child whose authored projection differs receives regenerated
   // default text; that text is owned even when the member has measured amounts.
   if (text !== undefined && (unresolvedLimits !== undefined ||
-      nativeDefaultText && clause.sourceProjectionVerified === false ||
+      // The selected clause owns its complete default label even when
+      // there is a measured dose and no separate instruction graph.
+      nativeDefaultText && (clause.sourceProjectionVerified === false ||
+        !clause.instructionGraph && !clause.leftovers.length) ||
       (clause.instructionGraph?.actions.length ||
-        nativeDefaultText && !clause.leftovers.length &&
-        (!clause.instructionGraph || clause.instructionGraph.opaqueSpans?.length)) &&
+        nativeDefaultText && !clause.leftovers.length && clause.instructionGraph?.opaqueSpans?.length) &&
       !administrationHasAmountFacts(administration)))
     administration.provenance = {
       format: "syntax", data: {},
@@ -909,6 +911,9 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const same=text===base?.method?.text&&methodCode?.code===base?.method?.coding?.code;
     result.method=same&&base?.method?Object.assign({},base.method):{};
     result.method.text=text;
+    // As on wire import, only the live authored text owns its translations.
+    const authored = a.method as typeof a.method & { _text?: FhirR6PrimitiveElement };
+    result.method._text = authored.text === undefined || text === authored.text ? authored._text : undefined;
     if(methodCode)result.method.coding=methodCode;
   }else result.method=undefined;
   return result;
