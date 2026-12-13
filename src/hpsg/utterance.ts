@@ -13761,7 +13761,8 @@ function terminalScopeFactor(phrase: HpsgSign, adjunct: HpsgSign, context: HpsgC
       phrase.span.start || phrase.span.end !== adjunct.span.start || adjunct.span.end + 1 < context.limit ||
       (adjunct.type !== "utterance-adjunct-phrase" && adjunct.type !== "conditional-instruction-phrase") ||
       !clinical?.condition || !target?.site ||
-      !onlyDefinedFields(target, ["site", "sourceActionRanges"]) || target.sourceActionRanges?.length !== 1 ||
+      !onlyDefinedFields(target, ["site", "sourceActionRanges", "timeOfDay"]) || target.sourceActionRanges?.length !== 1 ||
+      target.timeOfDay && (!target.timeOfDay.length || s.valence.relativeInterval) ||
       s.head.dose || s.head.method || s.head.schedule || s.valence.instructionCondition || s.valence.prn ||
       s.valence.temporal || s.cont.eventSelections?.length || s.cont.coordinationMarker ||
       s.nonlocal?.scopeRequirements?.length || !selectedScope || s.cont.scopedAdministrations?.length !== 1 ||
