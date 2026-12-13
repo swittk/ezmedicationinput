@@ -1,4 +1,4 @@
-import { singleClockTargetDomain, namedDailyEventCount, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
+import { singleClockTargetDomain, namedDailyEventCount, measuredWeekdayPoint, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -7941,8 +7941,11 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
 type MeasuredWindowTarget = NonNullable<CanonicalAdministration["conditionTarget"]>;
 
 function hasMeasuredWindow(target: MeasuredWindowTarget | undefined): boolean {
-  return !!(target?.clockWindow || target?.clockLimit ||
-    target?.members?.some(member => member.clockWindow || member.clockLimit));
+  return !!target && (measuredClockRestriction(target) || !!target.members?.some(measuredClockRestriction));
+}
+
+function measuredClockRestriction(target: MeasuredWindowTarget): boolean {
+  return !!(target.clockWindow || target.clockLimit) || measuredWeekdayPoint(target);
 }
 
 /** An unresolved clock plus measured event, like an unresolved weekday,
@@ -7967,7 +7970,8 @@ function supplyConditionEvaluator(one: CanonicalAdministration, options: Pick<Ne
 
 function otherWindowSelector(target: MeasuredWindowTarget): boolean {
   return !!(target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
-    target.when || target.timeOfDay || target.clockRanges || target.excludedDates || target.site ||
+    target.when || target.timeOfDay && !measuredWeekdayPoint(target) || target.clockRanges ||
+    target.excludedDates || target.site ||
     target.quantifier || target.offset !== undefined || target.offsetMin !== undefined ||
     target.offsetMax !== undefined);
 }
@@ -8002,13 +8006,13 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
     const local = new Date(at);
     if (typeof clock === "string" && inferredLocalClock(local, zone) !== clock) return true;
     const target = one.conditionTarget!;
-    if (target.clockWindow || target.clockLimit) return windowAllowsOccurrence(one, target, options, at, local, zone);
-    if (target.members?.some(member => member.clockWindow || member.clockLimit)) {
+    if (measuredClockRestriction(target)) return windowAllowsOccurrence(one, target, options, at, local, zone);
+    if (target.members?.some(measuredClockRestriction)) {
       // The measured calendar members are independent prohibitions,
       // not independent doses. A compound or guarded selector needs
       // its own allocation proof and cannot be reduced to this case.
       if (target.condition || target.dose || target.excludedWeekdays || otherWindowSelector(target) ||
-          !target.members.every(member => (member.clockWindow || member.clockLimit) && member.excludedWeekdays?.length &&
+          !target.members.every(member => measuredClockRestriction(member) && member.excludedWeekdays?.length &&
             !member.condition)) unresolvedConditionAllocation(one);
       return target.members.every(member => windowAllowsOccurrence(one, member, options, at, local, zone));
     }

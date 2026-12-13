@@ -30,7 +30,7 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
+import { measuredWeekdayPoint, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, normalizeTokenLower, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
@@ -2110,7 +2110,8 @@ export function mergeConditionTargets(
   // The same lexical target is visited again when another Action
   // attaches. Preserve its recipient obligation across that unification.
   if ((left.clockWindow && left.clockWindow === right.clockWindow ||
-      left.clockLimit && left.clockLimit === right.clockLimit) && left.dose && left.dose === right.dose &&
+      left.clockLimit && left.clockLimit === right.clockLimit ||
+      measuredWeekdayPoint(left) && left.timeOfDay === right.timeOfDay) && left.dose && left.dose === right.dose &&
       left.sourceActionRanges?.length && left.allocationUnresolved !== right.allocationUnresolved) {
     const selected = left.allocationUnresolved ? left : right;
     const original = left.allocationUnresolved ? right : left;
@@ -2138,7 +2139,7 @@ export function mergeConditionTargets(
   append(left);
   append(right);
   if (members.length === 1) return members[0];
-  if (members.every(member => member.allocationUnresolved && (member.clockWindow || member.clockLimit) &&
+  if (members.every(member => member.allocationUnresolved && (member.clockWindow || member.clockLimit || measuredWeekdayPoint(member)) &&
       member.excludedWeekdays?.length)) return { members, allocationUnresolved: true };
   // Calendar restrictions belong to their individual selectors. Predicate
   // targets still require the existing single shared condition owner.
@@ -6025,35 +6026,40 @@ export function deferredMeasuredWindow(
   frame: AdviceFrame | undefined
 ): boolean {
   const { dose, schedule } = member.head;
-  if (!(target.clockLimit || target.clockWindow && target.clockWindow.start !== target.clockWindow.end) ||
+  const point = measuredWeekdayPoint(target);
+  if (!(point || target.clockLimit || target.clockWindow && target.clockWindow.start !== target.clockWindow.end) ||
       !target.dose || target.dose.allocation || target.site || target.quantifier || target.members ||
       target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
-      target.excludedDates || target.timeOfDay || target.when || target.clockRanges ||
+      target.excludedDates || target.timeOfDay && !point || target.when || target.clockRanges ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
       !frame || frame.modality || frame.polarity !== AdvicePolarity.Negate ||
       !dose?.actionBinding || dose.defaulted || dose.attachmentClass === "procedure" ||
       !schedule?.frequency || schedule.period !== 1 || schedule.periodUnit !== "d" ||
-      schedule.attachmentClass === "procedure" || schedule.timeOfDay?.length && !target.clockLimit || schedule.when?.length ||
+      schedule.attachmentClass === "procedure" || schedule.when?.length ||
+      schedule.timeOfDay?.length && !target.clockLimit && !(point && statedWindowClocks(target, member)?.length) ||
       schedule.eventAlternatives?.length || schedule.eventWindow || schedule.activityTiming?.length ||
       schedule.unresolvedClock || member.valence.prn || member.cont.guard || member.cont.condition ||
       sameScalarTargetDose(target.dose, dose) !== true) return false;
-  // The interval itself occupies one Time argument. A separate
+  // The clock itself occupies one Time argument. A separate
   // recurrence must match the recipient and extra Events remain local.
-  let interval = false;
+  let clock = false;
   for (const arg of frame.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
-    if (arg.relation === AdviceRelation.On && target.excludedWeekdays?.length) continue;
-    if (!interval && (target.clockLimit ? arg.relation === target.clockLimit.relation &&
+    if (arg.relation === AdviceRelation.On && target.excludedWeekdays?.length) {
+      if (point && arg.normalized === target.timeOfDay![0] && !arg.quantity) clock = true;
+      continue;
+    }
+    if (!clock && !point && (target.clockLimit ? arg.relation === target.clockLimit.relation &&
         arg.normalized === target.clockLimit.time && arg.quantity === target.clockLimit.quantity :
         arg.authoredPhrase && !arg.relation && !arg.quantity && !arg.coding)) {
-      interval = true;
+      clock = true;
       continue;
     }
     if (!isCadenceArgument(arg) || !arg.coding || !arg.span) return false;
     const supplied = cadenceTimeArgument(schedule, arg.span, arg.text).coding;
     if (!supplied || supplied.system !== arg.coding.system || supplied.code !== arg.coding.code) return false;
   }
-  return interval;
+  return clock;
 }
 
 /** A window selects existing positions only. Every eligible clock must

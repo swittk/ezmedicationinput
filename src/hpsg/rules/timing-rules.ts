@@ -3236,10 +3236,13 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
             unresolvedTimedMeasureEnd(context, cursor) !== undefined || coordinatedTimedDuration(context, cursor))) break;
       // The lexical relation and clock retain their source as one daughter.
       // Its actual selected action mother determines local or dose timing.
-      const governor = context.tokens[cursor - 1];
+      // AT can introduce the clock within a relative complement.
+      // Preserve the governing relation together with that entire point.
+      const introduced = cursor === start + 1 && clockRelation === AdviceRelation.On;
+      const governor = context.tokens[(introduced ? start : cursor) - 1];
       const relative = governor && resolveActionRelationSurface(normalizeTokenLower(governor));
       if (relative === AdviceRelation.Before || relative === AdviceRelation.After) {
-        if (cursor !== start || context.state.consumed.has(governor.index)) break;
+        if (cursor !== start && !introduced || context.state.consumed.has(governor.index)) break;
         const argument = clockTimeArgument(parsed.tokens, 0, parsed.tokens.length, context.state.input, parsed.value);
         argument.relation = relative;
         argument.span = { start: parsed.tokens[0].sourceStart,
@@ -3247,7 +3250,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
         return [lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.relativeClock",
-          tokens: [governor, ...parsed.tokens],
+          tokens: [governor, ...consumed, ...parsed.tokens],
           synsem: {
             head: { schedule: { timeOfDay: [parsed.value] } },
             valence: { temporal: { clocks: [{ values: [parsed.value], relation: relative, arguments: [argument],

@@ -42,7 +42,7 @@ import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bind
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { singleClockTargetDomain, targetSelectsClock, timingCodeFrequency } from "../timing-summary";
+import { singleClockTargetDomain, measuredWeekdayPoint, targetSelectsClock, timingCodeFrequency } from "../timing-summary";
 import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
@@ -5855,9 +5855,9 @@ function selectCalendarTargets(
     // the day belonging to each interval; the last one cannot stand
     // for the entire set or combine its weekday with an earlier time.
     const current = targets[0];
-    const joint = previous?.allocationUnresolved && (current.clockWindow || current.clockLimit) &&
+    const joint = previous?.allocationUnresolved && (current.clockWindow || current.clockLimit || measuredWeekdayPoint(current)) &&
       current.excludedWeekdays?.length && (previous.members ?? [previous]).every(member =>
-        member.allocationUnresolved && (member.clockWindow || member.clockLimit) && member.excludedWeekdays?.length)
+        member.allocationUnresolved && (member.clockWindow || member.clockLimit || measuredWeekdayPoint(member)) && member.excludedWeekdays?.length)
       ? mergeConditionTargets(previous, current) : undefined;
     const synsem = { ...selected.synsem, cont: { ...selected.synsem.cont, clinicalAdjunct: {
       ...clinical, conditionTarget: joint ?? current
@@ -6900,7 +6900,7 @@ function completeNominalTarget(
 ): boolean {
   if (selected.members || selected.quantifier || selected.hasUnconsumedSource ||
       selected.durationBounded || selected.allocationUnresolved || selected.condition ||
-      selected.excludedDates?.length || selected.excludedWeekdays?.length && !selected.clockLimit ||
+      selected.excludedDates?.length || selected.excludedWeekdays?.length && !selected.clockLimit && !measuredWeekdayPoint(selected) ||
       selected.offset !== undefined || selected.offsetMin !== undefined || selected.offsetMax !== undefined ||
       !selected.sourceActionRanges?.length) return false;
   const dose = selected.dose;
@@ -6961,7 +6961,7 @@ function incompatibleNominalTarget(
   if (!sameDose) return true;
   // The same Amount on a different daily cadence is not this signed
   // occurrence. Require two exact counts from the selected daughters.
-  if (target.clockLimit && target.sourceActionRanges?.length === 1 && schedule?.period === 1 &&
+  if ((target.clockLimit || measuredWeekdayPoint(target)) && target.sourceActionRanges?.length === 1 && schedule?.period === 1 &&
       schedule.periodUnit === "d" && schedule.frequency && !schedule.frequencyWithinDay &&
       schedule.frequencyMax === undefined && schedule.periodMax === undefined) {
     const source = target.sourceActionRanges[0];
@@ -6998,7 +6998,7 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
     if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending ||
         target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
         target.allocationUnresolved || target.condition || target.excludedDates?.length ||
-        target.excludedWeekdays?.length && !target.clockLimit || target.offset !== undefined ||
+        target.excludedWeekdays?.length && !target.clockLimit && !measuredWeekdayPoint(target) || target.offset !== undefined ||
         target.offsetMin !== undefined || target.offsetMax !== undefined ||
         target.members && (target.dose || target.site || target.timeOfDay?.length || !completeTargetDayparts(target)))
       continue;
@@ -14158,7 +14158,22 @@ function extendCore(
     if (conditionalTargets) {
       for (let i = 0; i < conditionalTargets.length; i++) if (conditionalTargets[i].quantifier !== "both") { refineCal = true; break; }
     }
-    if (refineCal) {
+    // One measured daily recipient already carries its complete clock
+    // domain. Splitting it before agreement changes BID to two QD heads
+    // and can put the warning on an unrelated adjacent position.
+    const schedule = value.members.length === 1 && value.members[0].synsem.head.schedule;
+    const point = targets.length === 1 && measuredWeekdayPoint(targets[0]) ? targets[0] : undefined;
+    const measured = point && schedule && !value.members[0].choice && !value.members[0].allowance &&
+      !value.members[0].daughters?.length && countedDailyPositions(schedule) &&
+      schedule.timeOfDay?.length === schedule.frequency && !schedule.when?.length &&
+      !schedule.eventAlternatives?.length && !schedule.activityTiming?.length &&
+      // A projected position of a wider interval still needs its own
+      // partition. Require the actual clock argument of this warning.
+      point.sourceActionRanges?.length === 1 && adjunct.synsem.valence.instructionActions?.some(frame =>
+        frame.span.start === point.sourceActionRanges![0].start && frame.span.end === point.sourceActionRanges![0].end &&
+        frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+          !arg.quantity && arg.normalized === point.timeOfDay![0]));
+    if (refineCal && !measured) {
       const refined = refineEventCalendarMembers(value, context, targets);
       // Partition a shared administration only after its preceding
       // Course and weekday daughters have attached. A selective guard
@@ -14631,7 +14646,9 @@ function extendCore(
     // A per-Site partition can settle the recipient before an actual
     // timetable settles its position. Keep each view of the selected
     // Amount in scope, even when a different view owns the words.
-    if (!selectedTargets?.length && selectedDay && (selectedDay.clockWindow || selectedDay.clockLimit) && !conditionalTargets &&
+    if (!selectedTargets?.length && selectedDay && !conditionalTargets &&
+        (selectedDay.clockWindow || selectedDay.clockLimit ||
+          !adjunct.synsem.valence.prn && measuredWeekdayPoint(selectedDay)) &&
         selectedWindowRecipient(value, selectedDay, adjunct))
       selectedTargets = [{ ...selectedDay, allocationUnresolved: true }];
     if (!selectedTargets?.length && selectedDay && singleAction && selectedDay.dose && !conditionalTargets &&

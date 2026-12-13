@@ -26,6 +26,16 @@ export function singleClockTargetDomain(target: NonNullable<CanonicalClinicalAdj
   return false;
 }
 
+/** A measured weekday prohibition can select one exact clock, without
+ * an additional Event, Site, offset or unresolved interval. */
+export function measuredWeekdayPoint(target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>): boolean {
+  return !!target.dose && !!target.excludedWeekdays?.length && target.timeOfDay?.length === 1 &&
+    !target.clockWindow && !target.clockLimit && !target.incompleteClockWindow &&
+    !target.when && !target.clockRanges && !target.quantifier && !target.site &&
+    !target.members && !target.hasUnconsumedSource && !target.durationBounded && !target.excludedDates &&
+    target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined;
+}
+
 /** The selected nominal can restrict existing clocks without creating a Time. */
 export function targetSelectsClock(
   target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>, clock: string
