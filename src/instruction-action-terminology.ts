@@ -20,6 +20,13 @@ import {
 
 export const MEDICATION_INSTRUCTION_ACTION_SYSTEM = source.system;
 
+/** A provider-owned Object or a purely procedural action cannot
+ * receive a medication Amount through Repeat ellipsis. */
+export function acceptsElidedRepeatDose(definition: MedicationInstructionActionDefinition | undefined): boolean {
+  return definition?.acceptsAmount !== false && definition?.definesDose !== false &&
+    !definition?.argumentParserConfig?.directObjectRole && !definition?.argumentParserConfig?.directObjectCategory;
+}
+
 /** A registered Repeat operation on an administration head licenses an
  * additional use when the grammar supplies a compatible antecedent. */
 export function isRepeatedAdministrationAction(

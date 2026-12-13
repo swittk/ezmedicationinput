@@ -17,7 +17,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
-import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
+import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
@@ -360,10 +360,27 @@ function recipientRepeatFragment(sign: HpsgSign): AdviceFrame | undefined {
 }
 
 function eligibleRepeatRecipient(action: AdviceFrame, context: HpsgClauseContext): boolean {
-  if (!context.options?.instructionActionMap) return true;
-  const definition = frameActionDefinition(action, context.options);
-  return definition?.acceptsAmount !== false && definition?.definesDose !== false &&
-    !definition?.argumentParserConfig?.directObjectRole && !definition?.argumentParserConfig?.directObjectCategory;
+  return !context.options?.instructionActionMap || acceptsElidedRepeatDose(frameActionDefinition(action, context.options));
+}
+
+/** A prohibition can follow a planned recurrence without starting a second one. */
+function repeatProcedureFollower(s: HpsgSynsem, follow: AdviceFrame): boolean {
+  return (follow.predicate.semanticClass !== "repeat" || follow.polarity === AdvicePolarity.Negate) &&
+    procedureOperand(s, follow);
+}
+
+/** Only an overt procedure after the bound can close this Repeat.
+ * A new administration and a disjunction need their own members. */
+function repeatProcedureBoundary(s: HpsgSynsem, end: number): boolean {
+  const actions = s.valence.instructionActions;
+  if (actions?.length !== 2) return false;
+  const [first, follow] = actions;
+  if (!repeatProcedureFollower(s, follow)) return false;
+  const relation = s.cont.instructionRelations?.[0], link = selectedActionLink(s, first, follow);
+  const boundary = relation?.kind === AdviceRelation.Then && !relation.implicit &&
+    relation.from.action === first && relation.to.action === follow ? relation.sourceRange :
+    link?.coordination === "conjunction" && !link.implicit ? link.sourceRange : undefined;
+  return !!boundary && end <= boundary.start && boundary.end <= follow.span.start;
 }
 
 /** The count or duration of a bare Repeat restricts its own recurrence.
@@ -374,7 +391,7 @@ function boundedRepeatFragment(sign: HpsgSign): AdviceFrame | undefined {
       time.occurrenceCap ||
       temporal.recurrenceRanges?.length !== 1 || valence.prn || valence.site ||
       valence.relativeInterval || cont.utterance || cont.guard || cont.condition ||
-      cont.scopedAdministrations?.length || valence.instructionActions?.length !== 1) return;
+      !valence.instructionActions?.length) return;
   const frame = valence.instructionActions[0];
   if (frame.predicate.semanticClass !== "repeat" || frame.polarity === AdvicePolarity.Negate ||
       frame.force !== AdviceForce.Sequence || frame.modality || frame.args.length > 1 ||
@@ -387,9 +404,27 @@ function boundedRepeatFragment(sign: HpsgSign): AdviceFrame | undefined {
       frame.args[0].role !== AdviceArgumentRole.Time || frame.args[0].span?.start !== bound.start ||
       frame.args[0].span.end !== bound.end || frame.span.end !== bound.end)) return;
   if (frame.span.end > cadence.start || !frame.args.length && frame.span.end > bound.start ||
-      Math.max(bound.end, cadence.end) !== sourceRange(sign).end ||
       cadence.end > bound.start && bound.end > cadence.start) return;
-  return soleRepeatDirective(sign, frame);
+  const end = Math.max(bound.end, cadence.end);
+  const scopes = cont.scopedAdministrations;
+  if (valence.instructionActions.length === 1)
+    return !scopes?.length && end === sourceRange(sign).end ? soleRepeatDirective(sign, frame) : undefined;
+  // A following directive can close the sequence before Repeat receives
+  // its elided Dose. Only the selected edge can delimit the local Time.
+  const follow = valence.instructionActions[1];
+  if (!repeatProcedureBoundary(sign.synsem, end)) return;
+  if (scopes?.length) {
+    // A condition on the sequel must close that directive alone.
+    const { condition: guard, head: target } = scopes[0];
+    if (scopes.length !== 1 || target.dose || target.method || target.schedule ||
+        guard.frames.length !== 1 || guard.frames[0] !== follow ||
+        guard.targetStart !== follow.span.start || guard.targetEnd !== follow.span.end ||
+        guard.sourceStart < follow.span.end || guard.sourceEnd !== sourceRange(sign).end) return;
+  } else if (follow.span.end !== sourceRange(sign).end) return;
+  const closure = selectedDirectiveClosure(sign);
+  if (closure.closed && closure.heads.length === 2 &&
+      selectedActionOrigin(closure.heads[0].frame) === selectedActionOrigin(frame) &&
+      selectedActionOrigin(closure.heads[1].frame) === selectedActionOrigin(follow)) return frame;
 }
 
 /** A coordinated recipient can select an independent recurrence while
@@ -12422,6 +12457,11 @@ function join(
           guard.prnReading && !guard.frames.length && actions[0].span.end <= guard.sourceStart &&
           guard.sourceEnd <= guard.targetStart && next.synsem.valence.temporal?.doseRanges?.some(range =>
             range.start === guard.targetStart && range.end === guard.targetEnd))) return undefined;
+    // An overt sequel cannot promote the intervening occurrence bound
+    // into a measured Dose for an otherwise unmeasured Repeat.
+    if (actions?.length === 2 && unmeasuredRepeat(actions[0]) && eligibleRepeatRecipient(actions[0], context) &&
+        repeatProcedureFollower(next.synsem, actions[1]) && next.synsem.valence.temporal?.doseRanges?.some(range =>
+          actions[0].span.end <= range.start && range.end <= actions[1].span.start)) return undefined;
     if (actions?.length === 1 && (timedNominalRepeat(actions[0]) ||
         connective.implicit && unmeasuredRepeat(actions[0]) ||
         selectedPrnRepeatTime(actions[0]) || selectedPrnRepeatMaterial(actions[0]) ||

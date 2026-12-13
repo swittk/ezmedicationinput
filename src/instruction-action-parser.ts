@@ -141,7 +141,7 @@ import {
   isMedicationWithholdingHeadCandidate,
   medicationInstructionActionTypedWithholdingTarget,
   refineMedicationInstructionWithholdingSense,
-  getMedicationInstructionAction, bareProhibitionWording,
+  getMedicationInstructionAction, bareProhibitionWording, acceptsElidedRepeatDose,
   cloneMedicationInstructionActionRealizerConfig,
   medicationInstructionActionSemanticComponentsForArgs,
   medicationInstructionActionContextualCodings,
@@ -8155,7 +8155,15 @@ export function instructionActionLexicalCandidates(
             : cap?.kind === "occurrence" && !cap.period ? index + cap.tokens.length : undefined;
           const boundary = after !== undefined && after < end ? closedCadenceNominalEnd(context, after) : undefined;
           // Retain any local condition or remaining adjunct on Repeat.
-          if (boundary !== undefined && (boundary === parts.length || sequenceConnectorEnd(parts, boundary) !== undefined)) {
+          // A delimiter may precede a sequencer. Bare Repeat can also
+          // end at an overt conjunct selecting a new directive, but a
+          // provider-owned Object cannot supply a missing medication head.
+          const shared = boundary !== undefined && boundary < parts.length && bare &&
+            acceptsElidedRepeatDose(definition);
+          const next = shared && isPunctuation(key(parts[boundary])) ? boundary + 1 : boundary;
+          if (next !== undefined && (next === parts.length || sequenceConnectorEnd(parts, next) !== undefined ||
+              shared && next + 1 < parts.length && coordinationConnectorKind(key(parts[next])) === "conjunction" &&
+              actionMatchAt(parts, next + 1, options))) {
             const amount = !bare && medicationAmountAt({ tokens: parts, options, limit: index }, argumentStart);
             if (bare || amount && amount.unit && amount.end === index) {
               end = index;
