@@ -123,3 +123,83 @@ it("keeps an authored prohibition over the whole date choice", () => {
     expect(nextDueDoses(dosage, query)).toEqual([]);
   }
 });
+
+it.each([
+  ["Take 2 tablets on 2 or 3 January if vomiting", "vomiting", 2],
+  ["Take 2 tablets on 2 or 3 or 4 January if vomiting more than 3 times a day", "vomiting more than 3 times a day", 3],
+  ["Take 2 tablets on 2027-01-02 or 2027-01-03 if eye pain", "eye pain", 2],
+  ["กิน 2 เม็ด วันที่ 2 หรือ 3 มกราคม หากอาเจียน", "อาเจียน", 2]
+] as const)("selects the same full indication on every date in %s", (source, reason, count) => {
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(r => r.syntax?.prn?.reason?.text)).toEqual(Array(count).fill(reason));
+    expect(rows.map(r => r.asNeeded)).toEqual(Array(count).fill(true));
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual(Array(count).fill(2));
+    expect(() => nextDueDoses(dosage, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const row of rows) {
+      const { groupId, branchId } = row.choice!;
+      expect(calculateTotalUnits({ ...query, dosage, alternativeChoices: { [groupId]: branchId } }).totalUnits).toBe(2);
+    }
+  }
+});
+
+it.each([
+  ["Take 1 tablet now, take 2 tablets twice daily on 2 January 2027 or 3 January 2027 if pulse < 60", "pulse"],
+  ["กิน 1 เม็ดทันที, กิน 2 เม็ด วันละ 2 ครั้ง วันที่ 2 หรือ 3 มกราคม หากชีพจรต่ำกว่า 60", "ชีพจร"]
+])("evaluates the predicate only on the selected dose in %s", (source, name) => {
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(3);
+    expect(rows[0].predicate).toBeUndefined();
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    for (const [i, row] of rows.slice(1).entries()) {
+      expect(row.predicate).toMatchObject({ name, operation: "lt", value: 60 });
+      expect(row.asNeeded).toBeFalsy();
+      const { groupId, branchId } = row.choice!;
+      for (const allowed of [false, true]) {
+        const q = { ...query, alternativeChoices: { [groupId]: branchId }, evaluateCondition: () => allowed,
+          frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+        const day = "0" + (i + 2);
+        expect(nextDueDoses(dosage, q).map(t => t.slice(8, 16))).toEqual(allowed
+          ? ["01T00:00", day + "T08:00", day + "T20:00"] : ["01T00:00"]);
+        expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(allowed ? 5 : 1);
+      }
+    }
+  }
+});
+
+it("retains a following conditional call on its own predicate", () => {
+  for (const dosage of views("Take 2 tablets on 2 or 3 January if vomiting, call the clinic")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows.every(r => !r.asNeeded && !r.predicate)).toBe(true);
+    const graph = rows[1].syntax!.instructionGraph!;
+    expect(graph.actions[0].predicate.lemma).toBe("call");
+    expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+  }
+});
+
+it("keeps the reason local to a separately measured choice", () => {
+  for (const dosage of views("Take 2 tablets on 2 January or 1 tablet on 3 January if vomiting")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([2, 1]);
+    expect(rows.map(r => r.syntax?.prn?.reason?.text)).toEqual([undefined, "vomiting"]);
+  }
+});
+
+it("preserves the predicate under a registered date governor", () => {
+  const pack = getMedicationLexerLocalePack("en")!;
+  try {
+    registerMedicationLexerLocalePack({ ...pack, dateLexicon: {
+      months: [{ month: 1, forms: ["Alpha"] }], eventLead: "via\\s+"
+    } });
+    for (const dosage of views("Take 2 tablets via 2 or 3 Alpha if vomiting", "en")) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows.map(r => r.schedule?.explicitEvents)).toEqual([["2027-01-02"], ["2027-01-03"]]);
+      expect(rows.map(r => r.syntax?.prn?.reason?.text)).toEqual(["vomiting", "vomiting"]);
+    }
+  } finally {
+    registerMedicationLexerLocalePack(pack);
+  }
+});
