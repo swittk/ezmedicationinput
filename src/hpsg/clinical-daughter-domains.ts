@@ -791,6 +791,27 @@ function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, e
   return schedule;
 }
 
+/** Keep a unique weekday restriction with its actual Time. A signed
+ * introducer and its Event heads must agree on the same On relation. */
+function selectedWeekdayDaughter(starts: Daughters, time: HpsgSign, day: HpsgSign, intro?: HpsgSign) {
+  const constraints = day.synsem.valence.temporal?.constraints;
+  if (day.type !== "schedule-sign" || day.warnings?.length || day.selectedScheduleDaughters ||
+      day.synsem.nonlocal?.scopeRequirements?.length || starts[day.span.start]?.length !== 1 ||
+      day.span.end !== day.span.start + 1 || constraints?.length !== 1 || constraints[0].owner ||
+      constraints[0].value.dayOfWeek !== day.synsem.head.schedule?.dayOfWeek ||
+      time.span.end !== (intro ?? day).span.start) return false;
+  if (!intro) return true;
+  if (intro.type !== "connector-sign" || intro.span.end !== day.span.start || intro.span.end !== intro.span.start + 1 ||
+      intro.warnings?.length || intro.synsem.valence.instructionCondition) return false;
+  for (const { sign } of starts[intro.span.start]!) {
+    if (sign === intro) continue;
+    const head = sign?.synsem.cont.eventSyntax;
+    if (!sign || sign.span.end !== intro.span.end || head?.kind !== "head" || head.heads.length !== 1 ||
+        (head.heads[0].argumentRelation ?? head.heads[0].nominalRelation) !== AdviceRelation.On) return false;
+  }
+  return true;
+}
+
 /** A measured command can be one Action or a homogeneous coordination.
  * Use the same Amount owners and Event slots as the open chart. The
  * clause can close directly only if these exhaust the local readings. */
@@ -814,8 +835,16 @@ export function measuredConsequent(
     const routeCode = starts[method.start]?.[0]?.sign?.synsem.head.route?.code;
     const before = selectedRouteDaughter(starts, amount.span.end, routeCode);
     const after = event && !before ? selectedRouteDaughter(starts, event.span.end, routeCode) : undefined;
-    const last = after ?? event ?? before ?? amount;
-    if (member.daughters.length !== (event ? 2 : 1)) return;
+    const final = member.daughters[member.daughters.length - 1];
+    const weekday = final.synsem.head.schedule?.dayOfWeek?.length && event && event !== final ? final : undefined;
+    const last = weekday ?? after ?? event ?? before ?? amount;
+    if (weekday) {
+      // A final weekday after an unrestricted member may modify both.
+      // Retain that competition unless the earlier dose has its own day.
+      if (!event || member.daughters[1] !== event || after || before || member.daughters.length > 4 ||
+          index && !members[index - 1].daughters.some(d => d.synsem.head.schedule?.dayOfWeek?.length) ||
+          !selectedWeekdayDaughter(starts, event, weekday, member.daughters.length === 4 ? member.daughters[2] : undefined)) return;
+    } else if (member.daughters.length !== (event ? 2 : 1)) return;
     if (event && ((before ?? amount).span.end !== event.span.start || !selectedTimeDaughter(starts, event) &&
         scalarCountAt(context, starts, event.span.start, adjacent) !== event)) return;
     if (before) member.daughters.splice(1, 0, before);

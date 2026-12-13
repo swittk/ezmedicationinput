@@ -933,6 +933,18 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
 }
 
 
+/** The selected weekday must still supply the scheduled Calendar field. */
+export function scheduledWeekday(s: HpsgSynsem): TextRange | undefined {
+  const days = s.head.schedule?.dayOfWeek;
+  if (!days?.length) return undefined;
+  // A weekday can already fill the explicit administration’s own Time
+  // slot. A different action cannot lend its calendar to this choice.
+  const binding = s.head.dose?.actionBinding;
+  return s.valence.temporal?.constraints?.find(day =>
+    day.value.dayOfWeek === days && (!day.owner || day.selectedScope === "administration" &&
+      day.owner === (binding?.administration ?? binding?.frame)))?.sourceRange;
+}
+
 /** Read the one existing weekday Time owned by this selected occurrence.
  * Constraint owners resolve through the caller's immutable occurrence index;
  * an origin match never substitutes for the actual current Action. */
@@ -2855,11 +2867,32 @@ export function selectCoordinatedAdministrationComplements(
       if (hasStart && hasEnd) { ranges.push(anchor.sourceRange); break; }
     }
   }
+  // A weekday can be the Object of a provisional governor while
+  // the final Time argument names the other measured recipient's day.
+  const day = separateDose && events.length === 1 && rightEvents.length === 1 ? scheduledWeekday(first) : undefined;
+  const nextDay = day && scheduledWeekday(second);
+  const weekdayTime = day && nextDay && events[0].source.end <= day.start && day.end <= link.start &&
+    rightEvents[0].source.start >= link.end && rightEvents[0].source.end <= nextDay.start &&
+    second.head.schedule?.dayOfWeek?.length === 1 &&
+    owner.args.find(a => a.role === AdviceArgumentRole.Time && a.span?.start === nextDay.start &&
+      a.span.end === nextDay.end && a.relation === AdviceRelation.On && !a.quantity &&
+      unannotatedCoordinatedArgument(a) && a.normalized === second.head.schedule?.dayOfWeek?.[0]);
   const locativeGovernor = first.valence.site?.locativeGovernor;
   let boundAnchor: AdviceArgument | undefined;
   const discharged: AdviceArgument[] = [];
   for (let i = 0; i < owner.args.length; i++) {
     const argument = owner.args[i];
+    // Binding the first Event can already have consumed the Object
+    // crossing the coordinator while its final weekday still points at
+    // this Action. Both selected weekday constraints must survive.
+    if (day && weekdayTime === argument && ownAmount && owner.args.length === 2 && owner.args.indexOf(binding.argument) >= 0 &&
+        origin.args.some(a =>
+        a.role === AdviceArgumentRole.Object && !a.quantity && unannotatedCoordinatedArgument(a) &&
+        a.span?.start === ownAmount.start && a.span.end > link.end && a.span.end <= argument.span!.start &&
+        coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, a.span, ranges.concat(ownAmount, day)))) {
+      discharged.push(argument);
+      continue;
+    }
     // Binding the first Event can already have consumed the provisional
     // nominal crossing the conjunction. Its trailing Time belongs to the
     // second Dose only if its selected Event supplies precisely that argument
@@ -2926,6 +2959,12 @@ export function selectCoordinatedAdministrationComplements(
         locativeGovernor, left, connective, right, ownAmount, rightSite)) {
       discharged.push(argument); continue;
     }
+    if (nominal && day && weekdayTime && argument.relation === weekdayTime.relation && !argument.quantity &&
+        span.start === day.start && span.end > link.end && coordinatedTokensCovered(
+          left.tokens, connective.tokens, right.tokens, span, ranges.concat(day))) {
+      discharged.push(argument, weekdayTime);
+      continue;
+    }
     // A measured Object needs both explicit Site/Amount pairs, not just a Time.
     if (argument.quantity) continue;
     // These two actual complements exhaust the same provisional direct nominal.
@@ -2968,7 +3007,11 @@ export function selectCoordinatedAdministrationComplements(
     }
     const refined = selectActionArguments(owner, toDrop);
     const args = refined.args.slice();
+    const weekday = weekdayTime && discharged.indexOf(weekdayTime) >= 0 ? day : undefined;
     for (const argument of actualTime) {
+      if (weekday && events.some(e => e.timing!.arguments.indexOf(argument) >= 0 &&
+          args.some(a => a.role === AdviceArgumentRole.Time && a.span?.start === e.source.start &&
+            a.span.end === e.source.end && a.normalized === e.timing?.anchors?.[0]?.event))) continue;
       let exists = false;
       for (let a = 0; a < args.length; a++) {
         const value = args[a];
@@ -2978,6 +3021,7 @@ export function selectCoordinatedAdministrationComplements(
       if (!exists) args.push(argument);
     }
     let end = selectedSite ? Math.max(method.sourceRange.end, selectedSite.end) : method.sourceRange.end;
+    if (weekday) end = Math.max(end, weekday.end);
     for (const argument of args) end = Math.max(end, argument.span?.end ?? end);
     const span = { start: owner.span.start, end };
     const relation = refined.relation && discharged.some(argument => coordinatedRelationChoice(argument, isDisjunction, events) &&
