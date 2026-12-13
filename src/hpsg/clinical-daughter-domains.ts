@@ -1471,6 +1471,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   function selectedTerminalModifiers(unify: HpsgPhraseRule<HpsgClauseContext>) {
     if (!anatomicalDomain || !lexical || begin || intro || width || partition || phases) return [];
     const scoped: HpsgSign[] = [];
+    const completes = (at: number): boolean => at === limit || !!starts[at]?.some(leaf => leaf.sign &&
+      leaf.sign.span.end === limit && terminalDelimiter(leaf.sign));
     for (const entry of starts[end] ?? []) {
       const boundary = entry.sign;
       if (!boundary || !terminalDelimiter(boundary)) continue;
@@ -1486,10 +1488,26 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (signed?.synsem.valence.instructionCondition) heads.push(signed);
         }
         for (const pending of heads) for (const choice of starts[pending.span.end] ?? []) {
-          const action = choice.sign;
-          if (!action || !action.synsem.valence.instructionActions?.length ||
-              action.span.end < limit && !starts[action.span.end]?.some(leaf => leaf.sign &&
-                leaf.sign.span.end === limit && terminalDelimiter(leaf.sign))) continue;
+          let action = choice.sign;
+          if (!action || !action.synsem.valence.instructionActions?.length) continue;
+          if (!completes(action.span.end)) {
+            let selected: HpsgSign | undefined;
+            // Retain a typed local point on the actual consequent,
+            // not a global time inherited by the preceding course.
+            for (const { sign } of starts[action.span.end] ?? []) {
+              if (!sign || !completes(sign.span.end) || terminalDelimiter(sign)) continue;
+              const point = unify.combine(context, action, sign);
+              if (!point) continue;
+              const schedule = sign.synsem.head.schedule;
+              // A compatible non-point modifier leaves the terminal effect open.
+              if (!schedule?.timeOfDay?.length || Object.keys(schedule).some(key =>
+                  key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass") ||
+                  selected && !equalStructuredValues(selected.synsem, point.synsem)) return [];
+              selected = point;
+            }
+            if (!selected) continue;
+            action = selected;
+          }
           const closed = unify.combine(context, pending, action);
           if (!closed) continue;
           const marked = markedAdjunctRule().combine(context, boundary, closed);
@@ -1500,7 +1518,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           // makes this effect open; leave the unrestricted family intact.
           if (marked.consumedTokenIndices.length !== marked.span.end - marked.span.start ||
               !target?.site || target.sourceActionRanges?.length !== 1 ||
-              Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges") ||
+              Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges" && key !== "timeOfDay") ||
+              target.timeOfDay && !target.timeOfDay.length ||
               marked.synsem.cont.scopedAdministrations?.length !== 1 ||
               marked.synsem.valence.instructionActions?.length !== 1 ||
               marked.synsem.cont.eventSelections?.length || marked.synsem.valence.prn ||
