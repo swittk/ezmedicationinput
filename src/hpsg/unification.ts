@@ -2897,6 +2897,7 @@ function dependentRepeatAmount(
       if (action.args.length && action.args[0].role !== AdviceArgumentRole.Object &&
           action.args[0].role !== AdviceArgumentRole.Amount &&
           !isRepeatOccurrence(action.args[0]) &&
+          !(isCadenceArgument(action.args[0]) && action.args.some(repeatCadenceAdjunct)) &&
           !(repeatCadenceAdjunct(action.args[0]) && selectedProcedureAmount(action)))
         continue;
       // The PRN interpretation of a measured Repeat is a standalone
@@ -11317,6 +11318,17 @@ function finalizeCombinedSynsem(
     // A recurrence between the selected nominal or indication and
     // its own Event cannot also schedule an earlier medication.
     if (temporal?.recurrenceRanges?.length) {
+      // A cadence selected lexically inside a Repeat has no second
+      // occurrence on the enclosing administration. Check the actual
+      // selected argument, including a bare head with a companion.
+      if (owner.predicate.semanticClass === "repeat" && owner.args.some(repeatCadenceAdjunct)) {
+        const origin = selectedActionOrigin(owner);
+        for (const arg of owner.args) {
+          if (!arg.span || !isCadenceArgument(arg) || origin.args.indexOf(arg) < 0) continue;
+          for (const range of temporal.recurrenceRanges)
+            if (arg.span.start <= range.start && range.end <= arg.span.end) return undefined;
+        }
+      }
       // A measured nominal or medication reference can already have
       // selected a predicate before the Event. Its intervening cadence
       // belongs to that occurrence, just like a direct Object's.

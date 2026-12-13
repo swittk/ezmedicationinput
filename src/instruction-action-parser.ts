@@ -26,7 +26,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
-import { cadenceTimeArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
+import { cadenceTimeArgument, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -2219,10 +2219,10 @@ function indicatedRepeatTimeEnd(parts: Lexeme[], end: number): number | undefine
       isExplicitPrnClauseLead(parts, next) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next]))) return next;
 }
 
-/** One governed complement can restrict a period-free count. Select
+/** One governed complement can restrict a count or cadence. Select
  * the whole temporal or material nominal, preserving its own relation.
  * A following cadence or another predicate is a separate constituent. */
-function repeatCountComplement(
+function repeatTimingComplement(
   parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions
 ): { end: number; args: AdviceArgument[] } | undefined {
   const relation = actionArgumentRelation(key(parts[start]));
@@ -2251,14 +2251,15 @@ function repeatCountComplement(
     return { end, args: [material] };
 }
 
-/** A count without a period quantifies the indicated Repeat, with or
- * without an overt Object. A course can precede or follow the event. */
-function indicatedRepeatOccurrence(
+/** A count or a cadence with a governed complement quantifies the
+ * indicated Repeat. A course can precede or follow the event. */
+function indicatedRepeatTiming(
   parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions
 ): { start: number; end: number; args: AdviceArgument[] } | undefined {
-  const occurrence = countFrequencyNominalAt({ tokens: parts, options, limit }, start);
-  if (!occurrence?.schedule.count || occurrence.end >= limit) return;
-  const stop = occurrence.end;
+  const nominal = cadenceBoundaryNominalAt({ tokens: parts, options, limit }, start, true);
+  if (!nominal || nominal.end >= limit || nominal.unresolved || nominal.eventStart !== undefined ||
+      nominal.schedule.when?.length) return;
+  const stop = nominal.end, value = nominal.schedule.count;
   let end = stop, course: AdviceArgument | undefined, adjuncts: AdviceArgument[] | undefined;
   while (end < limit) {
     const duration = !course && durationNominalAt(parts, end, limit);
@@ -2273,15 +2274,25 @@ function indicatedRepeatOccurrence(
     }
     if (repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) ||
         isExplicitPrnClauseLead(parts, end) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[end]))) break;
-    const complement = !adjuncts && repeatCountComplement(parts, end, limit, input, options);
+    const complement = !adjuncts && repeatTimingComplement(parts, end, limit, input, options);
     if (!complement) return;
     adjuncts = complement.args;
     end = complement.end;
   }
-  if (end >= limit || registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
-  const value = occurrence.schedule.count, i18n = occurrenceCountLabels(value);
-  const args: AdviceArgument[] = [{ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
-    text: sourceFor(parts, start, stop, input), span: rangeFor(parts, start, stop, 0), quantity: { value } }];
+  // A cadence alone remains available for independent composition.
+  if (end >= limit || !value && !adjuncts ||
+      registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
+  const text = sourceFor(parts, start, stop, input), span = rangeFor(parts, start, stop, 0);
+  const args: AdviceArgument[] = [];
+  if (value) {
+    const i18n = occurrenceCountLabels(value);
+    args.push({ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
+      text, span, quantity: { value } });
+  } else {
+    const cadence = cadenceTimeArgument(nominal.schedule, span, text);
+    if (!isCadenceArgument(cadence)) return;
+    args.push(cadence);
+  }
   // The course bounds the whole event. Keep its source position even
   // when the governor follows the duration in the authored instruction.
   if (adjuncts) args.push(...adjuncts);
@@ -8017,7 +8028,7 @@ export function instructionActionLexicalCandidates(
         const lower = key(parts[index]);
         const bare = index === argumentStart;
         if ((bare || dependentRepeat) && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
-          const adjunct = indicatedRepeatOccurrence(parts, index, end, sourceText, options);
+          const adjunct = indicatedRepeatTiming(parts, index, end, sourceText, options);
           if (adjunct) {
             const selected = buildActionFrame(parts, start, adjunct.end, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, adjunct, elapsed, match, routeEndAt);

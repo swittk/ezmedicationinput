@@ -1039,13 +1039,16 @@ function cadenceEventBoundary(context: QuantityLexicalContext, nominal: CadenceB
 }
 
 export function cadenceBoundaryNominalAt(
-  context: QuantityLexicalContext, start: number
+  context: QuantityLexicalContext, start: number, includeOccurrence = false
 ): CadenceBoundary | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
   const cadenceFirst = cadenceFirstFrequencyAt(context, start);
   if (cadenceFirst) return cadenceFirst;
   const count = countFrequencyNominalAt(context, start);
+  // A Repeat can select a count without a period as well as a
+  // cadence. Other heads still require recurrence morphology.
+  if (includeOccurrence && count?.schedule.count) return count;
   if (count?.unresolved || count?.schedule.period !== undefined && count.schedule.periodUnit)
     return cadenceEventBoundary(context, count);
   const descriptor = timingAbbreviationAt(context.tokens[start], lower);
