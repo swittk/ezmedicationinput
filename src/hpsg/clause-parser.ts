@@ -5004,9 +5004,9 @@ function measuredApplicationPositions(
   const independent = positions.some(p => !!p.local);
   if (positions.length === 1) return;
   if (!prepared) {
-    // A direct head can distribute its Amount across governed Sites.
-    // A missing Site instead keeps the ordinary time coordination.
-    if (independent || !method.applicationVerb || positions.some(p => !p.site)) return;
+    // A local Day and Time may share the first Site. The selected
+    // occurrence must retain that exact nominal in the root proof.
+    if (independent || !method.applicationVerb || !first.day && positions.some(p => !p.site)) return;
   } else if (!independent && (!time || !first.day) ||
       independent && (!method.applicationVerb || positions.some(p => p !== first && !p.local))) return;
   // The same recipient and weekday license a shared set of times.
@@ -5020,7 +5020,7 @@ function measuredApplicationPositions(
   const terminal = end + 1 === limit && soleSequenceLink(starts[end])?.synsem.cont.instructionRelationMarkers?.[0].implicit;
   // The typed Duration can complete a local calendar before a
   // postposed PRN. Keep the actual guard readings in competition.
-  const duration = alternative && !independent && procedureDuration(starts[end]);
+  const duration = (alternative || !prepared) && !independent && procedureDuration(starts[end]);
   const stop = duration ? duration.span.end : end;
   // A conjunct can complete the shared head before its Weekday
   // combines with a following Duration. Keep both attachments.
@@ -5033,7 +5033,7 @@ function measuredApplicationPositions(
     (need.span.end === limit || need.span.end === limit - 1 &&
       soleSequenceLink(starts[need.span.end])?.synsem.cont.instructionRelationMarkers?.[0].implicit) ? need : undefined;
   return {
-    end, independent,
+    end, independent, duration,
     admits(a: number, b: number) {
       // A leading Day admits a complete Event before the clock
       // attaches. Keep both scopes of the final sequence marker.
@@ -5114,11 +5114,12 @@ function measuredApplicationPositions(
             if (!prn?.enabled || prn.sourceRange?.start !== tokens[stop].sourceStart ||
                 prn.sourceRange.end !== tokens[predicate.span.end - 1].sourceEnd) return false;
           } else if (prn) return false;
-          if (duration && (!schedule || schedule.duration !== duration.synsem.head.schedule!.duration ||
-              schedule.durationUnit !== duration.synsem.head.schedule!.durationUnit ||
-              !schedule.sourceRanges?.some(r => r.start === tokens[end].sourceStart &&
-                r.end === tokens[stop - 1].sourceEnd))) return false;
         }
+        if (duration && (predicate || !prepared) && (!schedule ||
+            schedule.duration !== duration.synsem.head.schedule!.duration ||
+            schedule.durationUnit !== duration.synsem.head.schedule!.durationUnit ||
+            !schedule.sourceRanges?.some(r => r.start === tokens[end].sourceStart &&
+              r.end === tokens[stop - 1].sourceEnd))) return false;
         const current = s.head.dose?.actionBinding;
         if (p.local) {
           const link = course?.links[i - 1];
@@ -5150,10 +5151,16 @@ function measuredApplicationPositions(
  * ordinary chart responsible for attachment. */
 function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   if (!prepareInstructionCandidates(context).actions.some(action => action.dose?.actionBinding)) return;
-  let head: HpsgSign | undefined, amount: HpsgSign | undefined;
+  let head: HpsgSign | undefined, amount: HpsgSign | undefined, quantity: HpsgSign | undefined;
   for (const row of starts) for (const { sign } of row ?? []) {
     if (sign?.type !== "dose-sign") continue;
     const dose = sign.synsem.head.dose, binding = dose?.actionBinding;
+    // Defer a later unbound quantity only until its actual Duration
+    // can account for it. The chart retains its ordinary Dose reading.
+    if (amount && !binding && !quantity && borrowedMeasure(context, sign.synsem, starts)) {
+      quantity = sign;
+      continue;
+    }
     if (!dose?.unit || !binding || binding.preparation || binding.administration || binding.nominal ||
         binding.frame.polarity || binding.frame.modality || binding.frame.force === AdviceForce.Warning ||
         binding.frame.force === AdviceForce.Caution || binding.argument.role !== AdviceArgumentRole.Amount ||
@@ -5193,6 +5200,7 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
   }
   if (!start && head.synsem.head.method?.applicationVerb) {
     const timed = measuredApplicationPositions(context, starts, head, amount, origin);
+    if (quantity && (!timed?.duration || !durationQuantity(quantity, starts, timed.duration))) return;
     if (timed) return {
       admits(left: number, right: number) {
         return (local(left, right) || !left && right >= end) && timed.admits(left, right);
@@ -5206,6 +5214,7 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
       }
     };
   }
+  if (quantity) return;
   // A timing coordination can project the same measured head onto
   // multiple recipients. Every projection, including the daughters
   // of a grouped time, must still carry the original head and argument.
