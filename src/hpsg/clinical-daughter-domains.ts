@@ -2,7 +2,7 @@ import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
 import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
-import { selectedActionOrigin } from "./action-binding";
+import { selectedActionOrigin, unannotatedCoordinatedArgument } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
@@ -757,7 +757,9 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
 /** A selected course length can also license a procedure-duration
  * nominal. The two agree only when the actual owner selected the same
  * quantity over the entire Schedule span. */
-function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, daughter: HpsgSign, frame?: AdviceFrame) {
+function selectedCourseDuration(
+  context: HpsgClauseContext, starts: Daughters, daughter: HpsgSign, frame?: AdviceFrame, site?: HpsgSign
+) {
   const at = daughter.span.end;
   const rows = starts[at];
   if (!rows?.length) return;
@@ -775,7 +777,9 @@ function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, d
   // A signed Amount, cadence or Clock may carry a local course
   // even when the Method is elided in this conjunct.
   const { head, valence } = daughter.synsem;
-  const independent = (head.dose?.unit || valence.temporal?.independentCadence && head.schedule?.period ||
+  const closedSite = site && frame && frame.args.every(a => a.span && a.span.end <= bounds[0].sourceRange.start) &&
+    !daughter.synsem.cont.eventSelections?.some(openEventDisplacement);
+  const independent = closedSite || (head.dose?.unit || valence.temporal?.independentCadence && head.schedule?.period ||
     valence.temporal?.clocks?.length === 1 && head.schedule?.timeOfDay?.length === 1) &&
     (!frame || frame.span.end <= context.tokens[daughter.span.start].sourceStart &&
       frame.args.every(a => a.role === AdviceArgumentRole.Amount));
@@ -830,6 +834,46 @@ function selectedWeekdayDaughter(starts: Daughters, time: HpsgSign, day: HpsgSig
   return true;
 }
 
+/** A Site and Amount may occur in either order. Use the governing
+ * Action's own argument (including a nominal spanning both) to resolve
+ * the locative head and shorter anatomical names inside that Site. */
+function measuredSite(starts: Daughters, verb: HpsgSign, amount: HpsgSign): HpsgSign | undefined {
+  const frame = verb.synsem.valence.instructionActions?.[0], binding = amount.synsem.head.dose?.actionBinding;
+  const span = binding?.argument.span;
+  if (!frame || !binding || binding.frame !== frame || !span) return;
+  const leading = verb.span.end < amount.span.start;
+  const start = leading ? verb.span.end : amount.span.end;
+  let site: HpsgSign | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.type !== "site-sign") continue;
+    if (site) return;
+    site = sign;
+  }
+  const place = site?.synsem.valence.site, range = place?.range;
+  if (!site || !place?.coding || !range || place.coordination || place.restrictions?.length ||
+      place.lateralComplementRequired || place.spatialRelation || site.synsem.head.schedule ||
+      site.tokens[site.tokens.length - 1].sourceEnd !== range.end ||
+      site.consumedTokenIndices.length !== site.span.end - start ||
+      (leading ? site.span.end !== amount.span.start : verb.span.end !== amount.span.start)) return;
+  const sourceStart = site.tokens[0].sourceStart;
+  if (!frame.args.some(arg => arg.span && !arg.quantity && (
+      arg.role === AdviceArgumentRole.Site && arg.relation === place.locativeGovernor &&
+        arg.span.start >= sourceStart && arg.span.start <= range.start && arg.span.end === range.end &&
+        equalStructuredValues(arg.coding, place.coding) ||
+      arg.role === AdviceArgumentRole.Object && !arg.relation && unannotatedCoordinatedArgument(arg) &&
+        arg.span.start === Math.min(span.start, range.start) && arg.span.end === Math.max(span.end, range.end)))) return;
+  for (let i = start; i < site.span.end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
+        sign.selectedScheduleDaughters || sign.span.end > site.span.end) return;
+    if (sign === site || sign.type === "event-modifier-sign" ||
+        i > start && sign.type === "site-sign" && sign.span.end === site.span.end) continue;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (i !== start || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+        syntax.heads[0].argumentRelation !== place.locativeGovernor || !place.locativeGovernor) return;
+  }
+  return site;
+}
+
 /** A measured command can be one Action or a homogeneous coordination.
  * Use the same Amount owners and Event slots as the open chart. The
  * clause can close directly only if these exhaust the local readings. */
@@ -851,7 +895,10 @@ export function measuredConsequent(
     const amount = member.daughters[0], event = member.time, link = member.marker;
     const method = member.owner ? member : members[0];
     const routeCode = starts[method.start]?.[0]?.sign?.synsem.head.route?.code;
-    const before = selectedRouteDaughter(starts, amount.span.end, routeCode);
+    const head = member.owner ? starts[member.start]?.[0]?.sign : undefined;
+    const leading = head && head.span.end < amount.span.start;
+    const site = head ? measuredSite(starts, head, amount) : undefined;
+    const before = site && !leading ? site : selectedRouteDaughter(starts, amount.span.end, routeCode);
     const after = event && !before ? selectedRouteDaughter(starts, event.span.end, routeCode) : undefined;
     const final = member.daughters[member.daughters.length - 1];
     const weekday = final.synsem.head.schedule?.dayOfWeek?.length && event && event !== final ? final : undefined;
@@ -871,20 +918,20 @@ export function measuredConsequent(
     for (let i = member.start; i < amount.span.end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign || sign.span.end > amount.span.end || sign.warnings?.length || sign.selectedScheduleDaughters ||
           sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      if (leading && site && i >= site.span.start && i < site.span.end && sign.span.end <= site.span.end) continue;
       if (sign === amount || (member.alternateAmounts?.indexOf(sign) ?? -1) >= 0 ||
           i === member.start && member.owner && sign.type === "method-sign") continue;
       if (i <= amount.span.start || sign.span.end !== amount.span.end ||
           sign.type !== "event-nominal-sign" && sign.type !== "phrase-sign") return;
     }
-    const head = member.owner ? starts[member.start]?.[0]?.sign : undefined;
-    if (head ? head.span.end !== amount.span.start || starts[member.start]?.length !== 1 :
+    if (head ? leading && !site || head.span.end > amount.span.start || starts[member.start]?.length !== 1 :
         member.start !== amount.span.start || !index) return;
     if (link && (link.span.end !== member.start || !index || link.span.start !== members[index - 1].end ||
         starts[link.span.start]?.some(r => r.sign !== link && r.sign?.type !== "event-coordinator-sign"))) return;
     const frame = head?.synsem.valence.instructionActions?.[0];
     if ((last === event || last === amount) && (frame?.args.some(a => a.role === AdviceArgumentRole.Duration) ||
         starts[last.span.end]?.some(row => row.sign?.synsem.head.schedule?.duration))) {
-      const duration = selectedCourseDuration(context, starts, last, frame);
+      const duration = selectedCourseDuration(context, starts, last, frame, site);
       if (!duration || index < members.length - 1 && duration.span.end !== member.end) return;
       member.daughters.push(duration);
       bounded++;
@@ -894,7 +941,9 @@ export function measuredConsequent(
         head!.synsem.head.method?.doseReference || head!.synsem.head.method?.requiresPreparation)) return;
     if (frame && frame.args.some(a => !a.span || a.span.start < frame.span.start || a.span.end > frame.span.end ||
         a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Amount &&
-        a.role !== AdviceArgumentRole.Object && a.role !== AdviceArgumentRole.Duration)) return;
+        a.role !== AdviceArgumentRole.Object && a.role !== AdviceArgumentRole.Duration &&
+        !(site && a.role === AdviceArgumentRole.Site))) return;
+    if (leading && site) member.daughters.unshift(site);
     if (member.alternateAmounts) {
       const other = member.alternateAmounts[0].synsem.head.dose!.actionBinding!.frame;
       if (index || !delimiter || member.alternateAmounts.length !== 1 || !frame || other.polarity || other.modality ||
@@ -925,12 +974,14 @@ export function measuredConsequent(
   function assemble() {
     let target: HpsgSign | undefined;
     for (const member of members) {
-      const amount = member.daughters[0], link = member.marker;
+      const first = member.daughters[0], link = member.marker;
       const head = member.owner ? starts[member.start]![0].sign : undefined;
-      let local = head ? adjacent.combine(context, head, amount) : amount;
+      let local = head ? adjacent.combine(context, head, first) : first;
       for (let i = 1; local && i < member.daughters.length; i++)
         local = adjacent.combine(context, local, member.daughters[i]);
       if (!local) return;
+      for (const daughter of member.daughters) if (daughter.synsem.valence.site &&
+          !realizes(daughter.synsem, local.synsem, member.owner, true, false)) return;
       if (target && link) {
         const tail = utterance.combine(context, link, local);
         target = tail && utterance.combine(context, target, tail);

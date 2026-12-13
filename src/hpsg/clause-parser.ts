@@ -7416,7 +7416,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // A complete set of measured commands can contain a smaller
     // temporal coordination. Resolve the full predicate scopes first.
     const guarded = starts[0]?.[0]?.sign?.type === "medication-guard-phrase";
-    const admitted = guarded && !partial && !native
+    const admitted = guarded && !partial
       ? admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, false,
         rows => guardedCourseRoot(context, rows, UNIFY_ADJACENT, UTTERANCE_RULE,
           boundary => measuredConsequent(context, rows, boundary, UNIFY_ADJACENT, UTTERANCE_RULE)))

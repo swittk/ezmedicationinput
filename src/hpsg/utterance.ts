@@ -4440,7 +4440,8 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
     guard.targetStart === action.span.start && (action.span.end === (localEnd ?? guard.targetEnd) ||
       head.route?.sourceRanges?.some(r => r.start >= action.span.end && r.end === guard.targetEnd) ||
-      action.span.end === amount.end && ownsMeasuredCadence(s, amount, guard.targetEnd) &&
+      (action.span.end === amount.end || action.span.end === valence.site?.range?.end) &&
+        ownsMeasuredCadence(s, amount, guard.targetEnd) &&
         head.schedule?.sourceRanges?.some(r => r.start >= amount.end && r.end === guard.targetEnd) === true) &&
     guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
 }
@@ -17483,7 +17484,8 @@ function closedMeasurementFrame(frame: AdviceFrame): boolean {
     if (arg.asNeeded || arg.relationAlternatives || arg.clockAlternatives || arg.medicationReferenceI18n ||
         arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Time &&
         arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Object &&
-        arg.role !== AdviceArgumentRole.Result) return false;
+        arg.role !== AdviceArgumentRole.Result && arg.role !== AdviceArgumentRole.Site) return false;
+    if (arg.role === AdviceArgumentRole.Site && arg.span && arg.coding && arg.relation === AdviceRelation.In) continue;
     if (!arg.relation || arg.relation === AdviceRelation.Until || arg.relation === AdviceRelation.For) continue;
     if (arg.role === AdviceArgumentRole.Time && arg.normalized && (arg.relation === AdviceRelation.Before ||
         arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.On)) continue;
@@ -17525,8 +17527,8 @@ function closedMeasurementDaughter(sign: HpsgSign, interior: boolean): boolean {
     // Locative heads also introduce signed Times. Only the complete
     // Event proof may consume them when they are outside a comparison.
     for (const h of syntax.heads) if (h.relation && h.relation !== AdviceRelation.Before && h.relation !== AdviceRelation.After ||
-        h.quantity || h.nominalRelation && h.nominalRelation !== AdviceRelation.On ||
-        h.argumentRelation && h.argumentRelation !== AdviceRelation.On) return false;
+        h.quantity || h.nominalRelation && h.nominalRelation !== AdviceRelation.On && h.nominalRelation !== AdviceRelation.In ||
+        h.argumentRelation && h.argumentRelation !== AdviceRelation.On && h.argumentRelation !== AdviceRelation.In) return false;
   } else if (syntax?.kind === "nominal") {
     const n = syntax.nominal;
     if (n.action || n.actionSynsem || n.temporalActivity || n.adjuncts || n.locations) return false;
@@ -17578,13 +17580,14 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   const fragmentEnd = unfilledAlternative(starts, context.limit);
   if (requireOpen && !fragmentEnd) return;
   const ordinary = nativeNonActionCallbacks();
-  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context, "stock") ||
+  const native = !!complete && canPlanNativeUnification(context.deps);
+  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context, native ? "native" : "stock") ||
       !ordinary && (!complete || fragmentEnd || !nativeOutsideAction())) return;
   const { limit } = context;
   const prefix = new Uint8Array(limit + 1);
   const rows: ({ sign: HpsgSign }[] | undefined)[] = [];
   prefix[0] = 1;
-  let selectedEnd = 0;
+  let selectedEnd = 0, requiredSite = false, locative = false;
   for (let at = 0; at < limit; at++) {
     const entries = starts[at];
     if (!entries?.length) continue;
@@ -17593,8 +17596,23 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
       if (!sign) continue;
       const end = sign.span.end;
       if (sign.span.start !== at || end <= at || end > limit ||
-          sign.type === "method-sign" && amountRule.selectedDaughters!(context, sign).length ||
           !closedMeasurementDaughter(sign, !prefix[at] && end <= selectedEnd)) return;
+      if (sign.type === "method-sign") {
+        const required = amountRule.selectedDaughters!(context, sign);
+        if (required.length) {
+          const span = required[0];
+          if (required.length !== 1 || !starts[end]?.some(d => d.sign?.synsem.valence.site?.coding &&
+              d.sign.span.end === span.start) || !starts[span.start]?.some(d => d.sign?.span.end === span.end &&
+              d.sign.synsem.head.dose?.actionBinding?.frame === sign.synsem.valence.instructionActions?.[0])) return;
+          requiredSite = true;
+        }
+      }
+      const syntax = sign.synsem.cont.eventSyntax;
+      if (syntax?.kind === "head" && syntax.heads.some(h =>
+          h.nominalRelation === AdviceRelation.In || h.argumentRelation === AdviceRelation.In)) {
+        if (!entries.some(d => d.sign?.synsem.valence.site?.locativeGovernor === AdviceRelation.In)) return;
+        locative = true;
+      }
       if (fragmentEnd && at < fragmentEnd && end > fragmentEnd) return;
       if (!prefix[at]) continue;
       const condition = sign.synsem.valence.instructionCondition;
@@ -17612,13 +17630,16 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
       prefix[end] = 1;
     }
   }
-  if (!prefix[limit]) return;
+  // Ordinary contiguous native covers have already been offered to the
+  // same rules. Only an intervening Site can close a nonadjacent Amount
+  // here. Leave unproved demands to the unrestricted chart.
+  if (!prefix[limit] || native && !requiredSite) return;
   // Every lexical callback has already run. A selected Time on a closed
   // administration introduces no new Action or Material request. Preserve
   // the original observed agenda for any unproved continuation.
   const root = !fragmentEnd && complete?.(completeLexicalRows(rows, limit));
   if (root) return root;
-  if (ordinary) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
+  if (ordinary && !locative && !requiredSite) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
 /** A new predicate can be introduced by a conjunction or by a
