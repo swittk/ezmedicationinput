@@ -406,7 +406,8 @@ export function calendarPositionDomains(
       // An alternative between executable administrations stays open
       // in a flattened prefix. The utterance production combines its
       // branches. Keep the marker and every local attachment available.
-      return end <= bound || !local && (end <= -bound || !alternative && start === 0 && boundary[end] === 1);
+      return end <= bound || !local && (end <= -bound ||
+        (!alternative || positions.mixed) && start === 0 && boundary[end] === 1);
     },
     owns(root: HpsgSign): boolean {
       return positions.owns(root, dose, entrance.length > 1);
@@ -567,6 +568,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   let low = start, final = 0, extension = 0;
   let indication: HpsgSign | undefined, duration: HpsgSign | undefined;
   let connective: "conjunction" | "disjunction" | undefined;
+  let mixed = false;
   while (low < limit) {
     const position = calendarPositionAt(starts, low, limit, !!sharedGovernor && members.length > 0);
     if (!position) return;
@@ -603,7 +605,14 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
       }
       if (sign.type === "connector-sign" && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") && (!marker.implicit || marker.coordination === "conjunction") && marker.sourceRange &&
           marker.sourceRange.start === tokens[end].sourceStart && marker.sourceRange.end === tokens[sign.span.end - 1].sourceEnd) {
-        if (link || connective && connective !== marker.coordination) return;
+        if (link) return;
+        // An overt measured head can project a choice with several
+        // conjuncts in one branch. Such a prefix still needs the
+        // chart's full local competition, including the final marker.
+        if (connective && connective !== marker.coordination) {
+          if (!administration || !directAmount || terminalBoundary) return;
+          mixed = true;
+        }
         connective = marker.coordination;
         link = sign;
       } else if (sign.type === "connector-sign" && c.instructionRelationMarkers?.length === 1 &&
@@ -626,8 +635,8 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   // Clock can close inside a procedure's selected Time but not between
   // administration positions. The staged measured head must witness a
   // distinct choice for every argument even when Times coincide.
-  const alternative = administration && connective === "disjunction";
-  if (!alternative && (requireDisjoint || extension)) {
+  const alternative = mixed || administration && connective === "disjunction";
+  if (mixed || !alternative && (requireDisjoint || extension)) {
     // If adjacent positions can share a schedule, they must compete
     // as a single head as well as independently measured members.
     // The explicit consumer can select the projecting Time while
@@ -644,12 +653,19 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     let previous = projection(members[0]);
     for (let i = 1; i < members.length; i++) {
       const current = projection(members[i]);
-      if (!positionAgreement.incompatible(previous, current)) shared = true;
+      // A shared clock can collapse an additive pair into one
+      // schedule. A disjunction always starts a separate branch.
+      if (!mixed || members[i - 1].link?.synsem.cont.coordinationMarker?.coordination === "conjunction") {
+        if (!positionAgreement.incompatible(previous, current)) {
+          if (mixed) return;
+          shared = true;
+        }
+      }
       previous = current;
     }
   }
   if (shared) {
-    if (!administration || connective !== "conjunction" || indication) return;
+    if (mixed || !administration || connective !== "conjunction" || indication) return;
     // The same Day or the same lexical Time licenses one common
     // coordinate. Refinement of a Clock by a daypart still needs all
     // its attachment sites until the two readings have unified.
@@ -678,29 +694,38 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   }
   const kind = connective === "disjunction" ? "alternative" : "coordination";
   return {
-    members, final, extension, indication, duration, alternative, shared,
+    members, final, extension, indication, duration, alternative, shared, mixed,
     owns(root: HpsgSign, dose: HpsgDoseFeature, requireArgument: boolean): boolean {
       const u = root.synsem.cont.utterance;
       if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)
         return false;
       if (requireArgument &&
           u.members[0].synsem.head.dose?.actionBinding?.argument !== dose.actionBinding!.argument) return false;
-      const group = u.members[0].choice?.groupId, branches = kind === "alternative" ? new Set<string>() : undefined;
+      const group = u.members[0].choice?.groupId;
+      const branches = mixed || kind === "alternative" ? new Set<string>() : undefined;
       for (let i = 0; i < members.length; i++) {
         const m = members[i], member = u.members[i], { head, valence } = member.synsem, schedule = head.schedule;
         const choice = member.choice;
+        const link = i && u.links[i - 1], marker = i ? members[i - 1].link?.synsem.cont.coordinationMarker : undefined;
+        const anchor = marker?.sourceRange;
+        const relation = mixed ? marker?.coordination === "disjunction" ? "alternative" : "coordination" : kind;
         if (branches) {
-          if (!group || !choice || choice.groupId !== group || branches.has(choice.branchId)) return false;
+          if (!group || !choice || choice.groupId !== group) return false;
+          if (mixed && (choice.nested || !dose.actionBinding ||
+              head.dose?.actionBinding?.argument !== dose.actionBinding.argument ||
+              link && (link.implicit || link.condition || link.phaseBoundary))) return false;
+          if (link && relation === "coordination") {
+            if (choice.branchId !== u.members[i - 1].choice?.branchId) return false;
+          } else if (branches.has(choice.branchId)) return false;
           branches.add(choice.branchId);
         } else if (choice) return false;
-        const link = i && u.links[i - 1], anchor = i && members[i - 1].link?.synsem.cont.coordinationMarker?.sourceRange;
         if (valence.prn ? valence.prn !== indication?.synsem.valence.prn :
             indication && i === members.length - 1) return false;
         if (member.allowance || schedule?.dayOfWeek?.length !== 1 ||
             schedule.dayOfWeek[0] !== m.day || !head.dose || head.dose.value !== dose.value || head.dose.unit !== dose.unit ||
             (m.when ? schedule.when?.length !== 1 || schedule.when[0] !== m.when || schedule.timeOfDay?.length
               : schedule.timeOfDay?.length !== 1 || schedule.timeOfDay[0] !== m.clock || schedule.when?.length) ||
-            link && (link.kind !== kind || !anchor || link.sourceRange.start !== anchor.start || link.sourceRange.end !== anchor.end ||
+            link && (link.kind !== relation || !anchor || link.sourceRange.start !== anchor.start || link.sourceRange.end !== anchor.end ||
               link.from !== i - 1 || link.to !== i)) return false;
       }
       return true;
