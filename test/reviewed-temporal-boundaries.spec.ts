@@ -6672,8 +6672,8 @@ describe("Counted transitions and independent tracks", () => {
       courseLength: { value: 1, unit: "d", comparator: "~" }
     } } };
     const visit: Member = { ...amount(2, 1), schedule: { explicitEvents: ["2027-01-03T09:00:00Z"] } };
-    for (const dosage of forms({ kind: "course", trackCycles: [
-      { members: [0, 2], interval: { value: 1, unit: "wk" }, count: 1 }
+    for (const members of [[0, 2], [1]]) for (const dosage of forms({ kind: "course", trackCycles: [
+      { members, interval: { value: 1, unit: "wk" }, count: 1 }
     ], stages: [{ administrations: [prior, visit] }, next] })) {
       const params = { dosage, ...start, durationValue: 1, durationUnit: day };
       const total = calculateTotalUnits({ ...params, from: "2027-01-03T00:00:00Z" });

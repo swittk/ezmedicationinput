@@ -11209,8 +11209,8 @@ function maximumChronologicalTimedCourseUnits(
  * phase windows through the capacity planner alongside the timed ledger. */
 function maximumChronologicalCourseUnits(
   course: CanonicalCourse, options: CanonicalSupplyOptions, zone: string,
-  queryStart: Date, queryEnd: Date, anchor: Date, lifetimeUsage?: LifetimeCycleUsage,
-  unitResult?: SupplyUnitResult, trackTransitions?: ClippedSupplyTransition
+  queryStart: Date, queryEnd: Date, anchor: Date, lifetimeUsage: LifetimeCycleUsage | undefined,
+  unitResult: SupplyUnitResult | undefined, trackTransitions: ClippedSupplyTransition | undefined
 ): TotalUnitsResult {
   const timed = maximumChronologicalTimedCourseUnits(
     course, { ...options, roundToMultiple: undefined }, zone, queryStart, queryEnd, anchor, lifetimeUsage);
@@ -11549,7 +11549,8 @@ function calculateCourseTotalUnits(
   if (!capacityOnly && !course.cycleInterval && (hasSharedAdministrationCount(course) || continuingTimedRange || repeatedStep &&
       (hasRollingCycleLimit(course) || hasTimedRangedCaps(course)))) {
     return qualifyCourseSupply(course,
-      maximumChronologicalCourseUnits(course, options, zone, queryStart, queryEnd, anchor, lifetimeUsage, unitResult));
+      maximumChronologicalCourseUnits(course, options, zone, queryStart, queryEnd, anchor,
+        lifetimeUsage, unitResult, cycleTransitions));
   }
   const cycleAdvance = durationStepper(course.cycleInterval, zone, anchor);
   if (course.cycleInterval && !cycleAdvance)
