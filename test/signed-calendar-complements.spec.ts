@@ -449,3 +449,55 @@ it("requests the signed condition only inside both its selected weekday and inte
     expect(calculateTotalUnits({ ...outside, ...week, dosage: input }).totalUnits).toBe(7);
   }
 });
+
+it("keeps guarded driving times off a separate daily medication", () => {
+  const warning = "No alcohol or driving daily between 8 am and 8 pm on Mondays if dizzy.";
+  for (const input of views(parseSig("Take 1 tablet daily. " + warning))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    expect(row.conditionTarget).toBeUndefined();
+    expect(row.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+    expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
+    const check = { ...query, evaluateCondition: () => { throw new Error("unrelated medication"); } };
+    expect(nextDueDoses(input, check)).toEqual(daily);
+    expect(calculateTotalUnits({ ...check, dosage: input, ...week }).totalUnits).toBe(7);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("if dizzy");
+  }
+  for (const input of views(parseSig(warning))) {
+    const actions = onlyWarnings(input).actions;
+    expect(actions).toHaveLength(2);
+    expect(actions[1]).toMatchObject({ predicate: { lemma: "drive" }, polarity: "negate", args: [
+      { role: "time", coding: { code: "QD" } },
+      { role: "time", text: "between 8 am and 8 pm" },
+      { role: "time", relation: "on", text: "Mondays" }
+    ] });
+  }
+});
+
+it("preserves a measured temporal relation on the shared Activity warning", () => {
+  const source = "Take 1 tablet daily. No alcohol or driving daily 15 minutes after 8 am on Mondays if dizzy.";
+  for (const input of views(parseSig(source))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    const actions = row.syntax!.instructionGraph!.actions;
+    expect(actions).toHaveLength(2);
+    for (const action of actions) {
+      expect(action).toMatchObject({ polarity: "negate" });
+      expect(action.args).toContainEqual(expect.objectContaining({
+        role: "time", relation: "after", normalized: "08:00:00", quantity: { value: 15, unit: "min" }
+      }));
+    }
+    expect(nextDueDoses(input, query)).toEqual(daily);
+    expect(calculateTotalUnits({ ...query, dosage: input, ...week }).totalUnits).toBe(7);
+  }
+});
+
+it("keeps a preceding administration window when the driving restriction follows it", () => {
+  const source = "Take 1 tablet between 8 am and 8 pm on Mondays. No driving if dizzy.";
+  for (const input of views(parseSig(source))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    expect(row.schedule?.recurrence).toMatchObject({
+      dayOfWeek: ["mon"], clockWindow: { start: "08:00:00", end: "20:00:00", endInclusive: true }
+    });
+    expect(nextDueDoses(input, query)).toEqual([daily[0], "2027-01-11T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage: input, ...week }).totalUnits).toBe(1);
+  }
+});
