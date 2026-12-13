@@ -1628,8 +1628,15 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         // Evaluate both observed local routes if a registered one exists.
         const heads = [guard];
         for (const link of starts[guard.span.end] ?? []) {
-          if (!link.sign || !terminalDelimiter(link.sign)) continue;
-          const signed = unify.combine(context, guard, link.sign);
+          const connector = link.sign;
+          if (!connector) continue;
+          const ports = connector.synsem.cont.instructionRelationMarkers;
+          // An explicit consequent port is local only through the actual
+          // native signed predicate and consequent, never an outer cut.
+          const localPort = connector.type === "connector-sign" && ports?.length === 1 &&
+            ports[0].kind === AdviceRelation.Then && !ports[0].implicit;
+          if (!localPort && !terminalDelimiter(connector)) continue;
+          const signed = unify.combine(context, guard, connector);
           if (signed?.synsem.valence.instructionCondition) heads.push(signed);
         }
         for (const pending of heads) for (const choice of starts[pending.span.end] ?? []) {

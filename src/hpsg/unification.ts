@@ -2452,6 +2452,14 @@ function conditionRelationContent(
   // the preceding directive before the explicit sequence marker.
   const consequent = fronted ? mother.valence.instructionConditionAntecedents?.find(daughter =>
     daughter.consequentMarker && (daughter.clinicalGuard ||
+      (pendingConditionalTarget(mother) && canPlanNativeUnification(context) &&
+        mother.cont.scopedAdministrations?.some(({ condition: scope }) =>
+          scope.predicate === daughter.predicate && scope.sourceStart === daughter.sourceStart &&
+          scope.targetStart === daughter.targetStart && scope.targetEnd === daughter.targetEnd &&
+          scope.boundWithholdingActions?.some(action =>
+            daughter.consequentMarker!.sourceRange.end <= action.span.start &&
+            daughter.frames.some(frame => frame.span.start === action.span.start && frame.span.end === action.span.end &&
+              selectedActionOrigin(action) === selectedActionOrigin(frame))))) ||
       afterSentenceBoundary(conditionSign, context) &&
       daughter.prnReading?.conditional && daughter.prnReading === predicate.prnReading &&
       mother.head.dose?.unit && daughter.frames.length === 1 &&
@@ -2461,7 +2469,9 @@ function conditionRelationContent(
     daughter.targetEnd === condition.targetEnd)?.consequentMarker : undefined;
   if (!delimiter && !consequent) return undefined;
   const inherited = mergeInstructionRelationContent(conditionSign.synsem, targetSign.synsem);
-  const remaining = inherited.instructionRelationMarkers?.filter(marker => marker !== delimiter && marker !== consequent);
+  const remaining = inherited.instructionRelationMarkers?.filter(marker => marker !== delimiter && marker !== consequent &&
+    !(consequent && marker.kind === consequent.kind && !!marker.implicit === !!consequent.implicit &&
+      marker.sourceRange.start === consequent.sourceRange.start && marker.sourceRange.end === consequent.sourceRange.end));
   return { ...inherited, instructionRelationMarkers: remaining?.length ? remaining : undefined };
 }
 
