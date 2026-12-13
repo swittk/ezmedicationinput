@@ -3467,6 +3467,15 @@ function scopeSynsem(
       // An earlier independently selected cadence or instruction remains outside;
       // it can compose with the already closed withholding constituent normally.
       if (condition.targetEnd <= condition.sourceStart) {
+        // A weekday on a signed Amount already belongs to its own
+        // directive. A later predicate may cover several such targets
+        // only through the selected coordination of their actual heads.
+        if (prior && selected.length > 1 && selected.some(member => member.target.excludedWeekdays?.length)) {
+          for (let i = 1; i < selected.length; i++) {
+            const link = selectedActionLink(target, selected[i - 1].frame, selected[i].frame);
+            if (!link || link.implicit) return undefined;
+          }
+        }
         let firstAction = condition.targetEnd;
         for (const member of selected) firstAction = Math.min(firstAction, member.frame.span.start);
         // A separately commanded preceding action cannot share this postfix
