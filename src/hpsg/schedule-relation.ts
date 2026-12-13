@@ -1,7 +1,7 @@
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
 import type { HpsgClauseContext } from "./rule-context";
 import { isNativeUnificationContext } from "./native-unification-context";
-import { administrationMeasure, BoundaryTiming, implicitScheduleBoundary, independentTiming,
+import { administrationMeasure, calendarDisjunction, BoundaryTiming, implicitScheduleBoundary, independentTiming,
   pendingConditionalTarget, pendingMedicationCalendarTarget } from "./unification";
 
 // Both sides can supply a position and constrain the opposite position.
@@ -19,7 +19,8 @@ function project(sign: HpsgSign, left: boolean): number | undefined {
   const timing = independentTiming(value);
   const dose = value.head.dose && value.head.dose.attachmentClass !== "procedure";
   const target = (value.cont.clinicalAdjunct || value.valence.instructionWithholding?.length) &&
-    (pendingConditionalTarget(value, !left) || pendingMedicationCalendarTarget(sign));
+    (pendingConditionalTarget(value, !left) || pendingMedicationCalendarTarget(sign) &&
+      !(left && calendarDisjunction(sign)));
   const excludes = edge | (target ? dosePosition : 0);
   const offers = timing | (dose ? dosePosition : 0);
   return (excludes << fields | offers) || undefined;

@@ -16,7 +16,7 @@ import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
-import { guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { bareEventTime, selectedActionLink, sharedProhibitionAmount, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
@@ -2336,6 +2336,12 @@ function mergeScopedWithholdingAdjunct(
   nestedScope?: HpsgConditionFeature
 ): HpsgClinicalAdjunctFeature | undefined {
   const previous = target.cont.clinicalAdjunct;
+  // Selection has already bound this exact weekday target to one
+  // guarded directive. Do not add the same selector again beside the
+  // aggregate or demand a weekday on every other prohibition.
+  if (incoming?.withholding && previous?.conditionTarget && !previous.withholding &&
+      (incoming.conditionTarget?.members?.indexOf(previous.conditionTarget) ?? -1) >= 0)
+    return mergeClinicalAdjunct(incoming, { ...previous, conditionTarget: undefined });
   if (!incoming?.withholding || !previous?.withholding)
     return mergeClinicalAdjunct(incoming, previous);
   const selected = incoming.withholding.frames;
@@ -3437,10 +3443,15 @@ function scopeSynsem(
     }
     // A condition over the same withholding head retains its complete
     // weekday restriction, including the selected position or quantifier.
-    const calendar = target.cont.clinicalAdjunct?.conditionTarget;
+    const prior = target.cont.clinicalAdjunct?.conditionTarget;
     const selected = readings
       .map(member => {
         const owner = selectWithholdingTarget(member, condition!.frames);
+        // A conjunct can have its own weekday. Restore the calendar of
+        // this actual nominal only, including when another has one too.
+        const calendar = owner?.target.dose && prior?.members
+          ? prior.members.find(item => item.dose === owner.target.dose &&
+            equalStructuredValues(item.sourceActionRanges, owner.target.sourceActionRanges)) : prior;
         if (!owner || !calendar?.excludedWeekdays?.length || owner.target.dose !== calendar.dose ||
             !equalStructuredValues(calendar.sourceActionRanges, owner.target.sourceActionRanges)) return owner;
         if (!calendar.dose) {
@@ -8483,6 +8494,17 @@ export function selectedDirectiveClosure(
   return result;
 }
 
+/** A selected local weekday can have a separate governor. Match the
+ * argument to its own day constituent, with or without that marking. */
+function localProhibitionDay(s: HpsgSynsem, frame: AdviceFrame): boolean {
+  const constraints = s.valence.temporal?.constraints;
+  if (!constraints?.length || frame.polarity !== AdvicePolarity.Negate) return false;
+  return frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
+    constraints.some(c => c.owner === frame && c.selectedScope === "procedure" &&
+      c.value.dayOfWeek?.length && c.value.sourceRanges?.some(range =>
+        arg.span!.start <= range.start && range.end <= arg.span!.end)));
+}
+
 /** Whole-medication and measured nominals have no independent Time or
  * Site selector. A measured target must be the selected withholding
  * daughter's own scalar; matching a recipient still requires its Dose. */
@@ -8495,6 +8517,19 @@ export function selectedMedicationCalendarTarget(
   const dose = target.dose;
   if (dose) {
     const actions = synsem.valence.instructionActions;
+    const calendar = synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (dose.value !== undefined && dose.unit && !dose.range && !dose.comparator && !dose.defaulted &&
+        actions && actions.length > 1 && !target.members && target.excludedWeekdays?.length &&
+        (target === calendar || (calendar?.members?.indexOf(target) ?? -1) >= 0) &&
+        actions.every((action, i) => action.polarity === AdvicePolarity.Negate &&
+          (!i || action.polaritySource === "shared" &&
+           selectedActionLink(synsem, actions[i - 1], action)?.coordination === "disjunction")) &&
+        synsem.valence.instructionWithholding?.some(member => {
+          if (member.adviceOnly || member.target.dose !== dose || Object.keys(member.target).length !== 1) return false;
+          const owner = selectWithholdingTarget(member, actions)?.frame;
+          return !!owner && localProhibitionDay(synsem, owner) &&
+            !!target.sourceActionRanges?.some(r => r.start === owner.span.start && r.end === owner.span.end);
+        })) return true;
     return dose.value !== undefined && !!dose.unit && !dose.range && !dose.comparator && !dose.defaulted &&
       target === synsem.cont.clinicalAdjunct?.conditionTarget && !target.members &&
       !!actions && Boolean(synsem.valence.instructionWithholding?.some(daughter => !daughter.adviceOnly &&
@@ -8530,6 +8565,29 @@ function calendarCommandLink(cont: HpsgSynsem["cont"], start: number, end: numbe
   if (cont.instructionRelationMarkers) for (const link of cont.instructionRelationMarkers)
     if (link.kind === AdviceRelation.Then && start <= link.sourceRange.start && link.sourceRange.end <= end) return true;
   return false;
+}
+
+/** A calendar prohibition can select a second Amount under its own
+ * overt OR. The right head is provisionally positive until the two
+ * directives unify. Retrieval sees the open left valence, and actual
+ * combination must also bind the right nominal to that very directive. */
+export function calendarDisjunction(sign: HpsgSign, following?: HpsgSign): boolean {
+  const source = sign.synsem, marker = source.cont.coordinationMarker;
+  if (!marker?.sourceRange || marker.implicit || marker.coordination !== "disjunction" ||
+      !source.cont.clinicalAdjunct?.conditionTarget?.dose) return false;
+  const owner = source.valence.instructionActions?.[0];
+  if (!owner || owner.polarity !== AdvicePolarity.Negate || owner.span.end > marker.sourceRange.start ||
+      !source.valence.instructionDirectives?.some(d => d.frame === owner && d.explicit && !d.dependent))
+    return false;
+  if (!following) return true;
+  const right = following.synsem, binding = right.head.dose?.actionBinding;
+  if (!binding || binding.preparation || binding.administration || right.valence.prn ||
+      right.cont.scopedAdministrations?.length || right.valence.instructionConditionAntecedents?.length ||
+      right.valence.instructionActions?.length !== 1 || right.valence.instructionActions[0] !== binding.frame ||
+      binding.frame.args.indexOf(binding.argument) < 0 || marker.sourceRange.end > binding.frame.span.start ||
+      !right.head.method || !selectedActionOwnsMethod(binding.frame, right.head.method)) return false;
+  return requiresSharedNegativeCoordination(source, right, marker.sourceRange, marker.coordination,
+    owner.span, binding.frame.span);
 }
 
 /** A complete calendar still selects its actual administration.
@@ -9545,7 +9603,8 @@ function preselectCombineDaughters(
   context: HpsgUnificationContext
 ): PreselectedCombineDaughters | undefined {
   if (right.synsem.head.dose && right.synsem.head.dose.attachmentClass !== "procedure" &&
-      (pendingConditionalTarget(left.synsem) || pendingMedicationCalendarTarget(left, right)) ||
+      (pendingConditionalTarget(left.synsem) || pendingMedicationCalendarTarget(left, right) &&
+        !calendarDisjunction(left, right)) ||
       left.synsem.head.dose && left.synsem.head.dose.attachmentClass !== "procedure" &&
       (pendingConditionalTarget(right.synsem, true) || pendingMedicationCalendarTarget(right))) return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
@@ -10921,7 +10980,17 @@ function finalizeCombinedSynsem(
       const terminal = last.kind === LexKind.Separator && synsem.cont.instructionRelationMarkers?.some(marker =>
         marker.implicit && marker.kind === AdviceRelation.Then &&
         marker.sourceRange.start === last.sourceStart && marker.sourceRange.end === last.sourceEnd);
-      const local = procedureCadenceArgument(left, right, synsem, selectedLeft,
+      // A previous prohibition may already own a weekday Time. It is
+      // outside the recurrence valence of the following signed action.
+      // Preserve the actual constraint while selecting the local cadence.
+      const temporal = synsem.valence.temporal;
+      const constraints = temporal?.constraints;
+      const localDay = constraints?.length && constraints.every(c => c.owner && c.owner !== owner &&
+        c.selectedScope === "procedure" && c.value.dayOfWeek?.length && signed.indexOf(c.owner) >= 0 &&
+        localProhibitionDay(synsem, c.owner));
+      const localTarget = localDay ? { ...synsem, valence: { ...synsem.valence,
+        temporal: { ...temporal, constraints: undefined } } } : synsem;
+      const local = procedureCadenceArgument(left, right, localTarget, selectedLeft,
         owner, directive.head, terminal ? last.sourceStart : last.sourceEnd, context);
       if (local && local !== owner) {
         const selected = publishSelectedActionOccurrences(relationView ? relationView.materialize(synsem) : synsem,
@@ -10933,7 +11002,8 @@ function finalizeCombinedSynsem(
         const internal = dose && signedActionAmount(selected, local, dose);
         const doseRanges = internal ? undefined : selected.valence.temporal?.doseRanges;
         synsem = { ...selected, head: { ...selected.head, schedule: undefined, dose: internal ? undefined : dose },
-          valence: { ...selected.valence, temporal: doseRanges?.length ? { doseRanges } : undefined } };
+          valence: { ...selected.valence, temporal: localDay ? { constraints, doseRanges }
+            : doseRanges?.length ? { doseRanges } : undefined } };
       }
     }
   }

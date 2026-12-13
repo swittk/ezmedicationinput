@@ -34,7 +34,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { prepareInstructionCandidates, widerResultValence } from "./procedural-context";
 import { independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { clockPositionChoice, coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -6134,14 +6134,15 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
 /** A closed negative with its own calendar can precede a separate administration. */
 function frontedCalendarWarning(sign: HpsgSign): boolean {
   return Boolean(sign.synsem.valence.instructionWithholding?.length) &&
-    terminalInstruction(sign) && unmarkedCalendarAdjunct(sign);
+    (terminalInstruction(sign) || !!sharedProhibitionAmount(sign.synsem) && closedTerminalInstruction(sign)) &&
+    unmarkedCalendarAdjunct(sign);
 }
 
 /** A complete withholding clause can select its adjacent administration without
  * punctuation. The current Action must own the whole selected source envelope. */
 function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem, targets = eventCalendarTargets(sign), clinical = s.cont.clinicalAdjunct;
-  if (!closed(sign) || s.cont.utterance || s.head.dose || s.head.schedule ||
+  if (!closed(sign) || s.cont.utterance || s.head.dose && !sharedProhibitionAmount(s) || s.head.schedule ||
       s.valence.prn || s.cont.guard || s.cont.condition || clinical?.condition ||
       clinical?.calendarDayCondition || clinical?.unresolved) return false;
   const actions = s.valence.instructionActions;
@@ -6162,10 +6163,7 @@ function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
         member.frame === last && member.target.dose && member.adviceOnly) &&
         last.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase &&
           arg.span?.end === last.span.end);
-    return targets?.length === 1 && !!targets[0].dose &&
-      !!s.valence.instructionWithholding?.some(member =>
-        member.frame === last && member.target.dose === targets[0].dose) &&
-      selectedMedicationCalendarTarget(targets[0], s);
+    return !!targets?.length && targets.every(t => !!t.dose && selectedMedicationCalendarTarget(t, s));
   }
   if (s.head.method) return false;
   const action = actions[0];
@@ -12105,6 +12103,16 @@ function join(
         parallelMeasuredMethods(prior.synsem, next.synsem)) &&
       separateMeasuredAmounts(prior, next) && simpleNamedPosition(pendingTarget) &&
       earlierNamedPosition(leftValue, rightValue, pendingTarget)) return undefined;
+  // A measured complement of a shared prohibition does not open
+  // another treatment phase across punctuation. Attach the complete
+  // weekday warning to the administration as a calendar adjunct.
+  if (connective.implicit && connective.kind === "independent" && !connective.condition &&
+      administered && occurrence?.attachmentClass === "procedure" &&
+      pendingTarget && sharedProhibitionAmount(next.synsem) &&
+      (pendingTarget.members ? pendingTarget.members.length > 0 && pendingTarget.members.every(t =>
+        !!t.dose && selectedMedicationCalendarTarget(t, next.synsem)) :
+        pendingTarget.dose && selectedMedicationCalendarTarget(pendingTarget, next.synsem)))
+    return undefined;
   // Two implicit delimiters can separate measured administrations. A
   // prohibition can select an Amount without publishing a positive Dose.
   // A preparatory action alone has no such independent medication head.
@@ -13484,8 +13492,8 @@ function frontedDuration(s: HpsgSynsem, before?: number): boolean {
 }
 
 function frontedPendingCalendar(sign: HpsgSign): boolean {
-  return Boolean(sign.synsem.valence.instructionWithholding?.length) &&
-    (terminalInstruction(sign) || frontedWithholdingDirective(sign)) && unmarkedCalendarAdjunct(sign);
+  return frontedCalendarWarning(sign) || Boolean(sign.synsem.valence.instructionWithholding?.length) &&
+    frontedWithholdingDirective(sign) && unmarkedCalendarAdjunct(sign);
 }
 
 /** A complete weekday prohibition can supply the instruction before a
