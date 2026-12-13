@@ -106,6 +106,22 @@ describe("independent closed Site and Time dependencies", () => {
       });
     }
   });
+  it("retains a guarded choice of clocks as advice without regrouping the doses", () => {
+    const input = "instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 07:00 and " +
+      "instill 3 drops in both eyes at 08:00 or instill 4 drops in both eyes at 09:00; " +
+      "if eye pain, omit the right eye at 10:00 or 11:00.";
+    const sig = parseSig(input, { locale: "en" });
+    expect(sig.longText).toContain("10:00 or 11:00");
+    for (const course of [sig.meta.canonical.course!,
+      importCanonicalCourse(toFhirR5Dosages(sig.fhir, sig.course)), importCanonicalCourse(sig.fhirNext)]) {
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows.map(a => a.schedule?.recurrence?.clocks)).toEqual([["06:00:00"], ["07:00:00"], ["08:00:00"], ["09:00:00"]]);
+      expect(rows.every(a => !a.predicate && a.choice && !a.choice.nested)).toBe(true);
+      expect(rows[0].choice?.groupId).toEqual(rows[1].choice?.groupId);
+      expect(rows[2].choice?.groupId).toEqual(rows[3].choice?.groupId);
+      expect(rows[0].choice?.groupId).not.toEqual(rows[2].choice?.groupId);
+    }
+  });
   it.each([[right, left], [left, right]])("keeps both actual restrictions without redistributing them", (first, second) => {
     const parsed = parseSig(body + "; " + first + "; " + second + ".", { locale: "en" });
     expect(parsed.warnings).toEqual([]);
