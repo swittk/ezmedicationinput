@@ -6014,9 +6014,13 @@ function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign 
         !target.sourceActionRanges?.some(range => range.start === daughter.frame.span.start &&
           range.end === daughter.frame.span.end)) return daughter;
     const { clockWindow: original, ...bound } = daughter.target;
-    if (times?.length) bound.timeOfDay = times;
-    else bound.hasUnconsumedSource = true;
-    return { ...daughter, target: bound };
+    if (times?.length) return { ...daughter, target: { ...bound, timeOfDay: times } };
+    // The complete authored interval has already been matched to this
+    // recipient. With no matching position, its pending Clock slot must
+    // not reopen as an incomplete interval during calendar composition.
+    // The selected action retains the full original Time argument.
+    const { clockWindowRange: resolved, ...closed } = daughter;
+    return { ...closed, target: { ...bound, hasUnconsumedSource: true as const } };
   });
   const synsem = { ...adjunct.synsem, valence: { ...valence, instructionWithholding },
     cont: { ...adjunct.synsem.cont, scopedAdministrations,
