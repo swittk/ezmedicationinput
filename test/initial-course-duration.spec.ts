@@ -398,6 +398,8 @@ it.each([
 it.each([
   ["Week 1 take 1 tablet daily, week 2 take 2 tablets daily", ["09:00"], [1, 2]],
   ["Week 1 take 1 tablet daily; week 2 take 2 tablets daily", ["09:00"], [1, 2]],
+  ["Week 1 take 1 tablet daily week 2 take 2 tablets daily", ["09:00"], [1, 2]],
+  ["สัปดาห์ที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง สัปดาห์ที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง", ["09:00"], [1, 2]],
   ["สัปดาห์ที่ 1 กินครึ่งเม็ดเวลา 07:00 และ 19:00 สัปดาห์ที่ 2 กิน 1 เม็ดเวลา 07:00 และ 19:00",
     ["07:00", "19:00"], [0.5, 1]]
 ] as const)("keeps each numbered week and its own clock times in %s", (source, clocks, amounts) => {
@@ -423,6 +425,38 @@ it("keeps an explicitly open final week anchored to day eight", () => {
   for (const view of views("Week 1 take 1 tablet daily, week 2 and onwards take 2 tablets daily")) {
     const dosage = JSON.parse(JSON.stringify(view));
     for (const [durationValue, total] of [[7, 7], [8, 9], [14, 21], [21, 35]]) {
+      expect(calculateTotalUnits({ ...query, dosage, durationValue }).totalUnits).toBe(total);
+    }
+  }
+});
+
+it.each([
+  "Day 1 take 1 tablet daily, day 2 take 2 tablets daily",
+  "Day 1: take 1 tablet daily. Day 2: take 2 tablets daily",
+  "Day 1 take 1 tablet daily day 2 take 2 tablets daily",
+  "วันที่ 1 กิน 1 เม็ด วันละครั้ง วันที่ 2 กิน 2 เม็ด วันละครั้ง"
+])("retains each numbered day as one separate bounded administration in %s", source => {
+  const p = parseSig(source);
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(importCanonicalCourse(dosage).stages.map(stage =>
+      stage.administrations.map(row => row.amounts?.[0].quantity?.value))).toEqual([[1], [2]]);
+    expect(nextDueDosesDetailed(dosage, query).map(event => event.time)).toEqual([
+      "2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...query, durationValue: 1, dosage }).totalUnits).toBe(1);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(3);
+  }
+});
+
+it("keeps the switch of frequency on day two and the final numbered day", () => {
+  const source = "วันที่ 1 กิน 1 เม็ด วันละ 2 ครั้ง วันที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง วันที่ 3 กิน 3 เม็ด วันละ 1 ครั้ง";
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(importCanonicalCourse(dosage).stages.map(stage =>
+      stage.administrations.map(row => row.amounts?.[0].quantity?.value))).toEqual([[1], [2], [3]]);
+    expect(nextDueDosesDetailed(dosage, query).map(event => event.time.slice(8, 10))).toEqual(["01", "01", "02", "03"]);
+    for (const [durationValue, total] of [[1, 2], [2, 4], [3, 7], [4, 7]]) {
       expect(calculateTotalUnits({ ...query, dosage, durationValue }).totalUnits).toBe(total);
     }
   }
