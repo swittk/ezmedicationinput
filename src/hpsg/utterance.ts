@@ -16788,11 +16788,13 @@ function guardReadings(starts: GuardLexicon, at: number): HpsgSign[] | undefined
  * scalar complements before introducing the independent link. */
 export function guardedCourseRoot(
   context: HpsgClauseContext, starts: GuardLexicon,
-  adjacent: HpsgPhraseRule<HpsgClauseContext>, utteranceRule: HpsgPhraseRule<HpsgClauseContext>
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utteranceRule: HpsgPhraseRule<HpsgClauseContext>,
+  measured?: (boundary: number) => { target: HpsgSign; delimiter?: HpsgSign } | undefined
 ): HpsgSign | undefined {
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase") return;
-  const members: { guards: HpsgSign[]; delimiter?: HpsgSign; head: HpsgSign; amount: HpsgSign;
-    modifiers: HpsgSign[]; link?: HpsgSign; alternative?: { marker: HpsgSign; time: HpsgSign } }[] = [];
+  const members: ({ guards: HpsgSign[]; delimiter?: HpsgSign; link?: HpsgSign } &
+    ({ target: HpsgSign; alternative?: undefined } | { target?: undefined; head: HpsgSign; amount: HpsgSign;
+      modifiers: HpsgSign[]; alternative?: { marker: HpsgSign; time: HpsgSign } }))[] = [];
   let alternatives = false;
   let start = 0, link: HpsgSign | undefined;
   let coordinatedBoundary = false, selectedTime = false, scopeCompetitor = false;
@@ -16800,6 +16802,23 @@ export function guardedCourseRoot(
     const guards = guardReadings(starts, start);
     if (!guards) return;
     const boundary = guards[0].span.end;
+    const command = (!members.length || members[0].target) && guards.length === 1 &&
+      guards[0].synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement"
+      ? measured?.(boundary) : undefined;
+    if (command) {
+      members.push({ guards, link, ...command });
+      start = command.target.span.end;
+      if (start === context.limit) break;
+      link = starts[start]?.find(r => r.sign?.type === "connector-sign")?.sign;
+      if (link) {
+        const edge = marker(link);
+        if (!edge || edge.kind === "alternative" || edge.condition || link.span.end === context.limit ||
+            starts[start]?.some(r => r.sign !== link && r.sign?.type !== "event-coordinator-sign")) return;
+        start = link.span.end;
+      }
+      continue;
+    }
+    if (members[0]?.target) return;
     let head = soleGuardLeaf(starts, boundary), delimiter: HpsgSign | undefined;
     // A nominal coordinator has no left Event between a complete
     // predicate and its measured Method. Keep the signed delimiter.
@@ -16888,29 +16907,34 @@ export function guardedCourseRoot(
   if (alternatives && !proof) return;
   let course: HpsgSign | undefined;
   for (const item of members) {
-    let target = adjacent.combine(context, item.head, item.amount);
-    for (const modifier of item.modifiers) {
+    let target: HpsgSign | undefined = item.target;
+    if (!item.target) {
+      target = adjacent.combine(context, item.head, item.amount);
+      for (const modifier of item.modifiers) {
+        if (!target) return;
+        target = adjacent.combine(context, target, modifier);
+      }
       if (!target) return;
-      target = adjacent.combine(context, target, modifier);
+      if (item.modifiers[0]?.type === "event-complement-phrase") {
+        const selected = target.synsem.cont.eventSelections, actions = target.synsem.valence.instructionActions;
+        if (actions?.length !== 1 || selected?.length !== 1 || selected[0].owner !== actions[0] ||
+            selected[0].representation !== "schedule" ||
+            selectedActionOrigin(actions[0]) !== selectedActionOrigin(item.head.synsem.valence.instructionActions![0])) return;
+      }
+      if (item.alternative) {
+        const tail = utteranceRule.combine(context, item.alternative.marker, item.alternative.time);
+        if (!tail) return;
+        target = utteranceRule.combine(context, target, tail);
+        if (!target) return;
+      }
     }
     if (!target) return;
-    if (item.modifiers[0]?.type === "event-complement-phrase") {
-      const selected = target.synsem.cont.eventSelections, actions = target.synsem.valence.instructionActions;
-      if (actions?.length !== 1 || selected?.length !== 1 || selected[0].owner !== actions[0] ||
-          selected[0].representation !== "schedule" ||
-          selectedActionOrigin(actions[0]) !== selectedActionOrigin(item.head.synsem.valence.instructionActions![0])) return;
-    }
-    if (item.alternative) {
-      const tail = utteranceRule.combine(context, item.alternative.marker, item.alternative.time);
-      if (!tail) return;
-      target = utteranceRule.combine(context, target, tail);
-      if (!target) return;
-    }
     let local: HpsgSign | undefined;
     for (const guard of item.guards) {
       const predicate = item.delimiter ? adjacent.combine(context, guard, item.delimiter) : guard;
-      if (item.alternative) {
+      if (item.alternative || target.synsem.cont.utterance) {
         local = predicate && utteranceRule.combine(context, predicate, target);
+        if (item.target && (!local?.synsem.cont.utterance || !frontedMeasuredGroup(local.synsem.cont.utterance))) return;
         break;
       }
       const candidate = predicate && adjacent.combine(context, predicate, target);
@@ -16924,8 +16948,8 @@ export function guardedCourseRoot(
       local = candidate;
     }
     if (!local) return;
-    if (course && item.link) {
-      const marked = utteranceRule.combine(context, item.link, local);
+    if (course) {
+      const marked = item.link ? utteranceRule.combine(context, item.link, local) : local;
       if (!marked) return;
       course = utteranceRule.combine(context, course, marked);
       if (!course) return;
@@ -18108,6 +18132,23 @@ function scalarCadenceAt(starts: ScalarLexicon, start: number): HpsgSign | undef
   const rest = starts[start + 1];
   if (rest?.length === 1 && rest[0].sign && rest[0].sign.span.end === cadence.span.end &&
       scalarFields(rest[0].sign) === ScalarField.Cadence) return cadence;
+}
+
+/** Each complete scalar Time has a single selected interpretation.
+ * A bare Event and its own nominal are two projections of one anchor. */
+export function selectedTimeDaughter(starts: ScalarLexicon, time: HpsgSign): boolean {
+  const start = time.span.start;
+  if (time.warnings?.length || time.selectedScheduleDaughters || time.synsem.nonlocal?.scopeRequirements?.length) return false;
+  if (time.type === "event-complement-phrase") return scalarEventAt(starts, start, true, true) === time;
+  if (time.type !== "schedule-sign") return false;
+  if (bareEventFragment(time)) return time.span.end === start + 1 && !!starts[start]?.every(({ sign }) => {
+    if (sign === time) return true;
+    const syntax = sign?.synsem.cont.eventSyntax;
+    return sign?.span.end === time.span.end && syntax?.kind === "nominal" && syntax.nominal.kind === "event" &&
+      syntax.nominal.event?.timing === time.synsem.head.schedule!.when![0];
+  });
+  return scalarCadenceAt(starts, start) === time || soleGuardLeaf(starts, start) === time &&
+    (scalarFields(time) === ScalarField.Cadence || scalarFields(time) === ScalarField.Clock);
 }
 
 /** A complete lexical count can share its path with two shorter cadences.

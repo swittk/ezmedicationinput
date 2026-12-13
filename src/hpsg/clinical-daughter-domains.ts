@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, selectsAnatomicalSite } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, selectedTimeDaughter, selectsAnatomicalSite } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -719,7 +719,7 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
     }
   }
   const last = members[members.length - 1];
-  if (!relation || !last.time) return;
+  if (!last?.time) return;
   // Beyond the last actual Time a postposed phrase can select the
   // last administration or an entire coordination. Retain both.
   last.end = last.time.span.end;
@@ -732,6 +732,68 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
       last.end = Math.max(last.end, sign.span.end);
   }
   return { members, relation, mixed, end: last.end };
+}
+
+/** A measured command can be one Action or a homogeneous coordination.
+ * Use the same Amount owners and Event slots as the open chart. The
+ * clause can close directly only if these exhaust the local readings. */
+export function measuredConsequent(
+  context: HpsgClauseContext, starts: Daughters, boundary: number,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>
+) {
+  const delimiter = starts[boundary]?.find(r => r.sign?.type === "connector-sign")?.sign;
+  if (delimiter && (delimiter.span.end !== boundary + 1 || delimiter.synsem.cont.coordinationMarker &&
+      !delimiter.synsem.cont.coordinationMarker.implicit)) return;
+  const begin = delimiter?.span.end ?? boundary;
+  const projection = measuredArguments(context, starts, begin);
+  if (!projection || projection.mixed) return;
+  const { members, end } = projection;
+  let target: HpsgSign | undefined;
+  for (const member of members) {
+    const [amount, event] = member.daughters, link = member.marker;
+    if (member.daughters.length !== 2 || !event || event.span.end !== member.end ||
+        amount.span.end !== event.span.start || !selectedTimeDaughter(starts, event)) return;
+    for (let i = member.start; i < amount.span.end; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign || sign.span.end > amount.span.end || sign.warnings?.length || sign.selectedScheduleDaughters ||
+          sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      if (sign === amount || (member.alternateAmounts?.indexOf(sign) ?? -1) >= 0 ||
+          i === member.start && member.owner && sign.type === "method-sign") continue;
+      if (i <= amount.span.start || sign.span.end !== amount.span.end ||
+          sign.type !== "event-nominal-sign" && sign.type !== "phrase-sign") return;
+    }
+    const head = member.owner ? starts[member.start]?.[0]?.sign : undefined;
+    if (head ? head.span.end !== amount.span.start || starts[member.start]?.length !== 1 :
+        member.start !== amount.span.start || !target) return;
+    if (link && (link.span.end !== member.start || !target || link.span.start !== target.span.end ||
+        starts[link.span.start]?.some(r => r.sign !== link && r.sign?.type !== "event-coordinator-sign"))) return;
+    const frame = head?.synsem.valence.instructionActions?.[0];
+    if (frame && (frame.polarity || frame.modality || frame.span.end > context.tokens[end - 1].sourceEnd ||
+        head!.synsem.head.method?.doseReference || head!.synsem.head.method?.requiresPreparation)) return;
+    if (frame && frame.args.some(a => !a.span || a.span.start < frame.span.start || a.span.end > frame.span.end ||
+        a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Amount && a.role !== AdviceArgumentRole.Object)) return;
+    if (member.alternateAmounts) {
+      const other = member.alternateAmounts[0].synsem.head.dose!.actionBinding!.frame;
+      if (target || !delimiter || member.alternateAmounts.length !== 1 || !frame || other.polarity || other.modality ||
+          other.span.start !== context.tokens[boundary].sourceStart || other.span.end !== frame.span.end ||
+          other.predicate.lemma !== frame.predicate.lemma || other.predicate.semanticClass !== frame.predicate.semanticClass ||
+          !equalStructuredValues(other.args, frame.args)) return;
+    }
+    if (delimiter && !target) for (const { sign } of starts[boundary] ?? []) {
+      if (sign?.warnings?.length || sign?.synsem.valence.instructionCondition) return;
+      if (sign === delimiter || sign?.type === "event-coordinator-sign" && sign.span.end === begin) continue;
+      if (sign?.type !== "instruction-sign" || !member.alternateAmounts || sign.span.end !== amount.span.end) return;
+    }
+    const nominal = head ? adjacent.combine(context, head, amount) : amount;
+    const local = nominal && adjacent.combine(context, nominal, event);
+    if (!local) return;
+    if (target && link) {
+      const tail = utterance.combine(context, link, local);
+      target = tail && utterance.combine(context, target, tail);
+      if (!target) return;
+    } else target = local;
+  }
+  if (target && target.span.start === begin && target.span.end === end &&
+      target.consumedTokenIndices.length === end - begin) return { target, delimiter };
 }
 
 /** Each measured member binds its own lexical arguments. When the
@@ -778,7 +840,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   const measured = lexical ? undefined : measuredArguments(context, starts, begin);
   const closed = lexical ?? (!measured && unify ? selectedPatientArguments(context, starts, begin) : undefined);
   const projection = closed ?? measured;
-  if (!projection) return;
+  if (!projection?.relation) return;
   const { members, relation, mixed } = projection;
   if (intro < begin && closed) return;
   const partition = lexical?.partition;

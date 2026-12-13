@@ -5,7 +5,7 @@ import { equalSynsemMeaning, rankedInterfaceWitnesses } from "./native-relation-
 import { closedOwnerIncidence, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier } from "./signed-dependency-domain";
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
-import { clinicalDaughterDomains, coordinatedDaughterDomains } from "./clinical-daughter-domains";
+import { clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent } from "./clinical-daughter-domains";
 import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains } from "./directive-domains";
@@ -6891,7 +6891,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     const cover = rows();
     if (!cover) return;
-    const root = guardedCourseRoot(context, cover.complete, UNIFY_ADJACENT, UTTERANCE_RULE);
+    const root = guardedCourseRoot(context, cover.complete, UNIFY_ADJACENT, UTTERANCE_RULE,
+      boundary => measuredConsequent(context, cover.starts, boundary, UNIFY_ADJACENT, UTTERANCE_RULE));
     if (root) return root;
     const domains = guardedMemberDomains(context, cover.starts, UTTERANCE_RULE);
     if (!domains) return;
