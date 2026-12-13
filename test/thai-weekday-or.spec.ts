@@ -74,3 +74,16 @@ it("keeps the inclusive Thai weekday list and independently authored unequal dos
     expect(selected(dosage).map(o => calculateTotalUnits({ ...o, dosage }).totalUnits)).toEqual([1, 2]);
   }
 });
+
+it("distinguishes the Thai weekday relation from an authored nasal route", () => {
+  for (const [source, expected] of [
+    ["รับประทาน 1 เม็ด ในวันจันทร์ หรือ 2 เม็ด ในวันพุธ", ["26643006", "26643006"]],
+    ["2 เม็ด เวลา 12:00 น. ในวันพุธ", [undefined]],
+    ["1 spray IN ในวันพุธ", ["46713006"]]
+  ] as const) {
+    for (const dosage of forms(source)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+      expect(rows.map(m => m.route?.coding?.[0]?.code)).toEqual(expected);
+    }
+  }
+});
