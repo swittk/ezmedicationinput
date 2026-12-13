@@ -2690,6 +2690,21 @@ export function canonicalWithholdingOccurrence(
   return undefined;
 }
 
+/** A dose guard can express the condition without naming a separate
+ * prohibited method. Swallowing a rinse, for example, still needs a warning. */
+function sharedWithholdingWording(
+  graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
+): CanonicalInstructionRelation[] | undefined {
+  const occurrence = canonicalWithholdingOccurrence(graph, actionIndex, clause);
+  const frame = graph.actions[actionIndex];
+  if (occurrence && frame.polarity === AdvicePolarity.Negate) {
+    const method = instructionActionDefinitionForRealization(frame)?.administrationMethod;
+    if (method && !codingEquivalent(method, getMedicationInstructionAction("administer")?.administrationMethod) &&
+        !actionMatchesCanonicalMethod(frame, clause)) return undefined;
+  }
+  return occurrence;
+}
+
 /** An imported translation of this exact withholding occurrence can be
  * covered by the same guard. Preserve any additional or supplied wording. */
 function sameWithholdingTranslation(
@@ -3982,7 +3997,7 @@ function repeatedGuardedPatientRanges(
     if (!range) continue;
     // A single administration predicate can express several withholding
     // decisions. It does not itself emit each separately authored directive.
-    const withholding = canonicalWithholdingOccurrence(graph, edge.toActionIndex, clause);
+    const withholding = sharedWithholdingWording(graph, edge.toActionIndex, clause);
     if (withholding && !(preferExplicitHold &&
         explicitHoldRelation(graph.actions[edge.toActionIndex], withholding) === edge)) return undefined;
     selected.set(range.start, range);
@@ -4811,7 +4826,7 @@ function realizeInstructionGraphInternal(
     if (!inPosition && !(position === "pre" && primaryAction >= 0 &&
         sourceFrame === graph.actions[primaryAction] && options?.omitCanonicalAdministration)) continue;
     const withholding = !standaloneGuard && options?.omitCanonicalAdministration?.clinicalAdjuncts
-      ? canonicalWithholdingOccurrence(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
+      ? sharedWithholdingWording(graph, actionIndex, options.omitCanonicalAdministration) : undefined;
     const explicit = preferExplicitHold && explicitHoldRelation(frame, withholding);
     if (explicit) {
       (explicitHolds ??= new Set()).add(explicit);
