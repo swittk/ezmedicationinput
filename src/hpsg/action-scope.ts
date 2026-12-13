@@ -2268,7 +2268,20 @@ export function selectedInstructionCondition(
         actions[0].span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd) return undefined;
   }
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
-  const first = members[0], last = members[members.length - 1];
+  // A withholding action owns the period of its selected clock unit.
+  // A complete trailing finding can close that instruction. An opaque
+  // tail or a predicate with a following consequent cannot prove this.
+  const endToken = targetSign.tokens[targetSign.tokens.length - 1];
+  const finding = daughter.predicate;
+  const clockPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
+    finding && !("operator" in finding) && (finding.measurement || hasAdviceArgumentFacts(finding)) &&
+    sourceTokens && (!sourceTokens[conditionSign.span.end] || /^[;.!?]$/u.test(sourceTokens[conditionSign.span.end].original)) &&
+    targetSign.synsem.valence.temporal?.clocks?.some(clock => clock.owner &&
+      targetSign.synsem.valence.instructionWithholding?.some(member => member.frame === clock.owner) &&
+      clock.sourceRange.end === endToken.sourceEnd && targetSign.tokens.some((unit, i) =>
+        unit.clockSuffixLength && i + unit.clockSuffixLength === targetSign.tokens.length &&
+        clock.sourceRange.start < unit.sourceStart));
+  const first = members[0], last = clockPeriod ? endToken : members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
   // An alternative marker introduces its following consequent. Its selected
   // antecedent can precede it; that does not make an earlier dose its target.
