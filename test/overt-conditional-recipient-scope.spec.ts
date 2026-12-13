@@ -34,8 +34,8 @@ describe("overt conditional recipient selection without a program delimiter", ()
       }
     }
   });
-  it("does not allocate a hold to a time the course did not name", () => {
-    const parsed = parseSig(mixed + " if eye pain, omit the right eye at 15:00.", { locale: "en" });
+  it.each([" ", "; "])("does not allocate a hold to a time the course did not name", separator => {
+    const parsed = parseSig(mixed + separator + "if eye pain, omit the right eye at 15:00.", { locale: "en" });
     const course = parsed.meta.canonical.course!;
     const guarded = course.stages.some(stage => stage.administrations.some(row => row.predicate));
     expect(guarded).toBe(false);
