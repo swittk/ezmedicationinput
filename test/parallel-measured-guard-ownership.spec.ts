@@ -529,3 +529,56 @@ it.each(["en", "th"])("binds each measured site and cadence to its own condition
     }
   }
 });
+
+it.each([" ", ", ", ". ", "; "])("binds each trailing need to its own measured command across %j", separator => {
+  for (const locale of ["en", "th"]) {
+    const th = locale === "th";
+    const commands = th ? [
+      "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด เมื่อจำเป็น",
+      "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด เมื่อจำเป็น",
+      "ถ้าไข้สูงกว่า 38 ให้กิน 3 เม็ด เมื่อจำเป็น"
+    ] : [
+      "If SBP < 90, take 1 tablet as needed",
+      "If pulse < 60, take 2 tablets as needed",
+      "If temperature > 38, take 3 tablets as needed"
+    ];
+    const names = th ? ["sbp", "ชีพจร", "ไข้"] : ["sbp", "pulse", "temperature"];
+    for (const dosage of views(commands.join(separator), locale)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(3);
+      for (let i = 0; i < rows.length; i++) {
+        expect(rows[i]).toMatchObject({
+          amounts: [{ quantity: { value: i + 1, unit: "tab" } }], asNeeded: true,
+          predicate: { kind: "measurement", name: names[i], operation: i === 2 ? "gt" : "lt", value: [90, 60, 38][i] },
+          syntax: { rawText: commands[i] }
+        });
+        expect(rows[i].choice).toBeUndefined();
+      }
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(/frequency or dosing time/i);
+    }
+  }
+});
+
+it.each([0, 1])("keeps an explicit need local to command %i with registered actions", index => {
+  for (const locale of ["en", "th"]) {
+    const th = locale === "th";
+    const commands = th ? ["ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด", "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด"] :
+      ["If SBP < 90, take 1 tablet", "If pulse < 60, take 2 tablets"];
+    commands[index] += th ? " เมื่อจำเป็น" : " PRN";
+    const original = getInstructionActionLocaleAdapter(locale)!;
+    try {
+      registerInstructionActionLocaleAdapter({ ...original });
+      for (const dosage of views(commands.join(" "), locale)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(a => a.syntax?.rawText)).toEqual(commands);
+        expect(rows[index].asNeeded).toBe(true);
+        expect(rows[1 - index].asNeeded).toBeUndefined();
+        expect(rows[0].predicate).toMatchObject({ kind: "measurement", name: "sbp" });
+        expect(rows[1].predicate).toMatchObject({ kind: "measurement", name: th ? "ชีพจร" : "pulse" });
+      }
+    } finally {
+      registerInstructionActionLocaleAdapter(original);
+    }
+  }
+});
