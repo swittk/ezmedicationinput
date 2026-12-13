@@ -649,3 +649,55 @@ it.each(["en", "th"])("keeps both daily doses in one guarded branch of a three-w
     }
   }
 });
+
+it.each(["en", "th"])("keeps the selected finding with its own measured administration in %s", locale => {
+  const th = locale === "th";
+  const commands = th ? ["ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด", "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด"] :
+    ["If SBP < 90, take 1 tablet", "If pulse < 60, take 2 tablets"];
+  const reasons = th ? ["ปวด", "มีไข้"] : ["pain", "fever"];
+  const original = getInstructionActionLocaleAdapter(locale)!;
+  for (const link of [" ", th ? " และ " : " and ", th ? " หรือ " : " or "]) {
+    for (const both of [true, false]) {
+      const parts = commands.map((command, i) => !both && !i ? command :
+        command + (th ? " เมื่อ" : " as needed for ") + reasons[i]);
+      try {
+        if (!both) registerInstructionActionLocaleAdapter({ ...original });
+        for (const dosage of views(parts.join(link), locale)) {
+          const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+          expect(rows.map(row => row.syntax?.rawText)).toEqual(parts);
+          expect(rows[0]).toMatchObject({ predicate: { name: "sbp", value: 90 }, amounts: [{ quantity: { value: 1 } }] });
+          expect(rows[1]).toMatchObject({ predicate: { name: th ? "ชีพจร" : "pulse", value: 60 }, amounts: [{ quantity: { value: 2 } }] });
+          expect(rows.map(row => row.asNeeded)).toEqual([both || undefined, true]);
+          expect(rows.map(row => row.syntax?.prn?.reason?.text)).toEqual([both ? reasons[0] : undefined, reasons[1]]);
+          expect(rows.map(row => row.syntax?.prn?.reason?.coding?.code)).toEqual([both ? "22253000" : undefined, "386661006"]);
+          if (link === (th ? " หรือ " : " or ")) {
+            expect(rows[0].choice?.groupId).toBeTruthy();
+            expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+            expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+            expect(() => nextDueDoses(dosage, query)).toThrow(/alternativeChoices/);
+          } else {
+            expect(rows.every(row => !row.choice)).toBe(true);
+            expect(nextDueDoses(dosage, query)).toEqual([]);
+          }
+        }
+      } finally {
+        if (!both) registerInstructionActionLocaleAdapter(original);
+      }
+    }
+  }
+});
+
+it("preserves a clinic's own finding codes across adjacent measured commands", () => {
+  const source = "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด เมื่อปวด ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด เมื่อมีไข้";
+  const p = parseSig(source, { locale: "th", prnReasonMap: {
+    ปวด: { text: "ปวด", coding: { system: "urn:clinic", code: "ache" } },
+    มีไข้: { text: "มีไข้", coding: { system: "urn:clinic", code: "high-temp" } }
+  } });
+  for (const dosage of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(dosage))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.syntax?.prn?.reason?.coding)).toMatchObject([
+      { system: "urn:clinic", code: "ache" }, { system: "urn:clinic", code: "high-temp" }
+    ]);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+  }
+});
