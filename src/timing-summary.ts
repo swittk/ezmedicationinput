@@ -29,11 +29,27 @@ export function singleClockTargetDomain(target: NonNullable<CanonicalClinicalAdj
 /** A measured weekday prohibition can select one exact clock, without
  * an additional Event, Site, offset or unresolved interval. */
 export function measuredWeekdayPoint(target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>): boolean {
-  return !!target.dose && !!target.excludedWeekdays?.length && target.timeOfDay?.length === 1 &&
+  return !!target.excludedWeekdays?.length && measuredClockPoint(target);
+}
+
+type ClockTarget = NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>;
+
+export function measuredClockPoint(target: ClockTarget): boolean {
+  return !!target.dose && target.timeOfDay?.length === 1 &&
     !target.clockWindow && !target.clockLimit && !target.incompleteClockWindow &&
     !target.when && !target.clockRanges && !target.quantifier && !target.site &&
     !target.members && !target.hasUnconsumedSource && !target.durationBounded && !target.excludedDates &&
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined;
+}
+
+/** A weekday restriction and a separate condition can each select an exact
+ * clock on the same dose. Neither modifier is shared by the two actions. */
+export function separateClockRestrictions(members: readonly ClockTarget[]): boolean {
+  if (members.length !== 2 || !members.every(measuredClockPoint)) return false;
+  const first = members[0], second = members[1];
+  if (!equalStructuredValues(first.dose, second.dose)) return false;
+  return !!first.excludedWeekdays?.length && !first.condition && !second.excludedWeekdays && !!second.condition ||
+    !!second.excludedWeekdays?.length && !second.condition && !first.excludedWeekdays && !!first.condition;
 }
 
 /** The selected nominal can restrict existing clocks without creating a Time. */

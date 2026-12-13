@@ -901,17 +901,17 @@ function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalB
  * prohibition. The signed lexical daughter and every complete reading
  * remain available. A later independent command lies outside this span. */
 function prohibitionInteriors(context: HpsgClauseContext, starts: LexicalBoundaries): {
-  inside: Set<number>; initialEnd: number;
+  inside: Set<number>; initialEnd: number; signedTime: Set<number>;
 } {
-  const inside = new Set<number>();
+  const inside = new Set<number>(), signedTime = new Set<number>();
   let initialEnd = 0;
   function protect(start: number, end: number): void {
     if (start === 0) initialEnd = Math.max(initialEnd, end);
     for (let i = start + 1; i < end; i++) inside.add(i);
   }
   for (let start = 0; start < context.limit; start++) for (const { sign } of starts[start] ?? []) {
-    if (sign?.type !== "instruction-sign") continue;
-    const alternative = sign.prohibitedAlternative;
+    if (sign?.type !== "instruction-sign" && sign?.type !== "clause-sign") continue;
+    const alternative = sign.type === "instruction-sign" && sign.prohibitedAlternative;
     if (alternative && alternative.span.start >= sign.tokens[0].sourceStart &&
         alternative.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd) {
       protect(start, sign.span.end);
@@ -928,10 +928,20 @@ function prohibitionInteriors(context: HpsgClauseContext, starts: LexicalBoundar
     // governs its arguments, including a separated Time complement.
     const measured = action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span &&
       arg.span.start >= directive.head.end && arg.span.end <= action.span.end);
+    // A Time can attach after the lexical amount. Its own selected
+    // withholding daughter proves the extent of this signed constituent.
+    if (sign.type === "clause-sign") {
+      if (measured && action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+          sign.consumedTokenIndices.length === sign.span.end - start &&
+          sign.synsem.valence.instructionWithholding?.some(w => w.frame === action && w.target.dose) &&
+          action.args.some(arg => arg.role === AdviceArgumentRole.Time))
+        for (let i = start + 1; i < sign.span.end; i++) signedTime.add(i);
+      continue;
+    }
     const span = tokenSpanForSource(context, measured ? action.span : directive.head);
     if (span) protect(start, span.end);
   }
-  return { inside, initialEnd };
+  return { inside, initialEnd, signedTime };
 }
 
 /** A terminal Action of a partial clause may already have a complete
@@ -7382,7 +7392,7 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);
-    const { inside, initialEnd } = prohibitionInteriors(context, starts);
+    const { inside, initialEnd, signedTime } = prohibitionInteriors(context, starts);
     const limit = Math.max(measuredConsequentBoundary(context, starts, guardEnd), initialEnd);
     return sign => {
       // A governed head or its arguments cannot start inside their directive.
@@ -7395,6 +7405,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.valence.instructionActions?.length)
         return false;
       const members = sign.synsem.cont.utterance?.members;
+      // Do not turn a signed adjunct into a new anonymous administration.
+      // An independently selected dose or method can license a fronted Time.
+      const first = members?.[0]?.synsem ?? sign.synsem;
+      if (signedTime.has(sign.span.start) && first.head.schedule && !first.head.dose &&
+          !first.head.method && !first.valence.instructionActions?.some(frame =>
+            frame.polarity !== AdvicePolarity.Negate)) return false;
       const final = members?.[members.length - 1]?.synsem ?? sign.synsem;
       if ((limit > 0 || final.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length) &&
           detachedPostposedCondition(context, starts, sign.span.end, final, limit)) return false;

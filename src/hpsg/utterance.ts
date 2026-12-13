@@ -6318,10 +6318,13 @@ function selectedWindowRecipient(
   if (value.members.length !== 1 || value.members[0].choice ||
       value.members[0].allowance || value.members[0].daughters?.length ||
       target.sourceActionRanges?.length !== 1) return false;
-  const source = target.sourceActionRanges[0];
-  return deferredMeasuredWindow(target, value.members[0].synsem,
+  const source = target.sourceActionRanges[0], member = value.members[0].synsem;
+  const schedule = member.head.schedule;
+  const positions = schedule?.timeOfDay?.length && !schedule.dayOfWeek?.length &&
+    measuredWeekdayPoint(target) ? selectedDailyTimeCount(schedule) : undefined;
+  return deferredMeasuredWindow(target, member,
     adjunct.synsem.valence.instructionActions?.find(frame =>
-      frame.span.start === source.start && frame.span.end === source.end));
+      frame.span.start === source.start && frame.span.end === source.end), positions);
 }
 
 function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign {

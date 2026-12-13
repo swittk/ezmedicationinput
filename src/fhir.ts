@@ -106,7 +106,7 @@ import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
 import { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
-import { measuredWeekdayPoint, preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { measuredWeekdayPoint, separateClockRestrictions, preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
@@ -381,7 +381,7 @@ const restrictionClock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/u;
 
 /** Version 1 admits a measured boundary or weekday point. Missing or
  * unrecognized co-restrictions leave the outer target unresolved. */
-function completeClockRestriction(wire: FhirR6Extension, target: AllocationTarget): boolean {
+function completeClockRestriction(wire: FhirR6Extension, target: AllocationTarget, independentPoint = false): boolean {
   const parts = wire.extension;
   if (!parts?.length || target.incompleteClockWindow) return false;
   const members = target.members;
@@ -406,14 +406,21 @@ function completeClockRestriction(wire: FhirR6Extension, target: AllocationTarge
     }
     return guarded && index === members.length;
   }
-  if (members) return members.length === parts.length && parts.every((child, index) =>
-    child.url === "targetMember" && completeClockRestriction(child, members[index]));
+  if (members) {
+    // Only the paired, independently guarded point can lack a weekday.
+    // The other member must still prove its own weekday and amount.
+    const separate = separateClockRestrictions(members);
+    return members.length === parts.length && parts.every((child, index) =>
+      child.url === "targetMember" && completeClockRestriction(child, members[index], separate));
+  }
+  if (independentPoint && target.condition && !parts.some(child =>
+      exactConditionBridgeFor(child, target.condition!))) return false;
 
   const { clockLimit: limit, dose, clockWindow } = target;
   if (!dose?.unit || dose.value === undefined || dose.comparator || dose.range) return false;
   if (!clockWindow) {
     const clock = limit?.time ?? target.timeOfDay?.[0];
-    if (!clock || !restrictionClock.test(clock) || !limit && !measuredWeekdayPoint(target)) return false;
+    if (!clock || !restrictionClock.test(clock) || !limit && !independentPoint && !measuredWeekdayPoint(target)) return false;
     if (!limit) target.timeOfDay = [normalizeClock(clock)];
   }
   // Exactly one dose and clock, with at most one predicate and day set.

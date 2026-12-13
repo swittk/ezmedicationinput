@@ -31,7 +31,7 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { measuredWeekdayPoint, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
+import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, normalizeTokenLower, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
@@ -2142,6 +2142,12 @@ export function mergeConditionTargets(
     const original = left.allocationUnresolved ? right : left;
     if (equalStructuredValues(selected, { ...original, allocationUnresolved: true })) return selected;
   }
+  // The calendar daughter is also visited after binding a new warning.
+  // Reuse that same occurrence while it belongs to a measured pair.
+  if (left.members && separateClockRestrictions(left.members) && measuredWeekdayPoint(right) &&
+      left.members.some(member => member.allocationUnresolved && member.dose === right.dose &&
+        member.timeOfDay === right.timeOfDay && equalStructuredValues(member, { ...right, allocationUnresolved: true })))
+    return left;
   if (equalStructuredValues(conditionTargetMeaning(left), conditionTargetMeaning(right)))
     return mergeConditionTargetOccurrences(left, right);
   // Both holds have selected this administration. Its full dose is
@@ -2166,6 +2172,14 @@ export function mergeConditionTargets(
   if (members.length === 1) return members[0];
   if (members.every(member => member.allocationUnresolved && (member.clockWindow || member.clockLimit || measuredWeekdayPoint(member)) &&
       member.excludedWeekdays?.length)) return { members, allocationUnresolved: true };
+  // Keep separate occurrences distinct. One weekday never scopes a
+  // different, already conditioned measured instruction.
+  if (members.every(t => t.allocationUnresolved && t.sourceActionRanges?.length === 1) &&
+      separateClockRestrictions(members)) {
+    const [a, b] = members;
+    const x = a.sourceActionRanges![0], y = b.sourceActionRanges![0];
+    if (x.end <= y.start || y.end <= x.start) return { members, allocationUnresolved: true };
+  }
   // Calendar restrictions belong to their individual selectors. Predicate
   // targets still require the existing single shared condition owner.
   return members.every(member => member.excludedDates?.length || member.excludedWeekdays?.length)
@@ -6244,10 +6258,15 @@ export function sameScalarTargetDose(
  * supplied only at execution. No clock or target is inferred here. */
 export function deferredMeasuredWindow(
   target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>, member: HpsgSynsem,
-  frame: AdviceFrame | undefined
+  frame: AdviceFrame | undefined, dailyPositions?: number
 ): boolean {
   const { dose, schedule } = member.head;
   const point = measuredWeekdayPoint(target);
+  // A closed list of actual administration clocks can agree with an
+  // independently stated daily cadence. Compare locally, leaving the
+  // original schedule unchanged.
+  const cadence = point && dailyPositions && schedule?.timeOfDay?.length === dailyPositions
+    ? { frequency: dailyPositions, period: 1, periodUnit: FhirPeriodUnit.Day } : schedule;
   if (!(point || target.clockLimit || target.clockWindow && target.clockWindow.start !== target.clockWindow.end) ||
       !target.dose || target.dose.allocation || target.site || target.quantifier || target.members ||
       target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
@@ -6255,7 +6274,7 @@ export function deferredMeasuredWindow(
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
       !frame || frame.modality || frame.polarity !== AdvicePolarity.Negate ||
       !dose?.actionBinding || dose.defaulted || dose.attachmentClass === "procedure" ||
-      !schedule?.frequency || schedule.period !== 1 || schedule.periodUnit !== "d" ||
+      !schedule || !cadence?.frequency || cadence.period !== 1 || cadence.periodUnit !== "d" ||
       schedule.attachmentClass === "procedure" || schedule.when?.length ||
       schedule.timeOfDay?.length && !target.clockLimit && !(point && statedWindowClocks(target, member)?.length) ||
       schedule.eventAlternatives?.length || schedule.eventWindow || schedule.activityTiming?.length ||
@@ -6277,7 +6296,7 @@ export function deferredMeasuredWindow(
       continue;
     }
     if (!isCadenceArgument(arg) || !arg.coding || !arg.span) return false;
-    const supplied = cadenceTimeArgument(schedule, arg.span, arg.text).coding;
+    const supplied = cadenceTimeArgument(cadence, arg.span, arg.text).coding;
     if (!supplied || supplied.system !== arg.coding.system || supplied.code !== arg.coding.code) return false;
   }
   return clock;

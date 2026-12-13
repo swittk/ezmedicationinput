@@ -1,4 +1,4 @@
-import { singleClockTargetDomain, namedDailyEventCount, measuredWeekdayPoint, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
+import { singleClockTargetDomain, namedDailyEventCount, measuredClockPoint, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -7970,7 +7970,7 @@ function supplyConditionEvaluator(one: CanonicalAdministration, options: Pick<Ne
 
 function otherWindowSelector(target: MeasuredWindowTarget): boolean {
   return !!(target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
-    target.when || target.timeOfDay && !measuredWeekdayPoint(target) || target.clockRanges ||
+    target.when || target.timeOfDay && !measuredClockPoint(target) || target.clockRanges ||
     target.excludedDates || target.site ||
     target.quantifier || target.offset !== undefined || target.offsetMin !== undefined ||
     target.offsetMax !== undefined);
@@ -8019,6 +8019,13 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
           unresolvedConditionAllocation(one);
         requireResolvedConditionAllocation(one, options, at);
         return true;
+      }
+      // A weekday exclusion is unconditional. Check that selector first,
+      // then consult the other action's guard only at its actual clock.
+      if (separateClockRestrictions(target.members)) {
+        const [first, second] = target.members;
+        return windowAllowsOccurrence(one, first.condition ? second : first, options, at, local, zone) &&
+          windowAllowsOccurrence(one, first.condition ? first : second, options, at, local, zone);
       }
       // Each unguarded restriction keeps its own weekday and measured clock.
       if (!target.members.every(member => measuredClockRestriction(member) && member.excludedWeekdays?.length &&
