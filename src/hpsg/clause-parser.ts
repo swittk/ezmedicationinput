@@ -5283,14 +5283,21 @@ function withEarlierNativeSequencePrefix<T extends {
   return domain;
 }
 
+type ActivityPair = { right: AdviceFrame; event: TextRange; marker: TextRange };
+
 // The Event of a coordinated administration may remain on the compound
-// instead of selecting the terminal Action alone. Require its actual site,
-// incoming conjunct and source on that same signed member.
-function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: number): boolean {
+// instead of selecting the terminal Action alone. Require its actual
+// Site, overt conjunct and Event source on that same signed member.
+function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: number,
+  pair?: ActivityPair): boolean {
   const site = s.valence.site?.actionOwner, binding = s.head.dose?.actionBinding;
   if (!site || selectedActionOrigin(site) !== owner) return false;
   const joined = s.valence.instructionCoordinations?.some(link => link.coordination === "conjunction" &&
-    !link.implicit && selectedActionOrigin(link.right) === owner);
+    !link.implicit && (selectedActionOrigin(link.right) === owner ||
+      !!pair && selectedActionOrigin(link.left) === owner && selectedActionOrigin(link.right) === pair.right &&
+      link.sourceRange.start === pair.marker.start && link.sourceRange.end === pair.marker.end &&
+      s.cont.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === pair.right &&
+        e.source.start === pair.event.start && e.source.end === pair.event.end)));
   // A scheduled Event can also be local to the administration that
   // takes the prepared Amount and the selected direct object together.
   const administered = binding?.preparation && binding.administration &&
@@ -5507,6 +5514,11 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     }
     const entrance = precedingSite ? undefined : incoming;
     const independentLink = timedSite ? incoming?.span.start : undefined;
+    // With another overt coordination to the left, the timed Action
+    // may itself be part of a branch. Its local projections can still
+    // consume the conjunction. A separate outer prefix needs the
+    // completed choice or the completed first alternative.
+    const enclosed = timedSite && joint === "choice" && !incoming ? priorLink?.span.start : undefined;
     // A required overt link first introduces a pending right member.
     // Once both sides have combined, the very same source must remain
     // as an explicit link. Later adjuncts can distribute over its members,
@@ -5863,6 +5875,16 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         return !start || start >= opening || end <= body;
       },
       admitsDaughters(left: HpsgSign, right: HpsgSign) {
+        if (enclosed !== undefined && left.span.start < enclosed && right.span.end > enclosed &&
+            (left.synsem.cont.utterance || right.synsem.cont.utterance ||
+              left.type === "connector-sign" || left.span.start < closureStart)) {
+          // An earlier nominal may join the complete compound at its
+          // own Action boundary, before any utterance link is attached.
+          const compound = left.span.end === closureStart && right.span.end === cut &&
+            left.synsem.valence.site && right.synsem.valence.instructionCoordinations?.length;
+          if (right.span.end < cut || left.span.end < enclosed && !compound &&
+              (right.span.end < limit || left.span.start && left.type !== "connector-sign")) return false;
+        }
         if (independentLink !== undefined && left.span.start && left.span.start < independentLink &&
             right.span.end > independentLink) return false;
         if (localEnd && left.span.start < cut && right.span.end > body && right.span.end < localEnd) return false;
@@ -6356,7 +6378,7 @@ function selectsActivityOwner(s: HpsgSynsem, owner: AdviceFrame, selected: Advic
 function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, joint = false) {
   const { tokens, limit } = context;
   type Edge = { head: number; end: number; owner: AdviceFrame; next: AdviceFrame } &
-    ({ event: HpsgSign } | { argument: AdviceFrame["args"][number] });
+    ({ event: HpsgSign; pair?: ActivityPair } | { argument: AdviceFrame["args"][number] });
   let edges: Edge[] | undefined;
   for (let start = 1; start < limit; start++) {
     const readings = starts[start];
@@ -6404,6 +6426,17 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
           owner.args.some(arg => arg.role === AdviceArgumentRole.Site && next.args.some(other =>
             other.role === arg.role && (arg.conceptId && arg.conceptId === other.conceptId ||
               codingEquivalent(arg.coding, other.coding))))) break;
+      // Two overtly coordinated Actions with their own Events can
+      // project a single member. Retain the exact marker and second
+      // Event for the same adjacent pair, in source order.
+      const prior = edges?.[edges.length - 1];
+      if (joint && prior && "event" in prior && prior.next === owner) {
+        const link = starts[prior.end]?.find(({ sign }) => sign?.type === "connector-sign" &&
+          sign.span.end === at && sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+          !sign.synsem.cont.coordinationMarker.implicit)?.sign;
+        const marker = link?.synsem.cont.coordinationMarker?.sourceRange;
+        if (marker) prior.pair = { right: owner, event: activity.event.source, marker };
+      }
       (edges ??= []).push({ head: at, end, event: activity.phrase, owner, next: selectedActionOrigin(next) });
       break;
     }
@@ -6724,6 +6757,21 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     // A separately selected Amount cannot belong to the rank
     // that requires every recipient to be undosed.
     deferRank: timed?.independent,
+    // The second Action can be lexical or already composed with its
+    // Event. Preserve both attachment orders under this same marker.
+    crosses(left: HpsgSign, right: HpsgSign) {
+      for (const edge of required) {
+        if (!("event" in edge) || left.span.start !== edge.event.span.start) continue;
+        const pair = edge.pair;
+        const link = left.synsem.cont.coordinationMarker?.sourceRange;
+        if (!pair || !link || pair.marker.start !== link.start || pair.marker.end !== link.end) continue;
+        if (right.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === pair.right) ||
+            left.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === pair.right) &&
+            right.synsem.cont.eventSelections?.some(e => e.source.start === pair.event.start &&
+              e.source.end === pair.event.end)) return true;
+      }
+      return false;
+    },
     admitsDaughters: timed?.joins,
     admits(start: number, stop: number) {
       if (timed && !timed.admits(start, stop)) return false;
@@ -6779,7 +6827,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         if (!members.some(({ synsem }) => synsem.cont.eventSelections?.some(event =>
             event.source.start === source.start && event.source.end === source.end &&
             event.owner && selectsActivityOwner(synsem, edge.owner, event.owner)) ||
-            (joint || edge === prepared) && conjunctEvent(synsem, edge.owner, source.start, source.end)) ||
+            (joint || edge === prepared) && conjunctEvent(synsem, edge.owner, source.start, source.end, edge.pair)) ||
             !members.some(({ synsem }) => synsem.valence.instructionActions?.some(action =>
               selectedActionOrigin(action) === edge.next))) return false;
       }
@@ -7063,7 +7111,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               owners.admits(lo, hi) && (activities?.admits(lo, hi) !== false ||
                 right.type === "connector-sign" && left.synsem.cont.eventSelections?.length ||
                 left.synsem.cont.coordinationMarker && left.synsem.cont.eventSelections?.length &&
-                right.synsem.valence.site?.actionOwner))) return true;
+                (right.synsem.valence.site?.actionOwner || activities.crosses(left, right))))) return true;
         // The binding consumer sees the Action before it selects an Event
         // and the Event before that Event acquires its own governor. Allow
         // each side to grow past any clinical domain, in the original order.
