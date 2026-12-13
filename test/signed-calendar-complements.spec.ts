@@ -705,3 +705,43 @@ it("keeps the Thai clock particle and its relation on the signed instruction wit
     }
   }
 });
+
+it("binds an intrinsic weekly selector and clock to the same signed occurrence", () => {
+  for (const [word, excluded] of [["จันทร์", "mon"], ["พุธ", "wed"]]) {
+    const source = "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง เวลา 08:00 น. ทุกวัน" + word;
+    for (const input of views(parseSig(source))) {
+      const [dose] = importCanonicalCourse(input).stages[0].administrations;
+      expect(dose.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+      expect(dose.conditionTarget).toMatchObject({ timeOfDay: ["08:00:00"], excludedWeekdays: [excluded] });
+      expect(nextDueDoses(input, query)[0]).toBe(excluded === "mon" ? daily[1] : daily[0]);
+      expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(6);
+      const alternate = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:01"] } } };
+      expect(calculateTotalUnits({ dosage: input, ...alternate, ...week }).totalUnits).toBe(7);
+    }
+  }
+});
+
+it("preserves conditions on the measured recurring weekday position", () => {
+  const source = "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง เวลา 08:00 น. ทุกวันจันทร์ หากเวียนศีรษะ";
+  for (const input of views(parseSig(source))) {
+    for (const permitted of [true, false]) {
+      const options = { ...query, evaluateCondition: () => permitted };
+      expect(nextDueDoses(input, options)[0]).toBe(permitted ? daily[0] : daily[1]);
+      expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(permitted ? 7 : 6);
+    }
+  }
+});
+
+it("tests the clock limit of a recurring weekday against each configured position", () => {
+  const prefix = "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ";
+  for (const [word, held] of [["ก่อน", "07:59"], ["หลัง", "08:01"]]) {
+    for (const tail of [word + "เวลา 08:00 น. ทุกวันจันทร์", "ทุกวันจันทร์ " + word + "เวลา 08:00 น."]) {
+      for (const input of views(parseSig(prefix + tail))) {
+        for (const clock of ["07:59", "08:00", "08:01"]) {
+          const options = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+          expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(clock === held ? 6 : 7);
+        }
+      }
+    }
+  }
+});
