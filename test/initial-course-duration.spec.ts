@@ -461,3 +461,20 @@ it("keeps the switch of frequency on day two and the final numbered day", () => 
     }
   }
 });
+
+it.each([
+  ["Day 1 take 1 tablet daily day 2 take 2 tablets daily day 3 take 3 tablets twice daily", [1, 2, 3], [1, 2, 3, 3], 9],
+  ["Day 1 take 1 tablet daily day 2 take 2 tablets daily day 3 take 3 tablets daily day 4 take 4 tablets daily",
+    [1, 2, 3, 4], [1, 2, 3, 4], 10],
+  ["วันที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง วันที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง วันที่ 3 กิน 3 เม็ด วันละ 1 ครั้ง",
+    [1, 2, 3], [1, 2, 3], 6]
+] as const)("retains all independently timed administrations in %s", (source, amounts, days, total) => {
+  const p = parseSig(source);
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(importCanonicalCourse(dosage).stages.map(stage =>
+      stage.administrations.map(row => row.amounts?.[0].quantity?.value))).toEqual(amounts.map(amount => [amount]));
+    expect(nextDueDosesDetailed(dosage, query).map(event => Number(event.time.slice(8, 10)))).toEqual(days);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
+  }
+});
