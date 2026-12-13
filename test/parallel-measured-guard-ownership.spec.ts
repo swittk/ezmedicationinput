@@ -701,3 +701,67 @@ it("preserves a clinic's own finding codes across adjacent measured commands", (
     expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
   }
 });
+
+it.each(["en", "th"])("keeps each fronted indication on its own measured action in %s", locale => {
+  const th = locale === "th";
+  const parts = th ? ["ถ้าเวียนศีรษะหยอดตาขวา 1 หยดทุกเช้า", "ถ้าคลื่นไส้หยอดตาซ้าย 2 หยดทุกเย็น"] :
+    ["If dizzy, instill 1 drop in the right eye every morning", "If nauseated, instill 2 drops in the left eye every evening"];
+  const original = getInstructionActionLocaleAdapter(locale)!;
+  for (const link of [" ", ", ", "; ", ". ", th ? " และ " : " and ", th ? " หรือ " : " or "]) {
+    const alternative = link === (th ? " หรือ " : " or ");
+    try {
+      if (alternative) registerInstructionActionLocaleAdapter({ ...original });
+      for (const dosage of views(parts.join(link), locale)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(a => a.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+        expect(rows.map(a => a.syntax?.prn?.reasons?.map(r => r.text))).toEqual(
+          th ? [["เวียนศีรษะ"], ["คลื่นไส้"]] : [["dizziness"], ["nauseated"]]);
+        expect(rows.map(a => a.target?.coding?.[0]?.code)).toEqual(["1290032005", "1290031003"]);
+        expect(rows.map(a => a.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"]]);
+        expect(rows.every(a => a.asNeeded && !a.predicate)).toBe(true);
+        if (alternative) {
+          expect(rows[0].choice?.groupId).toBeTruthy();
+          expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+          expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+        } else expect(rows.every(a => !a.choice)).toBe(true);
+      }
+    } finally {
+      if (alternative) registerInstructionActionLocaleAdapter(original);
+    }
+  }
+});
+
+it("preserves the authored indication and clinic lookup for each adjacent action in either order", () => {
+  const original = getInstructionActionLocaleAdapter("en")!;
+  const parts = ["If dizzy, take 1 tablet twice daily", "If nauseated, take 2 tablets once daily"];
+  try {
+    registerInstructionActionLocaleAdapter({ ...original });
+    for (const order of [[0, 1], [1, 0]]) {
+      const source = order.map(i => parts[i]);
+      const calls: string[] = [];
+      const parsed = parseSig(source.join(" "), { prnReasonResolvers: request => {
+        calls.push(request.text);
+        return { text: request.text, coding: { system: "urn:clinic", code: "clinic-" + request.text } };
+      } });
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      expect(calls).toEqual(order.map(i => ["dizziness", "nauseated"][i]));
+      const course = parsed.meta.canonical.course!;
+      expect(course.stages.flatMap(s => s.administrations).map(a => a.syntax?.rawText)).toEqual(source);
+      for (const dosage of [course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(dosage))).stages.flatMap(s => s.administrations);
+        expect(rows.map(a => a.amounts?.[0]?.quantity?.value)).toEqual(order.map(i => i + 1));
+        expect(rows.map(a => a.schedule?.recurrence?.frequency)).toEqual(order.map(i => 2 - i));
+        expect(rows.map(a => a.syntax?.prn?.reason?.coding?.code)).toEqual(calls.map(text => "clinic-" + text));
+      }
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+});
+
+it("does not infer a second administration from a trailing indication alone", () => {
+  const course = parseSig("If dizzy, take 1 tablet if nauseated").meta.canonical.course!;
+  const rows = course.stages.flatMap(stage => stage.administrations);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].syntax?.prn?.reasons?.map(r => r.text)).toEqual(["dizziness", "nauseated"]);
+});
