@@ -501,3 +501,92 @@ it("keeps a preceding administration window when the driving restriction follows
     expect(calculateTotalUnits({ ...query, dosage: input, ...week }).totalUnits).toBe(1);
   }
 });
+
+it("applies a measured conditional prohibition only to the Monday doses strictly after its limit", () => {
+  const source = "Take 1 tablet daily. No alcohol or taking 1 tablet daily after 8 am on Mondays if dizzy.";
+  for (const input of views(parseSig(source))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    expect(row.conditionTarget).toMatchObject({
+      dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"],
+      clockLimit: { relation: "after", time: "08:00:00" }, condition: { kind: "not" }
+    });
+    expect(row.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+    for (const [clock, inside] of [["07:59", false], ["08:00", false], ["08:01", true]] as const) {
+      const times = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+      const guarded = { ...times, evaluateCondition: () => {
+        if (!inside) throw new Error("unrelated dose");
+        return false;
+      } };
+      expect(nextDueDoses(input, guarded)[0]).toBe("2027-01-0" + (inside ? 5 : 4) + "T" + clock + ":00+00:00");
+      expect(calculateTotalUnits({ ...guarded, dosage: input, ...week }).totalUnits).toBe(inside ? 6 : 7);
+      if (inside) {
+        expect(() => nextDueDoses(input, times)).toThrow(expect.objectContaining({
+          code: "condition-allocation-unresolved"
+        }));
+        expect(calculateTotalUnits({ ...times, dosage: input, ...week, evaluateCondition: () => true }).totalUnits)
+          .toBe(7);
+      }
+    }
+  }
+});
+
+it("matches the exact offset of a negative measured action and keeps both adjacent slots available", () => {
+  const source = "Take 1 tablet daily. Do not take 1 tablet daily 15 minutes before 08:00 on Mondays if dizzy.";
+  for (const input of views(parseSig(source))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    expect(row.conditionTarget?.clockLimit).toMatchObject({
+      relation: "before", time: "08:00:00", quantity: { value: 15, unit: "min" }
+    });
+    for (const clock of ["07:44", "07:45", "07:46"]) {
+      const check = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } },
+        evaluateCondition: () => false };
+      expect(nextDueDoses(input, check)[0]).toBe("2027-01-0" + (clock === "07:45" ? 5 : 4) + "T" + clock + ":00+00:00");
+      expect(calculateTotalUnits({ ...check, dosage: input, ...week }).totalUnits).toBe(clock === "07:45" ? 6 : 7);
+    }
+  }
+});
+
+it("preserves a strict midnight boundary without creating a clock on the daily dose", () => {
+  for (const relation of ["before", "after"]) {
+    const source = "Take 1 tablet daily. Do not take 1 tablet daily " + relation + " 00:00 on Mondays if dizzy.";
+    for (const input of views(parseSig(source))) {
+      const [row] = importCanonicalCourse(input).stages[0].administrations;
+      expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(row.conditionTarget?.clockLimit).toMatchObject({ relation, time: "00:00:00" });
+      for (const clock of ["00:00", "00:01", "23:59"]) {
+        const check = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } },
+          evaluateCondition: () => false };
+        expect(calculateTotalUnits({ ...check, dosage: input, ...week }).totalUnits)
+          .toBe(relation === "after" && clock !== "00:00" ? 6 : 7);
+      }
+    }
+  }
+});
+
+it("keeps a different prohibition dose or cadence out of the selected daily dose", () => {
+  for (const amount of ["2 tablets daily", "1 tablet twice daily"]) {
+    const source = "Take 1 tablet daily. No alcohol or taking " + amount + " after 8 am on Mondays if dizzy.";
+    for (const input of views(parseSig(source))) {
+      const check = { ...timing,
+        frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } },
+        evaluateCondition: () => { throw new Error("different recipient"); } };
+      expect(nextDueDoses(input, check)[0]).toBe("2027-01-04T09:00:00+00:00");
+      expect(calculateTotalUnits({ dosage: input, ...check, ...week }).totalUnits).toBe(7);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("if dizzy");
+    }
+  }
+});
+
+it("retains the measure and cadence on a standalone negative occurrence", () => {
+  for (const input of views(parseSig("No alcohol or taking 1 tablet daily 15 minutes after 8 am."))) {
+    const { actions } = onlyWarnings(input);
+    expect(actions).toHaveLength(2);
+    expect(actions[1]).toMatchObject({
+      polarity: "negate", args: [
+        { role: "amount", quantity: { value: 1, unit: "tab" } },
+        { role: "time", coding: { code: "QD" } },
+        { role: "time", relation: "after", normalized: "08:00:00", quantity: { value: 15, unit: "min" } }
+      ]
+    });
+  }
+});
