@@ -2517,25 +2517,53 @@ function procedureOwnsScopedSite(scope: HpsgScopedAdministrationFeature): boolea
   return false;
 }
 
-/** A calendar nominal or open treatment origin restricts the selected
- * cadence. A date list also has its own recurrence provenance. */
-function repeatOnset(target: HpsgSynsem, frame: AdviceFrame): TextRange | undefined {
+/** A calendar restriction and its optional course bound one local
+ * recurrence. The course can come on either side of the origin, or
+ * already be an argument of the selected recurrence. Every separate
+ * range must be accounted for exactly once. */
+function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
   const schedule = target.head.schedule, temporal = target.valence.temporal;
-  if (!schedule?.sourceRanges || temporal?.durations?.length || schedule.duration !== undefined) return;
+  if (!schedule?.sourceRanges?.length) return;
   const relative = !!temporal?.independentPhaseOrigin && schedule.phaseStartReference === "treatment-day-start" &&
     schedule.treatmentStartOffsetDays !== undefined;
   const dated = !!schedule.calendarEvents?.length || !!schedule.boundsStart || !!schedule.boundsEnd;
-  if (relative === dated) return; // Exactly one calendar restriction.
-  const ranges = schedule.sourceRanges;
-  // A direct nominal can already have taken the cadence. Otherwise
-  // the recurrence and onset must exhaust the selected calendar.
-  if (ranges.length === 1 && !schedule.period && frame.args.length === 2 && timedNominalRepeat(frame) &&
-      frame.span.end <= ranges[0].start) return ranges[0];
-  const times = temporal?.recurrenceRanges;
-  if (!temporal?.independentCadence || !times || ranges.length !== 2 || ranges[0].end > ranges[1].start ||
-      times[0]?.start !== ranges[0].start || times[0].end !== ranges[0].end) return;
-  if (times.length === 1 || times.length === 2 && schedule.calendarEvents?.length &&
-      times[1].start === ranges[1].start && times[1].end === ranges[1].end) return ranges[1];
+  if (relative === dated) return;
+  const ranges = schedule.sourceRanges, times = temporal?.recurrenceRanges;
+  const course = temporal?.durations?.[0];
+  if (course || schedule.duration !== undefined) {
+    if (!course || temporal?.durations?.length !== 1 || course.kind !== "duration" ||
+        course.relation !== AdviceRelation.For || course.treatmentOrigin || course.phaseOrigin ||
+        course.selectedScope || course.followsCourse || !schedule.duration || !schedule.durationUnit) return;
+  }
+  const cadence = schedule.period && schedule.periodUnit ? ranges[0] : undefined;
+  let local: AdviceArgument | undefined;
+  if (cadence) {
+    if (!temporal?.independentCadence || !times?.length ||
+        times[0].start !== cadence.start || times[0].end !== cadence.end || frame.args.length > 1 ||
+        frame.args.length && frame.args[0].role !== AdviceArgumentRole.Object &&
+          frame.args[0].role !== AdviceArgumentRole.Amount) return;
+  } else {
+    if (!timedNominalRepeat(frame) || frame.args.length < 2 || frame.args.length > 3) return;
+    local = frame.args[2];
+    if (local && (course || !repeatCourse(local))) return;
+  }
+  const index = cadence ? 1 : 0;
+  if (ranges.length !== index + (course ? 2 : 1)) return;
+  let edge = frame.span.end;
+  for (const range of ranges) {
+    if (range.start < edge) return;
+    edge = range.end;
+  }
+  const duration = course?.sourceRange;
+  let onset = ranges[index];
+  if (duration) {
+    if (duration.start === onset.start && duration.end === onset.end) onset = ranges[index + 1];
+    else if (duration.start !== ranges[index + 1].start || duration.end !== ranges[index + 1].end) return;
+  }
+  // A date list also has its own recurrence provenance.
+  if (times && times.length > index && !(times.length === index + 1 && schedule.calendarEvents?.length &&
+      times[index].start === onset.start && times[index].end === onset.end)) return;
+  return { cadence, onset, duration, local, edge };
 }
 
 function onsetArgument(schedule: HpsgScheduleFeature, span: TextRange, text: string): AdviceArgument {
@@ -2554,14 +2582,27 @@ function onsetArgument(schedule: HpsgScheduleFeature, span: TextRange, text: str
  * that action. Keep the original head as the predecessor in case an
  * explicit PRN administration supplies the measured antecedent. */
 function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
-  sourceText: (start: number, end: number) => string): AdviceFrame | undefined {
+  sourceText: (start: number, end: number) => string, window = repeatWindow(target, frame)): AdviceFrame | undefined {
   if (target.head.method || target.valence.site || target.valence.prn) return undefined;
   const schedule = target.head.schedule;
-  const onset = repeatOnset(target, frame);
-  if (onset?.end === end && schedule && !schedule.period) {
+  const source = (range: TextRange) => sourceText(range.start, range.end);
+  if (window && schedule) {
+    const { cadence, onset, duration, local, edge } = window;
+    if (edge !== end || frame.force !== AdviceForce.Sequence || frame.polarity === AdvicePolarity.Negate) return;
+    const args = local ? frame.args.slice(0, -1) : frame.args.slice();
+    if (cadence) {
+      const time = cadenceTimeArgument(schedule, cadence, source(cadence));
+      if (!isCadenceArgument(time)) return;
+      args.push(time);
+    }
+    args.push(onsetArgument(schedule, onset, source(onset)));
+    // Here the origin is already an argument. Only a single bounded
+    // ordinal needs its original wording on the Duration itself.
+    if (duration) args.push(procedureDuration({ ...schedule, phaseStartReference: undefined },
+      duration, source(duration), AdviceRelation.For));
+    if (local) args.push(local);
     return preserveSelectedActionOrigin(frame, { ...frame, span: { start: frame.span.start, end },
-      sourceText: sourceText(frame.span.start, end),
-      args: [...frame.args, onsetArgument(schedule, onset, sourceText(onset.start, onset.end))] });
+      sourceText: sourceText(frame.span.start, end), args });
   }
   if (frame.predicate.semanticClass !== "repeat" || frame.force !== AdviceForce.Sequence ||
       frame.polarity === AdvicePolarity.Negate || frame.args.length > 3 ||
@@ -2572,11 +2613,7 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
   const span = schedule.sourceRanges[0], nominal = frame.args[0], point = frame.args[1];
   const clock = temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
   const course = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
-  const source = (range: TextRange) => sourceText(range.start, range.end);
-  // The second recurrence belongs to the selected date list itself.
-  const time = onset && temporal?.recurrenceRanges?.length === 2 && frame.span.end <= span.start
-    ? cadenceTimeArgument(schedule, span, source(span))
-    : selectedCadenceTimeArgument(target, span, frame.args, source(span));
+  const time = selectedCadenceTimeArgument(target, span, frame.args, source(span));
   if (!isCadenceArgument(time)) return undefined;
 
   const duration = course?.kind === "duration" && !course.selectedScope && !course.followsCourse &&
@@ -2625,10 +2662,9 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
     if (local) args.push(local);
     if (duration) args.push(procedureDuration(schedule, duration, source(duration), course!.relation));
   } else {
-    if (frame.span.end > span.start || !completeProcedureTimeRanges(schedule.sourceRanges, duration ?? onset) ||
-        (duration ?? onset ?? span).end !== end) return;
+    if (frame.span.end > span.start || !completeProcedureTimeRanges(schedule.sourceRanges, duration) ||
+        (duration ?? span).end !== end) return;
     args = [...frame.args, time];
-    if (onset) args.push(onsetArgument(schedule, onset, source(onset)));
     if (duration) args.push(procedureDuration(schedule, duration, source(duration), course!.relation));
   }
   return preserveSelectedActionOrigin(frame, { ...frame, args, sourceText: sourceText(frame.span.start, end),
@@ -2642,26 +2678,39 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
 function indicatedRepeatCalendar(
   sign: HpsgSign, target: HpsgSynsem, adjunct: HpsgSynsem, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
-  const prn = adjunct.valence.prn, actions = target.valence.instructionActions, temporal = target.valence.temporal ?? {};
+  const prn = adjunct.valence.prn, actions = target.valence.instructionActions;
   if (!prn?.enabled || prn.conditional || !prn.sourceRange || prn.instructionArguments?.length !== 1 ||
       prn.instructionArguments[0].role !== AdviceArgumentRole.Manner ||
       actions?.length !== 1 || target.head.dose || target.head.method || !context.sourceText) return;
-  const action = actions[0], edge = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const action = actions[0];
   if (action.predicate.semanticClass !== "repeat" ||
-      edge > prn.sourceRange.start || context.sourceText(edge, prn.sourceRange.start).trim()) return;
-  // A local calendar can begin at an ordinal without a duration.
-  // An independently dose-defining head retains its own schedule.
-  const onset = repeatOnset(target, action);
-  if (!temporal.independentCadence && !onset) return;
-  if (action.args.length ? frameActionDefinition(action, context.options)?.definesDose ||
-      !onset && !action.args.some(isIndicatedRepeatEvent) && !temporal.clocks?.length
-    : !onset && temporal.durations?.length !== 1) return;
-  const period = temporal.independentPhaseOrigin && (onset || boundedProcedureCourse(target));
+      action.args.length && frameActionDefinition(action, context.options)?.definesDose) return;
+  // A calendar can close with the indication before it meets the
+  // timed nominal. Select the same complete window on either daughter.
+  const calendar = adjunct.head.schedule;
+  let edge = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (calendar) {
+    if (target.head.schedule || target.valence.temporal || !timedNominalRepeat(action) ||
+        adjunct.head.dose || adjunct.head.method || adjunct.valence.site || adjunct.valence.instructionActions ||
+        !calendar.sourceRanges?.length || edge !== action.span.end || edge > calendar.sourceRanges[0].start ||
+        context.sourceText(edge, calendar.sourceRanges[0].start).trim()) return;
+    target = { ...target, head: { ...target.head, schedule: calendar },
+      valence: { ...target.valence, temporal: adjunct.valence.temporal } };
+    edge = calendar.sourceRanges[calendar.sourceRanges.length - 1].end;
+  }
+  if (edge > prn.sourceRange.start || context.sourceText(edge, prn.sourceRange.start).trim()) return;
+  const temporal = target.valence.temporal ?? {};
+  const window = repeatWindow(target, action);
+  if (calendar && !window) return;
+  if (!temporal.independentCadence && !window) return;
+  if (action.args.length ? !window && !action.args.some(isIndicatedRepeatEvent) && !temporal.clocks?.length
+    : !window && temporal.durations?.length !== 1) return;
+  const period = temporal.independentPhaseOrigin && (window || boundedProcedureCourse(target));
   if (Object.keys(temporal).some(key => temporal[key as keyof typeof temporal] !== undefined &&
       !(period && key === "independentPhaseOrigin") &&
       key !== "recurrenceRanges" && key !== "independentFrequency" && key !== "independentCadence" &&
       key !== "countCadences" && key !== "dailyFrequencyDefault" && key !== "clocks" && key !== "durations")) return;
-  const completed = localRepeatTime(target, action, edge, context.sourceText);
+  const completed = localRepeatTime(target, action, edge, context.sourceText, window);
   if (!completed) return;
   const frame = selectedRepeatAmount(completed, sign, context, completed.args.find(isCadenceArgument)) ?? completed;
   const selected = publishSelectedActionOccurrences(target, target.head.method, [frame]);
@@ -9905,10 +9954,14 @@ function prepareComplexCombineDaughters(
     selectedRight.valence.instructionConditionAntecedents?.length
     ? dependentRepeatGuard(selectedLeft, selectedRight, context) : undefined;
   if (repeatGuard) selectedRight = repeatGuard;
-  const indicated = operation === "unify" && selectedRight.valence.prn && selectedLeft.head.schedule
+  const indicated = operation === "unify" && selectedRight.valence.prn &&
+    (selectedLeft.head.schedule || selectedRight.head.schedule && selectedLeft.valence.instructionActions?.length)
     ? indicatedRepeatCalendar(left, selectedLeft, selectedRight, context) : undefined;
+  const adjunct = indicated && selectedRight.head.schedule
+    ? { ...selectedRight, head: { ...selectedRight.head, schedule: undefined },
+        valence: { ...selectedRight.valence, temporal: undefined } } : selectedRight;
   const actionAdjunct = operation === "unify" && hasActionAdjunctOperands(selectedLeft, selectedRight)
-    ? selectedActionAdjunctDaughters(left, right, indicated ?? selectedLeft, selectedRight, context.sourceText) : undefined;
+    ? selectedActionAdjunctDaughters(left, right, indicated ?? selectedLeft, adjunct, context.sourceText) : undefined;
   if (actionAdjunct) {
     selectedLeft = selectedGuardedAdjunct(actionAdjunct.left);
     selectedRight = selectedGuardedAdjunct(actionAdjunct.right);
