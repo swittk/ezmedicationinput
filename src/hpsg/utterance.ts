@@ -4813,6 +4813,13 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
   if (!u || u.pending || u.mealPattern || u.members.length < 3 || u.links.length !== u.members.length - 1) return 0;
   const first = u.members[0], last = u.members[u.members.length - 1];
   const consumed = !choice && preparedProcedure(first.synsem) && localMeasuredApplication(u.members[1].synsem);
+  if (consumed) {
+    const s = first.synsem, target = selectedActionOrigin(s.valence.site!.actionOwner!);
+    const source = s.head.dose!.actionBinding!.frame;
+    if (s.head.schedule?.sourceRanges?.some(r => r.start >= source.span.end && r.end <= target.span.start) ||
+        s.cont.eventSelections?.some(e => e.source.start >= source.span.end && e.source.end <= target.span.start &&
+          e.owner && selectedActionOrigin(e.owner) !== target && e.timing?.schedule.when?.length)) return 0;
+  }
   if (first.choice || !consumed && (!preparationSource(first.synsem) || first.synsem.valence.site) ||
       !choice && last.choice) return 0;
   const support = last.synsem.head.method?.supportVerb && last.synsem.head.schedule?.sourceRanges?.length &&
@@ -4836,10 +4843,12 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
     const target = member.synsem.valence.site?.actionOwner;
     // A later explicitly measured application can follow an undosed
     // recipient without consuming the prepared Amount itself.
-    const measured = (consumed || i > 2 && !choice && localProcedureObject(u.members[1]) &&
-      u.members[2].synsem.head.method?.applicationVerb) && localMeasuredApplication(member.synsem);
+    const measured = (consumed || i >= 2 && !choice && u.members[2].synsem.head.method?.applicationVerb &&
+      (i > 2 && localProcedureObject(u.members[1]) || frontedProcedureTime(u.members[1]))) &&
+      localMeasuredApplication(member.synsem);
     if (!step && !!current !== choice || member.allowance || !target ||
         !measured && !selectedRecipient(member.synsem) || target.span.start !== member.sourceRange.start &&
+          !(step && !choice && edge.kind === "sequence" && !edge.implicit && frontedProcedureTime(member)) &&
           !(edge.kind === "coordination" && sharedRecipientPosition(u.members[i - 1], member)) ||
         edge.from !== i - 1 || edge.to !== i ||
         edge.condition || !(step || !edge.implicit && edge.kind === link && !edge.phaseBoundary)) return 0;
@@ -10735,8 +10744,35 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
 /** A selected Activity on the procedural head belongs to that step.
  * A local cadence or duration can qualify the procedure but cannot
  * give its preceding preparation a duration or a completion date. */
+function frontedProcedureTime(member: HpsgUtteranceMember): boolean {
+  const s = member.synsem, action = s.valence.site?.actionOwner, time = s.head.schedule;
+  if (!action || !time?.sourceRanges?.length) return false;
+  const owner = selectedActionOrigin(action);
+  if (member.sourceRange.start >= owner.span.start || s.valence.prn || member.choice || member.allowance) return false;
+  // Closing this local Time extends the signed Action over its own
+  // leading argument. Its lexical origin is still the Method.
+  if (time.attachmentClass === "procedure" && s.valence.temporal?.constraints?.some(c =>
+      c.selectedScope === "procedure" && c.owner === action &&
+      c.sourceRange.start === member.sourceRange.start && c.sourceRange.end <= owner.span.start)) return true;
+  if (!directProcedureSite(s, true)) return false;
+  if (!(time.dayOfWeek?.length || time.timeOfDay?.length || time.when?.length || time.frequency) ||
+      time.administrationOffsetMinutes !== undefined || time.treatmentStartOffsetDays !== undefined ||
+      time.duration || time.relativeAdministrationInterval || time.activityTiming?.length ||
+      !time.sourceRanges.every(r => r.start >= member.sourceRange.start && r.end <= owner.span.start)) return false;
+  let local = false;
+  for (const event of s.cont.eventSelections ?? []) {
+    if (event.source.end <= owner.span.start && (event.representation === "schedule" ||
+        event.owner && selectedActionOrigin(event.owner) === owner && time.attachmentClass === "procedure")) continue;
+    if (event.source.start < s.valence.site!.range!.end || event.source.end > member.sourceRange.end ||
+        !event.owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) ||
+        event.representation !== "instruction" || !event.timing?.schedule.activityTiming?.length) return false;
+    local = true;
+  }
+  return local;
+}
+
 function localPreparationStep(member: HpsgUtteranceMember): boolean {
-  return localProcedureEvent(member) || localProcedureObject(member);
+  return localProcedureEvent(member) || localProcedureObject(member) || frontedProcedureTime(member);
 }
 
 function localProcedureObject(member: HpsgUtteranceMember): boolean {
@@ -10798,11 +10834,17 @@ function procedureActivityCadence(
 ): HpsgSynsem | undefined {
   const s = item.synsem, schedule = s.head.schedule, temporal = s.valence.temporal;
   const source = context.deps.sourceText, actions = s.valence.instructionActions;
-  if (!source || !schedule || !temporal || actions?.length !== 1 || s.valence.prn ||
-      s.cont.eventSelections?.[0].owner !== actions[0]) return;
+  if (!source || !schedule || !temporal || actions?.length !== 1 || s.valence.prn) return;
   const action = actions[0], recurrence = temporal.recurrenceRanges, days = temporal.constraints;
+  const fronted = item.sourceRange.start < action.span.start && frontedProcedureTime(item);
+  const event = fronted ? s.cont.eventSelections?.find(e => !e.owner && e.representation === "schedule" &&
+    e.source.end <= action.span.start) : undefined;
+  if (!s.cont.eventSelections?.some(e => e.owner === action)) return;
+  const clock = fronted && temporal.clocks?.length === 1 ? temporal.clocks[0] : undefined;
   const args: AdviceArgument[] = [];
-  if (temporal.independentCadence && recurrence?.length === 1 && !days?.length) {
+  if (event?.timing?.arguments.length === 1) args.push(event.timing.arguments[0]);
+  else if (clock?.arguments?.length === 1) args.push(clock.arguments[0]);
+  else if (temporal.independentCadence && recurrence?.length === 1 && !days?.length) {
     const span = recurrence[0];
     args.push(selectedCadenceTimeArgument(s, span, action.args, source(span.start, span.end)));
   } else if (days?.length === 1 && !days[0].owner && days[0].value.dayOfWeek?.length &&
@@ -10822,6 +10864,23 @@ function procedureActivityCadence(
         schedule.durationComparator || schedule.durationMax) return;
     args.push({ role: AdviceArgumentRole.Duration, relation: bound.relation, span,
       text: source(span.start, span.end), quantity: { value: schedule.duration, unit: schedule.durationUnit } });
+  }
+  if (fronted) {
+    // The procedure is independently timed. The time and the selected
+    // Activity are its arguments, not two medication occurrences.
+    const time = event?.source ?? clock?.sourceRange ?? days?.[0]?.sourceRange ?? args[0].span;
+    if (args.length !== 1 || !time || time.start !== item.sourceRange.start ||
+        time.end > action.span.start || source(time.end, action.span.start).trim() ||
+        action.span.end !== item.sourceRange.end) return;
+    const frame = preserveSelectedActionOrigin(action, { ...action, args: action.args.concat(args),
+      span: item.sourceRange, sourceText: source(item.sourceRange.start, item.sourceRange.end) });
+    const selected = publishSelectedActionOccurrences(s, s.head.method, [frame], event ? [{
+      before: event, after: { ...event, owner: frame, representation: "instruction" }
+    }] : []);
+    return { ...selected, head: { ...selected.head, schedule: { ...schedule, attachmentClass: "procedure" } },
+      valence: { ...selected.valence, temporal: { constraints: [
+        { sourceRange: time, value: schedule, argument: args[0], owner: frame, selectedScope: "procedure" }
+      ] } } };
   }
   let end = action.span.end;
   for (const arg of args) {
@@ -10872,6 +10931,13 @@ function closeRoutineEventTransitions(
     // Method, not a second administration or an independent Time.
     if (step && index === 1) {
       const s = item.synsem, method = s.head.method!;
+      if (frontedProcedureTime(item)) {
+        const timed = procedureActivityCadence(item, context);
+        if (timed) {
+          const local = scopedProcedureMember(item, timed, true, true);
+          return changedMember(local, local.synsem, undefined, phase);
+        }
+      }
       if (localProcedureObject(item)) {
         const local = scopedProcedureMember(item, s, true, true);
         return changedMember(local, local.synsem, undefined, phase);
@@ -12717,7 +12783,9 @@ function join(
       if (recRanges) {
         for (let i = 0; i < recRanges.length; i++) if (recRanges[i].end <= headStart) { hasFrontedRec = true; break; }
       }
-      if (hasFrontedRec) {
+      // A direct procedure that owns an Activity also owns its Time.
+      // It supplies no independent cadence to a following administration.
+      if (hasFrontedRec && !frontedProcedureTime(predecessor)) {
         for (let index = 0; index < rightMembers.length; index++)
           if (rightMembers[index].phase === phaseOffset)
             rightMembers[index] = shareSchedule(rightMembers[index], predecessor, CADENCE, context);

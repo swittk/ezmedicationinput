@@ -6535,6 +6535,30 @@ function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<Hp
  * realization with the selected preparation before allowing a suffix
  * of those operations to become the next phase's independent member.
  * The ordinary chart keeps all internal splits and all lexical owners. */
+// A signed temporal constituent may immediately precede the
+// procedure it selects. Its local attachment is checked on the mother.
+function timedProcedureSuccessor(starts: LexicalBoundaries, link: HpsgSign): AdviceFrame | undefined {
+  const at = link.span.end;
+  for (const { sign } of starts[at] ?? []) {
+    if (!sign) continue;
+    const heads = sign.type === "connector-sign" && emptyCalendarMarker(starts[at], sign.span.end) === sign
+      ? starts[sign.span.end] : undefined;
+    if (heads) {
+      for (const { sign: day } of heads) if (day?.synsem.head.schedule?.dayOfWeek?.length) {
+        const next = independentSuccessor(starts, day.span.end, true, true);
+        if (next) return next;
+      }
+    }
+    const time = sign.synsem.head.schedule;
+    if (!time?.sourceRanges?.length || !(time.dayOfWeek?.length || time.timeOfDay?.length ||
+        time.when?.length || time.frequency) || sign.synsem.head.method ||
+        sign.synsem.head.dose || sign.synsem.valence.instructionActions) continue;
+    const next = independentSuccessor(starts, sign.span.end, true, true);
+    if (next) return next;
+  }
+  return;
+}
+
 function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries, sign: HpsgSign) {
   const binding = sign.synsem.head.dose?.actionBinding;
   if (!binding?.preparation || binding.administration || !binding.argument.quantity ||
@@ -6554,7 +6578,9 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
     // successor selects one independent procedural Action.
     const edge: HpsgSign | undefined = link ?? previous;
     if (!edge) return;
-    const next = independentSuccessor(starts, edge, true, true);
+    const adjacent = independentSuccessor(starts, edge, true, true);
+    const next = adjacent ?? (link && !link.synsem.cont.instructionRelationMarkers![0].implicit
+      ? timedProcedureSuccessor(starts, link) : undefined);
     if (!next || next.modality || next.polarity || next.force !== AdviceForce.Sequence ||
         !frameActionDefinition(next, context.options)?.procedural) return;
     // A direct anatomical object can start an independent operation.
@@ -6562,7 +6588,18 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
     const direct = next.args.length === 1 &&
       next.args[0].role === AdviceArgumentRole.Site && !next.args[0].relation;
     if (link && !link.synsem.cont.instructionRelationMarkers![0].implicit) {
-      if (!direct && steps.length === 1 || alignedSequenceLink(starts, end) !== link) return;
+      if (adjacent) {
+        if (!direct && steps.length === 1 || alignedSequenceLink(starts, end) !== link) return;
+      } else {
+        if (!direct) return;
+        let body = link.span.end;
+        while (body < context.limit && context.tokens[body].sourceEnd <= next.span.end) body++;
+        const event = starts[body]?.find(({ sign }) => sign?.type === "event-complement-phrase" &&
+          sign.synsem.cont.eventSelections?.some(e => e.timing?.schedule.activityTiming?.length))?.sign;
+        if (!event) return;
+        return { start: sign.span.start, end, following: link.span.end, steps,
+          next: selectedActionOrigin(next), fronted: event.span };
+      }
       return { start: sign.span.start, end, following: link.span.end, steps, next: selectedActionOrigin(next) };
     }
     const marker = link?.synsem.cont.coordinationMarker;
@@ -6911,13 +6948,16 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (!sign?.synsem.head.dose?.actionBinding?.preparation) continue;
     const phase = preparationPhase(context, starts, sign);
     if (!phase) continue;
-    const { start, end, following, steps, next } = phase;
+    const { start, end, following, steps, next, fronted } = phase;
+    if (fronted && !goal.additive) return;
     // Distinct preparations can introduce competing material owners.
     for (const { sign: other } of candidates) {
       const binding = other?.synsem.head.dose?.actionBinding;
       if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return;
     }
     return {
+      crossesTime: fronted ? (low: number, high: number) =>
+        (low === end || low === following) && high <= fronted.start : undefined,
       supports: (sign: HpsgSign) => goal.supports(sign) ||
         sign.span.start === start && (sign.span.end <= following ||
           context.tokens[sign.span.end - 1].sourceEnd <= next.span.end &&
@@ -6926,7 +6966,9 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
         selectedActionOrigin(sign.synsem.head.dose.actionBinding.frame) === steps[0],
       // Either side can license the transition marker. Keep both
       // bracketings up to that edge, including the chosen proof.
-      admits: (low: number, high: number) => low <= start || low >= end || high <= following,
+      admits: (low: number, high: number) => fronted
+        ? low >= end || high <= end || low === start && high >= fronted.end
+        : low <= start || low >= end || high <= following,
       owns(root: HpsgSign) {
         if (!goal.owns(root)) return false;
         const u = root.synsem.cont.utterance!;
@@ -7167,9 +7209,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
         // Before the first separately measured application, the prepared
         // Amount may already bind the direct Method and its local Time.
-        if (phase && "measuredStart" in owners && owners.measuredStart !== undefined &&
+        if (phase && !phase.crossesTime && "measuredStart" in owners && owners.measuredStart !== undefined &&
             !lo && hi <= owners.measuredStart && rule !== UTTERANCE_RULE &&
             left.synsem.head.dose?.actionBinding?.preparation) return true;
+        if (phase?.crossesTime?.(lo, hi)) return true;
         if ((!phase || phase.admits(lo, hi)) && rank.supports(left) && rank.supports(right) &&
             owners.admitsDaughters(left, right) &&
             (rule === UTTERANCE_RULE ? time?.joins(left, right) !== false && rank.joins(left, right) &&

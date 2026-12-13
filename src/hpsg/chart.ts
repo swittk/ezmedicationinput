@@ -115,7 +115,8 @@ export interface HpsgLexicalClosure<TContext> {
   rankGoal?(candidates: readonly LiveDaughter[], starts: readonly (readonly LiveDaughter[] | undefined)[],
     ends: readonly (readonly LiveDaughter[] | undefined)[], limit: number, context: TContext):
     { supports(sign: HpsgSign): boolean; owns(root: HpsgSign): boolean;
-      admits?(start: number, end: number): boolean } | undefined;
+      admits?(start: number, end: number): boolean;
+      crossesTime?(start: number, end: number): boolean } | undefined;
   /** Two sources of demand in the same agenda. Only the ordinary
    * clinical root can close it. Observer work has no ranking weight. */
   observedGoal?(context: TContext, grammar: HpsgGrammar<TContext>, candidates: readonly LiveDaughter[],
@@ -2710,7 +2711,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     ranked = {
       ...originalDomains,
       admits: goal.admits && originalDomains
-        ? (a, b) => goal.admits!(a, b) && originalDomains.admits(a, b)
+        ? (a, b) => goal.admits!(a, b) && (originalDomains.admits(a, b) ||
+          // A leading Time may select this head before its postposed
+          // Event closes. The root still proves both attachments.
+          !!goal.crossesTime?.(a, b))
         : goal.admits ?? originalDomains?.admits ?? (() => true),
       admitsDaughters: (left, right, inventory) => goal.supports(left) && goal.supports(right) &&
         originalDomains?.admitsDaughters?.(left, right, inventory) !== false,
