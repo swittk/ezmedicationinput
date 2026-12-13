@@ -511,8 +511,11 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
       selectedProcedureAmount(action) === action.args[end - 1]) end--;
   if (end && eventCourseAt(action, end - 1)) end--;
   if (end === 1 && end < index && isIndicatedRepeatEvent(action.args[0])) return action.args[0];
-  if (end >= 2 && repeatCadenceAdjunct(action.args[end - 1]) && isCadenceArgument(action.args[end - 2]))
-    return action.args[end - 2];
+  // One date can restrict a list of clock positions. All of them
+  // qualify the same cadence, including a Repeat without a nominal.
+  let cadence = end;
+  while (cadence > 1 && repeatCadenceAdjunct(action.args[cadence - 1])) cadence--;
+  if (cadence < end && isCadenceArgument(action.args[cadence - 1])) return action.args[cadence - 1];
   // A governed Substance can follow a clock as well as an
   // interval. Its presence does not displace the local Time.
   if (end >= 2 && repeatAccompaniment(action.args[end - 1]) && isIndicatedRepeatEvent(action.args[end - 2]))

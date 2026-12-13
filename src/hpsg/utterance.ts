@@ -10742,9 +10742,11 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
     } else if (i && (edge!.kind !== "coordination" || edge!.phaseBoundary)) {
       end = i; break;
     }
+    const declared = own?.openEnded && schedule?.phaseStartReference === "treatment-day-start" &&
+      schedule.treatmentStartOffsetDays === (own.ordinal - 1) * 7;
     if (!item.synsem.head.dose || item.synsem.head.dose.attachmentClass === "procedure" || item.choice ||
-        schedule && (hasScheduleKeys(schedule, COURSE) || schedule.phaseStartReference !== undefined ||
-          schedule.treatmentStartOffsetDays !== undefined)) return value;
+        schedule && (hasScheduleKeys(schedule, COURSE) || !declared && (schedule.phaseStartReference !== undefined ||
+          schedule.treatmentStartOffsetDays !== undefined))) return value;
   }
   if (starts.size < 2) return value;
   const members = value.members.slice();

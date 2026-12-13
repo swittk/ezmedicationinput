@@ -2549,7 +2549,19 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
     if (local && (course || !repeatCourse(local))) return;
   }
   const index = cadence ? 1 : 0;
-  if (ranges.length !== index + (course ? 2 : 1)) return;
+  let clocks: ReturnType<typeof unboundClockPositions>;
+  if (temporal?.clocks?.length) {
+    // A provisional dose may be exactly this Repeat's direct
+    // nominal. It cannot give its clocks to another occurrence.
+    if (target.head.dose) {
+      const amount = frame.args[0]?.span, doses = temporal.doseRanges;
+      if (!amount || doses?.length !== 1 || amount.start !== doses[0].start || amount.end !== doses[0].end ||
+          target.head.dose.actionBinding) return;
+    }
+    clocks = unboundClockPositions(target, frame);
+  }
+  if ((schedule.timeOfDay?.length || temporal?.clocks?.length) && !clocks) return;
+  if (ranges.length !== index + (course ? 2 : 1) + (clocks?.length ?? 0)) return;
   let edge = frame.span.end;
   for (const range of ranges) {
     if (range.start < edge) return;
@@ -2561,10 +2573,26 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
     if (duration.start === onset.start && duration.end === onset.end) onset = ranges[index + 1];
     else if (duration.start !== ranges[index + 1].start || duration.end !== ranges[index + 1].end) return;
   }
+  // The complete clock daughter can contain several conjuncts. A
+  // choice still needs its own link and cannot supply these positions.
+  if (clocks) {
+    if (target.cont.coordinationMarker?.coordination === "disjunction") return;
+    for (const link of temporal?.coordinationRanges ?? [])
+      if (link.coordination !== "conjunction" || link.start < clocks[0].sourceRange.start ||
+          link.end > clocks[clocks.length - 1].sourceRange.end) return;
+    const first = ranges.length - clocks.length;
+    for (let i = 0; i < clocks.length; i++) {
+      const point = clocks[i].sourceRange, range = ranges[first + i];
+      if (point.start !== range.start || point.end !== range.end) return;
+    }
+  }
+  const header = temporal?.weekHeader;
+  if (header && (!header.openEnded || header.sourceRange.start !== onset.start ||
+      header.sourceRange.end !== onset.end || !relative)) return;
   // A date list also has its own recurrence provenance.
   if (times && times.length > index && !(times.length === index + 1 && schedule.calendarEvents?.length &&
       times[index].start === onset.start && times[index].end === onset.end)) return;
-  return { cadence, onset, duration, local, edge };
+  return { cadence, onset, duration, local, clocks, header, edge };
 }
 
 function onsetArgument(schedule: HpsgScheduleFeature, span: TextRange, text: string): AdviceArgument {
@@ -2597,6 +2625,7 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
       args.push(time);
     }
     args.push(onsetArgument(schedule, onset, source(onset)));
+    for (const clock of window.clocks ?? []) args.push(...clock.arguments!);
     // Here the origin is already an argument. Only a single bounded
     // ordinal needs its original wording on the Duration itself.
     if (duration) args.push(procedureDuration({ ...schedule, phaseStartReference: undefined },
@@ -2709,6 +2738,7 @@ function indicatedRepeatCalendar(
   const period = temporal.independentPhaseOrigin && (window || boundedProcedureCourse(target));
   if (Object.keys(temporal).some(key => temporal[key as keyof typeof temporal] !== undefined &&
       !(period && key === "independentPhaseOrigin") &&
+      !(window?.clocks && key === "coordinationRanges" || window?.header && key === "weekHeader") &&
       key !== "recurrenceRanges" && key !== "independentFrequency" && key !== "independentCadence" &&
       key !== "countCadences" && key !== "dailyFrequencyDefault" && key !== "clocks" && key !== "durations")) return;
   const completed = localRepeatTime(target, action, edge, context.sourceText, window);
@@ -5797,7 +5827,10 @@ function unifySelectedScheduleAndRelative(
   const firstHeader = left.valence.temporal?.weekHeader, secondHeader = right.valence.temporal?.weekHeader;
   if (firstHeader && secondHeader && firstHeader !== secondHeader) return undefined;
   const header = firstHeader ?? secondHeader;
-  if (header && dose) {
+  // An open origin can introduce the clock positions of the
+  // preceding dosage. A plain header selects its following dose.
+  const positions = header?.openEnded ? (firstHeader ? left : right).valence.temporal?.clocks : undefined;
+  if (header && dose && !positions?.some(point => header.sourceRange.end <= point.sourceRange.start)) {
     const span = dose.actionBinding?.argument.span;
     if (span ? span.start < header.sourceRange.end :
         left.valence.temporal?.doseRanges?.some(range => range.start < header.sourceRange.end) ||

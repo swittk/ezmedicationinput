@@ -2728,7 +2728,11 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.ordinalWeekStage.header",
           tokens: members,
-          synsem: { head: { schedule: { sourceRanges: [sourceRange] } },
+          // An explicit onward marker supplies its own origin, even
+          // outside a series of consecutively labelled weeks.
+          synsem: { head: { schedule: { sourceRanges: [sourceRange],
+              ...(openEnded ? { phaseStartReference: "treatment-day-start" as const,
+                treatmentStartOffsetDays: (ordinal - 1) * 7 } : {}) } },
             valence: { temporal: { weekHeader: { ordinal, openEnded, sourceRange } } },
             cont: { clauseKind: "administration" } },
           score: 54 + members.length

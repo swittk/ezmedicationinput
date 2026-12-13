@@ -1039,10 +1039,11 @@ function relativeClockChoice(
 
 /** A list of exact Clock points without its own recipient. All positions
  * must belong to these daughters, including each point of a lexical list. */
-export function unboundClockPositions(s: HpsgSynsem): HpsgClockDaughter[] | undefined {
+export function unboundClockPositions(s: HpsgSynsem, recipient?: AdviceFrame): HpsgClockDaughter[] | undefined {
   const temporal = s.valence.temporal, clocks = temporal?.clocks, times = s.head.schedule?.timeOfDay;
-  if (!clocks?.length || !times?.length || s.head.dose || s.head.method || s.cont.utterance ||
-      s.valence.instructionActions?.length || temporal?.eventAnchors?.length) return;
+  const actions = s.valence.instructionActions;
+  if (!clocks?.length || !times?.length || s.head.method || s.cont.utterance || temporal?.eventAnchors?.length ||
+      (recipient ? actions?.length !== 1 || actions[0] !== recipient : s.head.dose || actions?.length)) return;
   let at = 0;
   for (const clock of clocks) {
     if (clock.owner || clock.relation || clock.selectedScope === "procedure" ||
