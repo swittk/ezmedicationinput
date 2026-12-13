@@ -602,7 +602,8 @@ function clockAlternativeEvent(
       clock.values.some(value => (prior.head.schedule?.timeOfDay?.indexOf(value) ?? -1) >= 0))) return undefined;
   const anchor = next.valence.temporal!.eventAnchors![0];
   if (anchor.sourceRange.start < link.end) return undefined;
-  const indices = collectTokenIndicesInRange(memberSigns.get(right)!.tokens, anchor.sourceRange.start, anchor.sourceRange.end);
+  const indices = memberSigns.get(right)!.tokens.filter(t =>
+    anchor.sourceRange.start <= t.sourceStart && t.sourceEnd <= anchor.sourceRange.end).map(t => t.index);
   if (!indices.length) return undefined;
   const selected = selectedRegimenEventNominal(context, indices[0], indices[indices.length - 1] + 1, anchor.event);
   if (!selected?.cont.eventSelections?.length || selected.head.schedule?.when?.[0] !== anchor.event) return undefined;
@@ -1838,6 +1839,7 @@ function markedClauseAdjunct(
       (right.synsem.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length ||
        right.synsem.valence.prn?.enabled) && left.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
     connectiveSigns.set(marked, left);
+  if (programBoundary) connectiveSigns.set(programBoundary, left);
   if (acceptMother && context) rememberSelectedAdjunct(marked, context, acceptMother);
   return marked;
 }
@@ -2315,8 +2317,7 @@ function closeWeekdayComplementReferences(
       delete selected.timingReference;
       const sign: HpsgSign = { ...original, evidence: [...original.evidence, {
         rule: "hpsg.cx.utterance.activity-day-complement",
-        tokenIndices: context.tokens.filter(token => ranges.some(range =>
-          range.start <= token.sourceStart && token.sourceEnd <= range.end)).map(token => token.index)
+        tokenIndices: evidenceIndices(context, ranges)
       }] };
       const clinical: HpsgClinicalAdjunctFeature = { ...targetClinical, condition, calendarDayCondition: condition,
         localRanges: [...(targetClinical?.localRanges ?? []), ...referenceRanges],
@@ -2611,10 +2612,23 @@ function closeUtteranceDependencies(
     if (boundary && explicit) break;
   }
   if (boundary) {
-    value = closeRelativeDayTransitions(value, context);
-    value = closeCalendarTransitions(value, context);
-    value = closeTreatmentPauseTransitions(value, context);
-    value = closeContinuationTime(value, context, completeSource);
+    // These closures update selected values without reordering them. None
+    // renumbers or inserts a position until continuation resolves.
+    // Index ordinals once so each link sees only its two phases,
+    // including any changed members from an earlier link.
+    const phases = new Map<number, number[]>();
+    let relative = false, calendar = false, pause = false;
+    for (let index = 0; index < value.members.length; index++) {
+      const { phase, synsem } = value.members[index], indices = phases.get(phase);
+      if (indices) indices.push(index); else phases.set(phase, [index]);
+      if (synsem.valence.temporal?.dayOnset) relative = true;
+      if (synsem.head.schedule?.calendarEvents?.length) calendar = true;
+      if (synsem.cont.clinicalAdjunct?.treatmentPause) pause = true;
+    }
+    if (relative) value = closeRelativeDayTransitions(value, context, phases);
+    if (calendar) value = closeCalendarTransitions(value, context, phases);
+    if (pause) value = closeTreatmentPauseTransitions(value, context, phases);
+    value = closeContinuationTime(value, context, phases, completeSource);
   }
   // A selected delay can discharge an existing boundary without adding one.
   if (explicit) value = closeDelayedRecipientTransitions(value, context);
@@ -3312,8 +3326,7 @@ function cadenceDomainClosed(member: HpsgUtteranceMember): boolean {
 }
 function cadenceProof(links: readonly HpsgUtteranceLink[], context: HpsgClauseContext) {
   return { rule: "hpsg.cx.coordination.trailing-shared-cadence",
-    tokenIndices: context.tokens.filter(token => links.some(link =>
-      link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end)).map(token => token.index) };
+    tokenIndices: evidenceIndices(context, links.map(link => link.sourceRange)) };
 }
 /** A local allowance selects only the other meanings of the shared modifier.
  * Keep its complete typed valence; limit-only evidence remains with its donor. */
@@ -3861,12 +3874,12 @@ function adjustedClockPositions(
 /** Complete successor daughters select their local Time first. An explicit
  * PreviousTime or compatible omitted-Time cadence can then select the preceding
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
-function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext, completeSource: boolean): HpsgUtterance {
+function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
+  phases: ReadonlyMap<number, number[]>, completeSource: boolean): HpsgUtterance {
   let replaced: Map<number, ContinuedEventChoice> | undefined;
   let adjustedClocks: Map<number, ContinuedEventChoice> | undefined;
   let continued: Map<HpsgUtteranceMember, ContinuedEventChoice> | undefined;
   if (value.pending) return value;
-  let phases: Map<number, number[]> | undefined;
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
   let partitioned: Set<HpsgUtteranceMember> | undefined;
@@ -3886,13 +3899,6 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
     const source = donor.synsem.head.schedule;
     if (!source || source.attachmentClass === "procedure" || !projected && !hasScheduleKeys(source, CONTINUATION_TIME) ||
         (source.when?.indexOf(EventTiming.Immediate) ?? -1) >= 0) continue;
-    if (!phases) {
-      phases = new Map<number, number[]>();
-      for (let index = 0; index < value.members.length; index++) {
-        const phase = value.members[index].phase, members = phases.get(phase);
-        if (members) members.push(index); else phases.set(phase, [index]);
-      }
-    }
     if (link.replacedPosition && completeSource && members[link.to].synsem.head.schedule?.timeOfDay?.length) {
       const target = members[link.to];
       const result = adjustedClockPositions(members, phases.get(donor.phase)!, phases.get(target.phase)!, target, context);
@@ -4125,18 +4131,20 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
 }
 /** A finite selected date phase supplies the following recurrence's civil
  * origin. A missing Time is shared only when the predecessor daughters agree. */
-function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseContext,
+  phases: ReadonlyMap<number, number[]>): HpsgUtterance {
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const predecessor = value.members[link.from], successor = value.members[link.to];
-    const phase = value.members.filter(item => item.phase === predecessor.phase);
-    if (!phase.length || phase.some(item => item.choice || !item.synsem.head.schedule?.calendarEvents?.length)) continue;
+    const phase = phases.get(predecessor.phase)!;
+    if (!predecessor.synsem.head.schedule?.calendarEvents?.length ||
+        phase.some(i => value.members[i].choice || !value.members[i].synsem.head.schedule?.calendarEvents?.length)) continue;
     let lastDate = "", timeSource: HpsgUtteranceMember | undefined, commonTime = true;
     const evidence: HpsgSign["evidence"] = [];
-    for (const item of phase) {
-      const schedule = item.synsem.head.schedule!, source = memberSigns.get(item)!;
+    for (const i of phase) {
+      const item = value.members[i], schedule = item.synsem.head.schedule!, source = memberSigns.get(item)!;
       let through = "";
       for (const event of schedule.calendarEvents!) if (event.isoDate > through) through = event.isoDate;
       const pause = selectedTreatmentPause(item);
@@ -4162,13 +4170,12 @@ function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseConte
     if (!Number.isFinite(date.getTime())) continue;
     date.setUTCDate(date.getUTCDate() + 1);
     const boundsStart = date.toISOString().slice(0, 10);
-    const tokenIndices = context.tokens.filter(token => link.sourceRange.start <= token.sourceStart &&
-      token.sourceEnd <= link.sourceRange.end).map(token => token.index);
+    const tokenIndices = evidenceIndices(context, [link.sourceRange]);
     const proof = { rule: "hpsg.cx.utterance.calendar-continuation", tokenIndices,
       scheduleFields: ["boundsStart" as const] };
-    for (let index = 0; index < members.length; index++) {
+    for (const index of phases.get(successor.phase)!) {
       const original = members[index], schedule = original.synsem.head.schedule;
-      if (original.phase !== successor.phase || !schedule || schedule.calendarEvents?.length ||
+      if (!schedule || schedule.calendarEvents?.length ||
           !hasScheduleKeys(schedule, CADENCE) && !schedule.dayOfWeek?.length) continue;
       // Close the actual weekday daughter's own default cadence before its
       // missing Time is supplied by the preceding phase.
@@ -4313,10 +4320,7 @@ function closeDelayedRecipientTransitions(value: HpsgUtterance, context: HpsgCla
           ...(counted ? { constraints: [...(inherited.synsem.valence.temporal?.constraints ?? []), counted] } : {}),
           durations: [...(inherited.synsem.valence.temporal?.durations ?? []), interval] } } };
     const proof = { rule: "hpsg.cx.utterance.delayed-recipient",
-      tokenIndices: context.tokens.filter(token =>
-        delay.wait.span.start <= token.sourceStart && token.sourceEnd <= delay.wait.span.end ||
-        link.sourceRange.start <= token.sourceStart && token.sourceEnd <= link.sourceRange.end ||
-        counted && counted.sourceRange.start <= token.sourceStart && token.sourceEnd <= counted.sourceRange.end).map(token => token.index) };
+      tokenIndices: evidenceIndices(context, [delay.wait.span, link.sourceRange, ...(counted ? [counted.sourceRange] : [])]) };
     // The recipient owns its own count budget but inherits the donor's
     // exact lexical count. A local ceiling or a different source with
     // the same numeric value cannot supply that evidence.
@@ -10088,8 +10092,7 @@ function fuseTimedMembers(
   const selected = synsem && clauseMother(first, second, synsem,
     origin ? "hpsg.cx.regimen.interval-window-origin" : "hpsg.cx.regimen.coordinated-timing-anchors");
   if (!selected) return undefined;
-  const markerTokens = context.tokens.filter(token => link.sourceRange.start <= token.sourceStart &&
-    token.sourceEnd <= link.sourceRange.end);
+  const markerTokens = evidenceTokens(context, [link.sourceRange]);
   const consumed = new Set(selected.consumedTokenIndices);
   for (const token of markerTokens) consumed.add(token.index);
   const sign = { ...selected, consumedTokenIndices: [...consumed],
@@ -12240,7 +12243,7 @@ function closeLabelledPeriods(value: HpsgUtterance, context: HpsgClauseContext):
       phase = own.ordinal - 1;
       proof = { rule: own.unit === FhirPeriodUnit.Week ? "hpsg.cx.regimen.ordinal-week-stage-duration" :
           "hpsg.cx.regimen.ordinal-day-stage-duration",
-        tokenIndices: collectTokenIndicesInRange(context.tokens, own.sourceRange.start, own.sourceRange.end) };
+        tokenIndices: evidenceIndices(context, [own.sourceRange]) };
     }
     const item = members[i], synsem = item.synsem, sign = memberSigns.get(item)!;
     const duration = synsem.head.schedule?.duration;
@@ -12533,8 +12536,7 @@ function orderedPointCount(item: HpsgUtteranceMember, successor: HpsgUtteranceMe
 function selectOrderedPoints(item: HpsgUtteranceMember, count: number,
   connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext): HpsgUtteranceMember {
   const original = memberSigns.get(item)!;
-  const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
-    token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
+  const tokenIndices = evidenceIndices(context, [connective.sourceRange]);
   const selected = { ...original, evidence: [...original.evidence, {
     rule: "hpsg.cx.utterance.ordered-administration-point", tokenIndices, scheduleFields: ["count" as const]
   }] };
@@ -12630,12 +12632,12 @@ function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgCla
 /** An actual sequence supplies NEXT with its preceding phase. An independently
  * authored treatment origin already fills that slot and remains authoritative. */
 function selectedNextCalendarOrigin(
-  item: HpsgUtteranceMember, predecessor: HpsgUtteranceMember,
-  members: readonly HpsgUtteranceMember[], link: HpsgUtteranceLink
+  item: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[], donors: readonly number[], link: HpsgUtteranceLink
 ): { date: string; evidence: HpsgSign["evidence"] } | undefined {
   let prior: HpsgUtteranceMember | undefined;
-  for (const member of members) {
-    if (member.phase !== predecessor.phase || !compatibleSequenceBranch(item, member)) continue;
+  for (const index of donors) {
+    const member = members[index];
+    if (!compatibleSequenceBranch(item, member)) continue;
     // Parallel administrations still need their actual completion calculation.
     if (prior) return undefined;
     prior = member;
@@ -12674,7 +12676,7 @@ function selectedNextCalendarOrigin(
 }
 function selectNextDayOrigin(
   item: HpsgUtteranceMember, predecessor: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[],
-  connective: HpsgUtteranceLink, context: HpsgClauseContext
+  donors: readonly number[], connective: HpsgUtteranceLink, context: HpsgClauseContext
 ): HpsgUtteranceMember {
   const temporal = item.synsem.valence.temporal, schedule = item.synsem.head.schedule;
   if (!temporal?.dayOnset || temporal.independentPhaseOrigin ||
@@ -12695,7 +12697,7 @@ function selectNextDayOrigin(
     const positions = selectedTimePositions(item, "next");
     if (positions) selected.count = positions.length;
   }
-  const calendar = selectedNextCalendarOrigin(item, predecessor, members, connective);
+  const calendar = selectedNextCalendarOrigin(item, members, donors, connective);
   const priorPause = calendar ? undefined : selectedTreatmentPause(predecessor);
   const pause = priorPause && priorPause.range.end <= connective.sourceRange.start ? priorPause : undefined;
   delete selected.treatmentStartOffsetDays;
@@ -12712,12 +12714,10 @@ function selectNextDayOrigin(
   }
   const pauseEvidence: HpsgSign["evidence"] = pause ? [{
     rule: "hpsg.cx.utterance.next-day-pause-origin",
-    tokenIndices: context.tokens.filter(token => pause.range.start <= token.sourceStart &&
-      token.sourceEnd <= pause.range.end).map(token => token.index),
+    tokenIndices: evidenceIndices(context, [pause.range]),
     scheduleFields: ["treatmentStartOffsetDays"]
   }] : [];
-  const tokenIndices = context.tokens.filter(token => connective.sourceRange.start <= token.sourceStart &&
-    token.sourceEnd <= connective.sourceRange.end).map(token => token.index);
+  const tokenIndices = evidenceIndices(context, [connective.sourceRange]);
   return changedMember(item, { ...original.synsem, head: { ...original.synsem.head, schedule: selected } },
     { ...original, evidence: [...original.evidence, ...(calendar?.evidence ?? []), ...pauseEvidence, {
       rule: "hpsg.cx.utterance.next-day-phase-origin", tokenIndices,
@@ -12827,7 +12827,8 @@ function shareNextDayOrigin(value: HpsgUtterance, first: number, context: HpsgCl
 }
 /** Relative day valence binds after all authored adjuncts of the actual
  * complete utterance are present, including later NEXT daughters. */
-function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseContext,
+  phases: ReadonlyMap<number, number[]>): HpsgUtterance {
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
@@ -12839,10 +12840,12 @@ function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseCo
       if (!changed) { changed = members.slice(); members = changed; }
       changed[link.to + 1] = shared;
     }
-    for (let index = 0; index < members.length; index++) {
+    const donors = phases.get(members[link.from].phase)!;
+    for (const index of phases.get(phase)!) {
       if (civilGroup && index === link.to) continue;
-      if (members[index].phase !== phase || !compatibleSequenceBranch(members[index], members[link.from])) continue;
-      const selected = selectNextDayOrigin(members[index], members[link.from], members, link, context);
+      const prior = members[link.from];
+      if (!compatibleSequenceBranch(members[index], prior)) continue;
+      const selected = selectNextDayOrigin(members[index], prior, members, donors, link, context);
       if (selected !== members[index]) {
         if (!changed) { changed = members.slice(); members = changed; }
         changed[index] = selected;
@@ -12972,7 +12975,8 @@ function selectedInitialCourseCompletion(
 /** The actual preceding Pause supplies the absent origin only after all
  * successor adjuncts have closed. An exact initial Course can retain the
  * equivalent treatment-start origin; other completion remains dependent. */
-function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClauseContext,
+  phases: ReadonlyMap<number, number[]>): HpsgUtterance {
   if (value.pending) return value;
   let members: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
@@ -12985,9 +12989,9 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
     const nextOrigin = dayOnset && !successor.synsem.valence.temporal?.independentPhaseOrigin &&
       nextSchedule?.phaseStartReference === "previous-phase-next-day" &&
       nextSchedule.treatmentStartOffsetDays === pause.durationDays ? dayOnset.sourceRange : undefined;
-    for (let index = 0; index < value.members.length; index++) {
+    for (const index of phases.get(phase)!) {
       const item = (members ?? value.members)[index], schedule = item.synsem.head.schedule;
-      if (item.phase !== phase || !compatibleSequenceBranch(item, predecessor) ||
+      if (!compatibleSequenceBranch(item, predecessor) ||
           item.synsem.valence.temporal?.independentPhaseOrigin || schedule?.calendarEvents?.length ||
           schedule?.boundsStart !== undefined || schedule?.phaseStartReference !== undefined ||
           schedule?.treatmentStartOffsetDays !== undefined) continue;
@@ -12995,11 +12999,10 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
       const onset = nextOrigin && compatibleSequenceBranch(item, successor) ? nextOrigin : undefined;
       const absolute = !onset && completion;
       const dated = absolute && absolute.dated;
-      const tokenIndices = context.tokens.filter(token => pause.range.start <= token.sourceStart &&
-        token.sourceEnd <= link.sourceRange.end || onset && onset.start <= token.sourceStart &&
-        token.sourceEnd <= onset.end || absolute && absolute.sourceRange.start <= token.sourceStart &&
-        token.sourceEnd <= absolute.sourceRange.end || dated && dated.start.start <= token.sourceStart &&
-        token.sourceEnd <= dated.start.end).map(token => token.index);
+      const tokenIndices = evidenceIndices(context, [
+        { start: pause.range.start, end: link.sourceRange.end }, ...(onset ? [onset] : []),
+        ...(absolute ? [absolute.sourceRange] : []), ...(dated ? [dated.start] : [])
+      ]);
       (members ??= value.members.slice())[index] = changedMember(item, {
         ...item.synsem, head: { ...item.synsem.head, schedule: { ...schedule,
           ...(dated ? { boundsStart: dated.resume } : {
@@ -13018,13 +13021,31 @@ function closeTreatmentPauseTransitions(value: HpsgUtterance, context: HpsgClaus
   }
   return members ? { ...value, members } : value;
 }
-function collectTokenIndicesInRange(tokens: HpsgClauseContext["tokens"], start: number, end: number): number[] {
-  const indices: number[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (start <= token.sourceStart && token.sourceEnd <= end) indices.push(token.index);
+/** Source ranges can overlap or arrive out of order. A lexical token
+ * contributes once, in input order, only when one actual range covers
+ * both endpoints. Adjacent ranges cannot cover a token jointly. */
+function evidenceTokens(context: HpsgClauseContext, ranges: readonly TextRange[]) {
+  const { tokens, clinicalCache } = context;
+  const ordered = clinicalCache.orderedSourceTokens ??= tokens.every((t, i) =>
+    t.sourceStart <= t.sourceEnd && (!i || tokens[i - 1].sourceStart <= t.sourceStart &&
+      tokens[i - 1].sourceEnd <= t.sourceEnd));
+  if (!ordered) return tokens.filter(t => ranges.some(r => r.start <= t.sourceStart && t.sourceEnd <= r.end));
+  const found: typeof tokens = [];
+  let at = 0;
+  for (const range of ranges.length > 1 ? ranges.slice().sort((a, b) => a.start - b.start) : ranges) {
+    let high = tokens.length;
+    while (at < high) {
+      const mid = at + Math.floor((high - at) / 2);
+      if (tokens[mid].sourceStart < range.start) at = mid + 1;
+      else high = mid;
+    }
+    while (at < tokens.length && tokens[at].sourceEnd <= range.end) found.push(tokens[at++]);
   }
-  return indices;
+  return found;
+}
+
+function evidenceIndices(context: HpsgClauseContext, ranges: readonly TextRange[]): number[] {
+  return evidenceTokens(context, ranges).map(token => token.index);
 }
 
 function makeBranchMember(
@@ -14453,7 +14474,7 @@ function join(
     let donorIndex = rightMembers.length - 1;
     while (rightMembers[donorIndex].phase !== phaseOffset) donorIndex--;
     const donor = rightMembers[donorIndex];
-    const tokenIndices = collectTokenIndicesInRange(context.tokens, connective.sourceRange.start, connective.sourceRange.end);
+    const tokenIndices = evidenceIndices(context, [connective.sourceRange]);
     const courseProof = { rule: "hpsg.cx.coordination.trailing-shared-course-duration", tokenIndices };
     for (let index = 0; index < leftMembers.length; index++) {
       if (leftMembers[index].phase !== predecessor.phase) continue;
@@ -15176,8 +15197,15 @@ function independentInstructionHead(sign: HpsgSign, warning: boolean): boolean {
 
 /** An independent directive can own a subsequent marked warning.
  * Its own guard has already selected all of its consequents. */
-function independentInstructionBody(sign: HpsgSign): boolean {
-  return frontedInstructionHead(sign) || scopedSafetyInstruction(sign) && closed(sign);
+function independentInstructionBody(sign: HpsgSign, adjunct?: HpsgSign): boolean {
+  if (frontedInstructionHead(sign) || scopedSafetyInstruction(sign) && closed(sign)) return true;
+  // A closed prohibition can also head an independent warning sequence.
+  // A delimiter that coordinates both signed heads belongs to their
+  // existing list construction. A free separator supplies only scope.
+  if (sign.span.start || !independentInstructionHead(sign, true)) return false;
+  if (!adjunct) return true;
+  const boundary = adjunct.synsem.cont.clinicalAdjunct?.programBoundary;
+  return !!boundary?.implicit && !implicitCoordinationDelimiter(connectiveSigns.get(boundary));
 }
 
 /** A marked warning supplies its own independent scope. The preceding
@@ -15908,7 +15936,7 @@ function extendCore(
   }
   let value = phrase.synsem.cont.utterance ??
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
-      (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase)) ? utterance(phrase) : undefined);
+      (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   if (adjunct.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow)
     adjunct = bindWindowRecipient(value, adjunct);
@@ -18592,7 +18620,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
-      a && markedInstructionWarning(b) && independentInstructionBody(a)) &&
+      a && markedInstructionWarning(b) && independentInstructionBody(a, b)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b :
       a && b && rightAdministration && frontedCalendarWarning(a) ? a : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;

@@ -41,3 +41,22 @@ it("keeps two procedural activities independent of administration timing", () =>
   expect(result.fhir[0].timing).toBeUndefined();
   expect(result.longText.toLowerCase()).toContain("wash with soap before use");
 });
+
+it.each([
+  ["Do not drive", "; ", "do not drink alcohol", "en"],
+  ["Do not drink alcohol", ". ", "do not drive", "en"],
+  ["ห้ามขับรถ", "; ", "ห้ามขับรถ", "th"]
+])("retains each separately authored prohibition after %s%s%s", (left, separator, right, locale) => {
+  const source = left + separator + right;
+  const result = parseSig(source, { locale });
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const course = importCanonicalCourse(view);
+    const [administration] = course.stages[0].administrations;
+    const actions = administration.syntax?.instructionGraph?.actions;
+    expect(actions?.map(action => [source.slice(action.span.start, action.span.end), action.polarity]))
+      .toEqual([[left, "negate"], [right, "negate"]]);
+    expect(actions?.[1].span.start).toBe(left.length + separator.length);
+    expect(administration.amounts?.length ?? 0).toBe(0);
+  }
+});

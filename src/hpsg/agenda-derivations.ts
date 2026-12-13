@@ -183,30 +183,46 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     return cmp > 0 || cmp === 0 && !after;
   }
 
-  function restrict(raw: Seek, accepts: (d: D) => boolean): Seek {
-    const filtered = new WeakMap<Band, Band>();
-    return (floor, after) => {
-      let row = raw(floor, after);
+  // A shared unary premise belongs to the stream, independent of the
+  // partner that asks. Distinct predicates keep distinct projections.
+  type Premise = (d: D) => boolean;
+  let restricted: WeakMap<Seek, WeakMap<Premise, Seek>> | undefined;
+  function restrict(raw: Seek, accepts: Premise): Seek {
+    let byPremise = restricted?.get(raw);
+    const prior = byPremise?.get(accepts);
+    if (prior) return prior;
+    if (!byPremise) (restricted ??= new WeakMap()).set(raw, byPremise = new WeakMap());
+    const filtered = new WeakMap<Band, Band | null>();
+    const read: Seek = (floor, after) => {
+      let row = raw(floor, after), skipped: Band[] | undefined;
+      let selected: Band | null | undefined;
       while (row) {
-        let selected = filtered.get(row);
-        if (!selected) {
-          const base = row, values: D[] = [];
-          let at = 0;
-          selected = { order: row.order, at(i) {
-            while (i >= values.length) {
-              const next = base.at(at++);
-              if (!next) return;
-              if (accepts(next)) values.push(next);
-            }
-            return values[i];
-          } };
-          filtered.set(row, selected);
+        selected = filtered.get(row);
+        if (selected !== undefined) break;
+        const base = row, values: D[] = [];
+        let at = 0;
+        const current: Band = { order: base.order, at(i) {
+          while (i >= values.length) {
+            const next = base.at(at++);
+            if (!next) return;
+            if (accepts(next)) values.push(next);
+          }
+          return values[i];
+        } };
+        if (current.at(0)) {
+          filtered.set(base, selected = current);
+          break;
         }
-        if (selected.at(0)) return selected;
-        row = raw(row.order, true);
+        (skipped ??= []).push(base);
+        row = raw(base.order, true);
       }
-      return;
+      // Only an exhausted band can be bypassed. Keep the first surviving
+      // band lazy, including every tied derivation in its original order.
+      if (skipped) for (const empty of skipped) filtered.set(empty, selected ?? null);
+      return selected ?? undefined;
     };
+    byPremise.set(accepts, read);
+    return read;
   }
 
   function make(node: N): Seek {

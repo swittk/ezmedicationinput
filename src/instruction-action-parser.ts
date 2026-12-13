@@ -31,7 +31,7 @@ import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PR
 import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
-  maximumDosePerPeriodAt, maximumConstituentAt,
+  maximumDosePerPeriodAt, maximumDosePeriodAt, maximumConstituentAt,
   maximumCountLeadAt,
   clinicalDurationAt,
   immediateTreatmentOriginAt,
@@ -110,6 +110,7 @@ import {
   MEAL_TIMING_BY_RELATION,
   RANGE_CONNECTORS,
   doseRangeNumberAt,
+  MAXIMUM_PERIOD_PREPOSITIONS,
   ROUTE_SITE_PREPOSITIONS,
   NON_OCULAR_DOSE_UNITS,
   OCULAR_ROUTE_CODES,
@@ -3503,9 +3504,47 @@ function appendDefaultRelationArguments(
   return undefined;
 }
 
+/** A negative comparative Amount selects a measured window. Its
+ * denominator is local to this warning, never a recurring dose. */
+function comparativeDoseWindow(c: Pick<ActionArgumentParseContext,
+  "parts" | "argumentStart" | "segmentEnd" | "input" | "offset" | "options" | "amount">,
+  lookahead = false
+): AdviceArgument | undefined {
+  const { parts, argumentStart, segmentEnd, input, offset, options, amount } = c;
+  const comparator = amount?.quantity?.comparator;
+  if (comparator !== ">" && comparator !== ">=" || !amount?.span) return;
+  const end = partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset, argumentStart);
+  if (end === undefined || end >= segmentEnd ||
+      amount.span.start !== offset + parts[argumentStart].sourceStart) return;
+  const at = end + (dottedDoseUnitAt(parts, end - 1) ? 1 : 0);
+  if (at >= segmentEnd) return;
+  const period = maximumDosePeriodAt({ tokens: parts, options, limit: segmentEnd }, at);
+  if (!period || !("period" in period) || period.rolling) return;
+  const stop = at + period.tokens.length;
+  // Boundary lookahead can see the following guard. The selected
+  // complement itself must still consume exactly its own span.
+  if (stop !== segmentEnd && !(lookahead && stop < segmentEnd &&
+      relationHasGrammarFeature(actionArgumentRelation(key(parts[stop])), "conditionalTail"))) return;
+  const inWindow = actionArgumentRelation(key(parts[at])) === AdviceRelation.In;
+  if (!(inWindow && period.numericWindow || period.unitDenominator ||
+      MAXIMUM_PERIOD_PREPOSITIONS.get(key(parts[at]))?.unitDenominator)) return;
+  if (options?.instructionConceptMap && (
+      resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, stop), options) ||
+      resolveMedicationInstructionConcept(canonicalTokenRange(parts, at, stop), options) ||
+      at + 1 < stop && resolveMedicationInstructionConcept(canonicalTokenRange(parts, at + 1, stop), options))) return;
+  return { role: AdviceArgumentRole.Time,
+    ...(inWindow ? { relation: AdviceRelation.In } : { normalized: "dose-denominator" }),
+    text: sourceFor(parts, at, stop, input), span: rangeFor(parts, at, stop, offset),
+    quantity: { value: period.period, unit: period.periodUnit } };
+}
+
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relation, relIndex,
     relationTargetEnd, conditionalTail, duration, separableParticleIndex } = c;
+  if (c.polarity === AdvicePolarity.Negate && c.definition.semanticClass === "administration") {
+    const window = comparativeDoseWindow(c);
+    if (window) return { args: [window], ownsFrameRelation: true };
+  }
   // An Object registered under a quantified name may itself
   // contain a clock governor. The whole qualified nominal is
   // unresolved, so none of its internal positions may be scheduled.
@@ -8422,6 +8461,16 @@ export function instructionActionLexicalCandidates(
           continue;
         }
         if (parts[end].lower !== "." || !dottedDoseUnitAt(parts, end - 1)) break;
+        // The same selected window can follow a registered unit period.
+        if (prefix?.polarity === AdvicePolarity.Negate && definition.semanticClass === "administration" &&
+            end + 1 < parts.length && end > argumentStart) {
+          const amount = parseQuantityArgument(parts, argumentStart, end, sourceText, 0, options);
+          if (comparativeDoseWindow({ parts, argumentStart, segmentEnd: stops[end + 1],
+              input: sourceText, offset: 0, options, amount }, true)) {
+            end++;
+            continue;
+          }
+        }
         // A measured Material can continue into its nominal complement.
         // A transfer licenses a locative complement after its own Amount.
         // Neither license extends to a following independent directive.
@@ -9718,6 +9767,14 @@ export function instructionActionLexicalCandidates(
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;
       const cadenceEnd = nominal.end;
+      // A distributive period can also name a cadence. Keep the
+      // selected denominator local to its negative comparative.
+      if (parts[index].unitDenominator && prefix?.polarity === AdvicePolarity.Negate &&
+          definition.semanticClass === "administration") {
+        const amount = parseQuantityArgument(parts, argumentStart, index, sourceText, 0, options);
+        if (comparativeDoseWindow({ parts, argumentStart, segmentEnd: end,
+            input: sourceText, offset: 0, options, amount }, true)) continue;
+      }
       // A complete marked count and the quantified Event form one
       // Time. Keep the local indication outside that whole constituent.
       if (cadenceEnd < end && dependentRepeat && !prefix?.modality &&

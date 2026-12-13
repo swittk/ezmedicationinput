@@ -157,3 +157,22 @@ it("only realizes requested proofs in an exponentially tied family", () => {
   expect(other.take()).toBe(a);
   expect(other.take()).toBe(b);
 });
+
+it("shares an exhausted right premise across left partners without affecting another consumer", () => {
+  const end = atom(30), choices = Array.from({ length: 24 }, (_, i) => atom(i + 1));
+  const right: Packed = { pairs: choices.map(left => ({ left, right: end })) };
+  const roots = Array.from({ length: 16 }, () => join(atom(0), right));
+  const other = join(atom(0), right);
+  let checked = 0;
+  const reject = () => { checked++; return false; };
+  const read = nativeDerivationReader<Packed>({
+    leaf, daughters, rightPremise: node => node === other ? proof => proof.left?.node === choices[8] :
+      roots.includes(node) ? reject : undefined
+  }, 0);
+  expect(read(roots).peek()).toBeUndefined();
+  expect(checked).toBe(choices.length);
+  const accepted = read([other]);
+  expect(accepted.take()!.right!.left!.node).toBe(choices[8]);
+  expect(accepted.peek()).toBeUndefined();
+  expect(read([right]).take()).toBeDefined();
+});

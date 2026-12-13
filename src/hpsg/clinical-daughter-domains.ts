@@ -2746,15 +2746,39 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (!sign?.synsem.head.schedule || sign.type !== "schedule-sign") break;
       at = sign.span.end;
     }
-    const spans: { start: number; end: number; owner: AdviceFrame; recipient: number }[] = [];
-    const selected = new Set<number>();
+    type CalendarScope = {
+      start: number; head: number; end: number; owner: AdviceFrame; recipient?: number; linked?: boolean;
+    };
+    const spans: CalendarScope[] = [];
     while (at < limit) {
-      const delimiter = starts[at]?.length === 1 && starts[at]![0].sign;
-      if (!delimiter || !terminalDelimiter(delimiter)) return;
+      let delimiter: HpsgSign | undefined, linked = false;
+      for (const { sign } of starts[at] ?? []) {
+        if (!sign || sign.type === "event-coordinator-sign") continue;
+        const ports = sign.synsem.cont.instructionRelationMarkers;
+        linked = !!spans.length && sign.type === "connector-sign" && ports?.length === 1 &&
+          ports[0].kind === AdviceRelation.Then && !ports[0].implicit;
+        if (delimiter || !linked && !terminalDelimiter(sign)) return;
+        delimiter = sign;
+      }
+      if (!delimiter) return;
       const actions = starts[delimiter.span.end] ?? [];
       let extent: typeof spans[number] | undefined;
       for (const { sign } of actions) {
         if (!sign) continue;
+        // A complete signed day choice is advice only. Its authored Time
+        // is local to the Action, not an executable weekday exclusion.
+        const frame = sign.synsem.valence.instructionActions?.[0];
+        if (frame?.predicate.semanticClass === "withhold-administration" &&
+            sign.synsem.valence.instructionActions?.length === 1 && !sign.synsem.valence.instructionWithholding?.length &&
+            frame.span.end === tokens[sign.span.end - 1].sourceEnd && !spans.length) {
+          const argument = frame.args.find(a => a.role === AdviceArgumentRole.Time);
+          if (argument?.span?.end === frame.span.end && starts[sign.span.end - 1]?.some(d =>
+              d.sign?.synsem.head.schedule?.dayOfWeek?.length) &&
+              starts[sign.span.end - 2]?.some(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "disjunction")) {
+            if (extent && extent.owner !== frame) return;
+            extent = { start: at, head: delimiter.span.end, end: sign.span.end, owner: frame };
+          }
+        }
         for (const h of sign.synsem.valence.instructionWithholding ?? []) {
           const { target, frame } = h;
           if (!target.site || !target.dose || h.adviceOnly || h.requiresNegation || h.calendarAdviceOnly ||
@@ -2772,16 +2796,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           const recipient = addresses.indexOf(true);
           if (recipient < 0 || addresses.lastIndexOf(true) !== recipient ||
               extent && (extent.recipient !== recipient || extent.owner !== frame)) return;
-          extent = { start: at, end: stop, owner: frame, recipient };
+          extent = { start: at, head: delimiter.span.end, end: stop, owner: frame, recipient, linked };
         }
       }
       if (!extent) break;
-      if (selected.has(extent.recipient)) return;
-      selected.add(extent.recipient);
       spans.push(extent);
       at = extent.end;
     }
-    if (!spans.length) return;
+    if (!spans.length || spans[0].recipient === undefined && !spans[1]?.linked) return;
     // An additional administration, condition or temporal argument
     // observes the course and needs its own native competition.
     for (let i = at; i < limit; i++) for (const { sign } of starts[i] ?? []) {
@@ -2804,26 +2826,52 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           sign.consumedTokenIndices.length === stop - start) choices.push(sign);
       return choices;
     }
-    const restrictions: (readonly HpsgSign[])[] = [];
-    for (const scope of scopes) {
-      const candidates = local(scope.start, scope.end).filter(s => s.type === "utterance-adjunct-phrase");
-      for (const adjunct of candidates) {
-        const target = adjunct.synsem.cont.clinicalAdjunct?.conditionTarget;
-        if (!target?.site || !target.excludedWeekdays?.length || !target.dose ||
-            !equalStructuredValues(target.sourceActionRanges, [scope.owner.span])) return;
+    const right = orderedRightOperands(utterance, context);
+    type Restriction = { sign: HpsgSign; recipients: number[] };
+    const restrictions: Restriction[][] = [];
+    for (let first = 0; first < scopes.length;) {
+      // Then links the two Actions, not the two measured recipients.
+      // Let the native sequence own both calendars before the marked
+      // phrase addresses the list. A disjunctive Time remains advice.
+      let last = first;
+      while (scopes[last + 1]?.linked) last++;
+      const group = scopes.slice(first, last + 1);
+      const executable = group.filter(scope => scope.recipient !== undefined);
+      const rules: Restriction[] = [];
+      for (const sign of local(scopes[first].start, scopes[last].end)) {
+        if (sign.type !== "utterance-adjunct-phrase") continue;
+        const actions = sign.synsem.valence.instructionActions;
+        if (actions?.length !== group.length || !group.every((scope, k) =>
+            equalStructuredValues(scope.owner.span, actions[k].span))) return;
+        const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
+        if (!target) return;
+        const recipients: number[] = [];
+        let position = 0;
+        for (const t of target.members ?? [target]) {
+          if (!t.site || !t.excludedWeekdays?.length || !t.dose || !t.sourceActionRanges?.length) return;
+          // Repeated exclusions can share a single target. Account for
+          // each occurrence, in order, on the very same recipient.
+          const recipient = executable[position]?.recipient;
+          if (recipient === undefined) return;
+          for (const range of t.sourceActionRanges) {
+            const scope = executable[position++];
+            if (scope?.recipient !== recipient || !equalStructuredValues(range, scope.owner.span)) return;
+          }
+          recipients.push(recipient);
+        }
+        if (position !== executable.length) return;
+        rules.push({ sign, recipients });
       }
-      // Keep both licensed source extents through the complete local
-      // comparison. Only one recipient can observe this calendar. A tie
-      // or a competing target leaves the actual chart obligations live.
-      if (!candidates.length) return;
-      restrictions.push(candidates);
+      if (!rules.length) return;
+      restrictions.push(rules);
+      first = last + 1;
     }
     const through = scopes[scopes.length - 1].end;
     const marker = starts[limit - 1]?.find(d => d.sign && terminalDelimiter(d.sign))?.sign;
     const stop = marker && through < limit ? marker.span.start : limit;
     const warnings = through < stop ? local(through, stop).filter(s =>
-      s.type === "utterance-adjunct-phrase" && s.synsem.valence.instructions?.length &&
-      !s.synsem.cont.clinicalAdjunct?.conditionTarget) : [];
+      (s.type === "utterance-adjunct-phrase" || s.type === "head-marker-phrase") &&
+      s.synsem.valence.instructions?.length && !s.synsem.cont.clinicalAdjunct?.conditionTarget) : [];
     if (through < stop && !warnings.length) return;
     const results: HpsgSign[] = [];
     for (const body of local(begin, scopes[0].start)) {
@@ -2833,15 +2881,19 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       let prefix = body;
       for (let j = 0; j < restrictions.length; j++) {
         const readings: HpsgSign[] = [];
-        for (const rule of restrictions[j]) {
+        const approved = right(prefix, restrictions[j]);
+        if (approved.length !== restrictions[j].length) return;
+        for (const { sign: rule, ordinal } of approved) {
           const target = rule.synsem.cont.clinicalAdjunct!.conditionTarget!;
-          const selected = scopes[j].recipient, prior = prefix.synsem.cont.utterance!.members;
-          if (!prior.every((m, i) => eventCalendarTargetMatches(target, m, false, rule.synsem) === (selected === i))) return;
+          const targets = target.members ?? [target];
+          const selected = restrictions[j][ordinal].recipients, prior = prefix.synsem.cont.utterance!.members;
+          if (!targets.every((t, k) => prior.every((m, i) =>
+              eventCalendarTargetMatches(t, m, false, rule.synsem) === (selected[k] === i)))) return;
           const next = utterance.combine(context, prefix, rule);
           const after = next?.synsem.cont.utterance?.members;
           if (!next || !after || after.length !== prior.length || !after.every((m, i) =>
-              i === selected ? target.excludedWeekdays!.every(day =>
-                m.synsem.cont.clinicalAdjunct?.excludedWeekdays?.some(excluded => excluded === day)) :
+              selected.indexOf(i) !== -1 ? targets.every((t, k) => selected[k] !== i || t.excludedWeekdays!.every(day =>
+                m.synsem.cont.clinicalAdjunct?.excludedWeekdays?.some(excluded => excluded === day))) :
                 equalStructuredValues(m.synsem.head.schedule, prior[i].synsem.head.schedule))) return;
           readings.push(next);
         }
@@ -2951,7 +3003,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (scopes) {
             calendars = new Int32Array(limit);
             calendars.fill(scopes[0].start, 0, scopes[0].start);
-            for (const s of scopes) calendars.fill(s.end, s.start, s.end);
+            let scopeEnd = limit;
+            for (let i = scopes.length - 1; i >= 0; i--) {
+              const scope = scopes[i];
+              if (!scopes[i + 1]?.linked) scopeEnd = scope.end;
+              // The signed Action and its introducing marker can take
+              // the next relation. An interior argument cannot project
+              // alone across the end of its own selected lexical Action.
+              calendars.fill(scopeEnd, scope.start, scope.head + 1);
+              calendars.fill(scope.end, scope.head + 1, scope.end);
+            }
             domain.completeProduct = inventory => calendarReadings(inventory, scopes, utterance);
           }
           domain.provisional = { signs, independentReadings: readings, supplies,

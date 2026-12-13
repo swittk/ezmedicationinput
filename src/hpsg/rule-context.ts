@@ -100,6 +100,8 @@ export interface HpsgClauseContext {
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
   clinicalCache: {
+    /** Whether source start and end offsets each increase monotonically. */
+    orderedSourceTokens?: boolean;
     /** Course source bounds and their selected nonfinal alternative. */
     internalAlternativeCourses?: Map<number, { owner: AdviceFrame; end: number }>;
     procedureIndication?: true;

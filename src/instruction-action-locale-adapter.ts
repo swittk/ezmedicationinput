@@ -1833,7 +1833,8 @@ function directCadenceTime(
     const pattern = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale);
     return pattern ? pattern.replace("{count}", time) : selected.text;
   }
-  if (!relation && !selected?.authoredPhrase && selected?.normalized === "recurrence-interval" &&
+  if (!relation && !selected?.authoredPhrase &&
+      (selected?.normalized === "recurrence-interval" || selected?.normalized === "dose-denominator") &&
       selected.quantity && getQuantityDurationUnit(selected.quantity)) {
     const prefix = localizedValue(selected.i18n, locale) ?? localizedTimeArgument(selected.normalized, locale);
     return prefix ? prefix + localeRealizationProfile(locale).quantitySeparator + time : selected.text;
