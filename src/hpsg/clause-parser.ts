@@ -900,14 +900,21 @@ function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalB
 /** A partial clause cannot detach a governed Action from its explicit
  * prohibition. The signed lexical daughter and every complete reading
  * remain available. A later independent command lies outside this span. */
-function prohibitionInteriors(context: HpsgClauseContext, starts: LexicalBoundaries): Set<number> {
+function prohibitionInteriors(context: HpsgClauseContext, starts: LexicalBoundaries): {
+  inside: Set<number>; initialEnd: number;
+} {
   const inside = new Set<number>();
+  let initialEnd = 0;
+  function protect(start: number, end: number): void {
+    if (start === 0) initialEnd = Math.max(initialEnd, end);
+    for (let i = start + 1; i < end; i++) inside.add(i);
+  }
   for (let start = 0; start < context.limit; start++) for (const { sign } of starts[start] ?? []) {
     if (sign?.type !== "instruction-sign") continue;
     const alternative = sign.prohibitedAlternative;
     if (alternative && alternative.span.start >= sign.tokens[0].sourceStart &&
         alternative.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd) {
-      for (let i = start + 1; i < sign.span.end; i++) inside.add(i);
+      protect(start, sign.span.end);
       continue;
     }
     const { instructionActions: actions, instructionDirectives: directives } = sign.synsem.valence;
@@ -922,23 +929,26 @@ function prohibitionInteriors(context: HpsgClauseContext, starts: LexicalBoundar
     const measured = action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span &&
       arg.span.start >= directive.head.end && arg.span.end <= action.span.end);
     const span = tokenSpanForSource(context, measured ? action.span : directive.head);
-    if (span) for (let i = start + 1; i < span.end; i++) inside.add(i);
+    if (span) protect(start, span.end);
   }
-  return inside;
+  return { inside, initialEnd };
 }
 
 /** A terminal Action of a partial clause may already have a complete
  * scoped reading in this chart. Do not take the same consequent alone,
  * leaving its actually attached predicate outside the selected fragment. */
 function detachedPostposedCondition(
-  context: HpsgClauseContext, starts: LexicalBoundaries, end: number, synsem: HpsgSynsem
+  context: HpsgClauseContext, starts: LexicalBoundaries, end: number, synsem: HpsgSynsem, guardEnd: number
 ): boolean {
   const actions = synsem.valence.instructionActions;
   if (!actions?.length || end >= context.limit) return false;
   const last = actions[actions.length - 1];
   if (last.span.end !== context.tokens[end - 1].sourceEnd) return false;
   const target = tokenSpanForSource(context, last.span);
-  if (!target) return false;
+  // A fronted guard or prohibition constrains its own consequent.
+  // A later command remains available to the partial utterance even
+  // when its own predicate can only close in a separate constituent.
+  if (!target || target.start >= guardEnd) return false;
   for (const { sign } of starts[target.start] ?? []) {
     if (sign?.span.end !== context.limit || !sign.synsem.cont.scopeClosed ||
         sign.consumedTokenIndices.length !== context.limit - target.start) continue;
@@ -7140,11 +7150,11 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);
-    const limit = measuredConsequentBoundary(context, starts, guardEnd);
-    const prohibited = prohibitionInteriors(context, starts);
+    const { inside, initialEnd } = prohibitionInteriors(context, starts);
+    const limit = Math.max(measuredConsequentBoundary(context, starts, guardEnd), initialEnd);
     return sign => {
       // A governed head or its arguments cannot start inside their directive.
-      if (sign.span.start > 0 && (sign.span.start < limit || prohibited.has(sign.span.start))) return false;
+      if (sign.span.start > 0 && (sign.span.start < limit || inside.has(sign.span.start))) return false;
       // A noun inside the compulsory predicate is not an independent
       // treatment site. Preserve full readings and following instructions.
       const site = sign.synsem.valence.site;
@@ -7153,8 +7163,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.valence.instructionActions?.length)
         return false;
       const members = sign.synsem.cont.utterance?.members;
-      if ((limit > 0 || prohibited.size > 0) && detachedPostposedCondition(context, starts, sign.span.end,
-          members?.[members.length - 1]?.synsem ?? sign.synsem)) return false;
+      if (limit > 0 && detachedPostposedCondition(context, starts, sign.span.end,
+          members?.[members.length - 1]?.synsem ?? sign.synsem, limit)) return false;
       if (!members) return !borrowedMeasure(context, sign.synsem, starts);
       // A shared Site licenses a second administration only in a complete
       // reading. A missing branch or qualifier can change the omitted head.
