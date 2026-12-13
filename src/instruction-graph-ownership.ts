@@ -1148,7 +1148,7 @@ export function coversClockWindows(
 ): boolean {
   // Already localized labels must not reenter caller locale detection.
   // When that vocabulary cannot read the label, try its source language.
-  const supplied = suppliedClockWindows(label, locale) ?? (locale ? suppliedClockWindows(label) : undefined);
+  const supplied = suppliedClockWindows(label, locale, true) ?? (locale ? suppliedClockWindows(label, undefined, true) : undefined);
   if (!supplied || supplied.length !== options.length) return false;
   for (let i = 0; i < supplied.length; i++) {
     const word = supplied[i], option = options[i];

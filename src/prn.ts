@@ -178,6 +178,20 @@ export function requestedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, lo
   return selected;
 }
 
+/** The entire stock finding must remain a word at the end of the
+ * qualified label. The scalar can name it in a language absent from
+ * the translation map. Callers first exclude whole-symptom aliases. */
+export function hasPrefixedPrnQualifier(label: string, scalar: string | undefined,
+  translations: Readonly<Record<string, string>>): boolean {
+  const phrase = normalizeSymptomKey(label);
+  if (scalar && phrase.endsWith(" " + normalizeSymptomKey(scalar))) return true;
+  for (const key in translations) {
+    const noun = normalizeSymptomKey(translations[key]);
+    if (noun && phrase.endsWith(" " + noun)) return true;
+  }
+  return false;
+}
+
 export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, locale: string,
   selected = requestedPrnReasonTranslation(reason, locale)): string | undefined {
   if (!reason.i18n || !reason.text) return selected;
@@ -196,14 +210,7 @@ export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, loc
   for (const key in reason.i18n) {
     const name = reason.i18n[key];
     if (!name || name === selected || same(name)) continue;
-    const phrase = normalizeSymptomKey(name);
-    // The scalar can supply the stock name even when its translation
-    // map contains only other languages. Compare whole words.
-    if (phrase.endsWith(" " + normalizeSymptomKey(reason.text))) return name;
-    for (const language in finding.i18n) {
-      const noun = normalizeSymptomKey(finding.i18n[language]);
-      if (noun && phrase.endsWith(" " + noun)) return name;
-    }
+    if (hasPrefixedPrnQualifier(name, reason.text, finding.i18n)) return name;
   }
   return selected;
 }

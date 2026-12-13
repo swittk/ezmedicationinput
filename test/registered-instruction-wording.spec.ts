@@ -2417,6 +2417,7 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
               expect(preview).toMatch(locale === "en" ? /(?:\bonce daily\b|(?<![\d.])1x\/d\b)/iu : /วันละ(?:ครั้ง|หนึ่งครั้ง|\s*1\s*ครั้ง)/u);
           } else {
             expect(plain.short).toMatch(locale === "en" ? /Mon.*Wed.*Fri/iu : /จันทร์.*พุธ.*ศุกร์/u);
+            expect(plain.long).toMatch(locale === "en" ? /Monday.*Wednesday.*Friday/iu : /จันทร์.*พุธ.*ศุกร์/u);
             expect(member.schedule?.recurrence).toMatchObject({ frequency: 3, period: 1, periodUnit: "wk" });
             for (const preview of [plain.short, plain.long]) {
               expect(preview).toMatch(locale === "en" ? /(?<![\d.])3\s*(?:times\s+weekly|x\/1wk)\b/iu

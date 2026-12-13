@@ -234,6 +234,11 @@ function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar,
     getPrimitiveTranslation(clause.method?.coding?._display, locale) ?? manner.text;
   const methodText = clause.method?.text?.trim();
   if (methodText) {
+    // Import can derive the method text from this Coding's display.
+    if (methodText === clause.method?.coding?.display?.trim()) {
+      const label = methodDisplayWording(clause.method.coding, locale);
+      if (label && !label.retained) return label.text;
+    }
     return methodText;
   }
   return methodDisplayWording(clause.method?.coding, locale)?.text ?? grammar.verb;

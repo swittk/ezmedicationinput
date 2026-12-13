@@ -7,7 +7,7 @@ import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
-import { qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { bodySitePlacement, qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText, resolveBodySiteTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
@@ -66,6 +66,11 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   }
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) {
+    if (kind === "site") {
+      const site: FhirCoding | undefined = selectedCoding ?? selectPreferredSiteCoding(value);
+      return text !== site?.display?.trim() && !!bodySitePlacement(site) &&
+        !suppliedTranslation(locale, site?._display, site?.i18n);
+    }
     if (kind !== "route" || !value._text) return false;
     const label = routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale, hasNativeRouteWording);
     if (!label || typeof label === "string" && (label !== value.text ||
@@ -112,7 +117,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     if (complete && route && hasNativeRouteWording(locale, codedRoute, label)) return false;
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
-    const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
+    const codedText = !text && coding?.code ? resolveBodySiteTargetText(value) : undefined;
     definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
     const label = text || codedText;
     complete = Boolean(definition && !qualifiedBodySiteDisplay(coding, label));
@@ -491,9 +496,10 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
 function missingCompanionWording(
   element: FhirR6PrimitiveElement | undefined, locale: string, stockRole?: FhirCoding
 ): string | undefined {
-  if (!element?.extension?.length || getPrimitiveTranslation(element, locale)) return undefined;
+  if (!element?.extension?.length || !stockRole && getPrimitiveTranslation(element, locale)) return undefined;
   return firstTranslationContent(element, stockRole
-    ? content => Boolean(independentAmountRoleText(undefined, stockRole, content)) : undefined);
+    ? (content, language) => Boolean(independentAmountRoleText(undefined, stockRole, content, resolveCourseLanguage(language)))
+    : undefined);
 }
 
 function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, locale: string): boolean {
@@ -505,8 +511,11 @@ function untranslatedSafety(safety: CanonicalSafety | undefined, raw: unknown, l
 }
 
 function untranslatedAmountRole(role: Wording | undefined, locale: string): boolean {
-  if (!role || suppliedAmountRoleWording(role, locale) !== undefined) return false;
+  if (!role) return false;
   const standard = role.coding?.find(standardAmountRoleCode);
+  const words = resolveCourseLanguage(locale);
+  const selected = suppliedAmountRoleWording(role, locale, words);
+  if (selected !== undefined && (!standard || independentAmountRoleText(role, standard, selected, words))) return false;
   const text = role.text?.trim();
   // An independent qualification may live on a local Coding beside the standard role.
   for (const item of role.coding ?? []) {
@@ -514,10 +523,14 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
     if (amountRoleCodingApplies(text, coding) &&
         missingCompanionWording(coding._display, locale, standard)) return true;
   }
-  if (standard && !text) return Boolean(independentAmountRoleText(role, standard) ||
-    missingCompanionWording(role._text, locale, standard));
-  if (standard && !independentAmountRoleText(role, standard))
+  if (standard) {
+    const scalar = independentAmountRoleText(role, standard, undefined, words);
+    if (scalar) {
+      const owner: FhirCoding | undefined = text ? undefined : role.coding?.find(item => item.display?.trim() === scalar);
+      return !compatibleLocale(getPrimitiveLanguage(text ? role._text : owner?._display), locale);
+    }
     return Boolean(missingCompanionWording(role._text, locale, standard));
+  }
   return Boolean(!text && missingCompanionWording(role._text, locale)) ||
     untranslatedWording(role, locale, "concept", undefined, undefined, standard);
 }

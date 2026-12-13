@@ -1814,17 +1814,16 @@ function licensedDailyRangeRecurrence(
     period: hours ?? (daily >= 1 ? 1 : 1 / daily), periodMax: undefined,
     periodUnit: hours ? DurationUnit.Hour : DurationUnit.Day };
 }
-/** Only an explicit daily code supplies an omitted count. Equivalent
- * elapsed intervals do not impose a civil-day allowance. */
-function omittedDailyCount(timing: CanonicalTiming, repeat: CanonicalRecurrence): number | undefined {
-  if (repeat.frequency !== undefined || repeat.frequencyUnresolved ||
-      repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
+/** Only a daily code can complete a partial daily allowance. An elapsed
+ * interval does not impose a civil-day maximum on explicit appointments. */
+function compatibleDailyCount(timing: CanonicalTiming, repeat: CanonicalRecurrence): number | undefined {
+  if (repeat.frequencyUnresolved || repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
       repeat.period !== undefined && repeat.period !== 1 ||
       repeat.periodUnit !== undefined && repeat.periodUnit !== DurationUnit.Day) return;
   for (const coding of timing.code?.coding ?? []) {
     if (!coding.code) continue;
     const count = positiveInteger(standardTimingCodeFrequency(coding));
-    if (count) return count;
+    if (count && (repeat.frequency === undefined || repeat.frequency === count)) return count;
   }
 }
 
@@ -1871,7 +1870,7 @@ function requireConsistentTiming(member: CanonicalAdministration, options?: Next
   // its own does not assign a civil-day count to the authored positions.
   if (timing && repeat && !member.asNeeded && !timing.explicitEvents?.length &&
       (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) > 1 &&
-      cadence !== undefined && omittedDailyCount(timing, repeat) === cadence) {
+      repeat.frequency === undefined && cadence !== undefined && compatibleDailyCount(timing, repeat) === cadence) {
     requireConsistentPositions({ ...member, schedule: { ...timing, recurrence: {
       ...repeat, frequency: cadence, period: 1, periodUnit: DurationUnit.Day
     } } }, options);
@@ -4857,7 +4856,7 @@ function outsideExplicitClocks(
 ): boolean {
   const repeat = member.schedule?.recurrence;
   if (!repeat?.clocks?.length || repeat.anchors?.length || member.schedule?.explicitEvents?.length ||
-      repeat.clockWindow || repeat.activityTiming?.length) return false;
+      repeat.clockWindow || repeat.activityTiming?.length || elapsedGridClock(repeat) !== undefined) return false;
   const delay = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
   const nominalFrom = new Date(from.getTime() - delay);
   const nominalEnd = new Date(end.getTime() - delay);
@@ -7208,9 +7207,8 @@ function prnMemberForExecution(
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) return member;
   // A recognized daily code supplies the same allowance as an exact
   // numeric cadence. An interval code does not set a civil-day maximum.
-  const max = repeat.frequency === undefined
-    ? omittedDailyCount(timing, repeat)
-    : repeat.period === 1 && repeat.periodUnit === DurationUnit.Day ? positiveInteger(repeat.frequency) : undefined;
+  const max = repeat.frequency !== undefined && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day
+    ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);
   // A fixed list bounds generated opportunities only. Recorded administrations
   // may already have consumed today's allowance away from those positions.
   // Repeated windows can overlap the same local day, including when
@@ -8646,17 +8644,9 @@ function derivePriorCountFromHistory(
   }
   return count;
 }
-/** A single explicit clock anchors an elapsed-time recurrence; it does not erase its period.
- * Calendar-day recurrences and explicit clock lists keep their existing wall-clock semantics.
- * @param repeat Typed interval and clock, never interpreted source text.
- * @param baseTime Effective start of the treatment phase.
- * @param timeZone Calendar zone for the first explicit wall-clock instant only.
- */
-function clockAnchoredElapsedOrigin(
-  repeat: CanonicalRecurrence,
-  baseTime: Date,
-  timeZone: string
-): Date | undefined {
+/** When a clock seeds an elapsed grid it does not enumerate the possible
+ * local administration times, even on the opening day. */
+function elapsedGridClock(repeat: CanonicalRecurrence): string | undefined {
   if (
     repeat.clocks?.length !== 1 ||
     repeat.anchors?.length ||
@@ -8668,7 +8658,22 @@ function clockAnchoredElapsedOrigin(
     !usesIntervalCadence(repeat)
   )
     return undefined;
-  const clock = normalizeClock(repeat.clocks[0]);
+  return repeat.clocks[0];
+}
+/** A single explicit clock anchors an elapsed-time recurrence; it does not erase its period.
+ * Calendar-day recurrences and explicit clock lists keep their existing wall-clock semantics.
+ * @param repeat Typed interval and clock, never interpreted source text.
+ * @param baseTime Effective start of the treatment phase.
+ * @param timeZone Calendar zone for the first explicit wall-clock instant only.
+ */
+function clockAnchoredElapsedOrigin(
+  repeat: CanonicalRecurrence,
+  baseTime: Date,
+  timeZone: string
+): Date | undefined {
+  const origin = elapsedGridClock(repeat);
+  if (origin === undefined) return undefined;
+  const clock = normalizeClock(origin);
   let day = startOfLocalDay(baseTime, timeZone);
   const first = makeZonedDateFromDay(day, timeZone, clock);
   if (first && first >= baseTime) return first;
@@ -9217,7 +9222,7 @@ function firstClockAnchorDay(
 function measuredDailyLimit(dosage: CanonicalAdministration): { count: number; reason: string } | undefined {
   const timing = dosage.schedule, recurrence = timing?.recurrence;
   if (!timing || !recurrence?.anchors?.length || dosage.asNeeded) return;
-  const count = recurrence.frequency ?? omittedDailyCount(timing, recurrence);
+  const count = recurrence.frequency ?? compatibleDailyCount(timing, recurrence);
   if (!count || (recurrence.clocks?.length ?? 0) + recurrence.anchors.length <= count) return;
   const reason = dailyClockConflict(recurrence.frequency !== undefined ? dosage : {
     ...dosage, schedule: { ...timing, recurrence: { ...recurrence, frequency: count, period: 1, periodUnit: DurationUnit.Day } }

@@ -1,4 +1,4 @@
-import { getInstructionActionLocaleAdapter, hasStockEnglishBodySiteWording, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, hasStockEnglishBodySiteLaterality, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import {
   ResolvedBodySitePhrase,
   resolveBodySitePhrase
@@ -745,7 +745,7 @@ export function bodySiteTextWithLaterality(
   const adapter = wording ?? getInstructionActionLocaleAdapter("en");
   // The stock English adapter uses the same registered bilateral nominal even
   // when passed explicitly. Distinct provider capabilities retain their wording.
-  if (hasStockEnglishBodySiteWording(adapter) && laterality === "both") {
+  if (hasStockEnglishBodySiteLaterality(adapter) && laterality === "both") {
     const coding = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding;
     const registered = coding?.code && REGISTERED_PAIRED_SITE_TEXT.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code);
     if (registered) return registered;

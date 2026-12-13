@@ -4149,6 +4149,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           expect(item.meta.canonical.clauses[0].clinicalAdjuncts!.localRanges!.length).toBeGreaterThan(0);
           expect(item.meta.canonical.clauses[0].sourceProjectionVerified).toBe(false);
           expect(item.shortText).toMatch(/\b(?:right eye|OD)\b[^.;]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu);
+          expect(item.shortText).toMatch(/(?<![\d.])1\s*(?:drop|gtt)\b/iu);
         }
       }
       if (fixture.provider) {
@@ -6205,6 +6206,7 @@ describe("requested language and grammar of as-needed reasons", () => {
     const label = formatSig(course, "long", { locale: "th", realizationMode: "normalized" });
     expect(label).toContain(expected);
     expect(hasUntranslatedText(course, "th")).toBe(missing);
+    expect(label).toMatch(new RegExp("ใช้เมื่อ\\s*" + expected, "u"));
   });
 
   it("selects a compatible concept before a parent Coding translation", () => {

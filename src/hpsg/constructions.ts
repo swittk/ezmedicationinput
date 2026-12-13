@@ -754,14 +754,22 @@ export function guardHasMeasurement(value: MedicationCondition): boolean {
 }
 
 /** Only the final predicate daughter supplies scope for a following limit or prospective course. */
-function guardFinalPredicateScope(value: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions): MaximumPredicateScope {
+function guardFinalPredicateScope(
+  value: HpsgGuardExpression, selected: MedicationCondition,
+  lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions
+): MaximumPredicateScope {
+  // The composed guard has already selected any normalized finding.
+  // Descend through the matching final operand, including outer Unless.
+  while (selected.kind === "not") selected = selected.condition;
   if (value.kind === "coordination") {
     const last = value.parts[value.parts.length - 1];
-    return last ? guardFinalPredicateScope(last, lexicon, options) : "unresolved";
+    const condition = selected.kind === value.operator && selected.conditions[selected.conditions.length - 1];
+    return last && condition ? guardFinalPredicateScope(last, condition, lexicon, options) : "unresolved";
   }
-  if (value.kind === "negation") return guardFinalPredicateScope(value.operand, lexicon, options);
+  if (value.kind === "negation") return guardFinalPredicateScope(value.operand, selected, lexicon, options);
   if (value.kind !== "predicate") return "unresolved";
   if (value.value.kind === "measurement") return "measurement";
+  if (value.value.kind === "state" && selected.kind === "state" && selected.finding) return "condition";
   return value.value.kind === "state" && Boolean(resolveSymptomDefinition(
       value.value.name, options?.prnReasonMap, options?.symptomMap)) ||
     value.dayInvariant === true || value.value.kind === "text" &&
@@ -1783,7 +1791,7 @@ function parseMedicationGuardAt(
       // A bounded observation history closes before a medication limit, but a
       // generic occurrence count may still describe the observed episodes.
       const predicateScope = maximum && predicate?.synsem.cont.guard?.observationDuration ? "condition" :
-        expression ? guardFinalPredicateScope(expression, lexicon, options) : "unresolved";
+        expression ? guardFinalPredicateScope(expression, guard.synsem.cont.clinicalAdjunct.condition, lexicon, options) : "unresolved";
       // Only an explicitly prospective header closes a recognized state.
       // Bare durations and opaque histories retain their observation scope.
       if (maximum ? !isIndependentMaximum(lexicalContext, index, maximum, predicateScope) :

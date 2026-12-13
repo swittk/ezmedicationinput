@@ -1332,6 +1332,13 @@ function expandSelectedAdjustments(
   states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
   graphOrigins?: Map<ParserState, number>, pending?: PendingPhaseReferences
 ): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
+  // The selected option carries the event, while its treatment weekdays
+  // live on the schedule. A new calendar belongs to the replacement.
+  const retainTreatmentDays = (target: CanonicalScheduleExpr, donor: ParserState): void => {
+    const days = donor.primaryClause.schedule?.dayOfWeek;
+    if (days?.length && !hasCalendarSelection(target)) target.dayOfWeek = [...days];
+  };
+
   // Reuse the existing selected-replacement copy owner. The caller supplies
   // the original choice identity and branch index; no branch is renumbered.
   const cloneProjectedReplacement = (
@@ -1479,6 +1486,7 @@ function expandSelectedAdjustments(
           }
           if (candidates.length === 1) {
             const selected = candidates[0];
+            retainTreatmentDays(target.schedule, selected.state);
             replacedAlternativeDonor = selected.state;
             replacedAlternativeEvents = selected.events;
             const alternatives = selected.state.primaryClause.schedule!.eventAlternatives!;
@@ -1551,6 +1559,7 @@ function expandSelectedAdjustments(
           projectedReplacements = replacedProjectedEvents.map(selected => {
             const replacement = cloneProjectedReplacement(current, selected.state.eventAlternativeProjection!);
             const schedule = replacement.primaryClause.schedule!;
+            retainTreatmentDays(schedule, selected.state);
             schedule.when = [selected.event];
             if (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
               for (const field of ["offset", "offsetMin", "offsetMax"] as const)

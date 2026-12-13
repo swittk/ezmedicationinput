@@ -2717,6 +2717,10 @@ describe("Relative clock limits on an explicitly quantified action", () => {
       else expect(text).toMatch(/before (?:0?8:00|8 am)/i);
       if (count === 2) expect(text).toMatch(/before (?:0?8:00(?::00)?|8 am)\s+or\s+(?:before )?(?:20:00(?::00)?|8 pm)\b/i);
       expect(text).not.toMatch(/use 8\b|8 mL|8 tablets/i);
+      if (unit === "mL") {
+        expect(text).toMatch(/(?<![\d.])5\s*mL\b/iu);
+        if (/gargle/iu.test(source)) expect(text).toMatch(/\bgargle\b[^.;]*?(?<![\d.])5\s*mL\b/iu);
+      }
     }
   });
 });
@@ -3426,6 +3430,64 @@ describe("Independent administration facts in bilingual previews", () => {
   const fmt = (input: Parameters<typeof formatSig>[0], locale: string) =>
     formatSig(input, "long", { locale, realizationMode: "normalized" });
   const one = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  it("retains an unresolved dialysis session beside its supplied end offset", () => {
+    const text = "Two hours after the second dialysis session";
+    const end = { text, offsetDuration: { value: 2, unit: "h", code: "h" } };
+    const wire = { step: [{ component: [one], end }] };
+    for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+      expect(importCanonicalCourse(input).stages[0].end?.anchor).toBe("unresolved");
+      expect(fmt(input, "en")).toMatch(/Timing requires review/i);
+      expect(fmt(input, "en")).toContain(text);
+      expect(fmt(input, "en")).toContain("2 hours");
+      expect(fmt(input, "th")).toContain(text);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+  });
+
+  it("compares a persistent rash with its projected observation name", () => {
+    const predicate = { kind: "state" as const, name: "rash persists", expected: true, text: "rash",
+      wording: { role: AdviceArgumentRole.Condition, aspect: "persists" as const, text: "rash",
+        coding: { system, code: "271807003" } } };
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [
+      { kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }], predicate }
+    ] }] };
+    const projected = fresh(projectCanonicalCourse(course).fhirNext);
+    expect(compareDosages(course, projected).status).toBe("equivalent");
+    expect(compareDosages(projected, course).status).toBe("equivalent");
+    projected.step![0].component![0].condition![0].details!.text = "rash persists after treatment";
+    expect(compareDosages(course, projected).status).toBe("indeterminate");
+  });
+
+  it("audits a Thai ordered rate separately from its loading-dose qualifier", () => {
+    const stock = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" };
+    const standard = { ...stock, _display: withPrimitiveTranslation(undefined, "th", "ที่สั่ง") };
+    const english = "Ordered for the loading dose only", thai = "ขนาดยาเริ่มต้นเท่านั้น";
+    const clinic = { system: "urn:clinic:roles", code: "loading" };
+    const local = { ...clinic, _display: withPrimitiveTranslation(undefined, "en", english) };
+    const translated = { ...clinic, _display: withPrimitiveTranslation(local._display, "th", thai) };
+    const cases: [review6314.FhirR6CodeableConcept, string | undefined][] = [
+      [{ coding: [{ ...stock, display: "ที่สั่ง" }] }, undefined],
+      [{ coding: [standard] }, undefined],
+      [{ coding: [standard, local] }, english],
+      [{ coding: [local, standard] }, english],
+      [{ coding: [standard, { ...clinic, display: english }] }, english],
+      [{ coding: [translated, standard] }, thai],
+      [{ coding: [stock, translated], _text: standard._display }, thai],
+      [{ coding: [stock], text: thai, _text: review6314.withPrimitiveLanguage(undefined, "th") }, thai]
+    ];
+    for (const [type, expected] of cases) {
+      const wire = { step: [{ component: [{ doseAndRate: [{ type, rateQuantity: { value: 25, unit: "mL/h" } }] }] }] };
+      for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+        const text = fmt(input, "th");
+        expect(text).toContain("25 mL/h");
+        if (expected) expect(text.split(expected)).toHaveLength(2);
+        expect(hasUntranslatedText(input, "th")).toBe(expected === english);
+        if (type.coding?.[0] === standard && type.coding.length === 1)
+          expect(hasUntranslatedText(input, "en")).toBe(false);
+      }
+    }
+  });
+
   it("keeps a loading-dose qualifier on either of two equivalent role codings", () => {
     const standard = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered",
       _display: withPrimitiveTranslation(undefined, "en-GB", "Ordered") };
@@ -3492,11 +3554,33 @@ describe("Independent administration facts in bilingual previews", () => {
     }
   });
 
+  it("retains bilateral soles from the display of the shared sole code without doubling the total dose", () => {
+    for (const display of ["both soles", "sole of the foot"]) {
+      const site = { coding: [{ system, code: "731075006", display }] };
+      const row = { method: { text: "Apply" }, site,
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } };
+      const wire = { step: [{ component: [{ ...row, site: { concept: site } }] }] };
+      const paired = display === "both soles";
+      for (const input of [fresh(row), fresh(wire), importCanonicalCourse(row)]) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.targetCount).toBe(paired ? 2 : undefined);
+        expect(fmt(input, "en").includes("both soles")).toBe(paired);
+        expect(fmt(input, "th").includes("ฝ่าเท้าทั้งสองข้าง")).toBe(paired);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "g" });
+      }
+    }
+  });
+
   it("honors a laterality provider for bilateral sole lookup and restores stock wording", () => {
     const original = review6314.getInstructionActionLocaleAdapter("en");
     const coding = { system, code: "731075006:272741003=51440002" };
     expect(review6314.getBodySiteText(coding)).toBe("both soles");
     try {
+      review6314.registerInstructionActionLocaleAdapter({ ...original, bodySiteDisplay: () => "sole of foot" });
+      expect(review6314.getBodySiteText(coding)).toBe("both soles");
       review6314.registerInstructionActionLocaleAdapter({ ...original,
         bodySiteLaterality: (text, side) => side === "both" ? "each " + text : text });
       expect(review6314.getBodySiteText(coding)).toBe("each sole of foot");

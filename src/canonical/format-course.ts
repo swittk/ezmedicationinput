@@ -445,7 +445,7 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
   }
   const whole = boundary.anchor === "coded-event"
     ? named?.qualifier
-    : external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
+    : (external || boundary.anchor === "unresolved") && (boundary.displacement?.value !== undefined || boundary.displacementRange)
       ? boundaryDescriptionText(boundary, locale)
       : external
         ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
@@ -1223,10 +1223,11 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   if (!role) return undefined;
   const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
   const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
-  if (whole !== undefined) return whole;
-  const text = role.text?.trim();
   const standard = role.coding?.find(standardAmountRoleCode);
-  let stock: string | undefined;
+  if (whole !== undefined && (!standard ||
+      independentAmountRoleText(role, standard, whole, words ?? resolveCourseLanguage(locale)))) return whole;
+  const text = role.text?.trim();
+  let stock = whole;
   for (const item of role.coding ?? []) {
     const coding = item as FhirCoding;
     if (!amountRoleCodingApplies(text, coding)) continue;
@@ -1257,6 +1258,18 @@ export function independentAmountRoleText(role: CanonicalAmount["role"], coding:
   return undefined;
 }
 
+/** A translated stock noun covers the role, but a loading restriction
+ * still belongs with the dose. Keep the scalar or default SIG wording. */
+function renderedAmountRoleQualifier(role: NonNullable<CanonicalAmount["role"]>, coding: FhirCoding,
+  selected: string | undefined, words: CourseLanguage): string | undefined {
+  const label = selected && independentAmountRoleText(undefined, coding, selected, words);
+  if (label) return label;
+  const scalar = independentAmountRoleText(role, coding, undefined, words);
+  if (scalar) return scalar;
+  const fallback = suppliedAmountRoleWording(role, resolveSigWordingLocale());
+  return fallback && independentAmountRoleText(undefined, coding, fallback, resolveCourseLanguage());
+}
+
 /** Amount roles qualify their own dose/rate; neither array position nor a
  * preferred role selects a prescription from multiple authored amounts. */
 function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange", words: CourseLanguage,
@@ -1269,7 +1282,7 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
     if (standardRole) {
-      const qualifier = roleAlreadyCovered ? undefined : independentAmountRoleText(role, coding, translated, words);
+      const qualifier = roleAlreadyCovered ? undefined : renderedAmountRoleQualifier(role, coding, translated, words);
       return words.amountRoleLabel(kind, qualifier ? undefined : standardRole,
         qualifier ?? translated ?? source ?? coding.display ?? standardRole);
     }
@@ -1664,7 +1677,7 @@ function formatCanonicalBaseNative(
     // is absent, only the default SIG language can supply the fallback.
     const roleWording = selectedRoleText ?? (!primaryRateLabelled ? defaultAmountRoleWording(primaryRole) : undefined);
     const primaryRoleText = roleOnPair ? undefined : orderedRole
-      ? independentAmountRoleText(primaryRole, orderedRole, roleWording, words) : roleWording;
+      ? renderedAmountRoleQualifier(primaryRole, orderedRole, roleWording, words) : roleWording;
     if (primaryRoleText) ranges = [primaryRoleText];
   }
   if (labelled || primaryAmount?.range)
@@ -2561,7 +2574,7 @@ function formatCourseStages(
                 const selected = suppliedAmountRoleWording(amount.role, environment.locale, words) ??
                   defaultAmountRoleWording(amount.role) ?? amount.role.text?.trim();
                 const ordered = amount.role.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
-                sharedAmountLabel = ordered ? independentAmountRoleText(amount.role, ordered, selected, words) : selected;
+                sharedAmountLabel = ordered ? renderedAmountRoleQualifier(amount.role, ordered, selected, words) : selected;
               }
             }
           }

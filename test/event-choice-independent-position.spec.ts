@@ -463,6 +463,12 @@ function expectDayTwoChoice(heading: string, options: string[], locale: string) 
   expect(finite.test(heading) || options.every(option => finite.test(option))).toBe(true);
   expect([heading, ...options].join(" ")).not.toMatch(locale === "en"
     ? /\b(?:onward|every day|daily)\b/iu : /เป็นต้นไป|ทุกวัน/u);
+  for (const option of options) {
+    expect(option).toMatch(locale === "en" ? /(?<![\d.])1\s*(?:tablet|tab)\b/iu : /(?<![\d.])1\s*เม็ด/u);
+    expect(option).not.toMatch(locale === "en"
+      ? /\b(?:for\s+(?:\d+|two|several)\s+days|through\s+day|days?\s+2\s*[-–]\s*[3-9])/iu
+      : /(?:เป็นเวลา|นาน|ต่อเนื่อง)?\s*(?:[2-9]\d*|1\d+|สอง)\s*วัน|ถึงวันที่/u);
+  }
 }
 
 describe("next-day selected event option counts", () => {

@@ -543,12 +543,27 @@ export function qualifiedBodySiteDisplay(
   const definition = DEFAULT_BODY_SITE_SNOMED[key];
   if (!definition || definition.coding?.display === display) return undefined;
   const wording = normalizeBodySiteKey(display);
-  if (key === wording || DEFAULT_BODY_SITE_SNOMED[wording]?.coding?.code === coding.code) return undefined;
+  const named = DEFAULT_BODY_SITE_SNOMED[wording];
+  if (key === wording) return undefined;
+  if (named?.coding?.code === coding.code) {
+    // A single code can cover either sole or both. Retain a registered
+    // pair when the preferred anatomical name alone lacks that count.
+    return named.administrationTargetCount && !definition.administrationTargetCount ? display : undefined;
+  }
   const stock = normalizeBodySiteKey(definition.coding?.display ?? "");
   if (stock === wording || wording.endsWith(" " + key) && stock.startsWith(wording + " ")) return undefined;
   // The terminology has already accounted for stock names and aliases.
   // Placement can precede or follow the anatomy, in any source language.
   return display;
+}
+
+/** A translated anatomy alone does not cover an independent placement.
+ * A registered label for a pair is anatomy, not a placement. */
+export function bodySitePlacement(coding: FhirCoding | FhirR6Coding | undefined): string | undefined {
+  if (!coding?.display || !coding.code) return undefined;
+  const display = qualifiedBodySiteDisplay(coding, getBodySiteText(coding as BodySiteCode));
+  return display && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(display)]?.coding?.code !== coding.code
+    ? display : undefined;
 }
 
 /** Placement may qualify an anatomical target without naming its side. */

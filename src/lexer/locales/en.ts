@@ -19,8 +19,13 @@ export function englishRelativeEventDescription(
   if (NEXT_DAY_START_LEADS.has(parts[0]) &&
       (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return {};
   if (measured && parts.length >= 3 && Number.isFinite(Number(parts[0])) &&
-      getQuantityDurationUnit({ unit: parts[1] }) && TEMPORAL_RELATION_LEAD_WORDS.has(parts[2]))
-    return parts.length === 3 ? {} : { occurrence: description.replace(/^\S+\s+\S+\s+\S+\s+/u, "") };
+      getQuantityDurationUnit({ unit: parts[1] }) && TEMPORAL_RELATION_LEAD_WORDS.has(parts[2])) {
+    // The registered relation may occupy more than its leading word.
+    const phrase = RELATION_PHRASES.get(parts[2])?.find(candidate =>
+      candidate.parts.every((part, i) => parts[2 + i] === part));
+    const start = 2 + (phrase?.parts.length ?? 1);
+    return parts.length === start ? {} : { occurrence: description.split(/\s+/u).slice(start).join(" ") };
+  }
   return undefined;
 }
 

@@ -1,6 +1,6 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, stockClinicFrequencyDisplay, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
-import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
+import { bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -1860,11 +1860,13 @@ function formatSiteThai(
   const codingBaseTranslation = authoredTranslation && codingCode &&
       codingSystemWithSnomedDefault(clause.site?.coding) === SNOMED_SYSTEM
     ? THAI_SITE_CODE_TRANSLATIONS[codingCode] : undefined;
+  const placement = wholeSite && (text !== clause.site?.coding?.display || wholeSite === codingBaseTranslation)
+    ? bodySitePlacement(clause.site?.coding) : undefined;
   const selectedTranslation = codingLabel && authoredTranslation && clause.site?.spatialRelation
-    ? translateSiteThai(text ?? codingLabel, codingCode, clause.site.spatialRelation, renderedMeaning, codingLabel)
-    : authoredTranslation && text && authoredTranslation === codingBaseTranslation &&
+    ? translateSiteThai(text ?? codingLabel, codingCode, clause.site.spatialRelation, renderedMeaning, wordingLocale, codingLabel)
+    : !placement && authoredTranslation && text && authoredTranslation === codingBaseTranslation &&
       clause.site?.coding && bodySiteWordingIncludesTarget(text, clause.site.coding, resolvedSite?.coding)
-    ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
+    ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning, wordingLocale)
     : authoredTranslation && nominalBaseTranslation === authoredTranslation
     ? applyRegisteredBodySiteNominalModifiersThai(authoredTranslation, resolvedSite?.nominalModifiers, text!)
     : authoredTranslation && unqualifiedBaseTranslation === authoredTranslation && selectedLaterality &&
@@ -1877,8 +1879,8 @@ function formatSiteThai(
     resolvedSite?.features.qualifier ||
     resolvedSite?.nominalModifiers?.some(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)))
       ? (text
-        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
-        : translateSpatialSiteThai(undefined, clause.site?.spatialRelation))
+        ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning, wordingLocale)
+        : translateSpatialSiteThai(undefined, wordingLocale, clause.site?.spatialRelation))
       : undefined;
   // A complete registered instruction Site may be composite, without one
   // anatomy code. Explicit wording and typed anatomy keep their precedence.
@@ -1888,15 +1890,19 @@ function formatSiteThai(
     ? localizedValue(registeredSite.i18n, "th") : undefined;
   let translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
     resolvedSite?.siteI18n?.th ?? registeredSiteTranslation ?? (text
-      ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
-      : translateSpatialSiteThai(undefined, clause.site?.spatialRelation)) ?? codingCode;
+      ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning, wordingLocale)
+      : translateSpatialSiteThai(undefined, wordingLocale, clause.site?.spatialRelation)) ?? codingCode;
   if (!translated && clause.site?.spatialRelation) {
     const relation = clause.site.spatialRelation;
-    const target = translateSpatialTargetThai(relation);
+    const target = translateSpatialTargetThai(relation, wordingLocale);
     translated = relation.sourceText ?? (relation.relationText && target ? `${relation.relationText} ${target}` : undefined);
   }
   if (!translated) {
     return undefined;
+  }
+  if (placement && !perTarget) {
+    const label = localizedValue(clause.site?.coding?.i18n, wordingLocale) ?? placement;
+    if (!translated.includes(label)) translated = label.includes(translated) ? label : translated + " (" + label + ")";
   }
   if (wording && explicitPair && perTarget) {
     wording.pairedDoseScope = pairedSiteDoseScope(count, resolvedSite, "th");
@@ -1933,7 +1939,7 @@ function formatSiteThai(
     ? getBodySiteRelationRealization(spatialRelation.relationText, "th")
     : undefined;
   const spatialTargetThai = spatialRelation
-    ? translateSpatialTargetThai(spatialRelation)
+    ? translateSpatialTargetThai(spatialRelation, wordingLocale)
     : undefined;
   if (
     spatialRealization &&
@@ -1956,11 +1962,11 @@ const THAI_SPATIAL_TARGET_TRANSLATION_OVERRIDES: Record<string, string> = {
 };
 
 function translateSpatialTargetThai(
-  relation: BodySiteSpatialRelation
+  relation: BodySiteSpatialRelation, locale: string
 ): string | undefined {
   // A translation-only target can still identify the site when Thai wording
   // is missing. Keep the fallback local to display so the audit stays explicit.
-  const targetText = resolveBodySiteSpatialTargetText(relation, "th") ??
+  const targetText = resolveBodySiteSpatialTargetText(relation, locale) ??
     resolveBodySiteSpatialTargetText(relation, "en");
   const normalizedTarget = normalizeBodySiteKey(targetText ?? "");
   const override = THAI_SPATIAL_TARGET_TRANSLATION_OVERRIDES[normalizedTarget];
@@ -1972,6 +1978,7 @@ function translateSpatialTargetThai(
 
 function translateSpatialSiteThai(
   site: string | undefined,
+  locale: string,
   relation?: BodySiteSpatialRelation,
   targetLabel?: string
 ): string | undefined {
@@ -1990,7 +1997,7 @@ function translateSpatialSiteThai(
   if (!realization) {
     return undefined;
   }
-  const target = targetLabel ?? translateSpatialTargetThai(spatialRelation);
+  const target = targetLabel ?? translateSpatialTargetThai(spatialRelation, locale);
   if (!target) {
     return undefined;
   }
@@ -2019,6 +2026,7 @@ function translateSiteThai(
   code?: string,
   spatialRelation?: BodySiteSpatialRelation,
   wording?: ThaiRenderedSiteMeaning,
+  locale = "th",
   nominalLabel?: string
 ): string | undefined {
   if (!site) {
@@ -2043,9 +2051,9 @@ function translateSiteThai(
     resolvedTarget?.englishObjectText ?? resolvedTarget?.displayText ?? targetText);
   // A separate relation can locate this very nominal. Keep its selected
   // placement qualification inside the phrase, once, in the target slot.
-  const spatial = translateSpatialSiteThai(site, spatialRelation, sameTarget ? nominalLabel : undefined);
+  const spatial = translateSpatialSiteThai(site, locale, spatialRelation, sameTarget ? nominalLabel : undefined);
   const sourceSpatial = resolvedPhrase?.spatialRelation &&
-    translateSpatialSiteThai(site, resolvedPhrase.spatialRelation);
+    translateSpatialSiteThai(site, locale, resolvedPhrase.spatialRelation);
   if (spatial && (!spatialRelation || sourceSpatial === spatial || sameTarget ||
       normalized === normalizeBodySiteKey(spatial))) {
     if (wording) wording.spatialRelation = spatialRelation ?? resolvedPhrase?.spatialRelation;
@@ -2249,7 +2257,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   if (wording?.symptom && !sourceIsThai && !translated) {
     const head = wording.symptom.conditionI18n?.th ?? wording.symptom.i18n?.th;
     const site = wording.spatialRelation
-      ? translateSpatialSiteThai(undefined, wording.spatialRelation)
+      ? translateSpatialSiteThai(undefined, locale, wording.spatialRelation)
       : translateSiteThai(wording.site.displayText, wording.site.coding?.code);
     if (head && site) {
       text = head + (wording.spatialRelation ? "" : "ที่") + site;
@@ -2300,7 +2308,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   if (!text) return text;
   if (reason.spatialRelation && sharedSite?.spatialRelation &&
       sameBodySiteSpatialRelation(reason.spatialRelation, sharedSite.spatialRelation, resolveBodySiteSpatialTargetText)) return text;
-  const spatial = translateSpatialSiteThai(undefined, reason.spatialRelation);
+  const spatial = translateSpatialSiteThai(undefined, locale, reason.spatialRelation);
   if (spatial) {
     return text.includes(spatial) ? text : text + spatial;
   }

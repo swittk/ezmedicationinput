@@ -179,6 +179,10 @@ export function routeDisplayForFormat(
   const labelCode = code ?? (coding?.display
     ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code : undefined);
   if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
+  if (!code && labelCode) {
+    const specific = routePrimitiveQualification(route.text, route._text, labelCode);
+    if (specific) return { codingDisplay: specific };
+  }
   if (!code && labelCode && translated !== undefined) {
     const retained = retainedRouteQualification(route.coding, labelCode, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.translated ? retained.text : translated + " (" + retained.text + ")" };

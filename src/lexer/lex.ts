@@ -1536,7 +1536,7 @@ export function lexInput(
     // The product measure can precede a counted noun or follow the
     // complete amount as a governed or parenthesized nominal. Neither
     // construction licenses losing an independent dose across a slash.
-    if (output.length && /^[0-9]/u.test(current.original)) {
+    if (output.length && /^\.?[0-9]/u.test(current.original)) {
       const previous = output[output.length - 1];
       const enclosed = surfaces[index - 1]?.original === "(";
       const connector = lexicalVocabulary.productStrengthConnectors.indexOf(previous.lower) >= 0;

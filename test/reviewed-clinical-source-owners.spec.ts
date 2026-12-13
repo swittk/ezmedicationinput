@@ -2337,6 +2337,19 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
     expect(graph).toStrictEqual(original);
   }
 
+  it("covers a menstrual day range and treatment cap in adjacent sentences", () => {
+    const source = "On days 16–25 of the menstrual cycle. For no more than 5 days per menstrual cycle.";
+    const course = parseSig("Take 1 tablet daily on days 16-25 of the menstrual cycle for no more than 5 days per menstrual cycle")
+      .meta.canonical.course!;
+    for (const extra of ["", " Only while bleeding."]) {
+      course.stages[0].administrations[0].cycleDays!.sourceText = source + extra;
+      const text = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/16[-–]25/gu)).toHaveLength(1);
+      expect(text.match(/no more than 5 days/giu)).toHaveLength(1);
+      expect(text.includes("Only while bleeding")).toBe(!!extra);
+    }
+  });
+
   it("uses a registered named-cycle recognizer to distinguish covered days from extra wording", () => {
     const source = "on days 2-4 of the menstrual cycle";
     const course = parseSig("Take 1 tablet daily " + source + ".").meta.canonical.course!;
@@ -3439,6 +3452,7 @@ describe("localized withholding on independently readable courses", () => {
         expect(th).toMatch(/^(?:รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*?เว้นแต่\s*มีไข้|(?:ห้าม|อย่า|ไม่ให้)รับประทาน[^.;]*?(?:ถ้า|เมื่อ)มีไข้)(?:[.]|$)/u);
       } else expect(th).toContain("เว้นแต่");
       expect.soft(th.split(condition)).toHaveLength(callback ? 3 : 2);
+      if (condition === "เวียนศีรษะ") expect(th).toMatch(/^รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*เว้นแต่\s*เวียนศีรษะ/u);
       expect.soft(en.split(english)).toHaveLength(callback ? 3 : 2);
       if (callback) {
         expect(th).toContain("โทรติดต่อคลินิกถ้ามีไข้");
@@ -3503,6 +3517,7 @@ describe("localized withholding on independently supplied advice", () => {
         const th = formatSig(input, "long", { locale: "th" });
         expect(th).toContain("1 เม็ด วันละครั้ง");
         expect(th).toContain("เว้นแต่ เวียนศีรษะ");
+        expect(th).toMatch(/^รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*เว้นแต่\s*เวียนศีรษะ/u);
       }
     } finally {
       Full627159Root.registerInstructionActionLocaleAdapter(stock);
@@ -3665,7 +3680,14 @@ describe("supplied clock alternatives on a procedure", () => {
     } };
     const lower = { relation: AdviceRelation.After as const, time: "06:00:00" };
     for (const supplied of [false, true]) {
-      const source = wire("", [supplied ? { ...lower, windowId: "first", windowExtensions: [missing] } : lower]);
+      const option = supplied ? { ...lower, windowId: "first", windowExtensions: [missing] } : lower;
+      const source = wire("", [option]);
+      const order = daily("", [option]);
+      for (const ordering of ["clinical", "preserve", "multiset"] as const) {
+        const options = { policy: { ordering } };
+        expect(api.compareDosages(order, fresh(order), options).status).toBe(supplied ? "indeterminate" : "equivalent");
+        expect(api.areDosagesEquivalent(order, fresh(order), options)).toBe(!supplied);
+      }
       for (const input of [source, importCanonicalCourse(source), fresh(api.toDosageDetails(source))]) {
         const view = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         expect(view).toMatch(/after 0?6:00/i);

@@ -155,6 +155,10 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
         if (style === "long") {
           expect(en).toContain(frequency === undefined ? "Thursday or Friday" : "Thursday and Friday");
           expect(th).toContain(frequency === undefined ? "วันพฤหัสบดี หรือ วันศุกร์" : "วันพฤหัสบดี และ วันศุกร์");
+          if (frequency === 5) {
+            expect(en).toMatch(/Monday, Tuesday, Wednesday, Thursday,? and Friday/iu);
+            expect(th).toMatch(/วันจันทร์[\s,]+วันอังคาร[\s,]+วันพุธ[\s,]+วันพฤหัสบดี\s+และ วันศุกร์/u);
+          }
         }
         if (frequency === undefined) {
           expect(en).toContain(style === "short" ? "Q1WK" : "once weekly");

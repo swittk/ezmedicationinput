@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition } from "../src/instruction-graph";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
   calculateTotalUnits, evaluateMedicationCondition, formatSig, hasUntranslatedText, importCanonicalCourse,
@@ -115,6 +116,8 @@ describe("selected action modifiers and medication target ownership", () => {
         for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           if (shared) expect(text).toMatch(locale === "en" ? /do not swallow/i : /ห้ามกลืน/);
+          if (shared && immediate) expect(text).toMatch(locale === "en"
+            ? /\bdo not swallow\b[^.;]*\bimmediately\b/iu : /ห้ามกลืน[^.;]*ทันที/u);
           if (!shared) {
             expect.soft(text).toMatch(locale === "en"
               ? /(?:^|[.;]\s*|\bthen\s+|\bor\s+)(?:immediately\s+swallow\b[^.;]*|swallow\b[^.;]*\bimmediately\b)/iu
@@ -2409,6 +2412,50 @@ describe("complete typed conditions across fresh projections", () => {
         expect(preview(input, "en")).toContain("< 90 " + unit);
         expect(hasUntranslatedText(input, "en")).toBe(unit === "มม.ปรอท");
       }
+    }
+  });
+
+  it("applies persistence once to a measured trigger, including supplied wording", () => {
+    for (const th of [undefined, "SBP < 90 mmHg", "ยังSBP < 90 mmHg"]) {
+      for (const input of call({ role, text: pressure.text, measurement: pressure,
+        aspect: "persists", ...(th ? { i18n: { th } } : {}) })) {
+        const text = preview(input, "th");
+        expect(text).toMatch(/ยัง\s*SBP < 90 mmHg/iu);
+        expect(text.match(/ยัง/gu)).toHaveLength(1);
+        expect(text.match(/90/gu)).toHaveLength(1);
+        expect(preview(input, "en").match(/persists/giu)).toHaveLength(1);
+      }
+    }
+    for (const input of call({ role, text: pressure.text, measurement: pressure })) {
+      expect(preview(input, "th")).not.toContain("ยัง");
+      expect(preview(input, "en")).not.toContain("persists");
+    }
+  });
+
+  it("covers only the primary's own textless comparison", () => {
+    for (const value of [90, 80]) {
+      const coding = { system: "http://snomed.info/sct", code: "738991002", display: "Apply" };
+      const text = "SBP < " + value + " mmHg";
+      const graph: CanonicalInstructionGraph = {
+        sourceLocale: "en", sourceText: "Apply 1 g", primaryOwnership: { administrationActionIndex: 0 },
+        actions: [{ force: AdviceForce.Instruction,
+          predicate: { lemma: "apply", semanticClass: "administration", display: "Apply", codings: [coding] },
+          span: { start: 0, end: 9 }, sourceText: "Apply 1 g",
+          args: [{ role: AdviceArgumentRole.Amount, text: "1 g", quantity: { value: 1, unit: "g" } }] }],
+        relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+          condition: { role, text, measurement: { ...pressure, text, value } } }]
+      };
+      const primaryConditions: InstructionGraphPrimaryCondition[] = [];
+      realizeInstructionGraph(graph, "en", {
+        omitRenderedAction: graph.actions[0],
+        omitCanonicalAdministration: { ...parseSig("Apply 1 g").meta.canonical.clauses[0],
+          clinicalAdjuncts: { condition: pressure } },
+        primaryConditions
+      });
+      const label = attachInstructionGraphPrimaryConditions("Apply 1 g only if SBP < 90 mmHg.", primaryConditions, "en", true);
+      expect(primaryConditions).toHaveLength(value === 90 ? 0 : 1);
+      expect(label.match(/90 mmHg/gu), label).toHaveLength(1);
+      expect(label.includes("80 mmHg")).toBe(value === 80);
     }
   });
 

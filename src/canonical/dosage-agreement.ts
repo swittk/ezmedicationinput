@@ -685,7 +685,12 @@ function sameArgumentQuantity(left: AdviceArgument["quantity"], right: AdviceArg
 function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
-  if (left === right) return true;
+  // Equal known bounds do not supply an absent endpoint. Only report
+  // uncertainty after the other bounds and window memberships agree.
+  const matched = (agree: boolean) => agree && (state?.policy.unknownContent !== "indeterminate" ||
+    !left?.some(option => !completeClockWindow(option)) ||
+    uncertain(state, "clockAlternatives", left, right, "unknown-value"));
+  if (left === right) return matched(true);
   type Window = NonNullable<typeof left>[number];
   const normalizedTime = (limit: Window) => {
     let clock = limit.time;
@@ -719,8 +724,8 @@ function sameClockAlternatives(
     (a.and?.length ?? 0) === (b.and?.length ?? 0);
   if (state?.policy.ordering === "preserve") {
     const paired: Comparison<Window> = (a, b) => equivalent(a, b, (x, y) => sameBound(x, y, state));
-    return ordered<Window>((a, b) => equivalent(a, b, (x, y) =>
-      sameWindow(x, y) && paired(x, y) && ordered<Window>(paired)(x.and, y.and)))(left, right);
+    return matched(ordered<Window>((a, b) => equivalent(a, b, (x, y) =>
+      sameWindow(x, y) && paired(x, y) && ordered<Window>(paired)(x.and, y.and)))(left, right));
   }
   // An unresolved lead can be compatible with several measurements. It
   // cannot establish a reusable identity for any of them. Match complete
@@ -769,7 +774,7 @@ function sameClockAlternatives(
     state.uncertainty = true;
     state.diagnostics?.push(unresolved);
   }
-  return agree;
+  return matched(agree);
 }
 
 function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {

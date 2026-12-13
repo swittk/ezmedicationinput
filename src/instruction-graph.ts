@@ -3287,6 +3287,8 @@ function primaryConditionOwnsRelation(
   if (relation.conditionTiming || selected && instructionConditionHasAspect(selected)) return false;
   if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative, true))
     return selectedConditionCoversRelationSource(relation);
+  if (!relation.text && !relation.span && selected && !("operator" in selected) && selected.measurement &&
+      samePrimaryConditionOccurrence(condition, selected, negative, true)) return true;
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected, requireSelectedMeasurement));
 }
@@ -3550,8 +3552,13 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     return adapter.joinConditionOperands!(condition.operator, parts);
   }
   if (condition.measurement) {
+    const qualified = (text?: string) => {
+      if (!text || !condition.aspect || conditionBodyHasAspect(text, condition.aspect, locale)) return text;
+      if (condition.aspect === "persists") return adapter.renderConditionBody(text, undefined, true);
+      return adapter.renderConditionWorsening?.(text) || (retainSourceWording ? condition.text.trim() : undefined);
+    };
     const supplied = localizedValue(condition.i18n, locale);
-    if (supplied && measurementConditionWordingCovered(condition, locale)) return supplied;
+    if (supplied && measurementConditionWordingCovered(condition, locale)) return qualified(supplied);
     const translated = measurementTextTranslation(condition, locale);
     if (translated) {
       let observation = translated;
@@ -3562,11 +3569,11 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
           if (comparison) observation = joinLocalizedTokens(locale, [translated, "(" + comparison + ")"]);
         }
       }
-      return supplied && supplied !== translated
-        ? joinLocalizedTokens(locale, [supplied, "(" + observation + ")"]) : observation;
+      return qualified(supplied && supplied !== translated
+        ? joinLocalizedTokens(locale, [supplied, "(" + observation + ")"]) : observation);
     }
     if (supplied && isMeasurementName(supplied, condition.measurement.name) && usesStockMeasurementComparison(adapter))
-      return supplied + measurementComparisonSuffix(condition.measurement);
+      return qualified(supplied + measurementComparisonSuffix(condition.measurement));
     const measured = (supplied && selectedConditionCoversMeasurementSource(condition)
       ? adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized, false)
       : adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized))?.trim() ||
@@ -3576,9 +3583,9 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     // A wire measurement without its own text inherits the finding label.
     // A qualitative label alone cannot stand in for the live cutoff.
     if (adapter.renderConditionMeasurement ||
-        measured && measurementConditionWordingCovered(condition, locale, measured)) return wording;
+        measured && measurementConditionWordingCovered(condition, locale, measured)) return qualified(wording);
     const comparison = realizeMedicationMeasurement(condition.measurement, words);
-    return wording ? joinLocalizedTokens(locale, [wording, "(" + comparison + ")"]) : comparison;
+    return qualified(wording ? joinLocalizedTokens(locale, [wording, "(" + comparison + ")"]) : comparison);
   }
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;

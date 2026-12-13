@@ -327,12 +327,11 @@ export function getInstructionActionLocaleAdapter(locale: string): InstructionAc
   return ADAPTERS.get(key)??ADAPTERS.get("en")!;
 }
 
-/** Recognize the existing stock anatomical wording without replacing providers. */
-export function hasStockEnglishBodySiteWording(
-  wording: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteDisplay">
+/** A display override alone does not replace registered bilateral wording. */
+export function hasStockEnglishBodySiteLaterality(
+  wording: Pick<InstructionActionLocaleAdapter, "bodySiteLaterality">
 ): boolean {
-  return wording.bodySiteLaterality === EN_ADAPTER.bodySiteLaterality &&
-    wording.bodySiteDisplay === EN_ADAPTER.bodySiteDisplay;
+  return wording.bodySiteLaterality === EN_ADAPTER.bodySiteLaterality;
 }
 
 function lowerInitial(value: string): string {

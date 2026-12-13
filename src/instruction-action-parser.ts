@@ -3032,8 +3032,15 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       timeEnd = lead;
     }
   }
+  // A mixed measure can contain a relation of its own (minutes to hours).
+  // The governor of the clock list starts after the complete duration.
+  const measuredEnd = c.duration?.span && !c.duration.relation
+    ? partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset) : undefined;
+  const governor = measuredEnd !== undefined && measuredEnd < timeEnd && c.relIndex < measuredEnd &&
+    c.duration?.span && c.relIndex >= c.argumentStart &&
+    c.parts[c.relIndex].sourceStart + c.offset >= c.duration.span.start ? measuredEnd : c.relIndex;
   let time = trailingTimeArgument(c.parts, c.argumentStart, timeEnd, c.input, c.options,
-    c.relIndex, c.relation, c.offset, c.duration);
+    governor, governor === c.relIndex ? c.relation : actionArgumentRelation(key(c.parts[governor])), c.offset, c.duration);
   let selectedDuration = time ? followingDuration : undefined;
   let ownsTemporalTail = selectedDuration !== undefined;
   if (time && (!time.argument.quantity || time.otherLimits) && c.duration?.span &&
@@ -3044,14 +3051,16 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
     const event = timeArgumentFromParts(c.parts, time.start, timeEnd, c.input, true, c.options);
     if ((time.otherLimits || time.argument.clockAlternatives?.length) && start !== undefined && start >= c.argumentStart &&
-        measuredRelationIndex === time.start && time.argument.span && c.duration.quantity) {
+        measuredRelationIndex === time.start && time.argument.span && (c.duration.quantity || !c.duration.relation)) {
       // The clock list already distributed the offset within its governor.
       // Extend only the first surface range to include the written measure.
       if (c.duration.relation) selectedDuration = c.duration;
       else {
         const span = { start: c.duration.span.start, end: time.argument.span.end };
         const text = c.input.slice(span.start - c.offset, span.end - c.offset);
-        time.argument = { ...time.argument, text, span };
+        time.argument = !c.duration.quantity && time.otherLimits
+          ? { role: AdviceArgumentRole.Time, relation: measuredRelation, text, span }
+          : { ...time.argument, text, span };
       }
       time.start = start;
     } else if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
@@ -5192,10 +5201,12 @@ function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOp
 
 /** Clock offsets use the same measured duration vocabulary as procedures,
  * without a separate course or duration governor. */
-function clockMeasureAt(parts: Lexeme[], start: number, input: string, offset: number) {
+function clockMeasureAt(parts: Lexeme[], start: number, input: string, offset: number, wordingOnly = false) {
   if (!parts[start] || ACTION_DURATION_LEAD_TOKENS.has(key(parts[start]))) return undefined;
   const lead = shortProcedureDurationAt(parts, start, input, offset);
-  return lead?.duration.quantity && !lead.duration.relation ? lead : undefined;
+  // A mixed lead is complete authored wording, but it cannot be
+  // represented by one quantity for clock displacement or agreement.
+  return lead && (lead.duration.quantity || wordingOnly) && !lead.duration.relation ? lead : undefined;
 }
 
 /** Bounded clock limits keep their own governors on the elapsed action. */
@@ -5286,11 +5297,13 @@ function selectRelativeClock(
 
 /** Use the selected clock-list construction to establish complete wording
  * coverage. A partial match cannot prove a trailing clinical qualifier. */
-export function suppliedClockWindows(text: string, selectedLocale?: string): AdviceArgument["clockAlternatives"] {
+export function suppliedClockWindows(
+  text: string, selectedLocale?: string, wordingOnly = false
+): AdviceArgument["clockAlternatives"] {
   const parts = lexInput(text, undefined, selectedLocale);
   const limit = referenceClocksAt(parts, 0, text, 0, undefined, true);
   if (limit?.extent === parts.length) return limit.args[0].clockAlternatives;
-  const lead = clockMeasureAt(parts, 0, text, 0);
+  const lead = clockMeasureAt(parts, 0, text, 0, wordingOnly);
   if (!lead) return undefined;
   const measured = referenceClocksAt(parts, lead.end, text, 0, undefined, true, undefined, lead.duration.quantity);
   return measured?.extent === parts.length ? measured.args[0].clockAlternatives : undefined;
@@ -5305,6 +5318,7 @@ function referenceClocksAt(
   let relation: AdviceRelation | undefined;
   let alternative = false;
   let conjuncts: Set<number> | undefined;
+  let provisionalNoon = false;
   const firstClockStart = relativeLimits || CLOCK_LEAD_TOKENS.has(key(parts[start])) ? start + 1 : start;
   while (next < parts.length) {
     // A new measure requires its own governor. A bare clock inherits
@@ -5319,13 +5333,14 @@ function referenceClocksAt(
     if (at !== next && !hasLead) break;
     const clockStart = hasLead ? at + 1 : at;
     let clock = parseClockAt(parts, clockStart);
-    if (!clock && relativeLimits && args?.length && hasLead && !options?.eventClock?.[EventTiming.Noon]) {
-      // The unshifted noon position is also a civil clock. Only bind
-      // it inside an established relative clock list, never turn an
-      // independent named Event into a clock or choose a clinic time.
+    if (!clock && relativeLimits && hasLead && !options?.eventClock?.[EventTiming.Noon]) {
+      // A leading Noon is provisional until a second clock completes
+      // the list. A standalone or configured Event keeps its own timing.
       const limit = eventTimingExpressionAt(parts, clockStart);
-      if (limit?.timing === EventTiming.Noon)
+      if (limit?.timing === EventTiming.Noon) {
+        if (!args) provisionalNoon = true;
         clock = { value: "12:00:00", tokens: parts.slice(clockStart, clockStart + limit.length), secondsSpecified: false };
+      }
     }
     if (!clock) break;
     if (args?.length) {
@@ -5357,6 +5372,7 @@ function referenceClocksAt(
     next = end + 1;
     if (parts[end]?.original === "," && coordinationConnectorKind(key(parts[next])) !== "unknown") next++;
   }
+  if (provisionalNoon && (!args || args.length < 2)) return;
   if (args && (alternative || args.length > 1 && extent === governedTimeEnd)) {
     // Preserve the original connector on a governed Time or an alternative.
     // Other referenced Activities still receive individual conjunctive clocks.

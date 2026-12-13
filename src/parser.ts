@@ -427,7 +427,8 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
 function finalizeClause(
   state: ParserState,
   options?: ParseOptions,
-  semanticOwnershipRanges?: readonly TextRange[]
+  semanticOwnershipRanges?: readonly TextRange[],
+  explicitFrequency = false
 ): void {
   const clause = state.primaryClause;
   const range = computeTrimmedInputRange(state.input);
@@ -448,9 +449,9 @@ function finalizeClause(
   );
   const graph = clause.instructionGraph;
   // A separate medication action can add a timed administration to
-  // the primary daily clock. An explicit coded frequency still binds.
+  // the primary daily clock. Authored counts bind even without a code.
   const s = clause.schedule;
-  if (graph && s?.frequency === 1 && !s.timingCode && !s.frequencyMax && s.period === 1 && s.periodUnit === "d" &&
+  if (graph && !explicitFrequency && s?.frequency === 1 && !s.timingCode && !s.frequencyMax && s.period === 1 && s.periodUnit === "d" &&
       s.timeOfDay?.length === 1 && s.when?.length === 1 && !clause.prn?.enabled &&
       graph.actions.some((action, index) =>
         index !== graph.primaryOwnership?.administrationActionIndex &&
@@ -619,6 +620,8 @@ export function parseClauseState(
     }
     semanticOwnershipRanges = selectedRanges ?? semanticOwnershipRanges;
   }
-  finalizeClause(state, options, semanticOwnershipRanges);
+  const explicitFrequency = sign?.evidence.some(item => item.scheduleDefault !== "daily-frequency" &&
+    item.scheduleFields?.some(field => field === "frequency"));
+  finalizeClause(state, options, semanticOwnershipRanges, explicitFrequency);
   return state;
 }

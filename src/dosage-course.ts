@@ -2998,6 +2998,7 @@ export function isModeledR6ConditionLogic(extension: FhirR6Extension): boolean {
 /** An enclosing label can narrow the observation independently of the
  * predicate. Only its own wording or the generated label is redundant. */
 export function conditionLogicCoversWording(condition: MedicationCondition, text: string): boolean {
+  if (condition.kind === "state" && condition.name.trim() === text) return true;
   if (condition.kind === "measurement" || condition.kind === "state" || condition.kind === "text")
     return condition.text?.trim() === text;
   if (condition.kind !== "not" && condition.conditions.length === 1 &&

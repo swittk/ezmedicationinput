@@ -1187,7 +1187,8 @@ function splitTokensAtRecognizedThaiDateBoundaries(
  * instead select that fraction ("ครึ่งวัน"), and a joined opaque word keeps
  * its full source without donating a fractional dose. */
 function foldThaiPostunitFraction(
-  tokens: LexToken[], end: number, fraction: LexToken, following: LexToken | undefined, input: string
+  tokens: LexToken[], end: number, fraction: LexToken, following: LexToken | undefined, input: string,
+  pairedStart?: number
 ): boolean {
   if (end < 2) return false;
   const whole = tokens[end - 2], unit = tokens[end - 1];
@@ -1200,6 +1201,7 @@ function foldThaiPostunitFraction(
     const next = following.canonical ?? following.lower;
     if (isClinicalNumericUnit(next) || INSTRUCTION_DURATION_UNITS.has(next)) return false;
     if (fraction.sourceEnd === following.sourceStart && following.kind !== LexKind.Separator &&
+        !(elapsed && pairedStart === end - 3 && thaiDurationBridge(following)) &&
         !FREQUENCY_ADVERB_UNITS_DATA.has(next) && !TIMING_ABBREVIATIONS[next] && !EVENT_TIMING_TOKENS[next] &&
         !EVERY_INTERVAL_TOKENS_DATA.has(next) && !RANGE_CONNECTORS.has(next) && !ACTION_SEQUENCE_MARKERS.has(next)) {
       const relation = resolveActionRelationSurface(next);
@@ -1238,6 +1240,11 @@ function thaiRangeNumber(token: LexToken): boolean {
 }
 
 /** A numeric duration licenses the range sense of the ambiguous Thai relation. */
+function thaiDurationBridge(connector: LexToken): boolean {
+  const bridge = connector.canonical ?? connector.lower;
+  return bridge === "and" || bridge === "with" && connector.lower === "กับ" || RANGE_CONNECTORS.has(bridge);
+}
+
 function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   const lowerComplement = tokens[start + 2];
   if (!lowerComplement) return;
@@ -1247,9 +1254,7 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   const upper = tokens[connectorIndex + 1];
   const unit = tokens[connectorIndex + 2];
   if (!connector || !upper || !unit) return;
-  const bridge = connector.canonical ?? connector.lower;
-  const pairedWith = bridge === "with" && connector.lower === "กับ";
-  if ((bridge !== "and" && !pairedWith && !RANGE_CONNECTORS.has(bridge)) || !thaiRangeNumber(upper) ||
+  if (!thaiDurationBridge(connector) || !thaiRangeNumber(upper) ||
       !INSTRUCTION_DURATION_UNITS.has(unit.canonical ?? unit.lower)) return;
   tokens[start].canonical = "between";
   connector.canonical = "and";
@@ -1332,7 +1337,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   let durationRangeStarts: number[] | undefined;
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
-    if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input)) continue;
+    if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input,
+        durationRangeStarts?.[durationRangeStarts.length - 1])) continue;
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;

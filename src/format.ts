@@ -176,13 +176,12 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
 }
 
 /** One allowance covers all eligible days and times in a whole-week
- * period. Several clock positions need an explicit single frequency. */
+ * period, including the default allowance when the count is omitted. */
 export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean {
   const period = schedule.period;
   return period !== undefined && Number.isInteger(period) && period > 0 && schedule.periodUnit === FhirPeriodUnit.Week &&
     (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
-    (schedule.periodMax === undefined || schedule.periodMax === period) &&
-    (schedule.frequency === 1 || (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1);
+    (schedule.periodMax === undefined || schedule.periodMax === period);
 }
 
 /** A daily clock list offers alternatives only for one as-needed dose.
@@ -954,7 +953,7 @@ function uncoveredNamedCycleSource(
         repeated = true;
       }
     }
-    if (consumed && ordinal && /^[,;，]/u.test(rest.slice(consumed))) {
+    if (consumed && ordinal && /^(?:[,;，。]|\.(?=\s|$))/u.test(rest.slice(consumed))) {
       const tail = rest.slice(consumed + 1).trim();
       if (tail && (!cap && cycle.maxTreatmentDays !== undefined || !repeated && cycle.cycles !== undefined)) {
         // A separated maximum or repeat still has to agree with the typed count.
