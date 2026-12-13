@@ -582,3 +582,35 @@ it.each([0, 1])("keeps an explicit need local to command %i with registered acti
     }
   }
 });
+
+it.each(["en", "th"])("keeps a local need separate from a coordinated measurement in %s", locale => {
+  const th = locale === "th";
+  const commands = th ? ["ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด", "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด"] :
+    ["If SBP < 90, take 1 tablet", "If pulse < 60, take 2 tablets"];
+  const need = th ? " เมื่อจำเป็น" : " as needed";
+  for (const alternative of [false, true]) {
+    const link = alternative ? (th ? " หรือ " : " or ") : (th ? " และ " : " and ");
+    for (const index of [0, 1]) {
+      const parts = commands.slice();
+      parts[index] += need;
+      for (const dosage of views(parts.join(link), locale)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(row => row.syntax?.rawText)).toEqual(parts);
+        expect(rows[0]).toMatchObject({ predicate: { name: "sbp", value: 90 }, amounts: [{ quantity: { value: 1 } }] });
+        expect(rows[1]).toMatchObject({ predicate: { name: th ? "ชีพจร" : "pulse", value: 60 }, amounts: [{ quantity: { value: 2 } }] });
+        expect(rows[index].asNeeded).toBe(true);
+        expect(rows[1 - index].asNeeded).toBeUndefined();
+        if (alternative) {
+          expect(rows[0].choice?.groupId).toBeTruthy();
+          expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+          expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+          expect(() => nextDueDoses(dosage, query)).toThrow(/alternativeChoices/);
+          expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(/alternativeChoices/);
+        } else {
+          expect(rows[0].choice).toBeUndefined();
+          expect(rows[1].choice).toBeUndefined();
+        }
+      }
+    }
+  }
+});
