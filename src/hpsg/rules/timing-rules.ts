@@ -195,6 +195,9 @@ export interface OrdinalWeekStageHeader {
 /** An open-ended marker extends the complete ordinal in either a
  * phase header or a postposed restriction on an indicated course. */
 function onwardEnd(tokens: readonly Token[], start: number): number | undefined {
+  // A conjunction can introduce the open marker. It belongs to
+  // the ordinal only when a whole marker follows it.
+  if (tokens[start] && coordinationConnectorKind(normalizeTokenLower(tokens[start])) === "conjunction") start++;
   for (const sequence of ORDINAL_WEEK_STAGE_HEADERS.openEndedSequences) {
     if (start + sequence.length <= tokens.length && sequence.every((word, index) =>
         normalizeTokenLower(tokens[start + index]).replace(/^[.:]+|[.:]+$/gu, "") === word))
@@ -260,8 +263,9 @@ export function ordinalWeekStageHeaders(tokens: readonly Token[]): OrdinalWeekSt
 export function ordinalWeekStageSequence(tokens: readonly Token[]): OrdinalWeekStageHeader[] {
   const headers = ordinalWeekStageHeaders(tokens);
   if (headers.length < 2 || headers[0].tokenStart !== 0 || headers[0].ordinal !== 1 ||
-      headers.some((header, index) => index > 0 &&
-        header.ordinal !== headers[index - 1].ordinal + 1)) return [];
+      headers.some((header, index) => header.tokenEnd >= (headers[index + 1]?.tokenStart ?? tokens.length) ||
+        index > 0 && (headers[index - 1].openEnded || header.ordinal !== headers[index - 1].ordinal + 1 ||
+          TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(tokens[header.tokenStart - 1]))))) return [];
   return headers;
 }
 
@@ -2387,11 +2391,7 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   // In postposition a closed ordinal followed by an indication
   // bounds the indicated course. A forward header and an explicit
   // phase onset keep their own independent readings.
-  // In a forward header the open marker belongs to the position.
-  // A conjunction may introduce that marker, but a second ordinal
-  // remains a separate calendar daughter.
-  const onward = !bound ? onwardEnd(tokens, tokenEnd) ??
-    (coordinationConnectorKind(text(tokenEnd)) === "conjunction" ? onwardEnd(tokens, tokenEnd + 1) : undefined) : undefined;
+  const onward = !bound ? onwardEnd(tokens, tokenEnd) : undefined;
   const edge = onward ?? tokenEnd;
   const indicated = start > 0 && edge < tokens.length && (isExplicitPrnClauseLead(tokens, edge) ||
     repeatPurposeAt(tokens, edge) || edge + 1 < tokens.length && isAdviceConditionCue(text(edge)));
@@ -2452,6 +2452,12 @@ const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const header = treatmentRelativePeriodHeaderAt(context.tokens, start, context);
   if (!header) return undefined;
+  // Consecutive week headers select separate regimen stages. A local
+  // interval cannot consume a header already selected by that series.
+  if (header.unit === FhirPeriodUnit.Week &&
+      (context.clinicalCache.ordinalWeekStarts ??= new Set(
+        ordinalWeekStageSequence(context.tokens).map(stage => stage.tokenStart)
+      )).has(start)) return undefined;
   // A selected date may end in a fraction-shaped day/month token.
   // Its leading value cannot also be an ordinal treatment day.
   if (context.dateSpans.some(date => !date.unresolved &&
