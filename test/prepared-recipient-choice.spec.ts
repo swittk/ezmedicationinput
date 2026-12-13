@@ -147,3 +147,32 @@ it("executes both sites in a conjunctive branch of one measured choice", () => {
     [[["rash", "2027-01-04T12:00:00+00:00"], ["scalp", "2027-01-04T19:00:00+00:00"]], 42, "mL"]
   ]);
 });
+
+it("uses the Friday clock in place of the time borrowed from Monday", () => {
+  const parsed = parseSig("Apply 3 mL to the wound at 08:00 on Monday or on Friday at 19:00.");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhir));
+  const friday = importCanonicalCourse(dosage).stages[0].administrations[1];
+  const { groupId, branchId } = friday.choice!;
+  const from = "2027-01-04T00:00:00Z";
+  const selected = { orderedAt: from, from, timeZone: "UTC", alternativeChoices: { [groupId]: branchId } };
+  expect(nextDueDosesDetailed(dosage, { ...selected, limit: 2 }).map(d => d.time)).toEqual([
+    "2027-01-08T19:00:00+00:00", "2027-01-15T19:00:00+00:00"
+  ]);
+});
+
+it("keeps the elided Friday treatment with Wednesday inside a single choice", () => {
+  const parsed = parseSig("Apply 3 mL to the wound at 08:00 on Monday or to the rash at 12:00 on Wednesday and at 19:00 on Friday.");
+  const dosage = JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  const from = "2027-01-04T00:00:00Z";
+  expect(rows.slice(0, 2).map(row => {
+    const { groupId, branchId } = row.choice!;
+    const selected = { orderedAt: from, from, timeZone: "UTC", alternativeChoices: { [groupId]: branchId } };
+    const due = nextDueDosesDetailed(dosage, { ...selected, limit: 2 });
+    const total = calculateTotalUnits({ ...selected, dosage, durationValue: 28, durationUnit: FhirPeriodUnit.Day });
+    return [due.map(d => [d.administration.target?.text, d.time]), total.totalUnits, total.unit];
+  })).toEqual([
+    [[["wound", "2027-01-04T08:00:00+00:00"], ["wound", "2027-01-11T08:00:00+00:00"]], 12, "mL"],
+    [[["rash", "2027-01-06T12:00:00+00:00"], ["rash", "2027-01-08T19:00:00+00:00"]], 24, "mL"]
+  ]);
+});
