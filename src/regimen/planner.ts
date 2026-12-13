@@ -1,4 +1,4 @@
-import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
+import { timedMedicationActivityAt, parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
@@ -1542,8 +1542,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         const end = clockEnds?.get(index);
         return end !== undefined && tokens[end - 1].sourceEnd <= site.start;
       });
+      // A complete product-purpose nominal can close an administration
+      // immediately before a separately measured site dose. Its noun is
+      // also a possible imperative, so require both selected daughters.
+      const purpose = site.kind === 'adjacent-dose' && hadPriorDoseCandidate && tokens.find((token, index) => {
+        if (token.sourceStart < start || token.sourceEnd >= site.start ||
+            resolveActionRelationSurface(lexeme(token)) !== AdviceRelation.For) return false;
+        const nominal = timedMedicationActivityAt({ tokens, options, limit: site.rightIndex }, index + 1);
+        return nominal?.product && nominal.end === site.rightIndex;
+      });
       const canProbe = site.kind !== 'adjacent-dose' || Boolean(adjacentHead) ||
-        hadPriorDoseCandidate && priorTiming;
+        hadPriorDoseCandidate && priorTiming || !!purpose;
       // Retain the selected negative action group before probing a daughter
       // without its inherited polarity as an independent medication choice.
       let procedural = (site.kind === 'comma' || site.kind === 'coordination') &&
@@ -1695,6 +1704,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           site,
           connectorKind: semanticConnectorKind(site),
           inheritedAdministration, explicitRightUnit: rightUnit,
+          productPurpose: purpose ? { start: purpose.sourceStart, end: tokens[site.rightIndex - 1].sourceEnd } : undefined,
           leftDateSpan: claims.some(c => c.kind === 'calendar-date-list' && c.start >= start && c.end <= site.start),
           rightDateSpan: claims.some(c => c.kind === 'calendar-date-list' && c.start >= rightStart && c.end <= end),
           leftTargetCue: targetCue(start, site.start),

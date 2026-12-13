@@ -58,6 +58,7 @@ export interface BoundaryFacts {
   connectorKind: CoordinationConnectorKind;
   explicitRightUnit: boolean; rightHasProcedure: boolean; rightAfterFirstAdministration: boolean;
   rightRepeatsAdministration: boolean;
+  productPurpose?: { start: number; end: number };
   leftDateSpan: boolean; rightDateSpan: boolean;
   leftTargetCue: boolean; rightTargetCue: boolean;
 }
@@ -791,13 +792,17 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('right.explicitUnit', f => f.explicitRightUnit),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
-  // A selected need can close a complete prescription without a
+  // A need or selected product purpose can close a prescription without a
   // fixed clock. An independently timed site dose in a different
   // unit cannot supply a target or cadence for that prescription.
   { id: 'regimen.adjacent-prn-and-site-dose', priority: 780, relation: 'independent',
     acceptsAdjacentDose: true, constraints: [
     constraint('connector.adjacent-dose', f => f.site.kind === 'adjacent-dose'),
-    constraint('left.complete-prn-dose', f => f.left.complete && f.left.prn && f.left.hasDose && f.left.method),
+    constraint('left.complete-qualified-dose', f => f.left.complete && f.left.hasDose && f.left.method &&
+      (f.left.prn || !!f.productPurpose && !!f.left.clause.additionalInstructions?.some(instruction =>
+        instruction.evidence?.some(item => item.lexicalCategory === 'instruction' &&
+          item.spans.some(span => f.left.start + span.start === f.productPurpose!.start &&
+            f.left.start + span.end === f.productPurpose!.end))))),
     constraint('right.explicitUnit', f => f.explicitRightUnit),
     constraint('right.complete-site-dose', f => f.right.complete && f.right.hasDose && f.right.hasTargets && f.right.hasSchedule),
     constraint('units.distinct', f => !!f.left.clause.dose?.unit && !!f.right.clause.dose?.unit &&

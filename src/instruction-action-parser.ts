@@ -79,6 +79,7 @@ import {
   COURSE_DURATION_UNITS,
   DOSE_NUMBER_WORDS,
   DOSE_UNIT_CONNECTORS,
+  PRODUCT_PURPOSE_MODIFIERS,
   DOSE_TARGET_NOMINAL_MODIFIERS,
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
@@ -2033,21 +2034,24 @@ function siteWithTerminalAdjuncts(
   return undefined;
 }
 
-/** In a purpose complement the event modifies the Activity nominal.
+/** In a purpose complement an event or product qualifier modifies the Activity nominal.
  * Keep an independent action with its own dose available to the caller. */
 export function timedMedicationActivityAt(context: QuantityLexicalContext, start: number) {
   const { tokens, state } = context;
   const limit = context.limit ?? tokens.length;
   const clock = parseClockAt(tokens, start, limit, state?.consumed);
-  const length = clock?.tokens.length ?? eventTimingExpressionAt(tokens, start, state?.consumed)?.length;
+  const temporal = clock?.tokens.length ?? eventTimingExpressionAt(tokens, start, state?.consumed)?.length;
+  const length = temporal ?? (quantityTokenAvailable(context, start) && quantityTokenAvailable(context, start + 1) &&
+    PRODUCT_PURPOSE_MODIFIERS.get(normalizeTokenLower(tokens[start + 1]))?.has(normalizeTokenLower(tokens[start])) ? 1 : 0);
   if (!length || start + length >= limit) return;
   const noun = activityEventNominalAt(context, start + length);
   if (!noun?.activity || noun.hasEventPhase ||
       !isMedicationAdministrationMethod(normalizeTokenLower(tokens[noun.start]), context.options)) return;
   const next = quantityTokenAvailable(context, noun.end) ? normalizeTokenLower(tokens[noun.end]) : undefined;
   const modifier = next && DOSE_TARGET_NOMINAL_MODIFIERS.has(next) && !INSTRUCTION_NOMINAL_ARTICLES.has(next) &&
-    (noun.end + 1 === limit || isPunctuation(normalizeTokenLower(tokens[noun.end + 1])));
-  return { start: noun.start, headEnd: noun.end, end: modifier ? noun.end + 1 : noun.end };
+    (noun.end + 1 === limit || isPunctuation(normalizeTokenLower(tokens[noun.end + 1])) ||
+      !temporal && cadenceNominalEnd(context, noun.end + 1) !== undefined);
+  return { start: noun.start, headEnd: noun.end, end: modifier ? noun.end + 1 : noun.end, product: !temporal };
 }
 
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {

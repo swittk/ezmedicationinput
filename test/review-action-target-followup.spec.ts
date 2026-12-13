@@ -3300,3 +3300,80 @@ describe("An explicit need before a timed medicine purpose", () => {
         .toBe("Take 1 tablet orally as needed for evening use.");
   });
 });
+
+describe("A product qualifier on the measured dose", () => {
+  it.each([
+    ["Take 1 tablet", "for external use"],
+    ["Apply 1 patch", "for external use only"],
+    ["Use 1 drop", "for external use only"],
+    ["Take 1 tablet", "for oral use only"],
+    ["Take 1 tablet", "for hospital use only"]
+  ])("preserves the product wording in %s %s", (dose, purpose) => {
+    const parsed = parseSig(dose + " " + purpose + ".");
+    expect(parsed.fhir).toHaveLength(1);
+    expect(parsed.fhir[0].asNeeded).toBeUndefined();
+    expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.toLowerCase()).toContain(purpose);
+      expect(text).not.toMatch(/as needed|then use/i);
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .not.toMatch(/จากนั้นใช้|ใช้เมื่อจำเป็น/);
+    }
+  });
+
+  it("keeps the complete restriction on one negated action", () => {
+    const source = "Do not take 1 tablet for external use only.";
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].instructionGraph?.actions).toMatchObject([
+      { predicate: { lemma: "take" }, polarity: "negate" }
+    ]);
+    expect(parsed.fhir[0].doseAndRate).toBeUndefined();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+  });
+
+  it("retains the first route and an independently measured eye dose", () => {
+    const parsed = parseSig("Apply 1 patch for external use only. Use 2 drops in each eye daily.");
+    expect(parsed.fhir.map(d => d.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 2]);
+    expect(parsed.fhir.map(d => d.route?.text)).toEqual(["topical", "ophthalmic"]);
+    expect(parsed.fhir[0].timing).toBeUndefined();
+    expect(parsed.fhir[1].timing?.repeat?.frequency).toBe(1);
+    expect(parsed.fhir[1].site).toBeDefined();
+  });
+
+  it("preserves an explicit need on the qualified product", () => {
+    const parsed = parseSig("Apply 1 patch as needed for external use only.");
+    expect(parsed.fhir[0].asNeeded).toBe(true);
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/as needed/i);
+      expect(text).toMatch(/for external use only/i);
+    }
+  });
+
+  it("keeps the restrictor before the separate daily schedule", () => {
+    const parsed = parseSig("Take 1 tablet for oral use only daily.");
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    expect(parsed.fhir[0].timing?.repeat?.frequency).toBe(1);
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/for oral use only/i);
+  });
+
+  it("keeps a measured eye dose independent immediately after the oral-use qualifier", () => {
+    const parsed = parseSig("Take 1 tablet for oral use 2 drops in each eye daily.");
+    expect(parsed.fhir.map(d => d.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 2]);
+    expect(parsed.fhir[0].asNeeded).toBeUndefined();
+    expect(parsed.fhir[0].site).toBeUndefined();
+    expect(parsed.fhir[0].timing).toBeUndefined();
+    expect(parsed.fhir[1].site).toBeDefined();
+    expect(parsed.fhir[1].timing?.repeat?.frequency).toBe(1);
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/for oral use/i);
+      expect(text).toMatch(/2 drops once daily in each eye/i);
+    }
+  });
+});

@@ -2322,6 +2322,9 @@
       "before"
     ]
   },
+  "productPurposeModifiers": {
+    "use": ["external", "oral", "hospital"]
+  },
   "productExternalModifiers": [
     "external"
   ],
