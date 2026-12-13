@@ -35,6 +35,7 @@ import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, MAX_EVENT_TI
 import { coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
+import { isClockTimeArgument } from "../action-complements";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
@@ -654,11 +655,46 @@ function doseTargetEventFamily(event: EventTiming): readonly EventTiming[] {
   return [event];
 }
 
+/** A complete clock suffix can also close a directive. The selected
+ * day and point must exhaust their own measured head. A pending governor,
+ * coordination or guard still needs the ordinary open Time daughter. */
+export function terminalWithholdingClock(
+  context: HpsgClauseContext, frame: AdviceFrame
+): AdviceFrame["args"][number] | undefined {
+  if (frame.polarity !== AdvicePolarity.Negate || frame.modality) return;
+  const point = frame.args.find(isClockTimeArgument);
+  if (!point?.span || point.span.end !== frame.span.end ||
+      point.relation !== AdviceRelation.On || point.quantity) return;
+  const tokens = context.tokens;
+  const at = tokens.findIndex(t => t.sourceStart === point.span!.start);
+  if (at < 2 || !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[at - 1]))) return;
+  const clock = parseClockAt(tokens, at, context.limit);
+  if (clock?.value !== point.normalized) return;
+  const last = at + clock.tokens.length - 1;
+  if (tokens[last].kind !== LexKind.Separator || tokens[last - 1].sourceEnd !== point.span.end ||
+      !clock.tokens.some((t, i) => t.clockSuffixLength && t.clockSuffixLength > 1 &&
+        i + t.clockSuffixLength === clock.tokens.length)) return;
+  // The clock stop is a boundary at the end of the clause or before a
+  // registered directive prefix. A following guard or range remains open.
+  if (last + 1 < context.limit && !ACTION_DIRECTIVE_PREFIXES.some(prefix =>
+      last + prefix.parts.length < context.limit &&
+      prefix.parts.every((part, i) => normalizeTokenLower(tokens[last + 1 + i]) === part))) return;
+  const day = frame.args.find(a => a.role === AdviceArgumentRole.Time &&
+    a.relation === AdviceRelation.On && a.span?.end === tokens[at - 2].sourceEnd);
+  if (!day?.span || !isCompleteWithholdingWeekdayArgument(context, frame, day)) return;
+  const first = tokens.findIndex(t => t.sourceStart === day.span!.start);
+  const amount = frame.args.find(a => a.role === AdviceArgumentRole.Amount && a.quantity);
+  if (!amount?.span || first < 1 || tokens[first - 1].sourceEnd !== amount.span.end ||
+      !frame.args.every(a => a === amount || a === day || a === point)) return;
+  return point;
+}
+
 /** Resolve the nominal target inside a withholding action. Event words here
  * qualify the dose noun; they are not additional administration occurrences. */
 function withholdingDoseTarget(
   context: HpsgClauseContext, frame: AdviceFrame,
-  selection: Pick<HpsgInstructionWithholdingDaughter, "clockWindowRange">
+  selection: Pick<HpsgInstructionWithholdingDaughter, "clockWindowRange">,
+  terminalClock?: AdviceFrame["args"][number]
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
   let selectors: typeof target[] = [];
@@ -689,6 +725,11 @@ function withholdingDoseTarget(
     // A complete lexical weekday complement is not a medication-target noun.
     // Its actual schedule daughter must still select this head at composition.
     if (isCompleteWithholdingWeekdayArgument(context, frame, argument)) continue;
+    if (argument === terminalClock && argument.normalized) {
+      target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), argument.normalized])];
+      selectors.push({ timeOfDay: [argument.normalized] });
+      continue;
+    }
     if (span) {
       let measuredEvent: typeof nominalSpans[number]["measuredEvent"];
       if (argument.role === AdviceArgumentRole.Time && argument.quantity &&
@@ -981,7 +1022,8 @@ function withholdingDoseTarget(
 /** The registered head and its own complete nominal provide a target candidate.
  * The condition mother decides whether that selected candidate withholds a dose. */
 export function selectedWithholdingDaughter(
-  context: HpsgClauseContext, frame: AdviceFrame, includePositiveAdministration = false
+  context: HpsgClauseContext, frame: AdviceFrame, includePositiveAdministration = false,
+  terminalClock?: AdviceFrame["args"][number]
 ): HpsgInstructionWithholdingDaughter | undefined {
   const definition = frameActionDefinition(frame, context.options);
   const pendingNegation = includePositiveAdministration && frame.polarity !== AdvicePolarity.Negate &&
@@ -998,7 +1040,7 @@ export function selectedWithholdingDaughter(
     polarity: frame.polarity, predicate: { ...selected.predicate } });
   if (!pendingNegation) refineMedicationInstructionWithholdingSense(candidate, definition);
   const selection: Pick<HpsgInstructionWithholdingDaughter, "clockWindowRange"> = {};
-  const target = withholdingDoseTarget(context, selected, selection);
+  const target = withholdingDoseTarget(context, selected, selection, terminalClock);
   return { frame: candidate, target, ...selection,
     ...(targetScope === "calendar-advice" ? { calendarAdviceOnly: true as const }
       : targetScope === "advice" ? { adviceOnly: true as const } : {}),

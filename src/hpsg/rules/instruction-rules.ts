@@ -8,7 +8,7 @@ import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseCo
 import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
 import { eventComplementCandidatesAt, opaqueNominalWord } from "../event-constituents";
 import { isMedicationDosageFormConcept } from "../../instruction-concept-terminology";
-import { selectedWithholdingDaughter } from "./condition-rules";
+import { selectedWithholdingDaughter, terminalWithholdingClock } from "./condition-rules";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
@@ -1346,7 +1346,9 @@ function matchProceduralActionAt(
           directiveFrames.push(next);
         }
       }
-      const withholdingDaughters = directiveFrames.map(selected => selectedWithholdingDaughter(context, selected))
+      const terminalClock = directiveFrames.length === 1
+        ? terminalWithholdingClock(context, frame) : undefined;
+      const withholdingDaughters = directiveFrames.map(selected => selectedWithholdingDaughter(context, selected, false, terminalClock))
         .filter((selected): selected is NonNullable<typeof selected> => Boolean(selected));
       const directiveRange = { start: frame.span.start, end: directiveFrames[directiveFrames.length - 1].span.end };
       let tokens = directiveFrames.length === 1 ? frameTokens(context, frame)
@@ -1429,6 +1431,7 @@ function matchProceduralActionAt(
       if (frame.predicate.semanticClass === "course" || frame.predicate.semanticClass === "prepare" ||
           withholdingDaughters.some(daughter => !daughter.target.hasUnconsumedSource)) for (const argument of frame.args) {
         if (argument.role !== AdviceArgumentRole.Time || !argument.span || !argument.relation) continue;
+        if (withholdingDaughters.length && argument === terminalClock) continue;
         const nominalStart = tokens.findIndex(token => token.sourceStart === argument.span!.start);
         const relation = tokens[nominalStart - 1];
         if (relation && resolveActionRelationSurface(normalizeTokenLower(relation)) === argument.relation) {

@@ -6503,6 +6503,15 @@ function unifyClinicalAdjunctsAndCoordination(
     if (!clinicalAdjunct) return undefined;
   }
   const pending = clinicalAdjunct?.conditionTarget;
+  if (pending?.excludedWeekdays?.length && pending.timeOfDay?.length &&
+      !pending.condition && !pending.allocationUnresolved && !condition && !prn &&
+      left.head.dose?.actionBinding && !right.head.dose && !right.cont.guard &&
+      pending.sourceActionRanges?.length === 1 && right.valence.instructionActions?.length === 1) {
+    const source = pending.sourceActionRanges[0], frame = right.valence.instructionActions[0];
+    if (frame.span.start === source.start && frame.span.end === source.end &&
+        measuredWeekdayPoint(pending) && deferredMeasuredWindow(pending, left, frame))
+      clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...pending, allocationUnresolved: true } };
+  }
   if (pending?.incompleteClockWindow && !pending.allocationUnresolved && dose?.actionBinding &&
       !dose.defaulted && dose.attachmentClass !== "procedure" && !prn && !condition)
     clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...pending, allocationUnresolved: true } };
