@@ -17180,6 +17180,21 @@ export function postposedNeed(starts: GuardLexicon, at: number): HpsgSign | unde
     if (sign.type === "connector-sign" && markers?.length === 1 && markers[0].kind === guard.relation &&
         sign.span.end < end) continue;
     const other = sign.synsem.valence.instructionCondition;
+    const joined = other?.predicate;
+    if (joined && "operands" in joined && joined.operands.length === 2 && !other?.restrictive &&
+        other?.relation === guard.relation && equalStructuredValues(joined.operands[0], guard.predicate)) {
+      const link = starts[end]?.find(d => d.sign?.type === "connector-sign")?.sign;
+      const edge = link && marker(link);
+      const next = link && starts[link.span.end];
+      const right = joined.operands[1];
+      if (edge && !edge.implicit && !edge.condition &&
+          edge.kind === (joined.operator === "all" ? "coordination" : "alternative") &&
+          next?.some(d => d.sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement" &&
+            (d.sign.span.end === sign.span.end &&
+              equalStructuredValues(d.sign.synsem.valence.instructionCondition.predicate, right) ||
+              d.sign.span.end > sign.span.end && onlyDefinedFields(right, ["role", "text", "span"])))) continue;
+      return;
+    }
     if (!other || other.relation !== guard.relation || other.clinicalCondition?.kind !== "state" ||
         other.clinicalCondition.finding || !other.clinicalCondition.expected ||
         !onlyDefinedFields(other, ["relation", "sourceStart", "sourceEnd", "predicate", "text", "clinicalCondition"])) return;
@@ -17268,7 +17283,7 @@ export function guardedCourseRoot(
   const members: ({ guards: HpsgSign[]; delimiter?: HpsgSign; link?: HpsgSign } &
     ({ assemble(): HpsgSign | undefined; alternative?: undefined } | { assemble?: undefined; head: HpsgSign; amount: HpsgSign;
       modifiers: HpsgSign[]; alternative?: { marker: HpsgSign; time: HpsgSign } }))[] = [];
-  let alternatives = false;
+  let alternatives = false, separateChoices = false;
   let start = 0, link: HpsgSign | undefined;
   let coordinatedBoundary = false, selectedTime = false, scopeCompetitor = false;
   while (start < context.limit) {
@@ -17285,7 +17300,8 @@ export function guardedCourseRoot(
       link = starts[start]?.find(r => r.sign?.type === "connector-sign")?.sign;
       if (link) {
         const edge = marker(link);
-        if (!edge || edge.kind === "alternative" || edge.condition || link.span.end === context.limit ||
+        if (edge?.kind === "alternative") separateChoices = true;
+        if (!edge || edge.condition || link.span.end === context.limit ||
             starts[start]?.some(r => r.sign !== link && r.sign?.type !== "event-coordinator-sign")) return;
         start = link.span.end;
       }
@@ -17427,6 +17443,24 @@ export function guardedCourseRoot(
       course = utteranceRule.combine(context, course, marked);
       if (!course) return;
     } else course = local;
+  }
+  // A choice of complete commands must keep one independently
+  // guarded dose per branch. Mixed coordination needs the full chart.
+  if (separateChoices) {
+    const u = course?.synsem.cont.utterance;
+    if (!u || u.mealPattern || u.members.length !== members.length || u.links.length !== members.length - 1 || u.pending) return;
+    const branches = new Set<string>();
+    for (let i = 0; i < members.length; i++) {
+      const item = u.members[i], choice = item.choice;
+      const sign = memberSigns.get(item), amount = sign && doseSource(sign);
+      if (!sign || !amount || sign.synsem !== item.synsem || !frontedMeasuredCommand(sign, amount) ||
+          !choice || choice.nested || item.phase !== u.members[0].phase ||
+          choice.groupId !== u.members[0].choice?.groupId || branches.has(choice.branchId)) return;
+      branches.add(choice.branchId);
+      if (!i) continue;
+      const link = u.links[i - 1];
+      if (link.kind !== "alternative" || link.implicit || link.condition || link.from !== i - 1 || link.to !== i) return;
+    }
   }
   if (proof && (!course || !proof.owns(course))) return;
   return course;

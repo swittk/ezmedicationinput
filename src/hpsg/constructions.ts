@@ -842,11 +842,20 @@ const GUARD_NEGATED_PREDICATE: HpsgPhraseRule<GuardConstituentContext> = {
   }
 };
 
+// A selected condition can also be the final need of an earlier
+// administration. Retain its actual constituent for that reading.
+const needOperands = new WeakMap<CanonicalInstructionCondition, HpsgSign>();
+export function selectedNeedOperand(predicate: CanonicalInstructionCondition) {
+  return needOperands.get(predicate);
+}
+
 /** Overt and list-elliptic coordination share the same typed mother. */
 function coordinateGuardPredicates(left: HpsgSign, right: HpsgSign,
   operator: "all" | "any", rule: string): HpsgSign | undefined {
   const first = left.synsem.cont.guard, tail = right.synsem.cont.guard;
   if (!first?.expression || !tail?.expression) return undefined;
+  if (first.expression.kind === "predicate" && first.expression.instruction?.condition.conceptId === "needed")
+    needOperands.set(first.expression.instruction.condition, left);
   const last = bindGuardMeasurementHead(tail.expression, guardMeasurementHead(first.expression));
   const parts = first.expression.kind === "coordination" && first.expression.operator === operator
     ? [...first.expression.parts, last] : [first.expression, last];

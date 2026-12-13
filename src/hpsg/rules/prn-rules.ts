@@ -15,7 +15,7 @@ import {
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { instructionConditionDaughter, intrinsicConditionCandidatesAt } from "../constructions";
+import { instructionConditionDaughter, intrinsicConditionCandidatesAt, selectedNeedOperand } from "../constructions";
 import { combineSignFeatureStructures } from "../feature-structure";
 import {
   normalizeSymptomKey,
@@ -1061,6 +1061,37 @@ function observedFrequencyEnd(context: HpsgClauseContext, first: Token, cursor: 
       predicate.value.value === count.value) return end;
 }
 
+const prnOperands = new WeakMap<HpsgSign, ReturnType<typeof instructionConditionDaughter>>();
+
+/** The same coordination can join two predicates or two commands.
+ * Keep the shorter need only if a separate, marked measurement starts
+ * at the right operand and has its own following Action. */
+function independentNeedOperand(context: HpsgClauseContext, start: number) {
+  if (!start) return;
+  for (const whole of intrinsicConditionCandidatesAt(context, start)) {
+    const guard = whole.synsem.valence.instructionCondition, p = guard?.predicate;
+    if (!guard?.clinicalGuard || guard.restrictive || guard.relation === AdviceRelation.Unless ||
+        !p || !("operands" in p) || p.operands.length !== 2) continue;
+    const [left, right] = p.operands;
+    if (!("conceptId" in left) || left.conceptId !== "needed" || !left.span ||
+        !("measurement" in right) || !right.measurement) continue;
+    const compound = guard.clinicalCondition, sign = selectedNeedOperand(left);
+    if (!sign || !compound || (compound.kind !== "all" && compound.kind !== "any") ||
+        compound.conditions.length !== 2 || compound.conditions[0].kind !== "state" ||
+        compound.conditions[0].finding || !compound.conditions[0].expected || sign.span.start <= start) continue;
+    const link = sign.span.end;
+    if (link + 1 >= whole.span.end || context.tokens[link - 1].sourceEnd !== left.span.end ||
+        coordinationConnectorKind(normalizeTokenLower(context.tokens[link])) === "unknown") continue;
+    const next = followingInstructionPredicate(context, link + 1);
+    if (next?.span.end === whole.span.end &&
+        next.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement" &&
+        prepareInstructionCandidates(context).actions.some(a => a.frame.span.end === context.tokens[start - 1].sourceEnd &&
+          !a.frame.polarity && !a.frame.modality &&
+          a.frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)))
+      return { sign, predicate: left, clinicalCondition: compound.conditions[0] };
+  }
+}
+
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1072,8 +1103,9 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // guard merely because a later, separate occurrence cap contains a
     // numerical maximum ("when pain, no more than 3 doses daily").
     const contextualLead = matchContextualPrnReasonLead(context, start);
-    if (isMedicationGuardMarker(context, start) &&
-        !hasSymptomOnsetPrnAt(context, start)) return [];
+    const guarded = isMedicationGuardMarker(context, start) && !hasSymptomOnsetPrnAt(context, start);
+    const operand = guarded && independentNeedOperand(context, start);
+    if (guarded && !operand) return [];
     const leadLower = contextualLead?.canonical ?? normalizeTokenLower(lead);
     let cursor = contextualLead?.next ?? start + 1;
     const tokens = contextualLead ? [...contextualLead.tokens] : [lead];
@@ -1264,7 +1296,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       reasonTokens.push(candidate);
     }
 
-    return [{ tokens, reasonTokens }, ...prefixes].map(({ tokens, reasonTokens }) => {
+    const signs = [{ tokens, reasonTokens }, ...prefixes].map(({ tokens, reasonTokens }) => {
       const rawReasonText = reasonTokens
         .map((token) => token.original)
         .join(" ")
@@ -1342,6 +1374,15 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: reasonTokens.length ? 10 + reasonTokens.length : 16
       });
     });
+    if (!operand) return signs;
+    for (const sign of signs) {
+      const need = sign.synsem.valence.prn;
+      if (need?.conditional && !need.reasonText && need.sourceRange?.end === operand.predicate.span?.end) {
+        prnOperands.set(sign, operand);
+        return [sign];
+      }
+    }
+    return [];
   });
 }
 
@@ -1423,7 +1464,7 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
     : resolveActionRelationSurface(normalizeTokenLower(sign.tokens[0]));
   if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return sign;
   const markerEnd = lead?.start === 0 ? range.start + lead.end : sign.tokens[0].sourceEnd;
-  const selected = instructionConditionDaughter(context.state.input, context.tokens,
+  const selected = prnOperands.get(sign) ?? instructionConditionDaughter(context.state.input, context.tokens,
     markerEnd, range.end, lexicon, context.options);
   if (!selected.sign || !selected.predicate || !selected.clinicalCondition) return sign;
   // A selected preceding phase closes the omitted administration of a whole
