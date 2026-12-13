@@ -4464,7 +4464,14 @@ function immediateBeforeRepeat(
 function measuredGuardOwnsDose(sign: HpsgSign, amount: TextRange): boolean {
   const { prn, instructionConditionAntecedents } = sign.synsem.valence;
   const source = prn?.sourceRange;
-  if (!source || !instructionConditionAntecedents || !qualifiedMeasuredDirective(sign)) return false;
+  if (!source || !qualifiedMeasuredDirective(sign)) return false;
+  // A direct need modifier has no conditional antecedent. Require
+  // its actual Method and its full local extent on the other edge.
+  if (!instructionConditionAntecedents) {
+    const method = sign.synsem.head.method?.sourceRange;
+    return !!method && method.start === sourceRange(sign).start && amount.end <= source.start &&
+      source.end === sourceRange(sign).end && localNeed(prn, source);
+  }
   for (const guard of instructionConditionAntecedents) {
     if (!guard.prnReading?.conditional || guard.sourceStart !== source.start ||
         guard.sourceEnd < source.end || guard.targetStart > amount.start || amount.end > guard.targetEnd) continue;
@@ -13569,6 +13576,10 @@ function postposedAdjunctHasLocalTiming(
   if (!timed && !localPrn && !localEvent && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
   if (!first || !last || first.end > last.start) return false;
+  // A reason already selected between two Amounts closes the earlier
+  // dose, including an untimed conjunct. A single trailing reason
+  // remains available to both.
+  if (localPrn && last.end <= localPrn.start && indicationBetweenAmounts(prior, adjacent)) return true;
   if (prior.choice && (timed || localPrn) && last.end <= sourceRange(adjunct).start) {
     const other = choiceInGroup(adjacent.choice, prior.choice.groupId);
     if (other && other.branchId !== prior.choice.branchId) {
