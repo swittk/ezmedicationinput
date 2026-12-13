@@ -4730,7 +4730,55 @@ describe("Measured meal offsets beside explicit daily clocks", () => {
   });
 
   it.each([
+    ["Asia/Bangkok", "2027-01-02T17:00:00Z", "2027-01-03T07:30:00+07:00", "2027-01-04T07:30:00+07:00"],
+    ["America/New_York", "2027-03-13T05:00:00Z", "2027-03-13T07:30:00-05:00", "2027-03-14T07:30:00-04:00"]
+  ])("counts the same breakfast instant on each civil date in %s", (timeZone, start, first, second) => {
+    const settings = { ...options, timeZone, from: start, orderedAt: start };
+    for (const dosage of schedules("07:30:00")) {
+      expect(nextDueDoses(dosage, settings)).toEqual([first, second]);
+      const details = nextDueDosesDetailed(dosage, settings);
+      expect(details.map(dose => dose.time)).toEqual([first, second]);
+      expect(details.map(dose => dose.origins?.length)).toEqual([2, 2]);
+      expect(calculateTotalUnits({ dosage, ...settings, durationValue: 2, durationUnit: day }).totalUnits).toBe(2);
+    }
+  });
+
+  it("detects a new clock disagreement on the second source day of a measured recurrence", () => {
+    const start = "2027-11-06T04:00:00Z";
+    const settings = { from: start, orderedAt: start, limit: 2,
+      config: { timeZone: "America/New_York", eventClock: { CM: "02:15" } } };
+    for (const dosage of schedules("01:45:00")) {
+      const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+      expect(nextDueDoses(dosage, { ...settings, limit: 1 })).toEqual(["2027-11-06T01:45:00-04:00"]);
+      expect(calculateTotalUnits({ dosage, ...settings, durationValue: 1, durationUnit: day }).totalUnits).toBe(1);
+      expect(() => nextDueDoses(dosage, settings)).toThrowError(conflict);
+      expect(() => nextDueDosesDetailed(dosage, settings)).toThrowError(conflict);
+      expect(() => calculateTotalUnits({ dosage, ...settings, durationValue: 2, durationUnit: day }))
+        .toThrowError(conflict);
+    }
+  });
+
+  it("rechecks two oppositely shifted events when the clocks fall back", () => {
+    const start = "2027-11-06T04:00:00Z";
+    const settings = { from: start, orderedAt: start, limit: 2,
+      config: { timeZone: "America/New_York", eventClock: { WAKE: "01:15", CM: "02:15" } } };
+    const row: FhirDosage = { timing: { repeat: { frequency: 1, period: 1, periodUnit: day,
+      when: [EventTiming.Wake, EventTiming["Before Breakfast"]], offset: 30 } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    for (const dosage of [importCanonicalCourse(row), row, fresh([row]), fresh({ step: [{ component: [row] }] })]) {
+      const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+      expect(nextDueDoses(dosage, { ...settings, limit: 1 })).toEqual(["2027-11-06T01:45:00-04:00"]);
+      expect(calculateTotalUnits({ dosage, ...settings, durationValue: 1, durationUnit: day }).totalUnits).toBe(1);
+      expect(() => nextDueDoses(dosage, settings)).toThrowError(conflict);
+      expect(() => nextDueDosesDetailed(dosage, settings)).toThrowError(conflict);
+      expect(() => calculateTotalUnits({ dosage, ...settings, durationValue: 2, durationUnit: day }))
+        .toThrowError(conflict);
+    }
+  });
+
+  it.each([
     ["07:31:00", "08:00", "UTC"],
+    ["07:31:00", "08:00", "Asia/Bangkok"],
     ["07:30:00.001", "08:00", "UTC"],
     ["23:45:00", "00:15", "UTC"],
     ["01:45:00", "02:15", "America/New_York"]

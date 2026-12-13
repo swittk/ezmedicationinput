@@ -450,6 +450,20 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // repeated in alternate wording. A conflict must stop a bilingual join.
         if (a.finding?.code && b.finding?.code && codedIdentity(a.finding) !== codedIdentity(b.finding)) return false;
         // A definite clinical difference precedes any uncertainty in the wording.
+        if (a.wording?.quantity || b.wording?.quantity) {
+          if (!a.wording?.quantity || !b.wording?.quantity || a.wording.conceptId !== b.wording.conceptId ||
+              !sameArgumentQuantity(a.wording.quantity, b.wording.quantity, state,
+                comparisonPath(state, path, "wording.quantity"))) return false;
+          // The head may repeat the counted concept. Its qualifiers (e.g.
+          // consecutive missed doses) change when the condition holds.
+          const qualifiers = (wording: AdviceArgument) => {
+            const values: string[] = [];
+            for (const part of wording.components ?? []) if (part.role === "qualifier")
+              values.push(part.coding?.code ? codedIdentity(part.coding) : part.text);
+            return values;
+          };
+          if (!sameSet(qualifiers(a.wording), qualifiers(b.wording))) return false;
+        }
         if ((a.wording?.measurement || b.wording?.measurement) &&
             !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
               comparisonPath(state, path, "wording.measurement"))) return false;

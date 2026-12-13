@@ -3780,6 +3780,57 @@ describe("Anatomical scope and translated condition qualifiers on imported order
       }
     });
 
+  it("compares selected missed dose counts before accepting identical observation labels", () => {
+    const source = (count: number, consecutive = false, concept = "missed-medication-dose") => {
+      const condition = { code: { text: "missed doses" }, text: "missed doses", extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension: [
+          { url: "kind", valueCode: "state" }, { url: "name", valueString: "missed doses" },
+          { url: "text", valueString: "missed doses" }, { url: "expected", valueBoolean: true },
+          { url: "wording", extension: [
+            { url: "role", valueCode: "condition" }, { url: "text", valueString: "missed doses" },
+            { url: "conceptId", valueString: concept },
+            ...(consecutive ? [{ url: "component", extension: [
+              { url: "role", valueCode: "qualifier" }, { url: "text", valueString: "consecutive" }
+            ] }] : []),
+            { url: "quantity", extension: [
+              { url: "value", valueDecimal: count }, { url: "unit", valueString: concept === "missed-medication-dose" ? "dose" : "tab" }
+            ] }
+          ] }
+        ] }]
+      }] };
+      return { step: [{ component: [{ condition: [condition],
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] };
+    };
+    const forms = (count: number) => {
+      const order = source(count);
+      return [order, importCanonicalCourse(order), fresh(toFhirR5Dosages(order))];
+    };
+    const clinical = { mode: "clinical" } as const;
+    for (const [x, y] of [[2, 3], [3, 2]]) {
+      const left = forms(x), same = forms(x), right = forms(y);
+      for (let i = 0; i < left.length; i++) {
+        const en = left[i], th = right[i];
+        expect(formatSig(en, "long", { locale: "en", realizationMode: "normalized" })).toContain(`miss ${x} doses`);
+        expect(formatSig(th, "long", { locale: "th", realizationMode: "normalized" })).toContain(`ลืมยา ${y} ครั้ง`);
+        expect(review628034.compareDosages(en, same[i], clinical).status).toBe("equivalent");
+        expect(review628034.combineMultilingualDosages({ en, th: same[i] }).ok).toBe(true);
+        expect(review628034.compareDosages(en, th, clinical).status).toBe("different");
+        expect(review628034.areDosagesEquivalent(en, th, clinical)).toBe(false);
+        expect(review628034.combineMultilingualDosages({ en, th }).ok).toBe(false);
+      }
+    }
+    const pair = source(2, true);
+    expect(formatSig(pair, "long", { locale: "en", realizationMode: "normalized" })).toContain("2 consecutive doses");
+    expect(formatSig(pair, "long", { locale: "th", realizationMode: "normalized" })).toContain("2 ครั้งติดต่อกัน");
+    expect(review628034.compareDosages(pair, source(2, true), clinical).status).toBe("equivalent");
+    for (const [en, th] of [[pair, source(2)],
+        [source(2, false, "missed-hormone-tablet"), source(2, false, "missed-contraceptive-pill")]]) {
+      expect(review628034.compareDosages(en, th, clinical).status).toBe("different");
+      expect(review628034.combineMultilingualDosages({ en, th }).ok).toBe(false);
+    }
+  });
+
   it("distinguishes standing from seated dizziness with the same English finding", () => {
     const source = (thai: string, locale: string) => {
       const valueCoding = { system: "urn:clinic:observations", code: "dizziness", display: "Dizziness" };

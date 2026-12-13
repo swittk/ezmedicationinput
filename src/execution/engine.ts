@@ -9,7 +9,6 @@ import {
   normalizeClock,
   parseClockParts,
   ClockParts,
-  getDateTimeFormat,
   getTimeParts,
   getOffset,
   calendarOffsetTransition,
@@ -1835,15 +1834,9 @@ function requireConsistentPositions(member: CanonicalAdministration, options?: N
           : expandTiming(anchor, config, recurrence);
         const entry = resolved[0];
         if (resolved.length !== 1 || entry.dayShift) return undefined;
-        if (entry.elapsedOffsetMinutes) {
-          // The count applies to the recurrence, not just today's date.
-          // A shifted wall clock proves coincidence for every source day
-          // only in a fixed-offset zone and without subsecond rounding.
-          if (!config.timeZone) return undefined;
-          const zone = getDateTimeFormat(config.timeZone).resolvedOptions().timeZone;
-          if (!/^(?:UTC|Etc\/GMT(?:[+-]\d{1,2})?|[+-]\d{2}:\d{2})$/u.test(zone) ||
-              !Number.isInteger(entry.elapsedOffsetMinutes * SECONDS_PER_MINUTE)) return undefined;
-        }
+        // Civil coincidence is necessary. The clock walk verifies actual
+        // instants before spending the daily allowance on each source day.
+        if (entry.elapsedOffsetMinutes && !Number.isInteger(entry.elapsedOffsetMinutes * SECONDS_PER_MINUTE)) return undefined;
         return entry.time;
       } : undefined);
   if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", conflict);
@@ -7727,7 +7720,7 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
         }, emit
       );
     }
-    visitClockOccurrences(repeat, openingClock, calendarAnchor,
+    visitClockOccurrences(undefined, repeat, openingClock, calendarAnchor,
       from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, at => {
         // The visitor can omit quota state when every opportunity fits. Both
         // admission paths still require the exact closing endpoint to exist.
@@ -8229,7 +8222,7 @@ function nextDueDosesSingle(
       }
       // IMMEDIATE owns an order-time opportunity outside this clock visitor.
       const admission = includesImmediate ? undefined : clockAdmission;
-      visitClockOccurrences(repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,
+      visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,
         timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, (zoned, origins) =>
           collectClockCandidate(zoned, timeZone, seen, results, effectiveLimit, admission, origins),
         structuralOpening, clockOrigin, calendarEligibility,
@@ -8489,7 +8482,7 @@ function derivePriorCountFromHistory(
           ).length
         );
       }
-      visitClockOccurrences(repeat, expanded, cadenceAnchor, orderedAt, orderedAt, from,
+      visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, orderedAt, orderedAt, from,
         timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return normalizedCount !== undefined && seen.size >= normalizedCount;
@@ -9102,7 +9095,7 @@ function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
-  visitClockOccurrences(repeat, [{ time: defaultClock ?? "08:00:00", dayShift: 0 }],
+  visitClockOccurrences(undefined, repeat, [{ time: defaultClock ?? "08:00:00", dayShift: 0 }],
     anchorDay, from, orderedAt ?? null, to, timeZone, limit, dayFilter,
     dayFilter.size > 0, calendarDays, at =>
       collectClockCandidate(at, timeZone, seen, results, limit, clockAdmission),
@@ -9151,9 +9144,23 @@ function firstClockAnchorDay(
   const treatmentDay = orderedAt ? startOfLocalDay(orderedAt, zone) : undefined;
   return treatmentDay && treatmentDay > first ? treatmentDay : first;
 }
+/** A nominal collision involving an elapsed event offset is
+ * provisional until both instants are resolved on a selected source day.
+ * Use the same declared daily count, including a code-only daily count. */
+function measuredDailyLimit(dosage: CanonicalAdministration): { count: number; reason: string } | undefined {
+  const timing = dosage.schedule, recurrence = timing?.recurrence;
+  if (!timing || !recurrence?.anchors?.length || dosage.asNeeded) return;
+  const count = recurrence.frequency ?? omittedDailyCount(timing, recurrence);
+  if (!count || (recurrence.clocks?.length ?? 0) + recurrence.anchors.length <= count) return;
+  const reason = dailyClockConflict(recurrence.frequency !== undefined ? dosage : {
+    ...dosage, schedule: { ...timing, recurrence: { ...recurrence, frequency: count, period: 1, periodUnit: DurationUnit.Day } }
+  });
+  return reason ? { count, reason } : undefined;
+}
 /** Walk the selected clock opportunities once. The consumer owns representation
  * and deduplication, and stops only after its accepted result limit is reached. */
 function visitClockOccurrences(
+  dosage: CanonicalAdministration | undefined,
   repeat: CanonicalRecurrence, expanded: readonly ClockEntry[], cadenceAnchor: Date,
   from: Date, orderedAt: Date | null, courseEnd: Date | null | undefined,
   timeZone: string, effectiveLimit: number, dayFilter: Set<string>, enforceDayFilter: boolean,
@@ -9170,6 +9177,7 @@ function visitClockOccurrences(
   const eligibleTime = eligibleFrom?.getTime();
   const endTime = courseEnd?.getTime();
   const elapsedRange = clockOffsetRange(expanded);
+  const dailyLimit = dosage && elapsedRange?.differingOffsets ? measuredDailyLimit(dosage) : undefined;
   let currentDay = firstClockAnchorDay(from, expanded, timeZone, clockOrigin ?? orderedAt, elapsedRange);
   const firstShift = expanded[0].dayShift;
   // The existing weekday-series allowance also owns explicit clocks: frequency
@@ -9363,6 +9371,17 @@ function visitClockOccurrences(
           }
         }
         resolved.sort((a, b) => a.getTime() - b.getTime());
+        // The scan can look beyond the requested window to account for
+        // shifted events. Only a source day contributing an actual instant
+        // needs proof. Check the whole day before emitting its first clock.
+        if (dailyLimit && resolved.some(at => at >= from && (!orderedAt || at >= orderedAt) &&
+            (!eligibleFrom || at >= eligibleFrom) && (!courseEnd || at < courseEnd))) {
+          let distinct = 0;
+          for (let i = 0; i < resolved.length; i++)
+            if (!i || resolved[i].getTime() !== resolved[i - 1].getTime()) distinct++;
+          if (distinct > dailyLimit.count || resolved.length !== expanded.length)
+            throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", dailyLimit.reason);
+        }
       }
       for (let index = 0; index < (resolved?.length ?? expanded.length); index++) {
         const zoned = resolved ? resolved[index] : resolveExpandedTime(currentDay, expanded[index], timeZone);
@@ -9535,7 +9554,7 @@ function countScheduleEvents(
         );
       }
       if (count >= countLimit) return count;
-      visitClockOccurrences(repeat, expanded, cadenceAnchor, from, orderedAt, to,
+      visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, orderedAt, to,
         timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, (at, origins) => {
           if (recordCandidate(at) && review && origins && origins.length > 1) clockReview!.coincident = true;
           return count >= countLimit;
@@ -12383,7 +12402,7 @@ function successorIntervalStart(
           !hasDistributedClockFrequency(repeat, expanded, enforceDayFilter)) {
         const from = new Date(nominalPredecessor.getTime() + 1);
         let first: Date | undefined;
-        visitClockOccurrences(repeat, expanded, cadenceAnchor, from, nominalPredecessor, nominalCalendarEnd,
+        visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, nominalPredecessor, nominalCalendarEnd,
           zone, 1, dayFilter, enforceDayFilter, resolveCalendarDaySelection(repeat, cadenceAnchor, zone), at => {
             first = at;
             return true;
