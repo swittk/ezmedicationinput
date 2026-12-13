@@ -15,7 +15,8 @@ import {
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { instructionConditionDaughter, intrinsicConditionCandidatesAt, selectedNeedOperand, indicationMother } from "../constructions";
+import { guardHasMeasurement, instructionConditionDaughter, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt,
+  selectedNeedOperand, indicationMother } from "../constructions";
 import { combineSignFeatureStructures } from "../feature-structure";
 import {
   normalizeSymptomKey,
@@ -1092,6 +1093,44 @@ function independentNeedOperand(context: HpsgClauseContext, start: number) {
   }
 }
 
+/** A wider measurement name can contain a separate administration
+ * between two conditional heads. Offer the original state as a need
+ * only when its own measured head separates it from the next marker. */
+function stateBeforeMeasurement(context: HpsgClauseContext, start: number) {
+  const signs = intrinsicConditionCandidatesAt(context, start);
+  if (signs.length < 2) return;
+  let end = 0;
+  for (const sign of signs) {
+    const guard = sign.synsem.valence.instructionCondition;
+    if (guard?.clinicalGuard && guard.clinicalCondition && guardHasMeasurement(guard.clinicalCondition))
+      end = Math.max(end, sign.span.end);
+  }
+  if (!end) return;
+  for (const sign of signs) {
+    const g = sign.synsem.valence.instructionCondition;
+    if (!g || g.clinicalGuard || g.relation !== AdviceRelation.If || g.clinicalCondition?.kind !== "state" ||
+        !g.clinicalCondition.expected || g.restrictive) continue;
+    const predicate = g.predicate;
+    if (!predicate || "operands" in predicate || g.predicateTiming || g.needCourseCandidate) continue;
+    const selected = selectedNeedOperand(predicate);
+    if (!selected) continue;
+    let head = sign.span.end;
+    if (head < context.limit && isPunctuation(normalizeTokenLower(context.tokens[head]))) head++;
+    if (head >= end) continue;
+    const action = actionMatchAt(context.tokens, head, context.options);
+    if (!action?.definition.acceptsAmount) continue;
+    for (let i = head + action.length; i < end; i++) {
+      const amount = medicationAmountAt(context, i);
+      if (!amount?.unit) continue;
+      for (let j = amount.end; j < end; j++) {
+        if (intrinsicConditionMarkerAt(context, j)?.relation === AdviceRelation.If)
+          return { sign: selected, predicate, clinicalCondition: g.clinicalCondition };
+      }
+      break;
+    }
+  }
+}
+
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1104,7 +1143,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // numerical maximum ("when pain, no more than 3 doses daily").
     const contextualLead = matchContextualPrnReasonLead(context, start);
     const guarded = isMedicationGuardMarker(context, start) && !hasSymptomOnsetPrnAt(context, start);
-    const operand = guarded && independentNeedOperand(context, start);
+    const operand = guarded && (independentNeedOperand(context, start) ?? stateBeforeMeasurement(context, start));
     if (guarded && !operand) return [];
     const leadLower = contextualLead?.canonical ?? normalizeTokenLower(lead);
     let cursor = contextualLead?.next ?? start + 1;

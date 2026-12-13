@@ -1782,6 +1782,8 @@ function intrinsicConditionSign(
     ...(calendarDayCondition ? { calendarDayCondition } : {})
   };
   const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };
+  if (!guard && clinicalCondition?.kind === "state" && clinicalCondition.expected && relation === AdviceRelation.If)
+    needOperands.set(selected.predicate, selected.sign);
   const base = lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.condition.predicate",
     tokens, synsem, score: 34 + tokens.length });
   const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);

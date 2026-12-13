@@ -17354,6 +17354,21 @@ function ownsMeasuredClocks(course: HpsgSign | undefined, origin: AdviceFrame): 
 
 type GuardLexicon = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
+/** An indication before an overt measured head can open its own
+ * command. Keep the actual marker and its alternative predicate readings
+ * until the full Method and Amount are proved by the construction. */
+function frontedIndication(starts: GuardLexicon, sign: HpsgSign): boolean {
+  const guard = sign.synsem.valence.instructionCondition;
+  if (!guard?.prnReading?.conditional || guard.relation !== AdviceRelation.If ||
+      guard.clinicalCondition?.kind !== "state" || !guard.clinicalCondition.expected) return false;
+  for (const row of starts[sign.span.end] ?? []) {
+    const next = row.sign;
+    if (next?.synsem.head.method || next?.type === "connector-sign" &&
+        next.synsem.cont.coordinationMarker?.implicit && starts[next.span.end]?.some(r => r.sign?.synsem.head.method)) return true;
+  }
+  return false;
+}
+
 /** An explicit need is a manner of the preceding administration. Its
  * conditional form also admits a bare marker and a state reading. An
  * untyped state extending inside the next measurement cannot take its
@@ -17368,7 +17383,7 @@ export function postposedNeed(starts: GuardLexicon, at: number): HpsgSign | unde
       need = sign;
     }
   }
-  if (!need) return;
+  if (!need || frontedIndication(starts, need)) return;
   const guard = need.synsem.valence.instructionCondition, end = need.span.end;
   if (!localNeed(guard?.prnReading ?? need.synsem.valence.prn, sourceRange(need))) return;
   if (guard) {
@@ -17490,6 +17505,20 @@ function guardReadings(starts: GuardLexicon, at: number, measured = false): Hpsg
         !onlyDefinedFields(sign.synsem.cont, []) || sign.synsem.nonlocal?.scopeRequirements?.length) return;
     const end = entries[0].sign!.span.end;
     if (sign.span.end !== end) {
+      // The same comparison may close a wider variable name. Retain
+      // the shorter state only if an independently marked measurement
+      // covers the right edge and the Method can open its own command.
+      if (measured && g.clinicalGuard && sign.span.end > end &&
+          entries.some(r => r.sign && r.sign.span.end === end && frontedIndication(starts, r.sign))) {
+        let independent = false;
+        for (let i = end + 1; i < sign.span.end; i++) if (starts[i]?.some(r =>
+            r.sign?.span.end === sign.span.end &&
+            r.sign.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement")) {
+          independent = true;
+          break;
+        }
+        if (independent) continue;
+      }
       // An untyped state can swallow the Method and its complements.
       // Only a complete measured derivation can displace that reading.
       const state = g.clinicalCondition;
@@ -17673,8 +17702,11 @@ export function guardedCourseRoot(
   // Keep independent Duration or locative attachment and other Time
   // scopes in the chart, even when one member closes its own Event.
   if (coordinatedBoundary && !selectedTime || selectedTime && scopeCompetitor) return;
+  // A series mixing indications and measurements must have a
+  // complete measured consequent for every predicate.
   if (members.some(m => !m.guards[0].synsem.valence.instructionCondition!.clinicalGuard) &&
-      (members.length < 2 || members.some(m => m.guards[0].synsem.valence.instructionCondition!.clinicalGuard))) return;
+      (members.length < 2 || !members[0].assemble &&
+        members.some(m => m.guards[0].synsem.valence.instructionCondition!.clinicalGuard))) return;
   const proof = alternatives ? guardedMemberDomains(context, starts, utteranceRule) : undefined;
   if (alternatives && !proof) return;
   const commands: (readonly HpsgUtteranceMember[])[] | undefined = separateChoices ? [] : undefined;
@@ -18079,14 +18111,16 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   prefix[0] = 1;
   // Keep the competing state readings until each Action has selected
   // its own indication. A later predicate must remain available in full.
-  const states = complete && !fragmentEnd &&
-    starts[0]?.[0]?.sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "state";
+  let states = false;
   let selectedEnd = 0, requiredSite = false, locative = false, need = false;
   for (let at = 0; at < limit; at++) {
     const entries = starts[at];
     if (!entries?.length) continue;
     // Only the full command proof may select the need from this row.
-    const prn = !states && at && prefix[at] && complete && !fragmentEnd && postposedNeed(starts, at);
+    const state = prefix[at] && complete && !fragmentEnd &&
+      entries.some(row => row.sign && frontedIndication(starts, row.sign));
+    if (state) states = true;
+    const prn = !state && at && prefix[at] && complete && !fragmentEnd && postposedNeed(starts, at);
     if (prn && prn.span.end <= limit) {
       rows[at] = [{ sign: prn }];
       prefix[prn.span.end] = 1;
@@ -18120,15 +18154,15 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
       if (fragmentEnd && at < fragmentEnd && end > fragmentEnd) return;
       if (!prefix[at]) continue;
       const condition = sign.synsem.valence.instructionCondition;
-      if (condition && !condition.clinicalGuard && !states) {
+      if (condition && !condition.clinicalGuard) {
         if (!guards) {
           guards = [];
           for (const entry of entries) if (entry.sign?.type === "medication-guard-phrase") guards.push(entry.sign);
         }
         if (splitsMeasurementUnit(context, sign, guards)) continue;
-        return;
+        if (!state) return;
       }
-      if (!states && condition && condition.clinicalCondition?.kind !== "measurement") return;
+      if (!state && condition && condition.clinicalCondition?.kind !== "measurement") return;
       if (condition || sign.synsem.head.dose?.actionBinding || sign.synsem.head.dose?.unit) selectedEnd = Math.max(selectedEnd, end);
       (rows[at] ??= []).push({ sign });
       prefix[end] = 1;
