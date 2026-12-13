@@ -104,7 +104,7 @@ import {
   MEDICATION_OBJECT_FILLERS,
   MEDICATION_OBJECT_MODIFIERS,
   INSTRUCTION_DURATION_UNITS,
-  OCCURRENCE_COUNT_MODIFIERS,
+  OCCURRENCE_COUNT_MODIFIERS, OCCURRENCE_COUNT_WORDS,
   PRN_LEADS,
   PRN_STANDALONE_REASON_LEADS,
   MEAL_RELATION_BY_TOKEN,
@@ -121,7 +121,7 @@ import {
 import {
   EVERY_INTERVAL_TOKENS,
   FREQUENCY_NUMBER_WORDS,
-  FREQUENCY_SIMPLE_WORDS,
+  FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS,
   followingCourseDurationHeaderAt,
   mapIntervalUnit
 } from "./hpsg/timing-lexicon";
@@ -2292,6 +2292,51 @@ function repeatDateAt(parts: Lexeme[], start: number, limit: number,
   }, rangeFor(parts, start, end, 0), sourceFor(parts, start, end, input)) };
 }
 
+/** A count and an interval can be sisters in either order. A
+ * following indication selects both on Repeat. An unguarded pair
+ * stays available to the ordinary scheduled construction. */
+function indicatedCountedCadence(
+  parts: Lexeme[], start: number, limit: number, input: string, options: ParseOptions | undefined,
+  initial: ReturnType<typeof cadenceBoundaryNominalAt>
+): { start: number; end: number; args: AdviceArgument[] } | undefined {
+  const context = { tokens: parts, options, limit };
+  const cadenceFirst = initial?.schedule.period !== undefined;
+  const at = cadenceFirst ? initial.end : start;
+  if (at >= limit) return;
+  const article = at + 1 < limit && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[at])) &&
+    OCCURRENCE_COUNT_MODIFIERS.has(key(parts[at + 1]));
+  const count = markedCountNominalAt(context, article ? at + 1 : at, true);
+  const cap = !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[at]))
+    ? maximumConstituentAt(context, at) : undefined;
+  // A trailing cardinal with an occurrence noun may stand alone.
+  // In initial position it can form a frequency with the interval.
+  const trailing = !count && !cap && cadenceFirst && at + 1 < limit && FREQUENCY_TIMES_WORDS.has(key(parts[at + 1]))
+    ? cadenceBoundaryNominalAt(context, at, true) : undefined;
+  const value = count?.value ?? trailing?.schedule.count ?? (cap?.kind === "occurrence" && !cap.period ? cap.count : undefined);
+  const after = count?.end ?? trailing?.end ?? (cap && at + cap.tokens.length);
+  if (!value || !after) return;
+  const interval = cadenceFirst ? initial : cadenceBoundaryNominalAt(context, after);
+  if (!interval || interval.unresolved || interval.eventStart !== undefined || interval.schedule.when?.length) return;
+  const end = cadenceFirst ? after : interval.end;
+  if (end >= limit || !(repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) ||
+      isExplicitPrnClauseLead(parts, end)) ||
+      registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
+  const from = cadenceFirst ? start : after;
+  const time = cadenceTimeArgument(interval.schedule, rangeFor(parts, from, interval.end, 0),
+    sourceFor(parts, from, interval.end, input));
+  if (!isCadenceArgument(time)) return;
+  const unit = key(parts[after - 1]);
+  const kind = cap ? "maximum" : count?.additional ? "additional" :
+    OCCURRENCE_COUNT_WORDS.has(unit) && !FREQUENCY_TIMES_WORDS.has(unit) ? "bounded" : undefined;
+  const i18n = occurrenceCountLabels(value, kind);
+  const bound: AdviceArgument = {
+    role: AdviceArgumentRole.Time, text: sourceFor(parts, at, after, input),
+    span: rangeFor(parts, at, after, 0), authoredPhrase: true, i18n, normalized: i18n.en,
+    quantity: cap ? { value, comparator: "<=" } : { value }
+  };
+  return { start, end, args: [time, bound] };
+}
+
 /** A count or a cadence with a governed complement quantifies the
  * indicated Repeat. A course can precede or follow the event. */
 function indicatedRepeatTiming(
@@ -2300,6 +2345,10 @@ function indicatedRepeatTiming(
   const date = repeatDateAt(parts, start, limit, dates?.get(parts[start].sourceStart), input, options);
   const at = date?.end ?? start;
   const nominal = cadenceBoundaryNominalAt({ tokens: parts, options, limit }, at, true);
+  if (!date) {
+    const pair = indicatedCountedCadence(parts, start, limit, input, options, nominal);
+    if (pair) return pair;
+  }
   if (!date && !nominal || nominal && (nominal.end > limit || nominal.end === limit && !nominal.schedule.count ||
       nominal.unresolved || nominal.eventStart !== undefined ||
       nominal.schedule.when?.length)) return;

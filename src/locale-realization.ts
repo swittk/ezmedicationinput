@@ -63,11 +63,11 @@ export function joinLocalizedTokens(locale: string | undefined, parts: Array<str
   return parts.filter((part): part is string => Boolean(part?.length)).join(separator);
 }
 
-/** An exact repetition count has no implied calendar period. */
-export function occurrenceCountLabels(count: number): Record<string, string> {
+/** A repetition count has no implied calendar period. */
+export function occurrenceCountLabels(count: number, kind?: "bounded" | "additional" | "maximum"): Record<string, string> {
   const labels: Record<string, string> = {};
   const patterns: Record<string, Record<string, string>> = source.occurrenceCount;
-  const templates = patterns[count] ?? patterns.other;
+  const templates = kind ? patterns[count === 1 ? kind + "One" : kind] : patterns[count] ?? patterns.other;
   for (const locale of Object.keys(templates))
     labels[locale] = renderLocaleTemplate(templates[locale], { count: String(count) });
   return labels;

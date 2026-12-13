@@ -2798,15 +2798,19 @@ export function durationNominalAt(
  * count, not the inherited Amount. Require a complete adjacent cadence
  * and the same Repeat governor in either order. */
 function additionalRepeatCountAt(
-  context: QuantityLexicalContext, start: number
-): { end: number; headed: boolean; value: number } | undefined {
+  context: QuantityLexicalContext, start: number, selectedRepeat: boolean
+): { end: number; headed: boolean; value: number; additional: true } | undefined {
   const tokens = context.tokens;
   if (!quantityTokenAvailable(context, start + 2) || !quantityTokenAvailable(context, start + 1) ||
-      !OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start + 1])) ||
       !OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(tokens[start + 2]))) return;
-  const value = exactCountCardinalValue(tokens[start]);
+  const fronted = selectedRepeat && OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start]));
+  if (!fronted && !OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start + 1]))) return;
+  const value = exactCountCardinalValue(tokens[fronted ? start + 1 : start]);
   if (value === undefined) return;
   const end = start + 3;
+  // The action lexicon already selected the governing Repeat. Its
+  // direct Object can intervene. The caller checks the adjacent cadence.
+  if (selectedRepeat) return { end, headed: true, value, additional: true };
   for (let i = start - 1; i >= 0; i--) {
     const token = tokens[i];
     const governor = resolveMedicationInstructionAction(normalizeTokenLower(token), context.options);
@@ -2815,15 +2819,15 @@ function additionalRepeatCountAt(
     if (i + 1 === start
       ? closedCadenceNominalEnd(context, end) === undefined
       : closedCadenceNominalEnd({ ...context, limit: start }, i + 1) !== start) return;
-    return { end, headed: true, value };
+    return { end, headed: true, value, additional: true };
   }
   return;
 }
 
 /** The marked occurrence quantity is shared by its sign and lexical valence.
  * A range remains unresolved; the caller that selects it owns consumption. */
-export function markedCountNominalAt(context: QuantityLexicalContext, start: number): {
-  end: number; headed: boolean; value?: number; unresolvedRange?: true;
+export function markedCountNominalAt(context: QuantityLexicalContext, start: number, selectedRepeat = false): {
+  end: number; headed: boolean; value?: number; unresolvedRange?: true; additional?: true;
 } | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   const lower = normalizeTokenLower(context.tokens[start]);
@@ -2831,7 +2835,7 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
   // A total that requires an occurrence noun cannot govern a bare
   // numeral, a medication amount or a recurring frequency.
   const total = lexicalClasses.occurrenceTotalHeads.indexOf(lower) >= 0;
-  if (!headed && !total && !COUNT_MARKER_TOKENS.has(lower)) return additionalRepeatCountAt(context, start);
+  if (!headed && !total && !COUNT_MARKER_TOKENS.has(lower)) return additionalRepeatCountAt(context, start, selectedRepeat);
   const article = headed && context.tokens[start + 1] &&
     EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
   const valueIndex = start + (article ? 2 : 1);
@@ -2853,7 +2857,8 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
     ? { end: numericEnd + (hasModifier ? 3 : 2), headed, unresolvedRange: true } : undefined;
   if (!valueToken || value === undefined || value <= 0 || !Number.isInteger(value) ||
       headed && !occurrence) return undefined;
-  return { end: occurrence ? valueIndex + (hasModifier ? 3 : 2) : valueIndex + 1, headed, value };
+  if (occurrence && hasModifier) return { end: valueIndex + 3, headed, value, additional: true };
+  return { end: valueIndex + (occurrence ? 2 : 1), headed, value };
 }
 
 export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
