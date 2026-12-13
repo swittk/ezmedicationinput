@@ -4234,6 +4234,16 @@ function separateRecipientEvent(
         local.source.end <= prior.sourceRange.end && local.representation === "instruction" &&
         local.owner.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.start === local.source.start &&
           arg.span.end === local.source.end))) return true;
+  // Two branches can share a course while each site selects its own
+  // Activity. An earlier signed window with a different relation
+  // prevents the later window from distributing over both branches.
+  if (left && right && prior.choice && current.choice && prior.choice.groupId === current.choice.groupId &&
+      prior.choice.branchId !== current.choice.branchId && !prior.choice.nested && !current.choice.nested &&
+      prior.phase === current.phase && left.span.end <= right.span.start && right.span.end <= event.source.start &&
+      event.timing?.schedule.activityTiming?.length && event.daughters.length === 1 &&
+      a.cont.eventSelections?.some(local => local.owner && selectedActionOrigin(local.owner) === selectedActionOrigin(left) &&
+        local.source.end <= prior.sourceRange.end && local.timing?.schedule.activityTiming?.length &&
+        local.daughters.length === 1 && local.daughters[0].relation !== event.daughters[0].relation)) return true;
   if (!a.head.dose || !b.head.dose || a.head.dose.defaulted || b.head.dose.defaulted ||
       prior.choice || current.choice || prior.phase !== current.phase) return false;
   const from = doseSource(memberSigns.get(prior)!), to = doseSource(memberSigns.get(current)!);
@@ -4861,6 +4871,29 @@ function preparedProcedure(s: HpsgSynsem): boolean {
     (!binding.administration || selectedActionOrigin(binding.administration) === selectedActionOrigin(owner));
 }
 
+/** A branch can open with a Site-bearing procedure and project either
+ * that Site or the final application's. Each intervening conjunct must
+ * have its own direct Site and the original overt link to the next. */
+export function compoundRecipientOrigin(member: HpsgUtteranceMember): AdviceFrame | undefined {
+  const v = member.synsem.valence, actions = v.instructionActions, links = v.instructionCoordinations;
+  if (!actions || actions.length < 2 || links?.length !== actions.length - 1 || v.patientInstruction ||
+      actions[0].span.start !== member.sourceRange.start ||
+      actions[0] !== v.site?.actionOwner && actions[actions.length - 1] !== v.site?.actionOwner) return;
+  const first = selectedActionOrigin(actions[0]);
+  if (first.args.length !== 1 || first.args[0].role !== AdviceArgumentRole.Site ||
+      actions[0].args.indexOf(first.args[0]) < 0) return;
+  for (let i = 0; i < links.length; i++) {
+    const link = links[i], left = actions[i], right = actions[i + 1];
+    if (left.polarity || left.modality || right.polarity || right.modality ||
+        !right.args.some(arg => arg.role === AdviceArgumentRole.Site) ||
+        link.implicit || link.coordination !== "conjunction" ||
+        selectedActionOrigin(link.left) !== selectedActionOrigin(left) ||
+        selectedActionOrigin(link.right) !== selectedActionOrigin(right) ||
+        left.span.end > link.sourceRange.start || link.sourceRange.end > right.span.start) return;
+  }
+  return first;
+}
+
 function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): number {
   if (!u || u.pending || u.mealPattern || u.members.length < 3 || u.links.length !== u.members.length - 1) return 0;
   const first = u.members[0], last = u.members[u.members.length - 1];
@@ -4893,17 +4926,21 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
       (edge.kind === "coordination" || edge.kind === "independent") && localPreparationStep(member) :
       edge.kind === "sequence" && (!choice || localPreparationStep(member)));
     const target = member.synsem.valence.site?.actionOwner;
+    // A transition can also open an entire coordinated choice branch.
+    const compound = i === 1 && choice && current &&
+      (edge.implicit ? edge.kind === "coordination" || edge.kind === "independent" : edge.kind === "sequence") &&
+      compoundRecipientOrigin(member);
     // A later explicitly measured application can follow an undosed
     // recipient without consuming the prepared Amount itself.
     const measured = (consumed || i >= 2 && !choice && u.members[2].synsem.head.method?.applicationVerb &&
       (i > 2 && localProcedureObject(u.members[1]) || frontedProcedureTime(u.members[1]))) &&
       localMeasuredApplication(member.synsem);
     if (!step && !!current !== choice || member.allowance || !target ||
-        !measured && !selectedRecipient(member.synsem) || target.span.start !== member.sourceRange.start &&
+        !measured && !selectedRecipient(member.synsem) || !compound && target.span.start !== member.sourceRange.start &&
           !(step && !choice && edge.kind === "sequence" && !edge.implicit && frontedProcedureTime(member)) &&
           !(edge.kind === "coordination" && sharedRecipientPosition(u.members[i - 1], member)) ||
         edge.from !== i - 1 || edge.to !== i ||
-        edge.condition || !(step || !edge.implicit && edge.kind === link && !edge.phaseBoundary)) return 0;
+        edge.condition || !(step || compound || !edge.implicit && edge.kind === link && !edge.phaseBoundary)) return 0;
   }
   // A postposed Activity between two separately timed recipients is
   // local to the first. An unowned copy on the earlier preparation

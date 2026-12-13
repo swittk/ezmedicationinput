@@ -107,6 +107,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
+  compoundRecipientOrigin,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
@@ -5882,9 +5883,18 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     }
     const firstEvent = joint && alternative && terminals.length ? localActivity(left.end) : undefined;
     const lastEvent = firstEvent && !linkedOwners.length ? localActivity(right.end) : undefined;
-    // A further qualifier can still extend this Event or observe
-    // another attachment. Retain its full competition.
-    const localEnd = firstEvent && lastEvent && lastEvent.phrase.span.end === limit &&
+    // An independently signed course can follow both local Activities.
+    // Keep the duration available to the whole choice and join the
+    // alternatives only after the second head has selected its own Event.
+    const course = lastEvent && starts[lastEvent.phrase.span.end]?.some(({ sign }) => {
+      if (sign?.type !== "schedule-sign" || sign.span.end !== limit || sign.warnings?.length ||
+          !sign.synsem.head.schedule?.duration || !sign.synsem.head.schedule.durationUnit) return false;
+      const ranges = sign.synsem.valence.temporal?.durations;
+      return ranges?.length === 1 && ranges[0].kind === "duration" && ranges[0].introducer &&
+        ranges[0].sourceRange.start === tokens[sign.span.start].sourceStart &&
+        ranges[0].sourceRange.end === tokens[limit - 1].sourceEnd;
+    });
+    const localEnd = firstEvent && lastEvent && (lastEvent.phrase.span.end === limit || course) &&
       firstEvent.phrase.span.end === cut &&
       firstEvent.event.daughters[0].relation !== lastEvent.event.daughters[0].relation
       ? lastEvent.phrase.span.end : undefined;
@@ -6820,10 +6830,16 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         if (row.some(({ sign }) => sign?.synsem.cont.coordinationMarker)) break;
         continue;
       }
-      if (!owner.args.some(arg => arg.span && arg.role !== AdviceArgumentRole.Manner) ||
-          owner.args.some(arg => arg.role === AdviceArgumentRole.Site && next.args.some(other =>
-            other.role === arg.role && (arg.conceptId && arg.conceptId === other.conceptId ||
-              codingEquivalent(arg.coding, other.coding))))) break;
+      if (!owner.args.some(arg => arg.span && arg.role !== AdviceArgumentRole.Manner)) break;
+      // Repeated anatomy need not imply a shared argument. An overt
+      // conjunction and two disjoint authored Sites distinguish the
+      // two occurrences even when their concepts or codes coincide.
+      const link = connector?.synsem.cont.coordinationMarker;
+      if (owner.args.some(arg => arg.role === AdviceArgumentRole.Site && next.args.some(other =>
+          other.role === arg.role && (arg.conceptId && arg.conceptId === other.conceptId ||
+            codingEquivalent(arg.coding, other.coding)) &&
+          !(link?.coordination === "conjunction" && !link.implicit && arg.span && other.span &&
+            arg.span.end <= activity.event.source.start && link.sourceRange && link.sourceRange.end <= other.span.start)))) break;
       // Two overtly coordinated Actions with their own Events can
       // project a single member. Retain the exact marker and second
       // Event for the same adjacent pair, in source order.
@@ -7108,8 +7124,10 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
         // A procedural Method with its own Site can start the next
         // member instead. Require the selected origin on that Site and
         // the same transition that delimited the measured preparation.
-        const edge = u.links[0], owner = u.members[1]?.synsem.valence.site?.actionOwner;
-        return !!(index === steps.length && owner && selectedActionOrigin(owner) === next &&
+        const edge = u.links[0], member = u.members[1];
+        const owner = member?.synsem.valence.site?.actionOwner;
+        return !!(index === steps.length && owner &&
+          (selectedActionOrigin(owner) === next || compoundRecipientOrigin(member) === next) &&
           (edge?.kind === "sequence" || edge?.implicit) &&
           edge.sourceRange.start === (following === end ? context.tokens[end - 1].sourceEnd : context.tokens[end].sourceStart) &&
           edge.sourceRange.end === (following === end ? context.tokens[end].sourceStart : context.tokens[following - 1].sourceEnd));
