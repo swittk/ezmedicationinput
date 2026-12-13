@@ -89,3 +89,64 @@ it("leaves a provider's independently authorized bedtime administration intact",
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(9);
   }
 });
+
+it.each([
+  ["2 tablets of Koryl", "every 6 hours at bedtime if needed"],
+  ["2 tablets of Koryl", "every 6 hours if needed at bedtime"],
+  ["2 tablets of Koryl", "daily at bedtime if needed"],
+  ["2 tablets of Koryl", "daily if needed at bedtime"],
+  ["2 tablets of Koryl", "daily at bedtime if pain persists for 3 days"],
+  ["2 tablets of Koryl", "daily at bedtime if dizzy"],
+  ["2 tablets of Koryl", "daily at bedtime PRN for 3 days"],
+  ["Koryl 2 tablets", "twice daily with milk PRN"],
+  ["2 mL of Koryl", "twice daily before meals PRN"],
+  ["2 เม็ด ของ Koryl", "วันละครั้ง ก่อนนอน ถ้าจำเป็น"],
+  ["Koryl 2 เม็ด", "วันละครั้ง ก่อนนอน PRN"]
+])("keeps the unknown measured product under review in %s %s", (object, tail) => {
+  const lead = object.includes("เม็ด") ? "กิน 1 เม็ดทันที, กินซ้ำ " : "Take 1 tablet now, repeat ";
+  for (const dosage of views(lead + object + " " + tail)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(stage => stage.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0], graph = row.syntax!.instructionGraph!;
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    const args = graph.actions[0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: object });
+    expect(args.slice(1, 3).map(arg => arg.role)).toEqual(["time", tail.includes("milk") ? "substance" : "time"]);
+    if (tail.includes("PRN"))
+      expect(args.find(a => a.role === "manner")).toMatchObject({ text: "PRN", asNeeded: true });
+    else expect(graph.relations?.find(r => r.kind === "if")?.toActionIndex).toBe(0);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([false, true])("respects the provider's amount license on a timed product (%s)", acceptsAmount => {
+  const options = { instructionActionMap: { retake: { ...retake, definesDose: false, acceptsAmount } } };
+  for (const dosage of views("Take 1 tablet now, retake 2 tablets of Koryl every 6 hours at bedtime if needed", options)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.syntax!.instructionGraph!.actions[0].args[0]).toMatchObject({ role: "object", text: "2 tablets of Koryl" });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (acceptsAmount) expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it.each([
+  ["2", "twice daily in the morning PRN", "morning", "73775008", "ตอนเช้า"],
+  ["2 tablets of Koryl", "daily at bedtime if needed", "bedtime", "21029003", "นอน"],
+  ["2 tablets of Koryl", "daily if needed at bedtime", "bedtime", "21029003", "นอน"]
+])("preserves the selected event and uncertain amount in repeat %s %s", (object, tail, conceptId, code, th) => {
+  for (const dosage of views("Take 1 tablet now, repeat " + object + " " + tail)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0], graph = row.syntax!.instructionGraph!;
+    expect(graph.primaryOwnership?.unresolvedFollowUpDose).toBe(true);
+    const args = graph.actions[0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: object });
+    expect(args[0].quantity).toBeUndefined();
+    expect(args[2]).toMatchObject({ role: "time", conceptId, coding: { code }, codings: [{ code }], i18n: { th } });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
