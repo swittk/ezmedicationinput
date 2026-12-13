@@ -5088,14 +5088,42 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         }
       }
     }
+    function anatomicalObject(start: number, end: number): AdviceArgument | undefined {
+      const direct = argumentFromParts(parts, start, end, input, AdviceArgumentRole.Result, options);
+      if (direct?.role === AdviceArgumentRole.Site) {
+        args.push({ ...direct, span: rangeFor(parts, start, end, c.offset) });
+      } else if (direct && !hasAdviceArgumentFacts(direct)) {
+        // Preserve complete terminology entries ahead of a shorter analysis.
+        const manner = terminalMannerArgument(parts, start + 1, end, input, c.offset, options);
+        if (manner) {
+          const site = argumentFromParts(parts, start, manner.start, input, undefined, options);
+          if (site?.role === AdviceArgumentRole.Site)
+            args.push({ ...site, span: rangeFor(parts, start, manner.start, c.offset) }, manner.argument);
+        }
+      }
+      return direct;
+    }
     const locative = c.relIndex >= siteStart && c.relIndex < segmentEnd &&
       relationHasSemanticClass(c.relation, "locative");
     if (args.length || locative) {
       const locationStart = locative ? c.relIndex + 1 : siteStart;
       if (locationStart < segmentEnd) {
-        pushArgument(args, governedActionComplement(argumentFromParts(
-          parts, locationStart, segmentEnd, input, AdviceArgumentRole.Site, options
-        ), locative ? c.relation : undefined, rangeFor(parts, locationStart, segmentEnd, c.offset)));
+        const location = argumentFromParts(parts, locationStart, segmentEnd, input, AdviceArgumentRole.Site, options);
+        // A locative governor can instead introduce a clock. Keep a
+        // registered location intact. Only complete clocks can close the
+        // direct anatomical nominal and any final Manner on their left.
+        if (locative && location && !hasAdviceArgumentFacts(location) &&
+            relationHasGrammarFeature(c.relation, "timeComplement")) {
+          const times = timeArgumentsFromParts(parts, locationStart, segmentEnd,
+            input, c.offset, c.relation, c.relationTargetEnd, options, true, true);
+          if (times?.every(isClockTimeArgument)) {
+            if (siteStart < c.relIndex) anatomicalObject(siteStart, c.relIndex);
+            if (siteStart === c.relIndex || args.some(arg => arg.role === AdviceArgumentRole.Site))
+              return { args: parsedArgs(...args, ...times, c.duration) };
+          }
+        }
+        pushArgument(args, governedActionComplement(location,
+          locative ? c.relation : undefined, rangeFor(parts, locationStart, segmentEnd, c.offset)));
       }
       return { args };
     }
@@ -5105,18 +5133,7 @@ const RESULT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       partIndexForAbsoluteSourceStart(parts, c.duration.span.start, c.offset);
     const end = governedResult ? c.relIndex : durationStart ?? segmentEnd;
     if (end > argumentStart) {
-      direct = argumentFromParts(parts, argumentStart, end, input, AdviceArgumentRole.Result, options);
-      if (direct?.role === AdviceArgumentRole.Site) {
-        args.push({ ...direct, span: rangeFor(parts, argumentStart, end, c.offset) });
-      } else if (direct && !hasAdviceArgumentFacts(direct)) {
-        // Preserve complete terminology entries ahead of a shorter analysis.
-        const manner = terminalMannerArgument(parts, argumentStart + 1, end, input, c.offset, options);
-        if (manner) {
-          const site = argumentFromParts(parts, argumentStart, manner.start, input, undefined, options);
-          if (site?.role === AdviceArgumentRole.Site)
-            args.push({ ...site, span: rangeFor(parts, argumentStart, manner.start, c.offset) }, manner.argument);
-        }
-      }
+      direct = anatomicalObject(argumentStart, end);
       if (args.length) {
         if (governedResult) pushArgument(args, retainResultGovernor(argumentFromParts(
           parts, resultStart, resultEnd, input, AdviceArgumentRole.Result, options)));
