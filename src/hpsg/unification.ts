@@ -4235,6 +4235,40 @@ export function signedEventTime(event: HpsgEventSelection): boolean {
     event.timing?.arguments.length === 1 && event.timing.arguments[0].role === AdviceArgumentRole.Time;
 }
 
+/** A procedural nominal selects a complete local calendar even before
+ * a predicate arrives. A separate dose reading stays available for
+ * a measured nominal unless the provider excludes that reading. */
+function proceduralRepeatWindow(
+  sign: HpsgSign, restriction: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem,
+  context: HpsgUnificationContext
+) {
+  const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
+  if (!schedule?.sourceRanges?.length || target.head.dose || target.valence.temporal ||
+      calendar.head.method || calendar.head.dose || calendar.valence.prn || calendar.valence.site ||
+      calendar.valence.instructionActions || calendar.cont.clinicalAdjunct || calendar.cont.coordinationMarker ||
+      calendar.cont.instructionRelationMarkers?.length || calendar.cont.eventSelections?.length || !context.sourceText) return;
+  const frame = target.valence.instructionActions![0];
+  const window = repeatWindow(calendar, frame);
+  if (!window || window.cadence || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      context.sourceText(frame.span.end, schedule.sourceRanges[0].start).trim() ||
+      window.edge !== restriction.tokens[restriction.tokens.length - 1].sourceEnd) return;
+  if (temporal) for (const key of Object.keys(temporal)) {
+    if (key !== "independentPhaseOrigin" && key !== "durations" && key !== "recurrenceRanges" &&
+        temporal[key as keyof typeof temporal] !== undefined) return;
+  }
+  const definition = frameActionDefinition(frame, context.options);
+  const nominal = repeatCadenceNominal(frame)!;
+  if (definition?.definesDose || definition?.definesDose !== false &&
+      completeRepeatMeasure(nominal.span!, sign, context)) return;
+  const completed = localRepeatTime({ ...target, head: { ...target.head, schedule } },
+    frame, window.edge, context.sourceText, window);
+  if (completed) return {
+    target: publishSelectedActionOccurrences(target, target.head.method, [completed]),
+    calendar: { ...calendar, head: { ...calendar.head, schedule: undefined },
+      valence: { ...calendar.valence, temporal: undefined } }
+  };
+}
+
 /** An adjacent complete calendar phrase fills its selected Action's Time.
  * Medication withholding retains its target operation; an ordinary procedure
  * owns the same authored constituent without conditioning another Dose. */
@@ -4273,6 +4307,11 @@ function selectedActionCalendarDaughters(
         postposed.end === calendarSign.span.end)
       return { target, calendar: { ...calendar, cont: { ...calendar.cont,
         eventSelections: [{ ...postposed, owner }] } } };
+    if (schedule && targetSign.span.end === calendarSign.span.start && !target.head.schedule &&
+        target.valence.instructionActions?.length === 1 && timedNominalRepeat(target.valence.instructionActions[0])) {
+      const pair = proceduralRepeatWindow(targetSign, calendarSign, target, calendar, context);
+      if (pair) return pair;
+    }
     const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
       !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit
         ? temporal.durations[0].sourceRange : undefined;
@@ -9581,9 +9620,11 @@ function procedureCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean
     right.cont.eventSelections?.length === 1 && signedEventTime(right.cont.eventSelections[0]) ||
     right.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For;
   const point = clock || right.valence.temporal?.eventAnchors?.[0]?.bare;
-  return Boolean((restriction || point) && left.valence.instructionActions?.some(frame =>
-    restriction && frame.polarity === AdvicePolarity.Negate || point &&
-      timedProcedurePoint(frame, left)));
+  const window = schedule?.phaseStartReference || schedule?.calendarEvents?.length ||
+    schedule?.boundsStart || schedule?.boundsEnd;
+  return Boolean((restriction || point || window) && left.valence.instructionActions?.some(frame =>
+    restriction && frame.polarity === AdvicePolarity.Negate || point && timedProcedurePoint(frame, left) ||
+      window && timedNominalRepeat(frame)));
 }
 
 /** Required typed operand classes of the existing schedule refinement constructors. */
