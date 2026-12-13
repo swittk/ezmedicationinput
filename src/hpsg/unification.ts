@@ -10838,11 +10838,18 @@ function finalizeCombinedSynsem(
   // selected coordination. Its recurrence may attach before or after
   // that boundary, but neither order licenses a positive Dose.
   const signed = synsem.valence.instructionActions;
-  if (signed && signed.length > 1 && selectedRight.valence.temporal?.independentCadence &&
-      !selectedLeft.head.schedule && synsem.head.schedule && !synsem.valence.prn &&
-      !synsem.cont.condition && !synsem.cont.scopedAdministrations?.length &&
-      (!synsem.head.dose || synsem.head.dose.attachmentClass === "procedure") &&
-      signed.every(frame => frame.polarity === AdvicePolarity.Negate)) {
+  const signedCadence = signed && signed.length > 1 && selectedRight.valence.temporal?.independentCadence &&
+    !selectedLeft.head.schedule && synsem.head.schedule &&
+    (!synsem.head.dose || synsem.head.dose.attachmentClass === "procedure") &&
+    signed.every(frame => frame.polarity === AdvicePolarity.Negate);
+  // A predicate already closed on the complete prohibition cannot
+  // expose a new administration for its following cadence. The cadence
+  // must first fill the directive's Time, then the predicate can close.
+  if (signedCadence && synsem.cont.scopedAdministrations?.some(({ condition }) =>
+      condition.frames.length === signed.length && condition.frames.every((frame, i) =>
+        selectedActionOrigin(frame) === selectedActionOrigin(signed[i])))) return undefined;
+  if (signedCadence && !synsem.valence.prn &&
+      !synsem.cont.condition && !synsem.cont.scopedAdministrations?.length) {
     const owner = signed[signed.length - 1];
     const link = selectedActionLink(synsem, signed[signed.length - 2], owner);
     // A nonfinite list member that actually owns a measured Amount
