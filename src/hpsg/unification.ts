@@ -5,6 +5,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
+import { isClockTimeArgument } from "./action-complements";
 import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
@@ -4215,6 +4216,42 @@ function signedActivity(s: HpsgSynsem, frame: AdviceFrame): boolean {
       (d.explicit || frame.polaritySource === "shared"));
 }
 
+/** A position immediately following a signed cadence belongs on this
+ * side of a sentence boundary. It can be selected as an argument of
+ * the next predicate or as an independent modifier of its Dose. */
+function calendarAcrossDirective(
+  s: HpsgSynsem, frame: AdviceFrame, tokens: HpsgSign["tokens"], cadence: boolean
+): boolean {
+  const actions = s.valence.instructionActions;
+  if (!actions || actions.length < 2) return false;
+  const t = s.valence.temporal;
+  const next = tokens.find(token => token.sourceStart >= frame.span.end);
+  if (!next) return false;
+  const frequency = cadence ? undefined : t?.recurrenceRanges?.find(range => range.start === next.sourceStart);
+  const first = cadence ? next : frequency && tokens.find(token => token.sourceStart >= frequency.end);
+  if (!first) return false;
+  const start = first.sourceStart;
+  const introduced = CLOCK_LEAD_TOKENS.has(first.canonical ?? first.lower) ||
+    resolveAdviceRelationSurface(normalizeTokenLower(first)) === AdviceRelation.On
+    ? tokens[first.index + 1]?.sourceStart : undefined;
+  for (const other of actions) {
+    if (other === frame || other.span.end <= start) continue;
+    const head = intrinsicActionDirective(other)?.head;
+    if (!head || head.start <= start) continue;
+    const displaced = (range: { start: number; end: number }) =>
+      (range.start === start || range.start === introduced) && range.end < head.start &&
+      sentenceBoundaryBetween({ tokens }, range.end, head.start);
+    if (other.args.some(a => a.span && isClockTimeArgument(a) && displaced(a.span)) ||
+        t?.constraints?.some(c => c.owner === other && c.value.dayOfWeek?.length && displaced(c.sourceRange)))
+      return true;
+    const bound = s.head.dose?.actionBinding;
+    if (bound && selectedActionOrigin(bound.administration ?? bound.frame) === selectedActionOrigin(other) &&
+        (t?.clocks?.some(c => !c.owner && displaced(c.sourceRange)) ||
+         t?.constraints?.some(c => !c.owner && c.value.dayOfWeek?.length && displaced(c.sourceRange)))) return true;
+  }
+  return false;
+}
+
 /** A separate Activity prohibition cannot add a new clock or cadence to
  * an earlier scheduled dose or create a dose of its own. The same local
  * obligation survives when a closing condition owns the outer phrase. */
@@ -4222,14 +4259,15 @@ export function displacedActivitySchedule(s: HpsgSynsem, tokens: HpsgSign["token
   const schedule = s.head.schedule, ranges = schedule?.sourceRanges;
   if (schedule?.unresolvedClock || !ranges?.length) return false;
   return !!s.valence.instructionActions?.some(frame => {
-    if (s.head.dose && s.head.dose.attachmentClass !== "procedure" &&
-        !ranges.some(range => range.end <= frame.span.start)) return false;
     const measured = frame.polarity === AdvicePolarity.Negate && !frame.modality &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
       s.valence.instructionDirectives?.some(d =>
         d.frame === frame && !d.dependent && (d.explicit || frame.polaritySource === "shared"));
     const cadence = frame.args.some(isCadenceArgument);
     if (!measured && !signedActivity(s, frame)) return false;
+    if (calendarAcrossDirective(s, frame, tokens, cadence)) return true;
+    if (s.head.dose && s.head.dose.attachmentClass !== "procedure" &&
+        !ranges.some(range => range.end <= frame.span.start)) return false;
     // A relative Clock can close over the cadence before its Action is
     // coordinated. That intervening daughter still needs a local owner.
     if (!cadence && frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
