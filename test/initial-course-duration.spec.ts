@@ -332,3 +332,46 @@ it.each([
     expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(1);
   }
 });
+
+it.each([
+  ["On day 4 take 1 tablet twice daily", "en", 4, 2],
+  ["วันที่ 4 รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง", "th", 4, 2],
+  ["On day 4, take 1 tablet at 08:00 and 1 tablet at 19:00", "en", 4, 2],
+  ["On day 2 take 2 tablets at 8 am", "en", 2, 2],
+  ["On day 1 take 2 tablets daily", "en", 1, 2]
+] as const)("bounds every selected occurrence inside its treatment day in %s", (source, locale, day, total) => {
+  const parsed = parseSig(source, { locale });
+  for (const text of [parsed.shortText, parsed.longText]) expect(text).toContain(String(day));
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const due = nextDueDosesDetailed(dosage, { ...query, limit: 10 });
+    expect(due).toHaveLength(day === 4 ? 2 : 1);
+    for (const event of due) expect(event.time.slice(0, 10)).toBe("2027-01-0" + day);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("Day " + day + ":");
+    expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain("วันที่ " + day + ":");
+  }
+});
+
+it("retains a whole bounded week after a one-week gap", () => {
+  for (const dosage of views("On week 2 take 1 tablet daily")) {
+    const q = { ...query, durationValue: 21, limit: 20 };
+    const due = nextDueDosesDetailed(dosage, q);
+    expect(due).toHaveLength(7);
+    expect(due[0].time.slice(0, 10)).toBe("2027-01-08");
+    expect(due[6].time.slice(0, 10)).toBe("2027-01-14");
+    expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(7);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("Days 8–14");
+  }
+});
+
+it("keeps a direct procedure's day index separate from dose quantity under an overt cadence", () => {
+  for (const dosage of views("On day 4 rinse the mouth twice daily")) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.amounts?.length ?? 0).toBe(0);
+    expect(nextDueDosesDetailed(dosage, query).map(due => due.time.slice(0, 10)))
+      .toEqual(["2027-01-04", "2027-01-04"]);
+    expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+});
