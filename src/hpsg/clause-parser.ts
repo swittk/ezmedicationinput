@@ -7130,6 +7130,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   independentMembers(context, starts, grammar, partial) {
     const native = nativePhraseGrammar(context, grammar);
+    // A complete set of measured commands can contain a smaller
+    // temporal coordination. Resolve the full predicate scopes first.
+    const guarded = starts[0]?.[0]?.sign?.type === "medication-guard-phrase";
+    const admitted = guarded && !partial && !native
+      ? admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, false,
+        rows => guardedCourseRoot(context, rows, UNIFY_ADJACENT, UTTERANCE_RULE,
+          boundary => measuredConsequent(context, rows, boundary, UNIFY_ADJACENT, UTTERANCE_RULE)))
+      : undefined;
+    if (admitted && "span" in admitted) return admitted;
     if (native || nativeProductions(grammar) && isNativeUnificationContext(context.deps) &&
         nativeOutsideAction() && nativeDependencyOptions(context, "action")) {
       const coordinated = coordinatedDaughterDomains(context, starts, native ? UNIFY_ADJACENT : undefined);
@@ -7184,14 +7193,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const preface = procedureBeforeAdministration(context, starts);
       if (preface) return preface;
     }
-    if (starts[0]?.[0]?.sign?.type === "medication-guard-phrase") {
-      if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
-        return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts) ??
-          admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, true);
-      return admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, false,
-        rows => guardedCourseRoot(context, rows, UNIFY_ADJACENT, UTTERANCE_RULE,
-          boundary => measuredConsequent(context, rows, boundary, UNIFY_ADJACENT, UTTERANCE_RULE)));
-    }
+    if (guarded && native)
+      return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts) ??
+        admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, true);
+    return admitted;
   },
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||

@@ -17213,7 +17213,8 @@ function closedMeasurementFrame(frame: AdviceFrame): boolean {
         arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Object &&
         arg.role !== AdviceArgumentRole.Result || arg.relation && arg.relation !== AdviceRelation.Until &&
         arg.relation !== AdviceRelation.For && (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
-          arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After)) return false;
+          arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After &&
+          arg.relation !== AdviceRelation.On)) return false;
   }
   return true;
 }
@@ -17242,12 +17243,11 @@ function closedMeasurementDaughter(sign: HpsgSign, interior: boolean): boolean {
   }
   const syntax = cont.eventSyntax;
   if (syntax?.kind === "head") {
-    // A locative preposition internal to a signed comparison is not
-    // a directional offset or a Material governor. Its local readings
-    // still enter the ordinary chart.
+    // Locative heads also introduce signed Times. Only the complete
+    // Event proof may consume them when they are outside a comparison.
     for (const h of syntax.heads) if (h.relation && h.relation !== AdviceRelation.Before && h.relation !== AdviceRelation.After ||
-        h.quantity || h.nominalRelation && (!interior || h.nominalRelation !== AdviceRelation.On) ||
-        h.argumentRelation && (!interior || h.argumentRelation !== AdviceRelation.On)) return false;
+        h.quantity || h.nominalRelation && h.nominalRelation !== AdviceRelation.On ||
+        h.argumentRelation && h.argumentRelation !== AdviceRelation.On) return false;
   } else if (syntax?.kind === "nominal") {
     const n = syntax.nominal;
     if (n.action || n.actionSynsem || n.temporalActivity || n.adjuncts || n.locations) return false;
@@ -17328,7 +17328,7 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
         return;
       }
       if (condition && condition.clinicalCondition?.kind !== "measurement") return;
-      if (condition || sign.synsem.head.dose?.actionBinding) selectedEnd = Math.max(selectedEnd, end);
+      if (condition || sign.synsem.head.dose?.actionBinding || sign.synsem.head.dose?.unit) selectedEnd = Math.max(selectedEnd, end);
       (rows[at] ??= []).push({ sign });
       prefix[end] = 1;
     }
