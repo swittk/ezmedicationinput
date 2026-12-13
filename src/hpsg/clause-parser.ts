@@ -948,7 +948,20 @@ function detachedPostposedCondition(
   // A fronted guard or prohibition constrains its own consequent.
   // A later command remains available to the partial utterance even
   // when its own predicate can only close in a separate constituent.
-  if (!target || target.start >= guardEnd) return false;
+  if (!target) return false;
+  if (target.start >= guardEnd) {
+    // Two signed commands can still owe allocation of a selected
+    // calendar. A fragment cannot detach the predicate of the last one
+    // and leave that restriction without a recipient. An already bound
+    // calendar remains independent of the following command.
+    const prior = actions[actions.length - 2];
+    const selector = synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (!prior || prior.polarity !== AdvicePolarity.Negate || last.polarity !== AdvicePolarity.Negate ||
+        selector?.allocationUnresolved || !selector?.dose || !selector.excludedWeekdays?.length ||
+        !selector.sourceActionRanges?.some(range =>
+          range.start === prior.span.start && range.end === prior.span.end ||
+          range.start === last.span.start && range.end === last.span.end)) return false;
+  }
   for (const { sign } of starts[target.start] ?? []) {
     if (sign?.span.end !== context.limit || !sign.synsem.cont.scopeClosed ||
         sign.consumedTokenIndices.length !== context.limit - target.start) continue;
@@ -7291,8 +7304,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.valence.instructionActions?.length)
         return false;
       const members = sign.synsem.cont.utterance?.members;
-      if (limit > 0 && detachedPostposedCondition(context, starts, sign.span.end,
-          members?.[members.length - 1]?.synsem ?? sign.synsem, limit)) return false;
+      const final = members?.[members.length - 1]?.synsem ?? sign.synsem;
+      if ((limit > 0 || final.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length) &&
+          detachedPostposedCondition(context, starts, sign.span.end, final, limit)) return false;
       if (!members) return !borrowedMeasure(context, sign.synsem, starts);
       // A shared Site licenses a second administration only in a complete
       // reading. A missing branch or qualifier can change the omitted head.

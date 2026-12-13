@@ -14873,6 +14873,23 @@ function extendCore(
       if (!incompatible) break;
     }
   }
+  // An independently guarded Amount that cannot name the standing dose
+  // stays local to its own directive. It cannot displace the preceding
+  // selected weekday restriction on that dose.
+  if (!incompatible && headSide === "left" && singleAction && !choice && value.members.length === 1 &&
+      unresolvedTargets?.length === 1 && unresolvedTargets[0] === target && target?.dose &&
+      !target.durationBounded && !target.site && !target.hasUnconsumedSource && !target.members &&
+      !target.excludedWeekdays && !target.excludedDates && !target.quantifier &&
+      target.sourceActionRanges?.length === 1 && selectedCondition?.frames.length === 1) {
+    const { head, cont } = value.members[edge].synsem;
+    const calendar = cont.clinicalAdjunct?.conditionTarget;
+    if (calendar?.excludedWeekdays?.length && calendar.dose && !calendar.condition &&
+        calendar.sourceActionRanges?.length === 1 &&
+        calendar.sourceActionRanges[0].end <= target.sourceActionRanges[0].start &&
+        head.dose?.actionBinding && !head.dose.defaulted &&
+        sameScalarTargetDose(calendar.dose, head.dose) === true &&
+        sameScalarTargetDose(target.dose, head.dose) === false) incompatible = true;
+  }
   if (disjointAmounts) incompatible = true;
   const shareManner = conditionalTargets && independentAdministrationManner(adjunct.synsem);
   // A complete bound that fills the adjacent selected Action's actual

@@ -4244,6 +4244,16 @@ function calendarAcrossDirective(
     if (other.args.some(a => a.span && isClockTimeArgument(a) && displaced(a.span)) ||
         t?.constraints?.some(c => c.owner === other && c.value.dayOfWeek?.length && displaced(c.sourceRange)))
       return true;
+    // Closing an If scope consumes the calendar daughter. Its selected
+    // weekday survives on the signed target of that same occurrence.
+    const adjunct = s.cont.clinicalAdjunct;
+    const target = adjunct?.conditionTarget;
+    if (target?.excludedWeekdays?.length && target.sourceActionRanges?.some(range =>
+        range.start === other.span.start && range.end === other.span.end) &&
+        other.args.some(argument => argument.role === AdviceArgumentRole.Time &&
+          argument.relation === AdviceRelation.On && argument.span && displaced(argument.span) &&
+          adjunct!.localRanges.some(range => range.start <= argument.span!.start && argument.span!.end === range.end)))
+      return true;
     const bound = s.head.dose?.actionBinding;
     if (bound && selectedActionOrigin(bound.administration ?? bound.frame) === selectedActionOrigin(other) &&
         (t?.clocks?.some(c => !c.owner && displaced(c.sourceRange)) ||
