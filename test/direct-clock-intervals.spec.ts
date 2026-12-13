@@ -843,4 +843,118 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 
+  it.each([
+    "If dizzy, do not crush or take 2 tablets daily.",
+    "ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 2 เม็ด วันละครั้ง"
+  ])("keeps the recurrence on both guarded warnings in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toBeUndefined();
+      expect(rows[0].schedule?.recurrence).toBeUndefined();
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      expect(graph.actions).toHaveLength(2);
+      for (const action of graph.actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args.some(arg => arg.role === "time" && arg.normalized === "QD")).toBe(true);
+      }
+      expect(nextDueDoses(order, query)).toEqual([]);
+    }
+  });
+
+  it.each([
+    "If dizzy, do not crush or take 2 tablets twice daily.",
+    "ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 2 เม็ด วันละสองครั้ง"
+  ])("keeps the recurrence on both guarded warnings in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toBeUndefined();
+      expect(rows[0].schedule?.recurrence).toBeUndefined();
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      expect(graph.actions).toHaveLength(2);
+      for (const action of graph.actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args.some(arg => arg.role === "time" && arg.normalized === "BID")).toBe(true);
+      }
+      expect(nextDueDoses(order, query)).toEqual([]);
+    }
+  });
+
+  it.each([
+    "If dizzy, do not crush or take 2 tablets every 6 hours.",
+    "ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 2 เม็ด ทุก 6 ชั่วโมง"
+  ])("keeps the recurrence on both guarded warnings in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toBeUndefined();
+      expect(rows[0].schedule?.recurrence).toBeUndefined();
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      expect(graph.actions).toHaveLength(2);
+      for (const action of graph.actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args.some(arg => arg.role === "time" && arg.normalized === "Q6H")).toBe(true);
+      }
+      expect(nextDueDoses(order, query)).toEqual([]);
+    }
+  });
+
+  it.each([
+    "If dizzy, do not crush or take 2 tablets daily on Mondays.",
+    "ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 2 เม็ด วันละครั้ง วันจันทร์"
+  ])("keeps the recurrence on both guarded warnings in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toBeUndefined();
+      expect(rows[0].schedule?.recurrence).toBeUndefined();
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      expect(graph.actions).toHaveLength(2);
+      for (const action of graph.actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args.some(arg => arg.role === "time" && arg.normalized === "QD")).toBe(true);
+        expect(action.args.some(arg => arg.role === "time" && arg.text === (source.startsWith("If") ? "Mondays" : "วันจันทร์"))).toBe(true);
+      }
+      expect(nextDueDoses(order, query)).toEqual([]);
+    }
+  });
+
+  it.each([
+    "If dizzy, do not crush or take 2 tablets twice daily on Fridays.",
+    "ถ้าเวียนศีรษะ ห้ามบดหรือรับประทาน 2 เม็ด วันละสองครั้ง วันศุกร์"
+  ])("keeps the recurrence on both guarded warnings in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toBeUndefined();
+      expect(rows[0].schedule?.recurrence).toBeUndefined();
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      expect(graph.actions).toHaveLength(2);
+      for (const action of graph.actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args.some(arg => arg.role === "time" && arg.normalized === "BID")).toBe(true);
+        expect(action.args.some(arg => arg.role === "time" && arg.text === (source.startsWith("If") ? "Fridays" : "วันศุกร์"))).toBe(true);
+      }
+      expect(nextDueDoses(order, query)).toEqual([]);
+    }
+  });
+
+  it.each([
+    "If dizzy, do not crush or take 2 tablets twice daily on Fridays. Take 1 tablet at noon.",
+    "Take 1 tablet at noon. If dizzy, do not crush or take 2 tablets twice daily on Fridays."
+  ])("keeps the unguarded noon schedule separate in %s", source => {
+    for (const order of orders(source)) {
+      const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { dizzy: false }) };
+      expect(calculateTotalUnits({ ...options, dosage: order }).totalUnits).toBe(7);
+      expect(nextDueDoses(order, options)[0]).toBe("2027-01-04T12:00:00+00:00");
+    }
+  });
+
 });
