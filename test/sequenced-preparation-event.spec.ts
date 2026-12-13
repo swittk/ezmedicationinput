@@ -457,3 +457,29 @@ it.each([
     registerInstructionActionLocaleAdapter(adapter);
   }
 });
+
+it.each([
+  ["After 3 days wash the face before use and apply 1 g to the arm at 08:00", "en", 7, "08:00", 1],
+  ["After 1 week wash the face before use and apply 1 g to the arm daily", "en", 11, "09:00", 0],
+  ["After 4 days wash the face before use and apply 1 g to the arm twice daily", "en", 8, "08:00", 0],
+  ["After 2 days wash the face before use and apply to the arm twice daily", "en", 6, "08:00", undefined],
+  ["หลังจาก 2 วัน ล้างใบหน้าก่อนใช้และทาที่แขนวันละ 2 ครั้ง", "th", 6, "08:00", undefined],
+  ["หลังจาก 2 วัน ล้างใบหน้าก่อนใช้และทา 2 กรัมที่แขนวันละครั้ง", "th", 6, "09:00", 4]
+] as const)("retains a shared elapsed onset through the first scheduled application in %s", (source, locale, day, time, total) => {
+  const p = parseSig(source, { locale });
+  const from = "2027-01-04T00:00:00Z";
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const q = { from, orderedAt: from, timeZone: "UTC", limit: 1 };
+    expect(nextDueDoses(dosage, q)).toEqual(["2027-01-" + (day < 10 ? "0" : "") + day + "T" + time + ":00+00:00"]);
+    const units = () => calculateTotalUnits({ ...q, dosage, durationValue: 4, durationUnit: FhirPeriodUnit.Day });
+    if (total === undefined) expect(units).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    else expect(units().totalUnits).toBe(total);
+    const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+    expect(label).toContain("from day " + (day - 3) + " onward");
+    expect(label).not.toContain("later each time");
+    expect(label).toContain("wash");
+    expect(label).toContain("before use");
+    expect(label).toContain("apply");
+  }
+});
