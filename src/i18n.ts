@@ -1802,7 +1802,9 @@ function formatSiteThai(
   const codingBaseTranslation = authoredTranslation && codingCode &&
       codingSystemWithSnomedDefault(clause.site?.coding) === SNOMED_SYSTEM
     ? THAI_SITE_CODE_TRANSLATIONS[codingCode] : undefined;
-  const selectedTranslation = authoredTranslation && text && authoredTranslation === codingBaseTranslation &&
+  const selectedTranslation = codingLabel && authoredTranslation && clause.site?.spatialRelation
+    ? translateSiteThai(text ?? codingLabel, codingCode, clause.site.spatialRelation, renderedMeaning, codingLabel)
+    : authoredTranslation && text && authoredTranslation === codingBaseTranslation &&
       clause.site?.coding && bodySiteWordingIncludesTarget(text, clause.site.coding, resolvedSite?.coding)
     ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
     : authoredTranslation && nominalBaseTranslation === authoredTranslation
@@ -1954,7 +1956,8 @@ function translateSiteThai(
   site: string | undefined,
   code?: string,
   spatialRelation?: BodySiteSpatialRelation,
-  wording?: ThaiRenderedSiteMeaning
+  wording?: ThaiRenderedSiteMeaning,
+  nominalLabel?: string
 ): string | undefined {
   if (!site) {
     if (code) {
@@ -1986,6 +1989,7 @@ function translateSiteThai(
   }
   const composed = (value: string): string => qualified(
     spatial && !value.includes(spatial) ? value + spatial : value);
+  if (nominalLabel) return composed(nominalLabel);
   const nominal = resolvedPhrase?.nominalModifiers?.length ? resolvedPhrase.resolutionCanonical : normalized;
   const exactTranslation = THAI_SITE_DEFINITION_TRANSLATIONS[nominal] ?? THAI_SITE_TRANSLATIONS[nominal];
   const lateralized = exactTranslation ? undefined : splitBodySiteLaterality(nominal);

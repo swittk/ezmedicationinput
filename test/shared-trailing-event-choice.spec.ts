@@ -920,8 +920,8 @@ describe("FULL622901 complete timing and successor owners", () => {
         expect(alternatives).toHaveLength(2);
         expectMealDose(text, alternatives, locale);
         for (const option of alternatives) {
-          expect(option).toContain(locale === "en" ? "breakfast" : "อาหารเช้า");
-          expect(option).toContain(locale === "en" ? "dinner" : "อาหารเย็น");
+          expect(option.match(locale === "en" ? /\bbreakfast\b/giu : /อาหารเช้า/gu)).toHaveLength(1);
+          expect(option.match(locale === "en" ? /\bdinner\b/giu : /อาหารเย็น/gu)).toHaveLength(1);
         }
         expect(alternatives[0]).toMatch(locale === "en"
           ? /\bwith\s+breakfast(?:\s+and\s+(?:with\s+)?|[.;]\s*Take\s+1\s+tablet\s+(?:orally\s+)?with\s+)dinner\b/iu

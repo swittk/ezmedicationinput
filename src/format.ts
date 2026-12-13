@@ -147,7 +147,7 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
  * a frequency to the authored recurrence. */
 export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
   return schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Week &&
-    schedule.frequency === undefined && schedule.frequencyMax === undefined &&
+    (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
     (schedule.periodMax === undefined || schedule.periodMax === 1) && (schedule.dayOfWeek?.length ?? 0) > 1 &&
     (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1;
 }
@@ -404,8 +404,7 @@ export function describeAdministrationDuration(
       const translated = measureUnitTranslation(quantity, locale);
       // Expanding a compact unit into words requires a separator. Preserve
       // the existing compact layout of authored full-label ranges in every locale.
-      const word = short && translated && translated !== unit &&
-        (quantity.unit ?? unit) === getQuantityDurationUnit(quantity);
+      const word = short && translated && translated !== unit && translated !== quantity.unit;
       if (word) expanded = true;
       const label = translated ?? (short ? quantity.unit ?? unit :
         (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit);

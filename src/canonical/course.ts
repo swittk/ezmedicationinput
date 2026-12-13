@@ -38,6 +38,13 @@ import type {
   FhirDayOfWeek as Weekday,
 } from "../types";
 
+/** A missing value on a retained Before/After primitive makes this
+ * window incomplete. It does not turn it into an open interval. */
+export function completeClockWindow(option: NonNullable<AdviceArgument["clockAlternatives"]>[number]): boolean {
+  return !option.windowExtensions?.some(field =>
+    field.url === "beforeClockOption" || field.url === "afterClockOption");
+}
+
 /** Only clocks tied to the primary procedure can restrict its daily rounds.
  * A relative clock on a separate instruction belongs to that instruction. */
 export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]):
@@ -50,11 +57,7 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
     if (arg.clockAlternatives?.length) {
-      // A missing value on a retained Before/After primitive is an unknown
-      // bound, not an open window. Other complete alternatives remain usable.
-      const complete = arg.clockAlternatives.filter(option => !option.windowExtensions?.some(field =>
-        field.url === "beforeClockOption" || field.url === "afterClockOption"));
-      (choices ??= []).push(complete);
+      (choices ??= []).push(arg.clockAlternatives.filter(completeClockWindow));
     } else if (arg.sourceExtensions?.some(field => field.url === "clockWindowOption" ||
         field.url === "beforeClockOption" || field.url === "afterClockOption")) (choices ??= []).push([]);
     if (!arg.normalized ||

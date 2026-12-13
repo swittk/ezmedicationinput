@@ -3,7 +3,7 @@ import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
-  MERIDIEM_TOKENS, parseClockToken, parseClockAt, attachedNumberUnitAt, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
+  parseClockToken, parseClockAt, attachedNumberUnitAt, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
 import { getUnitCategory } from "../utils/units";
@@ -445,13 +445,15 @@ function tryNumericRangeToken(
     const seam = start.original.length >= 4 ? start.original.search(/[-–—]/u) : -1;
     if (seam > 0 && /\p{Nd}/u.test(start.original[seam + 1] ?? "")) {
       const prefix = start.lower.slice(0, seam);
-      const meridiem = MERIDIEM_TOKENS.has(prefix);
-      if (meridiem || /^\p{Nd}/u.test(prefix) && !/^[\p{Nd}.]+$/u.test(prefix)) {
+      const attached = /^\p{Nd}/u.test(prefix);
+      if (attached ? !/^[\p{Nd}.]+$/u.test(prefix) : preceding.length > 0) {
         const position = start.start + seam;
         const left = buildToken(start.original.slice(0, seam), [start], input, start.start, position, true);
+        // A suffix belongs to the preceding clock only if the clock reader
+        // consumed it. This includes dotted forms and excludes dose ranges.
+        const from = attached ? completeClockOperand(left, input, locale)
+          : parseClockToken(preceding[preceding.length - 1], left)?.tokens.length === 2;
         const right = buildToken(start.original.slice(seam + 1), [start], input, position + 1, start.end, true);
-        const from = meridiem ? parseClockToken(preceding[preceding.length - 1], left)
-          : completeClockOperand(left, input, locale);
         if (from && (completeClockOperand(right, input, locale) ||
             clockWithFollowingSuffix(right, 0, surfaces, index + 1, input, locale))) {
           const divider = buildToken(start.original[seam], [start], input, position, position + 1, true);
@@ -938,8 +940,7 @@ function tryNumericSlashToken(
     if (parts.length > 2) {
       const first = { ...left, original: parts[0], lower: parts[0].toLowerCase(), end: left.start + parts[0].length };
       const clock = clockOperandBeforeNumericFold(first, preceding, input, locale);
-      const suffix = !clock && MERIDIEM_TOKENS.has(first.lower) && preceding.length > 0
-        ? buildToken(first.original, [first], input) : undefined;
+      const suffix = !clock && preceding.length > 0 ? buildToken(first.original, [first], input) : undefined;
       if (clock || suffix && parseClockToken(preceding[preceding.length - 1], suffix)?.tokens.length === 2) {
         // A licensed clock owns this divider before a complete attached dose;
         // the later slash remains part of that dose's registered unit.

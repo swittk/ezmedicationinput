@@ -1323,7 +1323,7 @@ export function hasTimingDisplayEvidence(
 export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string,
   concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] }
-): { text: string; retained?: boolean; scalarDisplay?: boolean; scalarText?: boolean } | undefined {
+): { text: string; retained?: boolean; scalarDisplay?: FhirCoding; scalarText?: boolean } | undefined {
   // Whole-concept translations do not require a Coding. A repeat still
   // supplies cadence, the literal wording can restrict it independently.
   if (concept._text?.extension?.length && (!coding?.code || !isPreviewTimingCoding(coding))) {
@@ -1355,7 +1355,7 @@ export function independentTimingDisplay(
   const label = coding.display?.trim();
   // A scalar may spell out the same compact interval as the code.
   // Its expansion belongs to the cadence renderer unless known to differ.
-  const scalar = !source && label && stockTimingLabel(coding, label) === false;
+  let scalar = !source && label && stockTimingLabel(coding, label) === false ? coding : undefined;
   // Other Codings of this concept can supply wording without choosing a
   // different executable cadence. Compare all labels with that same cadence.
   source ??= firstTranslationContent(coding._display, independent);
@@ -1363,9 +1363,13 @@ export function independentTimingDisplay(
     if (other === coding || isPreviewTimingCoding(other) && other.code?.toUpperCase() !== coding.code.toUpperCase()) continue;
     const wording = getPrimitiveTranslation(other._display, locale) ?? localizedValue(other.i18n, locale);
     if (wording && independent(wording)) return { text: wording };
+    // The cadence comes from the preferred code. A second equivalent
+    // Coding can own the only qualification and its language annotation.
+    if (!scalar && !source && other.display?.trim() && stockTimingLabel(coding, other.display) === false)
+      scalar = other;
     source ??= firstTranslationContent(other._display, independent);
   }
-  if (scalar && label) return { text: label, scalarDisplay: true };
+  if (scalar?.display) return { text: scalar.display.trim(), scalarDisplay: scalar };
   return source ? { text: source, retained: true } : undefined;
 }
 

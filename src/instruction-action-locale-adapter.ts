@@ -3,7 +3,7 @@ import { getMedicationInstructionAction, medicationInstructionActionLocaleRealiz
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
-  CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
+  ALTERNATE_INTERVAL_QUANTITY, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
   compactFrequencyParts, compactIntervalParts, mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
@@ -664,6 +664,8 @@ function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, li
   // The selected label may qualify the anchor with a registered interval.
   // Consume the entire qualifier so an additional instruction stays intact.
   if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
+  if (start + 3 === limit && normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY &&
+      mapIntervalUnit(normalizeTokenLower(tokens[start + 2]))) return true;
   if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
   for (let cursor = start + 1; cursor < limit;) {
     const day = tokens[cursor++];
@@ -953,6 +955,21 @@ export function extendsInstructionWording(longer: string, shorter: string): bool
   return /^[\s,;:()]/u.test(rest) || shouldJoinAdjacentSourceTokens(shorter, rest);
 }
 
+/** A point label can translate the anchor without translating a restriction
+ * attached to it. Both anchors must independently name the selected point. */
+export function qualifiedPointSource(selected: AdviceArgument, supplied: string, locale: string): string | undefined {
+  if (selected.role !== AdviceArgumentRole.Time || selected.quantity || !selected.normalized ||
+      !supplied || !selected.text || selected.text === supplied || selected.clockAlternatives?.length)
+    return undefined;
+  const label = suppliedTimeContext(supplied, locale);
+  if (selectedTimeAnchorEnd(label, supplied, 0, selected, locale, false) !== label.limit) return undefined;
+  const source = selected.text.trim();
+  const sourceLocale = inferMedicationLocale(source) ?? locale;
+  const context = suppliedTimeContext(source, sourceLocale);
+  const end = selectedTimeAnchorEnd(context, source, 0, selected, sourceLocale, false);
+  return end !== undefined && end < context.limit ? source : undefined;
+}
+
 /** A translated point alone does not replace restrictions attached to a
  * measured source Time. Require the same measure, relation and exact point. */
 function qualifiedMeasuredSource(
@@ -1012,7 +1029,8 @@ export function selectedConditionTimeWording(
   const context = suppliedTimeContext(wording, locale);
   const { tokens, limit } = context;
   const supplied = localizedValue(selected.i18n, locale);
-  const qualified = supplied && qualifiedMeasuredSource(selected, supplied, locale);
+  const qualified = supplied && (selected.quantity ? qualifiedMeasuredSource(selected, supplied, locale)
+    : qualifiedPointSource(selected, supplied, locale));
   const ownedWording = (qualified || (supplied ?? selected.text)).trim();
   const ownLocale = supplied !== undefined && !qualified ? locale : inferMedicationLocale(ownedWording) ?? locale;
   const ownContext = suppliedTimeContext(ownedWording, ownLocale);
@@ -1090,6 +1108,19 @@ export function selectedConditionTimeWording(
       }
     }
     if (!retained) {
+      // Complete only a matching final point, with its own selected governor.
+      // A different clock or independently qualified finding cannot donate it.
+      if (completeInline && !selected.quantity && ownAnchorEnd !== undefined && ownAnchorEnd < ownContext.limit) {
+        for (let index = 0; index < limit; index++) {
+          if (selected.relation && resolveActionRelationSurface(normalizeTokenLower(tokens[index])) !== selected.relation)
+            continue;
+          const start = selected.relation ? index + 1 : index;
+          if (selectedTimeAnchorEnd(context, wording, start, selected, locale, false) !== limit) continue;
+          if (suffix) suffix.start = tokens[index].sourceStart;
+          return wording.slice(0, semanticEnd) + ownedWording.slice(ownContext.tokens[ownAnchorEnd - 1].sourceEnd) +
+            wording.slice(semanticEnd);
+        }
+      }
       // Complete a final bare point only behind its matching offset. Coverage
       // checks and incomplete or independently qualified predicates still fail.
       if (completeInline && qualified && selected.quantity && ownAnchorEnd !== undefined &&
@@ -1222,7 +1253,9 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   }
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
-      getQuantityDurationUnit(selected.quantity)) {
+      // A typed clock bound remains an anchor when its measured lead
+      // carries a literal unit unavailable in the duration vocabulary.
+      (getQuantityDurationUnit(selected.quantity) || CLOCK_ARGUMENT.test(selected.normalized))) {
     const anchor = localizedTimeArgument(selected.normalized, c.locale) ??
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {

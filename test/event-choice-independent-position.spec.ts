@@ -448,6 +448,16 @@ describe("FULL6206779878 ADD continuation retains one event choice", () => {
 });
 
 
+function expectDayTwoChoice(heading: string, options: string[], locale: string) {
+  const finite = locale === "en"
+    ? /(?:the next day|\b(?:on )?day 2(?: only)?[:.,]|\bdays 2[–-]2\b)/iu
+    : /(?:วัน(?:ถัดไป|รุ่งขึ้น)|เฉพาะวันที่\s*2|วันที่\s*2\s*เท่านั้น|วันที่\s*2[–-]2)/u;
+  expect(options).toHaveLength(2);
+  expect(finite.test(heading) || options.every(option => finite.test(option))).toBe(true);
+  expect([heading, ...options].join(" ")).not.toMatch(locale === "en"
+    ? /\b(?:onward|every day|daily)\b/iu : /เป็นต้นไป|ทุกวัน/u);
+}
+
 describe("next-day selected event option counts", () => {
   it.each([
     { name: "three configured meals", eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" },
@@ -482,8 +492,13 @@ describe("next-day selected event option counts", () => {
       }
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
-        expect(text).toMatch(locale === "en" ? /Choose one:/ : /เลือกอย่างใดอย่างหนึ่ง:/);
-        expect(text).toMatch(locale === "en" ? /30 minutes before meals.*1 hour before meals/ : /ก่อนอาหาร 30 นาที.*ก่อนอาหาร 1 ชั่วโมง/);
+        const [heading, choice] = text.split(locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ");
+        expect(choice).toBeDefined();
+        const options = choice.split(/\.\s/u, 1)[0].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u)
+          .map(option => option.split(/;\s*(?:original directions|ข้อความเดิม):/iu, 1)[0]);
+        expectDayTwoChoice(heading, options, locale);
+        expect(options[0]).toMatch(locale === "en" ? /30 minutes before meals/ : /ก่อนอาหาร 30 นาที/);
+        expect(options[1]).toMatch(locale === "en" ? /1 hour before meals/ : /ก่อนอาหาร 1 ชั่วโมง/);
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
@@ -547,11 +562,6 @@ describe("next-day selected event option counts", () => {
       }
       if (fixture === fixtures[0]) for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        // The existing course-window owner can express the next day as day 2.
-        // Both selected branches must still be finite, rather than daily.
-        expect(text).toMatch(locale === "en"
-          ? /(?:the next day|From day 2 onward:)/iu
-          : /(?:วัน(?:ถัดไป|รุ่งขึ้น)|ตั้งแต่วันที่ 2 เป็นต้นไป:)/u);
         expect(text.match(locale === "en" ? /\bfor 2 doses\b/giu : /จำนวน 2 ครั้ง/gu)?.length)
           .toBeGreaterThanOrEqual(2);
         const choicePrefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
@@ -566,12 +576,7 @@ describe("next-day selected event option counts", () => {
         expect.soft(renderedOptions[1]).toMatch(locale === "en"
           ? /(?<![\d.])1 hour after breakfast\s+and\s+(?:(?<![\d.])1 hour after\s+)?dinner/iu
           : /หลังอาหารเช้า\s*1\s*ชั่วโมง\s*และ\s*หลังอาหารเย็น\s*1\s*ชั่วโมง/u);
-        const finiteDay = locale === "en"
-          ? /(?:the next day|\b(?:on )?day 2(?: only)?[:.,]|\bdays 2[–-]2\b)/iu
-          : /(?:วัน(?:ถัดไป|รุ่งขึ้น)|เฉพาะวันที่\s*2|วันที่\s*2\s*เท่านั้น|วันที่\s*2[–-]2)/u;
-        const commonHeading = text.split(choicePrefix)[0];
-        expect.soft(finiteDay.test(commonHeading) || renderedOptions.every(option => finiteDay.test(option))).toBe(true);
-        expect.soft(commonHeading + renderedOptions.join(" ")).not.toMatch(locale === "en" ? /\bonward\b/iu : /เป็นต้นไป/u);
+        expectDayTwoChoice(text.split(choicePrefix)[0], renderedOptions, locale);
         for (const option of renderedOptions) {
           expect.soft(option.match(locale === "en" ? /\b\d+(?:\.\d+)?\s+tablets?\b/giu : /\d+(?:\.\d+)?\s*เม็ด/gu))
             .toEqual([locale === "en" ? "1 tablet" : "1 เม็ด"]);

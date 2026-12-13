@@ -420,7 +420,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["left eye", "ตาซ้าย", "ตาข้างซ้าย"],
+      names: ["left eye", "left eye structure", "ตาซ้าย", "ตาข้างซ้าย"],
       definition: {
         coding: { code: "1290031003", display: "Structure of left eye proper" },
         text: "left eye",
@@ -429,7 +429,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["right eye", "ตาขวา", "ตาข้างขวา"],
+      names: ["right eye", "right eye structure", "ตาขวา", "ตาข้างขวา"],
       definition: {
         coding: { code: "1290032005", display: "Structure of right eye proper" },
         text: "right eye",

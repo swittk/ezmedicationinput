@@ -1168,7 +1168,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   } else if (schedule.period === undefined && schedule.periodMax !== undefined && schedule.periodUnit) {
     parts.push(describeFrequency(schedule, words)!);
   } else if (hasDailyRecurrenceAcrossClocks(schedule)) {
-    parts.push("daily");
+    const cadence = frequencyDisplay(schedule);
+    parts.push(cadence?.mode === "daily-count" ? cadence.frequency + "x/d" : "daily");
   } else if (schedule.timingCode && previewCode && (!codeText || isCompactIntervalTimingCode(schedule.timingCode)) &&
       (schedule.frequencyMax === undefined || schedule.frequencyMax === schedule.frequency) &&
       (schedule.periodMax === undefined || schedule.periodMax === schedule.period) &&

@@ -1178,6 +1178,8 @@ type ExplicitEventStatus = {
   possible: boolean; from?: Date; end?: Date;
   /** Only a resolved event position can independently open a dated visit. */
   requireClock?: boolean;
+  /** An eligible suffix alone does not prove the whole appointment list opened. */
+  clippedPrefix?: boolean;
   /** Complete source instants that belong outside this admission window. */
   outsideWindow?: number;
   /** The enclosing calendar filter also owns possible dates of a partial event. */
@@ -1422,7 +1424,10 @@ function exactTimingEventOccurrences(
     ) {
       historicalCount += 1;
     }
-    if (candidate < from) continue;
+    if (candidate < from) {
+      if (eventStatus?.requireClock) eventStatus.clippedPrefix = true;
+      continue;
+    }
     if (orderedAt && candidate < orderedAt) continue;
     if (courseEnd && candidate >= courseEnd) continue;
     unique.push(candidate);
@@ -3667,7 +3672,7 @@ function independentAppointmentOpening(
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
       config, floor, null, null, zone, 1, 0, false, false, status)?.[0];
     if (status.possible && visitFloor) return { instant: visitFloor, clinicalOpeningKnown: false };
-    if (!first) return null;
+    if (!first || status.clippedPrefix && !visitFloor) return null;
     if (status.possible) {
       // Only a possible dose at or before the first appointment can
       // obscure a counted opening. Query the same dated-event resolver,
@@ -3679,7 +3684,7 @@ function independentAppointmentOpening(
       if (status.possible) return null;
     }
     const opening = new Date(occurrenceTime(first)).getTime() + Math.min(0, displacement);
-    return { instant: new Date(Math.max(clippedAt.getTime(), opening)), clinicalOpeningKnown: true };
+    return { instant: new Date(Math.max(clippedAt.getTime(), opening)), clinicalOpeningKnown: !status.clippedPrefix };
   }
   // Advances already move the opening. Positive delays are applied by the
   // member window, so test each nominal instant against the shifted floor.
@@ -11205,7 +11210,7 @@ function maximumChronologicalTimedCourseUnits(
 function maximumChronologicalCourseUnits(
   course: CanonicalCourse, options: CanonicalSupplyOptions, zone: string,
   queryStart: Date, queryEnd: Date, anchor: Date, lifetimeUsage?: LifetimeCycleUsage,
-  unitResult?: SupplyUnitResult
+  unitResult?: SupplyUnitResult, trackTransitions?: ClippedSupplyTransition
 ): TotalUnitsResult {
   const timed = maximumChronologicalTimedCourseUnits(
     course, { ...options, roundToMultiple: undefined }, zone, queryStart, queryEnd, anchor, lifetimeUsage);
@@ -11220,7 +11225,9 @@ function maximumChronologicalCourseUnits(
   }
   // Only the winning plan and its independent capacity own this decision.
   if (timed.clipped && (timed.clipped.unresolved || timed.clipped.pendingMembers)) {
-    requireKnownClippedSupply(combined ?? [timed]);
+    // Only the enclosing track aggregate can rule out an independent subtotal.
+    if (trackTransitions) trackTransitions.unresolved++;
+    else requireKnownClippedSupply(combined ?? [timed]);
     timed.total.explanation = [timed.total.explanation, timed.clipped.pendingMembers ? CLIPPED_MEMBER_NOTE :
       timed.clipped.independentVisits ? CLIPPED_APPOINTMENT_NOTE : CLIPPED_SUPPLY_NOTE].filter(Boolean).join(" ");
   }
@@ -11573,7 +11580,7 @@ function calculateCourseTotalUnits(
     const timedRangedCaps = hasTimedRangedCaps(singleCycle);
     if (!capacityOnly && (hasSharedAdministrationCount(singleCycle) || timedRangedCaps || priorCycleUsage && (rangeUsage || !definitelyNonOverlappingCycle(singleCycle, course.cycleInterval)))) {
       return qualifyCourseSupply(course, maximumChronologicalCourseUnits(course, options, zone,
-        queryStart, queryEnd, anchor, lifetimeUsage, unitResult));
+        queryStart, queryEnd, anchor, lifetimeUsage, unitResult, cycleTransitions));
     }
     if (priorCycleUsage) options = { ...withActualReplayHistory(options, queryStart),
       prnOpportunityFrom: queryStart } as CanonicalSupplyOptions & PhaseCountOptions;

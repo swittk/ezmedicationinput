@@ -961,11 +961,11 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
             endsPrnReasonAt(context, cursor, false)) break;
         selectedReasonEnd = selectedPrnReasonEnd(context, [candidate], cursor + 1) ?? -1;
         if (selectedReasonEnd <= cursor) {
-          // A daypart can qualify an indication. Require a recognized noun
-          // after it, never just an unconsumed cadence or dose expression.
-          const next = context.tokens[cursor + 1];
-          if (!EVENT_TIMING_TOKENS[normalizeTokenLower(candidate)] || !next || cursor + 1 >= context.limit ||
-              context.state.consumed.has(next.index) || !isKnownPrnReasonText(context, next.original)) break;
+          // Use the same nominal lookahead as a coordinated reason. A
+          // daypart alone is timing, but it can qualify a multiword symptom.
+          if (!EVENT_TIMING_TOKENS[normalizeTokenLower(candidate)] ||
+              cursor + 1 >= context.limit || endsPrnReasonAt(context, cursor + 1, true) ||
+              !canStartPrnReasonAtom(context, cursor + 1)) break;
         }
       }
       if (

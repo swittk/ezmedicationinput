@@ -452,7 +452,8 @@ function finalizeClause(
   const s = clause.schedule;
   if (graph && s?.frequency === 1 && !s.timingCode && !s.frequencyMax && s.period === 1 && s.periodUnit === "d" &&
       s.timeOfDay?.length === 1 && s.when?.length === 1 && !clause.prn?.enabled &&
-      graph.actions.some(action =>
+      graph.actions.some((action, index) =>
+        index !== graph.primaryOwnership?.administrationActionIndex &&
         action.args.some(arg => arg.role === AdviceArgumentRole.Theme) &&
         action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === s.when?.[0])))
     s.frequency = s.timeOfDay.length + s.when.length;

@@ -1779,6 +1779,7 @@ describe("FULL6302684421 clock and meal ownership", () => {
             { relation: AdviceRelation.After, time: "07:00:00" },
             { relation: AdviceRelation.Before, time: "21:00:00" }
           ]);
+          for (const option of times[0].clockAlternatives!) expect(option.and ?? []).toEqual([]);
           expect(times[0].relation).toBeUndefined();
         } else expect(times).toMatchObject([
           { relation: AdviceRelation.After, normalized: "07:00:00" },

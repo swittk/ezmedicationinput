@@ -30,6 +30,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
+import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import { instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
@@ -253,10 +254,24 @@ function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: stri
     (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, primaryClause));
 }
 
+function untranslatedClockLead(quantity: AdviceArgument["quantity"], locale: string): boolean {
+  if (!quantity?.unit || quantity.value === undefined &&
+      quantity.range?.low === undefined && quantity.range?.high === undefined) return false;
+  // The graph renderer uses exact instruction unit keys. An alias that
+  // the dose vocabulary can normalize may still be printed verbatim.
+  if (INSTRUCTION_QUANTITY_UNIT_LABELS.has(quantity.unit)) return false;
+  return !compatibleLocale(getPrimitiveLanguage(quantity.fieldMetadata?.unit?._valueString), locale) &&
+    untranslatedVerbatimUnitLabel(quantity.unit, locale);
+}
+
 function untranslatedArgument(
   argument: AdviceArgument, locale: string, sourceLocale?: string, timeRelation = argument.relation, conditionTiming = false
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
+  for (const option of argument.clockAlternatives ?? []) {
+    if (untranslatedClockLead(option.quantity, locale) ||
+        option.and?.some(bound => untranslatedClockLead(bound.quantity, locale))) return true;
+  }
   if (argument.quantity && (argument.quantity.value !== undefined ||
       argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
     if (untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
@@ -383,9 +398,10 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
-  if (untranslatedCourseUnit(boundary.displacement, locale) ||
-      untranslatedCourseUnit(boundary.displacementRange?.low, locale) ||
-      untranslatedCourseUnit(boundary.displacementRange?.high, locale)) return true;
+  const missingOffsetUnit = (value: CanonicalMeasure | undefined) =>
+    untranslatedCourseUnit(value, locale) && !measureUnitTranslation(value, locale);
+  if (missingOffsetUnit(boundary.displacement) || missingOffsetUnit(boundary.displacementRange?.low) ||
+      missingOffsetUnit(boundary.displacementRange?.high)) return true;
   const coding = boundaryContextCoding(boundary, locale);
   const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
   if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange) return false;
@@ -627,7 +643,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     // A stock translation is not a translation of the qualified scalar
     // that the formatter retained instead.
     if (selected?.scalarText && !compatibleLocale(getPrimitiveLanguage(timing._text) ?? sourceLocale, locale) ||
-        selected?.scalarDisplay && !compatibleLocale(getPrimitiveLanguage(coding?._display) ?? sourceLocale, locale))
+        selected?.scalarDisplay && !compatibleLocale(getPrimitiveLanguage(selected.scalarDisplay._display) ?? sourceLocale, locale))
       return true;
     const stock = coding && isPreviewTimingCoding(coding) && stockTimingConcept(coding, timing.text);
     if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },

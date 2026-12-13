@@ -1940,13 +1940,15 @@ function administrationToWire(
       return projected;
     });
   }
-  // The lightweight timed import reads its graph for round limits only.
-  // Its original wire advice already owns the list. Only a presentation
-  // clause can associate and regenerate additional graph warnings.
+  // The lightweight timed import retains the procedure graph without
+  // decoding the advice rows. Use the same typed association as a full
+  // clause so each independent warning is covered by its own evidence.
   const view = clause ?? a.syntax;
-  const warnings = !clause && a.provenance && additionalInstructions?.length &&
+  const represented = !clause && a.provenance && additionalInstructions?.length &&
     !view?.additionalInstructions?.length && primaryRoundLimits(view?.instructionGraph)
-    ? undefined : independentGraphWarningAdvice(view?.instructionGraph, view?.additionalInstructions);
+    ? deserializeCanonicalContext({ text: a.text, additionalInstruction: additionalInstructions }).additionalInstructions
+    : view?.additionalInstructions;
+  const warnings = independentGraphWarningAdvice(view?.instructionGraph, represented);
   if (warnings) additionalInstructions = [...(additionalInstructions ?? []), ...warnings];
   assign(output, "additionalInstruction", additionalInstructions);
   // A supplied indication already expresses PRN meaning. Keep an absent

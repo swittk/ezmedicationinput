@@ -2745,7 +2745,7 @@ export function courseFromR5(
       header.renderedInstruction = row.text;
       // This header is a copy of the single member, not an independent
       // direction. Its translations also cover the copy on re-export.
-      if (!header._renderedInstruction && row._text && getPrimitiveTranslations(row._text))
+      if (row._text && getPrimitiveTranslations(row._text) && !getPrimitiveTranslations(header._renderedInstruction))
         headerCovered = true;
     }
   }

@@ -2330,6 +2330,108 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
     }
   });
 
+  const call631 = {
+    force: F.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+    sourceText: "", span: { start: 0, end: 0 }, args: [{ role: A.Object, text: "the clinic" }]
+  };
+
+  it("631720 keeps a measured lead exactly once on alternate day and week anchors", () => {
+    for (const [normalized, anchor] of [["08:00", "08:00"], ["CM", "breakfast"]]) {
+      for (const [relation, unit] of [[R.Before, "day"], [R.After, "week"]] as const) {
+        const cadence = anchor + " every other " + unit;
+        const expected = "15 minutes " + relation + " " + cadence;
+        for (const label of [cadence, expected]) {
+          const time = { role: A.Time, text: label, normalized, relation,
+            quantity: { value: 15, unit: "min" }, i18n: { en: label } };
+          checkGraph({ sourceText: "", sourceLocale: "en", actions: [
+            { ...call631, args: [...call631.args, time] }
+          ] }, (_, render) => {
+            const text = render("en");
+            expect(text).toContain(expected);
+            expect(text.match(/15 minutes/gu)).toHaveLength(1);
+          });
+        }
+      }
+    }
+  });
+
+  it("631720 checks the emitted compound predicate for the selected meal", () => {
+    for (const stated of [false, true]) {
+      const body = "dizziness while standing or nausea";
+      const sourceText = "Call the clinic if " + body + " after breakfast";
+      const predicate = body + (stated ? " after breakfast" : "");
+      checkGraph({ sourceText, sourceLocale: "en", actions: [call631], relations: [{
+        kind: R.If, toActionIndex: 0, span: { start: 16, end: sourceText.length },
+        condition: { operator: "any", text: predicate, operands: [
+          { role: A.Condition, text: "dizziness" }, { role: A.Condition, text: "nausea" }
+        ] },
+        conditionTiming: { role: A.Time, relation: R.After, normalized: "CM", text: "breakfast",
+          span: { start: sourceText.indexOf("breakfast"), end: sourceText.length } }
+      }] }, (_, render) => {
+        const text = render("en");
+        expect(text).toContain(body);
+        expect(text.match(/after breakfast/gu)).toHaveLength(1);
+      });
+    }
+  });
+
+  it("631720 preserves an inline translation without inventing a label for an unknown code", () => {
+    for (const wording of [true, false]) {
+      const phrase = "you feel dizzy on standing";
+      checkGraph({ sourceText: "", sourceLocale: "en", actions: [{
+        force: F.Warning, polarity: AdvicePolarity.Negate, predicate: { lemma: "drive", semanticClass: "activity" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [
+          { role: A.Condition, text: "", relation: R.If,
+            ...(wording ? { i18n: { en: phrase, th: "เวียนศีรษะเมื่อยืน" } } :
+              { coding: { system: "urn:clinic:unmapped", code: "unknown-trigger" } }) }
+        ]
+      }] }, (_, render) => {
+        const text = render("en");
+        if (wording) {
+          expect(text).toContain("if " + phrase);
+          expect(render("th")).toContain("เวียนศีรษะเมื่อยืน");
+        } else expect(text).not.toMatch(/unknown-trigger|if you feel/u);
+      });
+    }
+  });
+
+  it("631720 keeps unmeasured clock qualifiers even behind a matching bare translation", () => {
+    for (const suffix of ["", " on dialysis days", " on clinic days"]) {
+      const phrase = "08:00" + suffix;
+      for (const label of ["08:00", phrase]) {
+        const condition = "dizzy at 08:00";
+        checkGraph({ sourceText: "", sourceLocale: "en", actions: [call631], relations: [{
+          kind: R.If, toActionIndex: 0, text: "if " + condition,
+          condition: { role: A.Condition, text: condition, i18n: { en: condition } },
+          conditionTiming: { role: A.Time, relation: R.On, text: phrase, normalized: "08:00", i18n: { en: label } }
+        }] }, (_, render) => {
+          const text = render("en");
+          expect(text).toContain("dizzy at " + phrase);
+          expect(text.match(/08:00/gu)).toHaveLength(1);
+        });
+      }
+    }
+  });
+
+  it("631720 retains independent clock governors on a condition through both wire formats", () => {
+    const options = [
+      { relation: R.Before as const, time: "08:00:00" },
+      { relation: R.After as const, time: "18:00:00" }
+    ];
+    checkGraph({ sourceText: "", sourceLocale: "en", actions: [call631], relations: [{
+      kind: R.If, toActionIndex: 0, text: "if dizzy",
+      condition: { role: A.Condition, text: "dizzy" },
+      conditionTiming: { role: A.Time, text: "before 8 am or after 6 pm", clockAlternatives: options }
+    }] }, (graph, render) => {
+      const timing = graph.relations![0].conditionTiming;
+      expect(timing?.relation).toBeUndefined();
+      expect(timing?.clockAlternatives).toMatchObject(options);
+      const text = render("en");
+      expect(text).toContain("before 8 am or after 6 pm");
+      expect(text.match(/before/gu)).toHaveLength(1);
+    });
+  });
+
   it("I10 keeps the administered volume distinct from the concentration denominator", () => {
     for (const kind of ["spanless", "disjoint", "shared"]) {
       const shared = kind === "shared";
@@ -3277,7 +3379,9 @@ describe("localized withholding on independently readable courses", () => {
       expect(en).toMatch(new RegExp("^Take 1 tablet orally " +
         (prn ? "after meals as needed for constipation" : frequency === 1 ? "once daily" : "twice daily") +
         " unless " + english + "(?:[.]|$)", "iu"));
-      expect(th).toContain("เว้นแต่");
+      if (condition === "มีไข้") {
+        expect(th).toMatch(/^(?:รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*?เว้นแต่\s*มีไข้|(?:ห้าม|อย่า|ไม่ให้)รับประทาน[^.;]*?(?:ถ้า|เมื่อ)มีไข้)(?:[.]|$)/u);
+      } else expect(th).toContain("เว้นแต่");
       expect.soft(th.split(condition)).toHaveLength(callback ? 3 : 2);
       expect.soft(en.split(english)).toHaveLength(callback ? 3 : 2);
       if (callback) {

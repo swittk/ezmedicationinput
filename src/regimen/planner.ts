@@ -1747,13 +1747,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 const target = contextual.clause.site;
                 // A configured daughter can supply a local name or coding. Compare it
                 // with the actual expansion of this side, not a second stock lookup.
-                const side = uncodedHead && BODY_SITE_LATERALITIES.find(entry =>
-                  entry.textPrefix === lexeme(lateralTarget));
+                const side = (uncodedHead || !target?.coding?.code) &&
+                  BODY_SITE_LATERALITIES.find(entry => entry.textPrefix === lexeme(lateralTarget));
                 const expanded = side && lateralBodySiteDefinition(anatomy, side.code, options?.siteCodeMap);
-                if (contextual.complete && contextual.hasDose && target && (uncodedHead
-                    ? expanded && target.text === expanded.text && target.text !== anatomy.text &&
-                      target.coding?.code === expanded.coding?.code && target.coding?.system === expanded.coding?.system
-                    : target.coding?.code)) {
+                if (contextual.complete && contextual.hasDose && target && (
+                    !uncodedHead && target.coding?.code ||
+                    expanded && target.text === expanded.text && target.text !== anatomy.text &&
+                      target.coding?.code === expanded.coding?.code && target.coding?.system === expanded.coding?.system)) {
                   inheritedSiteProbe = { probe: contextual, site: anatomy };
                   return rightValue = contextual;
                 }

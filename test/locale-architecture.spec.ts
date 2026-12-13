@@ -1707,10 +1707,11 @@ describe("FULL621954 complete locale wording and audit", () => {
 
   it.each(["en", "th"] as const)("FULL622901 keeps the exact affirmative SBP guard in every callback default in %s", locale => {
     const guard = locale === "en"
-      ? /\b(?:if|when)\s+(?:systolic\s+(?:BP|blood pressure)|SBP)\s*(?:is\s+)?(?:>|over|above|greater\s+than)\s*100(?=\s*(?:except Saturday and Sunday\s*)?(?:[;.]|$)(?!\d))/iu
-      : /(?:เมื่อ|ถ้า)\s*(?:SBP|ความดัน(?:โลหิต)?(?:ตัวบน|ซิสโตลิก))\s*(?:>|มากกว่า)\s*100(?=\s*(?:ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์\s*)?(?:[;.]|$)(?!\d))/u;
+      ? /(?:^|(?:8:00 am|08:00|2 tabs?|2 tablets?)\s+)(?:only\s+)?(?:if|when)\s+(?:systolic\s+(?:BP|blood pressure)|SBP)\s*(?:is\s+)?(?:>|over|above|greater\s+than)\s*100(?=\s*(?:except Saturday and Sunday\s*)?(?:[;.]|$)(?!\d))/iu
+      : /(?:^|(?:08:00|2\s*เม็ด)\s*)(?:เฉพาะ)?(?:เมื่อ|ถ้า)\s*(?:SBP|ความดัน(?:โลหิต)?(?:ตัวบน|ซิสโตลิก))\s*(?:>|มากกว่า)\s*100(?=\s*(?:ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์\s*)?(?:[;.]|$)(?!\d))/u;
     const positive = locale === "en" ? "if SBP > 100" : "เมื่อ SBP > 100";
     expect(positive).toMatch(guard);
+    expect((locale === "en" ? "except " : "ยกเว้น") + positive).not.toMatch(guard);
     expect(positive.replace("100", "1000")).not.toMatch(guard);
     expect(positive + (locale === "en" ? " and below 150" : " และต่ำกว่า 150")).not.toMatch(guard);
     expect(locale === "en" ? "if SBP is not over 100" : "เมื่อ SBP ไม่มากกว่า 100").not.toMatch(guard);

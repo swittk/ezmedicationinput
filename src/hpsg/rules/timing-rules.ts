@@ -7,7 +7,7 @@ import { getInstructionActionLocaleAdapter } from "../../instruction-action-loca
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
-import { courseContinuationDurationAt } from "../lexical-classes";
+import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -555,7 +555,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     ? normalizeTokenLower(context.tokens[start + 2]) : undefined;
   const unit = unitSurface && mapIntervalUnit(unitSurface);
   const when = unitSurface ? DAYPART_INTERVAL_TOKENS.get(unitSurface) : undefined;
-  if (quantityLower === "other" && unit) {
+  if (quantityLower === ALTERNATE_INTERVAL_QUANTITY && unit) {
     return {
       end: start + 3,
       schedule: buildPeriodScheduleFeature(2, unit, when),

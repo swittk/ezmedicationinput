@@ -3267,15 +3267,16 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
         expect([rightEarly, rightLate]).toEqual([early, late]);
         expect(new Set([early, late, left, right]).size).toBe(4);
         expect(text.match(/ only if /gu)).toHaveLength(2);
-        for (const parent of [left, right]) {
+        for (const [parent, eye] of [[left, "left"], [right, "right"]]) {
           // Each clinic arm groups its two members under the parent.
           const prefix = "(" + parent + ") ((" + early + ") ";
           expect(text.split(prefix)).toHaveLength(2);
-          const group = text.split(prefix)[1].split(") ((")[0];
+          const group = text.split(prefix)[1].split(".)")[0];
           const choices = group.split("(" + late + ") ");
           expect(choices).toHaveLength(2);
           expect(choices[0]).toContain("10:00 am");
           expect(choices[1]).toContain("4:00 pm");
+          for (const choice of choices) expect(choice.match(/\b(?:left|right) eye\b/giu)).toEqual([eye + " eye"]);
         }
         for (const [slot, clock] of [["early", "10"], ["late", "16"]]) {
           const alternativeChoices = { left: "clinic", right: "clinic", slot };
@@ -3824,7 +3825,11 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
           const text = formatSig(input, "long", options);
           expect(text.split(onlyIf)).toHaveLength(2);
           const joint = text.split(".").find(sentence => sentence.includes(onlyIf))!;
-          const appointments = joint.replace(/(?:only if|เฉพาะเมื่อ) \(\d+\)/gu, "").match(/\(\d+\)/gu)!;
+          const condition = joint.match(/(?:only if|เฉพาะเมื่อ) (\(\d+\))/u)!;
+          const appointments = joint.replace(condition[0], "").match(/\(\d+\)/gu)!;
+          // Read the actual parent of the two clinic times, independent of numbering order.
+          const clinic = text.match(/(\(\d+\)) \(\(\d+\) [^;]*10:00[^;]*; \(\d+\) [^;]*(?:4:00 pm|16:00)/u)!;
+          expect(condition[1]).toBe(clinic[1]);
           expect(appointments).toHaveLength(4);
           expect(appointments.slice(0, 2)).toEqual(appointments.slice(2));
           expect(appointments[0]).not.toBe(appointments[1]);

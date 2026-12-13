@@ -133,11 +133,9 @@ describe("FULL623865 complete Release wording and identity", () => {
             for (const style of ["short", "long"] as const) {
               expect(texts.en[style]).toMatch(/both eyes/iu);
               expect(texts.th[style]).toMatch(/ตา(?:ทั้ง)?สองข้าง/u);
+              expect(texts.en[style]).not.toMatch(/\b(?:each|per)[ -]eye\b/iu);
+              expect(texts.th[style]).not.toContain("ตาข้างละ");
             }
-            expect(texts.en.short).not.toMatch(/each eye/i);
-            expect(texts.th.short).not.toContain("ตาข้างละ");
-            expect(texts.en.long).not.toContain("each eye");
-            expect(texts.th.long).not.toContain("ตาข้างละ");
           }
         } else if (expected.kind === "range-mg") {
           expect(member.amounts?.[0]?.range?.low).toMatchObject({ value: 250, unit: "mg" });

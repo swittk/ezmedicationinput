@@ -83,7 +83,7 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
       });
       if (tail === "in the evening after 8 PM") {
         expect(member.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
-        expect(preview(input, "en")).toMatch(/do not take it[^.]*after (?:8 PM|20:00)/iu);
+        expect(preview(input, "en")).toMatch(/\bif (?:you (?:are|feel) )?dizz(?:y|iness),?\s+do not take it[^.;]*after (?:8 PM|20:00)/iu);
         const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
           evaluateMedicationCondition(condition, { dizzy: true }) };
         expect(nextDueDoses(input, options)).toEqual([

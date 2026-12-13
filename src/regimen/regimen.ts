@@ -38,6 +38,10 @@ export interface RegimenGraph {
   /** Explicit finite number of whole-course repetitions. */
   repeatCount?: number;
 }
+/** Resolutions held until an adjusted phase has all its continuing members. */
+export type PendingPhaseReferences = Map<ParserState,
+  (states: ParserState[], segments: HpsgSigSegment[], prior: number[], target: number) => void>;
+
 export interface InheritanceEvidence { rule: string; phase: number; sources: number[]; target: number; fields: string[] }
 
 /** Retain coordination as a group; sequence and independent delimiters start new groups. */
@@ -440,7 +444,8 @@ export function scopeSequentialPhaseSemantics(
   segments: readonly HpsgSigSegment[],
   graph: RegimenGraph,
   source: string,
-  options?: ParseOptions
+  options?: ParseOptions,
+  pending?: PendingPhaseReferences
 ): InheritanceEvidence[] {
   let derivedEnds: Map<NonNullable<CanonicalSigClause["schedule"]>, string> | undefined;
   for (let index = 0; index < states.length; index++) {
@@ -501,15 +506,21 @@ export function scopeSequentialPhaseSemantics(
   // Materializing a standalone delayed dose or calendar window above
   // never requires a predecessor. Only actual edges inherit phase facts.
   return graph.sequences.length
-    ? inheritSequentialPhases(states, segments, graph, source, derivedEnds, options)
+    ? inheritSequentialPhases(states, segments, graph, source, derivedEnds, options, pending)
     : [];
+}
+
+function expandsPredecessor(state: ParserState): boolean {
+  const adjustment = state.primaryClause.regimenAdjustment;
+  return adjustment === "add" || adjustment === "replace-target";
 }
 
 function inheritSequentialPhases(
   states: readonly ParserState[], segments: readonly HpsgSigSegment[],
   graph: RegimenGraph, source: string,
   derivedEnds: ReadonlyMap<NonNullable<CanonicalSigClause["schedule"]>, string> | undefined,
-  options?: ParseOptions
+  options?: ParseOptions,
+  pending?: PendingPhaseReferences
 ): InheritanceEvidence[] {
   const applications: InheritanceEvidence[] = [];
   const relativePhaseStarts = new Map<number, { offset: number; civil: boolean } | null>();
@@ -804,6 +815,26 @@ function inheritSequentialPhases(
         }
       }
     } else relativePhaseStarts.set(edge.to, null);
+    // A replacement names the changed positions, not all the positions of its
+    // phase. Defer an explicit reference (and chains of those references)
+    // until the unchanged positions and their branch identities are present.
+    if (pending && next.some(i => states[i].primaryClause.schedule?.timingReference === "previous") &&
+        prior.some(i => expandsPredecessor(states[i]) || pending.has(states[i]))) {
+      for (const target of next) {
+        if (states[target].primaryClause.schedule?.timingReference === "previous") {
+          pending.set(states[target], (expanded, ranges, previous, index) =>
+            inheritMembers(expanded, ranges, edge, previous, [index],
+              previous.map(i => expanded[i].primaryClause.schedule), start));
+        } else inheritMembers(states, segments, edge, prior, [target], schedules, start);
+      }
+    } else inheritMembers(states, segments, edge, prior, next, schedules, start);
+  }
+  return applications;
+
+  function inheritMembers(
+    states: readonly ParserState[], segments: readonly HpsgSigSegment[], edge: PhaseEdge,
+    prior: number[], next: number[], schedules: CanonicalSigClause["schedule"][], start: string | undefined
+  ): void {
     const shared = schedules[0];
     // A selected hold can project one authored choice into sibling states.
     // Reassemble only a complete original set, using each daughter's current
@@ -943,7 +974,7 @@ function inheritSequentialPhases(
       sourceMethods.every(method => equalStructuredValues(method, sourceMethods[0]))
       ? sourceMethods[0] : undefined;
 
-    for (const index of graph.phases[edge.to].members) {
+    for (const index of next) {
       const clause = states[index]?.primaryClause;
       const schedule = clause?.schedule;
       if (!clause) continue;
@@ -1144,7 +1175,6 @@ function inheritSequentialPhases(
       });
     }
   }
-  return applications;
 }
 
 /** Sequence belongs to the typed graph, before FHIR projection. */
@@ -1171,18 +1201,17 @@ export function regimenMemberSequences(graph: RegimenGraph): number[] {
  */
 export function expandRegimenAdjustmentPhases(
   states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
-  graphOrigins?: Map<ParserState, number>
+  graphOrigins?: Map<ParserState, number>, pending?: PendingPhaseReferences
 ): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
-  if (!states.some(state => state.primaryClause.regimenAdjustment === "add" ||
-      state.primaryClause.regimenAdjustment === "replace-target")) {
+  if (!states.some(expandsPredecessor)) {
     return { states, segments, graph };
   }
-  return expandSelectedAdjustments(states, segments, graph, graphOrigins);
+  return expandSelectedAdjustments(states, segments, graph, graphOrigins, pending);
 }
 
 function expandSelectedAdjustments(
   states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
-  graphOrigins?: Map<ParserState, number>
+  graphOrigins?: Map<ParserState, number>, pending?: PendingPhaseReferences
 ): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
   // Reuse the existing selected-replacement copy owner. The caller supplies
   // the original choice identity and branch index; no branch is renumbered.
@@ -1216,9 +1245,7 @@ function expandSelectedAdjustments(
   for (const phase of graph.phases) {
     const members: number[] = [];
     let projectedReplacements: ParserState[] | undefined;
-    const adjustments = phase.members.filter(index =>
-      states[index]?.primaryClause.regimenAdjustment === "add" ||
-      states[index]?.primaryClause.regimenAdjustment === "replace-target");
+    const adjustments = phase.members.filter(index => states[index] && expandsPredecessor(states[index]));
     const preceding = graph.sequences.find(edge => edge.to === phase.id);
     const prior = preceding ? phases[preceding.from] : undefined;
     const target = adjustments.length ? states[adjustments[0]]?.primaryClause : undefined;
@@ -1558,6 +1585,8 @@ function expandSelectedAdjustments(
         outputStates.push(member); outputSegments.push(segments[index]);
       }
     }
+    if (pending?.size && prior) for (const index of members)
+      pending.get(outputStates[index])?.(outputStates, outputSegments, prior.members, index);
     phases.push({ ...phase, members });
   }
   return { states: outputStates, segments: outputSegments, graph: { ...graph, phases } };

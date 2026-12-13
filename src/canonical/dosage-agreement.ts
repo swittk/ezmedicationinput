@@ -22,14 +22,14 @@ import {
   importCanonicalCourse, R6_SCOPED_SAFETY_MODIFIER_URL, R5_SOURCE_ONLY_MAXIMUM_URL,
   R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL
 } from "../adapters/canonical-course";
-import { administrationHasAmountFacts } from "./course";
+import { administrationHasAmountFacts, completeClockWindow } from "./course";
 import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, ParseBatchResult, ParseResult } from "../types";
 import {
   adviceTemplateRepresentedActions, buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions,
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslation } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
@@ -690,7 +690,7 @@ function sameClockAlternatives(
           (state?.policy.unknownContent !== "exact" || equalStructuredValues(item.windowExtensions, option.windowExtensions))) break;
     }
     if (identity === windows.length) windows.push(option);
-    return identity + ":" + bounds.join("&");
+    return (completeClockWindow(option) ? "complete:" : "incomplete:") + identity + ":" + bounds.join("&");
   };
   return sameOrderedPolicy(left?.map(window), right?.map(window), state);
 }
@@ -1168,8 +1168,11 @@ function unmodeledConditions(source: ReturnType<typeof conditionSources>, other:
     const native = getDosageCondition({ condition: [condition] });
     // The typed predicate owns its generated wording. Independent context
     // on the enclosing R6 condition must agree before merging or comparing.
-    const text = condition.text?.trim();
-    const peer = other?.[index], peerText = peer?.text?.trim();
+    const text = condition.text?.trim() || getPrimitiveTranslation(condition._text, sourceLocale) ||
+      firstTranslationContent(condition._text);
+    const peer = other?.[index];
+    const peerText = peer?.text?.trim() || getPrimitiveTranslation(peer?._text, otherLocale) ||
+      firstTranslationContent(peer?._text);
     if (native && text && text !== peerText &&
         condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) &&
         !(peerText && (getPrimitiveTranslation(condition._text, otherLocale) === peerText ||

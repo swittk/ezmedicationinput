@@ -166,7 +166,7 @@ import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
 import {
   buildRegimenGraph, regimenMemberSequences,
-  scopeDelayedTargetAdministrations, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph
+  scopeDelayedTargetAdministrations, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph, type PendingPhaseReferences
 } from "./regimen/regimen";
 import {
   administrationTargetProjections, selectedAdministrationTargetIndex,
@@ -919,7 +919,9 @@ function composeParsedStates(
   scopeMedicationConditionTargets(states, boundaryPlan, segments, options);
   if (states.length !== memberCount)
     regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
-  scopeSequentialPhaseSemantics(states, segments, regimenGraph, input, options);
+  const pending: PendingPhaseReferences | undefined = regimenGraph.sequences.length &&
+    states.some(state => state.primaryClause.schedule?.timingReference === "previous") ? new Map() : undefined;
+  scopeSequentialPhaseSemantics(states, segments, regimenGraph, input, options, pending);
   const timingComposition = states.length > 1
     ? composeCoordinatedTimingAnchors(states, boundaryPlan, segments, input)
     : undefined;
@@ -933,7 +935,7 @@ function composeParsedStates(
   const outputRegimenGraph = hasComposedTiming
     ? buildRegimenGraph(boundaryPlan, outputSegments)
     : regimenGraph;
-  const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph, graphOrigins);
+  const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph, graphOrigins, pending);
   const phaseSequences = regimenMemberSequences(expanded.graph);
   return { regimenGraph, outputStates: expanded.states, outputSegments: expanded.segments,
     outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes, graphOrigins };

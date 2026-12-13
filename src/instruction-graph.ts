@@ -42,7 +42,7 @@ import {
   realizeTimeArgument,
   stockConditionalActionWording, stockProhibitionWording,
   conditionWordingCoversTime, extendsInstructionWording,
-  selectedConditionTimeWording,
+  qualifiedPointSource, selectedConditionTimeWording,
   realizeDurationArgument,
   realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison,
   localizedWeekdayArgument,
@@ -3634,8 +3634,9 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
       anchor.text
     ]);
   }
+  const time = translatedArgument(timing, locale);
   return realizeTimeArgument({
-    locale, selectedTime: timing, timeRelation: timing.relation, time: translatedArgument(timing, locale)
+    locale, selectedTime: timing, timeRelation: timing.relation, time: qualifiedPointSource(timing, time, locale) ?? time
   });
 }
 
@@ -3659,7 +3660,7 @@ function localizeConditionRelationText(
   // Independently qualified edge text remains authoritative.
   const compound = selectedInlineBody === undefined && selectedCompoundConditionWording(relation, sourceLocale);
   const translated = compound && compoundWordingTranslation(relation.condition, targetLocale);
-  const text = compound ? targetAdapter.joinConditionLead(
+  let text = compound ? targetAdapter.joinConditionLead(
     localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, translated || compound)
     : selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
     : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
@@ -3674,11 +3675,15 @@ function localizeConditionRelationText(
   // boundary while proving coverage, even when the wire omitted spans.
   const suffix: { start?: number } | undefined = timing && relation.condition &&
     !("operator" in relation.condition) && relation.condition.aspect ? {} : undefined;
-  const sourceOwnsTiming = selectedInlineBody !== undefined ? selectedInlineBodyCoversTiming : timing && (
-    timing.span && relation.span &&
-      timing.span.start >= relation.span.start && timing.span.end <= relation.span.end ||
-    (!timing.span || !relation.span) && text &&
-      conditionWordingCoversTime(text, timing, sourceLocale, suffix));
+  // A span on the original edge can describe its own text. Once the
+  // predicate supplies the wording, only that wording can cover the Time.
+  const authoredEdge = !compound && timing?.span && relation.span &&
+    timing.span.start >= relation.span.start && timing.span.end <= relation.span.end;
+  const covered = selectedInlineBody === undefined && timing && text && (!timing.span || !relation.span || compound)
+    ? selectedConditionTimeWording(text, timing, translated ? targetLocale : sourceLocale, true, suffix) : undefined;
+  if (covered !== undefined) text = covered;
+  const sourceOwnsTiming = selectedInlineBody !== undefined ? selectedInlineBodyCoversTiming :
+    authoredEdge || covered !== undefined;
   const separate = timing && !sourceOwnsTiming ? timing : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
@@ -3879,6 +3884,7 @@ function inlineInstructionConditionGroups(
   for (const argument of frame.args) {
     if (argument.role === AdviceArgumentRole.Free && argument.text.trim() ||
         argument.role === AdviceArgumentRole.Condition && (argument.text.trim() ||
+          argument.i18n && Object.keys(argument.i18n).some(key => argument.i18n![key]?.trim()) ||
           codedInstructionConditionDefinition(argument))) (arguments_ ??= []).push(argument);
   }
   if (!arguments_) return undefined;
