@@ -1473,10 +1473,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const scoped: HpsgSign[] = [];
     const completes = (at: number): boolean => at === limit || !!starts[at]?.some(leaf => leaf.sign &&
       leaf.sign.span.end === limit && terminalDelimiter(leaf.sign));
-    for (const entry of starts[end] ?? []) {
-      const boundary = entry.sign;
-      if (!boundary || !terminalDelimiter(boundary)) continue;
-      for (const row of starts[boundary.span.end] ?? []) {
+    const boundaries: Array<HpsgSign | undefined> = [undefined];
+    for (const { sign } of starts[end] ?? []) if (sign && terminalDelimiter(sign)) boundaries.push(sign);
+    for (const boundary of boundaries) {
+      for (const row of starts[boundary?.span.end ?? end] ?? []) {
         const guard = row.sign;
         if (!guard?.synsem.valence.instructionCondition?.clinicalCondition) continue;
         // A native antecedent can own a genuine consequent marker.
@@ -1510,7 +1510,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           }
           const closed = unify.combine(context, pending, action);
           if (!closed) continue;
-          const marked = markedAdjunctRule().combine(context, boundary, closed);
+          const marked = boundary ? markedAdjunctRule().combine(context, boundary, closed) : closed;
           const c = marked?.synsem.cont.clinicalAdjunct;
           if (!marked || !c?.condition) continue;
           const target = c.conditionTarget;
