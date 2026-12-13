@@ -335,3 +335,30 @@ it.each(boundedPrograms)("shares a trailing duration only within its measured co
       }
     }
   });
+
+it.each([" ", ", ", ". ", "; "])("keeps each comparison's own interval and count across %j", separator => {
+  for (const locale of ["en", "th"]) {
+    const th = locale === "th";
+    const names = th ? ["sbp", "ชีพจร", "ไข้"] : ["sbp", "pulse", "temperature"];
+    const commands = th ? [
+      "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด", "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด", "ถ้าไข้สูงกว่า 38 ให้กิน 3 เม็ด"
+    ] : ["If SBP < 90, take 1 tablet", "If pulse < 60, take 2 tablets", "If temperature > 38, take 3 tablets"];
+    for (const interval of [true, false]) {
+      const times = interval ? th ? ["ทุก 8 ชั่วโมง", "ทุก 12 ชั่วโมง"] : [" every 8 hours", " every 12 hours"]
+        : th ? ["วันละ 2 ครั้ง", "วันละครั้ง"] : [" twice daily", " once daily"];
+      const text = commands.map((command, i) => command + times[i % 2]).join(separator);
+      for (const dosage of views(text, locale)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(r => r.predicate)).toMatchObject(names.map((name, i) => ({
+          kind: "measurement", name, operation: i === 2 ? "gt" : "lt", value: [90, 60, 38][i]
+        })));
+        expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 2, 3]);
+        for (const i of [0, 1, 2]) {
+          const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" && p.name === names[i];
+          const total = calculateTotalUnits({ ...query, dosage, evaluateCondition });
+          expect(total.totalUnits).toEqual((interval ? [3, 4, 9] : [2, 2, 6])[i]);
+        }
+      }
+    }
+  }
+});
