@@ -887,13 +887,14 @@ for (const sourceRule of ADVICE_RULES.rules) {
 
 // A successful matcher must see at least one of these predicate lemmas.
 // An unrestricted branch keeps its rule available for every composed program.
-function requiredAdviceLemmas(matcher: AdviceMatcher): readonly string[] | undefined {
+function requiredAdviceLemmas(matcher: AdviceMatcher, hasFrames = true): readonly string[] | undefined {
+  if (!hasFrames && ("frame" in matcher || "argConcept" in matcher)) return [];
   if ("frame" in matcher) return matcher.frame.predicateLemmas;
   if ("normalizedTexts" in matcher) return matcher.normalizedTexts.indexOf("") >= 0 ? undefined : [];
   if ("allOf" in matcher) {
     let required: readonly string[] | undefined;
     for (const child of matcher.allOf) {
-      const keys = requiredAdviceLemmas(child);
+      const keys = requiredAdviceLemmas(child, hasFrames);
       if (keys && (!required || keys.length < required.length)) required = keys;
     }
     return required;
@@ -901,7 +902,7 @@ function requiredAdviceLemmas(matcher: AdviceMatcher): readonly string[] | undef
   if ("anyOf" in matcher) {
     const keys = new Set<string>();
     for (const child of matcher.anyOf) {
-      const branch = requiredAdviceLemmas(child);
+      const branch = requiredAdviceLemmas(child, hasFrames);
       if (!branch) return undefined;
       for (const key of branch) keys.add(key);
     }
@@ -910,11 +911,13 @@ function requiredAdviceLemmas(matcher: AdviceMatcher): readonly string[] | undef
   return undefined;
 }
 
-// With no positive text witness the same necessary predicate condition
-// holds for a single frame as for composed frames. Keep unrestricted rules,
-// including negative guards, in the original terminology order.
+// Absent a positive literal, a matcher must be supported by an actual
+// frame or by an unrestricted branch. A bare lexical nominal has no frame
+// witnesses. Retain negative and unrestricted rules in declaration order.
 const FRAME_ADVICE_RULES = ADDITIONAL_INSTRUCTION_RULES.filter(rule =>
   requiredAdviceLemmas(rule.matcher)?.length !== 0);
+const UNBOUND_ADVICE_RULES = FRAME_ADVICE_RULES.filter(rule =>
+  requiredAdviceLemmas(rule.matcher, false)?.length !== 0);
 
 interface ComposedAdviceRuleGroup {
   rules: AdviceCodingRule[];
@@ -2834,9 +2837,10 @@ function parseSequenceFrames(
 
 function matchAdviceCodingRule(
   frames: readonly AdviceFrame[],
-  normalizedText: string,
-  rules: readonly AdviceCodingRule[] = ADDITIONAL_INSTRUCTION_RULES
+  normalizedText: string
 ): AdviceCodingRule | undefined {
+  const rules = POSITIVE_ADVICE_WORDING.has(normalizedText) ? ADDITIONAL_INSTRUCTION_RULES :
+    frames.length ? FRAME_ADVICE_RULES : UNBOUND_ADVICE_RULES;
   for (const rule of rules) {
     if (matchesAdviceMatcher(frames, normalizedText, rule.matcher)) {
       return rule;
@@ -3066,8 +3070,7 @@ export function selectAdditionalInstructionFromFrames(
   // A flat registered template cannot erase a selected relation alternative.
   // Whole registered relation-choice entries are selected by their own typed matcher.
   const rule = normalized && !frames.some(frame => frame.args.some(argument => argument.relationAlternatives?.length))
-    ? matchAdviceCodingRule(frames, normalized, uncodedText !== undefined && !POSITIVE_ADVICE_WORDING.has(normalized)
-        ? FRAME_ADVICE_RULES : ADDITIONAL_INSTRUCTION_RULES) : undefined;
+    ? matchAdviceCodingRule(frames, normalized) : undefined;
   // A lexical style can share its coding with a complete imperative.
   // Only the selected head supplies the verb. A template for a different
   // predicate licenses the modifier code but none of its command wording.

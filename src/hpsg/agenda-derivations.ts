@@ -72,6 +72,88 @@ export interface StructuralDerivationSource<N> {
   rightPremise?(mother: N, left: N, right: N): ((right: NativeDerivation<N>) => boolean) | undefined;
 }
 
+type SeekOrder<T> = (floor?: AgendaOrder, after?: boolean) => T | undefined;
+
+export function releaseBound() {
+  const releases = new WeakMap<AgendaOrder, AgendaOrder>();
+
+  // Inverting visitBeforeBirth: the first possible event owned by a
+  // finished visit is its release. Ordinary earlier phases are excluded.
+  return function release(owner: AgendaOrder): AgendaOrder {
+    let cut = releases.get(owner);
+    if (!cut) {
+      cut = { kind: "phrase", owner, phase: RELEASE_PHASE, partner: owner, rule: 0, serial: -1 };
+      releases.set(owner, cut);
+    }
+    return cut;
+  };
+}
+
+/** Successor of a licensed pair in FIFO order. Both live posting prefixes
+ * and packed proof nodes expose the same lower-bound operation. */
+export function visitNativeSuccessor<T extends OrderedDerivation>(
+  left: SeekOrder<T>, right: SeekOrder<T>, rule: number,
+  boundary: Extract<AgendaOrder, { kind: "phrase" }> | undefined, strict: boolean,
+  release: (owner: AgendaOrder) => AgendaOrder, offer: (left: T, right: T) => void, level?: AgendaOrder
+) {
+  const compare = compareAgendaOrder, owner = boundary?.owner;
+  const y = right();
+  if (!y) return;
+  const x = left();
+  if (!x) return;
+  // Both inputs strictly above the requested owner. A minimum
+  // includes the least of one stream. If the other minimum has
+  // finished, seek its first peer still live at the later birth.
+  const a = owner ? left(owner, true) : x;
+  const b = owner ? right(owner, true) : y;
+  if (a && b) {
+    const l = a.order, r = b.order;
+    if (r.kind === "phrase" && visitBeforeBirth(l, r)) {
+      const next = left(r.owner, r.phase === RELEASE_PHASE);
+      offer(next && compare(next.order, r) < 0 ? next : a, b);
+    } else if (l.kind === "phrase" && visitBeforeBirth(r, l)) {
+      const next = right(l.owner, l.phase === RELEASE_PHASE);
+      offer(a, next && compare(next.order, l) <= 0 ? next : b);
+    } else offer(a, b);
+  }
+  if (!owner || !boundary) return;
+  // Exactly one side above the requested owner. That later side
+  // must be born after the opposite minimum's visit.
+  if (a && compare(y.order, owner) <= 0) {
+    const cut = release(y.order);
+    const later = compare(cut, owner) > 0 ? left(cut) : a;
+    if (later) offer(later, y);
+  }
+  if (b && compare(x.order, owner) <= 0) {
+    const cut = release(x.order);
+    const later = compare(cut, owner) > 0 ? right(cut) : b;
+    if (later) offer(x, later);
+  }
+  // Exact owner. Partners precede its birth or follow its visit.
+  // At equality the right input owns phase two, independently of
+  // whether two subtrees share the same order object.
+  function tied(onLeft: boolean, fixed: SeekOrder<T>, other: SeekOrder<T>) {
+    const phase = onLeft ? 4 : 2;
+    if (phase < boundary!.phase) return;
+    const own = fixed(owner);
+    if (!own || compare(own.order, owner!)) return;
+    let partner = phase === boundary!.phase
+      ? other(boundary!.partner, rule < boundary!.rule || rule === boundary!.rule && strict)
+      : other();
+    if (!partner) return;
+    const cmp = compare(partner.order, owner!);
+    if (cmp < 0 && !visitBeforeBirth(partner.order, owner!) || !cmp && onLeft)
+      partner = other(owner, onLeft);
+    if (!partner || visitBeforeBirth(owner!, partner.order)) return;
+    if (onLeft) offer(own, partner);
+    else offer(partner, own);
+  }
+  if (boundary !== level) {
+    tied(true, left, right);
+    tied(false, right, left);
+  }
+}
+
 /** In the packed forest the reader asks each node for the first event
  * meeting an order boundary. Derivations tied at that event stay factored
  * until requested. No stream has to expose the rejected prefix. */
@@ -92,19 +174,8 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     return levels[depth];
   }
   const memo = new WeakMap<N, Seek>();
-  const releases = new WeakMap<AgendaOrder, AgendaOrder>();
   const compare = compareAgendaOrder;
-
-  // Inverting visitBeforeBirth: the first possible event owned by a
-  // finished visit is its release. Ordinary earlier phases are excluded.
-  function release(owner: AgendaOrder): AgendaOrder {
-    let cut = releases.get(owner);
-    if (!cut) {
-      cut = { kind: "phrase", owner, phase: RELEASE_PHASE, partner: owner, rule: 0, serial: -1 };
-      releases.set(owner, cut);
-    }
-    return cut;
-  }
+  const release = releaseBound();
 
   function permits(event: AgendaOrder, floor?: AgendaOrder, after = false): boolean {
     if (!floor) return true;
@@ -157,7 +228,6 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     const edges: { left: Seek; right: Seek }[] = [];
     function minimum(floor?: AgendaOrder, strict = false, depth = 0): Band | undefined {
       const boundary = floor?.kind === "phrase" ? floor : undefined;
-      const owner = boundary?.owner;
       let best: AgendaOrder | undefined;
       const choices: { left: Band; right: Band }[] = [];
       function offer(left: Band, right: Band) {
@@ -168,61 +238,7 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
         choices.push({ left, right });
       }
       for (const { left, right } of edges) {
-        const y = right();
-        if (!y) continue;
-        const x = left();
-        if (!x) continue;
-        // Both inputs strictly above the requested owner. A minimum
-        // includes the least of one stream. If the other minimum has
-        // finished, seek its first peer still live at the later birth.
-        const a = owner ? left(owner, true) : x;
-        const b = owner ? right(owner, true) : y;
-        if (a && b) {
-          const l = a.order, r = b.order;
-          if (r.kind === "phrase" && visitBeforeBirth(l, r)) {
-            const next = left(r.owner, r.phase === RELEASE_PHASE);
-            offer(next && compare(next.order, r) < 0 ? next : a, b);
-          } else if (l.kind === "phrase" && visitBeforeBirth(r, l)) {
-            const next = right(l.owner, l.phase === RELEASE_PHASE);
-            offer(a, next && compare(next.order, l) <= 0 ? next : b);
-          } else offer(a, b);
-        }
-        if (!owner || !boundary) continue;
-        // Exactly one side above the requested owner. That later side
-        // must be born after the opposite minimum's visit.
-        if (a && compare(y.order, owner) <= 0) {
-          const cut = release(y.order);
-          const later = compare(cut, owner) > 0 ? left(cut) : a;
-          if (later) offer(later, y);
-        }
-        if (b && compare(x.order, owner) <= 0) {
-          const cut = release(x.order);
-          const later = compare(cut, owner) > 0 ? right(cut) : b;
-          if (later) offer(x, later);
-        }
-        // Exact owner. Partners precede its birth or follow its visit.
-        // At equality the right input owns phase two, independently of
-        // whether two subtrees share the same order object.
-        function tied(onLeft: boolean, fixed: Seek, other: Seek) {
-          const phase = onLeft ? 4 : 2;
-          if (phase < boundary!.phase) return;
-          const own = fixed(owner);
-          if (!own || compare(own.order, owner!)) return;
-          let partner = phase === boundary!.phase
-            ? other(boundary!.partner, rule < boundary!.rule || rule === boundary!.rule && strict)
-            : other();
-          if (!partner) return;
-          const cmp = compare(partner.order, owner!);
-          if (cmp < 0 && !visitBeforeBirth(partner.order, owner!) || !cmp && onLeft)
-            partner = other(owner, onLeft);
-          if (!partner || visitBeforeBirth(owner!, partner.order)) return;
-          if (onLeft) offer(own, partner);
-          else offer(partner, own);
-        }
-        if (boundary !== levels[depth]) {
-          tied(true, left, right);
-          tied(false, right, left);
-        }
+        visitNativeSuccessor(left, right, rule, boundary, strict, release, offer, levels[depth]);
       }
       if (!best) return;
       const order = best, values: D[] = [];

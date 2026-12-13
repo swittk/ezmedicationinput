@@ -51,3 +51,20 @@ it.each(["apply to a cup", "do not apply to the arm", "apply to the wounds"])(
     const p = parseSig("Apply to the wound twice daily " + action + " at noon.");
     expect(p.fhir.map(d => d.site?.text)).toEqual(["wound"]);
   });
+
+it.each([
+  ["th", "หยอดตาขวา ครั้งละ 1 หยด วันละ 4 ครั้ง; หยอดตาซ้าย ครั้งละ 2 หยด วันละ 2 ครั้ง", "๑๐"],
+  ["en", "Instill 1 drop into the right eye 4 times daily; instill 2 drops into the left eye 2 times daily", "/"]
+] as const)("retains an unfinished ending outside the selected %s doses", (locale, body, ending) => {
+  const p = parseSig(body + " " + ending, { locale });
+  expect(p.meta.leftoverText).toBe(ending);
+  for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const input = structuredClone(wire);
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(a => [a.target?.text, a.amounts?.[0]?.quantity?.value, a.schedule?.recurrence?.frequency]))
+      .toEqual([["right eye", 1, 4], ["left eye", 2, 2]]);
+    const due = nextDueDosesDetailed(input, query).filter(d => d.time < "2027-01-05");
+    expect(due.filter(d => d.administration.target?.text === "left eye").map(d => d.time.slice(11, 16)))
+      .toEqual(["08:00", "20:00"]);
+  }
+});

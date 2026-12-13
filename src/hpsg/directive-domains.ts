@@ -622,6 +622,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   let localHeads: Map<AdviceFrame, AdviceFrame[]> | undefined, localCount = 0;
   let sharedTime = false;
   let continuation: ReturnType<typeof activityContinuation>;
+  let activitySelectors: Uint8Array | undefined;
   let timeSelectors: Uint8Array | undefined;
   let terminalDelimiter = -1, requiredThrough = 0;
   let localDurations: Map<AdviceFrame, AdviceArgument> | undefined;
@@ -680,6 +681,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
         if (continuation) continue;
       }
       const syntax = cont.eventSyntax;
+      if (syntax?.kind === "head" && syntax.heads.some(h => h.relation === "without"))
+        (activitySelectors ??= new Uint8Array(limit))[i] = 1;
       if (!activityGovernor && syntax?.kind === "head" && syntax.heads.some(h => h.relation || h.quantity ||
           relationHasGrammarFeature(h.argumentRelation, "activityFallback"))) activityGovernor = true;
       if (frontOpen && !crossed && sourceEnd <= tokens[i].sourceStart &&
@@ -830,6 +833,9 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       // retain partial attachments through the later independent heads.
       // A measured member must still prove the actual binding in owns().
       if (sharedTime && !measured && (start === 0 || timeSelectors?.[start])) return true;
+      // A governed nominal can coordinate with the next bare
+      // Activity list. Keep the local interval for that lexical governor.
+      if (activitySelectors?.[start] && domains[end - 1] === domains[start] + 1) return true;
       // A complete unmarked series projects from its first head. Keep both
       // orders for any member still exposing an incident connective.
       if (boundary[start] && boundary[end] &&
@@ -840,17 +846,39 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     },
     owns(root: HpsgSign): boolean {
       const actions = directiveActions(root);
-      if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length + localCount) return false;
+      if (!actions || !activitySelectors && actions.length < selected.length) return false;
       if (activity && !activity.owns(root, actions) || measured && !measured.owns(root, actions)) return false;
+      // Index the actual selected origins once. A coordinated Activity
+      // under WITHOUT is a complement of its owner, never a new command.
+      let governed: Map<AdviceFrame, AdviceFrame> | undefined;
+      if (activitySelectors) for (const event of root.synsem.cont.eventSelections ?? []) {
+        if (!event.owner || event.kind !== "coordination" || !activitySelectors[event.start] ||
+            event.source.end > event.owner.span.end) continue;
+        for (const daughter of event.daughters) {
+          const nominal = daughter.nominal.action;
+          if (nominal && daughter.bare && daughter.relation === "without")
+            (governed ??= new Map()).set(selectedActionOrigin(nominal), event.owner);
+        }
+      }
       // Each agreed head opens its own member. Other locally selected
       // actions can occur inside a bare member or its unrestricted tail.
-      let cursor = 0;
+      let cursor = 0, enclosed = 0;
       for (let i = 0; i < selected.length; i++) {
-        const member = selected[i], next = selected[i + 1], action = actions[cursor++];
+        const member = selected[i], action = actions[cursor++];
         const start = tokens[member.start].sourceStart;
         if (!action || selectedActionOrigin(action) !== member.origin || action.span.start !== start) return false;
         if (requireDelimited && sharedTime && !i &&
             !first.args.every(arg => arg.role !== AdviceArgumentRole.Time || action.args.indexOf(arg) >= 0)) return false;
+        let next = selected[i + 1];
+        while (next && governed?.get(next.origin) === action && !localDurations?.has(next.origin)) {
+          enclosed++;
+          for (const local of localHeads?.get(next.origin) ?? []) {
+            if (governed.get(local) !== action) return false;
+            enclosed++;
+          }
+          i++;
+          next = selected[i + 1];
+        }
         const end = next ? tokens[next.delimiter ?? next.start].sourceStart : tokens[limit - 1].sourceEnd;
         const locals = localHeads?.get(member.origin);
         const duration = localDurations?.get(member.origin);
@@ -870,7 +898,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
           if (!unmarked || local.span.start < start || local.span.end > end) return false;
         }
       }
-      return true;
+      return unmarked || actions.length + enclosed === selected.length + localCount;
     }
   };
 }

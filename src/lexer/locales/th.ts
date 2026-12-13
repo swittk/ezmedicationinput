@@ -107,6 +107,10 @@ function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) =
   // An anatomical opening can start the object of a verb. This word
   // licenses a lexical boundary only, without assigning a site or code.
   words.add("รู");
+  // Thai tablet-manipulation verbs can begin a compound Activity
+  // without having an action code. These are word boundaries only.
+  const manipulationWords = new Set(["หัก", "ทุบ"]);
+  for (const word of manipulationWords) words.add(word);
   const phrases = new Map<string, readonly string[]>();
   // Use the same declared constituents as the downstream grammar.
   // A directive can mix a canonical code with a surface complement.
@@ -187,6 +191,9 @@ function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) =
     // or the rest of a phrase which began in the preceding segment.
     if (first && (getMedicationInstructionAction(first) || resolveActionRelationSurface(first) ||
         DOSE_UNIT_CANONICALS.has(first) || ACTION_COORDINATION_CONNECTORS.has(first)) ||
+        manipulationWords.has(head) && result.every((part, index) => !index ||
+          getMedicationInstructionAction(canonicalLocaleLexeme(part.segment) ?? part.segment)
+            ?.activityAliases?.some(alias => alias === part.segment)) ||
         lexicalSource.doseTargetSlotHeads.indexOf(head) >= 0 ||
         result.every(p => EVENT_TIMING_TOKENS[canonicalLocaleLexeme(p.segment) ?? p.segment] ||
           lexicalSource.phaseTargetLinkers.indexOf(p.segment) >= 0)) return result;

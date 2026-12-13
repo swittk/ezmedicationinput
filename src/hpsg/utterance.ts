@@ -88,6 +88,8 @@ function closedWithholding(sign: HpsgSign): boolean {
 function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
   return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then &&
+      // A selected consequent has already used its own Then marker.
+      (link.implicit || measuredIndication(s)?.consequentMarker !== link) &&
       !(link.implicit && pendingConditionalTarget(s) &&
         s.valence.instructionConditionAntecedents?.some(condition =>
           condition.sourceStart <= link.sourceRange.start && link.sourceRange.end <= condition.sourceEnd &&
@@ -223,7 +225,9 @@ function instructionAlternativeOperand(sign: HpsgSign): boolean {
   return repeatChoiceOperand(sign) || !!durationProcedure(sign.synsem) && closed(sign);
 }
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"]): boolean {
-  if (!link || link.condition || sign.span.start !== 0) return false;
+  if (!link || link.condition) return false;
+  if (scheduledNominalAction(sign)) return true;
+  if (sign.span.start !== 0) return false;
   if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
     independentlyScheduledPreparation(sign.synsem);
   return !link.implicit && leadingChoiceOperand(sign);
@@ -299,7 +303,30 @@ function splitRepeatTime(sign: HpsgSign, context: HpsgClauseContext): boolean {
   return false;
 }
 
-function independentlyHeadedSupportAction(sign: HpsgSign): boolean {
+/** A signed administration with a direct nominal can be realized as a
+ * procedure. Its independent recurrence closes that Action even without a
+ * numeric Amount. Keep the Method and nominal on the original daughter. */
+export function independentlyTimedAction(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, method = head.method;
+  const action = valence.instructionActions?.[0], recurrence = valence.temporal?.recurrenceRanges;
+  const arg = action?.args[0], binding = head.dose?.actionBinding;
+  if (!method || method.doseReference || !arg || arg.relation || !arg.span || !action ||
+      action.args.length !== 1 || arg.span.end !== action.span.end || action.span.start !== sign.tokens[0].sourceStart) return false;
+  if (head.dose) {
+    if (!binding || binding.argument !== arg || binding.frame !== action || binding.preparation ||
+        arg.role !== AdviceArgumentRole.Amount || method.headClass !== "administration") return false;
+  } else if (method.headClass !== "procedure" || arg.role !== AdviceArgumentRole.Object) return false;
+  return action.predicate.semanticClass === "administration" && valence.instructionActions?.length === 1 &&
+    action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
+    !valence.site && !valence.prn && !cont.utterance && !cont.guard && !cont.condition &&
+    !!head.schedule?.period && !!valence.temporal?.independentCadence && recurrence?.length === 1 &&
+    recurrence[0].start >= action.span.end && recurrence[0].end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    selectedActionOwnsMethod(action, method) && closed(sign);
+}
+function scheduledNominalAction(sign: HpsgSign): boolean {
+  return sign.synsem.head.method?.headClass === "procedure" && independentlyTimedAction(sign);
+}
+function independentInstructionOperand(sign: HpsgSign): boolean {
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], range = method?.sourceRange;
@@ -1214,7 +1241,7 @@ export function selectUtteranceDefaults(sign: HpsgSign, options?: ParseOptions):
   return { ...sign, synsem, fs: { ...sign.fs, features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
 
-function utteranceLink(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
+export function utteranceLink(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
   if (sign.type !== "connector-sign") return undefined;
   const condition = sign.synsem.valence.instructionCondition;
   if (condition?.alternative && !condition.predicate && !sign.synsem.head.dose &&
@@ -2840,6 +2867,14 @@ function inheritSelectedTime(
   return result;
 }
 
+// A qualified exception can own its complete nominal without
+// identifying a single position. It then blocks inheritance, even for
+// an explicit PreviousTime reference.
+export function blocksTimeInheritance(synsem: HpsgSynsem): boolean {
+  const exception = synsem.cont.clinicalAdjunct?.excludedPosition;
+  return !!exception && !exception.timeOfDay && !exception.when.length;
+}
+
 function shareSchedule(
   target: HpsgUtteranceMember, donor: HpsgUtteranceMember, keys: readonly SharedScheduleKey[], context: HpsgClauseContext,
   proof?: { rule: string; tokenIndices: number[] }
@@ -2855,6 +2890,7 @@ function shareSchedule(
     sharesTime = true; break;
   }
   if (sharesTime && (target.synsem.head.schedule?.unresolvedClock || schedule.unresolvedClock)) return target;
+  if (sharesTime && blocksTimeInheritance(target.synsem)) return target;
   const contribution = sharesTime ? inheritedTimeSchedule(schedule, keys) : schedule;
   const shared: HpsgScheduleFeature = Object.assign({}, target.synsem.head.schedule);
   for (const key of keys) if (contribution[key] !== undefined)
@@ -2995,6 +3031,14 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
               prior.allowance?.groupId === donor.allowance.groupId &&
               prior.synsem.head.dose === donor.synsem.head.dose &&
               !!prior.synsem.head.schedule?.timeOfDay?.length !== !!donor.synsem.head.schedule?.timeOfDay?.length) {
+            common = false; break;
+          }
+          // A local frequency on a replacement or its retained sibling
+          // counts that row only. A PreviousTime requires the whole phase.
+          if (prior !== donor && prior.authored === false && prior.synsem.head.schedule?.timeOfDay?.length &&
+              donor.synsem.head.schedule?.timeOfDay?.length &&
+              countedDailyPositions(prior.synsem.head.schedule) && countedDailyPositions(donor.synsem.head.schedule) &&
+              value.links.some(edge => edge.replacedPosition && members[edge.to].phase === donor.phase)) {
             common = false; break;
           }
           if (prior.choice) { common = false; break; }
@@ -3704,11 +3748,59 @@ function compatiblePositionCount(target: HpsgSynsem, positions: ContinuedEventCh
   return true;
 }
 
+/** A targeted Clock adjustment keeps the other selected administrations.
+ * A right-hand phrase may already have combined the target with just
+ * the last coordinated donor. Complete that domain before a reference
+ * consumes its positions. */
+function adjustedClockPositions(
+  members: readonly HpsgUtteranceMember[], prior: readonly number[], current: readonly number[],
+  target: HpsgUtteranceMember, context: HpsgClauseContext
+): { positions: ContinuedEventChoice; added?: ContinuedEventChoice } | undefined {
+  const after = target.synsem.head.schedule;
+  if (!after?.timeOfDay || after.timeOfDay.length !== 1 || target.choice || !target.synsem.head.dose) return;
+  const selected = after.timeOfDay[0], actual = new Set<string>();
+  const complete = (item: HpsgUtteranceMember, available: Set<string>): boolean => {
+    const s = item.synsem, schedule = s.head.schedule;
+    if (item.choice || !s.head.dose || s.head.dose.unit !== target.synsem.head.dose?.unit ||
+        s.head.dose.attachmentClass === "procedure" || !administrationHeadCompatible(target.synsem, s) ||
+        !schedule?.timeOfDay?.length || schedule.when?.length || schedule.eventAlternatives?.length ||
+        schedule.clockWindow || schedule.eventWindow || schedule.activityTiming?.length ||
+        schedule.unresolvedClock || schedule.count !== undefined || schedule.countMax !== undefined ||
+        schedule.repeatCycle || schedule.cycleDayConstraint || schedule.calendarEvents?.length ||
+        schedule.dayOfMonth?.length || schedule.weekdayOrdinal !== undefined ||
+        !equalStructuredValues(schedule.dayOfWeek, after.dayOfWeek) ||
+        hasCalendarRestriction(s) || s.cont.condition || s.valence.prn ||
+        hasScheduleKeys(schedule, CADENCE_VALUES) && !countedDailyPositions(schedule)) return false;
+    for (const clock of schedule.timeOfDay) {
+      if (available.has(clock) || !s.valence.temporal?.clocks?.some(daughter =>
+          daughter.selectedScope === "administration" && daughter.values.indexOf(clock) >= 0)) return false;
+      available.add(clock);
+    }
+    return true;
+  };
+  if (!prior.every(i => complete(members[i], actual)) || !actual.has(selected) || actual.size < 2) return;
+  const present = new Set<string>();
+  if (!current.every(i => (members[i] === target || members[i].authored === false) && complete(members[i], present))) return;
+  const added: HpsgUtteranceMember[] = [];
+  for (const index of prior) {
+    const item = members[index], clocks = item.synsem.head.schedule!.timeOfDay!;
+    if (clocks.every(clock => present.has(clock))) continue;
+    const retained = retainedAntecedent(item, target, "replace-target", target.phase, context);
+    if (!retained || !complete(retained, present)) return;
+    added.push(retained);
+  }
+  if (actual.size !== present.size) return;
+  const source = target.sourceRange;
+  return { positions: { source, members: [...added, ...current.map(i => members[i])] },
+    ...(added.length ? { added: { source, members: [...added, target] } } : {}) };
+}
+
 /** Complete successor daughters select their local Time first. An explicit
  * PreviousTime or compatible omitted-Time cadence can then select the preceding
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
 function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext, completeSource: boolean): HpsgUtterance {
   let replaced: Map<number, ContinuedEventChoice> | undefined;
+  let adjustedClocks: Map<number, ContinuedEventChoice> | undefined;
   let continued: Map<HpsgUtteranceMember, ContinuedEventChoice> | undefined;
   if (value.pending) return value;
   let phases: Map<number, number[]> | undefined;
@@ -3718,7 +3810,7 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     let donor = members[link.from];
-    const projected = continued?.get(donor);
+    const projected = adjustedClocks?.get(donor.phase) ?? continued?.get(donor);
     // A subsequent PreviousTime selects the surviving positions, whether
     // the excluded slot was named on a local schedule or an inherited one.
     if (!projected && donor.synsem.cont.clinicalAdjunct?.excludedPosition &&
@@ -3736,6 +3828,14 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext,
       for (let index = 0; index < value.members.length; index++) {
         const phase = value.members[index].phase, members = phases.get(phase);
         if (members) members.push(index); else phases.set(phase, [index]);
+      }
+    }
+    if (link.replacedPosition && completeSource && members[link.to].synsem.head.schedule?.timeOfDay?.length) {
+      const target = members[link.to];
+      const result = adjustedClockPositions(members, phases.get(donor.phase)!, phases.get(target.phase)!, target, context);
+      if (result) {
+        (adjustedClocks ??= new Map()).set(target.phase, result.positions);
+        if (result.added) (continued ??= new Map()).set(target, result.added);
       }
     }
     if (link.replacedPosition && completeSource && members[link.to].synsem.head.schedule?.when?.length) {
@@ -5444,6 +5544,54 @@ export function ownsSafetyCondition(local: HpsgSign, other: HpsgSign): boolean {
       equalStructuredValues(guard.clinicalCondition, state));
 }
 
+/** At an implicit join a predicate can close the next measured
+ * command or attach backwards to one or more earlier commands. Prefer
+ * its own overt consequent only when the signed administrations, clocks
+ * and predicate agree. An independent boundary still ends the scope. */
+function ownsFollowingIndication(a: HpsgUtterance, b: HpsgUtterance): boolean {
+  let moved: HpsgClosedInstructionCondition | undefined;
+  for (let i = a.members.length - 1; i >= 0; i--) {
+    const local = a.members[i], rival = b.members[i];
+    const s = local.synsem, r = rival.synsem;
+    if (!s.head.dose?.actionBinding || s.head.dose !== r.head.dose || s.head.schedule !== r.head.schedule ||
+        local.choice || rival.choice || local.daughters || rival.daughters || local.allowance || rival.allowance)
+      return false;
+    if (s.valence.prn === r.valence.prn) {
+      if (local.phase !== rival.phase) return false;
+      continue;
+    }
+    if (moved) {
+      const prior = measuredIndication(r);
+      if (local.phase !== rival.phase || s.valence.prn || !prior || prior.predicate !== moved.predicate ||
+          prior.sourceStart !== moved.sourceStart || prior.targetEnd > prior.sourceStart) return false;
+      continue;
+    }
+    if (!i || r.valence.prn) return false;
+    const link = a.links[i - 1], other = b.links[i - 1];
+    if (!link?.implicit || link.kind !== "coordination" || !other || link.condition || other.condition) return false;
+    const guard = measuredIndication(s), prior = measuredIndication(b.members[i - 1].synsem);
+    // The very same marker may instead have separated two phases.
+    // No unrelated phase difference can be resolved by this proof.
+    if (other.implicit) {
+      if (other.kind !== link.kind || local.phase !== rival.phase) return false;
+    } else {
+      const marker = guard?.consequentMarker;
+      if (other.kind !== "sequence" || !marker || marker.sourceRange.start !== other.sourceRange.start ||
+          marker.sourceRange.end !== other.sourceRange.end ||
+          local.phase !== rival.phase && !other.phaseBoundary) return false;
+    }
+    if (!guard || !prior || guard.relation !== AdviceRelation.If ||
+        guard.clinicalCondition?.kind !== "state" || !guard.clinicalCondition.expected ||
+        !guard.prnReading?.lookupRequest || guard.predicate !== prior.predicate ||
+        guard.sourceStart !== prior.sourceStart || prior.targetEnd > prior.sourceStart ||
+        guard.sourceStart !== local.sourceRange.start || guard.sourceEnd > guard.targetStart ||
+        guard.targetStart !== guard.frames[0].span.start || guard.frames[0].span.end !== guard.targetEnd)
+      return false;
+    moved = guard;
+  }
+  return !!moved;
+}
+
 /** Compare the same measured commands and the same comparisons.
  * A separate fronted predicate for each command is more specific than
  * a shared outer guard with the following predicate attached backwards.
@@ -5451,8 +5599,9 @@ export function ownsSafetyCondition(local: HpsgSign, other: HpsgSign): boolean {
 export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolean {
   const a = local.synsem.cont.utterance, b = other.synsem.cont.utterance;
   if (!a || !b || a.pending || b.pending || a.members.length < 2 ||
-      a.members.length !== b.members.length ||
-      !a.members[0].synsem.valence.instructionConditionAntecedents?.length) return false;
+      a.members.length !== b.members.length) return false;
+  if (ownsFollowingIndication(a, b)) return true;
+  if (!a.members[0].synsem.valence.instructionConditionAntecedents?.length) return false;
   const group = a.adjuncts?.[0]?.from ?? -1, end = a.adjuncts?.[0]?.to ?? -1;
   if (group >= 0 && (a.members.length < 3 || !frontedMeasuredGroup(a, group))) return false;
   let displaced = false;
@@ -6306,15 +6455,30 @@ function bindConditionalTargetReferences(
   return selected === actions ? adjunct
     : publishSelectedActionOccurrences(adjunct, adjunct.head.method, selected);
 }
-// A targeted withholding may be followed by a separate administration
-// direction. Only the selected Manner, its row and its own Action establish
-// that independent scope. A follow-up inside the guard stays with its target.
-function independentAdministrationManner(adjunct: HpsgSynsem): boolean {
+// A coordinated safety instruction can own its Actions independently of
+// the standing doses. A nonrecipient inherits that advice only. The
+// target daughter still binds a restriction solely to a matched Action.
+function independentTargetAdvice(adjunct: HpsgSynsem): boolean {
   const { instructionActions: actions, instructionManners: manners, instructions } = adjunct.valence;
-  if (!manners?.length || !actions || !instructions) return false;
   const held = pendingConditionalTarget(adjunct)?.withholding?.frames;
+  if (!held?.length || !actions || !instructions) return false;
+  if (held.length > 1 && actions.length === held.length &&
+      adjunct.valence.instructionCoordinations?.length && adjunct.cont.scopedAdministrations?.length === 1) {
+    const scope = adjunct.cont.scopedAdministrations[0];
+    if (scope.condition.safety && scope.condition.boundWithholdingActions?.length === held.length &&
+        scope.instructions?.length && scope.instructions.every(row => row.attachment === "independent")) {
+      const independent = new Set<AdviceFrame>();
+      for (const row of scope.instructions) {
+        for (const frame of row.frames ?? []) independent.add(selectedActionOrigin(frame));
+      }
+      if (held.every(frame => independent.has(selectedActionOrigin(frame)))) return true;
+    }
+  }
+  // A separate administration direction needs its own selected Manner.
+  // A follow-up inside the guard stays with its target.
+  if (!manners?.length) return false;
   const relations = adjunct.cont.instructionRelations;
-  if (!held?.length || !relations) return false;
+  if (!relations) return false;
   let present = false;
   for (const frame of actions) {
     if (held.indexOf(frame) >= 0) continue;
@@ -11380,7 +11544,7 @@ function extendSelectedScope(
     }
     return false;
   }) ? selectors : undefined;
-  const shareManner = conditional && independentAdministrationManner(adjunct.synsem);
+  const shareAdvice = conditional && independentTargetAdvice(adjunct.synsem);
   const pairedSite = from < scope.from && target ? pairedConditionalSite(adjunct) : undefined;
   for (let index = from; index <= to; index++) {
     if (scope.from <= index && index <= scope.to) continue;
@@ -11395,7 +11559,7 @@ function extendSelectedScope(
     }
     const targets = anatomical?.filter(target => anatomicalCalendarTargetMatches(target, original.synsem));
     if (anatomical && !targets!.length) continue;
-    if (conditional && !shareManner && !conditional.some(item =>
+    if (conditional && !shareAdvice && !conditional.some(item =>
         eventCalendarTargetMatches(item, members[index], paired, adjunct.synsem))) continue;
     // Late left siblings need the selected target daughter as well as the
     // predicate. An empty target list would retain advice without its guard.
@@ -15168,7 +15332,7 @@ function extendMemberDaughters(
     const composed = anatomical && (index !== edge || at !== edgeDaughter)
       ? inheritCalendarAdjunct(source, adjunct, selectedTargets!, context)
       : targets && (index !== edge || at !== edgeDaughter) && !selectedTargets?.length &&
-          !independentAdministrationManner(adjunct.synsem) ? undefined
+          !independentTargetAdvice(adjunct.synsem) ? undefined
       : scope(source, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           false, index !== edge || at !== edgeDaughter);
     daughters[at] = composed ? changedMember(daughter, composed.synsem, composed) : daughter;
@@ -16157,7 +16321,7 @@ function extendCore(
     }
   }
   if (disjointAmounts) incompatible = true;
-  const shareManner = conditionalTargets && independentAdministrationManner(adjunct.synsem);
+  const shareAdvice = conditionalTargets && independentTargetAdvice(adjunct.synsem);
   // A complete bound that fills the adjacent selected Action's actual
   // argument is local to that occurrence. Equal values on another member
   // cannot make it a shared limit. Another recipient must contain this exact
@@ -16257,7 +16421,7 @@ function extendCore(
     // A conditional withholding target and its coordinated follow-up form
     // one guarded program. An unmatched sibling cannot inherit the rest of
     // that program independently of its actual withholding Action.
-    if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareManner &&
+    if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareAdvice &&
         !deferredPosition && !(choice && selectedDay && members[index].choice?.groupId === choice.groupId &&
           deferredWeekdayTarget(members[index], selectedDay))) continue;
     const unresolved = (!!branchPositions || index === (allocationOwner ?? measuredOwner ?? edge)) &&
@@ -16735,8 +16899,8 @@ function openLocatedApplication(sign: HpsgSign): boolean {
 }
 
 function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): number {
-  return (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
-    (indexedAddition(sign) || openLocatedApplication(sign) || independentlyHeadedSupportAction(sign)
+  return (isAdministration || scheduledNominalAction(sign) || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
+    (indexedAddition(sign) || openLocatedApplication(sign) || independentInstructionOperand(sign)
       ? UtteranceRole.ImplicitIndependent : 0) | (nextDayFragment(sign) ? 5 : 0) |
     (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
@@ -16762,6 +16926,8 @@ function frontedSlots(sign: HpsgSign, guarded: boolean): number {
       schedule && (frontedTreatmentIndex(sign) || frontedDuration(s) ||
         s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval))
     slots |= UtteranceRole.BeforeImplicitCoordination;
+  if (scheduledNominalAction(sign)) slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence |
+    UtteranceRole.BeforeConjunction | UtteranceRole.BeforeImplicitCoordination | UtteranceRole.LeadingChoice;
   if (cadence || schedule && cycleDefinition(sign) || completeAffirmedPreparation(sign) ||
       terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign))
     slots |= UtteranceRole.BeforeIndependent;
@@ -17269,9 +17435,9 @@ function literalActionOwnedSourceBound(
  * The elementary bound is four per member without a Site producer, else five.
  * The general bound remains open.
  * Numeric feature envelopes do not constrain either transition or bound. */
-function elementaryLexicalFeatureBound(signs: readonly HpsgSign[]): 4 | 5 | undefined {
-  let maximum: 4 | 5 = 4;
-  for (const sign of signs) {
+function elementaryLexicalFeatureBound(signs: readonly HpsgSign[], from = 0, maximum: 4 | 5 = 4): 4 | 5 | undefined {
+  for (let index = from; index < signs.length; index++) {
+    const sign = signs[index];
     if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return undefined;
     const { head, valence, cont, nonlocal } = sign.synsem;
     // Within this certified family, Site composition only copies or merges
@@ -17309,189 +17475,122 @@ function elementaryLexicalFeatureBound(signs: readonly HpsgSign[]): 4 | 5 | unde
   }
   return maximum;
 }
-/** A completed ordinary family with one located administration Action and
- * literal Clock complements conserves that Action across utterance joins.
- * Omitted Methods can be inherited, so each member has five scalar fields;
- * the one authored Action contributes once across the complete derivation.
- * Event, choice, calendar, preparation and shared Action adjunct producers
- * remain outside this certificate and retain the open general bound. */
-function singleActionClockFeatureBound(
-  context: HpsgClauseContext, signs: readonly HpsgSign[]
-): 6 | undefined {
-  const only = (value: object | undefined, keys: readonly string[]): boolean => {
-    if (!value) return true;
-    for (const key in value)
-      if ((value as Record<string, unknown>)[key] !== undefined && keys.indexOf(key) < 0) return false;
-    return true;
-  };
-  let origin: AdviceFrame | undefined, hasAction = false, hasMethod = false;
-  const owner = (frame: AdviceFrame): boolean => {
-    if (!only(frame, ["predicate", "force", "args", "span", "sourceText", "polarity", "relation", "sequenceIndex"]) ||
-        frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
-        frame.relation && frame.relation !== AdviceRelation.On ||
-        frame.polarity || frame.args.some(argument => argument.role !== AdviceArgumentRole.Object &&
-          argument.role !== AdviceArgumentRole.Amount && argument.role !== AdviceArgumentRole.Time)) return false;
-    const selected = selectedActionOrigin(frame);
-    if (origin && selected !== origin) return false;
-    origin = selected;
-    return true;
-  };
-  const method = (value: HpsgSynsem["head"]["method"]): boolean => !value ||
-    value.headClass === "administration" && only(value,
-      ["verb", "headClass", "text", "textElement", "coding", "sourceRange", "sourceRanges"]);
-  const amount = (value: HpsgSynsem["head"]["dose"]): boolean => {
-    if (!value) return true;
-    if (!only(value, ["value", "unit", "actionBinding"]) ||
-        typeof value.value !== "number" || !Number.isFinite(value.value)) return false;
-    const binding = value.actionBinding;
-    return !binding || only(binding, ["frame", "argument"]) &&
-      binding.argument.role === AdviceArgumentRole.Amount && owner(binding.frame);
-  };
-  for (const sign of signs) {
-    const { head, valence, cont, nonlocal } = sign.synsem;
-    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
-        !only(head, ["method", "dose", "route", "schedule"]) ||
-        !only(valence, ["temporal", "instructionActions", "instructionDirectives", "instructionAmounts"]) ||
-        !only(cont, ["clauseKind", "coordinationMarker", "eventSyntax"]) ||
-        !only(nonlocal, ["scopeRequirements"]) || nonlocal?.scopeRequirements?.length ||
-        cont.clauseKind && cont.clauseKind !== "administration" ||
-        !method(head.method) || !amount(head.dose) ||
-        !only(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
-        head.route?.attachmentClass && head.route.attachmentClass !== "administration" ||
-        !only(head.schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
-        head.schedule?.attachmentClass && head.schedule.attachmentClass !== "administration" ||
-        !only(valence.temporal, ["doseRanges", "clocks"])) return undefined;
-    if (head.method) hasMethod = true;
-    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return undefined;
-    if (valence.instructionActions?.length) {
-      if (valence.instructionActions.length !== 1 ||
-          !administration(sign) && selectedDirectiveClosure(sign).closed) return undefined;
-      const frame = valence.instructionActions[0];
-      if (!owner(frame)) return undefined;
-      const range = intrinsicActionDirective(selectedActionOrigin(frame))?.head;
-      const start = context.tokens[sign.span.start]?.sourceStart, end = context.tokens[sign.span.end - 1]?.sourceEnd;
-      if (!range || start === undefined || end === undefined ||
-          range.start < start || range.end > end || range.end <= range.start) return undefined;
-      hasAction = true;
-    }
-    for (const directive of valence.instructionDirectives ?? [])
-      if (!only(directive, ["frame", "head"]) || !owner(directive.frame)) return undefined;
-    for (const selected of valence.instructionAmounts ?? [])
-      if (!only(selected, ["dose", "method"]) || !amount(selected.dose) || !method(selected.method)) return undefined;
-    for (const clock of valence.temporal?.clocks ?? []) {
-      if (!only(clock, ["values", "arguments", "sourceRange", "selectedScope", "owner"]) ||
-          clock.selectedScope && clock.selectedScope !== "administration" ||
-          clock.owner && !owner(clock.owner) ||
-          clock.arguments?.some(argument => argument.role !== AdviceArgumentRole.Time)) return undefined;
-    }
-    const syntax = cont.eventSyntax;
-    if (syntax) {
-      if (syntax.kind === "head") {
-        if (!only(syntax, ["kind", "heads"]) || syntax.heads.some(value =>
-          value.argumentRelation !== AdviceRelation.On || !only(value, ["start", "end", "argumentRelation"]))) return undefined;
-      } else if (syntax.kind === "nominal") {
-        if (!only(syntax, ["kind", "nominal"]) || syntax.nominal.kind !== "opaque" ||
-            !only(syntax.nominal, ["start", "end", "kind", "argument", "lead", "specificity"]) ||
-            syntax.nominal.argument?.role !== AdviceArgumentRole.Object) return undefined;
-      } else if (syntax.kind === "connector") {
-        if (!only(syntax, ["kind", "connector", "coordination"]) ||
-            syntax.connector !== "and" || syntax.coordination !== "conjunction") return undefined;
-      } else return undefined;
-    }
-  }
-  return hasAction && hasMethod ? 6 : undefined;
+/** Scalar clock families share the same inventory. One located Action
+ * contributes a single occurrence. Distinct origins, coordinated Actions
+ * and foreign-owned Amounts require the bound that carries multiplicity. */
+interface ClockRankFacts {
+  origin?: AdviceFrame;
+  single: boolean;
+  hasAction: boolean;
+  hasMethod: boolean;
 }
 
-/** Scalar foreign-owned Amounts and native Action coordinations do not add
- * another feature category. Actual adjuncts may copy their Action frames;
- * mode seven carries that multiplicity through the native abstract operations. */
-function multipleActionClockFeatureBound(
-  context: HpsgClauseContext, signs: readonly HpsgSign[]
-): 7 | undefined {
-  const only = (value: object | undefined, keys: readonly string[]): boolean => {
-    if (!value) return true;
-    for (const key in value)
-      if ((value as Record<string, unknown>)[key] !== undefined && keys.indexOf(key) < 0) return false;
-    return true;
-  };
-  let hasAction = false, hasMethod = false;
+function actionClockFeatureBound(
+  context: HpsgClauseContext, signs: readonly HpsgSign[], facts: ClockRankFacts, from: number
+): 6 | 7 | false | undefined {
+  let { single, origin, hasAction, hasMethod } = facts;
   const owner = (frame: AdviceFrame): boolean => {
-    if (!only(frame, ["predicate", "force", "args", "span", "sourceText", "polarity", "relation", "sequenceIndex"]) ||
+    if (!onlyDefinedFields(frame, ["predicate", "force", "args", "span", "sourceText", "polarity", "relation", "sequenceIndex"]) ||
         frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
         frame.relation && frame.relation !== AdviceRelation.On ||
         frame.polarity || frame.args.some(argument => argument.role !== AdviceArgumentRole.Object &&
           argument.role !== AdviceArgumentRole.Amount && argument.role !== AdviceArgumentRole.Time)) return false;
+    if (single) {
+      const selected = selectedActionOrigin(frame);
+      if (origin && selected !== origin) single = false;
+      origin = selected;
+    }
     return true;
   };
   const method = (value: HpsgSynsem["head"]["method"]): boolean => !value ||
-    value.headClass === "administration" && only(value,
+    value.headClass === "administration" && onlyDefinedFields(value,
       ["verb", "headClass", "text", "textElement", "coding", "sourceRange", "sourceRanges"]);
   const amount = (value: HpsgSynsem["head"]["dose"]): boolean => {
     if (!value) return true;
-    if (!only(value, ["value", "unit", "actionBinding", "attachmentClass"]) ||
+    if (value.attachmentClass !== undefined) single = false;
+    if (!onlyDefinedFields(value, ["value", "unit", "actionBinding", "attachmentClass"]) ||
         value.attachmentClass && value.attachmentClass !== "administration" && value.attachmentClass !== "procedure" ||
         typeof value.value !== "number" || !Number.isFinite(value.value)) return false;
     const binding = value.actionBinding;
-    return !binding || only(binding, ["frame", "argument"]) &&
+    return !binding || onlyDefinedFields(binding, ["frame", "argument"]) &&
       binding.argument.role === AdviceArgumentRole.Amount && owner(binding.frame);
   };
-  for (const sign of signs) {
+  for (let index = from; index < signs.length; index++) {
+    const sign = signs[index];
     const { head, valence, cont, nonlocal } = sign.synsem;
     if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
-        !only(head, ["method", "dose", "route", "schedule"]) ||
-        !only(valence, ["temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionCoordinations"]) ||
-        !only(cont, ["clauseKind", "coordinationMarker", "eventSyntax"]) ||
-        !only(nonlocal, ["scopeRequirements"]) || nonlocal?.scopeRequirements?.length ||
+        !onlyDefinedFields(head, ["method", "dose", "route", "schedule"]) ||
+        !onlyDefinedFields(valence, ["temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionCoordinations"]) ||
+        !onlyDefinedFields(cont, ["clauseKind", "coordinationMarker", "eventSyntax"]) ||
+        !onlyDefinedFields(nonlocal, ["scopeRequirements"]) || nonlocal?.scopeRequirements?.length ||
         cont.clauseKind && cont.clauseKind !== "administration" ||
         !method(head.method) || !amount(head.dose) ||
-        !only(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
+        !onlyDefinedFields(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
         head.route?.attachmentClass && head.route.attachmentClass !== "administration" ||
-        !only(head.schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
+        !onlyDefinedFields(head.schedule, ["timeOfDay", "sourceRanges", "attachmentClass"]) ||
         head.schedule?.attachmentClass && head.schedule.attachmentClass !== "administration" ||
-        !only(valence.temporal, ["doseRanges", "clocks"])) return undefined;
+        !onlyDefinedFields(valence.temporal, ["doseRanges", "clocks"])) return false;
     if (head.method) hasMethod = true;
-    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return undefined;
+    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return false;
+    if (valence.instructionCoordinations !== undefined) single = false;
     if (valence.instructionActions?.length) {
+      if (single && (valence.instructionActions.length !== 1 ||
+          !administration(sign) && selectedDirectiveClosure(sign).closed)) single = false;
       const start = context.tokens[sign.span.start]?.sourceStart, end = context.tokens[sign.span.end - 1]?.sourceEnd;
       for (const frame of valence.instructionActions) {
-        if (!owner(frame)) return undefined;
+        if (!owner(frame)) return false;
         const range = intrinsicActionDirective(selectedActionOrigin(frame))?.head;
         if (!range || start === undefined || end === undefined ||
-            range.start < start || range.end > end || range.end <= range.start) return undefined;
+            range.start < start || range.end > end || range.end <= range.start) return false;
       }
       hasAction = true;
     }
     for (const coordination of valence.instructionCoordinations ?? [])
-      if (!only(coordination, ["left", "right", "coordination", "sourceRange"]) ||
+      if (!onlyDefinedFields(coordination, ["left", "right", "coordination", "sourceRange"]) ||
           coordination.coordination !== "conjunction" ||
-          !owner(coordination.left) || !owner(coordination.right)) return undefined;
+          !owner(coordination.left) || !owner(coordination.right)) return false;
     for (const directive of valence.instructionDirectives ?? [])
-      if (!only(directive, ["frame", "head"]) || !owner(directive.frame)) return undefined;
+      if (!onlyDefinedFields(directive, ["frame", "head"]) || !owner(directive.frame)) return false;
     for (const selected of valence.instructionAmounts ?? [])
-      if (!only(selected, ["dose", "method"]) || !amount(selected.dose) || !method(selected.method)) return undefined;
+      if (!onlyDefinedFields(selected, ["dose", "method"]) || !amount(selected.dose) || !method(selected.method)) return false;
     for (const clock of valence.temporal?.clocks ?? []) {
-      if (!only(clock, ["values", "arguments", "sourceRange", "selectedScope", "owner"]) ||
+      if (!onlyDefinedFields(clock, ["values", "arguments", "sourceRange", "selectedScope", "owner"]) ||
           clock.selectedScope && clock.selectedScope !== "administration" ||
           clock.owner && !owner(clock.owner) ||
-          clock.arguments?.some(argument => argument.role !== AdviceArgumentRole.Time)) return undefined;
+          clock.arguments?.some(argument => argument.role !== AdviceArgumentRole.Time)) return false;
     }
     const syntax = cont.eventSyntax;
     if (syntax) {
       if (syntax.kind === "head") {
-        if (!only(syntax, ["kind", "heads"]) || syntax.heads.some(value =>
-          value.argumentRelation !== AdviceRelation.On || !only(value, ["start", "end", "argumentRelation"]))) return undefined;
+        if (!onlyDefinedFields(syntax, ["kind", "heads"]) || syntax.heads.some(value =>
+          value.argumentRelation !== AdviceRelation.On || !onlyDefinedFields(value, ["start", "end", "argumentRelation"]))) return false;
       } else if (syntax.kind === "nominal") {
-        if (!only(syntax, ["kind", "nominal"]) || syntax.nominal.kind !== "opaque" ||
-            !only(syntax.nominal, ["start", "end", "kind", "argument", "lead", "specificity"]) ||
-            syntax.nominal.argument?.role !== AdviceArgumentRole.Object) return undefined;
+        if (!onlyDefinedFields(syntax, ["kind", "nominal"]) || syntax.nominal.kind !== "opaque" ||
+            !onlyDefinedFields(syntax.nominal, ["start", "end", "kind", "argument", "lead", "specificity"]) ||
+            syntax.nominal.argument?.role !== AdviceArgumentRole.Object) return false;
       } else if (syntax.kind === "connector") {
-        if (!only(syntax, ["kind", "connector", "coordination"]) ||
-            syntax.connector !== "and" || syntax.coordination !== "conjunction") return undefined;
-      } else return undefined;
+        if (!onlyDefinedFields(syntax, ["kind", "connector", "coordination"]) ||
+            syntax.connector !== "and" || syntax.coordination !== "conjunction") return false;
+      } else return false;
     }
   }
-  return hasAction && hasMethod ? 7 : undefined;
+  facts.single = single;
+  facts.origin = origin;
+  facts.hasAction = hasAction;
+  facts.hasMethod = hasMethod;
+  return hasAction && hasMethod ? single ? 6 : 7 : undefined;
 }
+
+interface DistributedTimeFacts {
+  owner?: AdviceFrame;
+  general?: boolean;
+  days?: boolean;
+  clock?: boolean;
+  event?: boolean;
+  inRelation?: boolean;
+  measured?: boolean;
+}
+
 /** A measured affirmative head may distribute its Action across qualified
  * Times. Unlike the one-occurrence bound, allow that Action on every daughter.
  * This certificate examines all ordinary signs including competing readings.
@@ -17499,15 +17598,15 @@ function multipleActionClockFeatureBound(
  * introduce a second head, a condition, a Site or an Activity.
  * Joins add their daughter counts, fusion retains the daughters, and an
  * adjunct can only fill the six slots of its existing recipients. */
-function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgSign[], lexical = false): 8 | 9 | false {
+function distributedTimeFamily(
+  context: HpsgClauseContext, signs: readonly HpsgSign[], lexical = false, facts: DistributedTimeFacts = {}, from = 0
+): 8 | 9 | false | undefined {
   if (!canPlanNativeUnification(context.deps)) return false;
   // A lexical Amount may have competing nominal and selected
   // arguments. A Duration may be either a nominal or a Schedule.
   // These affect ownership and score, but neither creates a new
   // recipient or predicate. Keep their position agreement open.
-  let general = false;
-  let owner: AdviceFrame | undefined;
-  let days = false, clock = false, event = false, inRelation = false, measured = false;
+  let { general, owner, days, clock, event, inRelation, measured } = facts;
   const admits = (frame: AdviceFrame): boolean => {
     if (frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
         frame.polarity || frame.relation && frame.relation !== AdviceRelation.On && frame.relation !== AdviceRelation.In ||
@@ -17573,7 +17672,8 @@ function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgS
       onlyDefinedFields(n.event, ["timing", "length"]) && w?.length === 1 &&
       n.event?.timing === w[0] && direct(w[0]);
   };
-  for (const sign of signs) {
+  for (let index = from; index < signs.length; index++) {
+    const sign = signs[index];
     const { head, valence: v, cont, nonlocal } = sign.synsem;
     if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) {
       if (sign.span.start !== 0 || !head.dose?.actionBinding || !v.instructionActions?.length ||
@@ -17661,7 +17761,14 @@ function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgS
       days = true;
     }
   }
-  if (!days || !lexical && !measured || !(clock || event)) return false;
+  facts.owner = owner;
+  facts.general = general;
+  facts.days = days;
+  facts.clock = clock;
+  facts.event = event;
+  facts.inRelation = inRelation;
+  facts.measured = measured;
+  if (!days || !lexical && !measured || !(clock || event)) return undefined;
   return general || clock && (event || inRelation) ? 9 : 8;
 }
 
@@ -17745,7 +17852,10 @@ function governedCalendarDomain(context: HpsgClauseContext, signs: readonly Hpsg
   };
 }
 
-function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {
+function utteranceMemberRankBound(
+  context: HpsgClauseContext, signs: readonly HpsgSign[],
+  retain?: (unchanged: (from: number) => boolean) => void
+): number | undefined {
   let hasConnector = false;
   for (let i = 0; i < signs.length; i++) {
     if (signs[i].type === "connector-sign") { hasConnector = true; break; }
@@ -17769,37 +17879,58 @@ function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly Hp
     if (!administrationCandidate) return undefined;
   }
   const elementaryBound = elementaryLexicalFeatureBound(signs);
-  if (elementaryBound !== undefined) return elementaryBound;
-  const singleActionBound = singleActionClockFeatureBound(context, signs);
-  if (singleActionBound !== undefined) return singleActionBound;
-  const multipleActionBound = multipleActionClockFeatureBound(context, signs);
-  if (multipleActionBound !== undefined) return multipleActionBound;
+  if (elementaryBound !== undefined) {
+    retain?.(from => elementaryLexicalFeatureBound(signs, from, elementaryBound) === elementaryBound);
+    return elementaryBound;
+  }
+  const actions: ClockRankFacts = { single: true, hasAction: false, hasMethod: false };
+  let clocks = actionClockFeatureBound(context, signs, actions, 0);
+  if (clocks) {
+    retain?.(from => actionClockFeatureBound(context, signs, actions, from) === clocks);
+    return clocks;
+  }
   // General clinical mode is sound whenever no non-utterance phrase rule can
   // consume an utterance-phrase sign (meal-pattern lexical utterances or
   // event-constituent before/after/without/activity-connector heads).
   let hasEventConnector = false, hasActivityDirective = false;
-  for (let i = 0; i < signs.length; i++) {
-    const s = signs[i].synsem;
-    if (s.cont.utterance) return undefined;
-    const ev = s.cont.eventSyntax;
-    if (ev?.kind === "head") {
-      for (let j = 0; j < ev.heads.length; j++) {
-        const rel = ev.heads[j].relation;
-        if (rel === "before" || rel === "after" || rel === "without") return undefined;
+  function general(from: number): boolean {
+    for (let i = from; i < signs.length; i++) {
+      const s = signs[i].synsem;
+      if (s.cont.utterance) return false;
+      const ev = s.cont.eventSyntax;
+      if (ev?.kind === "head") {
+        for (let j = 0; j < ev.heads.length; j++) {
+          const rel = ev.heads[j].relation;
+          if (rel === "before" || rel === "after" || rel === "without") return false;
+        }
+      } else if (ev?.kind === "connector") {
+        hasEventConnector = true;
       }
-    } else if (ev?.kind === "connector") {
-      hasEventConnector = true;
-    }
-    const dirs = s.valence.instructionDirectives;
-    if (dirs) {
-      for (let j = 0; j < dirs.length; j++) {
-        const af = dirs[j].activityForm;
-        if (af === "nonfinite" || af === "dual-use") { hasActivityDirective = true; break; }
+      const dirs = s.valence.instructionDirectives;
+      if (dirs) {
+        for (let j = 0; j < dirs.length; j++) {
+          const af = dirs[j].activityForm;
+          if (af === "nonfinite" || af === "dual-use") { hasActivityDirective = true; break; }
+        }
       }
+      if (hasEventConnector && hasActivityDirective) return false;
     }
-    if (hasEventConnector && hasActivityDirective) return undefined;
+    return true;
   }
-  return distributedTimeFamily(context, signs) || 12;
+  if (!general(0)) return undefined;
+  const times: DistributedTimeFacts = {};
+  let distributed = distributedTimeFamily(context, signs, false, times);
+  const bound = distributed || 12;
+  // A contradictory daughter remains in the prefix. A missing witness
+  // (for instance, an Action or weekday) can still arrive later. Advance
+  // each surviving proof over the same suffix as the forest's postings.
+  retain?.(from => {
+    if (clocks !== false && (clocks = actionClockFeatureBound(context, signs, actions, from))) return false;
+    if (!general(from)) return false;
+    if (distributed !== false) distributed = distributedTimeFamily(context, signs, false, times, from);
+    return (distributed || 12) === bound;
+  });
+  return bound;
 }
 /** This inventory is the completed ordinary native chart, not a token guess.
  * Every later operand of this restricted family is drawn from these leaves.
@@ -18566,12 +18697,10 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       connectiveSigns.set(marked, selected);
       return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
     }
-    // An independently punctuated, unqualified support command is
-    // an authored Action, not a dose-bearing administration. Keep
-    // its native Method and empty clinical ports as its own member.
-    const bareIndependentSupport = connective?.implicit && connective.kind === "independent" &&
-      !connective.condition && independentlyHeadedSupportAction(right);
-    if (connective && (bareIndependentSupport || administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
+    // The marker selects the actual Action. It cannot supply a Dose.
+    const independentInstruction = connective?.implicit && connective.kind === "independent" &&
+      !connective.condition && independentInstructionOperand(right);
+    if (connective && (independentInstruction || !connective.condition && scheduledNominalAction(right) || administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || pendingActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
@@ -18771,7 +18900,8 @@ function frontedIndication(starts: GuardLexicon, sign: HpsgSign): boolean {
  * conditional form also admits a bare marker and a state reading. An
  * untyped state extending inside the next measurement cannot take its
  * tokens when that measurement selects its own complete command. */
-export function postposedNeed(starts: GuardLexicon, at: number, parallel = false): HpsgSign | undefined {
+export function postposedNeed(starts: GuardLexicon, at: number, parallel = false,
+    courseEnd?: number): HpsgSign | undefined {
   const entries = starts[at];
   let need: HpsgSign | undefined;
   if (!entries) return;
@@ -18781,9 +18911,22 @@ export function postposedNeed(starts: GuardLexicon, at: number, parallel = false
       need = sign;
     }
   }
-  if (!need || !parallel && frontedIndication(starts, need)) return;
+  // A possible following head leaves the binding open even when
+  // searching for indications repeated across measured commands.
+  if (!need || frontedIndication(starts, need)) return;
   const guard = need.synsem.valence.instructionCondition, end = need.span.end;
-  if (!localNeed(guard?.prnReading ?? need.synsem.valence.prn, sourceRange(need), parallel)) return;
+  // Within a measured phase the only residue allowed here is a whole
+  // duration. An opaque state can extend over it. Its shorter predicate
+  // and that separate Course must still be proved in the selected sign.
+  if (courseEnd !== undefined && end !== courseEnd &&
+      !starts[end]?.some(d => d.sign?.span.end === courseEnd && d.sign.synsem.head.schedule?.duration &&
+        d.sign.synsem.head.schedule.sourceRanges?.length)) return;
+  // A selected condition can retain the authored predicate while its
+  // lookup supplies the normalized clinical reason. Require the same
+  // source and the same lookup on the reason itself.
+  const reason = guard?.prnReading;
+  if (!localNeed(reason ?? need.synsem.valence.prn, sourceRange(need),
+      parallel || !!reason?.reasonText && reason.lookupRequest?.sourceText === reason.reasonText)) return;
   // A reason following each measured Action can be uncoded or
   // normalized. Its own lookup must still cover the exact predicate.
   if (parallel && (!guard?.prnReading?.reasonText ||
@@ -18819,7 +18962,22 @@ export function postposedNeed(starts: GuardLexicon, at: number, parallel = false
     // Compare lexical argument codes here. A clinic can separately
     // override the clinical finding selected for this same predicate.
     const syntax = cont.eventSyntax, predicate = guard?.predicate;
-    if (!predicate || "operands" in predicate || !guard?.prnReading?.reasonText ||
+    if (!guard) {
+      const prn = need.synsem.valence.prn, reason = prn?.reasonText, range = prn?.lookupRequest?.range;
+      const coding = prn?.instructionArguments?.[0].components?.[0].coding;
+      // A bare nominal may be a second lexical view of this exact
+      // selected indication. Its own coding and source must agree.
+      if (!reason || !coding || !range || sign.tokens[0].sourceStart !== range.start ||
+          sign.tokens[sign.tokens.length - 1].sourceEnd !== range.end || !onlyDefinedFields(valence, []) ||
+          !onlyDefinedFields(cont, ["eventSyntax"])) return;
+      if (sign.type === "event-modifier-sign" && syntax?.kind === "modifier" && !syntax.article &&
+          syntax.text === reason) continue;
+      if (sign.type === "event-nominal-sign" && syntax?.kind === "nominal" && syntax.nominal.kind === "opaque" &&
+          !syntax.nominal.event && syntax.nominal.argument?.role === AdviceArgumentRole.Object &&
+          syntax.nominal.argument.text === reason && equalStructuredValues(syntax.nominal.argument.coding, coding)) continue;
+      return;
+    }
+    if (!predicate || "operands" in predicate || !guard.prnReading?.reasonText ||
         sign.tokens[0].sourceStart !== guard.prnReading.lookupRequest?.range?.start ||
         !onlyDefinedFields(valence, []) || !onlyDefinedFields(cont, ["eventSyntax"])) return;
     if (sign.type === "event-modifier-sign" && syntax?.kind === "modifier" && !syntax.article &&
@@ -18868,7 +19026,7 @@ export function postposedNeed(starts: GuardLexicon, at: number, parallel = false
     if (sign.span.end === end && equalStructuredValues(other.predicate, guard.predicate) &&
         equalStructuredValues(other.clinicalCondition, guard.clinicalCondition)) continue;
     if (other.clinicalCondition.finding || sign.span.end <= end || !other.predicate || !onlyDefinedFields(other.predicate, ["role", "span", "text"]) ||
-        !(parallel && starts[end]?.some(d => d.sign?.synsem.head.method)) &&
+        sign.span.end !== courseEnd && !(parallel && starts[end]?.some(d => d.sign?.synsem.head.method)) &&
         !starts[end]?.some(d => d.sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement" &&
           d.sign.span.end >= sign.span.end)) return;
   }

@@ -1728,3 +1728,30 @@ export function eventRelativeTimeAt(
   }
   return undefined;
 }
+
+export function mealTimingForRelation(
+  relation: "before" | "after" | "with",
+  meal: EventTiming
+): EventTiming | undefined {
+  return MEAL_TIMING_BY_RELATION.get(relation)?.get(meal);
+}
+
+/** The same relation-selected event owns bare, immediate, and quantified
+ * timing constituents. Sleep and wake keep their established lexical aliases. */
+export function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
+  return eventTimingForRelation(resolveEventTimingExpression(parts), parts[0], relation);
+}
+
+export function eventTimingForRelation(
+  resolved: EventTimingExpression | undefined,
+  lead: string | undefined,
+  relation: "before" | "after" | "with"
+): EventTimingExpression | undefined {
+  const timing = resolved && mealTimingForRelation(relation, resolved.timing);
+  if (timing) return { timing, length: resolved!.length };
+  if (relation === "before" && SLEEP_EVENT_ALIASES.has(lead ?? ""))
+    return { timing: EventTiming["Before Sleep"], length: 1 };
+  if (relation === "after" && WAKE_EVENT_ALIASES.has(lead ?? ""))
+    return { timing: EventTiming.Wake, length: 1 };
+  return undefined;
+}

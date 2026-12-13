@@ -8,6 +8,18 @@ export interface ClosedNativeScope {
 
 type NativeInventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
+// Emit two adjacent intervals and their union once per internal edge.
+// The right interval always starts with the member after its own marker.
+export function orderedIntervals(count: number,
+  visit: (first: number, split: number, end: number) => boolean
+): boolean {
+  for (let width = 1; width < count; width *= 2) {
+    for (let i = 0; i + width < count; i += 2 * width)
+      if (!visit(i, i + width, Math.min(count, i + 2 * width))) return false;
+  }
+  return true;
+}
+
 /** Each operand already has its own closed lexical or local proof.
  * Reduce consecutive intervals of equal width before extending them.
  * A source member appears in at most one pair at each level. Every
@@ -17,15 +29,13 @@ export function joinIndependentOperands(
   operands: HpsgSign[],
   attach: (left: HpsgSign, firstRight: number, right: HpsgSign) => HpsgSign | undefined
 ): HpsgSign | undefined {
-  for (let width = 1; width < operands.length; width *= 2) {
-    for (let i = 0; i + width < operands.length; i += 2 * width) {
-      const j = i + width;
-      const merged = attach(operands[i], j, operands[j]);
-      if (!merged) return;
-      operands[i] = merged;
-    }
-  }
-  return operands[0];
+  const complete = orderedIntervals(operands.length, (i, j) => {
+    const merged = attach(operands[i], j, operands[j]);
+    if (!merged) return false;
+    operands[i] = merged;
+    return true;
+  });
+  return complete ? operands[0] : undefined;
 }
 
 /** Fold independently certified local maxima through the actual native
@@ -36,7 +46,8 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
   scopes: readonly T[], inventory: NativeInventory,
   compatible: (sign: HpsgSign, scope: T, terminal: boolean) => boolean,
   unique: (choices: HpsgSign[]) => HpsgSign | undefined,
-  link: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined
+  link: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined,
+  reduce: typeof joinIndependentOperands = joinIndependentOperands
 ): HpsgSign | undefined {
   if (scopes.length < 2) return;
   const winners: HpsgSign[] = [];
@@ -61,10 +72,43 @@ export function completeClosedNativeProduct<T extends ClosedNativeScope>(
     if (!best) return;
     winners.push(best);
   }
-  return joinIndependentOperands(winners, (left, j, right) => {
+  return reduce(winners, (left, j, right) => {
     const marker = scopes[j - 1].link;
     if (!marker) return;
     const marked = j === scopes.length - 1 ? terminalTails.get(right) : link(marker, right);
     return marked && link(left, marked);
   });
+}
+
+
+/** Close each actual linked scope before combining independent operands.
+ * Equal adjacent link kinds compose in balanced order. Different link
+ * kinds keep their original left association within the scope. */
+export function joinLinkedOperands(operands: HpsgSign[],
+  scopedKind: (after: number) => string | undefined,
+  attach: (left: HpsgSign, firstRight: number, right: HpsgSign) => HpsgSign | undefined): HpsgSign | undefined {
+  const groups: HpsgSign[] = [], offsets: number[] = [];
+  let first = 0, firstKind: string | undefined, mixed = false;
+  for (let i = 0; i < operands.length; i++) {
+    const kind = i + 1 < operands.length ? scopedKind(i) : undefined;
+    if (kind !== undefined) {
+      if (i === first) firstKind = kind;
+      else if (kind !== firstKind) mixed = true;
+      continue;
+    }
+    let group: HpsgSign | undefined = operands[first];
+    if (i !== first) {
+      if (mixed) {
+        for (let j = first + 1; group && j <= i; j++) group = attach(group, j, operands[j]);
+      } else {
+        group = joinIndependentOperands(operands.slice(first, i + 1), (a, j, b) => attach(a, first + j, b));
+      }
+    }
+    if (!group) return;
+    groups.push(group);
+    offsets.push(first);
+    first = i + 1;
+    mixed = false;
+  }
+  return joinIndependentOperands(groups, (a, j, b) => attach(a, offsets[j], b));
 }

@@ -2370,6 +2370,10 @@ function calendarFollowUp(target: HpsgSynsem, end: number): boolean {
   return false;
 }
 
+export function conditionTargetToken(token: HpsgSign["tokens"][number]): boolean {
+  return !/^[,;.!?:]$/u.test(token.original);
+}
+
 export function selectedInstructionCondition(
   conditionSign: HpsgSign, targetSign: HpsgSign,
   sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
@@ -2412,7 +2416,7 @@ export function selectedInstructionCondition(
         arg.span.start < token.sourceStart && token.sourceEnd <= arg.span.end &&
         selectedActionOrigin(frame).args.indexOf(arg) >= 0));
   };
-  const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
+  const members = targetSign.tokens.filter(conditionTargetToken);
   // A signed or measured action owns the period of its selected clock unit.
   // A complete trailing finding can close that instruction. An opaque
   // tail or a predicate with a following consequent cannot prove this.

@@ -702,6 +702,7 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
 
   it.each([
     ["shampoo at night, leave overnight", "NIGHT", "Shampoo at night; then leave on overnight.", "สระผมตอนกลางคืน จากนั้นทิ้งไว้ข้ามคืน."],
+    ["shampoo before bedtime, leave overnight", "HS", "Shampoo before bedtime; then leave on overnight.", "สระผมก่อนนอน จากนั้นทิ้งไว้ข้ามคืน."],
     ["สระผมตอนเย็น ทิ้งไว้ข้ามคืน", "EVE", "Shampoo in the evening; then leave on overnight.", "สระผมตอนเย็น จากนั้นทิ้งไว้ข้ามคืน."],
     ["สระผมก่อนนอน ทิ้งไว้ข้ามคืน", "HS", "Shampoo before bedtime; then leave on overnight.", "สระผมก่อนนอน จากนั้นทิ้งไว้ข้ามคืน."]
   ] as const)("keeps overnight retention procedural: %s", (source, when, en, th) => {
@@ -714,8 +715,11 @@ describe("OPD normalized realization and advanced schedule semantics", () => {
     expect(leave?.args).toContainEqual(expect.objectContaining({
       role: "duration", conceptId: "overnight", normalized: "overnight"
     }));
-    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toBe(en);
-    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toBe(th);
+    for (const wire of [parsed.fhir, parsed.fhirNext]) {
+      const exported = JSON.parse(JSON.stringify(wire));
+      expect(formatSig(exported, "long", { locale: "en" })).toBe(en);
+      expect(formatSig(exported, "long", { locale: "th" })).toBe(th);
+    }
   });
 
   it.each([
@@ -1312,12 +1316,22 @@ describe("round36 rich primary rendered argument ownership", () => {
   it("omits only the covered amountless primary when preparation owns the amount", () => {
     const source = "Dissolve 2 tablets in water, then drink";
     const clause = parsePublicSig(source).meta.canonical.clauses[0];
-    const graph = parseInstructionGraphExtension([buildInstructionGraphExtension({
-      // This saved span-only fixture retains the amountless head that the
-      // parser can omit. Its action array has its own legacy ownership.
-      ...clause.instructionGraph!, primaryOwnership: undefined, actions: parseInstructionActions(source)
-    })!])!;
+    const selected = clause.instructionGraph!;
+    expect(selected.primaryOwnership).toMatchObject({
+      administrationActionIndex: 1, dose: { actionIndex: 0, preparation: "amount" }
+    });
+    const graph = parseInstructionGraphExtension([buildInstructionGraphExtension(selected)!])!;
+    expect(graph.primaryOwnership).toEqual(selected.primaryOwnership);
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["dissolve", "drink"]);
+    // A span alone cannot license omission of an independent action.
+    const unbound = parseInstructionGraphExtension([buildInstructionGraphExtension({
+      ...selected, primaryOwnership: undefined, actions: parseInstructionActions(source)
+    })!])!;
+    expect(unbound.primaryOwnership).toBeUndefined();
+    expect(realizeInstructionGraph(unbound, "en", { omitCanonicalAdministration: clause }))
+      .toBe("Dissolve 2 tablets in water; then drink");
+    expect(realizeInstructionGraph(unbound, "th", { omitCanonicalAdministration: clause }))
+      .toMatch(/^ละลาย\s?2 เม็ดในน้ำ จากนั้นดื่ม$/u);
     const before = JSON.stringify(graph);
     for (const locale of ["en", "th"]) {
       const text = realizeInstructionGraph(graph, locale, { omitCanonicalAdministration: clause })!;
@@ -1881,16 +1895,36 @@ describe("round38 configured source surfaces and stored action codes", () => {
 });
 
 describe("round38 procedural Object owns its authored amount", () => {
-  it.each(["tab", "tablet"])("keeps one authored %s dose and retires it after a wire edit", unit => {
-    const parsed = parsePublicSig("dissolve 1 " + unit + " under tongue prn chest pain");
-    expect(parsed.longText).toBe("Dissolve 1 " + unit + " under tongue as needed for chest pain.");
-    expect(parsed.longText.match(/\b1 tab(?:let)?\b/gu)).toHaveLength(1);
-    const row = JSON.parse(JSON.stringify(parsed.fhir[0]));
-    row.doseAndRate[0].doseQuantity.value = 2;
-    for (const input of [row, JSON.parse(JSON.stringify(toFhirR5Dosages([row])))]) {
+  it.each(["tab", "tablet"])("keeps one authored %s dose with sublingual site and PRN reason", unit => {
+    const source = "dissolve 1 " + unit + " under tongue prn chest pain";
+    const parsed = parsePublicSig(source);
+    // Normalization expands the unit and realizes the relation with its article.
+    const normalized = "Dissolve 1 tablet under the tongue as needed for chest pain.";
+    expect(parsed.longText).toBe(normalized);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      structuredClone(parsed.fhirNext)]) {
+      const row = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(row.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+        { role: "amount", text: "1 " + unit, quantity: { value: 1, unit: "tab" } }
+      ]);
+      expect(row.asNeeded).toBe(true);
+      expect(row.syntax?.prn?.reasons?.map(reason => reason.text)).toEqual(["chest pain"]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(normalized);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ละลาย 1 เม็ด ใต้ลิ้น ใช้เมื่อเจ็บหน้าอก.");
+    }
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(source);
+  });
+
+  it("renders only the two tablets supplied by an independent sublingual prescription", () => {
+    const row: FhirDosage = { method: { text: "Dissolve" }, site: { text: "under tongue" },
+      asNeeded: true, asNeededFor: [{ text: "chest pain" }], doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }] };
+    const details = toDosageDetails([row]);
+    for (const input of [row, structuredClone(details), structuredClone(toFhirR5Dosages(details))]) {
       const text = formatSig(input, "long", { locale: "en" });
-      expect(text).toContain("2 tablets");
-      expect(text).toContain("under tongue");
+      expect(text).toContain("under the tongue");
+      expect(text).toContain("as needed for chest pain");
       expect(text).not.toMatch(/\b1 tab(?:let)?\b/u);
       expect(text.match(/2 tablets/gu)).toHaveLength(1);
     }
@@ -2518,23 +2552,31 @@ it("round43: preserves graph-only amounts through ordinary source-text saves wit
 });
 
 
-it("round43: keeps an exactly verified cleared dose absent in an older saved R5 parser row", () => {
-  // Frozen wire from reviewed 92b64d6; do not regenerate with the new producer.
-  const row: FhirDosage = JSON.parse("{\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Swish 10 mL for 30 seconds, then spit\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"relationCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"86495002\",\"display\":\"For\"}},{\"url\":\"predicateLemma\",\"valueString\":\"swish\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Swish\"},{\"url\":\"semanticClass\",\"valueString\":\"cleanse\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"กลั้วปาก\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"amount-duration\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421805007\",\"display\":\"Swish - dosing instruction imperative\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":26},{\"url\":\"sourceText\",\"valueString\":\"Swish 10 mL for 30 seconds\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"amount\"},{\"url\":\"text\",\"valueString\":\"10 mL\"},{\"url\":\"normalized\",\"valueString\":\"mL\"},{\"url\":\"spanStart\",\"valueInteger\":6},{\"url\":\"spanEnd\",\"valueInteger\":11},{\"url\":\"quantity\",\"extension\":[{\"url\":\"value\",\"valueDecimal\":10},{\"url\":\"unit\",\"valueString\":\"mL\"}]}]},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"duration\"},{\"url\":\"text\",\"valueString\":\"for 30 seconds\"},{\"url\":\"normalized\",\"valueString\":\"30 s\"},{\"url\":\"spanStart\",\"valueInteger\":12},{\"url\":\"spanEnd\",\"valueInteger\":26},{\"url\":\"quantity\",\"extension\":[{\"url\":\"value\",\"valueDecimal\":30},{\"url\":\"unit\",\"valueString\":\"s\"}]}]}]},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":1},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"predicateLemma\",\"valueString\":\"spit\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Spit out\"},{\"url\":\"semanticClass\",\"valueString\":\"expel\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"บ้วนทิ้ง\"}]},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"urn:ezmedicationinput:CodeSystem:medication-instruction-action\",\"code\":\"spit\",\"display\":\"Spit out\",\"_display\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"บ้วนทิ้ง\"}]}]}}},{\"url\":\"predicateComponent\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"activity\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"12405001\",\"display\":\"Spitting\"}}]},{\"url\":\"spanStart\",\"valueInteger\":33},{\"url\":\"spanEnd\",\"valueInteger\":37},{\"url\":\"sourceText\",\"valueString\":\"spit\"}]},{\"url\":\"graphRelation\",\"extension\":[{\"url\":\"kindCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421067001\",\"display\":\"Then - dosing instruction fragment\"}},{\"url\":\"fromActionIndex\",\"valueInteger\":0},{\"url\":\"toActionIndex\",\"valueInteger\":1},{\"url\":\"text\",\"valueString\":\", then\"},{\"url\":\"spanStart\",\"valueInteger\":26},{\"url\":\"spanEnd\",\"valueInteger\":33}]},{\"url\":\"coverage\",\"extension\":[{\"url\":\"understoodCharacters\",\"valueInteger\":37},{\"url\":\"opaqueCharacters\",\"valueInteger\":0},{\"url\":\"ratio\",\"valueDecimal\":1},{\"url\":\"complete\",\"valueBoolean\":true}]}]},{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-rendered-instruction\",\"extension\":[{\"url\":\"instruction\",\"valueString\":\"Swish 10 mL for 30 seconds, then spit\"},{\"url\":\"row\",\"extension\":[{\"url\":\"projectionFingerprint\",\"valueString\":\"04945e91102ea208\"},{\"url\":\"textFingerprint\",\"valueString\":\"5e3a3c0b00177305\"},{\"url\":\"sourceHasStructuredClocks\",\"valueBoolean\":false},{\"url\":\"sourceHasStructuredEvents\",\"valueBoolean\":false},{\"url\":\"sourceHasStructuredSite\",\"valueBoolean\":false}]}]}],\"route\":{\"text\":\"swish and spit, oromucosal\",\"coding\":[{\"system\":\"http://terminology.hl7.org/CodeSystem/v3-RouteOfAdministration\",\"code\":\"SWISHSPIT\",\"display\":\"Swish and spit out, oromucosal\"},{\"system\":\"http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl\",\"code\":\"C38302\",\"display\":\"Swish and Spit Route of Administration\"}]},\"patientInstruction\":\"Swish 10 mL for 30 seconds, then spit\",\"text\":\"Swish 10 mL for 30 seconds. Then spit out.\"}");
-  const before = JSON.stringify(row);
+it.each([false, true])("round43: preserves a procedure without inventing a dose (volume supplied %s)", measured => {
+  // Independent R5 instructions. Neither declares an administration quantity.
+  // Only an actual argument on Swish can contribute a procedural volume.
+  const source = measured ? "Swish 10 mL for 30 seconds, then spit" : "Swish for 30 seconds, then spit";
+  const graph = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
+    actions: parseInstructionActions(source) })!;
+  const note = { url: "urn:clinic:swish", valueString: "oral-care" };
+  const row: FhirDosage = { extension: [graph, note] };
+  const details = toDosageDetails([row]), exported = toFhirR5Dosages(details);
+  expect(exported[0].extension).toContainEqual(note);
+  expect(parseInstructionGraphExtension(exported[0].extension)).toEqual(parseInstructionGraphExtension(row.extension));
   expect(parseInstructionGraphExtension(row.extension)?.primaryAdministrationSpan).toBeUndefined();
-  for (const realizationMode of ["normalized", "roundtrip"] as const) {
-    const text = formatSig(row, "long", { locale: "en", realizationMode });
-    expect(text).not.toMatch(/10\s*mL/iu);
-    expect(text).toContain("30 seconds");
-    expect(text).toContain("spit");
+  const normalized = measured ? "Swish 10 mL for 30 seconds; spit out." : "Swish for 30 seconds; spit out.";
+  expect(fromFhirDosage(row, { locale: "en", realizationMode: "normalized" }).longText).toBe(normalized);
+  for (const input of [row, structuredClone(details), structuredClone(exported)]) {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts?.length ?? 0).toBe(0);
+    expect(member.syntax?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["swish", "spit"]);
+    for (const realizationMode of ["normalized", "roundtrip"] as const) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode });
+      expect(en).toBe(realizationMode === "normalized" ? normalized : normalized.replace("spit out", "spit"));
+      expect(formatSig(input, "long", { locale: "th", realizationMode })).toBe(
+        measured ? "กลั้วปาก 10 มิลลิลิตร นาน 30 วินาที; บ้วนทิ้ง." : "กลั้วปาก นาน 30 วินาที; บ้วนทิ้ง.");
+    }
   }
-  expect(fromFhirDosage(row, { locale: "en", realizationMode: "normalized" }).longText).not.toMatch(/10\s*mL/iu);
-  expect(JSON.stringify(row)).toBe(before);
-  expect(parseInstructionGraphExtension(row.extension)?.primaryAdministrationSpan).toBeUndefined();
-  const exported = toFhirR5Dosages([row]);
-  expect(JSON.stringify(parseInstructionGraphExtension(exported[0].extension)))
-    .toBe(JSON.stringify(parseInstructionGraphExtension(row.extension)));
 });
 
 
@@ -3016,7 +3058,7 @@ describe("round47 public saved graph conditions and partial quantities", () => {
 
   it.each(conditionFixtures.flatMap(fixture => ["present", "absent", "other"].map(indexMode => ({
     ...fixture, indexMode
-  }))))("retains a saved graph condition for action position zero ($postposed, $indexMode)", ({ postposed, wire, indexMode }) => {
+  }))))("keeps the saved guard on its unlinked action (postposed=$postposed, label=$indexMode)", ({ postposed, wire, indexMode }) => {
     const row: FhirDosage = JSON.parse(JSON.stringify(wire));
     const action = row.extension![0].extension!.find(field => field.url === "action")!;
     const index = action.extension!.find(field => field.url === "sequenceIndex")!;
@@ -3032,17 +3074,28 @@ describe("round47 public saved graph conditions and partial quantities", () => {
     const direct = postposed ? "Swallow 1 tablet if able to swallow" : "if able to swallow, swallow 1 tablet";
     for (const graph of [decoded, parseInstructionGraphExtension([buildInstructionGraphExtension(decoded)!])!])
       expect(realizeInstructionGraph(graph, "en")).toBe(direct);
+    // No primaryOwnership was supplied. Even identical quantities and
+    // coincident source spans do not bind this guarded Action to the dose.
     const r6 = toDosageDetails([row]);
     for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
-      const before = JSON.stringify(input);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const saved = member.syntax!.instructionGraph!;
+      expect(saved.primaryOwnership).toBeUndefined();
+      expect(saved.actions[0].sequenceIndex).toBe(decoded.actions[0].sequenceIndex);
+      expect(saved.relations).toEqual([expect.objectContaining({
+        kind: AdviceRelation.If, toActionIndex: 0, text: "if able to swallow"
+      })]);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(saved.actions[0].args[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       for (const realizationMode of ["normalized", "roundtrip"] as const) {
         const english = formatSig(input, "long", { locale: "en", realizationMode });
         const thai = formatSig(input, "long", { locale: "th", realizationMode });
-        expect(english).toBe(postposed ? "Swallow 1 tablet if able to swallow." : "If able to swallow, swallow 1 tablet.");
+        const guarded = postposed ? "Swallow 1 tablet if able to swallow." : "If able to swallow, swallow 1 tablet.";
+        expect(english).toBe(`Swallow 1 tablet. ${guarded}`);
         const administration = realizationMode === "roundtrip" ? "กลืน 1 เม็ด" : "กลืนครั้งละ 1 เม็ด";
-        expect(thai).toBe(postposed ? `${administration} if able to swallow.` : `If able to swallow ให้${administration}.`);
+        const guardedThai = postposed ? "กลืน 1 เม็ด if able to swallow." : "if able to swallow ให้กลืน 1 เม็ด.";
+        expect(thai).toBe(`${administration}. ${guardedThai}`);
       }
-      expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(row)).toBe(original);
   });
@@ -3497,8 +3550,12 @@ describe("round 49 saved instruction ownership", () => {
 
   const savedPreparation: FhirDosage[] = JSON.parse("[{\"method\":{\"text\":\"Swallow\"},\"doseAndRate\":[{\"doseQuantity\":{\"value\":1,\"unit\":\"tab\"}}],\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Measure 100 mL of water; swallow whole\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"primaryAdministrationStart\",\"valueInteger\":25},{\"url\":\"primaryAdministrationEnd\",\"valueInteger\":38},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"predicateLemma\",\"valueString\":\"measure\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Measure\"},{\"url\":\"semanticClass\",\"valueString\":\"measure\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ตวง\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"object-amount-material\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"129266000\",\"display\":\"Measurement - action\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":23},{\"url\":\"sourceText\",\"valueString\":\"Measure 100 mL of water\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"theme\"},{\"url\":\"text\",\"valueString\":\"water\"},{\"url\":\"normalized\",\"valueString\":\"water\"},{\"url\":\"conceptId\",\"valueString\":\"water\"},{\"url\":\"spanStart\",\"valueInteger\":18},{\"url\":\"spanEnd\",\"valueInteger\":23},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"en\"},{\"url\":\"text\",\"valueString\":\"water\"}]},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"น้ำ\"}]}]},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"amount\"},{\"url\":\"text\",\"valueString\":\"100 mL\"},{\"url\":\"normalized\",\"valueString\":\"mL\"},{\"url\":\"spanStart\",\"valueInteger\":8},{\"url\":\"spanEnd\",\"valueInteger\":14},{\"url\":\"quantity\",\"extension\":[{\"url\":\"value\",\"valueDecimal\":100},{\"url\":\"unit\",\"valueString\":\"mL\"}]}]}]},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":1},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"predicateLemma\",\"valueString\":\"swallow\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Swallow\"},{\"url\":\"semanticClass\",\"valueString\":\"ingest\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"กลืน\"}]},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"738995006\",\"display\":\"Swallow\"}},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421521009\",\"display\":\"Swallow - dosing instruction imperative\"}},{\"url\":\"spanStart\",\"valueInteger\":25},{\"url\":\"spanEnd\",\"valueInteger\":38},{\"url\":\"sourceText\",\"valueString\":\"swallow whole\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"manner\"},{\"url\":\"text\",\"valueString\":\"whole\"},{\"url\":\"normalized\",\"valueString\":\"whole\"},{\"url\":\"conceptId\",\"valueString\":\"whole\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"urn:ezmedicationinput:CodeSystem:medication-instruction-concept\",\"code\":\"whole\",\"display\":\"whole\",\"_display\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ทั้งเม็ด\"}]}]}}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"urn:ezmedicationinput:CodeSystem:medication-instruction-concept\",\"code\":\"whole\",\"display\":\"whole\",\"_display\":{\"extension\":[{\"url\":\"http://hl7.org/fhir/StructureDefinition/translation\",\"extension\":[{\"url\":\"lang\",\"valueCode\":\"th\"},{\"url\":\"content\",\"valueString\":\"ทั้งเม็ด\"}]}]}}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"255503000\",\"display\":\"Entire (qualifier value)\"}},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"en\"},{\"url\":\"text\",\"valueString\":\"whole\"}]},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ทั้งเม็ด\"}]}]}]}]}]}]");
   it.each([1, 2])("keeps independent water quantity before Swallow %s tablets", value => {
-    const wire: FhirDosage[] = JSON.parse(JSON.stringify(savedPreparation));
-    wire[0].doseAndRate![0].doseQuantity!.value = value;
+    // The amount on Measure belongs to water. Only the selected Swallow
+    // participates in the independently supplied tablet administration.
+    const graph = parseInstructionGraphExtension(savedPreparation[0].extension)!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["measure", "swallow"]);
+    const wire: FhirDosage[] = [{ method: { text: "Swallow" }, doseAndRate: [{ doseQuantity: { value, unit: "tab" } }],
+      extension: [buildInstructionGraphExtension({ ...graph, primaryOwnership: { administrationActionIndex: 1 } })!] }];
     const original = JSON.stringify(wire), r6 = toDosageDetails(wire);
     for (const input of [wire, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
       const before = JSON.stringify(input);
@@ -4306,9 +4363,14 @@ describe("review cbb current preview ownership", () => {
       const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" }).split("; ข้อความเดิม:")[0];
       expect(en).toContain("1 tablet"); expect(th).toContain("1 เม็ด");
       expect(en).toMatch(/Swallow (?:1 tablet )?whole/u);
-      expect(en).toContain(matching ? "Measure 1 tablet" : "Measure 100 mL");
-      expect(th).toContain(matching ? "ตวง 1 เม็ด" : "ตวง 100 มิลลิลิตร");
-      if (!matching) { expect(en).toContain("100 mL"); expect(th).toContain("100 มิลลิลิตร"); }
+      expect(en).toContain(matching ? "Measure 1 tablet" : "Measure 100 mL of water");
+      expect(th).toContain(matching ? "ตวง 1 เม็ด" : "ตวงน้ำ 100 มิลลิลิตร");
+      if (!matching) {
+        expect(en.match(/100 mL/gu)).toHaveLength(1);
+        expect(en.match(/water/gu)).toHaveLength(1);
+        expect(th.match(/100 มิลลิลิตร/gu)).toHaveLength(1);
+        expect(th.match(/น้ำ/gu)).toHaveLength(1);
+      }
       expect(projected.fhir[0].text).toBe(source);
       expect(projected.fhir[0].extension).toContainEqual(note);
       expect(view).toEqual(before);

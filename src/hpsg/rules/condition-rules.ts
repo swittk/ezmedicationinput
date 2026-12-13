@@ -1172,34 +1172,48 @@ function excludedDoseNominal(
 ): HpsgSign | undefined {
   const nominal = overlappingAvailableTokens(context, afterCue, end);
   if (!nominal.length || nominal[0].sourceStart < afterCue) return;
+  // A following distinct phase cannot qualify the preceding nominal.
+  for (let i = 1; i < nominal.length; i++) {
+    const next = sequenceConnectorEnd(context.tokens, nominal[i].index);
+    if (next === undefined || next >= context.limit || context.tokens[next].sourceStart >= end) continue;
+    if (LIST_SEPARATORS.has(normalizeTokenLower(nominal[i - 1]))) i--;
+    nominal.length = i;
+    break;
+  }
   const words = nominal.map(token => normalizeTokenLower(token));
   const clockStart = INSTRUCTION_NOMINAL_ARTICLES.has(words[0]) ? 1 : 0;
   const named = parseClockAt(nominal, clockStart);
-  let position: Pick<NonNullable<HpsgClinicalAdjunctFeature["excludedPosition"]>, "timeOfDay" | "when" | "clock">;
+  // A clock or event inside a dose noun cannot double as a positive
+  // schedule. If its qualification has no unique attachment, keep the
+  // nominal without a matching position for the allocation check.
+  const own = (count: number, position: Pick<NonNullable<HpsgClinicalAdjunctFeature["excludedPosition"]>,
+      "timeOfDay" | "when" | "clock">): HpsgSign => {
+    const range = { start, end: nominal[count - 1].sourceEnd };
+    const rule = "hpsg.lex.clinical.excluded-dose";
+    return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
+      excludedPosition: { range, text: context.state.input.slice(range.start, range.end), ...position },
+      localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
+    });
+  };
   if (named) {
-    const head = words[words.length - 1];
-    if (clockStart + named.tokens.length !== words.length - 1 ||
-        !DOSE_TARGET_SLOT_HEADS.has(head) &&
+    const count = clockStart + named.tokens.length + 1;
+    const head = words[count - 1];
+    if (!head || !DOSE_TARGET_SLOT_HEADS.has(head) &&
         resolveMedicationInstructionConcept(head, context.options)?.code !== "medication-dose") return;
-    position = { when: [], timeOfDay: named.value };
+    return own(count, { when: [], timeOfDay: count === words.length ? named.value : undefined });
   } else {
     const selected: MedicationDoseSlotEventSelection = {};
-    if (medicationDoseSlotNominalEnd(words, context.options, true, selected) !== words.length ||
-        !selected.timing || selected.restrictive) return;
+    const count = medicationDoseSlotNominalEnd(words, context.options, true, selected);
+    if (!count) return;
+    if (!selected.timing || selected.restrictive) return own(count, { when: [] });
     const event = selected.timing;
     const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
       .find(([relation]) => relation === selected.relation)?.[1].get(event);
     if (selected.relation && !governed) return;
     const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
     const clock = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
-    position = { when: exact ? [exact] : doseTargetEventFamily(event), clock };
+    return own(count, { when: exact ? [exact] : doseTargetEventFamily(event), clock });
   }
-  const range = { start, end: nominal[nominal.length - 1].sourceEnd };
-  const rule = "hpsg.lex.clinical.excluded-dose";
-  return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
-    excludedPosition: { range, text: context.state.input.slice(range.start, range.end), ...position },
-    localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
-  });
 }
 
 /** A withholding action can exclude calendar members for its selected dose

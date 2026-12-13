@@ -9069,6 +9069,17 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
+      // A determined accompaniment selects a nominal, not an imperative at
+      // the adjective position. Retain the original lexical head elsewhere.
+      if (competingHead && !nextHead.prefix && nextHead.match.definition.materialModifier &&
+          accompanimentRelationStart === index - 2 &&
+          INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[index - 1])) &&
+          nextHead.argumentStart < end && parts[nextHead.argumentStart].kind === LexKind.Word &&
+          !heads[nextHead.argumentStart] && !actionAtDirectiveBoundary(parts, nextHead.argumentStart) &&
+          !hasEventTimingMeaning(parts[nextHead.argumentStart]) &&
+          explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) === undefined &&
+          getInstructionActionLocaleAdapter(inferMedicationLocale(parts[index].original)).materialQualifier?.position === "before")
+        materialModifier = true;
       // A selected instrument can own an attributive modifier with or
       // without a determiner. A transfer still requires the determiner
       // after a locative. Independent directive heads stay in the chart.

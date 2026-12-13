@@ -274,3 +274,54 @@ it.each([1, 2, 4, 8, 16, 32, 96])("resumes a single head from %i pending continu
   expect(forest.stats.releasedContinuations).toBe(width);
   expect(forest.stats.constructivePairs).toBe(width);
 });
+
+// A missing score bound cannot certify a complete winner. A fragment
+// reader can still stop after the first demanded proposal and resume.
+it.each([1, 2, 4, 8, 16, 32])("reads unranked live postings at width %i in native order", width => {
+  const lhs: HpsgSign[] = [], rhs: HpsgSign[] = [], blocked: HpsgSign[] = [];
+  for (let i = 1; i <= width; i++) {
+    lhs.push(sign(0, 1, 100 * i, 1));
+    blocked.push(sign(0, 1, -i, 1));
+    rhs.push(sign(1, 2, i, 1));
+  }
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  const all = [...lhs, ...blocked, ...rhs];
+  for (const [i, value] of all.entries()) {
+    const event = { kind: "lexical" as const, index: all.length - i };
+    orders.set(value, { created: event, first: event });
+  }
+  let joined = 0;
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.hpsg.live-roles",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      classify: (_ctx, value) => ({ key: value.synsem.head.dose!.value! < 0 ? "other" : "available" }),
+      daughterRoles: active => ({ left: active.key === "other" ? 4 : 3, right: 3 }),
+      compose(_ctx, left) {
+        joined++;
+        if (left.key === "other") throw new Error("Incompatible role reached composition");
+        return { key: "phrase" };
+      }
+    },
+    combine(_ctx, a, b) {
+      return sign(0, 2, a.synsem.head.dose!.value! + b.synsem.head.dose!.value!, 2);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    all, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  const first: number[] = [];
+  forest.selectFragments(() => first.length > 0, (slots, i) => first.push(slots[i].synsem.head.dose!.value!));
+  expect(first).toEqual([101 * width]);
+  expect(joined).toBe(1);
+  expect(forest.stats.queuedConstructions).toBeLessThanOrEqual(width + 1);
+  expect(forest.stats.roleProbes).toBeLessThanOrEqual(2);
+  forest.all();
+  const expected: { event: AgendaOrder; value: number }[] = [];
+  for (const a of lhs) for (const b of rhs) {
+    expected.push({ event: pairAgendaOrder(orders.get(a)!.created, orders.get(b)!.created, 0),
+      value: a.synsem.head.dose!.value! + b.synsem.head.dose!.value! });
+  }
+  expected.sort((a, b) => compareAgendaOrder(a.event, b.event));
+  expect(forest.output.map(s => s.synsem.head.dose!.value)).toEqual(expected.map(row => row.value));
+  expect(joined).toBe(width * width);
+});

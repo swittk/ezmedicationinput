@@ -1,4 +1,5 @@
 import { getPrimitiveTranslation } from "./fhir-translations";
+import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { LETTER_OR_NUMBER } from "./unicode-patterns";
 import { selectedActionSiteRelation, frameRelationNamesTemporalArgument, isClockTimeArgument } from "./hpsg/action-complements";
 import { equalStructuredValues } from "./stable-structure";
@@ -21,7 +22,7 @@ import {
   instructionActionDefinitionForRealization
 } from "./instruction-action-locale-adapter";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { PRODUCT_METHOD_REALIZATIONS, coordinationConnectorKind, ACTION_DISCOURSE_CONNECTORS, EVENT_ARTICLE_TOKENS, MEAL_TIMING_BY_RELATION, relatedEventTimingExpression, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import {
   getMedicationInstructionAction,
   normalizeActionSurface,
@@ -920,8 +921,15 @@ export function timeArgumentCoversSingleScheduledEvent(
   const words = normalizeActionSurface(arg.normalized ?? arg.text)
     .split(/\s+/u).filter((word) => word.length > 0 && !EVENT_ARTICLE_TOKENS.has(word));
   const expression = resolveEventTimingExpression(words, 0);
-  return Boolean(expression && expression.length === words.length &&
-    timeArgumentCoveredBySchedule(frame, arg, clause, expression.timing));
+  if (expression && expression.length === words.length &&
+      timeArgumentCoveredBySchedule(frame, arg, clause, expression.timing)) return true;
+  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
+  if (arg.quantity || arg.relationAlternatives?.length || relation !== AdviceRelation.Before &&
+      relation !== AdviceRelation.After && relation !== AdviceRelation.With) return false;
+  // Reuse the same lexical relation selection that admitted the encoded
+  // Event. For example, a sleep-relative daughter already renders HS.
+  const selected = relatedEventTimingExpression(words, relation);
+  return selected?.length === words.length && selected.timing === point;
 }
 
 /** A primary administration and its indication can select the same
@@ -1311,7 +1319,9 @@ export function instructionGraphRoundTripPrimaryAction(
   const ownership = primaryInstructionOwnership(graph);
   const index = primaryInstructionActionIndex(clause, ownership);
   const action = index === undefined ? undefined : graph.actions[index];
-  if (!action) return undefined;
+  // Only a separate administration sentence can take this action out
+  // of the graph. A graph-only instruction must speak its own primary.
+  if (!action || !canonicalClauseHasAdministrationSemantics(clause)) return undefined;
   const hasLocalRelation = relationHasGrammarFeature(action.relation, "roundtripRichRelation");
   const hasRichArgument = action.args.some((arg) =>
     [

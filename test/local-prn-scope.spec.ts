@@ -168,3 +168,53 @@ describe("a separate measured directive after an immediate dose", () => {
     }
   });
 });
+
+describe("a new measured command after an indication", () => {
+  function administrations(input: ReturnType<typeof views>[number]) {
+    const { stages } = importCanonicalCourse(input);
+    const members: typeof stages[number]["administrations"] = [];
+    for (const stage of stages) {
+      for (const member of stage.administrations) members.push(member);
+    }
+    return members;
+  }
+
+  const en = "Take 1 tablet at 06:00 and take 2 tablets at 07:00";
+  const th = "รับประทาน 1 เม็ด เวลา 06:00 และรับประทาน 2 เม็ด เวลา 07:00";
+  it.each([
+    en + " if dizzy take 3 tablets at 09:00.",
+    en + " if dizzy, take 3 tablets at 09:00.",
+    en + " if dizzy then take 3 tablets at 09:00.",
+    th + " ถ้าเวียนหัว รับประทาน 3 เม็ด เวลา 09:00",
+    th + " ถ้าเวียนหัว, รับประทาน 3 เม็ด เวลา 09:00",
+    th + " ถ้าเวียนหัว ให้รับประทาน 3 เม็ด เวลา 09:00"
+  ])("keeps the condition on its own consequent in %s", source => {
+    for (const input of views(source)) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations.map(m =>
+        [m.amounts?.[0]?.quantity?.value, m.schedule?.recurrence?.clocks, !!m.asNeeded]))
+        .toEqual([[1, ["06:00:00"], false], [2, ["07:00:00"], false], [3, ["09:00:00"], true]]);
+    }
+  });
+  it.each([
+    "Take 1 tablet at 06:00 if dizzy take 3 tablets at 09:00.",
+    "รับประทาน 1 เม็ด เวลา 06:00 ถ้าเวียนหัว รับประทาน 3 เม็ด เวลา 09:00"
+  ])("keeps both possible owners available until the following command closes in %s", source => {
+    for (const input of views(source)) {
+      const members = administrations(input);
+      expect(members.map(m => [m.amounts?.[0]?.quantity?.value, !!m.asNeeded]))
+        .toEqual([[1, false], [3, true]]);
+    }
+  });
+  it.each([
+    en + " if dizzy. Take 3 tablets at 09:00.",
+    th + " ถ้าเวียนหัว; รับประทาน 3 เม็ด เวลา 09:00"
+  ])("retains a postposed condition before an independent boundary in %s", source => {
+    for (const input of views(source)) {
+      const members = administrations(input);
+      expect(members.map(m => [m.amounts?.[0]?.quantity?.value, !!m.asNeeded]))
+        .toEqual([[1, true], [2, true], [3, false]]);
+    }
+  });
+});

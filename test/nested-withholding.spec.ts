@@ -3,6 +3,7 @@ import {
   calculateTotalUnits, evaluateMedicationCondition, importCanonicalCourse, nextDueDosesDetailed,
   parseSig, toFhirR5Dosages
 } from "../src/index";
+import { FhirPeriodUnit } from "../src/types";
 
 describe("Guards selecting a closed withholding action", () => {
   // Keep the two authored conditions together before complementing the
@@ -16,7 +17,7 @@ describe("Guards selecting a closed withholding action", () => {
   ] as const)("resolves both observed states for %s", (warning, counts) => {
     const parsed = parseSig("Take 1 tablet every morning. " + warning);
     const query = { from: "2026-11-01T00:00:00Z", orderedAt: "2026-11-01T00:00:00Z",
-      timeZone: "UTC", limit: 2, durationValue: 2, durationUnit: "d" as const };
+      timeZone: "UTC", limit: 2, durationValue: 2, durationUnit: FhirPeriodUnit.Day };
     for (const projection of [parsed.meta.canonical.course!,
       toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
       const input = JSON.parse(JSON.stringify(projection));
@@ -33,6 +34,33 @@ describe("Guards selecting a closed withholding action", () => {
         expect(calculateTotalUnits({ ...query, dosage: input, evaluateCondition }).totalUnits).toBe(expected);
       }
       expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+describe("Repeated conditions on separately targeted prohibitions", () => {
+  it.each([
+    [5, [20, 20], 20],
+    [10, [], 0],
+    [15, [20, 20], 20]
+  ] as const)("binds the second %i mL target to its own recipient", (dose, hours, units) => {
+    const parsed = parseSig("Take 5 mL at 08:00 and 10 mL at 20:00 daily for 2 days. " +
+      "If dizzy, do not take 5 mL. If dizzy, do not take " + dose + " mL.");
+    const query = { from: "2026-11-01T00:00:00Z", orderedAt: "2026-11-01T00:00:00Z",
+      timeZone: "UTC", limit: 6, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+    for (const value of [parsed.meta.canonical.course!, parsed.fhir,
+      toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(value));
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members.map(m => !!m.predicate)).toEqual([true, dose === 10]);
+      for (const dizzy of [true, false]) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy });
+        const due = nextDueDosesDetailed(input, { ...query, evaluateCondition });
+        expect(due.map(row => new Date(row.time).getUTCHours())).toEqual(dizzy ? hours : [8, 20, 8, 20]);
+        expect(calculateTotalUnits({ ...query, dosage: input, evaluateCondition }).totalUnits)
+          .toBe(dizzy ? units : 30);
+      }
     }
   });
 });

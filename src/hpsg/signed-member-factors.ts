@@ -444,6 +444,18 @@ export function signedMemberFactors(context: HpsgClauseContext,
           b.link !== "coordination" && b.link !== "alternative" && b.link !== "independent" && b.link !== "sequence")
         continue;
     } else if (b.link && b.link !== "adjacent") continue;
+    // Before/After may select the measured Action as an Activity. Its
+    // Amount and Time remain in competition with the outer administration.
+    // The separate marked successor still requires its own signed arguments.
+    if (a.eventGovernor && !shared) {
+      if (b.marker) {
+        prior = add(i, b);
+        // The governed Action still selects the same lexical arguments
+        // on either reading. Keep their internal boundaries intact.
+        record(a, prior);
+      }
+      continue;
+    }
     // An alternative bare Event can share the first Event's governor.
     // Keep its actual coordinated nominal complement on one Action.
     const firstNominal = shared && donor === a && !a.marker && b.link === "alternative" && b.marker && eventNominal(a);

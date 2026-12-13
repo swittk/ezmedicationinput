@@ -493,3 +493,84 @@ describe("A dose exception before a guarded course ending", () => {
     }
   });
 });
+
+describe("An exclusion with unresolved scope", () => {
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-11T00:00:00Z",
+    timeZone: "UTC", limit: 2, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  it.each(["the morning dose if dizzy for 7 days", "the 19:30 dose if dizzy for 7 days",
+    "the morning dose for 7 days after surgery"])("keeps the qualification in except %s", phrase => {
+    const source = "Take 1 tablet at 07:30 and 19:30 for 7 days, then take 2 tablets at the same times " +
+      "except " + phrase + ", then take 3 tablets at the same times";
+    for (const dosage of views(source)) {
+      const { stages } = importCanonicalCourse(dosage);
+      expect(stages).toHaveLength(3);
+      expect(stages[2].administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...query })).toThrow(
+        expect.objectContaining({ code: "timing-required" }));
+      const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label).toMatch(phrase.includes("19:30") ? /except the 19:30 dose/i : /except the morning dose/i);
+      expect(label).toMatch(phrase.includes("surgery") ? /after surgery/i : /dizz/i);
+      expect(label).not.toContain("in the morning");
+    }
+  });
+
+  it("keeps the explicit exception and a separately selected successor time", () => {
+    const source = "Take 1 tablet at 07:30 and 19:30 for 7 days, then take 2 tablets at the same times " +
+      "except the morning dose for 7 days, then take 3 tablets at 14:30";
+    for (const dosage of views(source)) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-11T19:30:00+00:00", "2027-01-12T19:30:00+00:00"]);
+      const next = { ...query, from: "2027-01-18T00:00:00Z" };
+      expect(nextDueDoses(dosage, next)).toEqual(["2027-01-18T14:30:00+00:00", "2027-01-19T14:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...next })).toMatchObject({ totalUnits: 21, unit: "tab" });
+    }
+  });
+});
+
+describe("Clock positions after a named dose change", () => {
+  const base = { orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC",
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day, limit: 2 };
+
+  it.each([
+    ["1 tablet at 08:30 and 20:30", 1],
+    ["1 tablet twice daily at 08:30 and 20:30", 1],
+    ["1 tablet at 08:30 and take 2 tablets at 20:30", 2],
+    ["1 tablet at 08:30 for 7 days and take 2 tablets at 20:30", 2]
+  ] as const)("retains the other clock and its own amount from %s", (initial, evening) => {
+    const source = "Take " + initial + " for 7 days, then increase only the 20:30 dose to 3 tablets " +
+      "for 7 days, then take 4 tablets at the same times";
+    for (const dosage of views(source)) {
+      const { stages } = importCanonicalCourse(dosage);
+      expect(stages).toHaveLength(3);
+      for (const [i, day, morning, later] of [
+        [0, "04", 1, evening], [1, "11", 1, 3], [2, "18", 4, 4]
+      ] as const) {
+        const times = ["08:30:00", "20:30:00"];
+        const selected = stages[i].administrations.flatMap(m => m.schedule?.recurrence?.clocks ?? []);
+        expect(selected.sort()).toEqual(times);
+        const date = "2027-01-" + day + "T", query = { ...base, from: date + "00:00:00Z" };
+        const due = nextDueDosesDetailed(dosage, query);
+        expect(due.map(item => item.time)).toEqual(times.map(time => date + time + "+00:00"));
+        expect(due.map(item => item.administration.amounts?.[0]?.quantity)).toMatchObject([
+          { value: morning, unit: "tab" }, { value: later, unit: "tab" }
+        ]);
+        expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({
+          totalUnits: (morning + later) * 7, unit: "tab"
+        });
+      }
+    }
+  });
+
+  it.each([
+    ["at 14:30", "14:30"],
+    ["at the same times except the morning dose", "20:30"]
+  ])("keeps the successor's own restriction %s", (tail, time) => {
+    const source = "Take 1 tablet at 08:30 and 20:30 for 7 days, then increase only the 20:30 dose " +
+      "to 3 tablets for 7 days, then take 4 tablets " + tail;
+    const query = { ...base, from: "2027-01-18T00:00:00Z" };
+    for (const dosage of views(source)) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-18T", "2027-01-19T"].map(start => start + time + ":00+00:00"));
+      expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 28, unit: "tab" });
+    }
+  });
+});

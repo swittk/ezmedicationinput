@@ -154,6 +154,15 @@ function signTraits(sign: HpsgSign): number {
   return traits;
 }
 
+/** A bare open condition can only take a scope target or a marker.
+ * Alternative, Activity and already selected conditions may instead
+ * supply their own arguments at preselection. */
+export function bareConditionOperand(sign: HpsgSign): boolean {
+  return !!sign.synsem.valence.instructionCondition && !sign.synsem.cont.condition &&
+    !sign.synsem.cont.eventSyntax && sign.type !== "head-marker-phrase" &&
+    signTraits(sign) === (SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.condition);
+}
+
 const CONSTRUCTION_SCHEMAS: readonly ConstructionSchema[] = [
   {
     motherType: "head-complement-phrase",
@@ -1085,6 +1094,7 @@ function guardPredicateConstituent(
   if (start >= end) return undefined;
   const tokenRange = (from: number, to: number) => tokens.filter(token => token.sourceStart < to && from < token.sourceEnd);
   let markedPredicates: Set<HpsgGuardExpression> | undefined;
+  let whole: HpsgGuardFeature | undefined;
   const atom = (from: number, to: number, coordinated = false,
     selected?: HpsgInstructionPredicateSelection): HpsgSign | undefined => {
     const members = tokenRange(from, to);
@@ -1119,7 +1129,12 @@ function guardPredicateConstituent(
         return GUARD_NEGATED_PREDICATE.combine(context, negator, complement);
       }
     }
-    const guard = medicationConditionAtomLexeme(text, context.lexicon);
+    // The list analysis already recognized this exact extent. Pass that
+    // candidate to its atom once. A new lexical alternative gets a fresh
+    // feature object because nominal complements can be selected below.
+    const full = from === start && to === end;
+    const guard = full && whole ? whole : medicationConditionAtomLexeme(text, context.lexicon);
+    if (full) whole = undefined;
     // A leading conditional head is not part of a measurement variable;
     // repeated heads compose above. Interior marker-shaped words remain part
     // of the actual authored nominal.
@@ -1280,7 +1295,7 @@ function guardPredicateConstituent(
   if (counted && !surface.slice(counted.end).trim()) return atom(start, end);
   const selectedWhole = context.proceduralList && selectInstructionCondition(surface, context.options);
   if (selectedWhole) return atom(start, end, false, selectedWhole);
-  const whole = medicationConditionAtomLexeme(surface, context.lexicon);
+  whole = medicationConditionAtomLexeme(surface, context.lexicon);
   const terms = conditionSourceLexemes(context.source, start, end, context.lexicon);
   if (whole.licensesBareIf && whole.expression?.kind === "predicate" &&
       whole.expression.value.kind === "text" && !whole.expression.dayInvariant) {
@@ -1737,12 +1752,19 @@ interface IndependentMaximumDaughter {
   predicate: HpsgSign;
 }
 
+interface IntrinsicConditionHead extends IntrinsicConditionMarker {
+  start: number;
+  lexicon: MedicationConditionLexicalFeatures;
+  sign?: HpsgSign;
+}
+
 function intrinsicConditionSign(
-  context: HpsgClauseContext, start: number, markerEnd: number, end: number,
-  relation: AdviceRelation, requiredPredicate?: "measurement" | "prospective-course" | "known" | "known-or-explicit-state",
+  context: HpsgClauseContext, head: IntrinsicConditionHead, end: number,
+  requiredPredicate?: "measurement" | "prospective-course" | "known" | "known-or-explicit-state",
   followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] },
   independentMaxima?: readonly IndependentMaximumDaughter[]
 ): HpsgSign | undefined {
+  const { start, markerEnd, relation, lexicon, lexical: lead } = head;
   const first = context.tokens[start];
   // Retain the original lexical token even when its terminal delimiter lies
   // just beyond this candidate's predicate extent. Never rebuild that extent
@@ -1754,17 +1776,19 @@ function intrinsicConditionSign(
   // The separator before the selected Maximum is not part of the
   // predicate. Preserve subtoken endings already inside the last member.
   const sourceEnd = followingMaximum ? Math.min(end, tokens[tokens.length - 1].sourceEnd) : end;
-  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
-  const markerTokens = tokens.filter(token => token.sourceStart < markerEnd);
-  if (!markerTokens.length) return undefined;
-  // Keep the actual registered marker witness. Its lexical lookahead may
-  // include the following predicate, outside the marker's own token extent.
-  const lead = intrinsicConditionMarkerAt(context, start)?.lexical;
-  const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.condition.marker", tokens: markerTokens,
-    synsem: { head: {}, valence: {}, cont: { guard: {
-      marker: lead?.marker ?? (relation === AdviceRelation.Unless ? "unless" : "if"),
-      ...(lead?.intervalEligibility ? { intervalEligibility: true as const } : {})
-    } } } });
+  // All extents of this one lexical onset select the same overt
+  // marker daughter. Only its actual predicate varies.
+  if (!head.sign || head.sign.tokens.length > tokens.length ||
+      tokens[head.sign.tokens.length]?.sourceStart < markerEnd) {
+    const prefix = tokens.filter(token => token.sourceStart < markerEnd);
+    if (!prefix.length) return;
+    head.sign = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.condition.marker", tokens: prefix,
+      synsem: { head: {}, valence: {}, cont: { guard: {
+        marker: lead?.marker ?? (relation === AdviceRelation.Unless ? "unless" : "if"),
+        ...(lead?.intervalEligibility ? { intervalEligibility: true as const } : {})
+      } } } });
+  }
+  const marker = head.sign;
   const selected = instructionConditionDaughter(context.state.input, context.tokens, markerEnd, sourceEnd,
     lexicon, context.options, marker);
   if (!selected.sign || !selected.predicate) return undefined;
@@ -1824,13 +1848,18 @@ function intrinsicConditionSign(
   if (!guard && relation === AdviceRelation.If && (clinicalCondition?.kind === "state" && clinicalCondition.expected ||
       clinicalCondition?.kind === "all" || clinicalCondition?.kind === "any"))
     needOperands.set(selected.predicate, selected.sign);
-  const base = lexicalSign({ type: "conditional-sign", rule: "hpsg.lex.condition.predicate",
-    tokens, synsem, score: 34 + tokens.length });
+  // The predicate and its overt marker are the two actual daughters.
+  // Their mother owns the complete token extent, including any internal
+  // punctuation that belongs to neither lexical daughter.
   const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);
-  return fs ? { ...base, type: "medication-guard-phrase", fs,
+  if (!fs) return;
+  const consumedTokenIndices = tokens.map(token => token.index);
+  return { type: "medication-guard-phrase", fs, synsem, tokens, consumedTokenIndices,
+    span: { start: tokens[0].index, end: tokens[tokens.length - 1].index + 1 },
+    score: 34 + tokens.length,
     construction: { kind: "head-complement", operation: "unify", headSide: "left",
       leftType: marker.type, rightType: selected.sign.type },
-    evidence: guard?.evidence ?? [...marker.evidence, ...selected.sign.evidence] } : undefined;
+    evidence: guard?.evidence ?? [...marker.evidence, ...selected.sign.evidence] };
 }
 
 export interface IntrinsicConditionMarker {
@@ -1870,9 +1899,10 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, signs); return signs; }
   const marker = intrinsicConditionMarkerAt(context, start);
   if (!marker) { cache.set(start, signs); return signs; }
-  const { relation, markerEnd } = marker;
+  const { markerEnd } = marker;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const ends = new Set<number>();
+  const head: IntrinsicConditionHead = { ...marker, start, lexicon };
   const independentMaxima: IndependentMaximumDaughter[] = [];
   let signedConsequentEnd: number | undefined;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
@@ -1889,7 +1919,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       ? clinicalDurationAt(context, header.valueIndex, true, courseDurationUnit)?.end ?? header.tokenEnd
       : courseContinuationDurationAt(context.tokens, cursor, context.limit)?.end;
     if (courseEnd !== undefined && courseEnd <= context.limit) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation,
+      const predicate = intrinsicConditionSign(context, head, token.sourceStart,
         header?.prospective ? "prospective-course" : "measurement", undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
@@ -1898,7 +1928,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     // prefix proof so later candidates cannot absorb it as unresolved prose.
     const maximum = maximumConstituentAt(context, cursor);
     if (maximum) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation,
+      const predicate = intrinsicConditionSign(context, head, token.sourceStart,
         undefined, { start: cursor, value: maximum }, independentMaxima);
       if (predicate) {
         signs.push(predicate);
@@ -1913,8 +1943,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       const cap = cycles.find(value => value.start === token.sourceStart);
       if (cap?.cycleConcept && cap.maxTreatmentDays !== undefined &&
           cap.end <= context.tokens[context.limit - 1].sourceEnd) {
-        const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[cursor - 1].sourceEnd,
-          relation, "known", undefined, independentMaxima);
+        const predicate = intrinsicConditionSign(context, head, context.tokens[cursor - 1].sourceEnd, "known", undefined, independentMaxima);
         if (predicate?.synsem.valence.instructionCondition?.clinicalGuard) {
           signs.push(predicate);
           independentMaxima.push({ maximum: cap, predicate });
@@ -1926,7 +1955,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     // only actual chart daughters can make the Amount its successor.
     if (coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown" &&
         medicationAmountAt(context, cursor + 1)) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[cursor - 1].sourceEnd, relation, "known",
+      const predicate = intrinsicConditionSign(context, head, context.tokens[cursor - 1].sourceEnd, "known",
         undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
@@ -1935,7 +1964,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     // symptom code; bare IF keeps its existing eligibility. Longer predicate
     // readings remain available, including a condition's terminal adverb.
     if (otherwiseConditionMarkerAt(context, cursor)) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "known-or-explicit-state",
+      const predicate = intrinsicConditionSign(context, head, token.sourceStart, "known-or-explicit-state",
         undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
@@ -1954,8 +1983,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         if (action.definition.adviceClauseHead && directive?.requiresDirectiveBoundary &&
             directive.modality && !directive.polarity && boundary + directive.parts.length === cursor &&
             boundary > start + 1) {
-          const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[boundary - 1].sourceEnd,
-            relation, "known", undefined, independentMaxima);
+          const predicate = intrinsicConditionSign(context, head, context.tokens[boundary - 1].sourceEnd, "known", undefined, independentMaxima);
           if (predicate) signs.push(predicate);
         }
       // A declared nonfinite Activity belongs to this predicate unless an
@@ -1995,7 +2023,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   // Keep their intrinsic extents; the selected predicate and action daughters
   // determine whether they form a grammatical mother.
   for (const end of ends) {
-    const sign = intrinsicConditionSign(context, start, markerEnd, end, relation,
+    const sign = intrinsicConditionSign(context, head, end,
       signedConsequentEnd !== undefined && end >= signedConsequentEnd ? "known" : undefined,
       undefined, independentMaxima);
     const condition = sign?.synsem.valence.instructionCondition;

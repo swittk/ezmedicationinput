@@ -73,3 +73,57 @@ it("preserves the calendar course after a measured product", () => {
     expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" })).toContain("of Fablephen for 7 days");
   }
 });
+
+it.each([
+  ["with", "ด้วย"],
+  ["without", "โดยไม่ใช้"]
+])("renders the measuring instrument once under %s", (relation, thRelation) => {
+  const source = "Measure 5 mL " + relation + " syringe and take by mouth PRN nausea";
+  for (const v of views(source)) {
+    const row = importCanonicalCourse(v).stages[0].administrations[0];
+    expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: 5, unit: "mL" } },
+      { role: "object", relation, coding: { code: "61968008" } }
+    ]);
+    const en = formatSig(v, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(v, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).toContain("Measure 5 mL " + relation + " syringe and take orally as needed for nausea");
+    expect(en.match(/syringe/gu)).toHaveLength(1);
+    expect(th).toContain("ตวง 5 มิลลิลิตร" + thRelation + "กระบอกฉีดยา");
+    expect(th.match(/กระบอกฉีดยา/gu)).toHaveLength(1);
+  }
+});
+
+it.each([AdviceArgumentRole.Theme, AdviceArgumentRole.Object])(
+  "separates a clinic %s used as an instrument from one used as the product", role => {
+    const options = { instructionConceptMap: {
+      prax: { role, code: "ZX", display: "Prax", i18n: { th: "แพรกซ์" } }
+    } };
+    for (const relation of ["with", "of"]) {
+      const source = "Measure 5 mL " + relation + " prax and take by mouth PRN nausea";
+      for (const v of views(source, options)) {
+        const en = formatSig(v, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(v, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain("Measure 5 mL " + relation + " Prax");
+        expect(th).toContain(relation === "with" ? "ตวง 5 มิลลิลิตรด้วยแพรกซ์" : "ตวงแพรกซ์ 5 มิลลิลิตร");
+        expect(th.match(/แพรกซ์/gu)).toHaveLength(1);
+        expect(hasUntranslatedText(v, "th")).toBe(false);
+      }
+    }
+  });
+
+it("keeps a clinic's label for a measured medication even when it uses the generic code", () => {
+  const options = { instructionConceptMap: {
+    medication: { role: AdviceArgumentRole.Theme, code: "product", display: "Blue", i18n: { th: "สีฟ้า" } }
+  } };
+  for (const v of views("Measure 3 tablets of medication; swallow", options)) {
+    const row = importCanonicalCourse(v).stages[0].administrations[0];
+    expect(row.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({
+      role: "theme", text: "medication", coding: { code: "product" }
+    });
+    expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Measure 3 tablets of Blue. Then swallow.");
+    expect(formatSig(v, "long", { locale: "th", realizationMode: "normalized" }))
+      .toBe("ตวงสีฟ้า 3 เม็ด. จากนั้นกลืน.");
+  }
+});

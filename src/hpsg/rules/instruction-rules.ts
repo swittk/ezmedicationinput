@@ -2079,7 +2079,11 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
       resolveMedicationInstructionAction(lower, context.options) ||
       resolveMedicationInstructionConcept(lower, context.options) || COMPACT_LIST_SEPARATORS.has(lower) ||
       isAccompanimentClauseBoundary(context.tokens, start, context.state.consumed) ||
-      !hasPrecedingMedicationAmount(context, start) || isScheduleLead(context, start) ||
+      // An explicit conjunction can also select an unresolved row
+      // after a complete procedural Event. The mother must close it.
+      (coordinationConnectorKind(normalizeTokenLower(previous)) !== "conjunction" &&
+        !hasPrecedingMedicationAmount(context, start)) ||
+      isScheduleLead(context, start) ||
       startsTypedAdministrationComplement(context, start) || bareSiteHasSign(context, start) ||
       siteRelativeHasSign(context, start)) return false;
   // A typed division complement keeps its cardinality before free advice.
@@ -2817,6 +2821,37 @@ function completeMeasuredMember(frame: AdviceFrame, headEnd: number): boolean {
   return !!amount && end === frame.span.end;
 }
 
+/** A provisional Action can select across a list separator. Keep its
+ * direct object signed. An independently scheduled dose across the
+ * separator belongs to its own administration. */
+function opaqueDirectiveRegimenTail(
+  context: HpsgClauseContext, frame: AdviceFrame, members: Token[], start: number, headEnd: number
+): Token[] | undefined {
+  const amount = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)?.span;
+  if (!amount || members[0]?.index !== start) return;
+  const head = members.find(token => token.sourceEnd === headEnd);
+  if (!head) return;
+  const onset = head.index + 1, tokens = context.tokens;
+  const direct = tokens[onset]?.sourceStart === amount.start && medicationAmountAt(context, onset);
+  const edge = direct && direct.unit && tokens[direct.end - 1].sourceEnd === amount.end ? direct.end : onset;
+  if (edge >= context.limit || !LIST_SEPARATORS.has(normalizeTokenLower(tokens[edge]))) return;
+  for (const link of OPAQUE_COORDINATION_RULE.match(context, edge)) {
+    const marker = link.synsem.cont.coordinationMarker;
+    if (!marker?.implicit || marker.coordination !== "conjunction") continue;
+    const dose = medicationAmountAt(context, link.span.end);
+    if (!dose?.unit) continue;
+    const end = tokens[dose.end - 1].sourceEnd;
+    if (edge === onset) {
+      if (tokens[link.span.end].sourceStart !== amount.start || end !== amount.end) continue;
+    } else if (!frame.args.some(arg => arg.role === AdviceArgumentRole.Object &&
+        arg.span?.start === amount.start && arg.span.end === end)) continue;
+    if (closedCadenceNominalEnd(context, dose.end) !== undefined ||
+        CLOCK_COMPLEMENT_RULE.match(context, dose.end).some(clock =>
+          clock.span.start === dose.end && clock.synsem.valence.temporal?.clocks?.length))
+      return tokensAvailable(context, start, edge - start);
+  }
+}
+
 /** A complete bare head can remain inside an unresolved prohibition.
  * Explicitly directed Actions retain their own boundaries. */
 function opaqueDirectiveMember(
@@ -2824,13 +2859,17 @@ function opaqueDirectiveMember(
 ): { tokens: Token[]; frame: AdviceFrame } | undefined {
   const token = context.tokens[start];
   if (!token || start >= context.limit) return undefined;
-  for (const frame of getProceduralFrames(context)) {
-    if (frame.span.start !== token.sourceStart || frame.modality ||
+  for (const frame of framesStartingAt(context, token.sourceStart)) {
+    if (frame.modality ||
         frame.polarity === AdvicePolarity.Negate) continue;
     const directive = intrinsicActionDirective(frame);
     if (!directive || directive.explicit || directive.dependent ||
         directive.head.start !== frame.span.start) continue;
     const members = frameTokens(context, frame);
+    if (disjunct && !activityOnly && !directive.complementRelation) {
+      const prefix = opaqueDirectiveRegimenTail(context, frame, members, start, directive.head.end);
+      if (prefix) return { frame, tokens: prefix };
+    }
     // An unresolved negative list keeps the whole measured disjunct.
     // Its local cadence cannot supply a separate positive administration.
     if (activityOnly && directive.activityForm === "nonfinite" ||

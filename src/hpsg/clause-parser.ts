@@ -9,7 +9,7 @@ import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./uttera
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent } from "./clinical-daughter-domains";
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
-import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
+import { preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains } from "./directive-domains";
 import { displacedTime, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
@@ -4612,7 +4612,19 @@ function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundari
     let i = 0;
     for (const event of events) {
       if (!event.owner || selectedActionOrigin(event.owner) !== origin) continue;
-      if (event.representation !== "schedule" || event.source.end !== frame.args[i++]?.span?.end) return false;
+      if (event.representation !== "schedule") return false;
+      // One selected Event can combine several authored Time arguments.
+      // Its retained nominal witnesses the first source boundary, and
+      // the composed Event must still close at the final argument.
+      if (event.kind === "daypart-relation" && event.source.end !== frame.args[i]?.span?.end) {
+        for (const part of event.daughters) {
+          const range = frame.args[i]?.span;
+          if (!range || tokens[part.nominal.start].sourceStart !== range.start ||
+              tokens[part.nominal.end - 1].sourceEnd !== range.end) return false;
+          i++;
+        }
+      }
+      if (event.source.end !== frame.args[i++]?.span?.end) return false;
     }
     return i === frame.args.length;
   }
@@ -8141,7 +8153,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         (inputs[0].end === context.limit || starts[inputs[0].end]?.some(d =>
           d.sign?.span.end === context.limit && terminalDelimiter(d.sign))) ? procedureArguments(context, starts, inputs[0].marker.span.start) :
       !inputs.length ? coordinatedActivities(context, starts) ?? procedureArguments(context, starts, context.limit) :
-        undefined, at => independentSupportTime(context, starts, at));
+        undefined, at => independentSupportTime(context, starts, at, true));
   },
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);
@@ -8471,6 +8483,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         phaseRead = true;
         knownPhases = measuredPhaseDomains(context, starts, UTTERANCE_RULE, UNIFY_ADJACENT);
         if (knownPhases?.multipleAmounts && knownPhases.product) return knownPhases.product;
+        if (knownPhases?.rankedPartition) return knownPhases;
       }
       const coordinated = coordinatedDaughterDomains(context, starts, UNIFY_ADJACENT);
       if (coordinated) {
@@ -8493,7 +8506,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (phases) return phases.product ?? phases;
       const calendar = calendarPositionDomains(context, starts, UTTERANCE_RULE);
       if (calendar) return calendar;
-      const sequence = procedureSequenceDomains(context, starts, UNIFY_ADJACENT);
+      const prepared = native && preparedProcedureProduct(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+      if (prepared) return prepared;
+      const sequence = procedureSequenceDomains(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE, native);
       if (sequence) return sequence;
       const selectedActivities = completeSelectedActivityCover(context, starts, UTTERANCE_RULE);
       if (selectedActivities) return selectedActivities;
@@ -8521,7 +8536,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps)) return;
     return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
-      (experimentalCoordinationCuts.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined) ??
+      (closedCoordinations.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined) ??
       terminalClosedDirectiveDomain(context, starts) ?? clinicalDaughterDomains(context, starts) ?? measuredHeadDomains(context, starts) ??
       selectedDirectiveDomains(context, starts, context.limit, false, false, UTTERANCE_RULE);
   },
@@ -8531,7 +8546,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const phases = measuredPhaseDomains(context, starts);
       if (phases) return phases;
     }
-    const certificate = experimentalCoordinationCuts.get(context);
+    const certificate = closedCoordinations.get(context);
     const membership = certificate?.membership;
     if (!membership) {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts) ??
@@ -8574,6 +8589,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       admits(start, end) {
         if (!start || start === membership.entry) return body[end - 1] < 1 || !!boundaries[end];
         const a = body[start], b = body[end - 1];
+        // The prefix already transports each mandatory separator.
+        // In a closed unscoped list a noninitial daughter contributes
+        // its own Action or its linker, not a second copy of both.
+        if (!membership.scope) return a === b && (end <= memberEnd[a] || start >= memberEnd[a]);
         if (a === b) return true;
         // A pure separator at a boundary may join either side. A span that
         // contains authored Action content on both sides is composed by
@@ -8588,7 +8607,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   ...lexicalSubstanceClosure,
   completedNativeRoot(context) {
-    const cut = experimentalCoordinationCuts.get(context);
+    const cut = closedCoordinations.get(context);
     if (!cut?.membership) return;
     return root => {
     const { valence: v, cont: c } = root.synsem;
@@ -8656,17 +8675,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!canPlanNativeUnification(context.deps)) return;
     if (context.clinicalCache.preparationDestinations && coverage.indexOf(0) >= 0)
       coordinatedObjectCoverage(context, starts, coverage);
-    let cutGraph = lexicalCoordinationCuts(starts, context.limit);
-    let membership = cutGraph && closedActionCoordinationMembership(context, starts, cutGraph);
-    const covered = typedWorkflowCover(context, starts);
-    if (covered) { cutGraph = covered.graph; membership = covered.membership; }
-    if (cutGraph && membership) {
-      // Each viable native guard can observe the complete selected
-      // target, irrespective of its position. Keep the target entrance
-      // for every obligation instead of selecting the shortest guard.
-      const targets = conditionalCutTargets(context, starts, cutGraph.prefix, cutGraph.suffix);
-      experimentalCoordinationCuts.set(context, {cuts: cutGraph.cuts, targets, membership});
-    }
+    const coordination = actionCoordinationDomain(context, starts);
+    if (coordination) closedCoordinations.set(context, coordination);
     for (let start = 0; start < context.limit; start++) {
       if (coverage[start]) continue;
       for (const { sign: modifier } of starts[start] ?? []) {
@@ -11262,7 +11272,7 @@ function coextensiveWorkflowFallback(sign: HpsgSign, marker: HpsgSign, starts: L
 /** Discover unavoidable typed coordination joins in the live lexical DAG.
  * A surface word or punctuation mark cannot establish a boundary by itself. */
 function lexicalCoordinationCuts(starts: LexicalBoundaries, limit: number,
-  deferred?: ReadonlySet<HpsgSign>): { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array } | undefined {
+  deferred?: ReadonlyMap<HpsgSign, number>): { cuts: Int32Array; prefix: Uint8Array; suffix: Uint8Array } | undefined {
   const pre = new Uint8Array(limit + 1), post = new Uint8Array(limit + 1);
   pre[0] = post[limit] = 1;
   for (let i = 0; i < limit; i++) if (pre[i]) for (const { sign } of starts[i] ?? [])
@@ -11309,7 +11319,7 @@ interface ClosedActionMembership {
   polarity: typeof AdvicePolarity.Negate | undefined;
   entry: number;
   scope?: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>;
-  shadowed?: ReadonlySet<HpsgSign>;
+  shadowed?: ReadonlyMap<HpsgSign, number>;
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -11423,21 +11433,48 @@ function workflowTextStart(context: HpsgClauseContext, sign: HpsgSign) {
       context.tokens[sign.span.end - 1].sourceEnd).trim() === text) return start;
 }
 
-/** A workflow reading with only an authored fallback row is not an
- * alternate typed construction. Remove its crossing from the dependency
- * graph only after the whole spelling has an exact typed Action cover;
- * any real unregistered component leaves the ordinary agenda in charge. */
-function typedWorkflowCover(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const opaque = new Map<HpsgSign, number>();
-  for (const row of starts) for (const { sign } of row ?? []) {
-    if (!sign) continue;
-    const start = workflowTextStart(context, sign);
-    if (start !== undefined) opaque.set(sign, start);
+/** The membership proof requires at least two overt separators and
+ * three separate Action onsets. Until those exist there is no lexical
+ * path query, even for a fully registered grammar. */
+function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  let links = 0, actions = 0;
+  let opaque: Map<HpsgSign, number> | undefined;
+  for (const row of starts) {
+    if (!row) continue;
+    let marker = false, head = false;
+    for (const { sign } of row) {
+      if (!sign) continue;
+      const { cont, valence } = sign.synsem;
+      if (sign.type === "connector-sign" && cont.coordinationMarker?.sourceRange &&
+          !cont.coordinationMarker.implicit) marker = true;
+      if (valence.instructionActions?.length === 1 && valence.instructionDirectives?.length === 1) head = true;
+      if (sign.type !== "instruction-sign") continue;
+      const start = workflowTextStart(context, sign);
+      if (start !== undefined) (opaque ??= new Map()).set(sign, start);
+    }
+    if (marker) links++;
+    if (head) actions++;
   }
-  if (!opaque.size) return;
-  const graph = lexicalCoordinationCuts(starts, context.limit, new Set(opaque.keys()));
-  const membership = graph && closedActionCoordinationMembership(context, starts, graph);
-  if (!graph || !membership) return;
+  if (links < 2 || actions < 3) return;
+
+  function resolve(shadowed?: ReadonlyMap<HpsgSign, number>) {
+    const graph = lexicalCoordinationCuts(starts, context.limit, shadowed);
+    const membership = graph && closedActionCoordinationMembership(context, starts, graph);
+    if (!graph || !membership) return;
+    if (shadowed) {
+      if (!coversWorkflowText(context, membership, shadowed)) return;
+      membership.shadowed = shadowed;
+    }
+    const targets = conditionalCutTargets(context, starts, graph.prefix, graph.suffix);
+    return { cuts: graph.cuts, targets, membership };
+  }
+  // A complete typed witness determines the active membership. Only
+  // an unproved text reading needs a graph that includes its crossings.
+  return (opaque && resolve(opaque)) ?? resolve();
+}
+
+function coversWorkflowText(context: HpsgClauseContext, membership: ClosedActionMembership,
+  opaque: ReadonlyMap<HpsgSign, number>): boolean {
   const opens = new Set<number>(), closes = new Set<number>();
   for (const frame of membership.members) {
     opens.add(frame.span.start);
@@ -11447,9 +11484,9 @@ function typedWorkflowCover(context: HpsgClauseContext, starts: LexicalBoundarie
   for (const [sign, start] of opaque) {
     const first = context.tokens[start].sourceStart, end = context.tokens[sign.span.end - 1].sourceEnd;
     if (!opens.has(first) || !closes.has(end) && !(sign.span.end === context.limit &&
-        context.tokens[context.limit - 1].sourceStart >= last) || first >= end) return;
+        context.tokens[context.limit - 1].sourceStart >= last) || first >= end) return false;
   }
-  return { graph, membership: { ...membership, shadowed: new Set(opaque.keys()) } };
+  return true;
 }
 
 function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -11495,7 +11532,7 @@ function conditionalCutTargets(context: HpsgClauseContext, starts: LexicalBounda
   return targets;
 }
 
-const experimentalCoordinationCuts = new WeakMap<HpsgClauseContext, {cuts: Int32Array; targets: Int32Array; membership: ClosedActionMembership}>();
+const closedCoordinations = new WeakMap<HpsgClauseContext, NonNullable<ReturnType<typeof actionCoordinationDomain>>>();
 
 /** A region with only closed Action members has no outward observer of
  * administration Method aliases. The actual actions and their locally owned
@@ -11829,13 +11866,13 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     }
     if (context.clinicalCache.crossesSelectedTime?.(left, right) ||
         context.clinicalCache.hasPendingCalendar && crossesPendingCalendar(left, right)) return;
-    const cutPlan = experimentalCoordinationCuts.get(context);
+    const cutPlan = closedCoordinations.get(context);
     if (cutPlan && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) && redundantSignedRightTransport(left, right, cutPlan.membership))
       return undefined;
     if (cutPlan && left.span.start && cutPlan.targets[left.span.start] < right.span.end &&
         cutPlan.cuts[right.span.end] > cutPlan.cuts[left.span.start] + 1)
       return undefined;
-    // Experimental associativity witness: the actual native coordinators
+    // The associativity witness: the actual native coordinators
     // of a closed unmeasured action list all have the incoming relation.
     // Keep nonlocal scope, schedule, references and selected Event binding
     // on the unrestricted path. No text-based connector shortcut.

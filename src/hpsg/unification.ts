@@ -2224,6 +2224,16 @@ function mergeClinicalAdjunct(
   if (left.excludedPosition && right.excludedPosition) return undefined;
   const conditionTarget = mergeConditionTargets(left.conditionTarget, right.conditionTarget);
   if (!conditionTarget && left.conditionTarget && right.conditionTarget) return undefined;
+  let withholding = left.withholding === right.withholding ? left.withholding
+    : !left.condition ? right.withholding : !right.condition ? left.withholding : undefined;
+  // Equal predicates can share one target while retaining separate signed
+  // prohibitions. Dropping those Actions turns a pending selector into an
+  // unrestricted condition on every member of the standing course.
+  if (!withholding && left.conditionTarget && right.conditionTarget && left.withholding && right.withholding &&
+      equalStructuredValues(left.withholding.antecedent, right.withholding.antecedent)) {
+    withholding = { antecedent: left.withholding.antecedent,
+      frames: Array.from(new Set([...left.withholding.frames, ...right.withholding.frames])) };
+  }
   if (left.calendarDayCondition && right.calendarDayCondition &&
       !equalStructuredValues(left.calendarDayCondition, right.calendarDayCondition)) return undefined;
   if (left.treatmentPause && right.treatmentPause &&
@@ -2237,8 +2247,7 @@ function mergeClinicalAdjunct(
     courseEnd: left.courseEnd ?? right.courseEnd,
     treatmentPause: left.treatmentPause ?? right.treatmentPause,
     condition: left.condition ?? right.condition,
-    withholding: left.withholding === right.withholding ? left.withholding
-      : !left.condition ? right.withholding : !right.condition ? left.withholding : undefined,
+    withholding,
     calendarDayCondition: left.calendarDayCondition ?? right.calendarDayCondition,
     conditionTarget,
     excludedPosition: left.excludedPosition ?? right.excludedPosition,
@@ -9383,6 +9392,19 @@ function completeSelectedProcedureCoordination(
 ): HpsgSynsem {
   const marker = synsem.cont.coordinationMarker, boundary = marker?.sourceRange;
   if (!boundary || marker!.coordination !== "conjunction") return synsem;
+  // A complete affirmative Action with its selected Event can close
+  // an overt conjunction with an otherwise unresolved instruction.
+  if (!marker!.implicit && right.type === "instruction-sign" && left.synsem.cont.coordinationMarker &&
+      left.synsem.valence.instructionActions?.length === 1 && right.synsem.valence.instructions?.length === 1) {
+    const action = left.synsem.valence.instructionActions[0], row = right.synsem.valence.instructions[0];
+    const span = row.evidence?.[0]?.spans?.[0];
+    if (!row.coding && !row.frames?.length && !action.modality && !action.polarity &&
+        span && span.start === right.tokens[0]?.sourceStart && boundary.end <= span.start &&
+        span.end === right.tokens[right.tokens.length - 1]?.sourceEnd &&
+        action.span.end <= boundary.start &&
+        left.synsem.cont.eventSelections?.some(event => event.owner === action && event.source.end === action.span.end))
+      return dischargeCoordinationMarker(synsem);
+  }
   // A complete signed list and an independent follow-up are separate
   // operands. Neither requires an implicit medication recipient.
   if (left.prohibitedAlternative && !marker!.implicit &&

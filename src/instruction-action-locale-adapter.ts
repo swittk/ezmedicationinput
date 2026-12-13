@@ -585,7 +585,13 @@ function measuredProduct(c: InstructionActionRealizationInput) {
   if (!noun) return;
   const text = noun.role === AdviceArgumentRole.Object && !noun.coding && !noun.i18n && !noun.components
     ? noun.text : c.translateArgumentConcept(noun);
-  return { text, context: { ...c, selectedObject: noun,
+  // The quantity already realizes a bare medication theme. Keep the noun
+  // selected on the graph and pronounce any qualifier or provider label.
+  const product = noun.role === AdviceArgumentRole.Theme && noun.conceptId === "product" &&
+    !noun.quantity && !noun.components?.length && noun.coding?.code
+    ? getMedicationInstructionConcept(noun.coding.code, noun.coding.system) : undefined;
+  const generic = product?.code === "product" && text === (localizedValue(product.i18n, c.locale) ?? product.display);
+  return { text: generic ? undefined : text, context: { ...c, selectedObject: noun,
     material: noun.role === AdviceArgumentRole.Material ? undefined : c.material } };
 }
 
@@ -2061,8 +2067,8 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "object-amount-material": {
       const product = measuredProduct(c);
       const time = realizeTimeArgument(c);
-      const object = siteRelationObject(c);
-      const nominal = product ? ` ${c.amount} of ${product.text}`
+      const object = product ? undefined : siteRelationObject(c);
+      const nominal = product?.text ? ` ${c.amount} of ${product.text}`
         : `${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}`;
       return `${c.label}${nominal}${renderEnglishAccompaniment(product?.context ?? c, true)}${time ? ` ${time}` : ""}`;
     }

@@ -1,27 +1,39 @@
-import { compareAgendaOrder, visitBeforeBirth, type AgendaOrder } from "./agenda-order";
+import { compareAgendaOrder, pairAgendaOrder, visitBeforeBirth, type AgendaOrder } from "./agenda-order";
+import { releaseBound, visitNativeSuccessor } from "./agenda-derivations";
 
-type Obligation<K, E, F> =
-  { key: K; ordinal: number; event: E } | { key: K; ordinal: number; factor: F };
+interface Projection<T> { fixed: T[]; rows: T[]; through: number; onLeft: boolean }
+type Obligation<K, E, T> =
+  { key: K; ordinal: number; event: E } | { key: K; ordinal: number; factor: Projection<T> };
 
-/** An ordered demand ledger contains native events and factored incidences.
- * A cohort fixes an admitted daughter and a prefix of an append-only
- * posting. Widening retrieves only newly requested typed dependency keys.
- * Interleaved events keep their original admission order across keys. */
-export class NativeDemandLedger<K, E, F> {
-  private readonly pending = new Map<K, Obligation<K, E, F>[]>();
+/** Only an identical licensed posting and high-water mark certify that
+ * another fixed daughter can use all of the same partners. Later additions
+ * to that posting cannot enlarge the earlier obligation. */
+export class NativeDemandLedger<K, E, T> {
+  private readonly pending = new Map<K, Obligation<K, E, T>[]>();
   private ordinal = 0;
 
-  private append(row: Obligation<K, E, F>): void {
-    const list = this.pending.get(row.key);
-    if (list) list.push(row); else this.pending.set(row.key, [row]);
+  private list(key: K): Obligation<K, E, T>[] {
+    let list = this.pending.get(key);
+    if (!list) this.pending.set(key, list = []);
+    return list;
   }
-  event(key: K, event: E): void { this.append({ key, event, ordinal: this.ordinal++ }); }
-  factor(key: K, factor: F): void { this.append({ key, factor, ordinal: this.ordinal++ }); }
+  event(key: K, event: E): void { this.list(key).push({ key, event, ordinal: this.ordinal++ }); }
+  factor(key: K, value: T, rows: T[], through: number, onLeft: boolean): void {
+    const list = this.list(key), last = list[list.length - 1];
+    if (last && "factor" in last) {
+      const prior = last.factor;
+      if (prior.rows === rows && prior.through === through && prior.onLeft === onLeft) {
+        prior.fixed.push(value);
+        return;
+      }
+    }
+    list.push({ key, factor: { fixed: [value], rows, through, onLeft }, ordinal: this.ordinal++ });
+  }
 
-  drain(keys: Iterable<K> | undefined, visitEvent: (event: E) => void,
-    visitFactor: (key: K, factor: F) => void): void {
-    const ready: Obligation<K, E, F>[] = [];
-    for (const key of keys ?? this.pending.keys()) {
+  request(keys: Iterable<K>, visitEvent: (event: E) => void,
+    visitFactor: (key: K, factor: Projection<T>) => void): void {
+    const ready: Obligation<K, E, T>[] = [];
+    for (const key of keys) {
       const list = this.pending.get(key);
       if (!list) continue;
       this.pending.delete(key);
@@ -35,6 +47,53 @@ export class NativeDemandLedger<K, E, F> {
   }
 }
 
+interface Position { order: AgendaOrder; index: number }
+export interface PostingPairs<T> {
+  take(): { left: T; right: T } | undefined;
+}
+
+/** Look up an actual term by arrival order without copying its semantic
+ * payload. Each equal-order band remains a pair of index ranges. */
+function orderedPairs<T>(left: T[], nl: number, right: T[], nr: number, rule: number,
+  created: (value: T) => AgendaOrder): PostingPairs<T> {
+  function seek(values: T[], end: number) {
+    return (floor?: AgendaOrder, strict = false): Position | undefined => {
+      let lo = 0, hi = end;
+      if (floor) while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const cmp = compareAgendaOrder(created(values[mid]), floor);
+        if (cmp < 0 || !cmp && strict) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo < end ? { order: created(values[lo]), index: lo } : undefined;
+    };
+  }
+  const a = seek(left, nl), b = seek(right, nr), release = releaseBound();
+  let prior: Extract<AgendaOrder, { kind: "phrase" }> | undefined;
+  let next: AgendaOrder | undefined, l: Position, r: Position, i = nl, j = nr;
+  function offer(x: Position, y: Position) {
+    const order = pairAgendaOrder(x.order, y.order, rule);
+    if (!next || compareAgendaOrder(order, next) < 0) {
+      next = order; l = x; r = y;
+    }
+  }
+  return { take() {
+    // Exhaust only the pair of tied bands at this order before seeking
+    // the first event strictly after it. The right operand varies first.
+    if (i < nl && (j >= nr || compareAgendaOrder(created(right[j]), r.order))) {
+      i++; j = r.index;
+    }
+    if (i >= nl || compareAgendaOrder(created(left[i]), l.order)) {
+      next = undefined;
+      visitNativeSuccessor(a, b, rule, prior, true, release, offer);
+      if (!next) return;
+      prior = next;
+      i = l.index; j = r.index;
+    }
+    return { left: left[i], right: right[j++] };
+  } };
+}
+
 /** A retained posting grows by appending daughters. A later demand can
  * admit an earlier event, so insertion and creation order need not agree.
  * Keep the ordered prefix in place. For other prefixes use disjoint
@@ -44,10 +103,10 @@ export class NativePostingOrder<T extends object> {
 
   constructor(private readonly created: (value: T) => AgendaOrder) {}
 
-  visit(fixed: T, rows: T[], through: number, read: (rows: T[], from: number, end: number) => void): void {
+  private runs(rows: T[], through: number, split: (rows: T[], through: number) => void): void {
     let index = this.indexed.get(rows);
     if (!index) this.indexed.set(rows, index = { sorted: 1 });
-    const created = this.created, event = created(fixed);
+    const created = this.created;
     const compare = (a: T, b: T) => compareAgendaOrder(created(a), created(b));
     if (!index.runs) {
       while (index.sorted < through) {
@@ -69,6 +128,19 @@ export class NativePostingOrder<T extends object> {
       through = start;
     }
     if (through) split(rows, through);
+  }
+
+  pairs(group: Projection<T>, rule: number, read: (pairs: PostingPairs<T>) => void): void {
+    const { fixed, rows, through, onLeft } = group;
+    this.runs(fixed, fixed.length, (a, na) => {
+      this.runs(rows, through, (b, nb) =>
+        read(onLeft ? orderedPairs(b, nb, a, na, rule, this.created) : orderedPairs(a, na, b, nb, rule, this.created)));
+    });
+  }
+
+  visit(fixed: T, rows: T[], through: number, read: (rows: T[], from: number, end: number) => void): void {
+    const created = this.created, event = created(fixed);
+    this.runs(rows, through, split);
 
     // Before the fixed daughter's birth it owns the pair, ordered by
     // partner. Then the partner can own an earlier visit. Within each

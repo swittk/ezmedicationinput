@@ -2235,7 +2235,10 @@ function realizeAction(
       realizerKey === "relation-duration" && objectArg.role === AdviceArgumentRole.Substance)
     ? objectArg : realizerKey === "relation-duration" ? undefined
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
-  let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
+  // A governed companion is already realized with its relation.
+  // Its lexical role alone cannot also supply the direct object.
+  let theme = themeArg && !((realizerKey === "site-relation" || realizerKey === "object-amount-material") &&
+      relationHasSemanticClass(themeArg.relation, "accompaniment"))
     ? themeArg === objectArg ? objectText : argumentText(themeArg) : undefined;
   // A trailing Amount can also be part of the selected Object. Align
   // that exact occurrence with the current frame before shortening the

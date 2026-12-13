@@ -1,3 +1,5 @@
+import { bareConditionOperand } from "./constructions";
+import { conditionTargetToken } from "./action-scope";
 import { EventTiming } from "../types";
 import { DOSE_TARGET_EVENT_MEMBERS } from "./lexical-classes";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
@@ -7,10 +9,21 @@ import { administrationMeasure, calendarDisjunction, BoundaryTiming, implicitSch
   pendingConditionalTarget, pendingMedicationCalendarTarget } from "./unification";
 
 // Both sides can supply a position and constrain the opposite position.
-// Reserve the fourth bit for the Dose selected by a calendar or guard.
+// Independent roles for a selected Dose and a trailing Condition.
 const dosePosition = 8;
-const fields = 4;
-const mask = BoundaryTiming.Independent | dosePosition;
+const conditionPosition = 16;
+const fields = 5;
+const mask = BoundaryTiming.Independent | dosePosition | conditionPosition;
+
+// A postposed predicate can only select a coordinated target whose
+// marker ends at its final argument. A free marker can still combine
+// directly with the predicate through the head-marker production.
+function excludesPostposedCondition(sign: HpsgSign): boolean {
+  const marker = sign.synsem.cont.coordinationMarker;
+  if (!marker || sign.type === "connector-sign" || sign.synsem.valence.instructionCondition) return false;
+  const last = sign.tokens[sign.tokens.length - 1];
+  return !marker.sourceRange || !!last && last.sourceEnd !== marker.sourceRange.end && conditionTargetToken(last);
+}
 
 function project(sign: HpsgSign, left: boolean): number | undefined {
   const value = sign.synsem;
@@ -23,8 +36,10 @@ function project(sign: HpsgSign, left: boolean): number | undefined {
   const target = (value.cont.clinicalAdjunct || value.valence.instructionWithholding?.length) &&
     (pendingConditionalTarget(value, !left) || pendingMedicationCalendarTarget(sign) &&
       !(left && calendarDisjunction(sign)));
-  const excludes = edge | (target ? dosePosition : 0);
-  const offers = timing | (dose ? dosePosition : 0);
+  const excludes = edge | (target ? dosePosition : 0) |
+    (left && excludesPostposedCondition(sign) ? conditionPosition : 0);
+  const offers = timing | (dose ? dosePosition : 0) |
+    (!left && bareConditionOperand(sign) ? conditionPosition : 0);
   return (excludes << fields | offers) || undefined;
 }
 

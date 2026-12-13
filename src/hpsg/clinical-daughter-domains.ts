@@ -631,6 +631,18 @@ export function clinicalMemberInputs(context: HpsgClauseContext, starts: Daughte
   return inputs;
 }
 
+/** An unbound numeral has a Dose range, but no selected argument or
+ * Time. The ordinary chart can still rank it against a sealed sequence
+ * whose signed Methods each have their own explicit Amount. */
+function unboundNumeral(sign: HpsgSign, limit: number): boolean {
+  const { head, valence } = sign.synsem;
+  const dose = head.dose;
+  return sign.type === "dose-sign" && sign.span.end === limit && !!dose &&
+    !dose.unit && !dose.range && !dose.comparator && !dose.unresolvedAmount &&
+    !dose.clinicalQuantity && !dose.actionBinding && !head.schedule &&
+    !valence.prn && !!valence.temporal?.doseRanges?.length;
+}
+
 function memberBoundary(sign: HpsgSign): Boundary | undefined {
   const link = sign.synsem.cont.coordinationMarker;
   if (link?.sourceRange && !link.implicit)
@@ -738,7 +750,12 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     const priorCalendar = calendar || priorExclusion && relation === "coordination";
     while (at < limit) {
       const row = starts[at];
-      if (!row) return;
+      // An unanalysed suffix has no local daughter to bind. Keep an
+      // already closed independent interval in the ordinary competition.
+      if (!row) {
+        if (relation === "independent") break;
+        return;
+      }
       let actual: HpsgSign | undefined;
       for (const { sign } of row) {
         if (!sign) continue;
@@ -815,6 +832,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         time = member.daughters.find(d => d.synsem.head.schedule?.dayOfWeek?.length);
         if (time) openCourse = actual;
       }
+      if (relation === "independent" && dose && member.owner && (time || cadence) &&
+          actual && row.length === 1 && unboundNumeral(actual, limit)) break;
       if (time && dose && site && member.owner && preposedTime(at)) break;
       if (time && (dose || (inputs || time.type === "event-coordination-phrase") && site && member.owner) &&
           (actual?.synsem.head.method || actual?.synsem.head.dose?.unit)) break;
@@ -1182,6 +1201,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     for (const { sign } of starts[at] ?? []) {
       if (!sign || sign.type !== "connector-sign") continue;
       const kind = memberBoundary(sign);
+      // No right operand can follow a final open marker.
+      if (relation === "independent" && sign.span.end === limit && !terminalDelimiter(sign)) continue;
       if (!kind || kind !== "coordination" && kind !== "alternative" && !opensMember(sign.span.end) &&
           !(measuredSite && preposedTime(sign.span.end))) continue;
       if (inputs && !opensMember(sign.span.end) && starts[at]?.some(({ sign: other }) =>
@@ -1811,7 +1832,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // A Time, quantity or PRN may still modify an earlier member.
     // Keep both attachment orders, but a partial winner cannot certify
     // independence while leaving that argument outside its coverage.
-    if (sign && (sign.synsem.valence.temporal || sign.synsem.valence.prn))
+    if (sign && (sign.synsem.valence.temporal || sign.synsem.valence.prn) &&
+        !(lexical?.independent && i === end && starts[i]!.length === 1 && unboundNumeral(sign, limit)))
       requiredEnd = Math.max(requiredEnd, sign.span.end);
     if (sign?.synsem.valence.temporal?.independentCadence) cadence = true;
     const schedule = sign?.synsem.head.schedule;

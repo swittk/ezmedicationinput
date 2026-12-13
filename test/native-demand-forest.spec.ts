@@ -57,6 +57,10 @@ it.each([2, 16, 32])("retains %i cohorts instead of a Cartesian set of undemande
   expect(forest.stats.deferredCohorts).toBeLessThanOrEqual(2 * width);
   expect(forest.stats.deferredCohortUpper).toBe(width * width);
   expect(forest.stats.deferredConstructions).toBe(0);
+  const partial = () => calls.some(key => key.startsWith("0/2/4"));
+  forest.selectFragments(partial);
+  expect(calls.filter(key => key.startsWith("0/2/4"))).toHaveLength(1);
+  expect(forest.stats.releasedConstructions).toBeLessThanOrEqual(2);
   forest.all();
   expect(calls.filter(key => key.startsWith("0/2/4"))).toHaveLength(width * width);
   expect(forest.stats.releasedConstructions).toBeGreaterThan(0);

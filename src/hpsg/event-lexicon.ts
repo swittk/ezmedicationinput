@@ -1,11 +1,10 @@
 import { EventTiming, FhirPeriodUnit } from "../types";
 import type { Token } from "../parser-state";
 import { LexKind } from "../lexer/token-types";
-import { resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type EventTimingExpression } from "../event-timing-expression";
 import { quantityTokenAvailable, type QuantityLexicalContext } from "./quantity-lexicon";
 import { clinicalDurationAt } from "./rule-context";
 import { FREQUENCY_NUMBER_WORDS, mapIntervalUnit } from "./timing-lexicon";
-import { DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, MEAL_RELATION_BY_TOKEN, SLEEP_EVENT_ALIASES, WAKE_EVENT_ALIASES,
+import { DOSE_TARGET_EVENT_MEMBERS, MEAL_RELATION_BY_TOKEN, MAX_EVENT_TIMING_EXPRESSION_PARTS,
   normalizeTokenLower, EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
   EVENT_OFFSET_FRACTIONS, EVENT_OFFSET_ARTICLES, DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS,
   doseComparatorNumberAt, doseComparatorPrefixAt, RANGE_HEAD_CONNECTORS } from "./lexical-classes";
@@ -25,32 +24,7 @@ export function mealAnchorForDaypart(timing: EventTiming): EventTiming | undefin
   return timing === EventTiming.Night ? EventTiming.Dinner : MEAL_ANCHOR_BY_DAYPART[timing];
 }
 
-export function mealTimingForRelation(
-  relation: "before" | "after" | "with",
-  meal: EventTiming
-): EventTiming | undefined {
-  return MEAL_TIMING_BY_RELATION.get(relation)?.get(meal);
-}
-
-/** The same relation-selected event owns bare, immediate, and quantified
- * timing constituents. Sleep and wake keep their established lexical aliases. */
-export function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
-  return eventTimingForRelation(resolveEventTimingExpression(parts), parts[0], relation);
-}
-
-export function eventTimingForRelation(
-  resolved: EventTimingExpression | undefined,
-  lead: string | undefined,
-  relation: "before" | "after" | "with"
-): EventTimingExpression | undefined {
-  const timing = resolved && mealTimingForRelation(relation, resolved.timing);
-  if (timing) return { timing, length: resolved!.length };
-  if (relation === "before" && SLEEP_EVENT_ALIASES.has(lead ?? ""))
-    return { timing: EventTiming["Before Sleep"], length: 1 };
-  if (relation === "after" && WAKE_EVENT_ALIASES.has(lead ?? ""))
-    return { timing: EventTiming.Wake, length: 1 };
-  return undefined;
-}
+export { mealTimingForRelation, relatedEventTimingExpression, eventTimingForRelation } from "./lexical-classes";
 
 export function mealRelationFromToken(lower: string): "before" | "after" | "with" | undefined {
   return MEAL_RELATION_BY_TOKEN.get(lower);

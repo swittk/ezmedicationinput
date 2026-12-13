@@ -1025,7 +1025,10 @@ export interface HpsgRestrictedProduction<TContext> {
     ((synsem: HpsgSynsem) => boolean) | undefined;
   /** Optional proven bound for exact selective unpacking of this typed family. */
   ranking?: {
-    memberFeatures(context: TContext, signs: readonly HpsgSign[]): number | undefined;
+    /** An append-only inventory may advance its proof from the first new
+     * slot. A failed check discards the entire competition and its proof. */
+    memberFeatures(context: TContext, signs: readonly HpsgSign[],
+      retain?: (unchanged: (from: number) => boolean) => void): number | undefined;
     /** A distributed argument may project onto several leaf spans. Such a
      * domain can require every edge of each demanded source/feature tier. */
     sharedSources?(signs: readonly HpsgSign[], memberFeatures?: number): readonly TextRange[] | undefined;

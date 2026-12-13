@@ -1,14 +1,19 @@
+import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
+import { ownsSealedIndication } from "./sealed-indication";
+import { implicitCoordinationDelimiter } from "./action-scope";
+import { independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink } from "./utterance";
+import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Inventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
-interface Step { start: number; end: number; origin: AdviceFrame; after?: HpsgSign }
+interface Step { start: number; end: number; origin: AdviceFrame; cadence?: HpsgSign; link?: HpsgSign }
 
 function programLink(row: Inventory[number]): HpsgSign | undefined {
   const sign = row?.length === 1 ? row[0].sign : undefined;
@@ -18,11 +23,21 @@ function programLink(row: Inventory[number]): HpsgSign | undefined {
 }
 function independent(sign: HpsgSign): boolean {
   const { head, valence: v, cont: c, nonlocal } = sign.synsem;
-  const route = head.route, implied = head.method?.procedureHead ? head.method.sourceRange : sign.type === "site-sign" ? v.site?.range : undefined;
-  return Boolean(!head.dose && !head.schedule && (!head.method || head.method.headClass === "procedure" || head.method.procedureHead) &&
+  const frame = v.instructionActions?.[0], method = head.method, route = head.route;
+  // A short Method and its direct complement select the same signed
+  // occurrence. The support port can refer only to that same head.
+  const projected = !!method && !!frame &&
+    v.instructionActions?.length === 1 && frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Object &&
+    !frame.args[0].relation && frame.args[0].span?.end === frame.span.end && selectedActionOwnsMethod(frame, method) &&
+    !!method.sourceRange && equalStructuredValues(method.sourceRange, intrinsicActionDirective(frame)?.head);
+  const implied = method?.procedureHead || projected ? method?.sourceRange : sign.type === "site-sign" ? v.site?.range : undefined;
+  return Boolean(!head.dose && !head.schedule && (!method || method.headClass === "procedure" || method.procedureHead || projected) &&
     !head.method?.doseReference && (!route || route.sourceRange && implied && !route.productFormKey && !route.sourceRanges?.length &&
       route.sourceRange.start === implied.start && route.sourceRange.end === implied.end) &&
-    !v.instructionAmounts?.length && !v.instructionSupports?.length && !v.prn && !v.instructionReferences?.length && !v.instructionCondition &&
+    !v.instructionAmounts?.length && (!v.instructionSupports?.length ||
+      projected && v.instructionSupports.length === 1 && v.instructionSupports[0].frame === frame &&
+      equalStructuredValues(v.instructionSupports[0].sourceRange, method?.sourceRange)) &&
+    !v.prn && !v.instructionReferences?.length && !v.instructionCondition &&
     !v.instructionConditionAntecedents?.length && !v.instructionWithholding?.length && !v.relativeInterval &&
     !c.guard && !c.condition && !c.clinicalAdjunct && !c.scopedAdministrations?.length && !c.utterance &&
     !sign.selectedScheduleDaughters?.length && !nonlocal?.scopeRequirements?.length);
@@ -216,29 +231,84 @@ function emptyNonlocal(s: HpsgSynsem): boolean {
   return true;
 }
 
+function ownsProcedureSite(argument: AdviceFrame["args"][number], site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
+  // An article-bearing nominal keeps its whole selected argument; the
+  // anatomical nucleus may retain the narrower range for lookup.
+  const span = argument.span, range = site.range, nominal = site.nominalRange;
+  return !!(argument.role === AdviceArgumentRole.Site && span && range &&
+    span.end === range.end && (span.start === range.start ||
+      nominal?.start === span.start && nominal.end === span.end && nominal.start <= range.start) &&
+    argument.coding?.code === site.coding?.code && argument.coding?.system === site.coding?.system);
+}
+
+function procedureEventView(sem: HpsgSynsem): HpsgSynsem {
+  const actions = sem.valence.instructionActions, instructions = sem.valence.instructions;
+  const action = actions?.length === 1 ? actions[0] : undefined;
+  const selected = !action || !instructions ? instructions : instructions.filter(instruction =>
+    instruction.attachment !== "independent" || instruction.text !== action.sourceText ||
+    instruction.frames?.length !== 1 || !equalStructuredValues(instruction.frames[0], action) ||
+    Object.keys(instruction).some(key => key !== "text" && key !== "attachment" && key !== "frames"));
+  // Compare native closed carrier views only. A verbatim shadow of the
+  // selected Action does not provide a second utterance or application.
+  return { ...sem, valence: { ...sem.valence, site: undefined,
+    instructions: selected?.length ? selected : undefined },
+    nonlocal: emptyNonlocal(sem) ? undefined : sem.nonlocal };
+}
+
 /** Closed actions expose only their real sequence links. Resolve all
  * local valence before connecting the independently authored steps. */
 export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inventory,
-  adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance?: HpsgPhraseRule<HpsgClauseContext>, native = false) {
   const { tokens, limit } = context, steps: Step[] = [];
+  if (native && utterance && context.clinicalCache.explicitConjunction) {
+    const product = closedCoordinatedProcedures(context, starts, adjacent, utterance);
+    if (product) return product;
+  }
+  let mixedMethods = false, timed = false;
+  let markedAction: AdviceFrame | undefined;
   let trailing: HpsgSign | undefined;
   for (let start = 0; start < limit;) {
     let origin: AdviceFrame | undefined, extent = 0;
     for (const { sign } of starts[start] ?? []) {
       const a = sign?.synsem.valence.instructionActions;
-      if (!sign || !independent(sign) || a?.length !== 1 || a[0].span.start !== tokens[start].sourceStart ||
+      if (!sign || a?.length !== 1 || a[0].span.start !== tokens[start].sourceStart ||
           !a[0].args.length || a[0].modality || a[0].polarity || a[0].force !== AdviceForce.Sequence) return;
       const owner = selectedActionOrigin(a[0]);
       if (origin && (origin !== owner || extent !== a[0].span.end)) return;
+      const method = sign.synsem.head.method;
+      if (method && !method.procedureHead && method.headClass === "administration") mixedMethods = true;
       origin = owner;
       extent = a[0].span.end;
     }
-    if (!origin) return;
+    if (!origin || markedAction && markedAction !== origin) return;
+    markedAction = undefined;
     let end = start + 1;
     while (end < limit && tokens[end - 1].sourceEnd < extent) end++;
     if (tokens[end - 1].sourceEnd !== extent) return;
+    let cadence: HpsgSign | undefined;
+    if (utterance && origin.predicate.semanticClass === "administration" && origin.args.length === 1 &&
+        (origin.args[0].role === AdviceArgumentRole.Object || origin.args[0].role === AdviceArgumentRole.Amount)) {
+      for (const { sign } of starts[end] ?? []) {
+        if (!sign || !sign.synsem.valence.temporal?.independentCadence ||
+            sign.span.end !== limit && !starts[sign.span.end]?.some(d => d.sign && utteranceLink(d.sign))) continue;
+        const ranges = sign.synsem.head.schedule?.sourceRanges;
+        if (cadence || ranges?.length !== 1 || ranges[0].start !== tokens[end].sourceStart ||
+            ranges[0].end !== tokens[sign.span.end - 1].sourceEnd) return;
+        cadence = sign;
+      }
+    }
+    if (steps.length && !!cadence !== timed) return;
+    if (cadence) { timed = true; end = cadence.span.end; }
     for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
-      if (!sign || sign.span.end > end || !independent(sign) || sign.synsem.cont.instructionRelationMarkers?.length) return;
+      if (!sign || sign.span.end > end || sign.synsem.cont.instructionRelationMarkers?.length) return;
+      if (timed) {
+        const v = sign.synsem.valence;
+        if (v.instructionCondition || v.prn || v.instructionReferences?.length || sign.synsem.cont.guard ||
+            sign.synsem.nonlocal?.scopeRequirements?.length || sign.warnings?.length ||
+            v.instructionActions?.some(a => selectedActionOrigin(a) !== origin)) return;
+        continue;
+      }
+      if (!independent(sign)) return;
       if (i !== start && sign.type === "site-sign" && sign.synsem.head.route) {
         const local = sign.synsem.valence.site;
         if (!local?.range || !origin.args.some(arg => arg.role === AdviceArgumentRole.Site &&
@@ -247,27 +317,76 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       }
       if (i !== start && sign.synsem.valence.instructionActions?.length) return;
     }
-    const marker = programLink(starts[end]);
-    if (end !== limit && !marker) return;
-    if (marker?.span.end === limit) trailing = marker;
-    steps.push({ start, end, origin, after: trailing ? undefined : marker });
+    // A marker and its following instruction can form a lexical
+    // constituent too. That view must still point to the next actual
+    // Action. Keep its explicit link, including attached punctuation.
+    let marker: HpsgSign | undefined;
+    if (end < limit) {
+      for (const { sign } of starts[end] ?? []) {
+        if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+        if (sign.type === "instruction-sign" && sign.synsem.valence.instructionActions?.length === 1) {
+          if (markedAction || sign.synsem.valence.instructionCondition || sign.synsem.valence.prn ||
+              sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.cont.guard) return;
+          markedAction = selectedActionOrigin(sign.synsem.valence.instructionActions[0]);
+          continue;
+        }
+        if (timed && sign.type === "event-coordinator-sign") {
+          if (sign.span.end !== end + 1) return;
+          continue;
+        }
+        const link = utteranceLink(sign);
+        if (marker || !link || link.condition || !timed &&
+            (!sign.synsem.cont.instructionRelationMarkers?.length || sign.synsem.cont.coordinationMarker &&
+              !implicitCoordinationDelimiter(sign))) return;
+        marker = sign;
+      }
+      if (!marker) return;
+      for (let i = end + 1; i < marker.span.end; i++) for (const { sign } of starts[i] ?? [])
+        if (!sign || sign.span.end !== marker.span.end || utteranceLink(sign)?.kind !== utteranceLink(marker)?.kind) return;
+      if (markedAction && markedAction.span.start !== tokens[marker.span.end]?.sourceStart) return;
+      if (marker.span.end === limit) trailing = marker;
+    }
+    steps.push({ start, end, origin, cadence, link: trailing ? undefined : marker });
     start = marker?.span.end ?? end;
   }
-  if (steps.length < 2) return;
+  if (steps.length < 2 || timed && trailing && !terminalDelimiter(trailing)) return;
 
   const domain = new Int32Array(limit), ends = new Uint8Array(limit + 1);
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
-    domain.fill(step.end, i ? steps[i - 1].end : 0, step.end);
+    domain.fill(step.end, timed ? step.start : i ? steps[i - 1].end : 0, step.end);
     ends[step.end] = 1;
-    if (step.after) ends[step.after.span.end] = 1;
+    if (step.link) ends[step.link.span.end] = 1;
   }
   ends[limit] = 1;
+  const reduce: typeof joinIndependentOperands = (members, attach) =>
+    joinLinkedOperands(members, i => {
+      const marker = steps[i].link, link = marker && utteranceLink(marker);
+      return link?.kind === "independent" ? undefined : link?.kind;
+    }, attach);
+  const independentBoundaries = !!utterance && steps.every(step =>
+    !step.link || step.link.synsem.cont.instructionRelationMarkers?.[0]?.implicit === true);
   let separated = true;
+  let certifiedCourse: HpsgSign | undefined;
   return {
+    admitsStaged: timed ? (start: number, end: number) => !separated || end <= domain[start] : undefined,
     completeProduct(inventory: Inventory, unique: (signs: HpsgSign[]) => HpsgSign | undefined) {
       separated = false;
-      const terminals: HpsgSign[] = [];
+      if (timed && utterance) {
+        certifiedCourse = completeClosedNativeProduct(steps, inventory, (sign, step) =>
+          independentlyTimedAction(sign) && selectedActionOrigin(sign.synsem.valence.instructionActions![0]) === step.origin &&
+          equalStructuredValues(sign.synsem.head.schedule, step.cadence!.synsem.head.schedule),
+          unique, (a, b) => utterance.combine(context, a, b), reduce);
+        if (certifiedCourse && trailing) certifiedCourse = utterance.combine(context, certifiedCourse, trailing);
+        return certifiedCourse;
+      }
+      const terminals: HpsgSign[] = [], administered: HpsgSign[] = [];
+      let needsNativeCarrier = false;
+      let carrier: HpsgSign | undefined, position = -1, loss = Infinity, extra = Infinity;
+      const localView = (sem: HpsgSynsem): HpsgSynsem => ({
+        ...sem, valence: { ...sem.valence, site: undefined },
+        nonlocal: emptyNonlocal(sem) ? undefined : sem.nonlocal
+      });
       for (const step of steps) {
         const alternatives: HpsgSign[] = [], carrierViews: HpsgSign[] = [];
         for (const { sign } of inventory[step.start] ?? []) {
@@ -292,17 +411,20 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
           const range = local!.range;
           if (!range || local!.treatmentLocus || local!.administrationOwner || local!.coordination ||
               local!.destination || local!.restrictions?.length || local!.actionOwner !== frame) return;
-          const carried = frame.args.some(a => a.role === AdviceArgumentRole.Site &&
-            a.span?.start === range.start && a.span.end === range.end &&
-            a.coding?.system === local!.coding?.system && a.coding?.code === local!.coding?.code);
+          const carried = frame.args.some(a => ownsProcedureSite(a, local!));
           if (!carried) return;
-          const projected = { ...sem, valence: { ...sem.valence, site: undefined },
-            nonlocal: emptyNonlocal(sem) ? undefined : sem.nonlocal };
+          const projected = localView(sem);
           for (const option of alternatives) {
             if (option === typed) continue;
-            if (option.synsem.valence.site || option.warnings?.length ||
-                !equalSynsemMeaning(emptyNonlocal(option.synsem)
-                  ? { ...option.synsem, nonlocal: undefined } : option.synsem, projected)) return;
+            if (option.synsem.valence.site || option.warnings?.length) return;
+            if (equalSynsemMeaning(localView(option.synsem), projected)) continue;
+            if (!independentBoundaries ||
+                !equalSynsemMeaning(procedureEventView(option.synsem), procedureEventView(sem))) return;
+            needsNativeCarrier = true;
+          }
+          if (!frame.args.some(a => equalStructuredValues(a.span, local?.range) && ownsProcedureSite(a, local!))) {
+            if (!independentBoundaries) return;
+            needsNativeCarrier = true;
           }
           witness = typed;
         }
@@ -314,43 +436,454 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
           const frame = view.synsem.valence.instructionActions![0];
           if (frame.span.end !== selected.span.end ||
               !equalStructuredValues(frame.predicate, selected.predicate) ||
-              !equalStructuredValues(frame.args, selected.args) || view.synsem.cont.eventSelections?.length) return;
+              !equalStructuredValues(frame.args, selected.args)) return;
+          if (view.synsem.cont.eventSelections?.length) {
+            if (!independentBoundaries ||
+                !equalStructuredValues(view.synsem.cont.eventSelections, witness.synsem.cont.eventSelections)) return;
+            needsNativeCarrier = true;
+          }
+        }
+        const view = independentBoundaries ? unique(carrierViews) : undefined;
+        const carrierSite = view?.synsem.valence.site;
+        if (view?.synsem.head.method?.headClass === "administration" &&
+            view.synsem.head.method.procedureHead && carrierSite?.range &&
+            !carrierSite.administrationOwner && !carrierSite.treatmentLocus && !carrierSite.coordination &&
+            !carrierSite.destination && !carrierSite.restrictions?.length &&
+            (!carrierSite.actionOwner || selectedActionOrigin(carrierSite.actionOwner) === step.origin) &&
+            selected.args.some(arg => ownsProcedureSite(arg, carrierSite))) administered.push(view);
+        // A series of direct Objects retains every Action and intrinsic
+        // head range. The whole mother has one Method and one Route slot.
+        // Every Method reading costs one instruction, so a routed Method
+        // wins exactly one feature. A second cannot improve coverage or
+        // either slot. Break the remaining ties by the actual score and
+        // evidence deltas. The agenda visits the last Method first.
+        if (mixedMethods && carrierViews.length) {
+          if (carrierViews.length !== 1 || selected.args.length !== 1 ||
+              selected.args[0].role !== AdviceArgumentRole.Object || selected.args[0].relation) return;
+          const option = carrierViews[0], method = option.synsem.head.method!;
+          if (method.headClass !== "procedure" || witness.synsem.valence.instructions?.length !== 1 ||
+              option.synsem.valence.instructions || option.synsem.valence.site || witness.synsem.valence.site ||
+              !method.sourceRange || !equalStructuredValues(method.sourceRange, intrinsicActionDirective(selected)?.head)) return;
+          const penalty = witness.score - option.score, delta = option.evidence.length - witness.evidence.length;
+          if (!option.synsem.head.route) {
+            if (penalty <= 0) return;
+          } else if (penalty < loss || penalty === loss && delta <= extra) {
+            carrier = option;
+            position = terminals.length;
+            loss = penalty;
+            extra = delta;
+          }
         }
         const site = witness.synsem.valence.site;
         if (!site) { terminals.push(witness); continue; }
         const frame = witness.synsem.valence.instructionActions![0];
         if (!site.range || site.administrationOwner || site.treatmentLocus || site.coordination || site.restrictions?.length ||
             site.actionOwner && selectedActionOrigin(site.actionOwner) !== step.origin ||
-            !frame.args.some(arg => arg.role === AdviceArgumentRole.Site &&
-              arg.span?.start === site.range!.start && arg.span.end === site.range!.end &&
-              arg.coding?.code === site.coding?.code && arg.coding?.system === site.coding?.system)) return;
+            !frame.args.some(arg => ownsProcedureSite(arg, site) &&
+              (independentBoundaries || equalStructuredValues(arg.span, site.range)))) return;
         terminals.push(witness);
       }
-      let root = terminals[0];
-      for (let i = 1; i < steps.length; i++) {
-        const marked = adjacent.combine(context, root, steps[i - 1].after!);
-        const joined = marked && adjacent.combine(context, marked, terminals[i]);
-        if (!joined) return;
-        root = joined;
+      if (utterance && independentBoundaries && needsNativeCarrier && administered.length === steps.length) {
+        let compound: HpsgSign | undefined = administered[0];
+        for (let i = 1; compound && i < administered.length; i++) {
+          const marked = utterance.combine(context, steps[i - 1].link!, administered[i]);
+          compound = marked && utterance.combine(context, compound, marked);
+        }
+        if (compound) {
+          certifiedCourse = trailing ? utterance.combine(context, compound, trailing) : compound;
+          return certifiedCourse;
+        }
       }
+      // Shadow equality only licenses the proved independent carrier
+      // interface. It is not a new merge rule for dependent procedures.
+      if (needsNativeCarrier) return;
+      if (carrier) terminals[position] = carrier;
+      const root = joinIndependentOperands(terminals, (left, i, right) => {
+        const marked = adjacent.combine(context, left, steps[i - 1].link!);
+        return marked && adjacent.combine(context, marked, right);
+      });
+      if (!root) return;
       return trailing ? adjacent.combine(context, root, trailing) : root;
     },
     admits(start: number, end: number): boolean {
-      return end <= domain[start] || !separated && (!start && !!ends[end] || domain[start] === 0);
+      return end <= domain[start] || !separated && (timed || !start && !!ends[end] || domain[start] === 0);
     },
     unrestricted(start: number, end: number): boolean { return end <= domain[start]; },
     owns(sign: HpsgSign): boolean {
+      const course = sign.synsem.cont.utterance;
+      if (timed && (!course || sign !== certifiedCourse)) return false;
+      if (course && sign === certifiedCourse) {
+        if (course.pending || course.members.length !== steps.length || course.links.length !== steps.length - 1) return false;
+        for (let i = 0; i < steps.length; i++) {
+          const step = steps[i], member = course.members[i], actions = member.synsem.valence.instructionActions;
+          if (timed) {
+            if (member.authored === false || member.allowance || actions?.length !== 1 ||
+                selectedActionOrigin(actions[0]) !== step.origin ||
+                !equalStructuredValues(member.synsem.head.schedule, step.cadence!.synsem.head.schedule)) return false;
+            if (i) {
+              const link = course.links[i - 1], marker = utteranceLink(steps[i - 1].link!)!;
+              if (link.kind !== marker.kind || link.from !== i - 1 || link.to !== i || link.condition ||
+                  !equalStructuredValues(link.sourceRange, marker.sourceRange)) return false;
+            }
+            continue;
+          }
+          if (member.authored === false || member.choice || member.allowance || actions?.length !== 1 ||
+              selectedActionOrigin(actions[0]) !== step.origin || actions[0].span.end !== tokens[step.end - 1].sourceEnd ||
+              !member.synsem.head.method?.procedureHead || !member.synsem.valence.site) return false;
+          if (!i) continue;
+          const relation = course.links[i - 1], marker = steps[i - 1].link!.synsem.cont.instructionRelationMarkers![0];
+          if (relation.kind !== (marker.implicit ? "independent" : "sequence") || !relation.phaseBoundary ||
+              relation.from !== i - 1 || relation.to !== i || relation.implicit !== marker.implicit ||
+              relation.condition || relation.recipientDomain || !equalStructuredValues(relation.sourceRange, marker.sourceRange)) return false;
+        }
+        return true;
+      }
       const a = sign.synsem.valence.instructionActions, edges = sign.synsem.cont.instructionRelations;
       if (a?.length !== steps.length || edges?.length !== steps.length - 1 ||
           sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.valence.prn) return false;
       for (let i = 0; i < steps.length; i++) {
         if (selectedActionOrigin(a[i]) !== steps[i].origin || a[i].span.end !== tokens[steps[i].end - 1].sourceEnd) return false;
         if (!i) continue;
-        const edge = edges[i - 1], anchor = steps[i - 1].after!.synsem.cont.instructionRelationMarkers![0];
+        const edge = edges[i - 1], anchor = steps[i - 1].link!.synsem.cont.instructionRelationMarkers![0];
         if (edge.implicit !== anchor.implicit || edge.kind !== AdviceRelation.Then || edge.sourceRange !== anchor.sourceRange ||
             edge.from.action !== a[i - 1] || edge.to.action !== a[i]) return false;
       }
       return true;
     }
   };
+}
+
+type PreparationBinding = NonNullable<NonNullable<HpsgSynsem["head"]["dose"]>["actionBinding"]>;
+interface PreparedProcedureReceipt {
+  start: number;
+  end: number;
+  preparer: AdviceFrame;
+  consumer: AdviceFrame;
+  binding: PreparationBinding;
+  route: HpsgSynsem["head"]["route"];
+  times: HpsgSign[];
+  need?: HpsgSign;
+}
+
+function ownsPreparedProcedure(sem: HpsgSynsem, receipt: PreparedProcedureReceipt): boolean {
+  const {preparer, consumer, binding, route} = receipt;
+  const actions = sem.valence.instructionActions, assigned = sem.head.dose?.actionBinding, actualRoute = sem.head.route;
+  const retainsRoute = route ? !!actualRoute && actualRoute.code === route.code &&
+    (equalStructuredValues(actualRoute.sourceRange, route.sourceRange) ||
+      actualRoute.sourceRanges?.some(span => equalStructuredValues(span, route.sourceRange))) : !actualRoute;
+  return !!(actions?.length === 2 && assigned?.administration && retainsRoute &&
+    receipt.times.every(time => ownsPreparedTiming(time, sem)) &&
+    ownsSealedIndication(receipt.need, sem) &&
+    selectedActionOrigin(actions[0]) === preparer && selectedActionOrigin(actions[1]) === consumer &&
+    selectedActionOrigin(assigned.frame) === preparer && assigned.argument === binding.argument &&
+    selectedActionOrigin(assigned.administration) === consumer);
+}
+
+function ownsPreparedTiming(time: HpsgSign, reading: HpsgSynsem): boolean {
+  const expected = time.synsem.head.schedule, actual = reading.head.schedule;
+  return !!(expected?.sourceRanges?.length && actual && Object.keys(expected).every(key => {
+    if (key === "sourceRanges") return expected.sourceRanges!.every(range =>
+      actual.sourceRanges?.some(selected => equalStructuredValues(selected, range)));
+    const field = key as keyof typeof expected;
+    return expected[field] === undefined || equalStructuredValues(expected[field], actual[field]);
+  }));
+}
+
+function appendPreparedQualifiers(context: HpsgClauseContext, starts: Inventory, adjacent: HpsgPhraseRule<HpsgClauseContext>,
+  local: HpsgSign, end: number, times: HpsgSign[], need: HpsgSign | undefined): HpsgSign | undefined {
+  while (local.span.end < end) {
+    let best: HpsgSign | undefined, selected: HpsgSign | undefined;
+    for (const {sign} of starts[local.span.end] ?? []) {
+      const schedule = sign?.synsem.head.schedule;
+      if (!sign || sign.span.end > end || sign !== need && (sign.type !== "schedule-sign" ||
+          !schedule?.sourceRanges?.length || schedule.timingReference || schedule.eventAlternatives?.length)) continue;
+      const next = adjacent.combine(context, local, sign);
+      if (!next || !(sign === need ? ownsSealedIndication(need, next.synsem) : ownsPreparedTiming(sign, next.synsem))) continue;
+      if (best && (best.span.end !== next.span.end || !equalSynsemMeaning(best.synsem, next.synsem))) return;
+      if (!best || next.score > best.score) { best = next; selected = sign; }
+    }
+    if (!best || !selected) return;
+    if (selected !== need) times.push(selected);
+    local = best;
+  }
+  return local;
+}
+
+/** A proved preparer and consumer close their local transfer before
+ * the next lexical program boundary. No earlier preparation can supply
+ * the next consumer's Amount across that boundary. */
+export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  if (!starts[0]?.some(({sign}) => sign?.synsem.head.dose?.actionBinding?.preparation)) return;
+  const operands: HpsgSign[] = [], links: HpsgSign[] = [];
+  const receipts: PreparedProcedureReceipt[] = [];
+  let leading = 0, trailing: HpsgSign | undefined;
+  for (let at = 1; at <= context.limit; at++) {
+    const delimiter = at === context.limit ? undefined : programLink(starts[at]);
+    if (at < context.limit && !delimiter) continue;
+    if (delimiter && !delimiter.synsem.cont.instructionRelationMarkers![0].implicit) return;
+    const picked = starts[leading]?.filter(({sign}) => sign?.synsem.head.dose?.actionBinding?.preparation &&
+      sign.synsem.valence.instructionActions?.length === 1);
+    const preparation = picked?.length === 1 ? picked[0].sign : undefined;
+    const dose = preparation?.synsem.head.dose, binding = dose?.actionBinding;
+    if (!preparation || !dose?.unit || !binding || preparation.span.end >= at) return;
+    const preparer = selectedActionOrigin(binding.frame);
+    const edgeAt = preparation.span.end;
+    const edgeEntries = starts[edgeAt]?.filter(({sign}) => sign?.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+      !sign.synsem.cont.coordinationMarker.implicit && !sign.synsem.cont.instructionRelationMarkers?.length);
+    const edge = edgeEntries?.length === 1 ? edgeEntries[0].sign : undefined;
+    if (!edge) return;
+    const entries = starts[edge.span.end]?.filter(({sign}) => sign?.type === "method-sign" &&
+      sign.synsem.head.method?.headClass === "administration" && sign.synsem.valence.instructionActions?.length === 1);
+    const head = entries?.length === 1 ? entries[0].sign : undefined;
+    if (!head || head.span.end > at) return;
+    const consumer = selectedActionOrigin(head.synsem.valence.instructionActions![0]);
+    if (preparer.force !== AdviceForce.Sequence || preparer.polarity || preparer.modality ||
+        consumer.force !== AdviceForce.Sequence || consumer.polarity || consumer.modality ||
+        consumer.span.start !== context.tokens[head.span.start].sourceStart || head.synsem.head.method?.supportVerb ||
+        consumer.args.some(a => a.role === AdviceArgumentRole.Amount)) return;
+    const paths = head.span.end < at ? starts[head.span.end]?.filter(({sign}) => sign?.type === "route-sign" &&
+      sign.span.end <= at && sign.synsem.head.route?.sourceRange) : undefined;
+    const route = paths?.length === 1 ? paths[0].sign : undefined;
+    if (paths && paths.length > 1) return;
+    const selectedRoute = route?.synsem.head.route ?? head.synsem.head.route;
+    const suffixStart = route?.span.end ?? head.span.end;
+    let need: HpsgSign | undefined;
+    for (let pos = leading; pos < at; pos++) for (const {sign} of starts[pos] ?? []) {
+      if (!sign || sign.span.end > at || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      const {head: local, valence, cont} = sign.synsem;
+      if (need && pos > need.span.start && sign.span.end <= need.span.end) continue;
+      if (pos >= suffixStart && (valence.prn || valence.instructionCondition)) {
+        const indication = need?.span.start === pos ? need : postposedNeed(starts, pos);
+        if (!indication || indication.span.end > at || sign.span.end > indication.span.end ||
+            need && need !== indication) return;
+        need = indication;
+        continue;
+      }
+      const localAmount = local.dose?.actionBinding;
+      // A known local Material can also be a numeric-unit homograph.
+      // Its exact selected preparer argument owns that entire source.
+      const localInstrument = !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
+        preparer.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.relation === AdviceRelation.With &&
+          arg.span?.start === sign.tokens[0].sourceStart && arg.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd);
+      if (local.schedule && (pos < suffixStart || sign.type !== "schedule-sign") ||
+          local.dose?.unit && !localInstrument && (!localAmount || localAmount.argument !== binding.argument ||
+          selectedActionOrigin(localAmount.frame) !== preparer) ||
+          valence.prn || valence.instructionCondition || valence.instructionReferences?.length ||
+          valence.instructionWithholding?.some(w => !w.requiresNegation || w.frame.polarity || w.frame.modality) ||
+          valence.relativeInterval || valence.instructionSiteEllipsis || cont.guard || cont.condition ||
+          cont.scopedAdministrations?.length || cont.coordinationMarker && sign !== edge || cont.instructionRelationMarkers?.length) return;
+      for (const f of valence.instructionActions ?? []) {
+        const origin = selectedActionOrigin(f);
+        if (origin !== preparer && origin !== consumer || f.span.start < context.tokens[leading].sourceStart ||
+            f.span.end > context.tokens[at - 1].sourceEnd) return;
+        for (const arg of f.args) if (arg.span && (arg.span.start < f.span.start || arg.span.end > f.span.end)) return;
+      }
+    }
+    const pending = adjacent.combine(context, preparation, edge);
+    const boundHead = pending && adjacent.combine(context, pending, head);
+    const pendingHead = adjacent.combine(context, edge, head);
+    const linkedHead = pendingHead && adjacent.combine(context, preparation, pendingHead);
+    const options = route
+      ? [boundHead && adjacent.combine(context, boundHead, route), linkedHead && adjacent.combine(context, linkedHead, route)]
+      : [boundHead, linkedHead];
+    let witness: PreparedProcedureReceipt | undefined;
+    let selected: HpsgSign | undefined;
+    for (const base of options) {
+      if (!base) continue;
+      const times: HpsgSign[] = [];
+      const option = appendPreparedQualifiers(context, starts, adjacent, base, at, times, need);
+      const receipt = { start: leading, end: at, preparer, consumer, binding, route: selectedRoute, times, need };
+      const sem = option?.synsem;
+      if (!option || !sem || option.span.start !== leading || option.span.end !== at ||
+          option.consumedTokenIndices.length !== at - leading || sem.cont.utterance || sem.nonlocal?.scopeRequirements?.length) continue;
+      if (!ownsPreparedProcedure(sem, receipt)) continue;
+      if (selected && !equalSynsemMeaning(selected.synsem, sem)) return;
+      if (!selected || option.score > selected.score) { selected = option; witness = receipt; }
+    }
+    if (!selected || !witness) return;
+    operands.push(selected);
+    receipts.push(witness);
+    if (!delimiter) break;
+    leading = delimiter.span.end;
+    if (leading === context.limit) { trailing = delimiter; break; }
+    links.push(delimiter);
+  }
+  if (operands.length < 2 || links.length + 1 !== operands.length) return;
+  const course = joinIndependentOperands(operands, (left, firstRight, right) => {
+    const marked = utterance.combine(context, links[firstRight - 1], right);
+    return marked && utterance.combine(context, left, marked);
+  });
+  const result = course && trailing ? utterance.combine(context, course, trailing) : course;
+  const projection = result?.synsem.cont.utterance;
+  if (!result || !projection || projection.pending || projection.members.length !== receipts.length ||
+      projection.links.length !== links.length) return;
+  for (let i = 0; i < receipts.length; i++) {
+    const receipt = receipts[i], {start, end} = receipt, member = projection.members[i];
+    if (member.authored === false || member.choice || member.allowance || !ownsPreparedProcedure(member.synsem, receipt) ||
+        member.sourceRange.start !== context.tokens[start].sourceStart ||
+        member.sourceRange.end !== context.tokens[end - 1].sourceEnd && !(i === receipts.length - 1 &&
+          trailing && member.sourceRange.end === context.tokens[trailing.span.end - 1].sourceEnd)) return;
+    if (!i) continue;
+    const edge = projection.links[i - 1], marker = links[i - 1].synsem.cont.instructionRelationMarkers![0];
+    if (edge.kind !== "independent" || !edge.phaseBoundary || !edge.implicit || edge.condition || edge.recipientDomain ||
+        edge.from !== i - 1 || edge.to !== i || !equalStructuredValues(edge.sourceRange, marker.sourceRange)) return;
+  }
+  return result;
+}
+
+/** A declared attributive head can share an imperative spelling. Its
+ * determined WITH argument and native full nominal license only this
+ * local use; no actual boundary may license the interior directive. */
+function coveredAttributiveAction(context: HpsgClauseContext, starts: Inventory, sign: HpsgSign,
+  owner: AdviceFrame, start: number, end: number): boolean {
+  const actions = sign.synsem.valence.instructionActions;
+  if (actions?.length !== 1 || sign.synsem.head.method) return false;
+  const action = selectedActionOrigin(actions[0]);
+  const declared = intrinsicActionDirective(action);
+  if (!declared || declared.explicit || action.polarity || action.modality) return false;
+  const surface = context.state.input.slice(declared.head.start, declared.head.end);
+  if (!resolveMedicationInstructionAction(surface, context.options)?.materialModifier) return false;
+  const { tokens } = context;
+  const article = sign.span.start - 1;
+  if (article <= start || action.span.start !== tokens[sign.span.start].sourceStart ||
+      !starts[article]?.some(({sign: part}) => part?.span.end === sign.span.start &&
+        part.synsem.cont.eventSyntax?.kind === "modifier" && part.synsem.cont.eventSyntax.article) ||
+      !starts[article]?.some(({sign: part}) => part?.span.end === end && part.type === "event-nominal-sign")) return false;
+  return owner.args.some(arg => arg.relation === AdviceRelation.With &&
+    (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Material ||
+      arg.role === AdviceArgumentRole.Substance) &&
+    arg.span?.start === tokens[article].sourceStart && arg.span.end === tokens[end - 1].sourceEnd &&
+    action.span.end === arg.span.end);
+}
+
+function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Inventory,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const { tokens, limit } = context;
+  const terms: HpsgSign[] = [], markers: HpsgSign[] = [], frames: AdviceFrame[] = [];
+  let trailing: HpsgSign | undefined, explicit = false, implicit = false;
+  for (let start = 0; start < limit;) {
+    let origin: AdviceFrame | undefined, end = start, local: HpsgSign | undefined;
+    for (const {sign} of starts[start] ?? []) {
+      const actions = sign?.synsem.valence.instructionActions;
+      if (!sign || !independent(sign)) return;
+      if (!actions?.length) continue;
+      if (actions.length !== 1) return;
+      const frame = selectedActionOrigin(actions[0]);
+      if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+          !frame.args.length || frame.span.start !== tokens[start].sourceStart ||
+          origin && origin !== frame) return;
+      origin = frame;
+    }
+    if (!origin) return;
+    while (end < limit && tokens[end].sourceEnd <= origin.span.end) end++;
+    if (end === start || tokens[end - 1].sourceEnd !== origin.span.end) return;
+    for (const {sign} of starts[start] ?? []) {
+      const actions = sign?.synsem.valence.instructionActions;
+      if (sign?.span.end !== end || actions?.length !== 1 ||
+          !equalStructuredValues(actions[0].args, origin.args) ||
+          sign.consumedTokenIndices.length !== end - start || !selectedDirectiveClosure(sign).closed) continue;
+      if (local && !equalSynsemMeaning(local.synsem, sign.synsem)) return;
+      if (!local || sign.score > local.score) local = sign;
+    }
+    const method = starts[start]?.find(({sign}) => sign?.type === "method-sign" &&
+      sign.synsem.head.method?.procedureHead && sign.synsem.valence.instructionActions?.length === 1)?.sign;
+    let assembled = method ?? starts[start]?.find(({sign}) => sign?.type === "instruction-sign" &&
+      sign.span.end < end && sign.synsem.valence.instructionActions?.length === 1)?.sign;
+    while (assembled && assembled.span.end < end) {
+      const left: HpsgSign = assembled;
+      let next: HpsgSign | undefined;
+      for (const {sign} of starts[left.span.end] ?? []) {
+        if (!sign || sign.span.end > end || sign.synsem.valence.instructionActions?.length ||
+            sign.type !== "site-sign" && sign.type !== "event-complement-phrase") continue;
+        if (sign.type === "event-complement-phrase" && sign.span.end !== end) continue;
+        const candidate = adjacent.combine(context, left, sign);
+        if (!candidate) continue;
+        if (next && !equalSynsemMeaning(next.synsem, candidate.synsem)) return;
+        next = candidate;
+      }
+      assembled = next;
+    }
+    const selected = assembled?.synsem.valence.instructionActions;
+    if (assembled?.span.end === end && selected?.length === 1 && selectedActionOrigin(selected[0]) === origin &&
+        equalStructuredValues(selected[0].args, origin.args) && selectedDirectiveClosure(assembled).closed) local = assembled;
+    if (!local || method && !local.synsem.head.method) return;
+    for (let i = start; i < end; i++) for (const {sign} of starts[i] ?? []) {
+      if (!sign || !independent(sign) || sign.warnings?.length || sign.span.end > end ||
+          sign.synsem.cont.instructionRelationMarkers?.length || sign.synsem.cont.coordinationMarker ||
+          i > start && sign.synsem.valence.instructionActions?.length &&
+            !coveredAttributiveAction(context, starts, sign, origin, start, end)) return;
+    }
+    terms.push(local); frames.push(origin);
+    if (end === limit) break;
+    let marker: HpsgSign | undefined;
+    for (const {sign} of starts[end] ?? []) {
+      if (!sign || sign.span.end !== end + 1) return;
+      if (sign.type === "event-coordinator-sign" && sign.synsem.cont.eventSyntax?.kind === "connector" &&
+          sign.synsem.cont.eventSyntax.coordination === "conjunction") continue;
+      if (marker || sign.type !== "connector-sign") return;
+      const coord = sign.synsem.cont.coordinationMarker;
+      if (coord?.coordination === "conjunction" && !coord.implicit &&
+          !sign.synsem.cont.instructionRelationMarkers?.length) explicit = true;
+      else if (sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+          sign.synsem.cont.instructionRelationMarkers[0].implicit &&
+          sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then && !coord) implicit = true;
+      else return;
+      marker = sign;
+    }
+    if (!marker) return;
+    if (marker.span.end === limit) {
+      if (!marker.synsem.cont.instructionRelationMarkers?.[0]?.implicit) return;
+      trailing = marker;
+    } else markers.push(marker);
+    start = marker.span.end;
+  }
+  if (!explicit || !implicit || frames.length < 2 || markers.length !== frames.length - 1) return;
+  const joined = joinLinkedOperands(terms, i => markers[i].synsem.cont.coordinationMarker?.coordination,
+    (a, j, b) => {
+      const marker = markers[j - 1];
+      if (marker.synsem.cont.coordinationMarker) {
+        const marked = adjacent.combine(context, a, marker);
+        return marked && adjacent.combine(context, marked, b);
+      }
+      const marked = utterance.combine(context, marker, b);
+      return marked && utterance.combine(context, a, marked);
+    });
+  const root = joined && trailing ? utterance.combine(context, joined, trailing) : joined;
+  const course = root?.synsem.cont.utterance;
+  if (!root || !course || course.pending || course.members.length !== course.links.length + 1 || root.span.end !== limit) return;
+  const actions: AdviceFrame[] = [], localEdges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>[number][] = [];
+  for (const member of course.members) {
+    const a = actions.length, selected = member.synsem.valence.instructionActions, head = member.synsem.head;
+    const actual = terms[a]?.synsem.head, last = a + (selected?.length ?? 0) - 1;
+    if (member.authored === false || member.choice || member.allowance ||
+        !selected?.length || !head.method?.procedureHead || !head.route || head.dose || head.schedule ||
+        !equalStructuredValues(head.method, actual?.method) || !equalStructuredValues(head.route, actual?.route) ||
+        member.sourceRange.start !== frames[a]?.span.start ||
+        member.sourceRange.end !== frames[last]?.span.end &&
+          !(last === frames.length - 1 && trailing && member.sourceRange.end === tokens[limit - 1].sourceEnd)) return;
+    for (const action of selected) actions.push(action);
+    for (const edge of member.synsem.valence.instructionCoordinations ?? []) localEdges.push(edge);
+  }
+  if (actions.length !== frames.length) return;
+  const outerEdges = course.links;
+  let internal = 0, external = 0;
+  for (let i = 0; i < frames.length; i++) {
+    if (selectedActionOrigin(actions[i]) !== frames[i] || !equalStructuredValues(actions[i].args, frames[i].args)) return;
+    if (!i) continue;
+    const marker = markers[i - 1], conjunction = marker.synsem.cont.coordinationMarker;
+    if (conjunction) {
+      const edge = localEdges[internal++];
+      if (!edge || edge.implicit || edge.coordination !== conjunction.coordination ||
+          !equalStructuredValues(edge.sourceRange, conjunction.sourceRange) ||
+          selectedActionOrigin(edge.left) !== frames[i - 1] ||
+          selectedActionOrigin(edge.right) !== frames[i]) return;
+    } else {
+      const edge = outerEdges[external++], declared = marker.synsem.cont.instructionRelationMarkers![0];
+      if (!edge || edge.implicit !== declared.implicit || edge.kind !== "independent" || !edge.phaseBoundary ||
+          edge.condition || edge.recipientDomain || edge.from !== external - 1 || edge.to !== external ||
+          !equalStructuredValues(edge.sourceRange, declared.sourceRange)) return;
+    }
+  }
+  return internal === localEdges.length && external === outerEdges.length ? root : undefined;
 }

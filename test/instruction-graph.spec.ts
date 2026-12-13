@@ -16319,14 +16319,19 @@ describe("opaque and Without constituent boundaries retain independent meaning",
     }
   });
 
-  it.each(["Do not break or chew, 1 tablet BID", "Do not break or chew; 1 tablet BID"])(
-    "retains a bare-dose recipient after the opaque instruction: %s", source => {
+  it.each<[string, string, number]>([
+    ["Do not break or chew, 1 tablet BID", "Do not break or chew", 1],
+    ["Do not break or chew; 1 tablet BID", "Do not break or chew", 1],
+    ["Do not break or crush, 1 tablet BID", "Do not break or crush", 1],
+    ["Do not break, crush or chew 1 tablet, 2 tablets daily", "Do not break, crush or chew 1 tablet", 2]
+  ])(
+    "retains a bare-dose recipient after the opaque instruction: %s", (source, warning, value) => {
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
-      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(members[0].syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["Do not break or chew"]);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value, unit: "tab" });
+      expect(members[0].syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual([warning]);
       expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 4, unit: "tab" });
@@ -16443,7 +16448,8 @@ describe("opaque and Without constituent boundaries retain independent meaning",
 
   it.each([
     ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก บด หรือเคี้ยว", "หัก บด หรือเคี้ยว"],
-    ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, บด หรือเคี้ยว", "หัก, บด หรือเคี้ยว"]
+    ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, บด หรือเคี้ยว", "หัก, บด หรือเคี้ยว"],
+    ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, บด และเคี้ยว", "หัก, บด และเคี้ยว"]
   ])("retains the registered final coordinator over the complete adjacent activity list: %s", (source, tail) => {
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {

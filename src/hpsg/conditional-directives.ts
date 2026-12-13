@@ -1,3 +1,4 @@
+import { hasAdviceArgumentFacts } from "../advice";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { selectedConditionPredicateSign } from "./unification";
 import { equalStructuredValues } from "../stable-structure";
@@ -31,9 +32,16 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   const { limit, tokens } = context;
   if (context.clinicalCache.procedureSpans?.pending?.length) return;
   const members: Member[] = [];
+  let crossing: number[] | undefined;
   let start = 0, marker: HpsgSign | undefined, closing: HpsgSign | undefined;
   while (start < limit) {
     let body = limit;
+    // A raw state reading may extend through one or more subsequent
+    // directives. Keep the proposed boundary only if a complete typed
+    // Action starts there and the entire chain witnesses each crossing.
+    for (const { sign } of starts[start] ?? []) {
+      if (sign?.type === "medication-guard-phrase" && sign.span.end < body) body = sign.span.end;
+    }
     const predicates: object[] = [];
     let measuredGuard: Extract<MedicationCondition, { kind: "measurement" }> | undefined;
     for (const { sign } of starts[start] ?? []) {
@@ -42,8 +50,14 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
           g.antecedent || g.restrictive || g.calendarDayCondition || sign.warnings?.length ||
           g.relation !== AdviceRelation.If && g.relation !== AdviceRelation.Unless ||
           g.sourceStart !== tokens[start].sourceStart) return;
-      if (body !== limit && sign.span.end !== body) return;
-      body = sign.span.end;
+      if (sign.span.end !== body) {
+        const p = g.predicate;
+        if (g.clinicalCondition?.kind !== "state" || "operator" in p || p.measurement ||
+            hasAdviceArgumentFacts(p) || p.normalized || !p.span || p.span.end !== g.sourceEnd ||
+            tokens[sign.span.end - 1].sourceEnd !== g.sourceEnd) return;
+        (crossing ??= []).push(tokens[sign.span.end - 1].sourceEnd);
+        continue;
+      }
       predicates.push(g.predicate);
       if (g.clinicalCondition?.kind === "measurement") {
         if (measuredGuard && !equalStructuredValues(measuredGuard, g.clinicalCondition)) return;
@@ -221,6 +235,14 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     localEnd.fill(member.end, member.marker ? member.start - 1 : member.start, member.end);
     complete[member.end] = 1;
   }
+  if (crossing) {
+    const edges = new Set<number>();
+    for (const member of members) {
+      edges.add(member.predicateEnd);
+      edges.add(tokens[member.end - 1].sourceEnd);
+    }
+    for (const edge of crossing) if (!edges.has(edge)) return;
+  }
   if (closing) complete[limit] = 1;
   function ownsTarget(m: Member, condition: HpsgConditionFeature | HpsgClosedInstructionCondition, action: AdviceFrame): boolean {
     if (condition.sourceStart !== tokens[m.start].sourceStart || condition.sourceEnd !== m.predicateEnd ||
@@ -332,7 +354,11 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   if (mixed && (!program || !members.some(member => member.activity) ||
       members.some(member => !member.activity && !member.measured))) return;
   const production = mixed ? program : adjacency;
-  let localProduct = !!production && members.every(member => member.activity || member.measured);
+  // Consecutive unmarked predicates have no shared connective to
+  // resolve across boundaries. Require each unique native maximum
+  // to close its own signed target before appending the next.
+  let localProduct = !!production && (members.every(member => member.activity || member.measured) ||
+    members.every(member => !member.marker));
   const bodies = localProduct ? new Int32Array(limit) : undefined;
   const nested = localProduct ? new Int32Array(limit) : undefined;
   if (bodies) for (const member of members) {
@@ -353,6 +379,7 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
       }
       return end <= localEnd[start] || !localProduct && start === 0 && Boolean(complete[end]);
     },
+    memberEnds: localProduct ? localEnd : undefined,
     completeProduct: localProduct ? (inventory: Daughters,
       uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
       localProduct = false;

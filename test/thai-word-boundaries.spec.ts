@@ -153,3 +153,16 @@ it.each([
   for (const word of words)
     expect(source.slice(word.index, word.index + word.segment.length)).toBe(word.segment);
 });
+
+it.each([
+  { words: ["หัก", "บด"] },
+  { words: ["ทุบ", "เคี้ยว"] }
+])("preserves the lexical boundaries of adjacent activity words $words", ({ words }) => {
+  const source = words.join("");
+  const split = thaiWordSegmenter(text => [{ segment: text, index: 0 }]);
+  expect(Array.from(split(source))).toEqual([
+    { segment: words[0], index: 0 }, { segment: words[1], index: words[0].length }
+  ]);
+  const noun = "เครื่อง" + words[1];
+  expect(Array.from(split(noun))).toEqual([{ segment: noun, index: 0 }]);
+});

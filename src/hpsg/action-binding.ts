@@ -3204,9 +3204,11 @@ export function opaqueInstructionDaughters(
       argument?.role === AdviceArgumentRole.Amount && argument.span && binding.frame.args.indexOf(argument) >= 0 &&
       argument.span.start === right.tokens[0]?.sourceStart && marker.sourceRange.end <= argument.span.start &&
       right.tokens.some(token => token.sourceEnd === argument.span!.end)) {
+    // The provisional Action supplied both the binding and the
+    // procedural attachment. Neither survives selection of the opaque row.
     return {
       left: { ...ls, cont: { ...ls.cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } },
-      right: { ...rs, head: { ...rs.head, dose: { ...dose, actionBinding: undefined } } }
+      right: { ...rs, head: { ...rs.head, dose: { ...dose, actionBinding: undefined, attachmentClass: undefined } } }
     };
   }
   const ownsOpaqueNominal = (action: AdviceFrame) =>

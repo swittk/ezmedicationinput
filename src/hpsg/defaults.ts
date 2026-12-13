@@ -1,12 +1,13 @@
+import { hasAdviceArgumentFacts } from "../advice";
 import { inferRouteFromContext, inferUnitFromContext, normalizeDosageForm } from "../context";
 import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_ROUTE, ROUTE_TEXT } from "../maps";
 import { mergeI18nRecords } from "../fhir-translations";
-import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
 import { enforceHouseholdUnitPolicy, isDiscreteUnit } from "../unit-lexicon";
 import { signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { clockHourInRange } from "./lexical-classes";
 import { UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
-import { selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
+import { publishSelectedActionOccurrences, selectActionArguments, selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
 import { localPreparationSchedule, selectedPositionCadence } from "./unification";
 import type {
   HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature,
@@ -523,9 +524,25 @@ export function selectHpsgClauseDefaults(sign: HpsgSign | undefined, options?: P
   };
   const route = selectRouteDefault(source.head.route, source.head.method, source.head.dose,
     source.valence.site, options?.context ?? undefined, warn);
-  const dose = selectDoseDefault(sign && selectedClauseDose(sign), route, options);
-  const site = selectSiteDefault(source.valence.site, route);
   const exception = source.cont.clinicalAdjunct?.excludedPosition;
+  let selectedSign = sign;
+  if (sign && exception && source.valence.instructionActions?.length) {
+    // The exclusion owns the dose noun. Discharge only an unqualified
+    // temporary reading of that same nominal, preserving authored facts.
+    const actions = source.valence.instructionActions.map(frame =>
+      frame.polarity === AdvicePolarity.Negate ? frame : selectActionArguments(frame, frame.args.filter(arg =>
+        (arg.role === AdviceArgumentRole.Time ||
+          arg.role === AdviceArgumentRole.Object && source.head.schedule?.timeOfDay?.length) &&
+        arg.span?.end === exception.range.end && arg.span.start <= exception.range.start &&
+        !arg.authoredPhrase && !arg.clockAlternatives?.length && !arg.sourceExtensions?.length &&
+        arg.sourceId === undefined && !hasAdviceArgumentFacts({ ...arg, relation: undefined }))));
+    if (actions.some((frame, index) => frame !== source.valence.instructionActions![index])) {
+      source = publishSelectedActionOccurrences(source, source.head.method, actions);
+      selectedSign = { ...sign, synsem: source };
+    }
+  }
+  const dose = selectDoseDefault(selectedSign && selectedClauseDose(selectedSign), route, options);
+  const site = selectSiteDefault(source.valence.site, route);
   if (exception) {
     const selected = remainingDosePositions(source, [{ synsem: source }])?.[0];
     if (selected) source = selected;
