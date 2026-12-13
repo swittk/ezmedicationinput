@@ -628,12 +628,17 @@ function parseConditionModifier(extension: FhirR6Extension): MedicationCondition
   return undefined;
 }
 
+/** Verify the entire marker against a predicate already decoded by its owner. */
+export function exactConditionBridgeFor(extension: FhirR6Extension, predicate: MedicationCondition): boolean {
+  return extension.url === DOSAGE_CONDITION_R5_URL && Object.keys(extension).length === 2 &&
+    equalStructuredValues(extension.extension, [encodeConditionPredicate(predicate)]);
+}
+
 /** Generated copies may be consumed only when their typed predicate agrees. */
 export function exactConditionBridgePredicate(extension: FhirExtension): MedicationCondition | undefined {
   if (extension.url !== DOSAGE_CONDITION_R5_URL || Object.keys(extension).length !== 2) return undefined;
   const predicate = parseConditionModifier(extension);
-  return predicate !== undefined && equalStructuredValues(extension.extension, [encodeConditionPredicate(predicate)])
-    ? predicate : undefined;
+  return predicate !== undefined && exactConditionBridgeFor(extension, predicate) ? predicate : undefined;
 }
 export function isExactConditionBridge(extension: FhirExtension): boolean {
   return exactConditionBridgePredicate(extension) !== undefined;

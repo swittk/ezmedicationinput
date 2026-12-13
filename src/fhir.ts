@@ -8,7 +8,7 @@ import { resolveMedicationInstructionActionForMethod, selectMedicationInstructio
 import { codingSystemWithSnomedDefault } from "./snomed";
 import {
   setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details, markFreshDoseSource,
-  DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
+  DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, exactConditionBridgeFor, getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
   retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum
 } from "./dosage-course";
 import type { ParseOptions } from "./types";
@@ -385,6 +385,27 @@ function completeClockRestriction(wire: FhirR6Extension, target: AllocationTarge
   const parts = wire.extension;
   if (!parts?.length || target.incompleteClockWindow) return false;
   const members = target.members;
+  if (members && target.condition) {
+    // A single guard can cover several measured targets. Its unqualified
+    // dose sibling is complete only beside a verified clock restriction.
+    if (members.length < 2 || parts.length !== members.length + 1 || !members.some(needsClockRestriction))
+      return false;
+    let index = 0, guarded = false;
+    for (const child of parts) {
+      if (child.url !== "targetMember") {
+        if (guarded || !exactConditionBridgeFor(child, target.condition)) return false;
+        guarded = true;
+        continue;
+      }
+      const member = members[index++];
+      if (!member || member.members || member.condition) return false;
+      if (child.extension?.length === 1 && child.extension[0].url === "targetDose") {
+        const dose = member.dose;
+        if (!dose?.unit || dose.value === undefined || dose.comparator || dose.range) return false;
+      } else if (!completeClockRestriction(child, member)) return false;
+    }
+    return guarded && index === members.length;
+  }
   if (members) return members.length === parts.length && parts.every((child, index) =>
     child.url === "targetMember" && completeClockRestriction(child, members[index]));
 

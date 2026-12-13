@@ -8008,12 +8008,21 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
     const target = one.conditionTarget!;
     if (measuredClockRestriction(target)) return windowAllowsOccurrence(one, target, options, at, local, zone);
     if (target.members?.some(measuredClockRestriction)) {
-      // The measured calendar members are independent prohibitions,
-      // not independent doses. A compound or guarded selector needs
-      // its own allocation proof and cannot be reduced to this case.
-      if (target.condition || target.dose || target.excludedWeekdays || otherWindowSelector(target) ||
-          !target.members.every(member => measuredClockRestriction(member) && member.excludedWeekdays?.length &&
-            !member.condition)) unresolvedConditionAllocation(one);
+      if (target.dose || target.excludedWeekdays || otherWindowSelector(target))
+        unresolvedConditionAllocation(one);
+      // A shared condition can admit this whole occurrence before the
+      // amount needs to be allocated among its targets. Preserve distinct
+      // member conditions and never evaluate an administration guard twice.
+      if (target.condition) {
+        if (one.predicate || one.calendarPredicate ||
+            !target.members.every(member => member.dose && !member.members && !member.condition))
+          unresolvedConditionAllocation(one);
+        requireResolvedConditionAllocation(one, options, at);
+        return true;
+      }
+      // Each unguarded restriction keeps its own weekday and measured clock.
+      if (!target.members.every(member => measuredClockRestriction(member) && member.excludedWeekdays?.length &&
+          !member.condition)) unresolvedConditionAllocation(one);
       return target.members.every(member => windowAllowsOccurrence(one, member, options, at, local, zone));
     }
     if (target.excludedWeekdays?.length) {
