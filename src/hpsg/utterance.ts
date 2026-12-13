@@ -13116,10 +13116,38 @@ function preparationForChoice(sign: HpsgSign, value: HpsgUtterance): boolean {
 }
 
 function continuesMeasuredChoice(value: HpsgUtterance, left: HpsgSynsem, right: HpsgSynsem): boolean {
-  const a = left.head.dose?.actionBinding, b = right.head.dose?.actionBinding;
-  if (!a || !b || a.argument !== b.argument || a.preparation !== b.preparation ||
-      selectedActionOrigin(a.administration ?? a.frame) !== selectedActionOrigin(b.administration ?? b.frame)) return false;
-  return singleAdministrationChoice(value, "application") || singleAdministrationChoice(value, "independent");
+  const dose = left.head.dose, a = dose?.actionBinding;
+  if (!dose) return false;
+  function sameAmount(s: HpsgSynsem): boolean {
+    if (!a) return s.head.dose === dose;
+    const b = s.head.dose?.actionBinding;
+    return !!b && a.argument === b.argument && a.preparation === b.preparation &&
+      selectedActionOrigin(a.administration ?? a.frame) === selectedActionOrigin(b.administration ?? b.frame);
+  }
+  if (!sameAmount(right)) return false;
+  if (a && (singleAdministrationChoice(value, "application") || singleAdministrationChoice(value, "independent")))
+    return true;
+  // The right alternative can introduce an Amount while borrowing the
+  // Method. Follow only its own overt conjuncts back to that authored
+  // argument. An elided position has no new dose range of its own.
+  const last = value.members[value.members.length - 1], choice = last.choice;
+  if (!choice || choice.nested || a?.preparation || !dose.unit || dose.defaulted || dose.unresolvedAmount ||
+      dose.attachmentClass === "procedure" || value.links.length !== value.members.length - 1) return false;
+  for (let i = value.members.length - 1; i > 0; i--) {
+    const item = value.members[i], link = value.links[i - 1];
+    if (item.choice?.groupId !== choice.groupId || item.choice.branchId !== choice.branchId ||
+        item.choice.nested || item.allowance || item.phase !== last.phase || !sameAmount(item.synsem) ||
+        link.from !== i - 1 || link.to !== i || link.implicit || link.condition || link.phaseBoundary) return false;
+    if (link.kind === "alternative") {
+      const range = doseSource(memberSigns.get(item)!);
+      const previous = value.members[i - 1].choice;
+      return previous?.groupId === choice.groupId && previous.branchId !== choice.branchId &&
+        independentlyScheduledRecipient(item.synsem) && !!range &&
+        item.sourceRange.start <= range.start && range.end <= item.sourceRange.end;
+    }
+    if (link.kind !== "coordination") return false;
+  }
+  return false;
 }
 
 /** Timing alternatives can share an external instruction only when
