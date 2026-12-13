@@ -14089,7 +14089,22 @@ function extendCore(
   // Keep the selected withholding daughter until its whole recipient
   // domain is known. An unmatched nominal Amount can still be proved
   // incompatible at closure without discarding the warning.
-  const entirePhrase = earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
+  // The overt condition and its quantified withholding target constitute
+  // their own native scope even when a punctuation sign did not introduce
+  // them. A selected Site and explicit Time bind the preceding closed
+  // recipient domain; never borrow an open clock or an elided target.
+  const selectedCondition = adjunct.synsem.cont.scopedAdministrations?.[0]?.condition;
+  const namedRecipientScope = headSide === "left" && !value.pending && conditional &&
+    target?.site && target.timeOfDay?.length && !target.members && !target.quantifier &&
+    !target.hasUnconsumedSource && !target.durationBounded && !target.allocationUnresolved &&
+    !target.clockWindow && !target.condition && !adjunct.synsem.valence.instructionCondition &&
+    selectedCondition?.predicateDaughter && selectedCondition.boundWithholdingActions?.length === 1 &&
+    adjunct.synsem.cont.scopedAdministrations?.length === 1 &&
+    target.sourceActionRanges?.length === 1 &&
+    target.sourceActionRanges[0].start === selectedCondition.boundWithholdingActions[0].span.start &&
+    target.sourceActionRanges[0].end === selectedCondition.boundWithholdingActions[0].span.end;
+  const entirePhrase = earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation ||
+    adjunct.type === "utterance-adjunct-phrase" || !!namedRecipientScope ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
