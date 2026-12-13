@@ -87,7 +87,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
   admits?: (start: number, end: number) => boolean, deferredLeaves?: ReadonlySet<HpsgSign>,
   relations?: ForestDaughterRelations<TContext>,
-  envelope?: { features: number; ownedSource: number; memberCount?(start: number, end: number): number | undefined; scope?: { bodyEnd: number; complete: number } }) {
+  envelope?: { features: number; ownedSource: number; memberCount?(start: number, end: number): number | undefined; scope?: { bodyEnd: number; complete: number }; localRankHeads?: ReadonlySet<HpsgSign> }) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -99,7 +99,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const production = rule.restricted!;
     const relation = relations?.get(rule);
     const output: HpsgSign[] = [];
-    const features = production.ranking?.memberFeatures(context, native);
+    const features = production.ranking?.memberFeatures(context, envelope?.localRankHeads?.size
+      ? native.filter(sign => !envelope.localRankHeads!.has(sign)) : native);
     const spanStride = limit + 1;
     const nodes: ConstraintNode[] = [];
     const byStart: (ConstraintNode[] | undefined)[] = new Array<ConstraintNode[] | undefined>(spanStride);

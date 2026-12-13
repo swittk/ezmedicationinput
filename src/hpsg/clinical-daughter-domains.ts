@@ -1597,6 +1597,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         ...previous,
         instructionActions: (previous.instructionActions ?? []).concat(local.instructionActions ?? []),
         instructionDirectives: (previous.instructionDirectives ?? []).concat(local.instructionDirectives ?? []),
+        instructions: local.instructions?.length ? (previous.instructions ?? []).concat(local.instructions) : previous.instructions,
         instructionConditionAntecedents: local.instructionConditionAntecedents,
         patientInstruction: local.patientInstruction
       };
@@ -1635,6 +1636,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           const action = choice.sign;
           if (!action || !action.synsem.valence.instructionActions?.length) continue;
           const completed: HpsgSign[] = [];
+          const openRelations = new WeakSet<HpsgSign>();
           if (completes(action.span.end)) completed.push(action);
           else {
             const original = action.synsem.valence.instructionActions;
@@ -1652,18 +1654,27 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                 if (actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner) return [];
                 const schedule = sign.synsem.head.schedule;
                 const condition = sign.synsem.valence.instructionCondition;
+                const links = sign.synsem.cont.instructionRelationMarkers;
+                const direction = sign.type === "connector-sign" && links?.length === 1 &&
+                  (links[0].kind === AdviceRelation.Before || links[0].kind === AdviceRelation.After);
+                // An interval can wait for its own actual following Clock.
+                // This admission proves only an advisory Action, never the
+                // executable meaning of that open relative interval.
+                if (direction || openRelations.has(current)) openRelations.add(next);
                 // This local effect is closed only while the selected
                 // Action keeps its source, and the witnesses are typed
                 // arguments of that same Action. Any other licensed result
                 // remains an open competitor for the ordinary chart.
-                if (!condition?.clinicalCondition &&
+                if (!direction && !condition?.clinicalCondition &&
                     (!schedule?.timeOfDay?.length || Object.keys(schedule).some(key =>
                       key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass"))) return [];
                 if (completes(next.span.end)) {
-                  if (!completed.some(other => equalStructuredValues(other.synsem, next.synsem))) completed.push(next);
+                  if (!completed.some(other => openRelations.has(other) === openRelations.has(next) &&
+                      equalStructuredValues(other.synsem, next.synsem))) completed.push(next);
                 } else {
                   const prior = seen.get(next.span.end);
-                  if (prior?.some(other => equalStructuredValues(other.synsem, next.synsem))) continue;
+                  if (prior?.some(other => openRelations.has(other) === openRelations.has(next) &&
+                      equalStructuredValues(other.synsem, next.synsem))) continue;
                   if (prior) prior.push(next);
                   else seen.set(next.span.end, [next]);
                   frontier.push(next);
@@ -1677,6 +1688,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             const marked = boundary ? markedAdjunctRule().combine(context, boundary, closed) : closed;
             const c = marked?.synsem.cont.clinicalAdjunct;
             if (!marked) continue;
+            if (openRelations.has(consequent) && !retainedAdviceOnly(marked)) return [];
             if (boundary && retainedAdviceOnly(marked) && marked.consumedTokenIndices.length === marked.span.end - marked.span.start) {
               if (scoped.length && scoped[0].span.end !== marked.span.end) return [];
               if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
@@ -1707,7 +1719,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
 
   const admittedLocals = () => domain.provisional?.boundsOnly ? undefined : domain.provisional;
   const domain = {
-    provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; boundsOnly?: boolean; supplies: typeof supplies; discard(): void } | undefined,
+    provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; localRankHeads?: ReadonlySet<HpsgSign>; boundsOnly?: boolean; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
       if (!closed || attachments) return;
       let root: HpsgSign | undefined;
@@ -1811,7 +1823,29 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           }
           if (basis.length === terminal.length * 2) rankBasis = basis;
         }
-        domain.provisional = { signs: operands, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end,
+        let localRankHeads: Set<HpsgSign> | undefined;
+        if (rankBasis && terminal.every(retainedAdviceOnly)) {
+          const scopeEnd = terminal[0].span.end;
+          for (let where = end; where < scopeEnd; where++) for (const { sign } of starts[where] ?? []) {
+            const syntax = sign?.synsem.cont.eventSyntax;
+            if (!sign || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+                sign.span.end >= scopeEnd || syntax.heads[0].relation !== "before" && syntax.heads[0].relation !== "after") continue;
+            const relation = syntax.heads[0].relation;
+            const timeArguments: AdviceFrame["args"][number][] = [];
+            for (const { sign: clock } of starts[sign.span.start] ?? []) {
+              if (clock?.type !== "schedule-sign" || clock.span.end !== scopeEnd) continue;
+              for (const point of clock.synsem.valence.temporal?.clocks ?? [])
+                if (point.values.length === 1 && point.relation === relation && point.arguments?.length === 1)
+                  timeArguments.push(point.arguments[0]);
+            }
+            const authored = timeArguments.length && terminal.every(scope =>
+              scope.synsem.valence.instructionActions?.some(frame => frame.args.some(arg =>
+                arg.role === AdviceArgumentRole.Time && arg.relation === relation && arg.span &&
+                timeArguments.some(local => equalStructuredValues(arg, local)))));
+            if (authored) (localRankHeads ??= new Set()).add(sign);
+          }
+        }
+        domain.provisional = { signs: operands, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end, localRankHeads,
             // Nested predicates are a complete rank witness for this
             // terminal scope, not a proof of one ordinary daughter path
             // through the body of the recipient program.

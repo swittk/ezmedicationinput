@@ -53,6 +53,9 @@ interface LocalChartDomains {
     fixedRankProducer?: string;
     rankBasis?: readonly HpsgSign[];
     scopeEnd?: number;
+    /** Closed event heads whose only signed consumer is inside this
+     * terminal source dependency, never the staged utterance. */
+    localRankHeads?: ReadonlySet<HpsgSign>;
     /** Rank witnesses establish an envelope but must not become parser
      * daughters ahead of the ordinary producer and its original agenda. */
     boundsOnly?: boolean;
@@ -1929,7 +1932,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   const projection = sections?.provisional;
   const receipts = stagedRules.size === 1 && projection?.fixedRankProducer &&
     stagedRules.values().next().value!.id === projection.fixedRankProducer ? projection.signs : undefined;
-  let envelope: { features: number; ownedSource: number; memberCount(start: number, end: number): number | undefined; scope?: { bodyEnd: number; complete: number } } | undefined;
+  let envelope: { features: number; ownedSource: number; memberCount(start: number, end: number): number | undefined; scope?: { bodyEnd: number; complete: number }; localRankHeads?: ReadonlySet<HpsgSign> } | undefined;
   if (receipts) {
     const basis = projection?.rankBasis;
     const ranges: Array<{ start: number; end: number }> = [];
@@ -1958,7 +1961,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     if (basis && projection?.scopeEnd !== undefined) ends[projection.scopeEnd] = receipts.length;
     const scope = basis && projection?.scopeEnd !== undefined
       ? { bodyEnd: receipts[receipts.length - 1].span.end, complete: projection.scopeEnd } : undefined;
-    envelope = { features, ownedSource: sourceLength(ranges, context.tokens), scope, memberCount(start, end) {
+    envelope = { features, ownedSource: sourceLength(ranges, context.tokens), scope, localRankHeads: projection?.localRankHeads, memberCount(start, end) {
       const first = starts[start], last = ends[end];
       return first && last >= first ? last - first + 1 : undefined;
     } };
@@ -2547,6 +2550,18 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const stagedArguments = nativeDomains && recordingOrder && !independent && !stagedScope;
   let incident = stagedArguments ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
   const fixedProducer = independent?.provisional?.fixedRankProducer;
+  const localRankHeads = independent?.provisional?.localRankHeads;
+  if (!recordingOrder && fixedProducer && !observe && !observer && !incident && localRankHeads?.size) {
+    // This inventory only licenses ranking. The ordinary chart and the
+    // staged producer still see every actual lexical and native sign.
+    const rankInventory = signs.filter(sign => !localRankHeads.has(sign));
+    const producer = grammar.phraseRules.find(rule => rule.id === fixedProducer);
+    if (producer && producer.restricted?.ranking?.memberFeatures(context, rankInventory) !== undefined) {
+      stagedRules.add(producer);
+      recordingOrder = true;
+      for (let i = 0; i < grammar.phraseRules.length; i++) rulePositions.set(grammar.phraseRules[i], i);
+    }
+  }
   const hasFixedRank = stagedRules.size === 1 && !!fixedProducer &&
     stagedRules.values().next().value!.id === fixedProducer;
   if (independent && !hasFixedRank || observer || incident) {
