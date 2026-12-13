@@ -87,3 +87,76 @@ it.each([
     }
   }
 });
+
+it.each([
+  [lead + "repeat 2 tablets twice with food PRN", "amount", "time", "food", true],
+  [lead + "repeat 2 tablets twice after meals PRN", "amount", "time", "meals", true],
+  [lead + "repeat 2 tablets twice at 8am PRN", "amount", "time", "8am", true],
+  [lead + "repeat 2 tablets twice with food if vomiting", "amount", "time", "food", true],
+  [lead + "repeat 2 tablets twice with food or milk PRN", "amount", "substance", "food or milk", true],
+  [lead + "repeat 2 tablets twice with water for 3 days PRN", "amount", "substance", "water", true],
+  [lead + "repeat 2 tablets twice for 3 days with water PRN", "amount", "substance", "water", true],
+  [lead + "repeat 2 tablets twice with morning coffee PRN", "amount", "object", "morning coffee", true],
+  [lead + "repeat the dose twice with milk PRN", "object", "substance", "milk", true],
+  [lead + "repeat twice for 3 days with food PRN", "", "time", "food", true],
+  [lead + "repeat twice with water PRN", "", "substance", "water", true],
+  [lead + "repeat 2 blood tests twice with food PRN", "object", "time", "food", false],
+  [lead + "retake 2 tablets twice with food PRN", "object", "time", "food", false],
+  [lead + "retake 2 tablets twice with food PRN", "amount", "time", "food", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด 2 ครั้ง พร้อมอาหาร PRN", "amount", "time", "อาหาร", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด 2 ครั้ง พร้อมน้ำ PRN", "amount", "substance", "น้ำ", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 ครั้ง พร้อมอาหาร PRN", "", "time", "อาหาร", true]
+] as const)("binds the count to the indicated repeat in %s (%s)", (source, nominal, role, text, open) => {
+  const options = source.includes("retake") ?
+    { instructionActionMap: { retake: { ...retake, acceptsAmount: nominal === "amount" } } } : undefined;
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.count).toBeUndefined();
+    expect(row.schedule?.recurrence?.frequency).toBeUndefined();
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions).toHaveLength(1);
+    const args = graph.actions[0].args;
+    let i = 0;
+    if (nominal) expect(args[i++].role).toBe(nominal);
+    if (nominal === "amount") expect(args[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    const count = args[i++];
+    expect(count).toMatchObject({ role: "time", authoredPhrase: true, quantity: { value: 2 },
+      i18n: { en: "twice", th: "2 ครั้ง" } });
+    expect(count.quantity?.unit).toBeUndefined();
+    const complement = args[i++];
+    expect(complement).toMatchObject({ role, text });
+    expect(source.slice(complement.span!.start, complement.span!.end)).toBe(text);
+    if (source.includes("3 days")) expect(args[i++]).toMatchObject({ role: "duration", quantity: { value: 3, unit: "d" } });
+    if (source.endsWith("PRN")) expect(args[i++]).toMatchObject({ role: "manner", text: "PRN", asNeeded: true });
+    else expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0, text: "if vomiting" }));
+    expect(args).toHaveLength(i);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (open) expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    expect(en.split("twice")).toHaveLength(2);
+    if (text === "water") expect(en.split("with water")).toHaveLength(2);
+    if (text === "อาหาร" || text === "น้ำ") {
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("2 ครั้ง");
+      expect(th).toContain(text);
+    }
+  }
+});
+
+it("keeps an explicitly dose-defining action independent with its own count", () => {
+  const options = { instructionActionMap: { retake: { ...retake, definesDose: true } } };
+  for (const dosage of views(lead + "retake 2 tablets twice with food PRN", options)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[1].asNeeded).toBe(true);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(5);
+  }
+});
