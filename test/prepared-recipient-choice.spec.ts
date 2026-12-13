@@ -176,3 +176,21 @@ it("keeps the elided Friday treatment with Wednesday inside a single choice", ()
     [[["rash", "2027-01-06T12:00:00+00:00"], ["rash", "2027-01-08T19:00:00+00:00"]], 24, "mL"]
   ]);
 });
+
+it("keeps a later explicit dose outside both timed alternatives of the earlier dose", () => {
+  const parsed = parseSig("Apply 3 mL to the wound at 08:00 on Monday or to the rash at 12:00 on Wednesday " +
+    "and apply 2 mL to the scalp at 19:00 on Friday.");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  const from = "2027-01-04T00:00:00Z";
+  expect(rows[2].choice).toBeUndefined();
+  expect(rows.slice(0, 2).map(row => {
+    const { groupId, branchId } = row.choice!;
+    const selected = { orderedAt: from, from, timeZone: "UTC", alternativeChoices: { [groupId]: branchId } };
+    return nextDueDosesDetailed(dosage, { ...selected, limit: 2 }).map(({ administration, time }) =>
+      [administration.target?.text, administration.amounts?.[0].quantity?.value, time]);
+  })).toEqual([
+    [["wound", 3, "2027-01-04T08:00:00+00:00"], ["scalp", 2, "2027-01-08T19:00:00+00:00"]],
+    [["rash", 3, "2027-01-06T12:00:00+00:00"], ["scalp", 2, "2027-01-08T19:00:00+00:00"]]
+  ]);
+});
