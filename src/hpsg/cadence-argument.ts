@@ -105,6 +105,9 @@ export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
   if (arg.quantity) return arg.normalized === "treatment-day-start" &&
     arg.quantity.value !== undefined && arg.quantity.unit === "d";
   if (eventTimings.has(arg.normalized)) return true;
+  // A dated boundary keeps its open endpoint. It never denotes an
+  // occurrence count or a period on the preceding medication.
+  if (/^(?:\.\.|\d{4}-\d\d-\d\d)\/(?:\.\.|\d{4}-\d\d-\d\d)$/u.test(arg.normalized)) return true;
   const parts = arg.components;
   if (!parts || parts.length < 3 || parts.length % 2 === 0) return false;
   for (let i = 0; i < parts.length; i++) {

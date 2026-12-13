@@ -3506,55 +3506,71 @@
         "month": 1,
         "forms": [
           "jan",
-          "january"
+          "january",
+          "มกราคม",
+          "ม.ค."
         ]
       },
       {
         "month": 2,
         "forms": [
           "feb",
-          "february"
+          "february",
+          "กุมภาพันธ์",
+          "ก.พ."
         ]
       },
       {
         "month": 3,
         "forms": [
           "mar",
-          "march"
+          "march",
+          "มีนาคม",
+          "มี.ค."
         ]
       },
       {
         "month": 4,
         "forms": [
           "apr",
-          "april"
+          "april",
+          "เมษายน",
+          "เม.ย."
         ]
       },
       {
         "month": 5,
         "forms": [
-          "may"
+          "may",
+          "พฤษภาคม",
+          "พ.ค."
         ]
       },
       {
         "month": 6,
         "forms": [
           "jun",
-          "june"
+          "june",
+          "มิถุนายน",
+          "มิ.ย."
         ]
       },
       {
         "month": 7,
         "forms": [
           "jul",
-          "july"
+          "july",
+          "กรกฎาคม",
+          "ก.ค."
         ]
       },
       {
         "month": 8,
         "forms": [
           "aug",
-          "august"
+          "august",
+          "สิงหาคม",
+          "ส.ค."
         ]
       },
       {
@@ -3562,28 +3578,36 @@
         "forms": [
           "sep",
           "sept",
-          "september"
+          "september",
+          "กันยายน",
+          "ก.ย."
         ]
       },
       {
         "month": 10,
         "forms": [
           "oct",
-          "october"
+          "october",
+          "ตุลาคม",
+          "ต.ค."
         ]
       },
       {
         "month": 11,
         "forms": [
           "nov",
-          "november"
+          "november",
+          "พฤศจิกายน",
+          "พ.ย."
         ]
       },
       {
         "month": 12,
         "forms": [
           "dec",
-          "december"
+          "december",
+          "ธันวาคม",
+          "ธ.ค."
         ]
       }
     ],

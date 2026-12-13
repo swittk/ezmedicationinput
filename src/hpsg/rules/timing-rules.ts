@@ -2383,6 +2383,11 @@ const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const header = treatmentRelativePeriodHeaderAt(context.tokens, start);
   if (!header) return undefined;
+  // A selected date may end in a fraction-shaped day/month token.
+  // Its leading value cannot also be an ordinal treatment day.
+  if (context.dateSpans.some(date => !date.unresolved &&
+      date.start <= context.tokens[start].sourceStart && context.tokens[header.tokenEnd - 1].sourceEnd <= date.end))
+    return;
   const members = tokensAvailable(context, start, header.tokenEnd - start);
   if (!members) return undefined;
   // An initial bounded period can also be a local Action duration.

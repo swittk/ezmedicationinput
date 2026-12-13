@@ -2517,25 +2517,35 @@ function procedureOwnsScopedSite(scope: HpsgScopedAdministrationFeature): boolea
   return false;
 }
 
-/** A following open treatment origin restricts the selected cadence.
- * The onset and the recurrence must be the only two calendar daughters. */
+/** A calendar nominal or open treatment origin restricts the selected
+ * cadence. A date list also has its own recurrence provenance. */
 function repeatOnset(target: HpsgSynsem, frame: AdviceFrame): TextRange | undefined {
   const schedule = target.head.schedule, temporal = target.valence.temporal;
-  if (!temporal?.independentPhaseOrigin || temporal.durations?.length ||
-      schedule?.phaseStartReference !== "treatment-day-start" || schedule.duration !== undefined ||
-      schedule.treatmentStartOffsetDays === undefined || !schedule.sourceRanges) return;
+  if (!schedule?.sourceRanges || temporal?.durations?.length || schedule.duration !== undefined) return;
+  const relative = !!temporal?.independentPhaseOrigin && schedule.phaseStartReference === "treatment-day-start" &&
+    schedule.treatmentStartOffsetDays !== undefined;
+  const dated = !!schedule.calendarEvents?.length || !!schedule.boundsStart || !!schedule.boundsEnd;
+  if (relative === dated) return; // Exactly one calendar restriction.
   const ranges = schedule.sourceRanges;
   // A direct nominal can already have taken the cadence. Otherwise
   // the recurrence and onset must exhaust the selected calendar.
-  if (!temporal.independentCadence)
-    return ranges.length === 1 && frame.args.length === 2 && timedNominalRepeat(frame) &&
-      frame.span.end <= ranges[0].start ? ranges[0] : undefined;
-  if (temporal.recurrenceRanges?.length === 1 && ranges.length === 2 && ranges[0].end <= ranges[1].start &&
-      ranges[0].start === temporal.recurrenceRanges[0].start &&
-      ranges[0].end === temporal.recurrenceRanges[0].end) return ranges[1];
+  if (ranges.length === 1 && !schedule.period && frame.args.length === 2 && timedNominalRepeat(frame) &&
+      frame.span.end <= ranges[0].start) return ranges[0];
+  const times = temporal?.recurrenceRanges;
+  if (!temporal?.independentCadence || !times || ranges.length !== 2 || ranges[0].end > ranges[1].start ||
+      times[0]?.start !== ranges[0].start || times[0].end !== ranges[0].end) return;
+  if (times.length === 1 || times.length === 2 && schedule.calendarEvents?.length &&
+      times[1].start === ranges[1].start && times[1].end === ranges[1].end) return ranges[1];
 }
 
 function onsetArgument(schedule: HpsgScheduleFeature, span: TextRange, text: string): AdviceArgument {
+  const events = schedule.calendarEvents;
+  if (events?.length)
+    return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, relation: AdviceRelation.On,
+      normalized: events.length === 1 ? events[0].isoDate : text };
+  if (schedule.boundsStart || schedule.boundsEnd)
+    return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true,
+      normalized: (schedule.boundsStart ?? "..") + "/" + (schedule.boundsEnd ?? "..") };
   return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, normalized: schedule.phaseStartReference,
     quantity: { value: schedule.treatmentStartOffsetDays, unit: "d" } };
 }
@@ -2548,7 +2558,7 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
   if (target.head.method || target.valence.site || target.valence.prn) return undefined;
   const schedule = target.head.schedule;
   const onset = repeatOnset(target, frame);
-  if (onset?.end === end && schedule && !target.valence.temporal?.independentCadence) {
+  if (onset?.end === end && schedule && !schedule.period) {
     return preserveSelectedActionOrigin(frame, { ...frame, span: { start: frame.span.start, end },
       sourceText: sourceText(frame.span.start, end),
       args: [...frame.args, onsetArgument(schedule, onset, sourceText(onset.start, onset.end))] });
@@ -2563,7 +2573,10 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
   const clock = temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
   const course = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
   const source = (range: TextRange) => sourceText(range.start, range.end);
-  const time = selectedCadenceTimeArgument(target, span, frame.args, source(span));
+  // The second recurrence belongs to the selected date list itself.
+  const time = onset && temporal?.recurrenceRanges?.length === 2 && frame.span.end <= span.start
+    ? cadenceTimeArgument(schedule, span, source(span))
+    : selectedCadenceTimeArgument(target, span, frame.args, source(span));
   if (!isCadenceArgument(time)) return undefined;
 
   const duration = course?.kind === "duration" && !course.selectedScope && !course.followsCourse &&
@@ -2629,10 +2642,10 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
 function indicatedRepeatCalendar(
   sign: HpsgSign, target: HpsgSynsem, adjunct: HpsgSynsem, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
-  const prn = adjunct.valence.prn, actions = target.valence.instructionActions, temporal = target.valence.temporal;
+  const prn = adjunct.valence.prn, actions = target.valence.instructionActions, temporal = target.valence.temporal ?? {};
   if (!prn?.enabled || prn.conditional || !prn.sourceRange || prn.instructionArguments?.length !== 1 ||
       prn.instructionArguments[0].role !== AdviceArgumentRole.Manner ||
-      actions?.length !== 1 || target.head.dose || target.head.method || !context.sourceText || !temporal) return;
+      actions?.length !== 1 || target.head.dose || target.head.method || !context.sourceText) return;
   const action = actions[0], edge = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (action.predicate.semanticClass !== "repeat" ||
       edge > prn.sourceRange.start || context.sourceText(edge, prn.sourceRange.start).trim()) return;
@@ -2773,11 +2786,13 @@ function dependentRepeatAmount(
     if (range) for (let i = start; i < actions.length; i++) {
       const action = actions[i];
       if (action.predicate.semanticClass !== "repeat" || range.end > action.span.start) continue;
-      // A postposed treatment origin after this Repeat's cadence
+      // A postposed date or treatment origin after this Repeat's cadence
       // restricts the follow-up. It cannot move an earlier Immediate.
       const schedule = synsem.head.schedule;
-      if (schedule?.when?.[0] === EventTiming.Immediate && schedule.phaseStartReference === "treatment-day-start" &&
-          synsem.valence.temporal?.independentPhaseOrigin && action.args.some(isCadenceArgument) &&
+      if (schedule?.when?.[0] === EventTiming.Immediate &&
+          (schedule.calendarEvents?.length || schedule.boundsStart || schedule.boundsEnd ||
+          schedule.phaseStartReference === "treatment-day-start" && synsem.valence.temporal?.independentPhaseOrigin) &&
+          action.args.some(isCadenceArgument) &&
           schedule.sourceRanges?.some(range => action.span.end <= range.start)) return;
       // A second measured head can select a Time before its own
       // Amount. Its recurrence cannot modify the immediate dose,

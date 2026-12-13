@@ -89,12 +89,16 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     form.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|") + ")";
   const TEXTUAL_DMY_DATE_SOURCE = String.raw`\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}\s+\d{4}`;
   const TEXTUAL_MDY_DATE_SOURCE = String.raw`${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2}(?:,\s*|\s+)\d{4}`;
-  const TEXTUAL_DATE_SOURCE = String.raw`(?:${TEXTUAL_DMY_DATE_SOURCE}|${TEXTUAL_MDY_DATE_SOURCE})`;
+  // Only a calendar governor or a licensed date context can supply
+  // a missing year. Leave a bare dose followed by a month word alone.
+  const YEARFUL_TEXTUAL_DATE_SOURCE = String.raw`(?:${TEXTUAL_DMY_DATE_SOURCE}|${TEXTUAL_MDY_DATE_SOURCE})`;
+  const YEARLESS_TEXTUAL_DATE_SOURCE = String.raw`(?:\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}|${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2})(?=$|[\s,.;:()])(?!(?:,\s*|\s+)\d{2,}(?![\d:]))`;
+  const TEXTUAL_DATE_SOURCE = String.raw`(?:${YEARFUL_TEXTUAL_DATE_SOURCE}|${YEARLESS_TEXTUAL_DATE_SOURCE})`;
   const CALENDAR_DATE_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE})`;
   const DATE_LIST_SEPARATOR_SOURCE = `(?:${dateLexicon.listSeparator})`;
   const DATE_LIST_PART_SOURCE = String.raw`(?:${CALENDAR_DATE_SOURCE}|\d{1,2})`;
   const DATE_LIST_SOURCE = String.raw`${CALENDAR_DATE_SOURCE}(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
-  const UNANCHORED_YEARFUL_DATE_LIST_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${YEARFUL_SLASH_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE})(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
+  const UNANCHORED_YEARFUL_DATE_LIST_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${YEARFUL_SLASH_DATE_SOURCE}|${YEARFUL_TEXTUAL_DATE_SOURCE})(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
   const DATE_EVENT_LEAD_SOURCE = dateLexicon.eventLead;
   const DATE_START_INCLUSIVE_LEAD_SOURCE = relations.startInclusive;
   const DATE_START_EXCLUSIVE_LEAD_SOURCE = relations.startExclusive;
@@ -133,11 +137,11 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   });
   const DATE_RELATION_LEAD_SOURCE = "(?:" + alternatives.join("|") + ")";
   const TEXTUAL_DMY_DATE_RE = new RegExp(
-    `^(\\d{1,2})\\s+(${NAMED_MONTH_NAME_SOURCE})\\s+(\\d{4})$`,
+    `^(\\d{1,2})\\s+(${NAMED_MONTH_NAME_SOURCE})(?:\\s+(\\d{4}))?$`,
     "iu"
   );
   const TEXTUAL_MDY_DATE_RE = new RegExp(
-    `^(${NAMED_MONTH_NAME_SOURCE})\\s+(\\d{1,2})(?:,\\s*|\\s+)(\\d{4})$`,
+    `^(${NAMED_MONTH_NAME_SOURCE})\\s+(\\d{1,2})(?:(?:,\\s*|\\s+)(\\d{4}))?$`,
     "iu"
   );
   const DATE_COMPONENT_RE = new RegExp(
@@ -148,7 +152,12 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   // start/end outside ASCII words and retain their own optional boundary.
   const boundary = configured.monthBoundary ??
     (configured.months ? "" : fixedLexicalCalendarDateLexicon.monthBoundary);
-  const NAMED_MONTH_TOKEN_RE = new RegExp(`${boundary}${NAMED_MONTH_NAME_SOURCE}${boundary}`, "iu");
+  // ASCII word boundaries alone miss a non-word script or a
+  // dotted abbreviation. An explicit provider boundary stays exact.
+  const ordinary = `${boundary}${NAMED_MONTH_NAME_SOURCE}${boundary}`;
+  const separated = String.raw`(?:^|\s)${NAMED_MONTH_NAME_SOURCE}(?=$|[\s,.;:()])`;
+  const NAMED_MONTH_TOKEN_RE = new RegExp(configured.monthBoundary !== undefined || configured.months
+    ? ordinary : ordinary + "|" + separated, "iu");
   return {
     namedMonths: NAMED_MONTHS,
     monthToken: NAMED_MONTH_TOKEN_RE,
@@ -424,17 +433,17 @@ function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFe
           ? {
               namedMonth: true as const, day: Number(textualDmy[1]),
               month: textualMonth,
-              year: Number(textualDmy[3]),
-              yearDigits: textualDmy[3].length,
-              yearWasExplicit: true
+              year: textualDmy[3] !== undefined ? Number(textualDmy[3]) : undefined,
+              yearDigits: textualDmy[3]?.length,
+              yearWasExplicit: textualDmy[3] !== undefined
             }
           : textualMdy && textualMonth !== undefined
             ? {
                 namedMonth: true as const, day: Number(textualMdy[2]),
                 month: textualMonth,
-                year: Number(textualMdy[3]),
-                yearDigits: textualMdy[3].length,
-                yearWasExplicit: true
+                year: textualMdy[3] !== undefined ? Number(textualMdy[3]) : undefined,
+                yearDigits: textualMdy[3]?.length,
+                yearWasExplicit: textualMdy[3] !== undefined
               }
             : { day: Number(text), yearWasExplicit: false })
     });
