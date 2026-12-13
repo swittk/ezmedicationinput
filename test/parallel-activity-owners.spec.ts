@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, registerInstructionActionLocaleAdapter,
+  formatCanonicalCourse, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig,
+  registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
 } from "../src";
 
@@ -47,3 +48,20 @@ it("keeps both topical amounts and their local activities before an independent 
 it("preserves nonadjacent eye doses and the duration of their choice", () =>
   timedApplications("หยอดตาซ้าย 1 หยดก่อนใช้ หรือ หยอดตาขวา 2 หยดหลังใช้ เป็นเวลา 7 วัน",
     "th", ["left eye", "right eye"], 7));
+
+it("renders each repeated procedure once at its own activity", () => {
+  const p = parseSig("Wash the hands after use and wash the face before use and wash the hands after use",
+    { locale: "en" });
+  function check(text: string) {
+    expect(text.match(/wash (?:the )?(?:hands|face) (?:after|before) use/gi)
+      ?.map(value => value.toLowerCase().replace("the ", ""))).toEqual([
+      "wash hands after use", "wash face before use", "wash hands after use"
+    ]);
+  }
+  check(p.longText);
+  for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    check(formatCanonicalCourse(course, "long", { locale: "en" }));
+  }
+});
