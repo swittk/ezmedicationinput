@@ -1,6 +1,6 @@
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
-import { preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
+import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
 import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
@@ -2265,9 +2265,23 @@ function relativeAdministrationIntervalSign(
     const token = at < context.limit && context.tokens[at];
     const action = token && selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
     const members = comma ? tokensAvailable(context, start, at - start) : tokens;
-    if (token && action && members && action.definition?.administrationMethod &&
-        action.frame.span.start === token.sourceStart && action.frame.args.every(a => !a.relation) &&
-        periodProcedureAt(context, at, action)) {
+    const initialDays = start === 0 && Number.isInteger(duration.value) &&
+      (duration.unit === FhirPeriodUnit.Day || duration.unit === FhirPeriodUnit.Week);
+    const scope = token && action && action.definition?.administrationMethod &&
+      action.frame.span.start === token.sourceStart && action.frame.args.every(a => !a.relation) &&
+      periodProcedureAt(context, at, action, initialDays);
+    if (members && scope === "shared") {
+      // A whole-day delay locates the course once. A later clock must
+      // not turn that onset into a repeated offset on each application.
+      const days = duration.value * (duration.unit === FhirPeriodUnit.Week ? 7 : 1);
+      return lexicalSign({
+        type: "schedule-sign", rule: "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
+        synsem: { head: { schedule: { treatmentStartOffsetDays: days, phaseStartReference: "treatment-day-start" } },
+          valence: {},
+          cont: { clauseKind: "administration" } }, score: 52 + members.length
+      });
+    }
+    if (members && scope === "local") {
       const sourceRange = { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
       const span = { start: context.tokens[durationStart].sourceStart, end: sourceRange.end };
       const argument: AdviceArgument = { role: AdviceArgumentRole.Duration, relation, span,
@@ -2340,23 +2354,45 @@ const TREATMENT_PERIOD_LEAD_TOKENS = new Set([
   AdviceRelation.On
 ]);
 
+/** An initial delay can govern an entire instruction. In particular,
+ * a procedure with an Activity can introduce a scheduled administration
+ * whose cadence extends beyond its lexical frame. The Activity alone
+ * cannot absorb the onset of the following command. */
+function followingAdministrationTime(context: HpsgClauseContext, start: number): boolean {
+  for (const next of prepareInstructionCandidates(context).actions) {
+    const frame = next.frame;
+    if (frame.span.start <= context.tokens[start].sourceStart || next.attachmentClass !== "administration" ||
+        frame.polarity === AdvicePolarity.Negate ||
+        !next.dose && !frame.args.some(a => a.role === AdviceArgumentRole.Site)) continue;
+    if (frame.args.some(a => a.role === AdviceArgumentRole.Time)) return true;
+    for (let i = start + 1; i < context.limit; i++) {
+      const token = context.tokens[i];
+      if (token.sourceStart >= frame.span.end) return !isPunctuation(normalizeTokenLower(token));
+    }
+    return false;
+  }
+  return false;
+}
+
 /** A local calendar position requires a direct, undosed procedure.
  * A competing cadence or a separate administration keeps its own
  * temporal valence. The selected Method and object are checked again
  * when the two daughters combine. */
-function periodProcedureAt(context: HpsgClauseContext, at: number, action: ActionValenceSelection): boolean {
+function periodProcedureAt(context: HpsgClauseContext, at: number, action: ActionValenceSelection, initialDays = false):
+  "local" | "shared" | undefined {
   const tokens = context.tokens;
   if (!action.definition?.procedural || action.dose ||
       action.frame.args.some(arg => arg.role === AdviceArgumentRole.Time) ||
       !action.frame.args.some(arg => !arg.relation && (arg.role === AdviceArgumentRole.Site ||
-        arg.role === AdviceArgumentRole.Object && !arg.quantity))) return false;
+        arg.role === AdviceArgumentRole.Object && !arg.quantity))) return;
   let end = at;
   while (end < context.limit && tokens[end].sourceEnd <= action.frame.span.end) end++;
-  if (end === context.limit) return true;
+  if (end === context.limit) return "local";
   const tail = normalizeTokenLower(tokens[end]);
-  if (ACTION_COORDINATION_CONNECTORS.has(tail) || ACTION_SEQUENCE_MARKERS.has(tail)) return true;
+  if (ACTION_COORDINATION_CONNECTORS.has(tail) || ACTION_SEQUENCE_MARKERS.has(tail)) return "local";
   const relation = resolveActionRelationSurface(tail, ["temporal"]);
-  return relation === AdviceRelation.Before || relation === AdviceRelation.After;
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return;
+  return initialDays && followingAdministrationTime(context, end) ? "shared" : "local";
 }
 
 function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number, context?: HpsgClauseContext):
