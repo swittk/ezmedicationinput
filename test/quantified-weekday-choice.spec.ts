@@ -108,3 +108,15 @@ it("keeps an independently timed Friday dose outside the choice of untimed weekd
   expect(due.map(times => times[1])).toEqual(["08T19:00", "08T19:00"]);
   expect(totals()).toEqual([3, 3]);
 });
+
+it("keeps a final command's course local after a choice of days", () => {
+  const parsed = parseSig("Take 1 tablet at 08:00 on Monday or at 09:00 on Tuesday and take 2 tablets on Thursday for 2 weeks.");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const { selected } = alternatives(dosage);
+  for (const [i, q] of selected.entries()) {
+    const days = nextDueDosesDetailed(dosage, q)
+      .filter(r => r.time < "2027-02-01").map(r => r.time.slice(8, 10));
+    expect(days).toEqual(i ? ["05", "07", "12", "14", "19", "26"] : ["04", "07", "11", "14", "18", "25"]);
+    expect(calculateTotalUnits({ dosage, ...q, durationValue: 28 }).totalUnits).toBe(8);
+  }
+});
