@@ -961,3 +961,50 @@ it("permits a genuine fronted clock in the next sentence", () => {
     expect(second.schedule?.recurrence).toMatchObject({ dayOfWeek: ["mon"], clocks: ["08:00:00"] });
   }
 });
+
+it("keeps a distinct prohibited administration method beside its actual guard", () => {
+  for (const [source, method, thai] of [
+    ["Rinse 10 mL twice daily. Do not swallow if dizzy.", "swallow", "ห้ามกลืน"],
+    ["Gargle 5 mL daily. If dizzy, do not swallow.", "swallow", "ห้ามกลืน"],
+    ["Take 1 tablet daily. If dizzy, do not inject.", "inject", "ห้ามฉีด"],
+    ["รับประทาน 1 เม็ด วันละครั้ง หากเวียนศีรษะ ห้ามกลืน", "swallow", "ห้ามกลืน"]
+  ] as const) {
+    for (const input of views(parseSig(source))) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("unless dizziness");
+      expect(en.toLowerCase().split("do not " + method)).toHaveLength(2);
+      expect(en).toMatch(/if dizz(?:y|iness), do not (?:swallow|inject)|do not swallow if dizzy/i);
+      expect(th.split(thai)).toHaveLength(2);
+      expect(th).toMatch(/(?:ถ้า|หาก)เวียนศีรษะห้าม(?:กลืน|ฉีด)|ห้ามกลืนถ้าเวียนศีรษะ/);
+    }
+  }
+});
+
+it("retains a conditional ingestion warning after a separate signed weekday", () => {
+  const source = "Take 1 tablet daily. Do not take 1 tablet daily at 08:00 on Mondays. If dizzy, do not swallow.";
+  for (const input of views(parseSig(source))) {
+    const [standing] = importCanonicalCourse(input).stages[0].administrations;
+    expect(standing.conditionTarget).toMatchObject({ excludedWeekdays: ["mon"], timeOfDay: ["08:00:00"] });
+    expect(standing.predicate).toMatchObject({ kind: "not", condition: { kind: "state" } });
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/do not take 1 tablet daily at 08:00 on Mondays.*If dizzy, do not swallow/i);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toMatch(/ห้ามรับประทาน.*จันทร์.*ถ้าเวียนศีรษะห้ามกลืน/);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(6);
+  }
+});
+
+it("expresses generic and matching medication prohibitions only once", () => {
+  for (const source of [
+    "Swallow 1 tablet daily. If dizzy, do not swallow.",
+    "Take 1 tablet daily. If dizzy, do not take.",
+    "Take 1 tablet daily. If dizzy, hold."
+  ]) {
+    for (const input of views(parseSig(source))) {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.split("unless dizziness")).toHaveLength(2);
+      expect(en).not.toMatch(/do not|if dizzy/i);
+    }
+  }
+});
