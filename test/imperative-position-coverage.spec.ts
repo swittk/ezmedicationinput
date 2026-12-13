@@ -44,20 +44,27 @@ it.each([
   "Take 1 tablet now, take 2 tablets every morning and evening weekly",
   "กิน 1 เม็ดทันที, กิน 2 เม็ด ทุกเช้าและเย็น ทุกสัปดาห์"
 ])("executes every coordinated weekly position in %s", source => {
-  const opts = { ...query, eventClock: { MORN: "08:00", EVE: "18:00" }, limit: 5 };
   for (const dosage of views(source)) {
-    const rows = importCanonicalCourse(dosage).stages[0].administrations;
-    expect(rows[1].schedule?.recurrence).toMatchObject({
-      frequency: 2, period: 1, periodUnit: "wk", anchors: ["MORN", "EVE"]
-    });
-    expect(nextDueDosesDetailed(dosage, opts).map(d => d.time.slice(5, 16))).toEqual([
-      "01-01T00:00", "01-01T08:00", "01-01T18:00", "01-08T08:00", "01-08T18:00"
-    ]);
-    expect(nextDueDosesDetailed(dosage, { ...opts, from: "2027-01-01T12:20:00Z", limit: 1 })[0]
-      .time.slice(5, 16)).toBe("01-01T18:00");
-    for (const [durationValue, total] of [[4, 5], [8, 9]])
-      expect(calculateTotalUnits({ ...opts, durationValue, durationUnit: FhirPeriodUnit.Day, dosage }).totalUnits)
-        .toBe(total);
+    for (const [eventClock, morning, evening] of [
+      [undefined, "08:00", "19:00"],
+      [{ MORN: "07:15" }, "07:15", "19:00"],
+      [{ MORN: "08:00", EVE: "18:00" }, "08:00", "18:00"]
+    ] as const) {
+      const opts = { ...query, eventClock, limit: 5 };
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows[1].schedule?.recurrence).toMatchObject({
+        frequency: 2, period: 1, periodUnit: "wk", anchors: ["MORN", "EVE"]
+      });
+      expect(nextDueDosesDetailed(dosage, opts).map(d => d.time.slice(5, 16))).toEqual([
+        "01-01T00:00", "01-01T" + morning, "01-01T" + evening,
+        "01-08T" + morning, "01-08T" + evening
+      ]);
+      expect(nextDueDosesDetailed(dosage, { ...opts, from: "2027-01-01T12:20:00Z", limit: 1 })[0]
+        .time.slice(5, 16)).toBe("01-01T" + evening);
+      for (const [durationValue, total] of [[4, 5], [8, 9]])
+        expect(calculateTotalUnits({ ...opts, durationValue, durationUnit: FhirPeriodUnit.Day, dosage }).totalUnits)
+          .toBe(total);
+    }
   }
 });
 
@@ -70,12 +77,14 @@ it.each([
   ["Take 2 tablets every morning, noon and evening weekly", 3, "01-08"]
 ] as const)("uses only the positions licensed by %s", (source, count, next) => {
   for (const dosage of views(source)) {
-    const options = { ...query, eventClock: { MORN: "08:00", NOON: "12:00", EVE: "18:00" }, limit: count + 1 };
-    const times = nextDueDosesDetailed(dosage, options).map(d => d.time.slice(5, 16));
-    expect(times).toEqual(["01-01T08:00", ...(count === 3 ? ["01-01T12:00"] : []),
-      ...(count > 1 ? ["01-01T18:00"] : []), next + "T08:00"]);
-    expect(calculateTotalUnits({ ...options, durationUnit: FhirPeriodUnit.Day, durationValue: 4, dosage }).totalUnits)
-      .toBe(2 * count);
+    for (const eventClock of [undefined, { MORN: "08:00", NOON: "12:00", EVE: "18:00" }] as const) {
+      const options = { ...query, eventClock, limit: count + 1 };
+      const times = nextDueDosesDetailed(dosage, options).map(d => d.time.slice(5, 16));
+      expect(times).toEqual(["01-01T08:00", ...(count === 3 ? ["01-01T12:00"] : []),
+        ...(count > 1 ? ["01-01T" + (eventClock?.EVE ?? "19:00")] : []), next + "T08:00"]);
+      expect(calculateTotalUnits({ ...options, durationUnit: FhirPeriodUnit.Day, durationValue: 4, dosage }).totalUnits)
+        .toBe(2 * count);
+    }
   }
 });
 
@@ -98,13 +107,15 @@ it.each([
   ["กิน 1 เม็ด สัปดาห์ละครั้ง เวลา 08:00 และ 18:00", "08:00", "", "01-08"],
   ["Take 1 tablet weekly in the morning at 9 am", "09:00", "", "01-08"]
 ])("distinguishes coordinated clocks from calendar opportunities in %s", (source, first, second, next) => {
-  const opts = { ...query, eventClock: { HS: "22:00" }, limit: second ? 3 : 2 };
   for (const dosage of views(source)) {
-    expect(nextDueDosesDetailed(dosage, opts).map(d => d.time.slice(5, 16))).toEqual([
-      "01-01T" + first, ...(second ? ["01-01T" + second] : []), next + "T" + first
-    ]);
-    expect(calculateTotalUnits({ ...opts, dosage, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits)
-      .toBe(second ? 2 : 1);
+    for (const eventClock of [undefined, { HS: "22:00" }] as const) {
+      const opts = { ...query, eventClock, limit: second ? 3 : 2 };
+      expect(nextDueDosesDetailed(dosage, opts).map(d => d.time.slice(5, 16))).toEqual([
+        "01-01T" + first, ...(second ? ["01-01T" + second] : []), next + "T" + first
+      ]);
+      expect(calculateTotalUnits({ ...opts, dosage, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(second ? 2 : 1);
+    }
   }
 });
 
@@ -117,14 +128,16 @@ it.each([
   ["กิน 1 เม็ด ทุกเช้า ทุก 2 ปี", 2, 1],
   ["Take 1 tablet every morning annually", 1, 1]
 ] as const)("keeps the full year interval in %s", (source, period, count) => {
-  const opts = { ...query, eventClock: { MORN: "08:00", EVE: "18:00" }, limit: count + 1 };
   for (const dosage of views(source)) {
-    expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence)
-      .toMatchObject({ periodUnit: FhirPeriodUnit.Year, period });
-    expect(nextDueDosesDetailed(dosage, opts).map(d => d.time.slice(0, 16))).toEqual([
-      "2027-01-01T08:00", ...(count === 2 ? ["2027-01-01T18:00"] : []), (2027 + period) + "-01-01T08:00"
-    ]);
-    expect(calculateTotalUnits({ ...opts, dosage, durationValue: 1, durationUnit: FhirPeriodUnit.Year }).totalUnits)
-      .toBe(count);
+    for (const eventClock of [undefined, { MORN: "08:00", EVE: "18:00" }] as const) {
+      const opts = { ...query, eventClock, limit: count + 1 };
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ periodUnit: FhirPeriodUnit.Year, period });
+      expect(nextDueDosesDetailed(dosage, opts).map(d => d.time.slice(0, 16))).toEqual([
+        "2027-01-01T08:00", ...(count === 2 ? ["2027-01-01T" + (eventClock?.EVE ?? "19:00")] : []), (2027 + period) + "-01-01T08:00"
+      ]);
+      expect(calculateTotalUnits({ ...opts, dosage, durationValue: 1, durationUnit: FhirPeriodUnit.Year }).totalUnits)
+        .toBe(count);
+    }
   }
 });
