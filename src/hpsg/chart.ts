@@ -1881,7 +1881,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   const projection = sections?.provisional;
   const receipts = stagedRules.size === 1 && projection?.fixedRankProducer &&
     stagedRules.values().next().value!.id === projection.fixedRankProducer ? projection.signs : undefined;
-  let envelope: { features: number; ownedSource: number } | undefined;
+  let envelope: { features: number; ownedSource: number; memberCount(start: number, end: number): number | undefined } | undefined;
   if (receipts) {
     const ranges: Array<{ start: number; end: number }> = [];
     let features = 0;
@@ -1889,7 +1889,19 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       features += countSynsemFeatures(sign);
       for (const range of ownedClinicalSourceRanges(sign)) ranges.push(range);
     }
-    envelope = { features, ownedSource: sourceLength(ranges, context.tokens) };
+    const starts = new Int32Array(limit + 1), ends = new Int32Array(limit + 1);
+    for (let i = 0; i < receipts.length; i++) {
+      const span = receipts[i].span;
+      // A marked operand may begin on the exact preceding separator.
+      starts[span.start] = i + 1;
+      if (i) starts[receipts[i - 1].span.end] = i + 1;
+      ends[span.end] = i + 1;
+    }
+    ends[limit] = receipts.length;
+    envelope = { features, ownedSource: sourceLength(ranges, context.tokens), memberCount(start, end) {
+      const first = starts[start], last = ends[end];
+      return first && last >= first ? last - first + 1 : undefined;
+    } };
   }
   const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
     sections?.admitsStaged, sections?.deferred, relations, envelope);

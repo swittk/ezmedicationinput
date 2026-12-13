@@ -87,7 +87,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
   admits?: (start: number, end: number) => boolean, deferredLeaves?: ReadonlySet<HpsgSign>,
   relations?: ForestDaughterRelations<TContext>,
-  envelope?: { features: number; ownedSource: number }) {
+  envelope?: { features: number; ownedSource: number; memberCount?(start: number, end: number): number | undefined }) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -168,6 +168,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       stats.filteringPairs++;
       const active = production.compose(context, left.active, right.active, left.start, left.end, right.end);
       if (!active) return;
+      // In the certified fixed-recipient domain, an interval between
+      // the actual signed boundaries contains precisely those members.
+      // A structural proposal with a different count cannot construct.
+      const count = envelope?.memberCount?.(left.start, right.end);
+      if (count !== undefined && production.ranking?.memberCount(active) !== count) return;
       let node = getCell(left.start, right.end, active.key);
       if (!node) {
         node = { id: nodes.length, start: left.start, end: right.end, active, edges: [] };
