@@ -765,3 +765,61 @@ it("does not infer a second administration from a trailing indication alone", ()
   expect(rows).toHaveLength(1);
   expect(rows[0].syntax?.prn?.reasons?.map(r => r.text)).toEqual(["dizziness", "nauseated"]);
 });
+
+it.each(["en", "th"])("keeps a symptom and a numeric threshold on separate timed doses in %s", locale => {
+  const th = locale === "th";
+  const indication = th ? "ถ้าเวียนศีรษะกิน 1 เม็ดทุกเช้า" : "If dizzy, take 1 tablet every morning";
+  const threshold = th ? "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเย็น" :
+    "If pulse < 60, take 2 tablets every evening";
+  const original = getInstructionActionLocaleAdapter(locale)!;
+  for (const order of [[indication, threshold], [threshold, indication]]) {
+    const first = order[0] === indication ? 0 : 1;
+    for (const link of [" ", th ? " และ " : " and ", th ? " หรือ " : " or "]) {
+      const choice = link === (th ? " หรือ " : " or ");
+      try {
+        if (first || choice) registerInstructionActionLocaleAdapter({ ...original });
+        for (const dosage of views(order.join(link), locale)) {
+          const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+          expect(rows).toHaveLength(2);
+          const prn = rows[first], pulse = rows[1 - first];
+          expect(prn).toMatchObject({
+            amounts: [{ quantity: { value: 1, unit: "tab" } }], asNeeded: true,
+            syntax: { prn: { reason: { coding: { code: "404640003" } } } },
+            schedule: { recurrence: { anchors: ["MORN"] } }
+          });
+          expect(prn.predicate).toBeUndefined();
+          expect(pulse).toMatchObject({
+            amounts: [{ quantity: { value: 2, unit: "tab" } }],
+            predicate: { name: th ? "ชีพจร" : "pulse", operation: "lt", value: 60 },
+            schedule: { recurrence: { anchors: ["EVE"] } }
+          });
+          expect(pulse.asNeeded).toBeFalsy();
+          if (choice) {
+            expect(prn.choice?.groupId).toBeTruthy();
+            expect(prn.choice?.groupId).toBe(pulse.choice?.groupId);
+            expect(prn.choice?.branchId).not.toBe(pulse.choice?.branchId);
+          } else {
+            expect(rows.every(a => !a.choice)).toBe(true);
+            for (const eligible of [false, true]) {
+              const q = { ...query, evaluateCondition: () => eligible };
+              expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(eligible ? 3 : 1);
+              expect(nextDueDoses(dosage, q)[0]).toBe("2027-01-04T08:00:00+00:00");
+            }
+          }
+        }
+      } finally {
+        if (first || choice) registerInstructionActionLocaleAdapter(original);
+      }
+    }
+  }
+});
+
+it("keeps a measured dose between indicated doses outside either indication", () => {
+  const source = "If dizzy, take 1 tablet If pulse < 60, take 2 tablets If nauseated, take 3 tablets";
+  for (const dosage of views(source, "en")) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(a => a.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 3]);
+    expect(rows.map(a => a.predicate?.name)).toEqual([undefined, "pulse", undefined]);
+    expect(rows.map(a => a.syntax?.prn?.reason?.text)).toEqual(["dizziness", undefined, "nauseated"]);
+  }
+});
