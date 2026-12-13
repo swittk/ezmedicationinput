@@ -449,14 +449,16 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         }
       }
       member.daughters.push(actual);
-      // A bare alternative Day fills the omitted Amount and Time.
-      // Stop at that same boundary so a common duration stays outside.
-      if (unify && !time && calendar && days && relation === "alternative" && member.daughters.length === 1 &&
-          actual.synsem.head.schedule?.dayOfWeek) {
+      // A Day can borrow its measured head with or without the
+      // Calendar governor. A separately authored Time remains local.
+      if (!time && calendar && days && relation === "alternative" &&
+          (member.daughters.length === 1 || member.daughters.length === 2 &&
+            member.daughters[0].type === "connector-sign") && actual.synsem.head.schedule?.dayOfWeek) {
         const previous = members[members.length - 1];
         member.antecedent = previous.antecedent ?? previous;
         if (!member.antecedent.daughters.some(d => d.synsem.head.dose?.unit)) return;
         time = actual;
+        if (previous.time!.synsem.head.schedule?.dayOfWeek || member.daughters.length > 1) sharedAmount = true;
         break;
       }
     }
@@ -470,6 +472,10 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       if (!member.antecedent.daughters.some(d => d.synsem.head.dose?.unit)) return;
       sharedAmount = true;
     }
+    // A weekday can be the only temporal argument of a measured
+    // position. Resolve this after the local daughters so a following
+    // Clock or duration retains its normal attachment competition.
+    if (!time && days && dose) time = member.daughters.find(d => d.synsem.head.schedule?.dayOfWeek?.length);
     if (!time || !member.antecedent && !dose && !(site && member.owner)) return;
     if (homograph) {
       const a = homograph.synsem.head.schedule!, b = time.synsem.head.schedule!;
@@ -2107,7 +2113,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           const previous = course.members[position - 1];
           if (!oppositeBranches(previous.choice, selected.choice) ||
               !previous.synsem.head.dose || !realizesAmount(previous.synsem.head.dose, selected.synsem.head.dose) ||
-              member.time!.synsem.head.schedule?.dayOfWeek &&
+              member.time!.synsem.head.schedule?.dayOfWeek && !prior.time!.synsem.head.schedule?.dayOfWeek &&
                 !realizes(prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
           // The authored dose range is licensed on the antecedent.
           // An elided operand must retain its Method and the selected
