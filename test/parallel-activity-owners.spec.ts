@@ -49,9 +49,10 @@ it("preserves nonadjacent eye doses and the duration of their choice", () =>
   timedApplications("หยอดตาซ้าย 1 หยดก่อนใช้ หรือ หยอดตาขวา 2 หยดหลังใช้ เป็นเวลา 7 วัน",
     "th", ["left eye", "right eye"], 7));
 
-it("renders each repeated procedure once at its own activity", () => {
-  const p = parseSig("Wash the hands after use and wash the face before use and wash the hands after use",
-    { locale: "en" });
+it.each([" and ", ", and ", ", ", ". ", "; ", " "])("renders each repeated procedure once at its own activity across %j", separator => {
+  const source = ["Wash the hands after use", "wash the face before use", "wash the hands after use"].join(separator);
+  const p = parseSig(source + (separator === " and " ? "" : "."), { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
   function check(text: string) {
     expect(text.match(/wash (?:the )?(?:hands|face) (?:after|before) use/gi)
       ?.map(value => value.toLowerCase().replace("the ", ""))).toEqual([
@@ -63,5 +64,78 @@ it("renders each repeated procedure once at its own activity", () => {
     toFhirR5Dosages(p.fhirNext)]) {
     const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
     check(formatCanonicalCourse(course, "long", { locale: "en" }));
+  }
+});
+
+it("keeps the second site-selecting action outside the first activity", () => {
+  const p = parseSig("Wash the hands after use and wash the face before use", { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const input of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]) {
+    const { administrations } = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages[0];
+    expect(administrations.flatMap(m => m.syntax?.instructionGraph?.actions ?? []).map(a => [
+      a.predicate.lemma, a.args.find(x => x.role === "site")?.text,
+      a.args.find(x => x.role === "activity")?.relation
+    ])).toEqual([["wash", "the hands", "after"], ["wash", "the face", "before"]]);
+  }
+});
+
+it("keeps the scalp Activity and its calendar course separate", () => {
+  const p = parseSig("Apply to the scalp before use for 3 days", { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext,
+    toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target?.text).toBe("scalp");
+    expect(rows[0].schedule?.recurrence?.activityTiming).toMatchObject([{ relation: "before", activity: { text: "use" } }]);
+    const length = rows[0].schedule?.recurrence?.courseLength;
+    expect([length?.value, length?.code ?? length?.unit]).toEqual([3, "d"]);
+  }
+});
+
+it("keeps a calendar course outside the selected Activity and before the next alternative", () => {
+  const original = getInstructionActionLocaleAdapter("en");
+  for (const observed of [false, true]) {
+    if (observed) registerInstructionActionLocaleAdapter({ ...original, applyPositiveModality(text, frame, modality) {
+      return original.applyPositiveModality(text, frame, modality);
+    } });
+    try {
+      const p = parseSig("Apply to the scalp before use for 3 days or apply to the arm after use", { locale: "en" });
+      expect(p.meta.leftoverText).toBeFalsy();
+      for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext,
+        toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+        expect(rows.map(row => [row.target?.text, row.schedule?.recurrence?.courseLength?.value,
+          row.schedule?.recurrence?.activityTiming?.map(t => [t.relation, t.activity.text])])).toEqual([
+          ["scalp", 3, [["before", "use"]]], ["arm", undefined, [["after", "use"]]]
+        ]);
+        expect(rows[0].choice?.groupId).toBeTruthy();
+        expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+        expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+      }
+    } finally {
+      if (observed) registerInstructionActionLocaleAdapter(original);
+    }
+  }
+});
+
+it.each([
+  ["Apply to the arm after use or apply to the scalp before use for 3 days or apply to the face after use",
+    [undefined, 3, undefined]],
+  ["Apply to the arm after use or apply to the scalp before use for 5 minutes or apply to the face after use",
+    [undefined, 5, undefined]],
+  ["Take 1 tablet in the morning or take 2 tablets at bedtime for 3 days or take 1 tablet at noon",
+    [undefined, 3, undefined]],
+  ["Apply to the arm after use or apply to the scalp before use for 3 days", [3, 3]],
+  ["Apply to the arm after use for 5 days or apply to the scalp before use for 3 days or apply to the face after use for 2 days",
+    [5, 3, 2]]
+] as const)("respects the position of a course within the alternatives in %s", (source, expected) => {
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(s => s.administrations);
+    expect(members.map(m => m.schedule?.recurrence?.courseLength?.value)).toEqual(expected);
+    expect(members.every(m => m.choice?.groupId && m.choice.groupId === members[0].choice?.groupId)).toBe(true);
+    expect(new Set(members.map(m => m.choice?.branchId)).size).toBe(expected.length);
   }
 });

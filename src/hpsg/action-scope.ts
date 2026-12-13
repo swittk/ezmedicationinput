@@ -1,10 +1,10 @@
 import { closedCadenceNominalEnd } from "./rules/timing-rules";
-import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
-import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
+import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
+import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { getMedicationInstructionConcept, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
-import { clinicalDurationAt, normalizeTokenLower, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
+import { clinicalDurationAt, TIMED_COUNSEL_OBJECTS, normalizeTokenLower, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope, isFollowUpAction } from "./action-directives";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -100,6 +100,30 @@ export function measuredRepeatBinding(target: HpsgSynsem) {
       action.predicate.semanticClass === "repeat" && action.args.indexOf(binding.argument) >= 0) return binding;
 }
 
+/** An overt medication measure can close its own bounded recurrence
+ * before a separate procedure. Every range must belong to this
+ * occurrence. A limit or an embedded measure alone is not a Dose. */
+export function measuredRepeatBoundary(s: HpsgSynsem, frame: AdviceFrame, options?: ParseOptions): number | undefined {
+  const { dose, schedule } = s.head, { temporal, prn } = s.valence;
+  if (frame.predicate.semanticClass !== "repeat" || frame.force !== AdviceForce.Sequence ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality || frame.args.length !== 1 ||
+      !dose?.unit || dose.defaulted || dose.occurrenceMaximum || dose.attachmentClass === "procedure" ||
+      !schedule?.period || schedule.attachmentClass === "procedure" || prn || s.valence.relativeInterval ||
+      !temporal?.independentCadence || temporal.recurrenceRanges?.length !== 1 ||
+      temporal.doseRanges?.length !== 1 ||
+      options?.instructionActionMap && !acceptsElidedRepeatDose(frameActionDefinition(frame, options))) return;
+  const amount = frame.args[0].span, range = temporal.doseRanges[0];
+  if (!amount || amount.start !== range.start || amount.end !== range.end || amount.end !== frame.span.end ||
+      dose.actionBinding && measuredRepeatBinding(s)?.frame !== frame) return;
+  const cadence = temporal.recurrenceRanges[0];
+  const count = temporal.constraints?.length === 1 ? temporal.constraints[0] : undefined;
+  const bound = schedule.duration ? temporal.durations?.[0]?.sourceRange :
+    count && !count.owner && (count.value.count || count.value.countMax || count.value.occurrenceCap) ? count.sourceRange : undefined;
+  if (!bound || frame.span.end > cadence.start || frame.span.end > bound.start ||
+      cadence.end > bound.start && bound.end > cadence.start) return;
+  return Math.max(bound.end, cadence.end);
+}
+
 /** An independently dose-defining Repeat can carry its own indicated
  * schedule. Both the condition and the recurrence close before OR. */
 export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end: number): boolean {
@@ -114,6 +138,34 @@ export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end:
     guard.sourceStart === indication.start && guard.sourceEnd === indication.end) ||
     !!s.valence.prn?.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner &&
       arg.span?.start === indication.start && arg.span.end === indication.end);
+}
+
+/** The two implicit delimiter views must come from the same daughter.
+ * A real order relation or explicit conjunction still joins its own heads. */
+export function implicitCoordinationDelimiter(sign: HpsgSign | undefined): boolean {
+  const marker = sign?.synsem.cont.coordinationMarker;
+  const links = sign?.synsem.cont.instructionRelationMarkers;
+  return Boolean(marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
+    links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
+    marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end);
+}
+
+/** A postposed indication cannot use an earlier Amount when Repeat
+ * supplies its own dose and a selected cadence, clock or event.
+ * A ceiling alone and a relative delay supply no such schedule. */
+export function indicatedScheduledRepeat(s: HpsgSynsem, action: AdviceFrame, edge: number, options?: ParseOptions): boolean {
+  if (action.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence ||
+      action.polarity === AdvicePolarity.Negate || action.modality || action.span.end > edge ||
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit) ||
+      !frameActionDefinition(action, options)?.definesDose || boundedRepeatActivity(action)) return false;
+  return action.args.some(arg => isIndicatedRepeatEvent(arg) && !isRepeatOccurrence(arg) &&
+      (arg.relation || arg.normalized || arg.role === AdviceArgumentRole.Activity)) ||
+    !!s.cont.eventSelections?.some(event => event.timing && event.source.start >= action.span.start &&
+      event.source.end <= edge && (!event.owner || selectedActionOrigin(event.owner) === selectedActionOrigin(action))) ||
+    !!s.valence.temporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
+      action.span.end <= clock.sourceRange.start && clock.sourceRange.end <= edge &&
+      (!clock.owner || selectedActionOrigin(clock.owner) === selectedActionOrigin(action))) ||
+    !!s.valence.temporal?.recurrenceRanges?.some(time => action.span.end <= time.start && time.end <= edge);
 }
 
 /** A suffix predicate must select the actual Repeat occurrence.
@@ -530,12 +582,24 @@ export function selectedRepeatObjectMeasure(action: AdviceFrame): TextRange | un
   if (object && measure && object.start <= measure.start && measure.end <= object.end) return measure;
 }
 
+/** Only a complete lexical counsel Object can discharge the apparent
+ * medication reference. A word inside an unknown product is insufficient. */
+function timedCounselObject(action: AdviceFrame, sign: HpsgSign): boolean {
+  const objects = TIMED_COUNSEL_OBJECTS.get(action.predicate.lemma);
+  if (!objects || action.args.length !== 2) return false;
+  const object = action.args[0].span, time = action.args[1].span;
+  if (!object || !time || object.end > time.start) return false;
+  return sign.tokens.some(token => token.sourceStart === object.start && token.sourceEnd === object.end &&
+    objects.has(normalizeTokenLower(token)));
+}
+
 /** Repeat can select an earlier measured administration without restating
  * its Amount. A direct reference on a single member remains open.
  * Never copy the Dose into the action's argument list or schedule. */
 export function selectedReviewOnlyFollowUp(
-  synsem: HpsgSynsem, actions: readonly AdviceFrame[]
+  sign: HpsgSign, actions: readonly AdviceFrame[]
 ): true | undefined {
+  const { synsem } = sign;
   const dose = synsem.head.dose, binding = dose?.actionBinding;
   if (!dose || dose.attachmentClass === "procedure" || actions.length < (binding ? 2 : 1)) return undefined;
   const occurrences = selectedActionOccurrences(actions);
@@ -552,6 +616,7 @@ export function selectedReviewOnlyFollowUp(
         action.args[1]?.role === AdviceArgumentRole.Time && !hasAdviceArgumentFacts(action.args[0])) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (!prior || prior.end > action.span.start) continue;
+      if (timedCounselObject(action, sign)) continue;
       const time = action.args[1];
       if (time.relation === AdviceRelation.With && registeredMedicationMaterialReference(action.args[0])) continue;
       if (time.conceptId === "usual-regimen-time" && actions.some(previous =>
@@ -609,12 +674,16 @@ export function selectedReviewOnlyFollowUp(
     // A measured relative Event qualifies the follow-up, never the
     // supplied quantity. The Duration belongs to its actual Activity,
     // not an elapsed interval since the preceding administration.
-    if (prior && prior.end <= action.span.start && synsem.cont.eventSelections?.length &&
-        (embedded || action.args.some(arg => repeatMedicationReference(arg) ||
-          arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit && !arg.relation))) {
+    if (prior && prior.end <= action.span.start && synsem.cont.eventSelections?.length) {
       for (const event of synsem.cont.eventSelections) {
-        if (!event.owner || occurrences.current(event.owner) !== action || !event.arguments?.length) continue;
-        if (measuredRepeatActivity(action, event)) return true;
+        const args = event.arguments;
+        if (!event.owner || occurrences.current(event.owner) !== action || !args?.length ||
+            !measuredRepeatActivity(action, event)) continue;
+        // Without a direct nominal, the selected Event and its own
+        // indication still qualify a repeat of the preceding dose.
+        if (embedded || action.args.some(arg => repeatMedicationReference(arg) ||
+            arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit && !arg.relation) ||
+            action.args.every(arg => args.indexOf(arg) >= 0 || ownsProcedureIndication(action, arg))) return true;
       }
     }
     // A point or cadence on the referenced dose gives the follow-up
@@ -626,11 +695,14 @@ export function selectedReviewOnlyFollowUp(
     // time. A distinct procedure Object need not consume medicine.
     if (prior && prior.end <= action.span.start && action.args.some(isRepeatOccurrence) &&
         (embedded || object?.role === AdviceArgumentRole.Amount || isRepeatOccurrence(object))) return true;
-    // A bare Repeat can still select a date that did not resolve.
-    // It refers to the prior dose without authorizing a new one.
+    // A bare follow-up can select an unresolved date, a dated point
+    // or an unresolved count. An elapsed reference or an indication
+    // still leaves the quantity of that follow-up open.
     if (prior && prior.end <= action.span.start && action.args[0]?.role === AdviceArgumentRole.Time &&
-        action.args.some(arg => arg.authoredPhrase && !arg.normalized && isLocalRepeatEvent(arg)) &&
-        action.args.every(arg => arg.role === AdviceArgumentRole.Time || repeatCourse(arg))) return true;
+        action.args.every(arg => arg.role === AdviceArgumentRole.Time || repeatCourse(arg) ||
+          isElapsedRepeatReference(arg) || arg.role === AdviceArgumentRole.Manner && ownsProcedureIndication(action, arg)) &&
+        action.args.some(arg => arg.authoredPhrase && isLocalRepeatEvent(arg) &&
+          (!arg.normalized || action.args.some(other => other !== arg && isLocalRepeatEvent(other))))) return true;
     const nominal = prior && prior.end <= action.span.start && directRepeatNominal(action);
     if (nominal && (embedded || nominal.role === AdviceArgumentRole.Amount) &&
         (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent) ||
@@ -2291,7 +2363,7 @@ export function selectedInstructionCondition(
         selectedActionOrigin(frame).args.indexOf(arg) >= 0));
   };
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
-  // A withholding action owns the period of its selected clock unit.
+  // A signed or measured action owns the period of its selected clock unit.
   // A complete trailing finding can close that instruction. An opaque
   // tail or a predicate with a following consequent cannot prove this.
   const endToken = targetSign.tokens[targetSign.tokens.length - 1];
@@ -2301,7 +2373,10 @@ export function selectedInstructionCondition(
   const clockPeriod = terminalPeriod && finding && !("operator" in finding) &&
     (finding.measurement || hasAdviceArgumentFacts(finding)) &&
     targetSign.synsem.valence.temporal?.clocks?.some(clock => clock.owner &&
-      targetSign.synsem.valence.instructionWithholding?.some(member => member.frame === clock.owner) &&
+      (targetSign.synsem.valence.instructionWithholding?.some(member => member.frame === clock.owner) ||
+       targetSign.synsem.head.dose?.actionBinding && targetSign.synsem.valence.instructionActions?.length === 1 &&
+       (daughter.clinicalGuard || daughter.prnReading?.conditional) &&
+       conditionTargetIsAdministration(targetSign.synsem, [clock.owner], false, daughter)) &&
       clock.sourceRange.end === endToken.sourceEnd && targetSign.tokens.some((unit, i) =>
         unit.clockSuffixLength && i + unit.clockSuffixLength === targetSign.tokens.length &&
         clock.sourceRange.start < unit.sourceStart));

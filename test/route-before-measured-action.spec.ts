@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { AdviceArgumentRole, formatSig, importCanonicalCourse, parseSig, RouteCode } from "../src";
+import {
+  AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
+  nextDueDoses, parseSig, RouteCode, toFhirR5Dosages
+} from "../src";
 import { parseClauseSign } from "../src/parser";
 
 describe("routes around a measured action", () => {
@@ -10,6 +13,7 @@ describe("routes around a measured action", () => {
   ])("retains route and dose apart from a filler in %s", phrase => {
     const source = phrase + " เมื่อเจ็บหน้าอก";
     const sign = parseClauseSign(source);
+    if (!sign) throw new Error("Missing sublingual action");
     const [frame] = sign.synsem.valence.instructionActions!;
     expect(frame.predicate.lemma).toBe("suck");
     expect(frame.args.map(arg => arg.role)).toEqual(["amount"]);
@@ -30,10 +34,34 @@ describe("routes around a measured action", () => {
     }
   });
 
+  it("keeps the shared evening dose with either oral morning choice", () => {
+    const parsed = parseSig("Take orally 1 tablet at 06:00 or take orally 2 tablets at 07:00 " +
+      "and take orally 1 tablet at 18:00.", { locale: "en" });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const from = "2027-01-04T00:00:00Z";
+    for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const dosage = structuredClone(view);
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 1]);
+      expect(rows.every(row => !row.target && row.route?.coding?.[0].code === RouteCode["Oral route"])).toBe(true);
+      expect(rows[2].choice).toBeUndefined();
+      for (const i of [0, 1]) {
+        const choice = rows[i].choice!;
+        const query = { from, orderedAt: from, timeZone: "UTC", limit: 2,
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDoses(dosage, query).map(t => t.slice(11, 16))).toEqual([i ? "07:00" : "06:00", "18:00"]);
+        expect(calculateTotalUnits({ ...query, dosage, durationUnit: FhirPeriodUnit.Day, durationValue: 2 })
+          .totalUnits).toBe(i ? 6 : 4);
+      }
+    }
+  });
+
   it("retains an exact provider noun overlapping a route", () => {
     const sign = parseClauseSign("อม ใต้ลิ้น 1 เม็ด", { instructionConceptMap: {
       "ใต้ลิ้น": { code: "clinic", role: AdviceArgumentRole.Material, display: "Clinic material" }
     } });
+    if (!sign) throw new Error("Missing selected clinic noun");
     expect(sign.synsem.valence.instructionActions![0].args[0].conceptId).toBe("clinic");
   });
 

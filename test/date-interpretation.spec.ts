@@ -1104,12 +1104,12 @@ describe("calendar date interpretation", () => {
     }
   });
 
-  it("preserves conflicting date facts and retains the continuation marker as opaque source", () => {
+  it.each([
+    { referenceDate: REFERENCE_DATE },
+    { referenceDate: REFERENCE_DATE, calendars: ["gregory"] }
+  ])("preserves conflicting date facts and retains the continuation marker as opaque source (%j)", datePolicy => {
     const input = "take 1 tab daily from 2026-09-20 on 2026-09-28 onwards";
-    const state = parseClauseState(input, {
-      locale: "en-GB",
-      datePolicy: { referenceDate: REFERENCE_DATE }
-    });
+    const state = parseClauseState(input, { locale: "en-GB", datePolicy });
     const clause = state.primaryClause;
     expect(clause.schedule?.boundsStart).toBe("2026-09-20");
     expect(clause.schedule?.calendarEvents).toEqual([
@@ -1387,6 +1387,7 @@ describe("calendar date interpretation", () => {
       { locale: "en-GB", datePolicy: { referenceDate: REFERENCE_DATE } }
     );
     const recurringText = formatSig(recurring.fhir, "long", { locale: "en" });
+    expect(recurringText).toBe("Take 1 tablet orally at 9:30 am on Sunday from 5 Oct 2026 through 30 Nov 2026.");
     const recurringRoundTrip = parseSig(recurringText, {
       locale: "en-GB",
       datePolicy: { referenceDate: REFERENCE_DATE }

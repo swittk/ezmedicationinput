@@ -1,3 +1,5 @@
+import { isClockTimeArgument } from "./hpsg/action-complements";
+import { completeClockWindow } from "./clock-option";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { objectValues } from "./utils/object";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
@@ -57,7 +59,7 @@ import {
   hasRelativeActivityRealization,
   conditionTimeRemainder,
   qualifiedConditionTime,
-  realizeTimeArgument,
+  realizeTimeArgument, typedClockWordingCovered, retainedTimeNeedsSpace,
   realizeArgumentRelationAlternatives,
   realizeDurationArgument,
   realizeMedicationMeasurement, measurementComparisonSuffix, usesNativeMeasurementComparison,
@@ -281,6 +283,20 @@ function codedAdviceOwningManner(
   return undefined;
 }
 
+// An Until complement can be an outcome or a calendar limit. Only
+// the selected end bound covering this same occurrence accounts for it.
+function calendarOwnsEndpoint(argument: AdviceArgument, clause: CanonicalSigClause): boolean {
+  if (argument.relation !== AdviceRelation.Until || !clause.schedule?.boundsEnd ||
+      (argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Result) ||
+      !argument.span || !preservesAdviceArgumentFacts(argument, {
+        role: argument.role, relation: argument.relation, text: argument.text
+      })) return false;
+  const { start, end } = argument.span;
+  return clause.rawText.slice(start, end) === argument.text && !!clause.schedule.evidence?.some(item =>
+    item.scheduleFields && item.scheduleFields.indexOf("boundsEnd") >= 0 && item.spans.some(span =>
+      span.start < start && span.end === end && span.text === clause.rawText.slice(span.start, span.end)));
+}
+
 function frameIsPrimaryAdministrationWithExtraMeaning(
   frame: AdviceFrame,
   clause: CanonicalSigClause,
@@ -313,8 +329,8 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
       (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.MealState ||
        argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Destination ||
        argument.role === AdviceArgumentRole.Container || argument.role === AdviceArgumentRole.Result ||
-       // The recurring schedule does not carry a selected Until point.
        argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.Until) &&
+      !calendarOwnsEndpoint(argument, clause) &&
       !clause.additionalInstructions?.some(row => row.attachment === "administration" && row.frames?.some(owner =>
         selectedActionOrigin(owner) === selectedActionOrigin(frame) && owner.args.some(candidate =>
           candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
@@ -607,6 +623,29 @@ function uncoveredSourceRanges(range: TextRange, covered: readonly TextRange[]):
     if (!fragments.length) break;
   }
   return fragments;
+}
+
+// Cadence and PRN daughters already have their own wording. At a cut, a
+// selected connector's leading punctuation belongs to the boundary. Preserve
+// the lexical connector and every other source character in the fragment.
+function selectedProcedureText(
+  input: string, range: TextRange, represented: readonly TextRange[], connectors: readonly TextRange[]
+): string {
+  const fragments: string[] = [];
+  for (const part of uncoveredSourceRanges(range, represented)) {
+    let start = part.start;
+    if (start > range.start) {
+      while (start < part.end && /\s/.test(input[start])) start++;
+      for (const connector of connectors) {
+        if (connector.start !== start || connector.end > part.end) continue;
+        while (start < connector.end && /[,;]/.test(input[start])) start++;
+        break;
+      }
+    }
+    const text = input.slice(start, part.end).trim();
+    if (text) fragments.push(text);
+  }
+  return fragments.join("; ");
 }
 
 function selectedScheduleSpans(input: string, schedule: CanonicalSigClause["schedule"]): TextRange[] | undefined {
@@ -967,6 +1006,22 @@ export function buildInstructionGraph(
        instruction.evidence?.some(evidence => evidence.clinicalKind === "unresolved" &&
          evidence.spans.some(span => span.start === range.start && span.end === range.end &&
            span.text === instruction.text && span.text === input.slice(span.start, span.end)))));
+    // A measured Object can own the final nominal in place of a separate
+    // advice row. The canonical Amount alone cannot carry that nominal.
+    const amount = selection.dose?.argument;
+    const span = amount?.span;
+    if (instructionSource && !opaqueInstruction && !selected.length && selectedPrimaryAction &&
+        amount?.role === AdviceArgumentRole.Amount && amount.quantity && span && span.end < range.start &&
+        selectedPrimaryAction.args.indexOf(amount) >= 0 &&
+        selectedPrimaryAction.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.relation &&
+          arg.span?.start === span.start && arg.span.end === range.end) &&
+        clause.evidence.some(item => item.lexicalCategory === "connector" &&
+          item.spans.some(link => span.end <= link.start && link.end <= range.start)) &&
+        !clause.additionalInstructions?.some(row => row.evidence?.some(item => item.spans.some(span =>
+          span.start <= range.start && span.end >= range.end)))) {
+      pushActionIfUnique(actions, selectedPrimaryAction);
+      continue;
+    }
     // Coverage is source accounting over selected constituents. An unresolved
     // remainder stays opaque even when its words resemble a registered action.
     if (range.kind === "workflow" || opaqueInstruction) {
@@ -1223,7 +1278,8 @@ function finalizeInstructionGraph(
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
     input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges,
     clause.evidence, scheduleSpans);
-  const connectorSpans = selectedConnectorRanges(input, clause.evidence).filter(span => opaqueTextIsMeaningful(span.text));
+  const selectedConnectors = selectedConnectorRanges(input, clause.evidence);
+  const connectorSpans = selectedConnectors.filter(span => opaqueTextIsMeaningful(span.text));
   const graph: CanonicalInstructionGraph = {
     actions,
     primaryAdministrationSpan,
@@ -1246,7 +1302,6 @@ function finalizeInstructionGraph(
   // Carry the proved occurrence through the existing row coverage codec, rather
   // than asking each locale or imported view to recognize those words again.
   let source: string | undefined;
-  let connectors: TextRange[] | undefined;
   let relationRows: Set<CanonicalAdditionalInstructionExpr> | undefined;
   for (const instruction of clause.additionalInstructions ?? []) {
     // A bare lexical qualifier can repeat the graph's selected external
@@ -1281,7 +1336,7 @@ function finalizeInstructionGraph(
         owned.push(relation.span);
     }
     if (uncoveredSourceRanges(range, owned).some(part =>
-        trimOpaqueSpan(input, part.start, part.end, connectors ??= selectedConnectorRanges(input, clause.evidence)))) continue;
+        trimOpaqueSpan(input, part.start, part.end, selectedConnectors))) continue;
     instruction.evidence = [{ rule: "instruction-graph.selected-source", lexicalCategory: "instruction",
       spans: instruction.frames.map(frame => ({ ...frame.span, text: frame.sourceText })) }];
   }
@@ -1328,8 +1383,7 @@ function finalizeInstructionGraph(
       }
     }
     const exactProcedureText = represented?.length
-      ? uncoveredSourceRanges({ start: firstStart, end: lastEnd }, represented)
-        .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ")
+      ? selectedProcedureText(input, { start: firstStart, end: lastEnd }, represented, selectedConnectors)
       : input.slice(firstStart, lastEnd).trim();
     if (exactProcedureText) clause.patientInstruction = exactProcedureText;
   }
@@ -1489,9 +1543,23 @@ function argumentTextFallback(arg: AdviceArgument): string {
   return (arg.role === AdviceArgumentRole.MealState ? arg.text || arg.normalized : arg.normalized || arg.text) || arg.coding?.display || "";
 }
 
+/** An inline condition on a warning can have a usable label even when
+ * the source contains only the action. Leave unrelated source wording
+ * alone when the coding is unknown or there is no single display. */
+function sourceCoversAction(frame: AdviceFrame, sourceLocale: string): boolean {
+  return sourceTextCoversFrameMeaning(frame) &&
+    !frame.args.some(arg => arg.clockAlternatives?.length &&
+      (!normalizedInstructionSurface(frame.sourceText).includes(normalizedInstructionSurface(arg.text)) ||
+        !typedClockWordingCovered(arg.clockAlternatives, arg.text, sourceLocale))) &&
+    !(frame.polarity === AdvicePolarity.Negate && frame.args.some(arg =>
+      arg.role === AdviceArgumentRole.Condition && !arg.text.trim() && !arg.normalized?.trim() &&
+      (argumentTextFallback(arg) || codedInstructionConditionDefinition(arg))));
+}
+
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
-  if (arg.role === AdviceArgumentRole.Time && arg.clockAlternatives?.length && !arg.text?.trim())
-    return realizeTimeArgument({ locale, selectedTime: arg, timeRelation }) ?? arg.text;
+  if (arg.role === AdviceArgumentRole.Time && arg.clockAlternatives?.length)
+    return realizeTimeArgument({ locale, selectedTime: arg, timeRelation },
+      arg.clockAlternatives.every(completeClockWindow) ? undefined : resolveCourseLanguage(locale)) ?? arg.text;
   if (arg.authoredPhrase) return arg.role === AdviceArgumentRole.Time && arg.normalized
     ? localizedValue(arg.i18n, locale) ?? arg.text : arg.text;
   // A comparator alone does not identify a numeric administration amount.
@@ -1995,7 +2063,7 @@ function realizeAction(
     ? timedRepeatObject(frame, locale) : undefined;
   if (usesAuthoredActionSource(frame, locale, clause?.method) &&
       !(retainedObject && localizedValue(frame.predicate.i18n, locale))) {
-    if (sourceTextCoversFrameMeaning(frame)) return trimSemanticText(frame.sourceText);
+    if (sourceCoversAction(frame, graph?.sourceLocale ?? locale)) return trimSemanticText(frame.sourceText);
     // Keep the token boundary of the retained nominal when adjoining
     // a separate Time, including a supplied translation of that Time.
     adjunctLocale = graph?.sourceLocale ?? locale;
@@ -2013,13 +2081,13 @@ function realizeAction(
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // An administration row can project just an Activity of a fuller selected
-  // action. Translate that adjunct, not a second imperative missing its target.
+  // action. A registered renderer still owns that complete action. This
+  // supplementary row owns only the selected relation and Activity.
   const adjunct = presentation === "adjunct" && frame.args.length === 1 ? frame.args[0] : undefined;
   if (adjunct?.role === AdviceArgumentRole.Activity && adjunct.span && !adjunct.quantity &&
       !adjunct.relationAlternatives?.length &&
       (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After) &&
       frame.authoredOccurrenceId !== undefined && !frame.modality && frame.polarity !== AdvicePolarity.Negate &&
-      !registeredWording && !hasRegisteredInstructionActionWording(locale, false) &&
       graph?.actions.some(action => action.authoredOccurrenceId === frame.authoredOccurrenceId &&
         action.args.length > 1 && selectedAdviceFrameMatchesGraph(frame, action))) {
     return joinLocalizedTokens(locale, [
@@ -2361,7 +2429,8 @@ function realizeAction(
       // A bound and an event qualifying the same action are successive
       // adjuncts. Preserve an authored coordinator when the graph has one.
       if (!registeredWording && temporalPhrases.length === 2 && temporalAdjuncts.length === 2 &&
-          (criterion.role === AdviceArgumentRole.Duration || event.role === AdviceArgumentRole.Duration ||
+          (calendarClockPair(criterion, event) || calendarClockPair(event, criterion) ||
+           criterion.role === AdviceArgumentRole.Duration || event.role === AdviceArgumentRole.Duration ||
            criterion.role === AdviceArgumentRole.Result && criterion.relation === AdviceRelation.Until &&
            (event.role === AdviceArgumentRole.Activity || event.role === AdviceArgumentRole.Time && !event.quantity) &&
            (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After)) &&
@@ -2379,6 +2448,7 @@ function realizeAction(
       } else phrase = temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases);
       // Keep a separate measured phrase at the action boundary.
       complete = complete && (criterion.role === AdviceArgumentRole.Duration ||
+        !registeredWording && retainedTimeNeedsSpace(criterion, temporalPhrases[0]) ||
         timeArg?.quantity && temporalAdjuncts.some(arg => arg.role === AdviceArgumentRole.Time && !arg.relation))
         ? complete + localeRealizationProfile(locale).quantitySeparator + phrase
         : joinLocalizedTokens(adjunctLocale, [complete, phrase]);
@@ -3013,6 +3083,20 @@ function sameAuthoredInstructionConditionScope(
 }
 
 /** Only the same coded finding supplies the realizer's registered finite form. */
+/** The selected Coding may be the only source of a qualified finding.
+ * Repeated entries must agree on the label, even across coding systems. */
+export function conditionDisplayTranslation(condition: AdviceArgument, locale: string): string | undefined {
+  if (condition.text.trim() || condition.normalized?.trim()) return undefined;
+  const first = condition.coding ?? condition.codings?.[0];
+  const translated = localizedValue(first?.i18n, locale)?.trim();
+  if (!translated) return undefined;
+  for (const entry of condition.codings ?? []) {
+    if (entry.display?.trim() !== first?.display?.trim() ||
+        localizedValue(entry.i18n, locale)?.trim() !== translated) return undefined;
+  }
+  return translated;
+}
+
 export function codedInstructionConditionDefinition(condition: AdviceArgument) {
   // Only a single unlabelled finding can supply registered wording. Equivalent
   // repetitions are harmless, but another code or display prevents selection.
@@ -3156,7 +3240,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   }
   const counted = condition.quantity && adapter.renderCountedAdviceSituation?.(condition);
   if (counted) return counted;
-  const selectedForm = localizedValue(condition.i18n, locale);
+  const selectedForm = localizedValue(condition.i18n, locale) ?? conditionDisplayTranslation(condition, locale);
   const definition = codedInstructionConditionDefinition(condition);
   const registeredForm = definition ? localizedValue(definition.conditionI18n, locale) : undefined;
   // The selected finite condition form is not the nominal that an aspect
@@ -3176,6 +3260,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
 
 function conditionHasRequestedWording(condition: CanonicalInstructionCondition, locale: string): boolean {
   if (!("operator" in condition)) return localizedValue(condition.i18n, locale) !== undefined ||
+    Boolean(conditionDisplayTranslation(condition, locale)) ||
     Boolean(condition.measurement && measurementTextTranslation(condition, locale));
   for (const operand of condition.operands) {
     if (conditionHasRequestedWording(operand, locale)) return true;
@@ -4001,14 +4086,33 @@ function repeatedGuardedPatientRanges(
         explicitHoldRelation(graph.actions[edge.toActionIndex], withholding) === edge)) return undefined;
     selected.set(range.start, range);
   }
+  // A recipient-local graph has the complete authored source but only
+  // this recipient's selected Actions. Other copies in the course do
+  // not compete with the occurrence actually represented by this graph.
+  const primaryIndex = graph.primaryOwnership?.administrationActionIndex;
+  const primary = primaryIndex === undefined ? undefined : graph.actions[primaryIndex];
+  let through = 0, from = source.length;
+  if (primary?.authoredOccurrenceId && graph.primaryAdministrationSpan) {
+    for (const action of graph.actions) {
+      if (!action.authoredOccurrenceId) return undefined;
+      from = Math.min(from, action.span.start);
+      through = Math.max(through, action.span.end);
+    }
+    for (const edge of graph.relations) if (edge.span) {
+      from = Math.min(from, edge.span.start);
+      through = Math.max(through, edge.span.end);
+    }
+  }
   const ranges: TextRange[] = [];
   while (start >= 0) {
-    const range = selected.get(start);
-    if (!range) return undefined;
-    ranges.push(range);
+    if (!through || start >= from && start + phrase.length <= through) {
+      const range = selected.get(start);
+      if (!range) return undefined;
+      ranges.push(range);
+    }
     start = source.indexOf(phrase, start + 1);
   }
-  return ranges;
+  return ranges.length ? ranges : undefined;
 }
 
 // Complete the existing call-local binding; do not allocate another formatter row.
@@ -4423,6 +4527,13 @@ export function generateInstructionAdviceTranslations(
     }
   }
   return translations;
+}
+
+/** A day qualifies a clock on the same action. An explicit connector
+ * between them is checked by the caller before combining the phrases. */
+function calendarClockPair(day: AdviceArgument, clock: AdviceArgument): boolean {
+  return day.role === AdviceArgumentRole.Time && day.relation === AdviceRelation.On &&
+    !!day.normalized && isClockTimeArgument(clock) && !!localizedWeekdayArgument(day.normalized, undefined);
 }
 
 function selectedCoordinationBetween(
@@ -5031,7 +5142,7 @@ function realizeInstructionGraphInternal(
       options?.preferSourceText || secondarySource ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
-      (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceTextCoversFrameMeaning(frame) &&
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale) && sourceCoversAction(frame, sourceLocale) &&
       (sourceScopedActions?.has(actionIndex) || hasRegisteredInstructionActionWording(actionLocale, frame.polarity === AdvicePolarity.Negate) ||
         !hasTranslatedActionArgument(frame, actionLocale, targetLanguage))
       ? trimSemanticText(frame.sourceText)
@@ -5185,7 +5296,7 @@ function realizeInstructionGraphInternal(
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&
-          sourceTextCoversFrameMeaning(frame))) representedActions?.add(actionIndex);
+          sourceCoversAction(frame, sourceLocale))) representedActions?.add(actionIndex);
       const previousAction = nodes[nodes.length - 1];
       if (previousAction?.understood && previousAction.actionIndex !== undefined &&
           !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution &&

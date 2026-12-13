@@ -1,0 +1,142 @@
+import { expect, it } from "vitest";
+import { constraintForest, type ForestDeductions } from "../src/hpsg/constraint-forest";
+import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
+import { signFeatureStructure } from "../src/hpsg/feature-structure";
+import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
+
+function sign(start: number, end: number, amount: number, score: number): HpsgSign {
+  const synsem = emptySynsem();
+  synsem.head.dose = { value: amount };
+  return {
+    type: "word-sign", span: { start, end }, tokens: [], synsem,
+    fs: signFeatureStructure("word-sign", synsem), score, evidence: [],
+    consumedTokenIndices: Array.from({ length: end - start }, (_, i) => start + i)
+  };
+}
+
+it.each([2, 16, 32])("retains %i cohorts instead of a Cartesian set of undemanded events", width => {
+  const native: HpsgSign[] = [];
+  for (let i = 0; i < width; i++) native.push(sign(0, 1, 100 * (i + 1), 1));
+  native.push(sign(1, 2, 0, 1));
+  for (let i = 0; i < width; i++) native.push(sign(2, 3, i + 1, 1));
+  native.push(sign(3, 4, 0, 1), sign(4, 5, 4, 1));
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let index = 0; index < native.length; index++) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(native[index], { created: event, first: event });
+  }
+  const calls: string[] = [];
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.hpsg.retained-finite-dependency",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      ranking: { memberFeatures: () => 5, memberCount: a => a.key === "ranked" ? 2 : 1,
+        scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "word" }),
+      compose: (_ctx, _left, _right, start, split, end) => {
+        if (start === 0 && end === 5 && (split === 2 || split === 4))
+          return { key: split === 2 ? "ranked" : "alternate" };
+        if (start === 0 && split === 1 && end === 2 || start === 2 && split === 3 && end === 4 ||
+            start === 2 && split === 4 && end === 5 || start === 0 && split === 2 && end === 4)
+          return { key: "phrase" };
+      }
+    },
+    combine(_ctx, left, right) {
+      calls.push(left.span.start + "/" + left.span.end + "/" + right.span.end + ":" + right.synsem.head.dose?.value);
+      const amount = left.synsem.head.dose!.value! + right.synsem.head.dose!.value!;
+      return sign(left.span.start, right.span.end, amount, left.score + right.score);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    native, 5, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  const complete: HpsgSign[] = [];
+  forest.selectComplete(result => complete.push(result), upper => !!complete.length && upper.features < 10);
+  expect(complete).toHaveLength(width * width);
+  expect(calls.some(key => key.startsWith("0/2/4"))).toBe(false);
+  expect(forest.stats.deferredCohorts).toBeGreaterThan(0);
+  expect(forest.stats.deferredCohorts).toBeLessThanOrEqual(2 * width);
+  expect(forest.stats.deferredCohortUpper).toBe(width * width);
+  expect(forest.stats.deferredConstructions).toBe(0);
+  forest.all();
+  expect(calls.filter(key => key.startsWith("0/2/4"))).toHaveLength(width * width);
+  expect(forest.stats.releasedConstructions).toBeGreaterThan(0);
+});
+
+it("keeps stable derivations but rechecks competition as support changes", () => {
+  const high = sign(0, 1, 5, 9), low = sign(0, 1, 4, 3), right = sign(1, 2, 1, 2);
+  const absent = sign(0, 1, 0, 4), variable = sign(0, 1, 2, 8);
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, leaf] of [high, low, absent, variable, right].entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(leaf, { created: event, first: event });
+  }
+  let enabled = false;
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.staged-admission",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      stableDaughters: left => left !== variable,
+      classify: () => ({ key: "word" }),
+      compose: () => ({ key: "full" })
+    },
+    combine(_context, left, tail, accept) {
+      if (left === absent || left === variable && !enabled) return;
+      const result = sign(0, 2, left === variable ? 11 : 7, left.score + tail.score);
+      if (accept && !accept(result.type, 0, 2, result.synsem, 2, result.score, 0)) return;
+      return result;
+    }
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [rule] };
+  const retained: ForestDeductions<object> = new Map();
+  function select(native: HpsgSign[]) {
+    const forest = constraintForest(context, grammar, new Set([rule]), native, 2,
+      (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders,
+      true, undefined, undefined, undefined, undefined, retained);
+    forest.all();
+    return forest;
+  }
+  const first = select([high, low, absent, variable, right]);
+  expect(first.output.map(value => value.score)).toEqual([11]);
+  enabled = true;
+  const second = select([low, absent, variable, right]);
+  expect(second.output.map(value => value.score)).toEqual([5, 10]);
+  const third = select([high, low, absent, variable, right]);
+  expect(third.output.map(value => value.score)).toEqual([11, 10]);
+  expect(third.stats.constructivePairs).toBe(1);
+});
+
+it("rechecks the live role and rank when a new daughter takes an old position", () => {
+  const head = sign(0, 1, 1, 3), modifier = sign(1, 2, 2, 4), blocked = sign(0, 1, 3, 5);
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, leaf] of [head, modifier, blocked].entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(leaf, { created: event, first: event });
+  }
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.correlated-roles",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      stableDaughters: () => true,
+      ranking: { memberFeatures: () => 5, memberCount: a => a.key === "full" ? 2 : 1,
+        scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: (_context, leaf) => ({ key: leaf === head ? "head" : leaf === modifier ? "modifier" : "other" }),
+      daughterRoles: term => ({ left: term.key === "head" ? 1 : 0, right: term.key === "modifier" ? 1 : 0 }),
+      compose: () => ({ key: "full" })
+    },
+    combine(_context, left, right) {
+      if (left === head && right === modifier) return sign(0, 2, 3, left.score + right.score);
+    }
+  };
+  const context = {}, retained: ForestDeductions<object> = new Map();
+  function expand(native: HpsgSign[]) {
+    const forest = constraintForest(context, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      native, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score,
+      orders, true, undefined, undefined, undefined, undefined, retained);
+    forest.selectComplete(() => {}, () => false);
+    forest.all();
+    return forest.output.map(value => value.score);
+  }
+  expect(expand([head, modifier])).toEqual([7]);
+  expect(expand([blocked, modifier])).toEqual([]);
+  expect(expand([blocked, head, modifier])).toEqual([7]);
+});

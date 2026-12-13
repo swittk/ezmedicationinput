@@ -1,4 +1,6 @@
+import { completeClockWindow } from "./clock-option";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
+import { argumentEventTiming } from "./instruction-graph-ownership";
 import { equalStructuredValues } from "./stable-structure";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityAnnotationExtensions, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
@@ -629,8 +631,7 @@ function quantityFieldMetadata(field: FhirExtension | undefined, valueKey: "valu
  * means the argument did not specify clock alternatives. */
 export function completeClockOptions(argument: AdviceArgument): AdviceArgument["clockAlternatives"] {
   if (argument.clockAlternatives?.length) {
-    return argument.clockAlternatives.filter(option => !option.windowExtensions?.some(field =>
-      field.url === "beforeClockOption" || field.url === "afterClockOption"));
+    return argument.clockAlternatives.filter(completeClockWindow);
   }
   if (argument.sourceExtensions?.some(field => field.url === "clockWindowOption" ||
       field.url === "beforeClockOption" || field.url === "afterClockOption")) return [];
@@ -1354,8 +1355,11 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       break;
     case "conditionTiming": {
       const argument = conditionTiming ? undefined : parseArgumentExtension(field);
-      if ((argument?.role === AdviceArgumentRole.Activity || argument?.role === AdviceArgumentRole.Time) &&
-          argument.relation) conditionTiming = argument;
+      if (argument?.role === AdviceArgumentRole.Activity && argument.relation ||
+          argument?.role === AdviceArgumentRole.Time && (argument.relation || argument.clockAlternatives?.length ||
+            argumentEventTiming(argument) ||
+            argument.normalized && /^(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?$/.test(argument.normalized)))
+        conditionTiming = argument;
       else (sourceExtensions ??= []).push(field);
       break;
     }

@@ -1,5 +1,5 @@
 import { recurringEventLabels } from "../../locale-realization";
-import { canPlanNativeUnification, nativeDependencyOptions } from "../native-unification-context";
+import { canPlanNativeUnification } from "../native-unification-context";
 import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
 import { ingredientUnitPeriod } from "./product-strength";
@@ -12,10 +12,11 @@ import { selectedWithholdingDaughter, terminalWithholdingClock } from "./conditi
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
-import { combineSigns, unifySynsem } from "../unification";
-import { durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
+import { combineSigns, directRepeatAmount, unifySynsem } from "../unification";
+import { isLocalRepeatEvent } from "../cadence-argument";
+import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
-import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
+import { medicationPurposeEnd, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isMedicationAdministrationAdvice, realizeSelectedInstructionAction } from "../../instruction-graph";
@@ -91,6 +92,7 @@ import {
   HpsgClauseContext,
   activityConceptAt,
   activityEventNominalAt,
+  timedActivityNominalAt,
   administrationWindowTemplateAt,
   maximumCountLeadAt,
   medicationAmountAt,
@@ -106,7 +108,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -118,12 +120,39 @@ const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
 const CLOCK_COMPLEMENT_RULE = timeOfDayRule();
 const SCHEDULE_COMPLEMENT_RULES = [countAndDurationRule(), compactIntervalRule()];
 const COURSE_END_COMPLEMENT_RULE = openEndedScheduleRule();
+const CALENDAR_COMPLEMENT_RULE = calendarDateListRule();
 const EVENT_COMPLEMENT_RULE = eventTimingPhraseRule();
 const DIRECT_TIME_COMPLEMENT_RULE = timingLexicalRule();
 const CADENCE_COMPLEMENT_RULES = [
   DIRECT_TIME_COMPLEMENT_RULE, cadenceFirstFrequencyRule(), countFrequencyRule(),
   separatedIntervalRule(), compactIntervalRule()
 ];
+
+/** A counted cadence can select a resolved calendar restriction
+ * before either combines with the measured administration. Keep
+ * the two actual daughters and their separate source ranges. */
+export function completeIndicatedCadence(context: HpsgClauseContext, cadence: HpsgSign): HpsgSign | undefined {
+  const edge = cadence.span.end, before = context.tokens[cadence.span.start - 1];
+  if (!before || !context.dateSpans?.length || edge >= context.limit ||
+      !cadence.synsem.head.schedule?.period || !context.dateSpans.some(date =>
+        date.start === context.tokens[edge].sourceStart && date.explicitLead &&
+        date.relation === "event" && !date.unresolved)) return;
+  const action = selectedActionValenceAt(context, before.sourceStart, before.sourceEnd);
+  // A procedure may accept an Amount without defining a Dose.
+  // Such an action selects the cadence, date and manner separately.
+  const dose = action?.dose;
+  if (!action || action.frame.span.end !== before.sourceEnd || !dose?.unit ||
+      dose.attachmentClass !== "administration" ||
+      dose.actionBinding?.argument.span?.end !== before.sourceEnd) return;
+  const dates = CALENDAR_COMPLEMENT_RULE.match(context, edge);
+  if (dates.length !== 1 || !dates[0].synsem.head.schedule?.calendarEvents?.length ||
+      !isExplicitPrnClauseLead(context.tokens, dates[0].span.end, context.state.consumed)) return;
+  const indications = prnAt(context, dates[0].span.end);
+  const prn = indications.length === 1 && indications[0].synsem.valence.prn;
+  if (!prn || !prn.enabled || prn.conditional) return;
+  const dated = combineSigns(cadence, dates[0], context.deps, "hpsg.cx.schedule.dated-cadence");
+  return dated && combineSigns(dated, indications[0], context.deps, "hpsg.cx.schedule.indicated-cadence");
+}
 
 /** A coordinated negative location has an omitted governor. The actual Site
  * daughter is retained while its prior selected action remains an obligation. */
@@ -1053,6 +1082,40 @@ function unresolvedRepeatPosition(context: HpsgClauseContext, frame: AdviceFrame
     !isExplicitPrnClauseLead(parts, tail, context.state.consumed) && unresolvedAdministrationTailAt(context, tail);
 }
 
+/** A measured Repeat with a complete local Event and its own
+ * explicit indication cannot also discharge that Event outside
+ * its direct nominal. The complete procedure still selects the
+ * actual PRN daughter. A dose-defining provider may instead open
+ * an independently scheduled administration. */
+function indicatedMeasuredPosition(
+  context: HpsgClauseContext, frame: AdviceFrame, nominal: HpsgSign
+): boolean {
+  const [object, time] = frame.args;
+  if (frame.args.length !== 2 || frame.predicate.semanticClass !== "repeat" ||
+      frame.force !== AdviceForce.Sequence || frame.modality ||
+      object.role !== AdviceArgumentRole.Object || object.span?.end !== context.tokens[nominal.span.end - 1].sourceEnd ||
+      time.span?.end !== frame.span.end || !isLocalRepeatEvent(time)) return false;
+  // A governor can introduce the Event. A preceding measure or
+  // any other intervening material still needs a separate daughter.
+  let end = nominal.span.end;
+  if (time.span.start !== context.tokens[end]?.sourceStart &&
+      (!time.relation || time.span.start !== context.tokens[end + 1]?.sourceStart ||
+        resolveActionRelationSurface(normalizeTokenLower(context.tokens[end])) !== time.relation)) return false;
+  while (end < context.limit && context.tokens[end].sourceEnd <= frame.span.end) {
+    if (context.state.consumed.has(context.tokens[end].index)) return false;
+    end++;
+  }
+  if (end >= context.limit || context.tokens[end - 1].sourceEnd !== frame.span.end ||
+      PRN_STANDALONE_REASON_LEADS.has(normalizeTokenLower(context.tokens[end])) ||
+      !isExplicitPrnClauseLead(context.tokens, end, context.state.consumed) ||
+      !directRepeatAmount(frame, nominal, context.deps)) return false;
+  const readings = prnAt(context, end);
+  return readings.length > 0 && readings.every(sign => {
+    const indication = sign.synsem.valence.prn;
+    return indication?.enabled && !indication.conditional && indication.instructionArguments?.length === 1;
+  });
+}
+
 function matchProceduralActionAt(
   context: HpsgClauseContext,
   start: number,
@@ -1196,9 +1259,23 @@ function matchProceduralActionAt(
           synsem: { head: {}, valence: { instructionActions: [frame] }, cont: { clauseKind: "administration" } },
           score: 8 + head.length
         });
-        signs.push(actionHead);
-        if (durationOwner?.frame === frame) {
-          const nominal = directActionNominalSign(context, actionHead, durationOwner, frame);
+        const nominal = durationOwner?.frame === frame
+          ? directActionNominalSign(context, actionHead, durationOwner, frame) : undefined;
+        // A counted procedure selects the entire direct nominal before
+        // its local time. Exposing the verb alone would let the nominal's
+        // count unify as a bare medication dose. A measured Amount keeps
+        // its own analysis, including units supplied by a provider.
+        const counted = nominal && frame.predicate.semanticClass === "repeat" &&
+          !frame.modality && !durationOwner?.dose?.actionBinding &&
+          countedProcedureObject(context.tokens, actionHead.span.end, nominal.span.end, context.options) &&
+          frame.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.relation &&
+            arg.span?.start === context.tokens[actionHead.span.end].sourceStart &&
+            arg.span.end === context.tokens[nominal.span.end - 1].sourceEnd) &&
+          frame.args.some(arg => arg.span && arg.span.start >= context.tokens[nominal.span.end - 1].sourceEnd &&
+            isLocalRepeatEvent(arg)) &&
+          !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount);
+        if (!nominal || head.definition.definesDose || !indicatedMeasuredPosition(context, frame, nominal)) {
+          if (!counted) signs.push(actionHead);
           if (nominal) signs.push(nominal);
         }
       }
@@ -2614,7 +2691,44 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // prose fallback can turn a repeated head into detached advice.
     if (isExplicitPrnClauseLead(context.tokens, cursor, context.state.consumed) &&
         prnAt(context, cursor).length) return [];
+    // A licensed reason can select a timed Repeat across the same
+    // delimiter as an overt PRN. It cannot also head opaque advice.
+    if (consumed.length === 1 && PRN_STANDALONE_REASON_LEADS.has(firstBodyLower) &&
+        start > 0 && !registeredAdvice &&
+        prnAt(context, cursor).some(sign => sign.synsem.valence.prn?.instructionArguments?.length)) {
+      let boundaries: Map<number, number> | undefined;
+      for (const frame of getProceduralFrames(context)) {
+        if (frame.predicate.semanticClass !== "repeat" || frame.span.end > context.tokens[start - 1].sourceEnd) continue;
+        if (frame.span.end === context.tokens[start - 1].sourceEnd) {
+          if (frame.args.some(arg => arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration ||
+              arg.role === AdviceArgumentRole.Activity && arg.relation)) return [];
+          continue;
+        }
+        // The complete measured Activity can be a separate daughter
+        // between this exact Repeat and the indication.
+        if (!boundaries) {
+          boundaries = new Map();
+          for (let i = 0; i < start; i++) boundaries.set(context.tokens[i].sourceEnd, i + 1);
+        }
+        const edge = boundaries.get(frame.span.end);
+        if (edge === undefined) continue;
+        const offset = eventOffsetQuantityAt(context, edge);
+        const activity = offset && semanticActivityWindowAt(context, offset.next, true);
+        if (offset && activity && offset.next + activity.tokens.length === start) return [];
+      }
+    }
     const bodyRelation = resolveActionRelationSurface(firstBodyLower);
+    if (!selectedFrame && bodyRelation === AdviceRelation.For) {
+      const end = medicationPurposeEnd(context, cursor);
+      if (end !== undefined && (!startsTypedAdministrationComplement(context, end) || medicationAmountAt(context, end)) &&
+          !ROUTE_COMPLEMENT_RULE.match(context, cursor).length) {
+        const nominal = context.tokens.slice(cursor, end);
+        const range = rangeFromTokens(nominal)!;
+        if (!sourceRangeOverlapsContextDate(context, range.start, range.end) &&
+            !resolveMedicationInstructionConcept(context.state.input.slice(range.start, range.end), context.options))
+          return [opaqueSourceInstruction(context, nominal, consumed)];
+      }
+    }
     const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
       !relationHasGrammarFeature(bodyRelation, "durationLead") && eventOffsetQuantityAt(context, cursor);
     if (boundedTemporalNominal && isScheduleLead(context, cursor)) return [];
@@ -2924,7 +3038,6 @@ function selectedInstructionTimes(
   const directive = intrinsicActionDirective(frame);
   if (!directive || directive.explicit || frame.modality || frame.polarity ||
       frame.force !== AdviceForce.Sequence || !canPlanNativeUnification(context.deps)) return;
-  if (!nativeDependencyOptions(context)) return;
   // A guard or further complement can still select an open instructional
   // body. Only close it at its own source boundary or a separate Action.
   if (start && (start < 2 || !isInstructionSeparator(context, start - 1) ||
@@ -3223,6 +3336,25 @@ function matchLicensedInstructionBody(
       if (!token || context.state.consumed.has(token.index) ||
           selectedComplementEnd !== undefined && token.sourceEnd > selectedComplementEnd) {
         break;
+      }
+      // The nominal Activity can own its own time inside an opaque
+      // purpose. Keep any independent dose, directive or cadence outside.
+      if (unresolvedSeparatedBody && bodyTokens.length && !opaqueNegative &&
+          resolveActionRelationSurface(normalizeTokenLower(token), ["temporal"]) === AdviceRelation.For) {
+        const noun = timedActivityNominalAt(context, cursor + 1);
+        if (noun && !startsTypedAdministrationComplement(context, noun.end)) {
+          const next = noun.end < context.limit ? context.tokens[noun.end] : undefined;
+          if (!next || isPunctuation(normalizeTokenLower(next)) || isScheduleLead(context, noun.end) ||
+              coordinationConnectorKind(normalizeTokenLower(next)) !== "unknown" ||
+              opaqueTimeEnd(context, noun.end, undefined) || intrinsicConditionMarkerAt(context, noun.end) ||
+              isExplicitPrnClauseLead(context.tokens, noun.end, context.state.consumed)) {
+            const nominal = bodyTokens.concat(context.tokens.slice(cursor, noun.end));
+            const range = rangeFromTokens(nominal)!;
+            if (!sourceRangeOverlapsContextDate(context, range.start, range.end) &&
+                !resolveMedicationInstructionConcept(context.state.input.slice(range.start, range.end), context.options))
+              return [opaqueSourceInstruction(context, nominal, consumed)];
+          }
+        }
       }
       // An opaque nominal can comprise several words. At its actual
       // coordinator, preserve the same Activity valence as a single noun.

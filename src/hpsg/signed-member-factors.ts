@@ -1,0 +1,785 @@
+import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
+import type { HpsgClauseContext } from "./rule-context";
+import type { HpsgSign, HpsgSynsem } from "./signature";
+import { type ClinicalMemberInput, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
+
+import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { type HpsgEventNominal, isCalendarGovernor, selectedEventNominalOrigin } from "./event-constituents";
+import { equalEventComplement } from "./native-relation-admission";
+
+export type ActivityPair = { right: AdviceFrame; event: TextRange; marker: TextRange };
+
+// The Event of a coordinated administration may remain on the compound
+// instead of selecting the terminal Action alone. Require its actual
+// Site, overt conjunct and Event source on that same signed member.
+export function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: number,
+  pair?: ActivityPair, alternative?: { right: AdviceFrame; marker: TextRange }): boolean {
+  const site = s.valence.site?.actionOwner, binding = s.head.dose?.actionBinding;
+  if (!site || selectedActionOrigin(site) !== owner) return false;
+  const joined = s.valence.instructionCoordinations?.some(link => {
+    if (link.implicit) return false;
+    if (link.coordination === "disjunction") return alternative &&
+      selectedActionOrigin(link.left) === owner && selectedActionOrigin(link.right) === alternative.right &&
+      link.sourceRange.start === alternative.marker.start && link.sourceRange.end === alternative.marker.end;
+    return link.coordination === "conjunction" && (selectedActionOrigin(link.right) === owner ||
+      !!pair && selectedActionOrigin(link.left) === owner && selectedActionOrigin(link.right) === pair.right &&
+      link.sourceRange.start === pair.marker.start && link.sourceRange.end === pair.marker.end &&
+      s.cont.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === pair.right &&
+        e.source.start === pair.event.start && e.source.end === pair.event.end));
+  });
+  // A scheduled Event can also be local to the administration that
+  // takes the prepared Amount and the selected direct object together.
+  const administered = binding?.preparation && binding.administration &&
+    selectedActionOrigin(binding.administration) === owner && s.head.method &&
+    selectedActionOwnsMethod(owner, s.head.method);
+  return !!s.cont.eventSelections?.some(event => !event.owner &&
+    event.source.start === start && event.source.end === end &&
+    (joined || administered && event.representation === "schedule"));
+}
+
+/** A dependency is its own parse-local key. The token extent excludes
+ * the introductory marker. The group is the first signed input, not a
+ * copy of its alternatives. */
+export interface SignedMemberDependency {
+  readonly start: number;
+  readonly end: number;
+  readonly owner: AdviceFrame;
+  readonly mark?: HpsgSign;
+  readonly reference?: HpsgSign;
+  readonly nominals?: readonly HpsgEventNominal[];
+  readonly event?: HpsgSign;
+  readonly course?: HpsgSign;
+  readonly elapsed?: { owner: AdviceFrame; duration: HpsgSign };
+  readonly kind: ClinicalMemberInput["link"];
+  readonly group: ClinicalMemberInput;
+  readonly input: ClinicalMemberInput;
+}
+
+export interface SignedArgumentSpan {
+  readonly lexical?: HpsgSign;
+  readonly selector?: HpsgSign;
+  readonly nominal?: HpsgSign;
+  readonly slots?: HpsgSign["selectedScheduleDaughters"];
+  readonly start: number;
+  readonly end: number;
+  readonly owner?: AdviceFrame;
+  readonly event?: HpsgSign;
+}
+
+type Obligation = SignedMemberDependency | SignedArgumentSpan;
+
+export interface SignedMemberPosition {
+  readonly left?: Obligation;
+  readonly right?: Obligation;
+}
+
+export interface SignedMemberFactors {
+  readonly dependencies: readonly Obligation[];
+  suppliedBy(operands: readonly HpsgSign[]): boolean;
+  readonly lexical?: readonly (SignedMemberDependency | undefined)[];
+  project(sign: HpsgSign): SignedMemberPosition | undefined;
+  conflict(left: HpsgSign, right: HpsgSign): Obligation | undefined;
+  missing(root: HpsgSign): Obligation | undefined;
+  unmet(root: HpsgSign, visit: (key: Obligation) => void): void;
+}
+
+function realizes(dep: SignedMemberDependency, actual: HpsgSynsem): boolean {
+  const { input, course } = dep;
+  if (course && course.span.end > input.end &&
+      !realizesClinicalDaughter(course.synsem, actual, dep.owner, true, false)) return false;
+  for (const d of input.daughters) {
+    if (dep.elapsed && d === input.time) {
+      const { owner, duration } = dep.elapsed;
+      const argument = duration.synsem.valence.nominalArgument!;
+      const wanted = d.synsem.cont.eventSelections![0].daughters[0];
+      const ok = actual.cont.eventSelections?.some(e => {
+        const child = e.daughters[0], nominal = child.nominal;
+        const frames = nominal.actionSynsem?.valence.instructionActions;
+        return e.start === d.span.start && e.end === dep.end && e.daughters.length === 1 &&
+          e.owner && selectedActionOrigin(e.owner) === dep.owner && child.relation === wanted.relation &&
+          nominal.kind === "activity" && nominal.start === wanted.nominal.start && nominal.end === dep.end &&
+          frames?.length === 1 && selectedActionOrigin(frames[0]) === owner && frames[0].args.indexOf(argument) >= 0;
+      });
+      if (!ok) return false;
+      continue;
+    }
+    if (realizesClinicalDaughter(d.synsem, actual, input.owner, true, false, input.calendarList ? "dayOfWeek" : undefined)) continue;
+    const event = d === input.time && d.synsem.cont.eventSelections?.[0];
+    if (!event || !input.owner || event.daughters.length !== 1 ||
+        !conjunctEvent(actual, input.owner, event.source.start, event.source.end) ||
+        !actual.cont.eventSelections?.some(e => !e.owner && e.start === event.start && e.end === event.end &&
+          e.daughters.length === 1 && equalEventComplement(event.daughters[0], e.daughters[0]))) return false;
+  }
+  return true;
+}
+
+/** Only consecutive, separately headed arguments enter the join. A gap,
+ * an elided governor or a shared argument leaves its incident edge open.
+ * A conflict names the unmet obligation, never a permanent exclusion. */
+export function signedMemberFactors(context: HpsgClauseContext,
+  inputs: readonly ClinicalMemberInput[], starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
+  courseAt: (start: number) => HpsgSign | undefined,
+  prefix?: readonly SignedArgumentSpan[]): SignedMemberFactors {
+  // A free locative marker may compete with a Site. A selected
+  // nominal with the same source still witnesses its Action argument.
+  function open(input: ClinicalMemberInput) {
+    if (!input.openSite) return false;
+    for (const d of input.daughters) {
+      const site = d.synsem.valence.site?.range;
+      if (site && input.owner?.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+          arg.span?.end === site.end && arg.span.start >= context.tokens[d.span.start].sourceStart)) return false;
+    }
+    return true;
+  }
+  const dependencies: SignedMemberDependency[] = [];
+  const lexical: (SignedMemberDependency | undefined)[] = [];
+  const inside: (SignedMemberDependency | undefined)[] = [];
+  const before: (SignedMemberDependency | undefined)[] = [];
+  const after: (SignedMemberDependency | undefined)[] = [];
+  const local: ({ dep: SignedMemberDependency; prefix: number; end: number } | undefined)[] = [];
+  const argumentsAt: ({ end: number; shared?: boolean; dep: SignedMemberDependency } | undefined)[] = [];
+  const governors: ({ start: number; calendar: boolean; dep: SignedMemberDependency } | undefined)[] = [];
+  function record(input: ClinicalMemberInput, dep: SignedMemberDependency) {
+    // A governed nominal first combines with its own head. In a
+    // shared schedule the outer governor can also take the entire list.
+    for (let i = 1; i < input.daughters.length; i++) {
+      const d = input.daughters[i], prior = input.daughters[i - 1];
+      const governed = prior.type === "connector-sign" && !prior.synsem.cont.coordinationMarker &&
+        d.synsem.head.schedule?.dayOfWeek?.length;
+      if (input.calendarList && prior.synsem.cont.coordinationMarker && input.time &&
+          d.span.end === input.time.span.start) {
+        // When the last weekday supplies a local Clock, keep both
+        // actual daughters of the marked operand before extending left.
+        argumentsAt[prior.span.start] = argumentsAt[d.span.start] = { end: input.time.span.end, dep };
+      }
+      if (governed || prior.synsem.head.method && d.synsem.head.dose?.actionBinding) {
+        governors[d.span.start] = { start: prior.span.start, calendar: !!governed, dep };
+        const shared = !!governed && dep.input.sharedSchedule && !input.antecedent && d.span.end < input.end;
+        if (!governed || d.span.end === input.end || input.antecedent || shared)
+          argumentsAt[d.span.start] = { end: d.span.end, shared, dep };
+        if (governed && (d.span.end === input.end ||
+            input.calendarList && input.time && input.time.span.end <= prior.span.start &&
+              input.daughters[input.daughters.length - 1].synsem.head.schedule?.dayOfWeek?.length))
+          argumentsAt[prior.span.start] = { end: input.end, dep };
+        if (shared) argumentsAt[prior.span.start] = { end: dep.end, shared, dep };
+      }
+    }
+    for (const d of input.daughters) if (!d.prohibitedAlternative && !(dep.elapsed && (d === input.time || d.synsem.valence.site)) &&
+        !d.selectedScheduleDaughters?.some(slot => slot.span.start < d.span.end)) {
+      // A measured Event still needs its Measure and the signed
+      // complement to meet. Their shared boundary is a live join.
+      const boundary = d === input.time && d.synsem.head.schedule?.offset !== undefined
+        ? d.synsem.cont.eventSelections?.[0]?.daughters[0]?.quantity?.next : undefined;
+      if (boundary !== undefined && d.span.start < boundary && boundary < d.span.end) {
+        governors[boundary] = { start: d.span.start, calendar: false, dep };
+        argumentsAt[boundary] = argumentsAt[d.span.start] = { end: d.span.end, dep };
+      }
+      for (let i = d.span.start + 1; i < d.span.end; i++) if (i !== boundary) lexical[i] = dep;
+    }
+  }
+  // A bare Activity remains a possible noun. If the only following
+  // argument is a nominal Duration selected by its verbal reading,
+  // that Action must be completed before the Event can close.
+  function elapsedActivity(input: ClinicalMemberInput) {
+    const { time, end } = input, row = starts[end];
+    if (!time || time.span.end !== end || !input.owner || input.antecedent || input.groupBound ||
+        row?.length !== 1) return;
+    const duration = row[0].sign, argument = duration?.synsem.valence.nominalArgument;
+    if (duration?.type !== "procedure-duration-sign" || argument?.role !== AdviceArgumentRole.Duration ||
+        !argument.quantity || duration.warnings?.length) return;
+    const event = time.synsem.cont.eventSelections?.[0], nominal = event?.daughters[0].nominal;
+    if (event?.daughters.length !== 1 || nominal?.kind !== "activity" || nominal.end !== end) return;
+    let owner: AdviceFrame | undefined;
+    for (const { sign } of starts[nominal.start] ?? []) {
+      if (sign?.type !== "method-sign" || sign.span.end !== end) continue;
+      const actions = sign.synsem.valence.instructionActions;
+      if (actions?.length !== 1 || actions[0].args.indexOf(argument) < 0) continue;
+      const selected = selectedActionOrigin(actions[0]);
+      if (owner && owner !== selected) return;
+      owner = selected;
+    }
+    if (owner) return { owner, duration };
+  }
+  function add(index: number, group: ClinicalMemberInput) {
+    const input = inputs[index], next = inputs[index + 1];
+    const { start, owner, time, groupBound } = input;
+    // A signed duration inside two overt alternative boundaries is
+    // local to the selected branch. A final modifier can still range
+    // over the entire choice. A gap or a borrowed Amount remains open.
+    let end = input.end, course = groupBound;
+    if (owner && !course && input.link === "alternative" && input.marker && !input.antecedent &&
+        next?.link === "alternative" && next.marker && next.marker.span.start > end &&
+        next.start === next.marker.span.end && next.owner && owner !== next.owner &&
+        !next.antecedent && !open(next) && next.time) {
+      const bound = courseAt(end);
+      if (bound && bound.span.end === next.marker.span.start) {
+        const source = bound.synsem.valence.temporal!.durations![0].sourceRange;
+        (context.clinicalCache.internalAlternativeCourses ??= new Map())
+          .set(source.start, { owner, end: source.end });
+        course = bound;
+        end = bound.span.end;
+      }
+    }
+    const elapsed = course ? undefined : elapsedActivity(input);
+    if (elapsed) end = elapsed.duration.span.end;
+    const mark = input.marker && input.link !== "adjacent" ? input.marker : undefined;
+    const dep: SignedMemberDependency = { start, end, owner: owner ?? input.antecedent!.owner!, mark, event: time,
+      course, elapsed, kind: mark ? input.link : group === input ? undefined : "adjacent", group, input };
+    dependencies.push(dep);
+    record(input, dep);
+    before[mark ? mark.span.start : start] = after[end] = dep;
+    for (let i = mark ? mark.span.start + 1 : start + 1; i < end; i++) inside[i] = dep;
+    return dep;
+  }
+  function eventNominal(input: ClinicalMemberInput): HpsgEventNominal | undefined {
+    const time = input.time;
+    if (!time || time.span.end !== input.end || time.synsem.head.schedule?.when?.length !== 1) return;
+    const event = time.synsem.cont.eventSelections?.[0];
+    if (event?.daughters.length === 1 && event.daughters[0].nominal.event) return event.daughters[0].nominal;
+    let noun: HpsgEventNominal | undefined;
+    for (const { sign } of starts[time.span.start] ?? []) {
+      const syntax = sign?.synsem.cont.eventSyntax;
+      if (!sign || syntax?.kind !== "nominal" || !syntax.nominal.event || sign.span.end !== input.end) continue;
+      if (noun) return;
+      noun = syntax.nominal;
+    }
+    return noun;
+  }
+  let prior: SignedMemberDependency | undefined;
+  for (let i = 0; i < inputs.length; i++) {
+    const a = inputs[i - 1], b = inputs[i];
+    if (b.prohibition) {
+      add(i, b);
+      continue;
+    }
+    // A single administration can contain a coordinated Calendar.
+    // The signed weekdays and their coordinator constrain one Time.
+    if (inputs.length === 1 && b.calendarList && b.start === 0 && b.owner && b.time &&
+        !b.marker && !prefix && !open(b)) {
+      add(i, b);
+      continue;
+    }
+    if (!a || a.prohibition) continue;
+    const donor = b.antecedent;
+    // A disjunction with an unresolved left operand can carry its
+    // polarity over the whole right predicate. Its clocks can then
+    // fill a single coordinated action instead of separate doses.
+    if (donor && a.link === "alternative" && prior?.input !== a) continue;
+    // A temporal head can select a measured Action with one coordinated
+    // Time argument. Keep the real Amount and Clocks together until the
+    // Event has selected its Action. An unmet selection stays on demand.
+    if (donor === a && donor.owner && donor.eventGovernor && a.time?.synsem.valence.temporal?.clocks?.length &&
+        b.link === "alternative" && b.time?.synsem.valence.temporal?.clocks?.length) {
+      const reference = donor.eventGovernor, start = reference.span.start;
+      const firstIndex = i - 1;
+      let end = b.end;
+      while (inputs[i + 1]?.antecedent === donor && inputs[i + 1].link === "alternative" &&
+          inputs[i + 1].time?.synsem.valence.temporal?.clocks?.length) end = inputs[++i].end;
+      const dep: SignedMemberDependency = { start, end, reference, kind: undefined, owner: donor.owner, group: donor, input: inputs[i] };
+      dependencies.push(dep);
+      before[start] = after[end] = dep;
+      for (let j = start + 1; j < end; j++) inside[j] = dep;
+      for (let j = firstIndex; j <= i; j++) record(inputs[j], dep);
+      prior = undefined;
+      continue;
+    }
+    // A signed time may select the preceding measured head. Keep
+    // that identity on each dependent position, even when several
+    // successive positions select the same original governor.
+    const shared = donor?.owner && (donor === a || donor === a.antecedent && prior?.input === a) &&
+      (!b.owner || b.owner === donor.owner) && donor.daughters.some(d => d.synsem.head.dose?.unit);
+    if ((!shared && (!a.owner || !b.owner || a.owner === b.owner || a.antecedent || b.antecedent)) ||
+        !a.time || !b.time || open(a) || open(b)) continue;
+    const boundary = b.marker?.span.start ?? b.start;
+    const end = prior?.input === a ? prior.end : a.end === boundary ? a.end :
+      elapsedActivity(a)?.duration.span.end;
+    if (end !== boundary) continue;
+    if (b.marker) {
+      if (b.start !== b.marker.span.end ||
+          b.link !== "coordination" && b.link !== "alternative" && b.link !== "independent" && b.link !== "sequence")
+        continue;
+    } else if (b.link && b.link !== "adjacent") continue;
+    // An alternative bare Event can share the first Event's governor.
+    // Keep its actual coordinated nominal complement on one Action.
+    const firstNominal = shared && donor === a && !a.marker && b.link === "alternative" && b.marker && eventNominal(a);
+    if (firstNominal && a.owner) {
+      const start = a.time.span.start, nominals = [firstNominal];
+      let j = i, end = a.end;
+      while (j < inputs.length) {
+        const m = inputs[j], noun = eventNominal(m);
+        if (!noun || m.antecedent !== a || m.link !== "alternative" || m.daughters.length !== 1 ||
+            m.marker?.span.start !== end || m.start !== m.marker.span.end ||
+            noun.start !== m.start || noun.end !== m.end) break;
+        nominals.push(noun);
+        end = m.end;
+        j++;
+      }
+      if (j === inputs.length) {
+        const dep: SignedMemberDependency = { start, end, owner: a.owner, group: a, input: b,
+          nominals, kind: "alternative" };
+        dependencies.push(dep);
+        record(a, dep);
+        argumentsAt[start] = { end, dep };
+        for (let k = i; k < j; k++) {
+          const m = inputs[k];
+          argumentsAt[m.marker!.span.start] = { end: m.end, dep };
+          record(m, dep);
+        }
+        before[start] = after[end] = dep;
+        for (let k = start + 1; k < end; k++) inside[k] = dep;
+        break;
+      }
+    }
+    if (b.sharedSchedule && shared && donor?.owner) {
+      // This boundary joins arguments within one signed schedule.
+      // It does not introduce a second administration link.
+      const dep: SignedMemberDependency = {
+        start: a.start, end: b.end, owner: donor.owner, kind: undefined, group: a, input: b
+      };
+      dependencies.push(dep);
+      after[a.end] = dep;
+      for (const input of [a, b]) {
+        const from = input.marker?.span.start ?? input.start;
+        const span = { dep, prefix: donor.time!.span.start, end: input.time!.span.end };
+        for (let j = from + 1; j <= input.end; j++) local[j] = span;
+      }
+      record(a, dep);
+      record(b, dep);
+      prior = dep;
+      continue;
+    }
+    if (prior?.input !== a) prior = add(i - 1, a);
+    prior = add(i, prior.group);
+  }
+
+  const first = dependencies[0];
+  const nested = prefix?.[0]?.lexical ? prefix : undefined;
+  const argumentsBefore = nested || prefix?.[0]?.slots || !inputs.length || first?.input === inputs[0] ? prefix : undefined;
+  const coordinated = !nested && !inputs.length && argumentsBefore && !argumentsBefore[0]?.slots;
+  const finalEvent = coordinated && argumentsBefore ? argumentsBefore[argumentsBefore.length - 1] : undefined;
+  const interior: (SignedArgumentSpan | undefined)[] = [];
+  const ends: (SignedArgumentSpan | undefined)[] = [];
+  const begins: (SignedArgumentSpan | undefined)[] = [];
+  if (argumentsBefore) for (const arg of argumentsBefore) {
+    ends[arg.end] = begins[arg.start] = arg;
+    for (let i = arg.start + 1; i < arg.end; i++) interior[i] = arg;
+  }
+  const through: number[] = [];
+  const selected: (SignedArgumentSpan | undefined)[] = [];
+  const consequent = nested && inputs[0];
+  let exposed: SignedArgumentSpan | undefined;
+  if (nested) {
+    // The inner Activity ends with the smallest enclosing procedure,
+    // before its outer coordination or the final administration.
+    let edge = 0;
+    for (let i = nested.length - 1; i >= 0; i--) {
+      const arg = nested[i];
+      if (!nested[i + 1]?.selector) edge = arg.end;
+      through[arg.start] = edge;
+      if (arg.selector) selected[arg.selector.span.start] = arg;
+      else if (!exposed && arg.nominal) exposed = arg;
+    }
+  }
+  const head = argumentsBefore?.[0], next = argumentsBefore?.[1];
+  // An independently measured transfer supplies its Destination.
+  // The next overt Action starts a separate recipient group. A signed
+  // connector can introduce that group before its first Site closes.
+  const transfer = next?.owner && head?.owner?.args.some(a => a.role === AdviceArgumentRole.Amount) &&
+    head.owner.args.some(a => a.role === AdviceArgumentRole.Destination) ? head : undefined;
+  const last = dependencies[dependencies.length - 1];
+  // A material selected by the preparation or a negative instruction
+  // accompanies the full alternative group. A positive Site instead
+  // starts its own recipient group after the measured transfer.
+  const warning = next?.owner?.polarity === AdvicePolarity.Negate ? next : undefined;
+  const common = transfer && last.kind === "alternative" && first.kind === "coordination" &&
+    (warning || next?.owner?.args.some(a => a.role === AdviceArgumentRole.Substance)) ? first.mark : undefined;
+  const origin = common ? first.start : transfer ? next!.start : 0;
+  // A final shared bound joins its complete recipient group. An
+  // intervening separator starts a fresh group after the transfer.
+  const sharedBound = transfer && !common && courseAt(last.end)?.span.end === context.limit;
+  function bears(s: HpsgSynsem, arg: SignedArgumentSpan) {
+    const slots = arg.slots;
+    if (slots) return s.valence.instructionActions?.some(a => a.polarity === AdvicePolarity.Negate &&
+      selectedActionOrigin(a) === arg.owner && slots.every(slot => a.args.some(x =>
+        x.role === AdviceArgumentRole.Time && x.span &&
+        x.span.start <= slot.sourceRange.start && x.span.end >= slot.sourceRange.end)));
+    if (arg.owner) return s.valence.instructionActions?.some(a => selectedActionOrigin(a) === arg.owner);
+    return s.cont.eventSelections?.some(e => e.start === arg.start && e.end === arg.end);
+  }
+
+  // A complete operand must retain the actual signed Action arguments.
+  // Inspect only the incident member. An interior prefix was checked at
+  // its own join, and is revalidated at final selection.
+  function fulfilled(s: HpsgSign, dep: SignedMemberDependency, first: boolean) {
+    const u = s.synsem.cont.utterance;
+    const actual = u ? u.members[first ? 0 : u.members.length - 1]?.synsem : s.synsem;
+    return !!actual && realizes(dep, actual);
+  }
+  function pending(s: HpsgSign, dep: SignedMemberDependency) {
+    const p = s.synsem.cont.utterance?.pending;
+    const span = dep.mark!.span;
+    return p && p.kind === dep.kind && !p.condition &&
+      p.sourceRange.start === context.tokens[span.start].sourceStart &&
+      p.sourceRange.end === context.tokens[span.end - 1].sourceEnd;
+  }
+  // Unary partition. The same class can be posted once for any number
+  // of readings and used at either end. No pair table is constructed.
+  const classes = new Map<Obligation | undefined, Map<Obligation | undefined, SignedMemberPosition>>();
+  const positions = new WeakMap<HpsgSign, SignedMemberPosition>();
+  function selectedReference(s: HpsgSynsem, dep: SignedMemberDependency) {
+    return s.cont.eventSelections?.some(e => e.start === dep.start && e.end === dep.end &&
+      e.daughters.some(d => d.nominal?.action && selectedActionOrigin(d.nominal.action) === dep.owner));
+  }
+  function project(s: HpsgSign) {
+    const { start, end } = s.span;
+    if (start !== consequent?.start && !local[end] && !local[start] && !argumentsAt[start] && !governors[end] && !lexical[start] && !lexical[end] &&
+        !interior[start] && !interior[end] && !begins[start] && !begins[end] && !ends[start] && !ends[end] &&
+        !inside[start] && !inside[end] && !after[start] && !after[end] && !before[start] && !before[end]) return;
+    const known = positions.get(s);
+    if (known) return known;
+    let left: Obligation | undefined, right: Obligation | undefined;
+    const l = inside[end], r = inside[start];
+    if (l?.nominals && start < l.start) left = l;
+    if (r?.nominals) {
+      // Each alternative supplies one signed nominal to its own
+      // coordinator. Only the growing Event can take a further tail.
+      const syntax = s.synsem.cont.eventSyntax;
+      if (syntax?.kind !== "connector") left = r;
+      if (end > r.end || syntax?.kind !== "nominal" && syntax?.kind !== "tail") right = r;
+    }
+    if (l?.reference && start < l.start) left = right = l;
+    if (r?.reference && end > r.end) left = right = r;
+    const close = after[end], open = before[start];
+    if (close?.reference && (start > close.start || start === close.start && !selectedReference(s.synsem, close))) left = close;
+    if (open?.reference && (end < open.end || end === open.end && !selectedReference(s.synsem, open))) right = open;
+    if (after[end]?.input.sharedSchedule && start > after[end]!.group.time!.span.start) left = after[end];
+    if (after[end]?.input.prohibition && start > after[end]!.start) left = after[end];
+    if (l?.input.prohibition) {
+      const head = l.input.daughters[0];
+      if (start < l.start && s !== l.mark ||
+          start > l.start && end >= l.input.prohibition[start - l.start] ||
+          !head.prohibitedAlternative && end > l.start && end < head.span.end) left = l;
+    } else if (l) {
+      const edge = l.mark?.span.start ?? l.start;
+      if (l.mark && start < edge && (l.group !== l.input || end !== l.start || start > origin && s.synsem.valence.instructionActions?.length) ||
+          l.mark && start === edge && end === l.start && s !== l.mark ||
+          l.mark && start === edge && end > l.start && !pending(s, l)) left = l;
+    } else if (after[end] && (before[end] || after[end]!.input.calendarList)) {
+      // A coordinated Calendar belongs to the Action that selected
+      // it. Attach the complete member before extending to the right.
+      // An independent reading can still request the suffix alone.
+      const prev = after[end]!;
+      if (!prev.input.prohibition && (start > prev.group.start || prev.group.marker && start > origin ||
+          !fulfilled(s, prev, false))) left = prev;
+    }
+    if (common && (start === first.start || start === common.span.start)) {
+      // Compose the actual marked choice before attaching the
+      // independent preparation. The earlier warning cannot select
+      // only one branch or become its administration.
+      if (end < last.end || !fulfilled(s, first, true) ||
+          start === common.span.start && !pending(s, first)) right = first;
+    } else if (common && end > last.end && (start === last.start || start === last.mark?.span.start) &&
+        s.synsem.cont.utterance?.links[0]?.kind === "coordination") {
+      // A following coordinated Time can select the last recipient.
+      if (!fulfilled(s, last, true) || start !== last.start && !pending(s, last)) right = last;
+    } else if (r?.input.prohibition) {
+      const head = r.input.daughters[0];
+      if (start === r.start && end < r.end || start > r.start && end > r.input.prohibition[start - r.start] ||
+          !head.prohibitedAlternative && start > r.start && start < head.span.end) right = r;
+    } else if (r) {
+      if (end > r.end || r.mark && start === r.start &&
+          (r.group === r.input && end < r.end || end === r.end && !fulfilled(s, r, true))) right = r;
+    } else if (before[start]?.input.prohibition) {
+      const next = before[start]!;
+      if (s !== next.mark && end < next.end) right = next;
+    } else if (before[start]?.kind === "adjacent") {
+      const next = before[start]!;
+      if (end !== next.end || !fulfilled(s, next, true)) right = next;
+    } else if (before[start]?.mark) {
+      const next = before[start]!;
+      if (!(next.group === next.input && s === next.mark) &&
+          (end !== next.end || !pending(s, next) || !fulfilled(s, next, true))) right = next;
+    }
+    const a = interior[end], b = interior[start], c = ends[end], d = begins[start];
+    // Only material within a selected slot can compose inside a
+    // discontinuous predicate. Its actual Schedule combines through
+    // the selected-daughter relation, independently of adjacency.
+    if (a?.slots && !a.slots.some(x => x.span.start <= start && end < x.span.end)) left = a;
+    if (b?.slots && !b.slots.some(x => x.span.start < start && end <= x.span.end)) right = b;
+    // A partial argument can combine on its inside edge. A sign
+    // already straddling an argument boundary is incomplete on both
+    // sides until that particular selection is released.
+    if (a && start < a.start) left = right = a;
+    if (b && end > b.end) left = right = b;
+    if (c && (start > c.start || start === c.start && !bears(s.synsem, c))) left = c;
+    if (d && (end < d.end || end === d.end && !bears(s.synsem, d))) right = d;
+    // Each complete Method takes its own signed Activity. The
+    // conjunction can extend the assembled prefix once its previous
+    // predicate closes. A nominal alone cannot claim the next Site.
+    if (coordinated) {
+      if (c?.owner && (start !== c.start || !s.synsem.head.method)) left = c;
+      // The rightmost predicate may take a terminal delimiter before
+      // joining the prefix. Touching predicates need no marker sign.
+      if (c?.event && start > origin && c !== finalEvent) left = c;
+      if (ends[start]?.event && !d?.owner && s.type !== "connector-sign") right = ends[start];
+      if (d?.owner && end !== begins[d.end]!.end && !(begins[d.end] === finalEvent && end === context.limit)) right = d;
+      if (d?.event && s !== d.event) right = d;
+    }
+    if (nested) {
+      // Internal splits are live only for the actual competing
+      // nominal. The nearest outer governor exposes the Site while
+      // each procedure retains its own lexical argument.
+      if (a && (a !== exposed || end !== a.nominal?.span.start)) left = a;
+      if (b && (b !== exposed || b.nominal !== s)) right = b;
+      if (c && (through[c.start] === end ? start > 0 :
+          s !== c.lexical && !(c === exposed && s.synsem.valence.site && bears(s.synsem, c)))) left = c;
+      if (d && (end !== through[start] || !bears(s.synsem, d))) right = d;
+      const child = selected[start], at = begins[end], prior = ends[start];
+      if (child && (end !== through[child.start] || s.type !== "event-complement-phrase")) right = child;
+      if (at && (at.selector ? s !== at.selector : start > 0)) left = at;
+      if (prior && through[prior.start] === start && start < nested[nested.length - 1].end &&
+          s.type !== "connector-sign") right = prior;
+      if (consequent && (start === consequent.start || start === consequent.marker?.span.start) &&
+          end !== consequent.end && end !== context.limit) right = head;
+    }
+    if (first?.mark && end === first.mark.span.start && start > (common ? 0 : origin)) left = first;
+    if (transfer) {
+      if (end === transfer.end && (start !== transfer.start || common && s.synsem.valence.site ||
+          !s.synsem.head.dose?.actionBinding?.preparation)) left = transfer;
+      if (common) {
+        if (start === transfer.end && end > common.span.start) right = transfer;
+        if (end === first.end && start !== first.start) left = first;
+        if (warning && begins[warning.end]?.event) {
+          // The negative governor must first take its own Activity.
+          if (end === warning.end && start < warning.start) left = warning;
+          if (start === warning.start && end <= warning.end) right = warning;
+        }
+      } else {
+        if (start === transfer.end && end < last.end) right = transfer;
+        if (origin > transfer.end && s === first.mark) right = first;
+        if (sharedBound && end === last.end && start !== (origin > transfer.end ? origin : transfer.start)) left = last;
+      }
+    }
+    const active = local[end], column = local[start];
+    if (active && end < active.dep.end && end >= active.end && start > active.prefix && start < active.end) left = active.dep;
+    if (column && start > column.prefix && end > column.end && end <= column.dep.end && start < column.end) right = column.dep;
+    const extent = argumentsAt[start];
+    if (extent && end !== extent.end && !(extent.shared && end >= extent.dep.end)) right = extent.dep;
+    if (extent && !extent.shared && governors[start]) left = extent.dep;
+    // An outer Calendar can take a shared argument. Keep its nominal
+    // open for the entire coordination before growing the governed phrase.
+    if (extent?.shared && !governors[start] && end < extent.end && governors[end]?.start !== start)
+      left = extent.dep;
+    const governor = governors[end];
+    // The neutral Event head selects the signed Day. A homographic
+    // connector has no such valence and remains available on demand.
+    if (governor && (start !== governor.start || governor.calendar &&
+        !isCalendarGovernor(s.synsem.cont.eventSyntax))) left = governor.dep;
+    // An interior endpoint remains inside the signed daughter even
+    // when a fragment extends away from it. Hold both orientations.
+    if (lexical[start] || lexical[end]) {
+      right = lexical[start] ?? lexical[end];
+      left = lexical[end] ?? lexical[start];
+    }
+    let row = classes.get(left);
+    if (!row) classes.set(left, row = new Map());
+    let value = row.get(right);
+    if (!value) row.set(right, value = { left, right });
+    positions.set(s, value);
+    return value;
+  }
+  function conflict(left: HpsgSign, right: HpsgSign) {
+    if (left.span.end !== right.span.start) return;
+    return project(left)?.left ?? project(right)?.right;
+  }
+  function scan(root: HpsgSign, visit?: (key: Obligation) => void) {
+    const u = root.synsem.cont.utterance;
+    let m = 0, k = 0;
+    if (nested) {
+      // Walk the real nominal daughter at each selection. A longer
+      // opaque string spanning the same tokens is insufficient.
+      let actual = root.synsem, outer = 0, governor: AdviceFrame | undefined;
+      for (const arg of nested) {
+        let frame: AdviceFrame | undefined;
+        const selector = arg.selector;
+        if (selector) {
+          const event = actual.cont.eventSelections?.find(e => e.start === selector.span.start &&
+            e.end === through[arg.start] && e.daughters.length === 1);
+          const syntax = selector.synsem.cont.eventSyntax;
+          const child = event?.owner && selectedActionOrigin(event.owner) === governor &&
+            syntax?.kind === "head" && event.daughters[0].relation === syntax.heads[0].relation &&
+            event.daughters[0].nominal.start === arg.start && event.daughters[0].nominal.end === through[arg.start]
+              ? event.daughters[0].nominal.actionSynsem : undefined;
+          if (child) {
+            actual = child;
+            frame = actual.valence.instructionActions?.[0];
+          }
+        } else {
+          actual = root.synsem;
+          frame = actual.valence.instructionActions?.[outer++];
+        }
+        governor = arg.owner;
+        if (frame && selectedActionOrigin(frame) === governor) continue;
+        if (!visit) return arg;
+        visit(arg);
+      }
+      if (consequent) {
+        const subject = root.synsem.valence.instructionActions?.[outer - 1];
+        const marker = consequent.marker!.synsem.cont.instructionRelationMarkers?.[0];
+        const linked = subject && marker && root.synsem.cont.instructionRelations?.some(r =>
+          r.kind === marker.kind && r.sourceRange.start === marker.sourceRange.start &&
+          r.sourceRange.end === marker.sourceRange.end && r.from.action &&
+          selectedActionOrigin(r.from.action) === selectedActionOrigin(subject) && r.to.action &&
+          selectedActionOrigin(r.to.action) === consequent.owner);
+        if (!linked || !consequent.daughters.every(d =>
+            realizesClinicalDaughter(d.synsem, root.synsem, consequent.owner, true, false))) {
+          if (!visit) return nested[0];
+          visit(nested[0]);
+        }
+      }
+    } else if (coordinated && argumentsBefore) {
+      const actions = root.synsem.valence.instructionActions, events = root.synsem.cont.eventSelections;
+      for (let i = 0; i < argumentsBefore.length; i += 2) {
+        const arg = argumentsBefore[i], time = argumentsBefore[i + 1];
+        const actual = actions?.[i / 2], event = events?.[i / 2];
+        const selected = time.event!.synsem.cont.eventSelections![0];
+        if (actual && selectedActionOrigin(actual) === arg.owner && event?.owner &&
+            selectedActionOrigin(event.owner) === arg.owner && event.start === time.start && event.end === time.end &&
+            event.daughters.length === 1 && equalEventComplement(event.daughters[0], selected.daughters[0])) continue;
+        if (!visit) return arg;
+        visit(arg);
+        visit(time);
+      }
+    } else if (argumentsBefore) for (const arg of argumentsBefore) {
+      const from = context.tokens[arg.start].sourceStart;
+      while (u && m + 1 < u.members.length && u.members[m + 1].sourceRange.start <= from) m++;
+      const member = u?.members[m];
+      if (!bears(member?.synsem ?? root.synsem, arg) && !(arg.slots &&
+          (member && bears(root.synsem, arg) || u?.adjuncts?.some(a => bears(a.synsem, arg))))) {
+        if (!visit) return arg;
+        visit(arg);
+      }
+    }
+    for (const dep of dependencies) {
+      if (dep.nominals) {
+        const nouns = dep.nominals;
+        const selected = (s: HpsgSynsem) => s.valence.instructionActions?.some(a => selectedActionOrigin(a) === dep.owner) &&
+          s.cont.eventSelections?.some(e => e.start === dep.start && (!e.owner || selectedActionOrigin(e.owner) === dep.owner) &&
+          e.end === dep.end && e.representation === "schedule" && e.coordination === "disjunction" &&
+          e.daughters.length === nouns.length && e.daughters.every((d, i) => selectedEventNominalOrigin(d.nominal) === nouns[i]));
+        if (!selected(root.synsem) && !u?.members.some(m => selected(m.synsem))) {
+          if (!visit) return dep;
+          visit(dep);
+        }
+        continue;
+      }
+      if (dep.reference) {
+        if (!selectedReference(root.synsem, dep) && !u?.members.some(m => selectedReference(m.synsem, dep))) {
+          if (!visit) return dep;
+          visit(dep);
+        }
+        continue;
+      }
+      if (dep.input.sharedSchedule) {
+        const held = (s: HpsgSynsem) => {
+          for (const d of dep.group.daughters)
+            if (!realizesClinicalDaughter(d.synsem, s, dep.owner, true, false, "timeOfDay")) return false;
+          for (const d of dep.input.daughters)
+            if (!realizesClinicalDaughter(d.synsem, s, dep.owner, true, false, "timeOfDay")) return false;
+          return true;
+        };
+        if (!held(root.synsem) && !u?.members.some(m => held(m.synsem))) {
+          if (!visit) return dep;
+          visit(dep);
+        }
+        continue;
+      }
+      if (dep.input.prohibition) {
+        const has = (s: HpsgSynsem) => s.valence.instructionActions?.some(a => {
+          if (a.polarity !== AdvicePolarity.Negate || selectedActionOrigin(a) !== selectedActionOrigin(dep.owner))
+            return false;
+          // A Clock list can realize several daughters with one argument.
+          // A modifier such as an Event can carry its own preposition.
+          for (let i = 1; i < dep.input.daughters.length; i++) {
+            const sign = dep.input.daughters[i];
+            const clocks = sign.synsem.valence.temporal?.clocks;
+            if (clocks?.length && clocks.every(clock => clock.arguments?.length)) {
+              // The full lexical span may include a governor or punctuation.
+              // Require the selected Action to own every actual Time nominal.
+              for (const clock of clocks) for (const time of clock.arguments!) {
+                const range = time.span;
+                if (!range || !a.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
+                    arg.span.start <= range.start && range.end <= arg.span.end)) return false;
+              }
+              continue;
+            }
+            const end = context.tokens[sign.span.end - 1].sourceEnd;
+            if (!a.args.some(arg => arg.span && arg.span.start < end && end <= arg.span.end &&
+                (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration))) return false;
+          }
+          return true;
+        });
+        if (!(has(root.synsem) || u?.members.some(m => has(m.synsem)) || u?.adjuncts?.some(a => has(a.synsem)))) {
+          if (!visit) return dep;
+          visit(dep);
+        }
+        continue;
+      }
+      if (!u && dep.input.calendarList && dependencies.length === 1 && realizes(dep, root.synsem)) continue;
+      const start = context.tokens[dep.start].sourceStart;
+      const end = context.tokens[dep.end - 1].sourceEnd;
+      // A later condition may extend the selected member's evidence past
+      // several subsequent commands. Their own source onsets still delimit
+      // the candidate recipient. Check the actual daughters and links below.
+      while (u && m < u.members.length) {
+        const current = u.members[m].sourceRange, next = u.members[m + 1]?.sourceRange;
+        if (current.end > start && !(next && current.start < next.start && next.start <= start)) break;
+        m++;
+      }
+      const member = u?.members[m];
+      let ok = !!member && member.sourceRange.start <= start && member.sourceRange.end >= end &&
+        realizes(dep, member.synsem);
+      if (ok && dep.input.antecedent && member) {
+        // The two local schedules must still select the same actual
+        // Amount and Action, including the original argument bindings.
+        for (const head of dep.input.antecedent.daughters) {
+          // Only the donor bears the overt dose range. An alternative
+          // may borrow its argument without claiming another occurrence.
+          const dose = head.synsem.head.dose;
+          if (dose && !realizesClinicalAmount(dose, member.synsem.head.dose) ||
+              head.synsem.head.method && !realizesClinicalDaughter(head.synsem, member.synsem, dep.owner, true, false))
+            ok = false;
+        }
+      }
+      if (ok && dep.group !== dep.input && u) {
+        // A bare boundary has no connector sign. Its evidence is the
+        // actual implicit link across the two authored source edges.
+        const a = dep.mark ? context.tokens[dep.mark.span.start].sourceStart : context.tokens[dep.start - 1].sourceEnd;
+        const b = dep.mark ? context.tokens[dep.mark.span.end - 1].sourceEnd : start;
+        while (k < u.links.length && u.links[k].sourceRange.start < a) k++;
+        const edge = u.links[k];
+        ok = !!edge && !edge.condition && edge.to === m && edge.sourceRange.start === a && edge.sourceRange.end === b &&
+          (dep.mark ? edge.kind === dep.kind : !!edge.implicit && edge.kind === "coordination" && edge.from === m - 1);
+      }
+      if (!ok) {
+        if (!visit) return dep;
+        visit(dep);
+      }
+    }
+  }
+  return { lexical, dependencies: dependencies.length ? dependencies : argumentsBefore ?? [],
+    suppliedBy(operands) {
+      if (argumentsBefore?.length || !dependencies.length || operands.length !== dependencies.length) return false;
+      for (let i = 0; i < operands.length; i++) {
+        const dep = dependencies[i], sign = operands[i];
+        // A selected Event can still take its own Calendar. Realizing
+        // this local operand does not close the Event's dependency.
+        if (sign.synsem.cont.eventSelections?.length ||
+            dep.input.antecedent || dep.input.sharedSchedule || dep.input.prohibition ||
+            sign.span.start !== dep.start || sign.span.end !== dep.end ||
+            sign.consumedTokenIndices.length !== dep.end - dep.start || !realizes(dep, sign.synsem)) return false;
+      }
+      return true;
+    },
+    project, conflict, missing: root => scan(root), unmet(root, visit) { scan(root, visit); } };
+}

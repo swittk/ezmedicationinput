@@ -105,6 +105,12 @@ export function matchesCadenceArgument(code: string, text: string): boolean {
   return false;
 }
 
+/** Copy registered labels for a complete lexical recurrence. */
+export function cadenceArgumentLabels(code: string): Record<string, string> | undefined {
+  const labels = CADENCE_ARGUMENTS[code];
+  return labels && { ...labels };
+}
+
 /** Only a label in the requested language attests translation. */
 export function registeredCadenceArgument(code: string, locale: string | undefined): string | undefined {
   return localizedValue(CADENCE_ARGUMENTS[code.toUpperCase()], locale);

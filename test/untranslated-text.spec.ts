@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, calculateTotalUnits, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig,
-  resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation,
+  resolveSigLocalization, suggestSig, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation,
   projectCanonicalCourse, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeInstructionGraph
 } from "../src";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -9,7 +9,7 @@ import { getPrimitiveTranslation } from "../src/fhir-translations";
 import { setDosageCondition } from "../src/dosage-course";
 import { parseInstructionActions } from "../src/instruction-action-parser";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL, cycleDayConstraintExtension as q628888Cycle } from "../src/fhir";
-import type { CanonicalInstructionGraph, EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
+import type { CanonicalCourse, CanonicalInstructionGraph, EventTiming, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
 
 const SNOMED = "http://snomed.info/sct";
 const tablet = (): FhirDosage => ({
@@ -22,12 +22,165 @@ function inputs(text: string): MultilingualDosageInput[] {
   const parsed = parseSig(text);
   return [parsed, fresh(parsed.fhir[0]), fresh(toFhirR5Dosages(parsed.fhir)), fresh(parsed.fhirNext)];
 }
-function wireInputs(dosage: FhirDosage): MultilingualDosageInput[] {
+function wireInputs(dosage: FhirDosage) {
   return [dosage, [dosage], fresh(fromFhir(dosage).fhirNext)];
 }
 const shake = { system: "http://terminology.hl7.org/CodeSystem/v3-EntityHandling",
   code: "SBU", display: "Shake before use" };
 const pain = { system: SNOMED, code: "22253000", display: "Pain" };
+
+describe("Qualified labels and counted presentations", () => {
+  const tr = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+  const iv = { system: SNOMED, code: "47625008" };
+  const dose = { doseAndRate: [{ doseQuantity: { value: 5, unit: "mL" } }] };
+  function views(row: FhirDosage) {
+    return [fresh([row]), fresh({ step: [{ component: [row] }] })];
+  }
+  it("keeps the whole IV technique ahead of a less specific Coding", () => {
+    const english = "IV push through the central line";
+    for (const display of ["IV push", "Intravenous route"]) {
+      const route = { text: "intravenous", coding: [{ ...iv, display }], _text: tr("en", english) };
+      for (const input of views({ ...dose, route })) {
+        for (const size of ["short", "long"] as const)
+          expect(formatSig(input, size, { locale: "th" })).toContain(english);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+      }
+    }
+  });
+
+  it("uses an untranslated local route companion and prioritizes a matching translation", () => {
+    for (const translated of [false, true]) {
+      const original = tr("en", "IV push");
+      const thai = "ฉีดเข้าหลอดเลือดดำโดยตรง";
+      const route = { coding: [{ system: "urn:clinic", code: "P1",
+        _display: translated ? withPrimitiveTranslation(original, "th", thai) : original }] };
+      for (const input of views({ ...dose, route })) {
+        expect(formatSig(input, "long", { locale: "th" })).toContain(translated ? thai : "IV push");
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+      }
+    }
+  });
+
+  it("prints a complete IV technique once and retains a prefix for a route-free qualifier", () => {
+    for (const display of ["IV push", "IV bolus", "IV push through the central line", "through the existing line"]) {
+      const route = { coding: [{ ...iv, display }] };
+      for (const input of views({ ...dose, route })) {
+        for (const locale of ["en", "th"]) {
+          const preview = formatSig(input, "short", { locale });
+          expect(preview).toContain(display);
+          expect(preview.match(/\bIV\b/giu)).toHaveLength(1);
+        }
+      }
+    }
+  });
+
+  it("recovers the complete PRN reason behind stock Pain labels", () => {
+    const qualified = "ปวดตรงแผลผ่าตัด";
+    for (const stock of [{ coding: [pain] }, { coding: [pain], text: "Pain" }]) {
+      const row = { asNeeded: true, asNeededFor: [{ ...stock, _text: tr("th", qualified) }] };
+      for (const input of views(row)) {
+        for (const locale of ["en", "th"]) {
+          expect(formatSig(input, "long", { locale })).toContain(qualified);
+          expect(hasUntranslatedText(input, locale)).toBe(locale === "en");
+        }
+      }
+    }
+  });
+
+  it("does not mistake a broad translated reason for an incision qualification", () => {
+    const th = "ปวดตรงแผลผ่าตัด";
+    const row = { asNeeded: true, asNeededFor: [{ coding: [pain], text: "Pain",
+      _text: withPrimitiveTranslation(tr("th", th), "en", "Pain") }] };
+    for (const input of views(row)) {
+      expect(formatSig(input, "long", { locale: "en" })).toContain(th);
+      expect(hasUntranslatedText(input, "en")).toBe(true);
+    }
+  });
+
+  it("retains ordinary regional names without promoting them over a concept scalar", () => {
+    const reason = { coding: [pain], text: "Pain",
+      _text: withPrimitiveTranslation(tr("en", "clinic pain"), "en-GB", "clinic aching") };
+    for (const input of views({ asNeeded: true, asNeededFor: [reason] })) {
+      const selected = importCanonicalCourse(input).stages[0].administrations[0].syntax?.prn?.reason;
+      expect(selected).toMatchObject({ text: "Pain", i18n: { en: "clinic pain", "en-gb": "clinic aching" } });
+      expect(formatSig(input, "long", { locale: "en-GB" })).toContain("clinic aching");
+    }
+  });
+
+  it("retains the stock Thai finding for an unrelated target language", () => {
+    const reason = { coding: [{ system: SNOMED, code: "418363000", display: "Itching of skin" }],
+      _text: tr("fr", "démangeaisons") };
+    for (const input of views({ asNeeded: true, asNeededFor: [reason] })) {
+      const selected = importCanonicalCourse(input).stages[0].administrations[0].syntax?.prn?.reason;
+      expect(selected?.i18n?.fr).toBe("démangeaisons");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("คัน");
+    }
+  });
+
+  it("preserves an authored Thai finding alongside a translated Coding", () => {
+    const reason = { text: "ปวดศีรษะ", coding: [{ system: SNOMED, code: "25064002", display: "Headache",
+      _display: tr("th-TH", "ปวดหัวจากรหัส") }] };
+    for (const input of views({ asNeeded: true, asNeededFor: [reason] })) {
+      const selected = importCanonicalCourse(input).stages[0].administrations[0].syntax?.prn?.reason;
+      expect(selected?.text).toBe("ปวดศีรษะ");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ปวดศีรษะ");
+    }
+  });
+
+  it("uses the requested regional PRN vocabulary in direct and empty suggestions", () => {
+    const regional = "มีอาการพะอืดพะอม", base = "มีอาการคลื่นไส้";
+    const prnReasonMap = { nausea: { text: "nausea", i18n: { "th-TH": regional, th: base } } };
+    for (const [locale, label] of [["th-TH", regional], ["th", base], ["th-BE", base]]) {
+      expect(suggestSig("รับประทาน 1 เม็ด เมื่อมีอาการ", { locale, limit: 1, prnReasonMap })[0]).toContain(label);
+      expect(suggestSig("", { locale, limit: 3, prnReasonMap })[2]).toContain(label);
+    }
+  });
+
+  it("retains a unanimous translated guard without scalar Coding displays", () => {
+    const thai = "เวียนศีรษะเมื่อยืน";
+    const finding = { system: SNOMED, code: "404640003", i18n: { th: thai } };
+    const alternate = { system: "urn:clinic", code: "D1", i18n: { th: thai } };
+    const disagreeing = { ...alternate, i18n: { th: "เวียนศีรษะเมื่อนั่ง" } };
+    for (const codings of [[finding], [finding, alternate], [alternate, finding],
+      [finding, disagreeing], [disagreeing, finding], [{ system: SNOMED, code: "404640003" }]]) {
+      const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [{
+        force: AdviceForce.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [{ role: AdviceArgumentRole.Object, text: "the clinic" }]
+      }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { role: AdviceArgumentRole.Condition, text: "", codings } }] };
+      for (const input of views({ extension: [buildInstructionGraphExtension(graph)!] })) {
+        const label = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        if (codings.some(coding => coding === disagreeing)) {
+          expect(label).not.toContain(thai);
+          expect(label).not.toContain(disagreeing.i18n.th);
+        } else if (codings.some(coding => coding === finding)) expect(label).toContain(thai);
+        else expect(label).toContain("เวียนศีรษะ");
+      }
+    }
+  });
+
+  it("keeps a scalar count and its parenthesized strength", () => {
+    const parsed = parseSig("Take 1 (500 mg) tablet twice daily");
+    expect(parsed.fhir[0].doseAndRate).toMatchObject([{ doseQuantity: { value: 1, unit: "tab" } }]);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).split("500 mg")).toHaveLength(2);
+  });
+
+  it.each(["1–2", "1-2", "1 to 2"])("keeps both bounds and the tablet unit with %s before the strength", count => {
+    const parsed = parseSig("Take " + count + " (500 mg) tablets twice daily");
+    const lower = { value: 1, unit: "tab" }, upper = { value: 2, unit: "tab" };
+    expect(parsed.fhir[0].doseAndRate).toMatchObject([{ doseRange: { low: lower, high: upper } }]);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(label.split("500 mg")).toHaveLength(2);
+        expect(label).toContain(locale === "en" ? "tablet" : "เม็ด");
+      }
+    }
+  });
+});
 
 describe("hasUntranslatedText", () => {
   it.each([
@@ -545,7 +698,7 @@ describe("hasUntranslatedText", () => {
   });
 
   describe("FULL6203855486 selected wording owners", () => {
-    const nativeAndWire = (source: FhirDosage): MultilingualDosageInput[] =>
+    const nativeAndWire = (source: FhirDosage) =>
       [...wireInputs(source), importCanonicalCourse(fresh(source))];
     const referenceViews = (source: FhirR6DosageInstruction): MultilingualDosageInput[] =>
       [fresh(source), fresh(toFhirR5Dosages(source)), importCanonicalCourse(fresh(source))];
@@ -1251,16 +1404,16 @@ describe("review621209 selected unit and route wording obligations", () => {
   const base = (): FhirDosage => ({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
     route: { coding: [{ system: SNOMED, code: "26643006" }] },
     timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
-  const independent = (row: FhirDosage): MultilingualDosageInput[] => {
+  const independent = (row: FhirDosage) => {
     const course = importCanonicalCourse(fresh(row)), projected = projectCanonicalCourse(course);
     return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
   };
   const clinical = (input: MultilingualDosageInput, unit = "tab") => {
     const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
     expect(members).toHaveLength(1);
-    expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit });
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit });
     expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
-    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 2, unit });
     return members[0];
   };
@@ -1313,8 +1466,11 @@ describe("review621209 selected unit and route wording obligations", () => {
     for (const input of independent(row)) {
       const before = JSON.stringify(input), member = clinical(input, "measuring scoop");
       expect(hasUntranslatedText(input, "th")).toBe(!translated);
-      if (translated) expect(getPrimitiveTranslation(
-        (member.amounts[0].quantity as FhirR6SimpleQuantity)._unit, "th")).toBe("ช้อนตวงยา");
+      if (translated) {
+        const quantity = member.amounts?.[0].quantity;
+        if (!quantity) throw new Error("Expected a retained dose quantity");
+        expect(getPrimitiveTranslation((quantity as FhirR6SimpleQuantity)._unit, "th")).toBe("ช้อนตวงยา");
+      }
       for (const style of ["short", "long"] as const) {
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         expect(th).toContain(translated ? "ช้อนตวงยา" : "measuring scoop");
@@ -1427,8 +1583,10 @@ describe("additional instruction whole-row graph ownership", () => {
         span: { start: 11, end: 23 } }],
       coverage: { understoodCharacters: 22, opaqueCharacters: 0, ratio: 1, complete: true }
     };
+    const extension = buildInstructionGraphExtension(graph);
+    if (!extension) throw new Error("Expected the wash instruction graph extension");
     const row: FhirDosage = {
-      extension: [buildInstructionGraphExtension(graph)],
+      extension: [extension],
       patientInstruction: "wash hands if irritated",
       additionalInstruction: [{ text: tail,
         ...(translated ? { _text: withPrimitiveTranslation(undefined, "th", wording) } : {}) }]
@@ -1464,7 +1622,7 @@ describe("FULL621331 selected wording owners", () => {
   const row = (unit = "mg"): FhirDosage => ({ doseAndRate: [{ doseQuantity: {
     value: 2, unit, id: "authored-quantity"
   } }], timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
-  const forms = (wire: FhirDosage | FhirR6DosageInstruction): MultilingualDosageInput[] => {
+  const forms = (wire: FhirDosage | FhirR6DosageInstruction) => {
     const course = importCanonicalCourse(fresh(wire)), projection = projectCanonicalCourse(course);
     return [fresh(wire), course, fresh(projection.fhir), fresh(projection.fhirNext)];
   };
@@ -1839,7 +1997,7 @@ describe("FULL6292439675 selected clinical wording", () => {
     const first = withPrimitiveTranslation(undefined, "en-GB", english);
     return thai ? withPrimitiveTranslation(first, "th", thai) : first;
   }
-  function check(wire: FhirDosage | FhirR6DosageInstruction, inspect: (input: MultilingualDosageInput) => void) {
+  function check(wire: FhirDosage | FhirR6DosageInstruction, inspect: (input: FhirDosage | FhirR6DosageInstruction | CanonicalCourse) => void) {
     const before = structuredClone(wire), native = importCanonicalCourse(wire), snapshot = structuredClone(native);
     inspect(wire);
     inspect(native);
@@ -1979,6 +2137,7 @@ describe("FULL6292439675 selected clinical wording", () => {
   it("FULL6293349824 B13 distinguishes primitive-only instructions from empty metadata", () => {
     const en = "Call the clinic if the rash spreads", th = "โทรติดต่อคลินิกถ้าผื่นลาม";
     for (const [_text, missing] of [[labels(en), true], [labels(en, th), false], [{ id: "empty" }, false]] as const) {
+      if (!_text) throw new Error("Expected primitive instruction metadata");
       const row = { ...dose, timing: { repeat: daily }, additionalInstruction: [{ _text }] };
       for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })])
         check(wire, input => {
@@ -2041,7 +2200,7 @@ describe("FULL6293349824 clinical timing and amount wording", () => {
   const en = { locale: "en", realizationMode: "normalized" } as const;
   const th = { ...en, locale: "th" };
   const label = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
-  function check(wire: FhirDosage | FhirR6DosageInstruction, inspect: (value: MultilingualDosageInput) => void) {
+  function check(wire: FhirDosage | FhirR6DosageInstruction, inspect: (value: FhirDosage | FhirR6DosageInstruction | CanonicalCourse) => void) {
     const before = structuredClone(wire), native = importCanonicalCourse(wire), copy = structuredClone(native);
     inspect(wire);
     inspect(native);

@@ -622,10 +622,15 @@ export function qualifiedSiteDisplay(
   // A qualifier can also precede the selected anatomy or surround it.
   // Reuse the resolved label without asking the renderer to identify it.
   if (wording.startsWith(key + " ")) return display;
-  return codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
-    includesSelectedAnatomy(" " + wording + " ", coding.code,
-      bodySiteSelectionIdentity({ coding: { system: SNOMED_SYSTEM, code: coding.code } }), anatomy)
-    ? display : undefined;
+  if (codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;
+  const target = bodySiteSelectionIdentity({ coding: { system: SNOMED_SYSTEM, code: coding.code } });
+  if (includesSelectedAnatomy(" " + wording + " ", coding.code, target, anatomy)) return display;
+  // A placement on the unqualified anatomy cannot replace its selected side.
+  if (target) {
+    const base = getBodySiteText({ system: SNOMED_SYSTEM, code: target.siteCode });
+    if (base && wording.startsWith(normalizeBodySiteKey(base) + " ")) return anatomy + " (" + display + ")";
+  }
+  return undefined;
 }
 
 export function resolveBodySiteTargetText(

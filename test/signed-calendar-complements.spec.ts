@@ -647,6 +647,10 @@ it("keeps the governor of a signed Thai relative clock with a separate time part
   for (const input of views(parseSig(source))) {
     const [row] = importCanonicalCourse(input).stages[0].administrations;
     expect(row.conditionTarget?.clockLimit).toMatchObject({ relation: "after", time: "08:00:00" });
+    const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(english).toContain("after 08:00");
+    expect(english).toContain("Monday");
+    expect(english).not.toMatch(/[ก-๙]/);
     for (const clock of ["08:00", "08:01"]) {
       const check = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } },
         evaluateCondition: () => false };
@@ -713,6 +717,9 @@ it("binds an intrinsic weekly selector and clock to the same signed occurrence",
       const [dose] = importCanonicalCourse(input).stages[0].administrations;
       expect(dose.schedule?.recurrence?.dayOfWeek).toBeUndefined();
       expect(dose.conditionTarget).toMatchObject({ timeOfDay: ["08:00:00"], excludedWeekdays: [excluded] });
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toContain(excluded === "mon" ? "Monday" : "Wednesday");
+      expect(english).not.toMatch(/[ก-๙]/);
       expect(nextDueDoses(input, query)[0]).toBe(excluded === "mon" ? daily[1] : daily[0]);
       expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(6);
       const alternate = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:01"] } } };
@@ -796,8 +803,8 @@ it("keeps separate stops and a following conditional Call outside the clock rest
   }
 });
 
-it("keeps the later prohibition separate from the guarded Friday window in a partial reading", () => {
-  const source = "Take 1 tablet at 9 pm. Do not take 1 tablet between 8 pm and 10 pm on Friday if dizzy. " +
+it.each(["between 8 pm and 10 pm", "at 9 pm"])("keeps the later prohibition separate from the guarded Friday dose %s", time => {
+  const source = `Take 1 tablet at 9 pm. Do not take 1 tablet ${time} on Friday if dizzy. ` +
     "Do not take 2 tablets if rash.";
   const parsed = parseSig(source);
   expect(parsed.fhir[0].additionalInstruction).toHaveLength(2);
@@ -1044,5 +1051,49 @@ it("applies a recurring weekday prohibition to its selected explicit daily posit
       "2027-01-06T07:00:00+00:00", "2027-01-08T07:00:00+00:00"
     ]);
     expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(6);
+  }
+});
+
+it("preserves the earlier guard and the next measured weekday in reverse order", () => {
+  const source = "Take 1 tablet daily. If dizzy, do not take 1 tablet at 08:00. Do not take 1 tablet daily on Thursdays at 07:00.";
+  for (const input of views(parseSig(source))) {
+    const [member] = importCanonicalCourse(input).stages[0].administrations;
+    expect(member.conditionTarget?.members).toMatchObject([
+      { timeOfDay: ["08:00:00"], condition: { kind: "not", condition: { name: "dizzy" } } },
+      { timeOfDay: ["07:00:00"], excludedWeekdays: ["thu"] }
+    ]);
+    const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+    expect(() => nextDueDoses(input, query)).toThrow(error);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, ...week })).toThrow(error);
+    const early = { ...timing, limit: 4, frequencyDefaults: { byFrequency: { "freq:1/d": ["07:00"] } },
+      evaluateCondition: () => { throw new Error("unrelated clock"); } };
+    expect(nextDueDoses(input, early)[3]).toBe("2027-01-08T07:00:00+00:00");
+    expect(calculateTotalUnits({ dosage: input, ...early, ...week }).totalUnits).toBe(6);
+  }
+});
+
+it("keeps each measured condition at its own position including the weekday qualifier", () => {
+  const initial = "Take 1 tablet daily. ";
+  const first = "If dizzy, do not take 1 tablet at 08:00.";
+  const second = "Do not take 1 tablet daily on Thursdays at 07:00 if rash.";
+  for (const sentence of [first + " " + second, second + " " + first]) {
+    for (const input of views(parseSig(initial + sentence))) {
+      const early = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": ["07:00"] } } };
+      const seen: string[] = [];
+      const total = calculateTotalUnits({ dosage: input, ...early, ...week,
+        evaluateCondition: (condition, at) => {
+          expect(condition).toMatchObject({ kind: "not", condition: { name: "rash" } });
+          seen.push(at);
+          return false;
+        } });
+      expect(seen).toEqual(["2027-01-07T07:00:00+00:00"]);
+      expect(total.totalUnits).toBe(6);
+      expect(calculateTotalUnits({ dosage: input, ...early, ...week, evaluateCondition: () => true })
+        .totalUnits).toBe(7);
+      expect(calculateTotalUnits({ dosage: input, ...query, ...week, evaluateCondition: condition => {
+        expect(condition).toMatchObject({ kind: "not", condition: { name: "dizzy" } });
+        return true;
+      } }).totalUnits).toBe(7);
+    }
   }
 });

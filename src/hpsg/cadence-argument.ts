@@ -1,6 +1,6 @@
 import { relationHasSemanticClass } from "../relation-terminology";
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
-import { modalRepeat, repeatObject } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, modalRepeat, repeatObject } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { objectValues } from "../utils/object";
 import { TIMING_ABBREVIATIONS } from "../maps";
@@ -138,6 +138,26 @@ export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
  * Neither a clock nor a measure with a unit can fill this slot. */
 export function isRepeatOccurrence(arg: AdviceArgument): boolean {
   return arg.role === AdviceArgumentRole.Time && !!arg.authoredPhrase && !!arg.quantity?.value && !arg.quantity.unit;
+}
+
+/** A period ceiling, optionally bounded by a course, does not
+ * specify a dosing interval. An elapsed point can have a ceiling
+ * with or without a denominator and still refers to the prior dose. */
+export function dependentRepeatLimit(limit: AdviceArgument | undefined, complement?: AdviceArgument): boolean {
+  if (!limit?.authoredPhrase || limit.relation) return false;
+  const elapsed = complement && isElapsedRepeatReference(complement);
+  if (isRepeatOccurrence(limit)) return !!elapsed && limit.quantity?.comparator === "<=";
+  return !limit.normalized && isLocalRepeatEvent(limit) &&
+    (!complement || !!elapsed || repeatCourse(complement));
+}
+
+/** A measured activity locates the follow-up relative to an
+ * external event. Its ceiling supplies no activity frequency. */
+export function boundedRepeatActivity(frame: AdviceFrame): boolean {
+  const [, limit, offset, activity] = frame.args;
+  return frame.args.length <= 4 && (activity ?? offset)?.role === AdviceArgumentRole.Activity &&
+    (!activity || offset.role === AdviceArgumentRole.Duration && offset.relation === activity.relation) &&
+    dependentRepeatLimit(limit);
 }
 
 /** An indication can scope over an Activity, point or occurrence count. */

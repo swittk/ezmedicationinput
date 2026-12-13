@@ -1209,7 +1209,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     }
     // Thai digits in a compact comparative number retain their original
     // source while sharing the existing numeric grammar with ASCII digits.
-    const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
+    const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower, prepared[cursor + 1]);
     const canonical = token.canonical ?? canonicalLocaleLexeme(token.lower) ?? clock ??
       (/^[~≈<>≥≤]/u.test(token.lower) && /[๐-๙]/u.test(token.lower)
         ? token.lower.replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50))

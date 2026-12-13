@@ -404,3 +404,51 @@ it("keeps both indicated choices when the first date precedes its cadence", () =
     expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(choice);
   }
 });
+
+// A point can refine a dependent repeat without becoming an event
+// on the preceding dose. Calendar resolution and supply are separate.
+it.each([
+  [lead + "repeat ", "at 08:00", "on 31 February 2027", " PRN", ""],
+  [lead + "repeat ", "at 08:00", "on 31 February 2027", " if vomiting", ""],
+  [lead + "repeat ", "at 08:00", "on 31 February 2027", "", ""],
+  [lead + "repeat ", "at 08:00", "on 2 January 2027", "", "2027-01-02"],
+  [enDated, "at 08:00", "on 2 January 2027", " PRN", "2027-01-02"],
+  [enDated, "at 08:00", "on 2 or 3 January 2027", "", ""],
+  [enDated, "at 08:00 or 18:00", "on 31 February 2027", " PRN", ""],
+  [enDated, "at 08:00 and 18:00", "on 31 February 2027", " if vomiting", ""],
+  [lead + "repeat 2 blood tests ", "at 08:00", "on 2 January 2027", " PRN", "2027-01-02"],
+  [thDated, "เวลา 08:00", "วันที่ 31 กุมภาพันธ์ 2570", " หากอาเจียน", ""],
+  [thDated, "เวลา 08:00", "วันที่ 28 กุมภาพันธ์ 2570", " เมื่อจำเป็น", "2027-02-28"]
+])("selects both point and date on %s%s %s%s", (prefix, point, day, guard, iso) => {
+  const clocks = point.includes(" or ") ? ["08:00 or 18:00"] : point.includes(" and ") ? ["08:00", "18:00"] : ["08:00"];
+  for (const order of [point + " " + day, day + " " + point]) {
+    for (const dosage of views(prefix + order + guard, reference)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const row = stages[0].administrations[0], graph = row.syntax!.instructionGraph!;
+      expect(row.amounts?.[0].quantity?.value).toBe(1);
+      expect(row.asNeeded).toBeFalsy();
+      expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(row.schedule?.explicitEvents?.length ?? 0).toBe(0);
+      expect(graph.actions).toHaveLength(1);
+      const action = graph.actions[0];
+      expect(action.predicate.lemma).toBe("repeat");
+      const times = action.args.filter(arg => arg.role === "time");
+      expect(times.map(arg => arg.text)).toEqual([day, ...clocks]);
+      expect(times[0].authoredPhrase).toBe(true);
+      expect(times[0].normalized).toBe(iso || undefined);
+      if (guard === " PRN") expect(action.args.find(arg => arg.role === "manner")).toMatchObject({ asNeeded: true });
+      else if (guard) expect(graph.relations?.find(r => r.kind === (guard === " เมื่อจำเป็น" ? "when" : "if")))
+        .toMatchObject({ toActionIndex: 0 });
+      const label = formatSig(dosage, "long", { locale: prefix === thDated ? "th" : "en", realizationMode: "normalized" });
+      expect(label.split(day)).toHaveLength(2);
+      expect(label.split("08:00")).toHaveLength(2);
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      if (prefix.includes("blood tests")) {
+        expect(action.args[0]).toMatchObject({ role: "object", text: "2 blood tests" });
+        expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(1);
+      } else expect(() => calculateTotalUnits({ dosage, ...query }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});

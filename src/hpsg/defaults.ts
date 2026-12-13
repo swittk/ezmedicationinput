@@ -4,6 +4,8 @@ import { mergeI18nRecords } from "../fhir-translations";
 import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
 import { enforceHouseholdUnitPolicy, isDiscreteUnit } from "../unit-lexicon";
 import { signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
+import { clockHourInRange } from "./lexical-classes";
+import { UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import { selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
 import { localPreparationSchedule, selectedPositionCadence } from "./unification";
 import type {
@@ -403,13 +405,56 @@ function selectScheduleDefaults(
   } else if (result.dayOfWeek?.length === 1 && noIndependentCadence) {
     result.period = 1; result.periodUnit = FhirPeriodUnit.Week;
   }
-  if (result.dayOfWeek && result.dayOfWeek.length > 1 &&
-      result.frequency === 1 && result.period === 1 && result.periodUnit === FhirPeriodUnit.Week &&
+  // A generic meal relation and its named meal can denote one Event.
+  // Count the selected positions only after resolving those relations.
+  applySmartMealExpansion(result, route?.attachmentClass !== "procedure" ? route?.code : undefined, options);
+  if (result.dayOfWeek?.length &&
+      result.frequency === 1 && result.period && Number.isInteger(result.period) &&
+      result.periodUnit === FhirPeriodUnit.Week &&
       result.timingCode === undefined && temporal?.weeklySelectorFrequency && !temporal.independentFrequency) {
     const slots = result.timeOfDay?.length || result.when?.length || 1;
     result.frequency = result.dayOfWeek.length * slots;
   }
-  applySmartMealExpansion(result, route?.attachmentClass !== "procedure" ? route?.code : undefined, options);
+  return result;
+}
+
+/** Subtract a local dose nominal only when exactly one position per
+ * selected alternative matches, with another administration remaining.
+ * Different offsets can place one alternative on separate daughters. */
+export function remainingDosePositions(
+  source: HpsgSynsem, positions: readonly { synsem: HpsgSynsem; choice?: object }[]
+): (HpsgSynsem | undefined)[] | undefined {
+  const slot = source.cont.clinicalAdjunct?.excludedPosition;
+  if (!slot || positions.some(({ synsem }) => !synsem.head.schedule ||
+      synsem.head.schedule.attachmentClass === "procedure" || synsem.head.schedule.eventAlternatives?.length ||
+      synsem.valence.temporal?.independentFrequency)) return;
+  const counts = new Map<object | undefined, { removed: number; retained: number }>();
+  const result = positions.map(({ synsem, choice }) => {
+    const schedule = synsem.head.schedule!;
+    const count = counts.get(choice) ?? { removed: 0, retained: 0 };
+    counts.set(choice, count);
+    const when = schedule.when?.filter(event => slot.when.indexOf(event) < 0);
+    const clocks = schedule.timeOfDay?.filter(clock => !slot.clock ||
+      !clockHourInRange(Number(clock.slice(0, 2)), slot.clock));
+    const size = (when?.length ?? 0) + (clocks?.length ?? 0);
+    count.removed += (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0) - size;
+    count.retained += size;
+    if (!size) return;
+    const selected = { ...schedule, when: when?.length ? when : undefined, timeOfDay: clocks?.length ? clocks : undefined };
+    const clinicalAdjunct = { ...synsem.cont.clinicalAdjunct!, excludedPosition: undefined };
+    const temporal = synsem.valence.temporal;
+    const anchors = temporal?.eventAnchors?.filter(anchor =>
+      anchor.selectedScope === "procedure" || (when?.indexOf(anchor.event) ?? -1) >= 0);
+    const retained = temporal?.clocks?.map(row => row.selectedScope === "procedure" ? row : {
+      ...row, values: row.values.filter(value => (clocks?.indexOf(value) ?? -1) >= 0),
+      arguments: row.arguments?.filter(argument => argument.normalized &&
+        (clocks?.indexOf(argument.normalized) ?? -1) >= 0)
+    }).filter(row => row.values.length);
+    return { ...synsem, head: { ...synsem.head, schedule: selected }, cont: { ...synsem.cont, clinicalAdjunct },
+      valence: temporal ? { ...synsem.valence, temporal: { ...temporal, eventAnchors: anchors, clocks: retained } }
+        : synsem.valence };
+  });
+  for (const count of counts.values()) if (count.removed !== 1 || !count.retained) return;
   return result;
 }
 
@@ -439,6 +484,19 @@ export function selectHpsgClauseDefaults(sign: HpsgSign | undefined, options?: P
     source.valence.site, options?.context ?? undefined, warn);
   const dose = selectDoseDefault(sign && selectedClauseDose(sign), route, options);
   const site = selectSiteDefault(source.valence.site, route);
+  const exception = source.cont.clinicalAdjunct?.excludedPosition;
+  if (exception) {
+    const selected = remainingDosePositions(source, [{ synsem: source }])?.[0];
+    if (selected) source = selected;
+    else {
+      const pending = { ...source.head.schedule, unresolvedCalendar: exception.range };
+      const instructions = [...(source.valence.instructions ?? []),
+        { text: exception.text, attachment: "administration" as const }];
+      source = { ...source, head: { ...source.head, schedule: pending },
+        valence: { ...source.valence, instructions } };
+      warn(UNRESOLVED_CALENDAR_WARNING);
+    }
+  }
   const schedule = selectScheduleDefaults(source.head.schedule, source.valence.temporal,
     source.cont.eventSelections, route, options);
   const unchanged = route === source.head.route && dose === source.head.dose &&

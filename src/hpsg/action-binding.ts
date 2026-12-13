@@ -1,7 +1,7 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomForWording } from "../symptom-terminology";
-import { repeatAccompaniment, repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
+import { repeatAccompaniment, repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
@@ -510,7 +510,7 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   if (end > 1 && action.args[end - 1].role === AdviceArgumentRole.Amount &&
       selectedProcedureAmount(action) === action.args[end - 1]) end--;
   if (end && eventCourseAt(action, end - 1)) end--;
-  if (end === 1 && end < index && isIndicatedRepeatEvent(action.args[0])) return action.args[0];
+  if (end === 1 && isIndicatedRepeatEvent(action.args[0])) return action.args[0];
   // One date can restrict a list of clock positions. All of them
   // qualify the same cadence, including a Repeat without a nominal.
   let cadence = end;
@@ -520,6 +520,8 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   // interval. Its presence does not displace the local Time.
   if (end >= 2 && repeatAccompaniment(action.args[end - 1]) && isIndicatedRepeatEvent(action.args[end - 2]))
     return action.args[end - 2];
+  if (end >= 2 && isElapsedRepeatReference(action.args[end - 1]) &&
+      isIndicatedRepeatEvent(action.args[end - 2])) return action.args[end - 2];
   if (end === 1 || end === 2) {
     const prior = action.args[end - 1];
     if (isElapsedRepeatReference(prior) || isCadenceArgument(prior)) return prior;
@@ -590,7 +592,7 @@ export function selectLocalActionAdjuncts(
  * manner valence. Their selected owner determines execution before projection. */
 export function selectedActionAdjunctDaughters(
   left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
-  sourceText?: (start: number, end: number) => string
+  sourceText?: (start: number, end: number) => string, indicationMarker?: TextRange
 ): { left: HpsgSynsem; right: HpsgSynsem; consumedTokenIndices: number[] } | undefined {
   const bind = (targetSign: HpsgSign, adjunctSign: HpsgSign, target: HpsgSynsem, adjunct: HpsgSynsem) => {
     const prn = adjunct.valence.prn, temporal = adjunct.valence.temporal;
@@ -694,7 +696,7 @@ export function selectedActionAdjunctDaughters(
     for (const action of actions ?? []) {
       if (action.span.end <= first.start && (!owner || owner.span.end < action.span.end)) owner = action;
     }
-    if (!owner || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
+    if (!owner || !actions || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
       return undefined;
     // A Repeat can retain a lexical PRN even under negation. This
     // selects its local adjunct without authorizing a medication dose.
@@ -718,7 +720,7 @@ export function selectedActionAdjunctDaughters(
     // administration. Ordinary procedures can accompany a separately scheduled
     // medication; proximity alone never moves their neighboring cadence.
     if (cadences?.length || bound || clocks) {
-      const occurrences = selectedActionOccurrences(actions!);
+      const occurrences = selectedActionOccurrences(actions);
       let selected = false;
       for (const reference of references ?? []) {
         if (occurrences.current(reference.frame) === owner && owner.args.indexOf(reference.argument) >= 0) {
@@ -760,6 +762,17 @@ export function selectedActionAdjunctDaughters(
       if (!ownsCadence && !ownsPrn) return undefined;
     }
     let end = bound && need && owner === repeat ? need.sourceEnd : owner.span.end;
+    if (indicationMarker) {
+      // Only the actual marker of a complete trailing indication can
+      // separate the last timed Repeat from its local Manner.
+      if (owner.predicate.semanticClass !== "repeat" || owner.polarity === AdvicePolarity.Negate ||
+          owner !== actions[actions.length - 1] || end !== targetSign.tokens[targetSign.tokens.length - 1].sourceEnd ||
+          !prn?.sourceRange || prn.sourceRange.start !== first.start || prn.conditional ||
+          !owner.args.some(arg => isElapsedRepeatReference(arg) || isIndicatedRepeatEvent(arg) || isCadenceArgument(arg)) ||
+          end > indicationMarker.start || indicationMarker.end > first.start ||
+          sourceText(end, indicationMarker.start).trim()) return;
+      end = indicationMarker.end;
+    }
     for (const argument of arguments_) {
       if (!argument.span || argument.span.start < end || sourceText(end, argument.span.start).trim())
         return undefined;
@@ -797,7 +810,7 @@ export function selectedActionAdjunctDaughters(
     // Rebind the selected reference and its temporal daughters together.
     // Event-local rows retain their own arguments, even with a common origin.
     const selected = publishSelectedActionOccurrences(target, target.head.method,
-      actions!.map(value => value === owner ? frame : value));
+      actions.map(value => value === owner ? frame : value));
     const consumedTokenIndices = adjunctSign.tokens.filter(token =>
       clockSpan && clockSpan.start <= token.sourceStart && token.sourceEnd <= clockSpan.end || arguments_.some(argument =>
       argument.span!.start <= token.sourceStart && token.sourceEnd <= argument.span!.end))
@@ -3786,7 +3799,9 @@ export function selectedDurationAcceptsDose(
         argument.quantity.comparator === dose.comparator &&
         argument.quantity.range?.low === dose.range?.low && argument.quantity.range?.high === dose.range?.high)
       return sources.some(source => argument.span!.start <= source.start && source.end <= argument.span!.end);
-    if (argument.role === AdviceArgumentRole.Duration && !dose.unit)
+    // An occurrence count selects its own numeral. The same source
+    // cannot satisfy a second Dose, even with the same numeric value.
+    if (isRepeatOccurrence(argument) || argument.role === AdviceArgumentRole.Duration && !dose.unit)
       return sources.some(source => argument.span!.start <= source.start && source.end <= argument.span!.end);
     if (argument.role !== AdviceArgumentRole.Destination || !dose.range) return false;
     return sources.some(source => source.start < argument.span!.start && argument.span!.end <= source.end &&

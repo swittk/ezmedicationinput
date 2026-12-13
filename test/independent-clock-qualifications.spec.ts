@@ -30,6 +30,18 @@ describe("supplied clock alternatives on a procedure", () => {
       .toBe("equivalent");
     expect(compareDosages(dialysis, structuredClone(dialysis)).status).toBe("equivalent");
   });
+
+  it("retains the exact supplied clock token under exact content only", () => {
+    const text = "before 08:00 or after 17:00";
+    const option = (time: string) => daily(text, [{ ...first, time }, last]);
+    const exact = { mode: "custom", policy: { unknownContent: "exact" } } as const;
+    const a = option("08:00:00.0"), b = option("08:00:00.00");
+    expect(compareDosages(a, b).status).toBe("equivalent");
+    expect(compareDosages(a, b, exact).status).toBe("different");
+    expect(compareDosages(b, a, exact).status).toBe("different");
+    expect(compareDosages(a, option("08:00:00.0"), exact).status).toBe("equivalent");
+    expect(compareDosages(a, option("08:01:00.0")).status).toBe("different");
+  });
   it("distinguishes independently supplied clock annotations only under exact content", () => {
     const tagged = (valueString: string) => daily("before 08:00 or after 17:00",
       [{ ...first, windowExtensions: [{ url: "urn:clinic:shift", valueString }] }, last]);
@@ -37,6 +49,57 @@ describe("supplied clock alternatives on a procedure", () => {
     expect(compareDosages(a, b, { mode: "custom", policy: { unknownContent: "exact" } }).status).toBe("different");
     expect(compareDosages(a, b, { mode: "custom", policy: { unknownContent: "ignore" } }).status).toBe("equivalent");
   });
+  it("marks a missing clock bound without turning a known after limit into a complete window", () => {
+    const missing: FhirExtension = { url: "beforeClockOption", _valueTime: {
+      extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }]
+    } };
+    const lower = { relation: AdviceRelation.After as const, time: "06:00:00" };
+    for (const absent of [false, true]) {
+      const row = wire("", [absent ? { ...lower, windowId: "first", windowExtensions: [missing] } : lower]);
+      const native = importCanonicalCourse(row);
+      for (const input of [row, native, structuredClone(projectCanonicalCourse(native).fhirNext)]) {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toMatch(/after 0?6:00/i);
+        expect(/timing requires review/i.test(en)).toBe(absent);
+        expect(/ตรวจสอบ/.test(formatSig(input, "long", { locale: "th" }))).toBe(absent);
+        const wireValue = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+        expect(JSON.stringify(wireValue).includes("data-absent-reason")).toBe(absent);
+      }
+    }
+  });
+
+  it("ignores a measured lead ID for wording while keeping every clinical limit visible", () => {
+    const label = "15 minutes before 08:00 or after 17:00";
+    for (const value of [15, 30]) {
+      const lead = { value, unit: "min", id: "clinical-lead" };
+      const row = wire(label, [{ ...first, quantity: lead }, last]);
+      const native = importCanonicalCourse(row);
+      for (const input of [row, native, structuredClone(projectCanonicalCourse(native).fhirNext)]) {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en.split("17:00")).toHaveLength(value === 15 ? 2 : 3);
+        if (value !== 15) expect(en).toContain("30");
+        expect(JSON.stringify(projectCanonicalCourse(importCanonicalCourse(input)).fhir)).toContain("clinical-lead");
+      }
+    }
+  });
+
+  it("marks the incomplete choice alone and retains its surviving limit", () => {
+    const absent = { url: "afterClockOption", _valueTime: {
+      extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }]
+    } };
+    const option = { ...first, windowId: "early", windowExtensions: [absent] };
+    for (const text of ["", "before 08:00 or after 17:00"]) {
+      const row = wire(text, [option, last]);
+      const native = importCanonicalCourse(row);
+      for (const input of [row, native, structuredClone(projectCanonicalCourse(native).fhirNext)]) {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toMatch(/timing requires review.*before 0?8:00.*or.*after 17:00/i);
+        expect(en.match(/timing requires review/gi)).toHaveLength(1);
+        expect(en.match(/17:00/g)).toHaveLength(1);
+      }
+    }
+  });
+
   it("renders all the typed bounds of a textless Time without sharing a lead", () => {
     const row = wire("", [{ ...first, quantity: { value: 15, unit: "min" } },
       { ...last, and: [{ relation: AdviceRelation.Before, time: "21:00:00" }] }]);

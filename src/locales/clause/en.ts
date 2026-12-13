@@ -18,7 +18,7 @@ import { prnPredicateWording, getLocalizedCanonicalPrnReasonText, getPrnReasonTe
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
-import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
+import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
@@ -1167,9 +1167,10 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   if (technique) parts.push(technique.short);
   const routeCode = clause.route?.code;
   const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true, clause.route?.codingDisplay);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true, clause.route?.codingDisplay,
+    routeCode && ROUTE_SHORT[routeCode]);
   if (routeDisplay?.kind) {
-    if (clause.route?.codingDisplay !== undefined && routeCode)
+    if (routeDisplay.kind === "qualified" && clause.route?.codingDisplay !== undefined && routeCode)
       parts.push(ROUTE_SHORT[routeCode] ?? ROUTE_TEXT[routeCode]);
     parts.push(routeDisplay.text);
   } else if (routeCode) {
@@ -1385,7 +1386,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const system = codingSystemWithSnomedDefault(coding);
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
-    const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? coding.display;
+    const authored = selectedInstructionTranslation(instruction, adviceLocale) ?? instruction.text ?? coding.display;
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
   const wording = explicitDosePart ? undefined :
@@ -1734,7 +1735,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
 
 function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string, locale: string): string | undefined {
   const system = codingSystemWithSnomedDefault(instruction.coding);
-  const translation = localizedValue(instruction.i18n, locale);
+  const translation = selectedInstructionTranslation(instruction, locale);
   let text: string | undefined;
   const selected = applicationAdviceWording(instruction, locale);
   if (selected && "predicate" in selected) text = realizeSelectedInstructionAction(selected, locale);

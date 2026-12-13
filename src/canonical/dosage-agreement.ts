@@ -1,6 +1,6 @@
 import { normalizeClock } from "../execution/calendar";
 import {
-  DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic,
+  DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic, conditionLogicCoversWording,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL,
   PARALLEL_COMPONENT_PHASE_ORIGIN_URL, getDosageCondition, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
@@ -28,7 +28,7 @@ import {
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslation } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { retainedCompoundWording } from "../instruction-graph";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
@@ -601,7 +601,7 @@ function sameClockAlternatives(
     }
     const index = limits.findIndex((other, i) => other.relation === limit.relation && clocks[i] === clock &&
       other.quantity?.comparator === limit.quantity?.comparator && sameClockDisplacement(other.quantity, limit.quantity, state) &&
-      (state?.policy.unknownContent !== "exact" || equalStructuredValues(other.source, limit.source) &&
+      (state?.policy.unknownContent !== "exact" || other.time === limit.time && equalStructuredValues(other.source, limit.source) &&
         equalStructuredValues(other.quantity?.fieldMetadata, limit.quantity?.fieldMetadata) &&
         equalStructuredValues(other.quantity?.comparatorElement, limit.quantity?.comparatorElement) &&
         equalStructuredValues(other.quantity?.comparatorExtensions, limit.quantity?.comparatorExtensions)) &&
@@ -1041,17 +1041,58 @@ function compareModifiers(
 }
 
 /** The native text fallback is a display value, not the identity of an unknown R6 condition choice. */
-function unmodeledConditions(a: CanonicalAdministration) {
-  const source = a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
-  return (source ?? []).filter(condition => {
+function conditionSources(a: CanonicalAdministration) {
+  return a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
+}
+
+function unmodeledConditions(source: ReturnType<typeof conditionSources>, other: typeof source,
+  sourceLocale: string, otherLocale: string) {
+  let qualifiers: string[] | undefined;
+  const opaque = (source ?? []).filter((condition, index) => {
     const native = getDosageCondition({ condition: [condition] });
+    // The typed predicate owns its generated wording. Independent context
+    // on the enclosing R6 condition must agree before merging or comparing.
+    const text = condition.text?.trim() || getPrimitiveTranslation(condition._text, sourceLocale) ||
+      firstTranslationContent(condition._text);
+    const peer = other?.[index];
+    const peerText = peer?.text?.trim() || getPrimitiveTranslation(peer?._text, otherLocale) ||
+      firstTranslationContent(peer?._text);
+    if (native && text && text !== peerText &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) &&
+        !(peerText && (getPrimitiveTranslation(condition._text, otherLocale) === peerText ||
+          getPrimitiveTranslation(peer?._text, sourceLocale) === text)) &&
+        !conditionLogicCoversWording(native, text)) (qualifiers ??= [])[index] = text;
+    // A common display label in one language is not evidence for the
+    // other supplied clinical qualifiers. Check all unmatched labels in
+    // both directions. Generated predicate wording needs no text pairing.
+    if (native && condition._text && !qualifiers?.[index] &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
+      const extra = firstTranslationContent(condition._text, label =>
+        label !== text && label !== peerText &&
+        !firstTranslationContent(peer?._text, otherLabel => otherLabel === label) &&
+        !conditionLogicCoversWording(native, label));
+      if (extra) (qualifiers ??= [])[index] = extra;
+    }
     const details = condition.details;
+    // Observation context can be attached to the concept even when the
+    // enclosing condition has no label and the logic owns the predicate.
+    if (native && details && !details.coding?.length && !qualifiers?.[index] &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
+      const wording = details.text?.trim();
+      const otherDetails = peer?.details;
+      const independent = (label: string) => label !== otherDetails?.text?.trim() &&
+        !firstTranslationContent(otherDetails?._text, otherLabel => otherLabel === label) &&
+        !conditionLogicCoversWording(native, label);
+      const extra = wording && independent(wording) ? wording : firstTranslationContent(details._text, independent);
+      if (extra) (qualifiers ??= [])[index] = extra;
+    }
     if (native?.kind === "text" || condition.modifierExtension?.length) return true;
     if (!details?.coding?.length) return false;
     return native?.kind !== "state" || details.coding.length !== 1 ||
       !equalStructuredValues(details.coding[0], native.finding) ||
       Object.keys(details).some(key => key !== "text" && key !== "coding");
   });
+  return { opaque, qualifiers };
 }
 
 /** Keep concurrency order from the primary. Different sites give a stable member identity across independently supplied wire order. */
@@ -1198,11 +1239,23 @@ function canonicalCourseDifference(
         state.uncertainty = true;
         state.diagnostics?.push(conflict);
       }
-      const primaryConditions = unmodeledConditions(first), otherConditions = unmodeledConditions(translated);
-      if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
-        uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
-      else if (state?.policy.unknownContent !== "ignore" && !equalStructuredValues(primaryConditions, otherConditions))
-        return differenceAt(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions);
+      const source = conditionSources(first), other = conditionSources(translated);
+      if (source?.length || other?.length) {
+        const { opaque: primaryConditions, qualifiers } = unmodeledConditions(source, other,
+          wording.primaryLocale, wording.otherLocale);
+        const { opaque: otherConditions, qualifiers: otherQualifiers } = unmodeledConditions(other, source,
+          wording.otherLocale, wording.primaryLocale);
+        if ((qualifiers || otherQualifiers) && state?.policy.unknownContent !== "ignore") {
+          const slot = comparisonPath(state, memberPath, "condition.text");
+          if (state?.policy.unknownContent === "indeterminate")
+            uncertain(state, slot, qualifiers, otherQualifiers, "uncompared-modifier");
+          else return differenceAt(state, slot, qualifiers, otherQualifiers, state ? "different-meaning" : "unpaired-text");
+        }
+        if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
+          uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
+        else if (state?.policy.unknownContent !== "ignore" && !equalStructuredValues(primaryConditions, otherConditions))
+          return differenceAt(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions);
+      }
       if (state && (first.contextIssue || translated.contextIssue))
         uncertain(state, memberPath, first, translated, "unknown-value");
       hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || first.schedule?.recurrence?.period !== undefined ||

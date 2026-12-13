@@ -283,6 +283,8 @@ export function methodAuxiliaryVerbsForLocale(locale: string): ReadonlySet<strin
 }
 export const COORDINATED_NOUN_METHOD_VERBS = setOf(source.coordinatedNounMethodVerbs);
 export const METHOD_NOUN_LEFT_CONTEXT = stringSetMap(source.methodNounLeftContext);
+export const TIMED_COUNSEL_OBJECTS = stringSetMap(source.timedCounselObjects);
+export const PRODUCT_PURPOSE_MODIFIERS = stringSetMap(source.productPurposeModifiers);
 export const PRODUCT_EXTERNAL_MODIFIERS = setOf(source.productExternalModifiers);
 export const ROUTE_GOVERNORS = setOf(source.routeGovernors);
 export const ROUTE_SITE_PREPOSITIONS = setOf(source.routeSitePrepositions);
@@ -588,6 +590,7 @@ export const TIMING_ANAPHORA_PHRASES =
 
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_OFFSET_UNRESOLVED_CONNECTORS = setOf(source.eventOffsetUnresolvedConnectors);
+export const ACTIVITY_NOMINAL_RESTRICTORS = setOf(source.activityNominalRestrictors);
 export const RECURRING_EVENT_RESTRICTORS = setOf(source.recurringEventRestrictors);
 export const CALENDAR_EVENT_DETERMINERS = setOf(source.calendarEventDeterminers);
 export const EVENT_PREPOSITIONS = setOf([...source.eventPrepositions, ...CALENDAR_EVENT_DETERMINERS]);
@@ -1311,10 +1314,17 @@ function pad2(value: number): string {
   return value < 10 ? `0${value}` : String(value);
 }
 
+interface ClockReading<T extends LexToken> {
+  value: string;
+  tokens: T[];
+  secondsSpecified: boolean;
+  explicitMeridiem?: true;
+}
+
 export function parseClockToken<T extends LexToken>(
   token: T | undefined,
   meridiemToken?: T | undefined
-): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
+): ClockReading<T> | undefined {
   if (!token) {
     return undefined;
   }
@@ -1349,7 +1359,7 @@ export function parseClockToken<T extends LexToken>(
     return {
       value: `${pad2(hour)}:${pad2(minute)}:${second}`,
       tokens: [token],
-      secondsSpecified: compactMeridiem[3] !== undefined
+      secondsSpecified: compactMeridiem[3] !== undefined, explicitMeridiem: true
     };
   }
   const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?$/);
@@ -1380,7 +1390,7 @@ export function parseClockToken<T extends LexToken>(
     }
     return {
       value: `${pad2(hour)}:${pad2(minute)}:${second}`,
-      tokens: [token, meridiemToken as T],
+      tokens: [token, meridiemToken as T], explicitMeridiem: true,
       secondsSpecified: clock?.[3] !== undefined
     };
   }
@@ -1397,7 +1407,7 @@ export function parseClockToken<T extends LexToken>(
 /** The existing clock grammar together with its registered unit suffix. */
 export function parseClockAt<T extends LexToken>(
   tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>
-): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
+): ClockReading<T> | undefined {
   if (start >= limit) return undefined;
   const token = tokens[start];
   let clock = parseClockToken(token, start + 1 < limit ? tokens[start + 1] : undefined);
@@ -1436,6 +1446,23 @@ export function clockOperandEndsAt(tokens: readonly LexToken[], end: number, con
   return clockOperandStartBefore(tokens, end, consumed) !== undefined;
 }
 
+/** A final meridiem can license the preceding occurrence of a complete
+ * twelve-hour opening. Keep each point's own value for non-range uses. */
+export function intervalOpening<T extends LexToken>(left: ClockReading<T>, right: ClockReading<T>): ClockReading<T> {
+  if (!right.explicitMeridiem || left.explicitMeridiem || left.tokens.length !== 1 ||
+      /^@?0[0-9][:.]/.test(normalizeTokenLower(left.tokens[0]))) return left;
+  const hour = Number(left.value.slice(0, 2));
+  if (hour < 1 || hour > 12) return left;
+  const endHour = Number(right.value.slice(0, 2));
+  let opening = hour % 12 + (endHour >= 12 ? 12 : 0);
+  // Minutes and seconds are padded. Trailing fractional zeros do not
+  // imply a later instant, and the authored precision survives below.
+  const tail = (clock: string) => clock.includes(".") ? clock.slice(2).replace(/\.?0+$/, "") : clock.slice(2);
+  if (opening > endHour || (opening === endHour && tail(left.value) > tail(right.value)))
+    opening = (opening + 12) % 24;
+  return opening === hour ? left : { ...left, value: pad2(opening) + left.value.slice(2) };
+}
+
 /** The same two complete clock nominals bound a regimen interval or
  * a procedural Time. A slash, AND or OR is not a range connector. */
 export function clockRangeAt<T extends LexToken>(
@@ -1448,7 +1475,16 @@ export function clockRangeAt<T extends LexToken>(
       !RANGE_CONNECTORS.has(normalizeTokenLower(tokens[seam]))) return;
   const right = parseClockAt(tokens, seam + 1, limit, consumed);
   if (!right) return;
-  return { left, right, end: seam + 1 + right.tokens.length };
+  return { left: intervalOpening(left, right), right, end: seam + 1 + right.tokens.length };
+}
+
+/** A named event with a fixed civil time can bound an interval.
+ * Outside that frame its lexical Event identity is preserved. */
+function clockBoundaryAt<T extends LexToken>(tokens: readonly T[], at: number, limit: number): ClockReading<T> | undefined {
+  if (at >= limit) return;
+  if (EVENT_TIMING_TOKENS[normalizeTokenLower(tokens[at])] === EventTiming.Noon)
+    return { value: "12:00:00", tokens: [tokens[at]], secondsSpecified: false, explicitMeridiem: true };
+  return parseClockAt(tokens, at, limit);
 }
 
 /** The registered circumposition and both Clock daughters form one
@@ -1460,13 +1496,13 @@ export function framedClockRangeAt<T extends LexToken>(
   const head = normalizeTokenLower(tokens[start]);
   if (!source.clockWindowFrames.some(frame => frame[0] === head)) return;
   const at = start + 1 + (start + 1 < limit && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[start + 1])) ? 1 : 0);
-  const left = parseClockAt(tokens, at, limit);
+  const left = clockBoundaryAt(tokens, at, limit);
   if (!left) return;
   const seam = at + left.tokens.length;
   if (seam >= limit || !source.clockWindowFrames.some(frame =>
       frame[0] === head && frame[1] === normalizeTokenLower(tokens[seam]))) return;
-  const right = parseClockAt(tokens, seam + 1, limit);
-  if (right) return { left, right, end: seam + 1 + right.tokens.length };
+  const right = clockBoundaryAt(tokens, seam + 1, limit);
+  if (right) return { left: intervalOpening(left, right), right, end: seam + 1 + right.tokens.length };
 }
 
 /** Adjacent interval before or after the nominal head. Its lexical identity

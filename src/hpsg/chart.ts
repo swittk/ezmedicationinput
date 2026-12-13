@@ -1,6 +1,9 @@
+import type { ClinicalMemberInput } from "./clinical-daughter-domains";
+import type { HpsgUnpackBound } from "./constraint-forest";
+import { DaughterDemand, type DaughterFactors } from "./daughter-demand";
 import { DaughterRelationIndex } from "./daughter-relation";
-import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
-import { completeSpanPaths, constraintForest, type ForestDaughterRelations } from "./constraint-forest";
+import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
+import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions } from "./constraint-forest";
 import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { codingEquivalent } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstructionCondition } from "../types";
@@ -35,6 +38,10 @@ interface LiveDaughter {
 }
 
 interface LocalChartDomains {
+  /** The selected calendar scopes have their own ranked recipient proof. */
+  readonly rankedPartition?: boolean;
+  /** Measured inputs in an independently bounded coordination. */
+  readonly partition?: readonly ClinicalMemberInput[];
   /** A signed prefix before an overt marker with no possible right
    * operand. The original chart still owns every lexical ending. */
   fragmentEnd?: number;
@@ -53,6 +60,12 @@ interface LocalChartDomains {
     rankBasis?: readonly HpsgSign[];
     scopeEnd?: number;
     scopeBodyStart?: number;
+    independentBodyRankBasis?: readonly HpsgSign[];
+    scopeWitnesses?: readonly HpsgSign[];
+    /** Complete attachments in authored order with the same closed
+     * selection and projected clinical allocation on both folds. */
+    independentReadings?: HpsgSign[];
+    completeScope?: (modifier: HpsgSign) => HpsgSign | undefined;
     /** Closed event heads whose only signed consumer is inside this
      * terminal source dependency, never the staged utterance. */
     localRankHeads?: ReadonlySet<HpsgSign>;
@@ -116,6 +129,12 @@ interface ObservedGoal<TContext> {
 }
 
 export interface HpsgLexicalClosure<TContext> {
+  daughterFactors?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
+    partition?: readonly ClinicalMemberInput[]): undefined | DaughterFactors & {
+    readonly dependencies: readonly object[];
+    suppliedBy?(operands: readonly HpsgSign[]): boolean;
+    unmet(root: HpsgSign, visit: (key: object) => void): void;
+  };
   /** A partial parse cannot consume part of a selected lexical dependency
    * as an independent clinical argument. Full readings still compete. */
   fragmentDomain?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
@@ -1693,63 +1712,7 @@ function hasClosedRoot(entries: ChartEntry[] | undefined, limit: number): boolea
   return false;
 }
 
-function truncatePostings(index: (ChartEntry[] | undefined)[], length: number): void {
-  for (let i = 0; i < index.length; i++) {
-    const entries = index[i];
-    if (entries) while (entries.length && entries[entries.length - 1].agendaIndex >= length) entries.pop();
-  }
-}
-
-/** Reverse only admissions after the first delayed visit. Active indexes
- * keep the same entry identities. A promoted cell can stay indexed. */
-function rewindAgenda<TContext>(
-  undo: { turn: number; length: number }, agenda: ChartEntry[], signs: HpsgSign[],
-  replaced: Map<number, { entry: ChartEntry; sign: HpsgSign }> | undefined,
-  stride: number, flat: (ChartCell | undefined)[] | undefined, sparse: Map<number, ChartCell> | undefined,
-  cells: Map<string, ChartCell>, hashes: NativeRelationAdmissionHash, starts: (ChartEntry[] | undefined)[],
-  ends: (ChartEntry[] | undefined)[], retrievals: DaughterRetrieval<TContext>[],
-  requests: Map<number, { owner: ChartEntry }[]>
-): void {
-  while (agenda.length > undo.length) {
-    const entry = agenda.pop()!, sign = entry.sign!, span = sign.span;
-    const phrase = sign.type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(sign.type, "phrase-sign");
-    const position = span.start * stride + span.end;
-    const cell = phrase ? (flat ? flat[position] : sparse!.get(position)) : cells.get(`${sign.type}|${span.start}|${span.end}`);
-    const section = Array.isArray(cell) ? cell : cell!.get(hashes.chartPartition(sign.synsem))!;
-    const bucket = Array.isArray(section) ? section : section.get(hashes.hash(sign.synsem))!;
-    const old = replaced?.get(entry.agendaIndex);
-    if (old) {
-      old.entry.sign = old.sign;
-      old.entry.slot = entry.slot;
-      signs[entry.slot] = old.sign;
-      bucket[bucket.indexOf(entry)] = old.entry;
-    } else {
-      bucket.pop();
-      signs.pop();
-    }
-  }
-  for (let i = undo.turn; i < agenda.length; i++) {
-    agenda[i].leftVisitedUntil = 0;
-    agenda[i].rightVisitedUntil = 0;
-  }
-  truncatePostings(starts, undo.length);
-  truncatePostings(ends, undo.length);
-  for (const view of retrievals) {
-    view.exclusive = undefined;
-    view.excluded = undefined;
-    view.relation?.rewind();
-    truncatePostings(view.byStart, undo.length);
-    truncatePostings(view.byEnd, undo.length);
-  }
-  for (const [pos, bucket] of requests) {
-    while (bucket.length && bucket[bucket.length - 1].owner.agendaIndex >= undo.turn) bucket.pop();
-    if (!bucket.length) requests.delete(pos);
-  }
-}
-
-/** Redistribute a single ordered bucket without moving its agenda entries.
- * No two buckets are ever combined, so reversing append and replacement
- * remains valid even if either index was created after the rewind point. */
+/** Split one bucket without changing the positions of its live entries. */
 function groupMeanings(bucket: ChartEntry[], hashes: NativeRelationAdmissionHash, deep: boolean): MeaningIndex {
   const groups: MeaningIndex = new Map();
   for (const entry of bucket) {
@@ -1852,8 +1815,7 @@ function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
   selectedRules: readonly HpsgPhraseRule<TContext>[],
   requestedDaughters: Map<number, { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number }[]>,
   byStart: (ChartEntry[] | undefined)[],
-  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void,
-  provisional?: LocalChartDomains["provisional"]
+  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
 ): void {
   for (let r = 0; r < selectedRules.length; r++) {
     const rule = selectedRules[r];
@@ -1861,9 +1823,6 @@ function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
     const spans = rule.selectedDaughters!(context, currentSign);
     for (let s = 0; s < spans.length; s++) {
       const span = spans[s];
-      // A provisional native operand can already supply this exact
-      // selected daughter. On failure rewind reissues every request.
-      if (provisional?.supplies?.(currentSign, span.start, span.end)) continue;
       const earlier = byStart[span.start];
       if (earlier) for (let d = 0; d < earlier.length; d++) {
         const daughter = earlier[d];
@@ -1905,7 +1864,8 @@ function combineAdjacentMulti<TContext extends HpsgChartContext>(
       while (cursor.index < cursor.limit) {
         const entry = cursor.entries[cursor.index];
         if (entry.sign && entry.slot >= 0 &&
-            (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) <= currentAgenda) break;
+            (entry.agendaIndex > currentAgenda ||
+              (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) <= currentAgenda)) break;
         cursor.index++;
       }
       const entry = cursor.index < cursor.limit ? cursor.entries[cursor.index] : undefined;
@@ -1939,21 +1899,41 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   ownedSource: (sign: HpsgSign) => number,
   projectRootRanks: boolean,
   prefer: (candidate: HpsgSign, incumbent: HpsgSign | undefined) => boolean,
-  sections?: LocalChartDomains,
-  relations?: ForestDaughterRelations<TContext>
+  sections?: Pick<LocalChartDomains, "provisional" | "owns" | "admitsStaged" | "deferred">,
+  relations?: ForestDaughterRelations<TContext>,
+  selectNativeOnly = false, deductions?: ForestDeductions<TContext>,
+  deferred = sections?.deferred, requireComplete = false
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   const visited: HpsgSign[] = [];
-  const visit = (sign: HpsgSign) => {
-    visited.push(sign);
+  // On a closed query a complete sign beats every shorter rival before
+  // any pair-dependent tie. A full-span open reading can still win a
+  // same-span comparison. If one arrives, restore the entire prefix in
+  // its original order before evaluating it.
+  let complete = requireComplete && projectRootRanks ? [] as HpsgSign[] : undefined;
+  const rank = (sign: HpsgSign) => {
     if (prefer(sign, best) || best && !prefer(best, sign) &&
         compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
+  };
+  const visit = (sign: HpsgSign) => {
+    visited.push(sign);
+    if (complete) {
+      if (sign.consumedTokenIndices.length < limit) return;
+      if (!closedRoot(sign, limit)) {
+        complete = undefined;
+        best = undefined;
+        for (const offered of visited) rank(offered);
+        return;
+      }
+      complete.push(sign);
+    }
+    rank(sign);
   };
   for (const sign of signs) visit(sign);
   const projection = sections?.provisional;
   const receipts = stagedRules.size === 1 && projection?.fixedRankProducer &&
     stagedRules.values().next().value!.id === projection.fixedRankProducer ? projection.signs : undefined;
-  let envelope: { features: number; ownedSource: number; memberCount(start: number, end: number): number | undefined; scope?: { bodyStart?: number; bodyEnd: number; complete: number }; localRankHeads?: ReadonlySet<HpsgSign> } | undefined;
+  let envelope: { features: number; ownedSource: number; memberCount(start: number, end: number): number | undefined; scope?: { bodyStart?: number; bodyEnd: number; complete: number; witnesses?: readonly HpsgSign[]; certifyEffects?: (sign: HpsgSign) => boolean; witnessedRoots?: readonly HpsgSign[]; completeScope?: (modifier: HpsgSign) => HpsgSign | undefined; certifyBody?: (sign: HpsgSign) => boolean; chooseObserved?: (sign: HpsgSign, previous: HpsgSign | undefined, body: HpsgSign) => boolean }; localRankHeads?: ReadonlySet<HpsgSign> } | undefined;
   if (receipts) {
     const basis = projection?.rankBasis;
     const ranges: Array<{ start: number; end: number }> = [];
@@ -1980,18 +1960,56 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     // selected recipients. Presentation can refine native views,
     // but its active constituent count remains the actual body count.
     if (basis && projection?.scopeEnd !== undefined) ends[projection.scopeEnd] = receipts.length;
+    const bodyEnd = receipts[receipts.length - 1].span.end;
+    const bodyBasis = projection?.independentBodyRankBasis;
+    const body = bodyBasis?.[0];
+    const bodyFeatures = body && countSynsemFeatures(body);
+    const bodySource = body && ownedSource(body);
+    const certifyBody = body && bodyBasis!.every(other => closedRoot(other, bodyEnd) &&
+      countSynsemFeatures(other) === bodyFeatures && ownedSource(other) === bodySource &&
+      other.score === body.score && other.evidence.length === body.evidence.length)
+      ? (sign: HpsgSign) => closedRoot(sign, bodyEnd) && countSynsemFeatures(sign) === bodyFeatures &&
+          ownedSource(sign) === bodySource && sign.score === body.score && sign.evidence.length === body.evidence.length
+      : undefined;
+    const chooseObserved = certifyBody && ((sign: HpsgSign, previous: HpsgSign | undefined, body: HpsgSign): boolean => {
+      if (!closedRoot(sign, limit) || sections?.owns(sign) === false) return false;
+      const before = body.synsem.cont.utterance, after = sign.synsem.cont.utterance;
+      if (!before || !after || before.members.length !== after.members.length) return false;
+      for (let i = 0; i < before.members.length; i++) {
+        const a = before.members[i], b = after.members[i];
+        if (a.sourceRange.start !== b.sourceRange.start || a.phase !== b.phase ||
+            !equalStructuredValues(a.choice, b.choice)) return false;
+      }
+      return prefer(sign, previous);
+    });
+    // This native basis is a witnessed source-order fold of closed
+    // daughters. It certifies the selected grouping, not the derivation
+    // aliases, which need not match historical agenda order.
+    const fold = basis?.[0]?.synsem.cont.utterance;
+    const certifyEffects = fold && ((sign: HpsgSign): boolean => {
+      const selected = sign.synsem.cont.utterance;
+      if (!selected || selected.members.length !== fold.members.length ||
+          !equalStructuredValues(selected.links, fold.links) || sections?.owns(sign) === false) return false;
+      for (let i = 0; i < fold.members.length; i++) {
+        const a = selected.members[i], b = fold.members[i];
+        if (a.sourceRange.start !== b.sourceRange.start || a.phase !== b.phase ||
+            !equalStructuredValues(a.choice, b.choice)) return false;
+      }
+      return true;
+    });
     const scope = basis && projection?.scopeEnd !== undefined
-      ? { bodyStart: projection.scopeBodyStart, bodyEnd: receipts[receipts.length - 1].span.end,
-          complete: projection.scopeEnd } : undefined;
+      ? { bodyStart: projection.scopeBodyStart, bodyEnd, complete: projection.scopeEnd,
+          witnesses: projection.scopeWitnesses, witnessedRoots: basis, completeScope: projection.completeScope,
+          certifyEffects, certifyBody, chooseObserved } : undefined;
     envelope = { features, ownedSource: sourceLength(ranges, context.tokens), scope, localRankHeads: projection?.localRankHeads, memberCount(start, end) {
       const first = starts[start], last = ends[end];
       return first && last >= first ? last - first + 1 : undefined;
     } };
   }
   const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
-    sections?.admitsStaged, sections?.deferred, relations, envelope);
+    sections?.admitsStaged, deferred, relations, envelope, deductions);
   let sourceUpper: number | undefined;
-  forest.selectComplete(visit, upper => {
+  const dominatesFrom = (best: HpsgSign | undefined, upper: HpsgUnpackBound) => {
     if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||
         best.synsem.cont.eventSelections?.length) return false;
     const bestOwned = ownedSource(best);
@@ -2019,7 +2037,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     if (best.evidence.length !== upper.evidence) return best.evidence.length < upper.evidence;
     if (partialRecipientTime(best.synsem)) return false;
     return compareAgendaOrder(orders.get(best)!.first, upper.first) <= 0;
-  }, unseenOwnedSource => {
+  };
+  forest.selectComplete(visit, upper => dominatesFrom(best, upper), unseenOwnedSource => {
     if (unseenOwnedSource === undefined) return false;
     // In the general family, the original-order fold must depend only on
     // retained signs that beat every unseen domain. The earlier Activity
@@ -2034,7 +2053,11 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       if (!(sourceLength(ownedClinicalSourceRanges(sign, false), sign.tokens) > unseenOwnedSource)) return false;
     }
     return higher;
-  });
+  }, selectNativeOnly ? dominatesFrom : undefined);
+  // selectComplete can stop early only with a witness for a closed root.
+  // When this checkpoint consumes only complete roots, a negative result
+  // is final for this inventory. Fragment competition waits for its caller.
+  if (requireComplete && !visited.some(sign => closedRoot(sign, limit))) return { signs };
   if (!best || !closedRoot(best, limit)) {
     forest.all();
     for (const sign of forest.output) visit(sign);
@@ -2043,9 +2066,10 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   // Packing can discover an earlier equal-meaning derivation while a later
   // domain is demanded. Apply the original rank in semantic-slot order once
   // the requested domains have settled.
-  visited.sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first));
+  const ranked = complete ?? visited;
+  ranked.sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first));
   best = undefined;
-  for (const sign of visited) if (prefer(sign, best)) best = sign;
+  for (const sign of ranked) if (prefer(sign, best)) best = sign;
   const result: HpsgChartParseResult = {
     get signs() { forest.all(); return signs.concat(forest.output)
       .sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first)); }, best
@@ -2113,7 +2137,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const stagedRules = new Set<HpsgPhraseRule<TContext>>();
   let recordingOrder = true;
   let lexicalOrder = 0, processing: HpsgSign | undefined, processingPhase = 0, processingSerial = 0;
-  let lastOrder: AgendaOrder | undefined;
+  let lastOrder: AgendaOrder | undefined, releasedAfter: AgendaOrder | undefined;
   const spanStride = limit + 1;
   const flatPhraseCells: (ChartCell | undefined)[] | undefined =
     limit <= 256 ? new Array<ChartCell | undefined>(spanStride * spanStride) : undefined;
@@ -2155,7 +2179,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const demandForType = new Map<HpsgType, ValueBucket[]>();
   const historyByType = new Map<HpsgType, ChartEntry[]>();
   const historiesForType = new Map<HpsgType, ChartEntry[][]>();
-  const retainedHistories = new Set<ChartEntry[]>();
   const sources = new Map<DaughterRetrieval<TContext>, { left: ChartEntry[]; right: ChartEntry[] }>();
   function typeHistory(type: HpsgType): ChartEntry[] {
     let history = historyByType.get(type);
@@ -2205,16 +2228,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         addToSpanIndex(item.byStart, sign.span.start, entry);
     }
   }
-  function appendHistory(history: ChartEntry[], entry: ChartEntry): void {
-    if (!history.length) retainedHistories.add(history);
-    history.push(entry);
-  }
-  function rewindHistories(length: number): void {
-    for (const history of retainedHistories) {
-      while (history.length && history[history.length - 1].agendaIndex >= length) history.pop();
-      if (!history.length) retainedHistories.delete(history);
-    }
-  }
+  function appendHistory(history: ChartEntry[], entry: ChartEntry): void { history.push(entry); }
   function reach(type: HpsgType): void {
     if (reached.has(type)) return;
     reached.add(type);
@@ -2326,10 +2340,70 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let domains: ReturnType<NonNullable<HpsgLexicalClosure<TContext>["directiveDomains"]>>;
   let verifiedDomains: typeof domains;
   let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
-  let replaced: Map<number, { entry: ChartEntry; sign: HpsgSign }> | undefined;
-  let turnStart = 0, resume: { turn: number; length: number } | undefined;
+  // Hold only deductions blocked by a local obligation. Use the two
+  // actual operands as the relation, never a cross product of their cells.
+  type Rule = HpsgPhraseRule<TContext>;
+  type Partners = Map<HpsgSign, Set<HpsgSign>>;
+  type Interval = { start: number; end: number; rules: Map<Rule, Partners> };
+  const held = new Map<number, Interval>();
+  let requestedInterval: Interval | undefined, delayedMother = false;
+  // A delayed join belongs to its actual daughters. Packing a preferred
+  // derivation into a slot cannot transfer the displaced sign's requests.
+  let retired: WeakSet<HpsgSign> | undefined;
+  let retireRequests = false;
+  function postpone(rule: Rule, left: HpsgSign, right: HpsgSign): void {
+    const start = Math.min(left.span.start, right.span.start);
+    const end = Math.max(left.span.end, right.span.end);
+    const key = start * spanStride + end;
+    let interval = held.get(key);
+    if (!interval) held.set(key, interval = { start, end, rules: new Map() });
+    let relation = interval.rules.get(rule);
+    if (!relation) interval.rules.set(rule, relation = new Map());
+    let partners = relation.get(left);
+    if (!partners) relation.set(left, partners = new Set());
+    partners.add(right);
+  }
 
-  let dominatedBy: HpsgSign | undefined;
+  // A selected daughter has an explicit consumer. Resolve that request
+  // before extending any unrelated interval. Otherwise support the shortest
+  // unfinished layer together. Its equal-width spans cannot be proper
+  // daughters of one another. Every new parent returns to the live agenda.
+  function continueInterval(): void {
+    for (const [start, requests] of requestedDaughters) {
+      for (const request of requests) {
+        if (!request.owner.sign) continue;
+        const interval = held.get(start * spanStride + request.end);
+        if (interval) {
+          supportInterval(interval);
+          return;
+        }
+      }
+    }
+    let first: Interval | undefined;
+    for (const interval of held.values())
+      if (!first || interval.end - interval.start < first.end - first.start) first = interval;
+    if (!first) return;
+    supportInterval(first);
+    if (!recordingOrder) return;
+    const width = first.end - first.start;
+    for (const interval of held.values()) {
+      if (interval.end - interval.start === width) supportInterval(interval);
+    }
+  }
+
+  function supportInterval(next: Interval): void {
+    held.delete(next.start * spanStride + next.end);
+    requestedInterval = next;
+    for (const [rule, relation] of next.rules) for (const [left, partners] of relation) {
+      processing = left;
+      for (const right of partners) {
+        if (retired?.has(left)) break;
+        if (!retired?.has(right)) combineRule(rule, left, right);
+      }
+    }
+    requestedInterval = undefined;
+  }
+
   const prepareEnqueue = (
     type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
     consumedTokenCount: number, score: number, evidenceCount: number,
@@ -2362,7 +2436,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           ? equalNativeRelationMeaning(existingSign.synsem, synsem, nativeRelations)
           : equalSynsemMeaning(existingSign.synsem, synsem))) continue;
         if (!isBetterDerivation(type, synsem, consumedTokenCount, score, evidenceCount, existingSign)) {
-          dominatedBy = existingSign;
           return undefined;
         }
         slot = existing.slot;
@@ -2391,7 +2464,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // structure and complete derivation have actually been materialized.
     if (replacement >= 0) {
       const existing = bucket![replacement];
-      if (domains || outside || paths) (replaced ??= new Map()).set(agenda.length, { entry: existing, sign: existing.sign! });
+      if (held.size) (retired ??= new WeakSet()).add(signs[slot]);
+      if (requestedDaughters.size) retireRequests = true;
       existing.slot = -1;
       existing.sign = undefined;
     }
@@ -2527,8 +2601,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       } else connected = proof;
     }
   }
-  // A provider can require exhaustive deduction and still license the
-  // same selected arguments. Keep that evidence through root selection.
   const argumentsBound = argumentsToBind && lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd, grammar);
   if (!connected && options.bestOnly && lexicalClosure?.lexicalRoot) {
     const best = lexicalClosure.lexicalRoot(context, byStart);
@@ -2560,19 +2632,47 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const prepared = options.bestOnly && projectRootRanks && lexicalClosure?.resolve
     ? connected ?? lexicalClosure.independentMembers?.(context, byStart, grammar, !contiguousSource) : undefined;
   if (prepared && "span" in prepared && closedRoot(prepared, limit)) return { best: prepared };
-  const localMembers = prepared && !("span" in prepared) ? prepared : undefined;
+  // A selected weekday partition owns the full ordered Time list and
+  // verifies its signed Method and Amount. Its first position alone
+  // cannot substitute for that shared measured argument.
+  const rankedPartition = prepared && "rankedPartition" in prepared && prepared.rankedPartition;
+  const factors = !rankedPartition && options.bestOnly && projectRootRanks ? lexicalClosure?.daughterFactors?.(context, byStart,
+    prepared && "partition" in prepared ? prepared.partition : undefined) : undefined;
+  // The native grammar may already have joined these exact daughters.
+  // Keep their local domain and its ownership check instead of requesting
+  // them again after projection has split a recipient into separate views.
+  const operands = prepared && "provisional" in prepared ? prepared.provisional : undefined;
+  // A ranked scope supplies its own operands only when its actual
+  // roots witness the complete attachment. A rank bound alone still
+  // needs ordinary daughter selection.
+  const supplied = operands && (!operands.fixedRankProducer || operands.rankBasis && !operands.boundsOnly) &&
+    factors?.suppliedBy?.(operands.signs);
+  if (supplied && operands.independentReadings && prepared && "provisional" in prepared) {
+    const readings = operands.independentReadings;
+    const selected = readings.length === 1 ? readings[0] : uniqueIndependentMaximum(readings);
+    if (selected && closedRoot(selected, limit) && prepared.owns(selected)) return { best: selected };
+  }
+  const demand = !supplied && factors?.dependencies.length
+    ? new DaughterDemand<ChartEntry, DaughterRetrieval<TContext>>(factors) : undefined;
+  const localMembers = !demand && prepared && !("span" in prepared) ? prepared : undefined;
   const independent = localMembers && !("observed" in localMembers) ? localMembers : undefined;
   const observer = localMembers && "observed" in localMembers ? localMembers.observed : undefined;
-  const stagedScope = !observer && contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)
+  const stagedScope = !demand && !observer && contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)
     ? lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
   // When the grammar already requires a local Action and its selected
   // complement, let the ordinary agenda validate both before widening.
   // A staged consumer with its own constraints keeps control of its forest.
-  const nativeDomains = contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
+  const nativeDomains = !demand && contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
   const stagedArguments = nativeDomains && recordingOrder && !independent && !stagedScope;
   let incident = stagedArguments ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
-  const fixedProducer = independent?.provisional?.fixedRankProducer;
-  const localRankHeads = independent?.provisional?.localRankHeads;
+  // The signed postings take over daughter admission. A complete rank
+  // witness still belongs to the staged producer, even when that producer
+  // no longer controls the chart. Keep its actual recipient check only.
+  const evidence = demand && prepared && "provisional" in prepared && prepared.provisional?.fixedRankProducer
+    ? { provisional: prepared.provisional, owns: (root: HpsgSign) => prepared.owns(root) } : undefined;
+  const projection = (independent ?? evidence)?.provisional;
+  const fixedProducer = projection?.fixedRankProducer;
+  const localRankHeads = projection?.localRankHeads;
   if (!recordingOrder && fixedProducer && !observe && !observer && !incident && localRankHeads?.size) {
     // This inventory only licenses ranking. The ordinary chart and the
     // staged producer still see every actual lexical and native sign.
@@ -2591,7 +2691,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     recordingOrder = false;
   }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
-  const lexicalDomains: LocalChartDomains | undefined = independent ?? (contiguousSource
+  const lexicalDomains: LocalChartDomains | undefined = independent ?? (!demand && contiguousSource
     ? resolve ? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart) : stagedScope
     : undefined);
   const nativeScope = nativeDomains && resolve && !lexicalDomains?.provisional &&
@@ -2604,7 +2704,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // occur on a complete lexical path. Keep the partial rules and their
   // original gap indices. Only a fully consumed, owned root can close
   // the observed agenda without reopening those deductions.
-  const observed = observer ?? (!nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
+  const observed = observer ?? (!demand && !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
     !recordingOrder && lexicalClosure?.resolve && (resolve || completeSpanPaths(limit, byStart, byEnd, ({ sign }) =>
       sign && sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? sign.span : undefined
     ).prefix[limit])
@@ -2622,15 +2722,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let bestRank = -1, bestOwned = -1, bestFeatures = 0;
   let rank = -1, owned = -1, features = 0;
   const retainOrdinaryDaughters = lexicalDomains?.provisional?.boundsOnly === true;
-  let provisionalFloor = lexicalDomains?.provisional && !retainOrdinaryDaughters ? agenda.length : undefined;
+  let validating = !!lexicalDomains?.provisional && !retainOrdinaryDaughters;
   if (!retainOrdinaryDaughters && lexicalDomains?.provisional)
     for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
-      if (domains?.admitsMother && consumed === end - start &&
+      if (!requestedInterval && domains?.admitsMother && consumed === end - start &&
           !domains.admitsMother(type, start, end, synsem, score, evidence)) {
-        resume ??= { turn: agendaCursor - 1, length: turnStart };
+        delayedMother = true;
         return false;
       }
       if (terminalRank && issuing && !start && end === limit && consumed === limit && type === "utterance-phrase") {
@@ -2651,36 +2751,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     return Object.assign(accept, { nativeInstructionRelations: true as const, improvesKnown: isBetterDerivation,
       resolvesLocalJoins: resolve ? true as const : undefined });
   };
-  let acceptMother = makeAcceptance();
-  // Retain only products that reached admission after the first omission.
-  // The operands are the original chart signs, before a construction can
-  // select a refined daughter. Its local indices must still see every use.
-  type Proof = { mother: HpsgSign } | { incumbent: HpsgSign };
-  type Products = WeakMap<HpsgSign, WeakMap<HpsgSign, Proof>>;
-  let stable: Map<HpsgPhraseRule<TContext>, Products> | undefined;
-  let confirmed: WeakSet<HpsgSign> | undefined;
-  let prior: Proof | undefined;
-  function retain(): HpsgSign | false | undefined {
-    if (!prior) return;
-    // A newly licensed earlier product may displace an old mother. A
-    // rejected product stays dominated once its exact witness was admitted,
-    // since replacement strictly improves the same typed meaning.
-    if ("incumbent" in prior) {
-      return confirmed!.has(prior.incumbent) ? false : undefined;
-    }
-    const mother = prior.mother;
-    if (!acceptMother(mother.type, mother.span.start, mother.span.end, mother.synsem,
-        mother.consumedTokenIndices.length, mother.score, mother.evidence.length)) return false;
-    confirmed!.add(mother);
-    return mother;
-  }
+  const acceptMother = makeAcceptance();
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
-    if (issuing && !issuing.admits(rule, left, right) ||
+    if (!requestedInterval && (issuing && !issuing.admits(rule, left, right) ||
         domains && left.span.end === right.span.start && (!domains.admits(left.span.start, right.span.end) ||
           domains.admitsDaughters?.(left, right, byStart) === false) ||
         paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
-        rule.outside && outside?.get(rule)?.(left, right) === false) {
+        rule.outside && outside?.get(rule)?.(left, right) === false)) {
       // A pure exterior pass can also certify unrestricted intervals.
       // Record the earliest skipped end at each start before unifying.
       if (!domains && !paths && outside) {
@@ -2688,25 +2766,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         const prior = excludedEnd?.[start];
         if (prior === undefined || end < prior) (excludedEnd ??= [])[start] = end;
       }
-      if (!resume && !stable && projectRootRanks && lexicalClosure?.retainsDeductions?.(context, grammar))
-        stable = new Map();
-      resume ??= { turn: agendaCursor - 1, length: turnStart };
+      postpone(rule, left, right);
       return;
     }
+    delayedMother = false;
     pendingAdmission = undefined;
-    if (confirmed) prior = stable!.get(rule)?.get(left)?.get(right);
-    else dominatedBy = undefined;
     const combined = recordingOrder && stagedRules.has(rule)
       ? rule.restricted!.seed?.(context, left, right, acceptMother)
       : rule.combine(context, left, right, acceptMother);
-    if (confirmed) prior = undefined;
-    else if (stable && (combined || dominatedBy)) {
-      let rows = stable.get(rule);
-      if (!rows) stable.set(rule, rows = new WeakMap());
-      let row = rows.get(left);
-      if (!row) rows.set(left, row = new WeakMap());
-      row.set(right, combined ? { mother: combined } : { incumbent: dominatedBy! });
-    }
+    if (delayedMother && !combined) postpone(rule, left, right);
     const admission = pendingAdmission;
     pendingAdmission = undefined;
     if (owned >= 0) {
@@ -2721,7 +2789,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (combined) {
       if (recordingOrder) {
         const owner = processing!, partner = owner === left ? right : left;
-        enqueue(combined, admission, { kind: "phrase", owner: orders.get(owner)!.created,
+        enqueue(combined, admission, { kind: "phrase", owner: releasedAfter ?? orders.get(owner)!.created,
           phase: processingPhase, partner: orders.get(partner)!.created,
           rule: rulePositions.get(rule)!, serial: processingSerial });
       } else enqueue(combined, admission);
@@ -2762,11 +2830,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         }
       }
       if (!entries?.length) continue;
-      if (retrieval.relation) {
-        retrieval.relation.select(currentSign, neighborsOnLeft, entries, group => {
-          cursors.push({ retrieval, entries: group, index: 0, limit: group.length });
-        });
-      } else cursors.push({ retrieval, entries, index: 0, limit: entries.length });
+      const admit = (group: ChartEntry[]) => {
+        cursors.push({ retrieval, entries: group, index: 0, limit: group.length });
+      };
+      const select = demand ? (group: ChartEntry[]) =>
+        demand.select(current, currentSign, retrieval, neighborsOnLeft, group, admit) : admit;
+      if (retrieval.relation) retrieval.relation.select(currentSign, neighborsOnLeft, entries, select);
+      else select(entries);
     }
     if (!cursors.length) return;
     if (cursors.length === 1) {
@@ -2792,11 +2862,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
   }
 
-  // Lexical requests run in their original order. Only ordinary agenda
-  // turns have a reversible suffix from which to retry the full chart.
-  // A domain which needs the ranked scope cannot intersect one
-  // that defers that very scope. Preserve it with its own competition
-  // on rewind, keeping both ownership checks on their respective roots.
+  // A deferred rank must be verified against its own argument scope.
   const rankDomain = goal && incident?.deferRank && lexicalDomains?.requiresRank ? lexicalDomains : undefined;
   domains = rankDomain ? undefined : lexicalDomains;
   if (incident) {
@@ -2877,14 +2943,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     // Exclusive features constrain daughters even in a fragment. A signed
     // local domain can still need paths to validate its own requests.
-    if (!domains?.coversArguments && (domains || exterior)) {
+    if (!demand && !domains?.coversArguments && (domains || exterior)) {
       const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
       if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
     }
   }
 
   // Non-staged local resolution can also use the grammar's argument proof.
-  if (resolve && exterior) for (const rule of adjacentRules) {
+  if (!demand && resolve && exterior) for (const rule of adjacentRules) {
     const accepts = rule.outside?.(context, byStart);
     if (accepts) (outside ??= new Map()).set(rule, accepts);
   }
@@ -2894,14 +2960,57 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const hasSelectedRules = selectedRules.length > 0;
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
+  let deductions: ForestDeductions<TContext> | undefined;
+  function releaseDaughters(root: HpsgSign | undefined): boolean {
+    if (!root || !demand) return false;
+    factors!.unmet(root, key => demand.support(key, key));
+    type Cursor = { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number };
+    const groups = new Map<ChartEntry, [Cursor[], Cursor[]]>();
+    const admittedLeaf = demand.drain((fixed, retrieval, onLeft, entries, limit) => {
+      if (!fixed.sign || fixed.slot < 0) return;
+      let group = groups.get(fixed);
+      if (!group) groups.set(fixed, group = [[], []]);
+      group[onLeft ? 0 : 1].push({ retrieval, entries, index: 0, limit });
+    });
+    const before = agenda.length;
+    // The outstanding demand became satisfiable at the end of this
+    // agenda, after all original visits. Keep one FIFO serial across the
+    // newly opened windows, while retaining their actual signed operands.
+    releasedAfter = lastOrder;
+    processingPhase = RELEASE_PHASE;
+    processingSerial = 0;
+    for (const [fixed, group] of groups) {
+      for (let side = 0; side < 2; side++) {
+        const cursors = group[side];
+        if (!fixed.sign || !cursors.length) continue;
+        cursors.sort((a, b) => a.retrieval.position - b.retrieval.position);
+        processing = fixed.sign;
+        combineAdjacentMulti(cursors, fixed, fixed.sign, side === 0, combineRule);
+      }
+    }
+    releasedAfter = undefined;
+    return admittedLeaf || before < agenda.length;
+  }
   let resolving = resolve, releasedProduct = false, broadened = false;
-  while (agendaCursor < agenda.length || resolving || (paths || domains) && (resume || provisionalFloor !== undefined)) {
+  for (;;) {
+    if (agendaCursor === agenda.length && !resolving &&
+        !held.size && !validating) {
+      const result = selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
+      if (releaseDaughters(result.best)) continue;
+      return result;
+    }
     if (agendaCursor === agenda.length) {
-      const undo = provisionalFloor === undefined ? resume : { turn: 0, length: provisionalFloor };
+      if (retireRequests) {
+        for (const [start, requests] of requestedDaughters) {
+          let active = 0;
+          for (const request of requests) if (request.owner.sign) requests[active++] = request;
+          if (active) requests.length = active;
+          else requestedDaughters.delete(start);
+        }
+        retireRequests = false;
+      }
+      const pending = held.size > 0 || validating;
       const staged = paths, sections = domains;
-      domains = undefined;
-      paths = undefined;
-      outside = undefined;
       // A selected rule can bridge a lexical gap. If both daughters
       // already lie on complete paths, the ordinary exterior-span test
       // retains every way to construct either one, including its inside.
@@ -2922,18 +3031,25 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           }
         }
       }
+      // A partial winner can guide widening or a change of ownership.
+      // Only defer it while another held deduction is pending and none of
+      // those transitions could consume it. The final pass ranks fragments.
+      const requireComplete = held.size > 0 && !validating && !issuing?.reopen && !incident && !ranked &&
+        !sections?.coversArguments && sections?.fragmentEnd === undefined && (!sections?.broaden || broadened);
+      let stagedSelection: HpsgChartParseResult | undefined;
       if (staged && (!sections || recordingOrder) && requestsConnected) {
         // A full closed root outranks every disconnected partial before
         // pair-dependent rank comparisons. It may require staged joins.
         const certified = sections?.admitsStaged || sections?.provisional?.boundsOnly && sections.provisional.rankBasis;
-        const result = selectBest(certified ? sections : undefined);
+        const result = selectBest(certified ? sections : undefined, requireComplete);
+        if (certified || !sections?.provisional && !sections?.admitsStaged && !sections?.deferred && !sections?.compareRoots) stagedSelection = result;
         if (result.best && closedRoot(result.best, limit) && (!sections || sections.owns(result.best))) return result;
       }
       // A non-adjacent request needs every possible derivation of the
       // selected daughter. Its owner and the whole requested interval
       // must lie in a single unrestricted domain, including the gap.
       let external = staged ? !requestsConnected : requestedDaughters.size !== 0;
-      if (external && !staged && undo && (sections ? sections.unrestricted : excludedEnd)) {
+      if (external && !staged && pending && (sections ? sections.unrestricted : excludedEnd)) {
         external = false;
         boundaries: for (const [start, requests] of requestedDaughters) {
           for (const request of requests) {
@@ -2957,7 +3073,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       const product = !releasedProduct && sections?.completeProduct && !external &&
         sections.completeProduct(byStart, uniqueIndependentMaximum);
       if (product && closedRoot(product, limit) && sections.owns(product)) return { best: product };
-      const selection = sections && undo && !external ? selectBest(sections) : undefined;
+      const selection = sections && pending && !external ? stagedSelection ?? selectBest(sections, requireComplete) : undefined;
       const winner = selection?.best;
       // A fragment must cover every source token up to its open
       // constituent. Any closed rival beyond it needs full competition.
@@ -2971,24 +3087,18 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       }
       // The source may extend past the arguments the winner governs.
       // Keep the original outside and gap competition, including partial
-      // clauses. A disconnected path still needs its unrestricted retry.
-      if (undo && (staged && !sections || external || (sections
+      // clauses. Each outstanding interval is owned by its native operands.
+      if (pending && (staged && !sections || external || (sections
           ? !winner || !(closedRoot(winner, end) ||
               !staged && sections.coversArguments?.(winner) && closedSelection(winner)) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
-        // An early weaker derivation can license a daughter use before
-        // replacement. Replaying only the skipped pairs would lose it.
-        // Retain lexical closure and every agenda turn before this one.
-        agreement = undefined;
         observerScope = !external && winner ? issuing?.reopen?.(winner) : undefined;
         issuing = undefined;
-        if (sections?.provisional) {
-          sections.provisional.discard();
-          provisionalFloor = undefined;
+        if (validating) {
+          sections?.provisional?.discard();
+          validating = false;
         }
-        rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
-          cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
-        rewindHistories(undo.length);
+        domains = undefined;
         if (observerScope) {
           domains = observerScope;
           paths = staged;
@@ -3022,33 +3132,47 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           incident = undefined;
         }
         if (!domains && ranked) domains = ranked;
-        if (recordingOrder) lastOrder = orders.get(agenda[agenda.length - 1].sign!)!.created;
-        agendaCursor = undo.turn;
-        resume = undefined;
-        replaced = undefined;
-        // The new admission identity also invalidates any accelerated
-        // join index holding references to the discarded suffix.
-        acceptMother = makeAcceptance();
-        if (stable) {
-          confirmed = new WeakSet();
-          Object.assign(acceptMother, { retained: retain });
+        // Keep the active incidence proof while resolving one missing
+        // span. The parent is reconsidered only after its daughters settle.
+        domains ??= sections;
+        if (domains === sections) {
+          // Deduction can fail locally. There is no new rank evidence
+          // until at least one mother enters the chart.
+          // All intervals opened before the next visit share one FIFO
+          // release. A newly admitted sign cannot own a release until
+          // its own agenda visit has finished.
+          releasedAfter = lastOrder;
+          processingPhase = RELEASE_PHASE;
+          processingSerial = 0;
+          while (held.size && agendaCursor === agenda.length) continueInterval();
+          releasedAfter = undefined;
         }
         continue;
       }
+      held.clear();
+      validating = false;
       // With no resolver there can be no further agenda insertions. The
       // closed, owned selection above already ranked the whole live chart,
       // including any staged production. Do not unpack that forest twice.
-      if (selection && !resolving) return selection;
+      if (selection && !resolving) {
+        if (releaseDaughters(selection.best)) continue;
+        return selection;
+      }
       if (sections && winner && sections.owns(winner)) verifiedDomains = sections;
-      if (!resolving) break;
+      if (!resolving) continue;
+      outside = undefined;
+      paths = undefined;
+      domains = undefined;
       const complete = resolving(context, byStart, byEnd, combineRule);
       resolving = undefined;
-      if (complete) break;
+      if (complete) {
+        const result = selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
+        if (!releaseDaughters(result.best)) return result;
+      }
       continue;
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;
     if (current.slot < 0 || !currentSign) continue;
-    if (domains || outside || paths) turnStart = agenda.length;
     processing = currentSign; processingPhase = 0; processingSerial = 0;
 
     // A selected head requests an exact daughter span once. Later daughters
@@ -3060,7 +3184,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     processingPhase = 1;
     if (hasSelectedRules) {
-      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule, retainOrdinaryDaughters ? undefined : domains?.provisional);
+      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule);
     }
 
     // Both directions see pairs. Keep the first visit, including its order.
@@ -3096,9 +3220,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
   }
 
-  return selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
 
-  function selectBest(sections?: typeof domains): HpsgChartParseResult {
+  function selectBest(sections?: typeof domains, requireComplete = false): HpsgChartParseResult {
     let best: HpsgSign | undefined;
     // Rank evidence is immutable during this one selection pass. In particular,
     // an incumbent's source union is not allocated and sorted for each rival.
@@ -3146,7 +3269,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       for (const sign of signs) if (prefer(sign, best)) best = sign;
       if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
+    if (!deductions && (demand || held.size)) deductions = new Map();
     return selectFragment(selectStagedBest(context, grammar, stagedRules, signs, limit, orders,
-      ownedSource, projectRootRanks, prefer, sections, forestRelations));
+      ownedSource, projectRootRanks, prefer, sections ?? evidence, forestRelations, options.bestOnly === true, deductions,
+      demand?.defer(signs, sections?.deferred), requireComplete));
   }
 }

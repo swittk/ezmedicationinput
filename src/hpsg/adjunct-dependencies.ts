@@ -1,4 +1,4 @@
-import { nativeDependencyOptions } from "./native-unification-context";
+import { canPlanNativeUnification } from "./native-unification-context";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedActionOrigin, selectedActionPredecessor } from "./action-binding";
@@ -368,7 +368,7 @@ export function closedAdjunctDependencies(
 ): ((alternative: HpsgSign) => boolean) | undefined {
   const value = complete.synsem.cont.utterance;
   if (!value?.adjuncts || value.pending || complete.synsem.nonlocal?.scopeRequirements?.length) return undefined;
-  if (!nativeDependencyOptions(context)) return undefined;
+  if (!canPlanNativeUnification(context.deps)) return undefined;
   let witnesses: Map<AdviceFrame, GovernedTime> | undefined;
   let after = 0;
   for (const scope of value.adjuncts) {

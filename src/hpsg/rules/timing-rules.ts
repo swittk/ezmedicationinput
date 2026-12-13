@@ -79,7 +79,7 @@ import {
   doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
-  parseClockAt, clockRangeAt, clockOperandStartBefore,
+  parseClockAt, clockRangeAt, clockOperandStartBefore, framedClockRangeAt,
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
@@ -155,10 +155,11 @@ import {
   infusionDurationAt,
   parseClockToken,
   splitByLexicalSeparators,
-  tokensAvailable
+  tokensAvailable,
+  UNRESOLVED_CALENDAR_WARNING
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
-import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { acceptsElidedRepeatDose, listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { getDoseUnitKind, normalizeUnit } from "../../unit-lexicon";
@@ -583,8 +584,17 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     ? normalizeTokenLower(context.tokens[start + 2]) : undefined;
   const unit = unitSurface && mapIntervalUnit(unitSurface);
   const when = unitSurface ? DAYPART_INTERVAL_TOKENS.get(unitSurface) : undefined;
-  if (quantityLower === "other" && unit) {
-    return {
+  if (quantityLower === "other" && unitSurface) {
+    // The named weekday or range selects positions in a two-week
+    // period. A separately stated frequency retains its own authority.
+    const days = weekdayRangeAt(context, start + 2);
+    if (days) return {
+      end: days.end,
+      schedule: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Week, dayOfWeek: [...days.dayOfWeek] },
+      rule: "hpsg.lex.schedule.everyOtherInterval",
+      score: 16
+    };
+    if (unit) return {
       end: start + 3,
       schedule: buildPeriodScheduleFeature(2, unit, when),
       rule: "hpsg.lex.schedule.everyOtherInterval",
@@ -1110,15 +1120,21 @@ function eventCadenceHead(context: HpsgClauseContext, start: number, cadence: Ca
   });
 }
 
-export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
+export function countFrequencyRule(
+  complete?: (context: HpsgClauseContext, cadence: HpsgSign) => HpsgSign | undefined
+): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
     // The count and period of a complete bound are not a cadence.
     if (context.clinicalCache.maximumRangeTokenIndices?.has(context.tokens[start]?.index)) return [];
     const nominal = independentCountFrequencyAt(context, start);
-    return nominal?.unresolved ? [unresolvedEventCadenceHead(
+    const signs = nominal?.unresolved ? [unresolvedEventCadenceHead(
       context, start, nominal.unresolved.eventStart, nominal.rule)]
       : nominal?.eventStart !== undefined ? [eventCadenceHead(context, start, nominal)]
       : cadenceSigns(context.tokens, start, nominal);
+    // Nominal lookups inside other rules retain the cadence alone.
+    const phrase = complete && signs.length && nominal && !nominal.unresolved &&
+      nominal.eventStart === undefined && complete(context, signs[0]);
+    return phrase ? [phrase] : signs;
   });
 }
 
@@ -1275,7 +1291,7 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
       type: "schedule-sign",
       rule: "hpsg.lex.schedule.calendarDateList",
       tokens: members,
-      warnings: match.unresolved ? ["Unresolved calendar restriction. Confirm the dates before scheduling."] : undefined,
+      warnings: match.unresolved ? [UNRESOLVED_CALENDAR_WARNING] : undefined,
       synsem: {
         head: { schedule },
         valence: {},
@@ -1432,6 +1448,23 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const frame = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd)?.frame;
         if (frame?.predicate.semanticClass === "repeat" && frame.args.some(arg =>
             isRepeatOccurrence(arg) && arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd)) return [];
+      }
+      // A count and its adjacent frequency adverb supply one
+      // recurrence. Neither the count's implicit daily reading nor
+      // the adverb's default once can split that overt constituent.
+      // Preserve independent words when the pair has no full license.
+      const countStart = countCadenceUnit ? start - 1 : start;
+      const countToken = context.tokens[countStart], periodToken = context.tokens[countStart + 1];
+      if (countToken && periodToken && !periodToken.countedFrequency &&
+          !context.clinicalCache.maximumRangeTokenIndices?.has(countToken.index)) {
+        const count = FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(countToken)];
+        const period = count !== undefined && mapFrequencyAdverb(normalizeTokenLower(periodToken));
+        if (period) {
+          const pair = independentCountFrequencyAt(context, countStart);
+          if (pair?.end === countStart + 2 && pair.schedule.frequency === count &&
+              pair.schedule.period === 1 && pair.schedule.periodUnit === period &&
+              !pair.schedule.when?.length && !pair.unresolved) return [];
+        }
       }
       // A complete counted Event supplies the period. The same
       // count cannot also introduce an implicit daily schedule.
@@ -1968,15 +2001,19 @@ export function coordinatedWeekdayTimeAt(
   const tokens = context.tokens, limit = context.limit ?? tokens.length;
   const governed = resolveActionRelationSurface(normalizeTokenLower(tokens[first])) === AdviceRelation.On;
   const weekday = weekdayNominalPrefixAt(context, governed ? first + 1 : first);
-  if (!weekday?.pendingMember || weekday.end + 1 >= limit) return undefined;
+  if (!weekday || weekday.end + 1 >= limit) return undefined;
+  // A complete weekday exclusion can be followed directly by its
+  // administration clock. An open list still needs a coordinator.
   const connector = tokens[weekday.end], head = tokens[weekday.end + 1];
+  const direct = !weekday.pendingMember;
+  if (direct && (weekday.alternative || !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(connector)))) return undefined;
   // The pending OR may introduce a separate temporal alternative.
   // Only a complete Time after it releases the edge to the utterance.
   const kind = coordinationConnectorKind(normalizeTokenLower(connector));
   if (head.sourceStart >= scopeEnd ||
-      kind !== "disjunction" && (kind !== "conjunction" || weekday.alternative)) return undefined;
+      !direct && kind !== "disjunction" && (kind !== "conjunction" || weekday.alternative)) return undefined;
   const word = normalizeTokenLower(head);
-  const clock = parseClockAt(tokens, weekday.end + (CLOCK_LEAD_TOKENS.has(word) ? 2 : 1), limit, context.state?.consumed);
+  const clock = parseClockAt(tokens, weekday.end + (!direct && CLOCK_LEAD_TOKENS.has(word) ? 2 : 1), limit, context.state?.consumed);
   if (clock) {
     // A registered clock unit may supply the punctuation at the clause
     // boundary. Only the complete Clock licenses that token.
@@ -1985,6 +2022,7 @@ export function coordinatedWeekdayTimeAt(
         (last.kind === LexKind.Punctuation || last.kind === LexKind.Separator))
       return connector.sourceStart;
   }
+  if (direct) return undefined;
   const relation = mealRelationFromToken(word);
   const start = weekday.end + (relation || EVENT_PREPOSITIONS.has(word) ? 2 : 1);
   const time = eventExpressionPartsAt(context, start);
@@ -2012,7 +2050,8 @@ export function dayRangeLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       type: "schedule-sign", rule: selected.rule,
       tokens: context.tokens.slice(start, selected.end),
       synsem: {
-        head: { schedule: { dayOfWeek: [...selected.dayOfWeek] } }, valence: {},
+        head: { schedule: { dayOfWeek: [...selected.dayOfWeek] } },
+        valence: selected.rule === "hpsg.lex.schedule.distributiveWeekday" ? { temporal: { weeklySelectorFrequency: true } } : {},
         cont: selected.rule === "hpsg.lex.schedule.distributiveWeekday" ? {} : { clauseKind: "administration" }
       },
       score: selected.score
@@ -2509,6 +2548,24 @@ function nextDayScheduleSign(context: HpsgClauseContext, start: number): HpsgSig
 
 const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$`), "u");
 
+/** A provisional Object can include the next header after a clock.
+ * Its preceding part must be a complete clock or coordinated clock list. */
+function periodClock(context: HpsgClauseContext, start: number, end: number, sourceStart: number): boolean {
+  const { tokens, state } = context;
+  while (start < end && tokens[start].sourceStart < sourceStart) start++;
+  if (start === end || tokens[start].sourceStart !== sourceStart) return false;
+  while (start < end) {
+    if (context.clinicalCache.quantityTokenIndices?.has(tokens[start].index)) return false;
+    const clock = parseClockAt(tokens, start, end, state.consumed);
+    if (!clock) return false;
+    start += clock.tokens.length;
+    if (start === end) return true;
+    if (!isClockListSeparator(normalizeTokenLower(tokens[start]))) return false;
+    start++;
+  }
+  return false;
+}
+
 /** A numbered day can locate a procedure or bound its own course.
  * A sequence of measured commands also licenses bare juxtaposition. */
 function measuredPeriodSeries(context: HpsgClauseContext, series: readonly OrdinalPeriodStageHeader[]): "independent" | "measured" | undefined {
@@ -2520,9 +2577,12 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
     const action = selectedActionValenceAt(context, head.sourceStart, head.sourceEnd);
     if (!action?.dose || action.attachmentClass !== "administration" ||
         action.frame.span.start !== head.sourceStart || action.frame.polarity === AdvicePolarity.Negate ||
-        action.frame.args.some(arg => arg.role === AdviceArgumentRole.Duration ||
-          next && arg.role === AdviceArgumentRole.Object && arg.span && arg.span.end > next.start)) return;
+        next && action.frame.args.some(arg => arg.role === AdviceArgumentRole.Object &&
+          arg.span && arg.span.end > next.start && (arg.coding || arg.span.end !== next.end ||
+            arg.relation !== AdviceRelation.On ||
+            !periodClock(context, stage.tokenEnd, next.tokenStart, arg.span.start)))) return;
     const end = next?.tokenStart ?? context.tokens.length;
+    let durationStart: number | undefined;
     if (independent && !closedPeriodCadence(context, action, stage.tokenEnd, end)) independent = false;
     // A stated course may end within its own labelled week. A
     // duration crossing its boundary still competes with the header.
@@ -2534,6 +2594,13 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
       if (!bound) continue;
       if (stage.unit !== FhirPeriodUnit.Week || bound.span.end !== end ||
           !fitsNumberedWeek(bound.synsem.head.schedule)) return;
+      durationStart = context.tokens[at].sourceStart;
+    }
+    // An Action can already own the same trailing Duration. Require
+    // its complete span to agree with the course inside this week.
+    for (const arg of action.frame.args) {
+      if (arg.role === AdviceArgumentRole.Duration && (!arg.span ||
+          arg.span.start !== durationStart || arg.span.end !== context.tokens[end - 1].sourceEnd)) return;
     }
   }
   return independent ? "independent" : "measured";
@@ -2801,13 +2868,17 @@ function additionalRepeatCountAt(
   context: QuantityLexicalContext, start: number, selectedRepeat: boolean
 ): { end: number; headed: boolean; value: number; additional: true } | undefined {
   const tokens = context.tokens;
-  if (!quantityTokenAvailable(context, start + 2) || !quantityTokenAvailable(context, start + 1) ||
-      !OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(tokens[start + 2]))) return;
-  const fronted = selectedRepeat && OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start]));
-  if (!fronted && !OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start + 1]))) return;
-  const value = exactCountCardinalValue(tokens[fronted ? start + 1 : start]);
+  if (!quantityTokenAvailable(context, start + 2) || !quantityTokenAvailable(context, start + 1)) return;
+  const article = INSTRUCTION_NOMINAL_ARTICLES.has(normalizeTokenLower(tokens[start])) &&
+    OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start + 1]));
+  const at = article ? start + 1 : start;
+  if (article && !quantityTokenAvailable(context, at + 2) ||
+      !OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(tokens[at + 2]))) return;
+  const fronted = OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[at]));
+  if (!fronted && !OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[at + 1]))) return;
+  const value = exactCountCardinalValue(tokens[fronted ? at + 1 : at]);
   if (value === undefined) return;
-  const end = start + 3;
+  const end = at + 3;
   // The action lexicon already selected the governing Repeat. Its
   // direct Object can intervene. The caller checks the adjacent cadence.
   if (selectedRepeat) return { end, headed: true, value, additional: true };
@@ -2816,9 +2887,17 @@ function additionalRepeatCountAt(
     const governor = resolveMedicationInstructionAction(normalizeTokenLower(token), context.options);
     if (!governor) continue;
     if (governor.semanticClass !== "repeat") return;
-    if (i + 1 === start
-      ? closedCadenceNominalEnd(context, end) === undefined
-      : closedCadenceNominalEnd({ ...context, limit: start }, i + 1) !== start) return;
+    // A complete stated Amount may intervene between Repeat and
+    // the bound. A number inside an Object is not such a daughter.
+    const measured = i + 1 < start && medicationAmountAt({ ...context, limit: start }, i + 1);
+    const direct = measured && measured.unit && measured.end === start && acceptsElidedRepeatDose(governor);
+    if (fronted && !acceptsElidedRepeatDose(governor)) return;
+    if (i + 1 === start || direct) {
+      if (closedCadenceNominalEnd(context, end) === undefined) return;
+    } else {
+      const from = measured && measured.unit && acceptsElidedRepeatDose(governor) ? measured.end : i + 1;
+      if (closedCadenceNominalEnd({ ...context, limit: start }, from) !== start) return;
+    }
     return { end, headed: true, value, additional: true };
   }
   return;
@@ -3324,6 +3403,9 @@ export function pendingClockRange(context: HpsgClauseContext, start: number): nu
 
 /** The numeral is the final operand, not an independent dose or point. */
 export function pendingClockEndpoint(context: HpsgClauseContext, start: number): boolean {
+  // The governor of a framed interval also owns its opening operand.
+  if (start > 0 && CLOCK_WINDOW_HEADS.has(normalizeTokenLower(context.tokens[start - 1])) &&
+      pendingClockRange(context, start - 1) === start + 3) return true;
   if (start < 2) return false;
   const join = normalizeTokenLower(context.tokens[start - 1]);
   if (!RANGE_CONNECTORS.has(join) && !fixedLexicalClockWindowFrames.some(([, link]) => join === link)) return false;
@@ -3378,17 +3460,9 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
         return [unresolvedClockRange(context, start, end)];
       }
     }
-    if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) for (const [head, join] of fixedLexicalClockWindowFrames) {
-      if (windowHeadLower !== head) continue;
-      const clockLead = context.tokens[start + 1];
-      const clockStart = start + 1 + (clockLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(clockLead)) ? 1 : 0);
-      const left = context.tokens[clockStart] && parseClockToken(context.tokens[clockStart], context.tokens[clockStart + 1]);
-      if (!left) continue;
-      const seam = clockStart + left.tokens.length;
-      if (!context.tokens[seam] || normalizeTokenLower(context.tokens[seam]) !== join) continue;
-      const right = context.tokens[seam + 1] && parseClockToken(context.tokens[seam + 1], context.tokens[seam + 2]);
-      if (!right || seam + 1 + right.tokens.length > context.limit) continue;
-      return [clockWindowSign(context.tokens.slice(start, seam + 1 + right.tokens.length), left, right)];
+    if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) {
+      const window = framedClockRangeAt(context.tokens, start, context.limit);
+      if (window) return [clockWindowSign(context.tokens.slice(start, window.end), window.left, window.right)];
     }
     let cursor = start;
     const consumed: Token[] = [];

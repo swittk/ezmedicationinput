@@ -1820,6 +1820,7 @@
   ],
   "eventOffsetUnresolvedConnectors": ["of"],
   "calendarEventDeterminers": ["each"],
+  "activityNominalRestrictors": ["only"],
   "recurringEventRestrictors": ["only"],
   "eventPrepositions": [
     "in",
@@ -1839,6 +1840,9 @@
   ],
   "fixedEventPhrases": {
     "early morning": "Early Morning",
+    "meal มื้อ morning": "Breakfast",
+    "meal มื้อ noon": "Lunch",
+    "meal มื้อ evening": "Dinner",
     "meal morning": "Breakfast",
     "meal noon": "Lunch",
     "meal evening": "Dinner",
@@ -2368,6 +2372,12 @@
       "after",
       "before"
     ]
+  },
+  "timedCounselObjects": {
+    "use": ["caution"]
+  },
+  "productPurposeModifiers": {
+    "use": ["external", "oral", "hospital"]
   },
   "productExternalModifiers": [
     "external"
@@ -3464,7 +3474,7 @@
     "periodLead": "(?:each\\s+|every\\s+|q\\s*|ทุก\\s*)",
     "periodUnit": "(?:days?\\b|d\\b|วัน)",
     "startLead": "(?:starting(?:\\s+on)?|from|เริ่ม(?:วันที่)?|ตั้งแต่วันที่)",
-    "repeatCount": "(?:for\\s+|x\\s*|จำนวน\\s*)(\\d{1,3})\\s*(?:cycles?\\b|รอบ)"
+    "repeatCount": "(?:\\s+(?:for\\s+|x\\s*)|\\s*จำนวน\\s*)(\\d{1,3})\\s*(?:cycles?\\b|รอบ)"
   },
   "temporalDateRelations": {
     "startInclusive": "(?:\\bfrom\\b\\s+|\\bsince\\b\\s+|\\bas\\s+(?:of|from)\\b\\s+|\\beffective(?:\\s+(?:from|as\\s+of))?\\b\\s+|\\b(?:starting|beginning|commencing|commence)(?:\\s+(?:on|from))?\\b\\s+|(?:มี\\s*ผล\\s*ตั้งแต่|ตั้งแต่|นับ\\s*(?:ตั้งแต่|จาก|แต่)|เริ่ม(?:\\s*(?:ตั้งแต่|ใช้))?)(?:\\s*วัน(?:ที่)?)?\\s*)",

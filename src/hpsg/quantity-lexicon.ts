@@ -9,7 +9,7 @@ import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
   parseClockToken, parseClockAt, clockRangeAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
-  DURATION_LEAD_TOKENS,
+  DURATION_LEAD_TOKENS, PRN_STANDALONE_REASON_LEADS,
   quantityTokenAvailable, declaredDoseUnitAt, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_FRACTION_DENOMINATOR_WORDS,
@@ -260,7 +260,9 @@ export function medicationAmountAt(
 
 /** A bare second hour closes an incomplete interval. Keep a measured
  * quantity or an independently timed operand available to its own head. */
-function unresolvedHourEnd(context: QuantityLexicalContext, right: number, doseNominal: boolean): boolean {
+function unresolvedHourEnd(
+  context: QuantityLexicalContext, right: number, doseNominal: boolean, boundedByFrame = false
+): boolean {
   const { tokens } = context, number = tokens[right], next = tokens[right + 1];
   if (number.kind !== LexKind.Number || !SHORT_DECIMAL.test(normalizeTokenLower(number)) ||
       parseClockAt(tokens, right)) return false;
@@ -276,7 +278,8 @@ function unresolvedHourEnd(context: QuantityLexicalContext, right: number, doseN
     return !timing || !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(timing));
   }
   return ACTION_SEQUENCE_MARKERS.has(after) || DURATION_LEAD_TOKENS.has(after) ||
-    lexicalVocabulary.nextDayPrepositions.indexOf(after) >= 0;
+    lexicalVocabulary.nextDayPrepositions.indexOf(after) >= 0 ||
+    boundedByFrame && PRN_STANDALONE_REASON_LEADS.has(after);
 }
 
 /** Retain both authored numeric operands without copying one meridiem.
@@ -322,6 +325,11 @@ export function incompleteClockRangeAt(
   let end = seam + 2;
   if (clock) {
     if (!unresolvedHourEnd(context, seam + 1, doseNominal)) return;
+  } else if (frame && SHORT_DECIMAL.test(normalizeTokenLower(tokens[left])) &&
+      unresolvedHourEnd(context, seam + 1, false, true) && hasPrecedingMedicationAmount(context, start)) {
+    // A closed amount followed by a framed pair of bare endpoints has an
+    // unresolved restriction. Neither endpoint supplies a new dose. The
+    // terminal nominal check above leaves actual measured ranges independent.
   } else {
     const suffix = tokens[end];
     if (end >= limit || !MERIDIEM_TOKENS.has(normalizeTokenLower(suffix)) ||

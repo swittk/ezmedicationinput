@@ -2,7 +2,11 @@ import { AdviceArgumentRole, AdviceRelation } from "../types";
 import { disjointBodySiteSelections } from "../body-site-target";
 import { equalStructuredValues } from "../stable-structure";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
+import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
+import { isCalendarGovernor } from "./event-constituents";
 import { selectedActionOrigin } from "./action-binding";
+import { postposedNeed, terminalDelimiter } from "./utterance";
+import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
@@ -25,7 +29,15 @@ function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: bo
       const marker = sign.synsem.cont.coordinationMarker;
       if (parallel ? marker?.coordination !== "conjunction" || marker.implicit || relation?.length :
           relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then || relation[0].implicit || marker) continue;
-      if (links.length && start < links[links.length - 1].span.end) return;
+      const previous = links[links.length - 1];
+      if (previous && start < previous.span.end) {
+        // A Then and its separator-prefixed spelling license the same
+        // boundary. Only the latter can own the full connector interval.
+        if (parallel || previous.span.end !== sign.span.end || previous.span.start === start) return;
+        for (let j = previous.span.start; j < start; j++)
+          if (!INSTRUCTION_LEADING_SEPARATORS.has(context.tokens[j].original)) return;
+        continue;
+      }
       links.push(sign);
     }
   }
@@ -36,6 +48,12 @@ function explicitLinks(context: HpsgClauseContext, starts: Lexicon, parallel: bo
 interface PhaseExtent {
   start: number;
   end: number;
+  replacement?: HpsgSign;
+  reference?: HpsgSign;
+  exception?: HpsgSign;
+  indicated?: HpsgSign;
+  alternatives?: HpsgSign[];
+  weekdayChoice?: HpsgSign;
   amount?: HpsgSign;
   method?: HpsgSign;
   routes: HpsgSign[];
@@ -45,19 +63,60 @@ interface PhaseExtent {
 }
 
 function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean, parallel: boolean): PhaseExtent | undefined {
+  let replacement: HpsgSign | undefined, reference: HpsgSign | undefined, alternatives: HpsgSign[] | undefined;
+  let weekdayChoice: HpsgSign | undefined;
+  let indicated: HpsgSign | undefined, exception: HpsgSign | undefined;
   let amount: HpsgSign | undefined, method: HpsgSign | undefined;
   const timings: HpsgSign[] = [], bounds: HpsgSign[] = [], routes: HpsgSign[] = [], sites: HpsgSign[] = [];
   for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const { head, valence, cont } = sign.synsem;
+    if (last && reference && i >= reference.span.end && (valence.instructionCondition || valence.prn)) {
+      // State and PRN can be readings of one complete predicate.
+      // The lexical need keeps both available to the recipient.
+      const candidate = indicated?.span.start === i ? indicated : postposedNeed(starts, i);
+      if (!candidate || candidate.span.end !== end || indicated && candidate !== indicated) return;
+      indicated = candidate;
+      continue;
+    }
     if (sign.span.end > end || openScope(sign) || valence.instructionReferences?.length ||
         valence.instructionWithholding?.some(w => !w.requiresNegation || w.frame.polarity || w.frame.modality) ||
-        cont.scopedAdministrations?.length || cont.regimenAdjustment || cont.clinicalAdjunct ||
-        cont.coordinationMarker?.coordination === "disjunction") return;
+        cont.scopedAdministrations?.length) return;
+    const adjunct = cont.clinicalAdjunct;
+    // The excluded position has its own nominal. A Time wholly inside
+    // that nominal competes locally, without requiring a second dose.
+    if (adjunct) {
+      if (!reference || parallel || exception || sign.type !== "clinical-adjunct-sign" ||
+          !adjunct.excludedPosition || adjunct.evidence.length !== 1 || adjunct.localRanges.length !== 1 ||
+          !equalStructuredValues(adjunct.localRanges[0], adjunct.excludedPosition.range) ||
+          adjunct.evidence[0].kind !== "calendar-exclusion" || reference.span.end > i) return;
+      exception = sign;
+    }
+    if (cont.regimenAdjustment) {
+      if (parallel || !start || i !== start || replacement || cont.regimenAdjustment !== "replace-target" ||
+          !head.schedule?.sourceRanges?.length) return;
+      replacement = sign;
+    }
+    if (head.schedule?.timingReference === "previous") {
+      if (parallel || !start || reference || !head.schedule.sourceRanges?.length) return;
+      reference = sign;
+    }
+    if (cont.coordinationMarker?.coordination === "disjunction") {
+      if (parallel || !starts[i]?.some(entry => {
+        const event = entry.sign?.synsem.cont.eventSyntax;
+        return event?.kind === "connector" && event.coordination === "disjunction" && entry.sign!.span.end === sign.span.end;
+      })) return;
+      if (reference && last && timings.some(day => day.span.end === i && day.synsem.head.schedule?.dayOfWeek?.length) &&
+          starts[sign.span.end]?.some(d => d.sign?.span.end === end && d.sign.synsem.head.schedule?.dayOfWeek?.length)) {
+        if (weekdayChoice || sign.synsem.cont.coordinationMarker?.implicit) return;
+        weekdayChoice = sign;
+      } else (alternatives ??= []).push(sign);
+    }
     if (sign.type === "route-sign" && head.route?.sourceRange) routes.push(sign);
     // The initial target can be shared by following cadences. A Route's
     // own anatomical noun, e.g. “by mouth”, does not introduce a target.
-    if (valence.site && !routes.some(r => r.span.start <= i && sign.span.end <= r.span.end)) {
+    if (valence.site && !(reference && reference.span.start <= i && sign.span.end <= reference.span.end) &&
+        !routes.some(r => r.span.start <= i && sign.span.end <= r.span.end)) {
       if (start && !parallel || sign.type !== "site-sign" || !valence.site.coding?.code || !valence.site.range ||
           valence.site.coordination || valence.site.lateralComplementRequired) return;
       sites.push(sign);
@@ -75,9 +134,12 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
       amount ??= sign;
     }
     const schedule = head.schedule;
-    if (!schedule?.sourceRanges?.length) continue;
+    // A nominal inside a target selector is a local competitor. It
+    // imposes no second time requirement on the resulting administration.
+    if (!schedule?.sourceRanges?.length || exception && sign.span.end <= exception.span.end ||
+        replacement && replacement !== sign && sign.span.end <= replacement.span.end) continue;
     if (schedule.duration !== undefined) bounds.push(sign);
-    if (schedule.period || schedule.frequency || schedule.when || schedule.timeOfDay || schedule.dayOfWeek) timings.push(sign);
+    if (sign === reference || schedule.period || schedule.frequency || schedule.when || schedule.timeOfDay || schedule.dayOfWeek) timings.push(sign);
   }
   if (parallel) {
     if (!sites.length || !amount) return;
@@ -85,7 +147,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
     if (method) daughters.push(method);
     for (let i = start; i < end; i++)
       if (!daughters.some(d => d.span.start <= i && i < d.span.end)) return;
-  } else if ((!bounds.length && !last) || !start && (!amount || !timings.length)) return;
+  } else if (!start && (!amount || !timings.length)) return;
   if (!parallel && (!amount || !timings.length)) {
     if (!start || method || routes.length || sites.length || !amount && !timings.length) return;
     // The overt daughters must exhaust an elliptical phase. A separate
@@ -98,18 +160,81 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
   // example) competes in the local chart. It adds no separate Time obligation.
   const independentTimings = parallel ? timings.filter(t =>
     !sites.some(site => site.span.start <= t.span.start && t.span.end <= site.span.end)) : timings;
-  return { start, end, amount, method, routes, sites, timings: independentTimings, bounds };
+  return { start, end, replacement, reference, exception, indicated, alternatives, weekdayChoice, amount, method,
+    routes, sites, timings: independentTimings, bounds };
 }
 
-function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSynsem, parallel = false): boolean {
+/** The same weekday list can be governed by the measured Action
+ * or by a selected preposition after a reference. */
+function weekdayEnd(starts: Lexicon, part: PhaseExtent, at: number): number {
+  const governor = starts[at]?.find(d => isCalendarGovernor(d.sign?.synsem.cont.eventSyntax))?.sign;
+  let end = at;
+  for (const day of part.timings) {
+    if (day.span.start < at || !day.synsem.head.schedule?.dayOfWeek?.length) continue;
+    if (day.span.start > end && day.span.start !== governor?.span.end &&
+        !starts[end]?.some(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+          d.sign.span.end === day.span.start)) break;
+    if (day.span.end > end) end = day.span.end;
+  }
+  return end;
+}
+
+// Each coordinated directional head selects the full list of bare
+// temporal nominals. A separately headed Event starts a new dependency.
+function governedEventEnd(starts: Lexicon, phrase: HpsgSign, limit: number): number {
+  let end = phrase.span.end;
+  const syntax = phrase.synsem.cont.eventSyntax;
+  const meals = MEAL_TIMING_BY_RELATION.get("with");
+  if (syntax?.kind !== "phrase" || syntax.selection.daughters.length !== 1) return end;
+  const first = syntax.selection.daughters[0].nominal.event;
+  if (!first || !meals?.has(first.timing)) return end;
+  while (end < limit) {
+    const link = starts[end]?.find(d => {
+      const event = d.sign?.synsem.cont.eventSyntax;
+      return event?.kind === "connector" && event.coordination === "conjunction";
+    })?.sign;
+    if (!link) break;
+    const noun = starts[link.span.end]?.find(d => {
+      const event = d.sign?.synsem.cont.eventSyntax;
+      return event?.kind === "nominal" && event.nominal.event && meals.has(event.nominal.event.timing);
+    })?.sign;
+    if (!noun || noun.span.end > limit) break;
+    end = noun.span.end;
+  }
+  return end;
+}
+
+function ownsTime(sign: HpsgSign, reading: HpsgSynsem): boolean {
+  return sign.synsem.head.schedule!.sourceRanges!.every(r =>
+    reading.head.schedule?.sourceRanges?.some(a => a.start <= r.start && a.end >= r.end));
+}
+
+function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSynsem, parallel = false,
+    group?: readonly HpsgUtteranceMember[]): boolean {
+  const governor = group?.[0].synsem ?? synsem;
+  if (part.indicated) {
+    const selected = part.indicated.synsem.valence;
+    const expected = selected.instructionCondition?.prnReading ?? selected.prn!;
+    if (!expected.sourceRange || !synsem.valence.prn?.enabled ||
+        !equalStructuredValues(expected.sourceRange, synsem.valence.prn.sourceRange)) return false;
+  }
+  if (part.exception) {
+    const actual = synsem.cont.clinicalAdjunct;
+    const expected = part.exception.synsem.cont.clinicalAdjunct!;
+    // Lifting the previous schedule consumes the selector. Each retained
+    // option must still own the same lexical evidence on this recipient.
+    if (!actual || actual.excludedPosition || actual.evidence.indexOf(expected.evidence[0]) < 0) return false;
+  }
   const { dose, schedule } = synsem.head, wanted = part.amount?.synsem.head.dose;
   const ranges = part.amount?.synsem.valence.temporal?.doseRanges;
   if (synsem.cont.utterance || synsem.cont.coordinationMarker || synsem.nonlocal?.scopeRequirements?.length ||
       !schedule && (part.timings.length || part.bounds.length)) return false;
+  if (part.alternatives?.some(link => !synsem.cont.eventSelections?.some(event =>
+      event.start < link.span.start && event.end > link.span.end))) return false;
   if (wanted) {
     if (!dose || dose.unit !== wanted.unit || dose.value !== wanted.value || dose.comparator !== wanted.comparator ||
         !equalStructuredValues(dose.range, wanted.range) || !ranges?.length ||
-        !ranges.every(r => synsem.valence.temporal?.doseRanges?.some(a => a.start === r.start && a.end === r.end))) return false;
+        !ranges.every(r => (synsem.valence.temporal?.doseRanges ?? governor.valence.temporal?.doseRanges)?.some(a => a.start === r.start && a.end === r.end))) return false;
   } else if (dose !== previous?.head.dose || synsem.valence.site !== previous?.valence.site ||
       previous && (synsem.head.method !== previous.head.method || synsem.head.route !== previous.head.route)) return false;
   if (!parallel && !part.timings.length && previous) {
@@ -128,7 +253,7 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
     }) || !part.sites.some(s => s.synsem.valence.site!.coding?.code === selected.coding?.code &&
       equalStructuredValues(s.synsem.valence.site!.range, selected.range))) return false;
   }
-  if (part.method && (!synsem.valence.instructionActions?.some(frame =>
+  if (part.method && (!(synsem.valence.instructionActions ?? governor.valence.instructionActions)?.some(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(part.method!.synsem.valence.instructionActions![0])) ||
       part.method.synsem.head.method?.verb !== synsem.head.method?.verb)) return false;
   if (!part.routes.every(sign => {
@@ -136,13 +261,38 @@ function phaseReading(part: PhaseExtent, synsem: HpsgSynsem, previous?: HpsgSyns
     return route.code === selected?.code && (equalStructuredValues(route.sourceRange, selected.sourceRange) ||
       selected.sourceRanges?.some(r => equalStructuredValues(route.sourceRange, r)));
   })) return false;
-  function ownsTime(sign: HpsgSign): boolean {
-    return sign.synsem.head.schedule!.sourceRanges!.every(r => schedule!.sourceRanges?.some(a => a.start <= r.start && a.end >= r.end));
-  }
-  return (!part.timings.length || part.timings.some(ownsTime)) && part.timings.every(sign => ownsTime(sign) ||
-    part.bounds.some(bound => bound.span.start <= sign.span.start && sign.span.end <= bound.span.end)) &&
-    part.bounds.every(sign => ownsTime(sign) && schedule?.duration === sign.synsem.head.schedule!.duration &&
+  return (!part.timings.length || part.timings.some(sign => ownsTime(sign, synsem))) &&
+    part.timings.every(sign => ownsTime(sign, synsem) || group?.some(m => ownsTime(sign, m.synsem)) ||
+      part.bounds.some(bound => bound.span.start <= sign.span.start && sign.span.end <= bound.span.end)) &&
+    part.bounds.every(sign => ownsTime(sign, synsem) && schedule?.duration === sign.synsem.head.schedule!.duration &&
       schedule?.durationUnit === sign.synsem.head.schedule!.durationUnit);
+}
+
+/** A named replacement and a separately displaced Event must agree on
+ * their one anchor. A disagreement leaves the Time unresolved. Preserve
+ * the complete lexical inventory on both sides for independent readings. */
+function conflictingTarget(starts: Lexicon, parts: PhaseExtent[], limit: number) {
+  for (let phase = 1; phase < parts.length; phase++) {
+    const part = parts[phase], target = part.replacement, amount = part.amount;
+    const named = target?.synsem.head.schedule?.when;
+    if (!amount || !target || named?.length !== 1 || target.span.end !== amount.span.start ||
+        part.alternatives || part.reference || part.routes.length) continue;
+    const end = amount.span.end;
+    // The prefix must also outrank a disjoint fragment starting at
+    // this phase. The leading marker has no independent left operand.
+    if (end <= limit - part.start) continue;
+    const measure = starts[end]?.find(d => d.sign?.synsem.cont.eventSyntax?.kind === "measure")?.sign;
+    if (!measure) continue;
+    const event = part.timings.find(d => d.span.start === measure.span.end && d.type === "event-complement-phrase");
+    const selected = event?.synsem.cont.eventSelections;
+    const when = event?.synsem.head.schedule?.when;
+    if (!event || selected?.length !== 1 || selected[0].daughters.length !== 1 ||
+        selected[0].representation !== "schedule" || when?.length !== 1 || when[0] === named[0] ||
+        event.span.end !== part.end && !part.bounds.some(b => b.span.start === event.span.end && b.span.end === part.end) ||
+        part.timings.some(d => d !== target && d !== event &&
+          (d.span.start <= event.span.start || d.span.end > event.span.end))) continue;
+    return { phase, prefix: { ...part, end, timings: [target], bounds: [] } };
+  }
 }
 
 /** Different lexical routes to a complete measured phase remain in the main
@@ -158,6 +308,13 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     const previous = links[i - 1], start = previous?.span.end ?? 0, end = links[i]?.span.start ?? context.limit;
     const part = phaseExtent(starts, start, end, i === links.length, parallel);
     if (!part) return;
+    // A signed reference can relate separately measured weekday phases
+    // even when the transition date remains open.
+    if (!parallel && i) {
+      const donor = parts[i - 1];
+      if (!donor.bounds.length && !(part.reference && donor.method && donor.amount &&
+          donor.timings.some(d => d.synsem.head.schedule?.dayOfWeek?.length))) return;
+    }
     const sourceStart = context.tokens[start].sourceStart, sourceEnd = context.tokens[end - 1].sourceEnd;
     for (const { sign } of starts[start] ?? []) for (const frame of sign?.synsem.valence.instructionActions ?? []) {
       if (frame.span.start < sourceStart || !parallel && frame.span.end > sourceEnd) return;
@@ -191,16 +348,132 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       markedEnd[previous.span.start] = end;
     }
   }
-  let local = !!utterance;
+  // A targeted replacement or anaphor is ranked against its actual
+  // predecessor. Keep all competing local readings in the native chart.
+  const dependent = parts.some(p => p.replacement || p.reference);
+  if (dependent ? parts.some(p => !p.amount || !p.timings.length) : parts.some(p => p.alternatives)) return;
+  // Retain the native competition between a Time combined inside
+  // the last reference and a shared adjunct of the selected positions.
+  const tail = parts[parts.length - 1], scope: boolean[] = [];
+  if (tail.reference && tail.amount && !tail.weekdayChoice) {
+    // A final indication or exception takes an already timed recipient.
+    if (!tail.exception && !tail.indicated) scope[tail.amount.span.end] = true;
+    for (const time of tail.timings) if (time.span.end < tail.end) scope[time.span.end] = true;
+    if (tail.indicated) scope[tail.indicated.span.start] = true;
+  }
+  // The amount and its actual governor have already selected each
+  // other. Resolve governed Calendar and Event daughters locally before
+  // attaching them to the measured predicate.
+  const until: number[] = [], from: number[] = [], complement: number[] = [];
+  if (tail.reference) {
+    // A weekday complement of a Calendar governor can take a following
+    // Time locally. Its first weekday alone does not close the list.
+    const at = tail.reference.span.end;
+    const end = weekdayEnd(starts, tail, at);
+    for (let i = at + 1; i < end; i++) from[i] = at;
+    // A plain Calendar following the reference filters every position
+    // of the adjusted dose. Keep the actual shared-adjunct derivation.
+    // A separate cadence or weekday choice still competes locally.
+    if (end > at && !tail.weekdayChoice && parts[parts.length - 2].replacement &&
+        tail.amount?.span.end === tail.reference.span.start &&
+        starts[at]?.some(d => isCalendarGovernor(d.sign?.synsem.cont.eventSyntax))) {
+      for (let i = tail.start; i < at; i++) {
+        scope[i] = false;
+        until[i] = at;
+      }
+    }
+  }
+  if (dependent) for (const part of parts) {
+    const amount = part.amount!, method = part.method;
+    const binding = amount.synsem.head.dose?.actionBinding;
+    if (!method || method.span.end !== amount.span.start || !binding ||
+        selectedActionOrigin(binding.frame) !== selectedActionOrigin(method.synsem.valence.instructionActions![0])) continue;
+    until[amount.span.start] = amount.span.end;
+    for (const cadence of part.timings) {
+      // A counted cadence selects the entire governed weekday list.
+      // Individual days cannot take the subsequent Course independently.
+      if (!cadence.synsem.head.schedule?.frequency) continue;
+      const start = cadence.span.end;
+      if (!starts[start]?.some(d => isCalendarGovernor(d.sign?.synsem.cont.eventSyntax))) continue;
+      const stop = weekdayEnd(starts, part, start);
+      for (let i = start + 1; i < stop; i++) {
+        from[i] = start;
+        until[i] = stop;
+      }
+    }
+    const calendar = weekdayEnd(starts, part, amount.span.end);
+    if (calendar > amount.span.end && part.timings.some(time => time.span.start >= calendar)) {
+      for (let i = amount.span.end; i < calendar; i++) until[i] = calendar;
+      for (let i = amount.span.end + 1; i < calendar; i++) from[i] = amount.span.end;
+    }
+    // A measured head can share the next coordinated head's actual
+    // complement. Keep both local attachments of a complete Event.
+    let next = part.end, stop = 0, list = 0, listEnd = 0;
+    for (let i = part.end - 1; i >= calendar; i--) {
+      const measure = starts[i]?.find(d => d.sign?.synsem.cont.eventSyntax?.kind === "measure")?.sign;
+      if (!measure || starts[i]?.some(d => d.sign?.synsem.head.schedule?.duration !== undefined)) continue;
+      const pivot = measure.span.end;
+      const head = starts[pivot]?.find(d => {
+        const e = d.sign?.synsem.cont.eventSyntax;
+        return e?.kind === "head" && e.heads.length === 1 &&
+          (e.heads[0].relation === "before" || e.heads[0].relation === "after");
+      })?.sign;
+      if (!head) continue;
+      const phrase = starts[pivot]?.find(d => d.sign?.type === "event-complement-phrase" &&
+        d.sign.synsem.head.schedule?.when?.length)?.sign;
+      if (phrase) {
+        stop = phrase.span.end;
+        list = head.span.end;
+        listEnd = governedEventEnd(starts, phrase, part.end);
+      }
+      else if (!stop || !starts[head.span.end]?.some(d => d.sign?.synsem.cont.eventSyntax?.kind === "connector" &&
+          d.sign.span.end === next)) continue;
+      if (!phrase && listEnd > stop) {
+        // The heads coordinate before selecting their shared nominal.
+        // Neither a lone right head nor a strict sublist can take the Course.
+        for (let j = head.span.end; j < list; j++) until[j] = list;
+        for (let j = list; j < listEnd; j++) {
+          until[j] = listEnd;
+          if (j > list) from[j] = list;
+        }
+        stop = listEnd;
+      }
+      next = i;
+      until[pivot] = phrase?.span.end ?? head.span.end;
+      complement[i] = stop;
+    }
+    for (let i = calendar; i < part.end; i++) {
+      const end = complement[i];
+      if (!end) continue;
+      for (let j = i + 1; j < end; j++) if (from[j] === undefined) from[j] = i;
+      i = end - 1;
+    }
+  }
+  const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
+  let local = !!utterance && !dependent;
   return {
+    coversArguments: conflict && ((root: HpsgSign) =>
+      root.span.start === 0 && root.span.end === conflict.prefix.end && root.consumedTokenIndices.length === root.span.end),
     admits(start: number, end: number): boolean {
+      if (conflict && end === conflict.prefix.end && (start === 0 || start === links[conflict.phase - 1].span.start))
+        return true;
       // Conjuncts can share a trailing Time. Every right-hand marked prefix
       // and every complete left prefix can still take that actual adjunct.
+      if (until[start] !== undefined && end > until[start] || from[end] !== undefined && start < from[end]) return false;
+      if (scope[end] && (start === 0 || start === links[links.length - 1].span.start)) return true;
       if (parallel) return end <= localEnd[start] || start === 0 || !!markedEnd[start];
       return end <= localEnd[start] || !local && (markedEnd[start] === end || start === 0 && !!prefix[end]);
     },
-    unrestricted(start: number, end: number): boolean { return end <= localEnd[start]; },
-    completeProduct: utterance && !parallel ? (inventory: Lexicon, uniqueMaximum: (signs: HpsgSign[]) => HpsgSign | undefined) => {
+    unrestricted(start: number, end: number): boolean {
+      if (end > localEnd[start]) return false;
+      // A request can span a gap. Every internal daughter of that
+      // request must remain available, including both boundary tokens.
+      if (dependent) for (let i = start; i < end; i++) {
+        if (until[i] !== undefined && until[i] < end || from[i + 1] !== undefined && from[i + 1] > start) return false;
+      }
+      return true;
+    },
+    completeProduct: utterance && !parallel && !dependent ? (inventory: Lexicon, uniqueMaximum: (signs: HpsgSign[]) => HpsgSign | undefined) => {
       local = false;
       let course: HpsgSign | undefined;
       const fullSources: { sign: HpsgSign; width: number }[] = [];
@@ -237,7 +510,99 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     } : undefined,
     owns(root: HpsgSign): boolean {
       const course = root.synsem.cont.utterance;
-      return !!course && !course.pending && !course.adjuncts?.length && course.members.length === parts.length &&
+      if (!course || course.pending) return false;
+      for (const adjunct of course.adjuncts ?? []) {
+        const { from, to, synsem, sourceRange } = adjunct;
+        const ranges = synsem.head.schedule?.sourceRanges;
+        if (!tail.reference || adjunct.alternativeGroup || from > to || to !== course.members.length - 1 ||
+            course.members[from]?.phase !== links.length || course.members[to]?.phase !== links.length ||
+            sourceRange.start < context.tokens[tail.start].sourceStart ||
+            sourceRange.end > context.tokens[tail.end - 1].sourceEnd || !ranges?.length) return false;
+        // An open adjunct boundary cannot stand in for a selected Time.
+        // Require every recipient to already own this entire argument.
+        for (let i = from; i <= to; i++) {
+          const selected = course.members[i].synsem.head.schedule?.sourceRanges;
+          if (!selected || !ranges.every(r => selected.some(a => a.start <= r.start && a.end >= r.end))) return false;
+        }
+      }
+      if (dependent) {
+        const partial = conflict && root.span.end === conflict.prefix.end ? conflict : undefined;
+        // The grammar can project one signed phase to several positions
+        // and retain earlier administrations at a targeted change. Only
+        // authored positions introduce a new source obligation.
+        let last = -1;
+        const members = course.members;
+        for (let pos = 0; pos < members.length;) {
+          const member = members[pos++];
+          const i = member.phase, part = partial?.phase === i ? partial.prefix : parts[i];
+          if (!part) return false;
+          if (member.authored === false) {
+            if (!part.replacement) return false;
+            continue;
+          }
+          if (i < last || i > last + 1 || member.sourceRange.start !== context.tokens[part.start].sourceStart) return false;
+          // Coordinated positions share the actual signed Amount. Each
+          // position still owns its distinct Time and the common bound.
+          const first = pos - 1;
+          if (member.administrationGroup) while (pos < members.length && members[pos].phase === i &&
+              members[pos].authored !== false && members[pos].administrationGroup === member.administrationGroup) pos++;
+          // A weekday choice completes inside this phase. Each branch
+          // keeps its own Calendar and the same measured Action.
+          if (part.weekdayChoice) {
+            const binding = member.synsem.head.dose?.actionBinding;
+            if (!member.choice || !binding?.argument) return false;
+            while (pos < members.length && members[pos].phase === i) {
+              const peer = members[pos++], selected = peer.synsem.head.dose?.actionBinding;
+              if (peer.authored === false || peer.choice?.groupId !== member.choice.groupId ||
+                  selected?.argument !== binding.argument ||
+                  selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame)) return false;
+            }
+          }
+          const end = members[pos - 1].sourceRange.end;
+          if (end !== context.tokens[part.end - 1].sourceEnd && !(part.end === context.limit && part.end > part.start + 1 &&
+              end === context.tokens[part.end - 2].sourceEnd && starts[part.end - 1]?.some(({ sign }) =>
+                sign && sign.span.end === part.end && terminalDelimiter(sign)))) return false;
+          const group = pos > first + 1 ? members.slice(first, pos) : undefined;
+          for (let j = first; j < pos; j++) {
+            const position = members[j];
+            if (position.sourceRange.start < member.sourceRange.start || position.sourceRange.end > end ||
+                !phaseReading(part, position.synsem, undefined, false, group)) return false;
+          }
+          last = i;
+        }
+        // A coordinated Event can be partitioned into actual alternatives.
+        // After partition each option can itself be a conjunction.
+        for (const part of parts) for (const marker of part.alternatives ?? []) {
+          if (partial && part.start >= root.span.end) continue;
+          if (course.members.some(m => parts[m.phase] === part && m.authored !== false &&
+              m.synsem.head.schedule?.eventAlternatives?.length)) continue;
+          if (!course.links.some(link => link.kind === "alternative" && link.implicit &&
+              parts[course.members[link.from].phase] === part &&
+              link.sourceRange.start <= context.tokens[marker.span.start].sourceStart &&
+              link.sourceRange.end >= context.tokens[marker.span.end - 1].sourceEnd)) return false;
+        }
+        let edge = 0;
+        for (const link of course.links) {
+          if (link.condition || link.recipientDomain) return false;
+          const from = course.members[link.from].phase, to = course.members[link.to].phase;
+          if (from === to && !link.phaseBoundary) {
+            const marker = parts[from].weekdayChoice?.synsem.cont.coordinationMarker;
+            if (marker && link.kind === "alternative" && !link.implicit &&
+                members[link.from].choice?.branchId !== members[link.to].choice?.branchId &&
+                equalStructuredValues(marker.sourceRange, link.sourceRange)) continue;
+            if (link.implicit && (link.kind === "alternative" || link.kind === "coordination")) continue;
+            const group = members[link.from].administrationGroup;
+            if (link.kind === "coordination" && group && link.to === link.from + 1 &&
+                group === members[link.to].administrationGroup) continue;
+          }
+          if (from !== edge || to !== edge + 1 || link.kind !== "sequence" || !link.phaseBoundary ||
+              !!link.replacedPosition !== !!parts[to].replacement ||
+              !equalStructuredValues(link.sourceRange, links[edge].synsem.cont.instructionRelationMarkers![0].sourceRange)) return false;
+          edge++;
+        }
+        return last === (partial?.phase ?? links.length) && edge === last;
+      }
+      return course.members.length === parts.length &&
         course.members.every((m, i) => m.sourceRange.start === context.tokens[parts[i].start].sourceStart &&
           m.sourceRange.end === context.tokens[parts[i].end - 1].sourceEnd &&
           phaseReading(parts[i], m.synsem, i ? course.members[i - 1].synsem : undefined, parallel)) &&

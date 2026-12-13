@@ -1,8 +1,11 @@
+import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { selectedConditionPredicateSign } from "./unification";
 import { equalStructuredValues } from "../stable-structure";
-import { AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin } from "./action-binding";
+import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type MedicationCondition } from "../types";
+import { ownsProcedureIndication, selectedActionOrigin } from "./action-binding";
+import type { EventRelation, HpsgEventSelection } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgSign } from "./signature";
+import type { HpsgClosedInstructionCondition, HpsgConditionFeature, HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -10,30 +13,45 @@ interface Member {
   start: number;
   end: number;
   predicateEnd: number;
+  body: number;
+  predicates: readonly object[];
   action: AdviceFrame;
   marker?: HpsgSign;
+  measured?: HpsgDoseFeature;
+  threshold?: Extract<MedicationCondition, { kind: "measurement" }>;
+  activity?: { relation: EventRelation; start: number; end: number; owner: AdviceFrame; onset: number; indication?: AdviceArgument; registeredMaterial?: AdviceArgument };
 }
 
 /** Parallel fronted predicates, each followed by its own overt directive.
  * A lexical target and all of its nominal arguments must occupy the full
  * rest of that member. Keep every internal parse and every combination
  * of the closed members in the native chart. */
-export function conditionalDirectives(context: HpsgClauseContext, starts: Daughters) {
+export function conditionalDirectives(context: HpsgClauseContext, starts: Daughters,
+  adjacency?: HpsgPhraseRule<HpsgClauseContext>, program?: HpsgPhraseRule<HpsgClauseContext>) {
   const { limit, tokens } = context;
   if (context.clinicalCache.procedureSpans?.pending?.length) return;
   const members: Member[] = [];
-  let start = 0, marker: HpsgSign | undefined;
+  let start = 0, marker: HpsgSign | undefined, closing: HpsgSign | undefined;
   while (start < limit) {
     let body = limit;
+    const predicates: object[] = [];
+    let measuredGuard: Extract<MedicationCondition, { kind: "measurement" }> | undefined;
     for (const { sign } of starts[start] ?? []) {
       const g = sign?.synsem.valence.instructionCondition;
       if (!sign || sign.type !== "medication-guard-phrase" || !g?.predicate || g.alternative ||
           g.antecedent || g.restrictive || g.calendarDayCondition || sign.warnings?.length ||
           g.relation !== AdviceRelation.If && g.relation !== AdviceRelation.Unless ||
           g.sourceStart !== tokens[start].sourceStart) return;
-      if (sign.span.end < body) body = sign.span.end;
+      if (body !== limit && sign.span.end !== body) return;
+      body = sign.span.end;
+      predicates.push(g.predicate);
+      if (g.clinicalCondition?.kind === "measurement") {
+        if (measuredGuard && !equalStructuredValues(measuredGuard, g.clinicalCondition)) return;
+        measuredGuard = g.clinicalCondition;
+      }
     }
     if (body === limit) return;
+    const predicateBodyEnd = body;
     if (starts[body]?.some(entry => entry.sign?.type === "connector-sign")) {
       for (const { sign } of starts[body]!) {
         if (!sign || sign.span.end !== body + 1 || sign.type !== "event-coordinator-sign" &&
@@ -53,20 +71,110 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     if (!action || !action.args.length) return;
     let end = body + 1;
     while (end < limit && tokens[end].sourceEnd <= action.span.end) end++;
-    const last = tokens[end - 1].sourceEnd;
+    let last = tokens[end - 1].sourceEnd;
     if (last !== action.span.end) return;
     for (const argument of action.args) {
       if (!argument.span || argument.span.start < action.span.start || argument.span.end > last ||
           argument.relation) return;
     }
+    let measured: HpsgDoseFeature | undefined;
+    if (measuredGuard) for (const argument of action.args) {
+      if (argument.role !== AdviceArgumentRole.Amount || !argument.quantity?.unit || !argument.span) continue;
+      let offset = body + 1;
+      while (offset < end && tokens[offset].sourceStart < argument.span.start) offset++;
+      if (tokens[offset]?.sourceStart !== argument.span.start) return;
+      for (const { sign } of starts[offset] ?? []) {
+        const dose = sign?.synsem.head.dose;
+        if (!sign || sign.type !== "dose-sign" || dose?.defaulted || !dose?.unit ||
+            tokens[sign.span.end - 1].sourceEnd !== argument.span.end ||
+            dose.actionBinding && selectedActionOrigin(dose.actionBinding.frame) !== action) continue;
+        if (measured && measured !== dose) return;
+        measured = dose;
+      }
+    }
+    let activity: Member["activity"];
+    // A local Action may be extended by an actual typed Event selector
+    // without turning its complete sibling into another argument.
+    let selector: HpsgSign | undefined;
+    let relation: EventRelation | undefined;
+    for (const { sign } of starts[end] ?? []) {
+      const syntax = sign?.synsem.cont.eventSyntax;
+      const head = syntax?.kind === "head" && syntax.heads.length === 1 ? syntax.heads[0] : undefined;
+      if (!head || head.quantity || head.recurring || head.unresolved) continue;
+      if (head.relation !== AdviceRelation.Before && head.relation !== AdviceRelation.After) continue;
+      if (selector) return;
+      selector = sign;
+      relation = head.relation;
+    }
+    if (selector && relation && !measured) {
+      const onset = selector.span.end, sourceStart = tokens[onset]?.sourceStart;
+      let owner: AdviceFrame | undefined;
+      for (const { sign } of starts[onset] ?? []) {
+        const frames = sign?.synsem.valence.instructionActions;
+        if (!frames?.length) continue;
+        if (frames.length !== 1) return;
+        const origin = selectedActionOrigin(frames[0]);
+        if (origin.span.start !== sourceStart || origin.modality || origin.polarity ||
+            owner && owner !== origin) return;
+        owner = origin;
+      }
+      if (!owner || sourceStart === undefined) return;
+      end = onset;
+      while (end < limit && tokens[end].sourceEnd <= owner.span.end) end++;
+      if (end === onset || tokens[end - 1].sourceEnd !== owner.span.end) return;
+      // Only a complete, native Manner daughter can extend this nested
+      // Action. The same selected argument must later be present on the
+      // nested Action, not on the outer condition or an unrelated regimen.
+      const qualifierStart = end;
+      let indication: AdviceArgument | undefined;
+      for (const { sign } of starts[qualifierStart] ?? []) {
+        const need = sign?.synsem.valence.prn, manner = need?.instructionArguments?.[0];
+        if (sign?.type !== "prn-sign" || !need?.enabled || need.conditional || !need.sourceRange ||
+            need.instructionArguments?.length !== 1 || manner?.role !== AdviceArgumentRole.Manner ||
+            manner.span?.start !== tokens[qualifierStart]?.sourceStart || manner.span.end !== need.sourceRange.end ||
+            manner.span.end !== tokens[sign.span.end - 1].sourceEnd || sign.warnings?.length) continue;
+        if (indication) return;
+        indication = manner;
+        end = sign.span.end;
+      }
+      last = tokens[end - 1].sourceEnd;
+      let registeredMaterial: AdviceArgument | undefined;
+      if (!indication && context.options?.instructionConceptMap) for (const arg of owner.args) {
+        if (arg.span?.end !== last ||
+            arg.role !== AdviceArgumentRole.Material && arg.role !== AdviceArgumentRole.Substance) continue;
+        const declared = resolveMedicationInstructionConcept(arg.text, context.options);
+        if (declared?.role === arg.role && declared.code === arg.conceptId) {
+          if (registeredMaterial) return;
+          registeredMaterial = arg;
+        }
+      }
+      activity = { relation, start: sourceStart, end: last, owner, onset, indication, registeredMaterial };
+      const boundary = starts[end];
+      const terminal = boundary?.length === 1 ? boundary[0].sign : undefined;
+      if (terminal?.type === "connector-sign" && terminal.span.end === limit &&
+          terminal.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
+        closing = terminal;
+    }
     for (let i = start; i < end; i++) {
       for (const { sign } of starts[i] ?? []) {
         if (!sign) continue;
         const { head, valence, cont, nonlocal } = sign.synsem;
-        if (head.dose || head.schedule || head.method?.doseReference || valence.instructionReferences ||
-            valence.instructionSiteEllipsis || valence.relativeInterval || valence.prn ||
+        const prnExtent = activity?.indication?.span ?? activity?.registeredMaterial?.span;
+        const comparisonScalar = measuredGuard && i < predicateBodyEnd && sign.span.end <= predicateBodyEnd &&
+          head.dose && !head.dose.unit && !head.dose.actionBinding &&
+          head.dose.value === measuredGuard.value && valence.temporal?.doseRanges?.length === 1;
+        if (head.dose && head.dose !== measured && !comparisonScalar || head.schedule && !measured ||
+            head.method?.doseReference || valence.instructionReferences ||
+            valence.instructionSiteEllipsis || valence.relativeInterval ||
+            valence.prn && (!prnExtent ||
+              sign.type !== "prn-sign" || valence.prn.conditional || !valence.prn.sourceRange ||
+              valence.prn.sourceRange.start < prnExtent.start ||
+              valence.prn.sourceRange.end !== last) ||
             nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length ||
-            cont.condition || cont.eventSelections?.length || valence.instructionWithholding?.length) return;
+            cont.condition || cont.eventSelections?.some(event => event.source.end > last || event.condition ||
+              (measured ? event.owner && selectedActionOrigin(event.owner) !== action :
+               !activity || event.timing || event.owner && selectedActionOrigin(event.owner) !== activity.owner || event.administration)) || valence.instructionWithholding?.some(hold =>
+                 !measured || !hold.requiresNegation || selectedActionOrigin(hold.frame) !== action)) return;
         if (i === start) continue;
         if (valence.instructionCondition) return;
         if (sign.span.end > end) {
@@ -77,20 +185,31 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
               !equalStructuredValues(sign.synsem, { head: {}, valence: { patientInstruction: prose },
                 cont: { clauseKind: "administration" } })) return;
         }
-        for (const f of valence.instructionActions ?? []) if (selectedActionOrigin(f) !== action) return;
+        for (const f of valence.instructionActions ?? []) {
+          const origin = selectedActionOrigin(f);
+          if (origin !== action && origin !== activity?.owner) return;
+        }
       }
     }
-    members.push({ start, end, predicateEnd: tokens[body - 1].sourceEnd, action, marker });
-    if (end === limit) break;
+    if (!activity && measured) {
+      const boundary = starts[end];
+      const terminal = boundary?.length === 1 ? boundary[0].sign : undefined;
+      if (terminal?.type === "connector-sign" && terminal.span.end === limit &&
+          terminal.synsem.cont.instructionRelationMarkers?.[0]?.implicit) closing = terminal;
+    }
+    members.push({ start, end, body, measured, threshold: measuredGuard, predicateEnd: tokens[body - 1].sourceEnd, predicates, action, marker, activity });
+    if (closing || end === limit) break;
     start = end;
     marker = undefined;
     if (starts[end]?.some(entry => entry.sign?.type === "connector-sign")) {
       for (const { sign } of starts[end]!) {
         if (!sign || sign.span.end !== end + 1) return;
         if (sign.type === "event-coordinator-sign") continue;
-        const link = sign.synsem.cont.coordinationMarker;
-        if (marker || sign.type !== "connector-sign" || !link || link.implicit ||
-            link.coordination !== "conjunction" && link.coordination !== "disjunction") return;
+        const link = sign.synsem.cont.coordinationMarker, relations = sign.synsem.cont.instructionRelationMarkers;
+        const independent = !link && relations?.length === 1 &&
+          relations[0].kind === AdviceRelation.Then && relations[0].implicit;
+        if (marker || sign.type !== "connector-sign" || !independent &&
+            (!link || link.implicit || link.coordination !== "conjunction" && link.coordination !== "disjunction")) return;
         marker = sign;
       }
       if (++start === limit) return;
@@ -102,22 +221,218 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     localEnd.fill(member.end, member.marker ? member.start - 1 : member.start, member.end);
     complete[member.end] = 1;
   }
+  if (closing) complete[limit] = 1;
+  function ownsTarget(m: Member, condition: HpsgConditionFeature | HpsgClosedInstructionCondition, action: AdviceFrame): boolean {
+    if (condition.sourceStart !== tokens[m.start].sourceStart || condition.sourceEnd !== m.predicateEnd ||
+        condition.targetStart !== m.action.span.start || condition.targetEnd !== (m.activity?.end ?? m.action.span.end) ||
+        selectedActionOrigin(action) !== m.action || condition.frames.length !== 1 ||
+        selectedActionOrigin(condition.frames[0]) !== m.action) return false;
+    if (m.measured) return !!condition.predicate && "measurement" in condition.predicate &&
+      m.predicates.indexOf(condition.predicate) >= 0 &&
+      equalStructuredValues(condition.predicate.measurement, m.threshold);
+    const local = m.activity;
+    if (!local) return true;
+    const selectedPredicate = "predicateDaughter" in condition
+      ? condition.predicateDaughter?.predicate
+      : selectedConditionPredicateSign(condition as HpsgClosedInstructionCondition)?.synsem.valence.instructionCondition?.predicate;
+    return selectedPredicate === condition.predicate && !!condition.predicate &&
+      m.predicates.indexOf(condition.predicate) >= 0 && action.args.some(arg =>
+        arg.role === AdviceArgumentRole.Activity && arg.relation === local.relation &&
+        arg.span?.start === local.start && arg.span.end === local.end);
+  }
+
+  function retainsActivity(m: Member, events: readonly HpsgEventSelection[] | undefined): boolean {
+    const local = m.activity;
+    if (!local) return true;
+    for (const event of events ?? []) {
+      const selected = event.daughters[0];
+      if (!event.owner || selectedActionOrigin(event.owner) !== m.action || event.daughters.length !== 1 ||
+          event.timing || event.condition || event.alternativeDaughters || event.source.end !== local.end ||
+          selected.relation !== local.relation || selected.nominal.kind !== "activity" ||
+          selected.nominal.argument?.span?.start !== local.start ||
+          selected.nominal.argument.span.end !== local.end) continue;
+      const nested = selected.nominal.actionSynsem?.valence.instructionActions;
+      for (const action of nested ?? []) {
+        if (selectedActionOrigin(action) !== local.owner) continue;
+        if (!local.indication) {
+          const material = local.registeredMaterial;
+          if (!material || action.args.some(arg => arg.role === material.role && arg.conceptId === material.conceptId &&
+              equalStructuredValues(arg.span, material.span))) return true;
+          continue;
+        }
+        for (const manner of action.args) {
+          if (manner.role === AdviceArgumentRole.Manner && ownsProcedureIndication(action, manner) &&
+              manner.span?.start === local.indication.span?.start && manner.span?.end === local.indication.span?.end &&
+              manner.text === local.indication.text && equalStructuredValues(manner.components, local.indication.components))
+            return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function ownsMixed(root: HpsgSign): boolean {
+    const program = root.synsem.cont.utterance;
+    if (!program || program.pending || program.links.length !== program.members.length - 1) return false;
+    let index = 0;
+    for (let group = 0; group < program.members.length; group++) {
+      const row = program.members[group], synsem = row.synsem, first = index;
+      const actions = synsem.valence.instructionActions;
+      const guards = synsem.valence.instructionConditionAntecedents;
+      if (!actions?.length || guards?.length !== actions.length ||
+          !members[first] || row.sourceRange.start !== tokens[members[first].start].sourceStart) return false;
+      let localLinks = 0, measuredOwner: Member | undefined;
+      for (let i = 0; i < actions.length; i++, index++) {
+        const member = members[index], action = actions[i];
+        if (!member || !ownsTarget(member, guards[i], action) ||
+            !retainsActivity(member, synsem.cont.eventSelections)) return false;
+        if (member.measured) {
+          if (measuredOwner || !synsem.head.dose?.actionBinding ||
+              selectedActionOrigin(synsem.head.dose.actionBinding.frame) !== member.action ||
+              synsem.head.dose.value !== member.measured.value || synsem.head.dose.unit !== member.measured.unit ||
+              !equalStructuredValues(synsem.cont.clinicalAdjunct?.condition, member.threshold)) return false;
+          measuredOwner = member;
+        }
+        if (!member.marker) continue;
+        const expected = member.marker.synsem.cont.coordinationMarker;
+        if (i) {
+          if (!expected) return false;
+          const actual = synsem.valence.instructionCoordinations?.[localLinks++];
+          if (!actual || actual.implicit || actual.coordination !== expected.coordination ||
+              !equalStructuredValues(actual.sourceRange, expected.sourceRange) ||
+              selectedActionOrigin(actual.left) !== members[index - 1].action ||
+              selectedActionOrigin(actual.right) !== member.action) return false;
+        } else {
+          const actual = program.links[group - 1];
+          if (!actual || actual.from !== group - 1 || actual.to !== group) return false;
+          if (expected) {
+            const kind = expected.coordination === "disjunction" ? "alternative" : "coordination";
+            if (actual.kind !== kind || actual.implicit || !equalStructuredValues(actual.sourceRange, expected.sourceRange))
+              return false;
+          } else {
+            const relation = member.marker.synsem.cont.instructionRelationMarkers?.[0];
+            if (!relation?.implicit || relation.kind !== AdviceRelation.Then || actual.kind !== "independent" ||
+                !actual.implicit || !actual.phaseBoundary || !equalStructuredValues(actual.sourceRange, relation.sourceRange))
+              return false;
+          }
+        }
+      }
+      const body = tokens[members[index - 1].end - 1].sourceEnd;
+      const terminal = closing && group === program.members.length - 1 && closing.span.start === members[index - 1].end
+        ? tokens[closing.span.end - 1].sourceEnd : body;
+      if (!measuredOwner || synsem.valence.prn ||
+          row.sourceRange.end !== body && row.sourceRange.end !== terminal ||
+          (synsem.valence.instructionCoordinations?.length ?? 0) !== localLinks) return false;
+    }
+    return index === members.length;
+  }
+
+  const mixed = members.some(member => member.measured);
+  if (!mixed && members.some(member => member.marker && !member.marker.synsem.cont.coordinationMarker)) return;
+  if (mixed && (!program || !members.some(member => member.activity) ||
+      members.some(member => !member.activity && !member.measured))) return;
+  const production = mixed ? program : adjacency;
+  let localProduct = !!production && members.every(member => member.activity || member.measured);
+  const bodies = localProduct ? new Int32Array(limit) : undefined;
+  const nested = localProduct ? new Int32Array(limit) : undefined;
+  if (bodies) for (const member of members) {
+    bodies[member.start] = member.body;
+    if (member.marker) bodies[member.start - 1] = member.body;
+    if (member.activity) nested!.fill(member.activity.onset, member.body, member.activity.onset);
+  }
   return {
     admits(start: number, end: number) {
-      return end <= localEnd[start] || start === 0 && Boolean(complete[end]);
+      // A fronted predicate selects this body through its complete
+      // witnessed arguments. A partial scope stays deferred until a
+      // failed witness reopens the native agenda.
+      if (localProduct && end < localEnd[start]) {
+        // A selector crossing into the nested Action must first see its
+        // complete typed owner, including its local Manner if declared.
+        const onset = nested?.[start] || bodies?.[start];
+        if (onset && end > onset) return false;
+      }
+      return end <= localEnd[start] || !localProduct && start === 0 && Boolean(complete[end]);
     },
+    completeProduct: localProduct ? (inventory: Daughters,
+      uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
+      localProduct = false;
+      const selected: HpsgSign[] = [];
+      for (const m of members) {
+        const readings: HpsgSign[] = [];
+        for (const { sign } of inventory[m.start] ?? []) {
+          if (!sign || sign.span.start !== m.start || sign.span.end !== m.end ||
+              sign.consumedTokenIndices.length !== m.end - m.start || sign.warnings?.length ||
+              sign.synsem.valence.instructionActions?.length !== 1 ||
+              sign.synsem.cont.utterance || sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+          const action = sign.synsem.valence.instructionActions[0];
+          const conditions = m.measured ? sign.synsem.valence.instructionConditionAntecedents :
+            sign.synsem.cont.scopedAdministrations?.map(row => row.condition);
+          if (conditions?.length !== 1 || !ownsTarget(m, conditions[0], action) ||
+              !retainsActivity(m, sign.synsem.cont.eventSelections) ||
+              m.measured && (!sign.synsem.head.dose?.actionBinding ||
+                selectedActionOrigin(sign.synsem.head.dose.actionBinding.frame) !== m.action ||
+                sign.synsem.head.dose.unit !== m.measured.unit ||
+                sign.synsem.head.dose.value !== m.measured.value ||
+                sign.synsem.valence.prn)) continue;
+          readings.push(sign);
+        }
+        const witness = uniqueMaximum(readings);
+        if (!witness) return;
+        selected.push(witness);
+      }
+      function join(left: HpsgSign, right: HpsgSign, index: number) {
+        const mark = members[index].marker;
+        const tail = mark ? production!.combine(context, mark, right) : right;
+        return tail && production!.combine(context, left, tail);
+      }
+      let root = selected[0];
+      if (mixed) {
+        const groups: { sign: HpsgSign; index: number }[] = [];
+        let index = 0;
+        for (let i = 1; i < selected.length; i++) {
+          if (members[i - 1].measured) {
+            groups.push({ sign: root, index });
+            root = selected[i];
+            index = i;
+          } else {
+            const composed = join(root, selected[i], i);
+            if (!composed) return;
+            root = composed;
+          }
+        }
+        groups.push({ sign: root, index });
+        root = groups[0].sign;
+        for (let i = 1; i < groups.length; i++) {
+          const composed = join(root, groups[i].sign, groups[i].index);
+          if (!composed) return;
+          root = composed;
+        }
+      } else for (let i = 1; i < selected.length; i++) {
+        const next = join(root, selected[i], i);
+        if (!next) return;
+        root = next;
+      }
+      return closing ? production!.combine(context, root, closing) : root;
+    } : undefined,
     owns(root: HpsgSign) {
+      if (mixed) return ownsMixed(root);
       const { cont, valence } = root.synsem;
-      const guards = cont.scopedAdministrations, actions = valence.instructionActions;
+      const guards = mixed ? valence.instructionConditionAntecedents :
+        cont.scopedAdministrations?.map(row => row.condition);
+      const actions = valence.instructionActions;
       if (context.clinicalCache.procedureSpans?.pending?.length ||
           guards?.length !== members.length || actions?.length !== members.length) return false;
+      const eventsByOwner = new Map<AdviceFrame, HpsgEventSelection[]>();
+      for (const event of cont.eventSelections ?? []) {
+        if (!event.owner) continue;
+        const owner = selectedActionOrigin(event.owner), bucket = eventsByOwner.get(owner);
+        if (bucket) bucket.push(event);
+        else eventsByOwner.set(owner, [event]);
+      }
       let edge = 0;
       for (let i = 0; i < members.length; i++) {
-        const scope = guards[i].condition, action = actions[i], member = members[i];
-        if (scope.sourceStart !== tokens[member.start].sourceStart || scope.sourceEnd !== member.predicateEnd ||
-            scope.targetStart !== member.action.span.start || scope.targetEnd !== member.action.span.end ||
-            selectedActionOrigin(action) !== member.action || scope.frames.length !== 1 ||
-            selectedActionOrigin(scope.frames[0]) !== member.action) return false;
+        const scope = guards[i], action = actions[i], member = members[i];
+        if (!ownsTarget(member, scope, action) || !retainsActivity(member, eventsByOwner.get(member.action))) return false;
         const mark = member.marker?.synsem.cont.coordinationMarker;
         if (mark) {
           const actual = valence.instructionCoordinations?.[edge++];

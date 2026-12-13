@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const query = { from: "2026-10-21T01:00:00Z", orderedAt: "2026-10-21T01:00:00Z", timeZone: "UTC", limit: 5 };
 function views(source: string) {
@@ -38,7 +38,7 @@ describe("guarded repeat amount", () => {
       expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
       expect(member.unresolvedFollowUpDose).toBe(true);
       expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
-      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
         .toThrowError(expect.objectContaining({ code: "timing-required",
           message: expect.stringContaining("relative follow-up dose") }));
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
@@ -73,11 +73,15 @@ describe("guarded repeat amount", () => {
         quantity: expect.objectContaining({ value: 2, unit: "tab" }) })]) });
     const guard = member.syntax?.instructionGraph?.relations?.find(r => r.kind === "if");
     expect(guard?.condition?.text).toBe("Zorbix flares");
-    expect(guard?.condition?.coding).toBeUndefined();
+    const condition = guard?.condition;
+    expect(condition && "coding" in condition ? condition.coding : undefined).toBeUndefined();
     expect(member.unresolvedFollowUpDose).toBe(true);
     const disabled = parseSig(source, { instructionActionMap: { retake: { ...provider, acceptsAmount: false } } });
-    const frames = disabled.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? []);
-    const action = frames.find(a => a.predicate.lemma === "retry");
+    let action;
+    for (const clause of disabled.meta.canonical.clauses) {
+      action = clause.instructionGraph?.actions.find(a => a.predicate.lemma === "retry");
+      if (action) break;
+    }
     expect(action?.args).toContainEqual(expect.objectContaining({ role: "object", text: "2 tablets" }));
     expect(action?.args.some(a => a.role === "amount")).toBe(false);
   });
@@ -85,8 +89,32 @@ describe("guarded repeat amount", () => {
   it("preserves both scheduled quantities for an unconditional interval", () => {
     for (const input of views("Take 1 tablet now then repeat 2 tablets after 2 hours")) {
       expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00", "2026-10-21T03:00:00+00:00"]);
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 3, unit: "tab" });
     }
   });
+});
+
+it.each([
+  ["Take 1 tablet now then repeat 2 tablets after 2 hours, when dizzy", "when", "after"],
+  ["Take 1 tablet now, repeat 2 tablets in 2 hours, if vomiting", "if", "in"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 2 ชั่วโมง, เมื่อปวด", "when", "after"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 2 ชั่วโมง, ถ้าอาเจียน", "if", "after"]
+])("keeps the measured Repeat as the target of a separated predicate in %s", (source, kind, relation) => {
+  for (const input of views(source)) {
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages.map(stage => stage.administrations.length)).toEqual([1]);
+    const initial = stages[0].administrations[0];
+    expect(initial.asNeeded).toBeFalsy();
+    expect(initial.unresolvedFollowUpDose).toBe(true);
+    const graph = initial.syntax!.instructionGraph!;
+    expect(graph.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: 2, unit: "tab" } },
+      { role: "duration", relation, quantity: { value: 2, unit: "h" } }
+    ]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({ kind, toActionIndex: 0 }));
+    expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
 });

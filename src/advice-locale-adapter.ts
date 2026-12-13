@@ -361,7 +361,7 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
     calendar: {
       cycle: { cue: new RegExp(fixedLexicalCycleDayCue + "|" + MENSTRUAL_CYCLE_NAME, "iu"), frame: CYCLE_DAY_FRAME,
         startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
-        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu"),
+        repeatCount: new RegExp(`^${CYCLE_WORDS.repeatCount}`, "iu"),
         dayPart: CYCLE_WORDS.dayPart,
         identifyNamedCycle(surface) {
           if (MENSTRUAL_CYCLE_CUE.test(surface))

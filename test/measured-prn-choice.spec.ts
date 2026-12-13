@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
+  nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 function freshViews(source: string) {
   const parsed = parseSig(source);
@@ -85,6 +86,58 @@ describe("measured alternatives after an indication", () => {
       const duration = member.schedule?.recurrence?.courseLength;
       expect(duration?.value).toBe(3);
       expect(duration?.code ?? duration?.unit).toBe("d");
+    }
+  });
+});
+
+describe("a separate immediate dose before measured alternatives", () => {
+  const start = "2027-01-01T00:00:00Z";
+  const query = { orderedAt: start, from: start, timeZone: "UTC", limit: 2, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
+  const ordinary = "Take 1 tablet now, take 2 tablets twice daily on 2 and 3 January 2027 PRN or repeat 1 tablet daily PRN";
+  const options: ParseOptions = { instructionActionMap: { retake: { code: "retry", display: "Retake",
+    semanticClass: "repeat", procedural: true, realizer: "relation-duration", acceptsAmount: true, definesDose: true } } };
+  it.each([
+    [ordinary, undefined],
+    [ordinary.replace("take 2", "retake 2"), options],
+    ["กิน 1 เม็ดทันที, กิน 2 เม็ด วันละ 2 ครั้ง วันที่ 2 และ 3 มกราคม 2027 เมื่อจำเป็น หรือกินซ้ำ 1 เม็ด วันละครั้ง เมื่อจำเป็น", undefined]
+  ] as const)("requires the immediate dose in either branch of %s", (source, config) => {
+    const p = parseSig(source, config);
+    for (const dosage of [p.meta.canonical.course!, structuredClone(p.fhir),
+      structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)]) {
+      const course = importCanonicalCourse(dosage);
+      expect(course.stages.map(s => s.administrations.length)).toEqual([3]);
+      const [first, left, right] = course.stages[0].administrations;
+      expect(first.choice).toBeUndefined();
+      expect(first.asNeeded).toBeFalsy();
+      expect([left.asNeeded, right.asNeeded]).toEqual([true, true]);
+      expect(left.choice?.groupId).toBeTruthy();
+      expect(left.choice?.groupId).toBe(right.choice?.groupId);
+      expect(left.choice?.branchId).not.toBe(right.choice?.branchId);
+      expect(right.syntax?.instructionGraph?.actions).toBeUndefined();
+      expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      for (const member of [left, right]) {
+        const { groupId, branchId } = member.choice!;
+        const selected = { ...query, alternativeChoices: { [groupId]: branchId } };
+        const times = nextDueDosesDetailed(dosage, selected);
+        expect(times.map(d => d.asNeeded)).toEqual([false, true]);
+        expect(times[0].time.slice(0, 16)).toBe("2027-01-01T00:00");
+        expect(calculateTotalUnits({ dosage, ...selected }).totalUnits).toBe(member === left ? 9 : 5);
+      }
+      const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label).not.toMatch(/immediately as needed|then repeat 1 tablet/i);
+    }
+  });
+
+  it("keeps an explicit initial alternative and a separately authored initial PRN", () => {
+    for (const dosage of freshViews(ordinary.replace("now, ", "now or "))) {
+      const members = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(members).toHaveLength(3);
+      expect(members[0].choice?.groupId).toBeTruthy();
+      expect(members.every(m => m.choice?.groupId === members[0].choice?.groupId)).toBe(true);
+      expect(new Set(members.map(m => m.choice?.branchId)).size).toBe(3);
+    }
+    for (const dosage of freshViews(ordinary.replace("now,", "now PRN,"))) {
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].asNeeded).toBe(true);
     }
   });
 });

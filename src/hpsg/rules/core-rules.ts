@@ -1915,6 +1915,9 @@ function matchDoseRangeOrWordForm(
     // opaque. It cannot supply an omitted-unit medication amount.
     if (!unit && following && mapIntervalUnit(normalizeTokenLower(following))) return [];
     const separated = rangedNumber.numericIndex !== start;
+    const counted = !unit && countedStrengthPresentation(context, start, rangedNumber.range,
+      rangedNumber.numericIndex + 1);
+    if (counted && separated) return [counted];
     // A separated range needs its medication unit to distinguish it from
     // another numeric constituent; compact ranges already own their bounds.
     if (!separated || unit) {
@@ -1938,6 +1941,7 @@ function matchDoseRangeOrWordForm(
         // range has claimed the numeric tokens, as dimensional doses do.
         (context.clinicalCache.quantityLookahead ??= new Map()).set(start, signs);
       }
+      if (counted) signs.push(counted);
       return signs;
     }
   }

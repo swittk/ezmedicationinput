@@ -5,6 +5,7 @@ import { attachedNumberUnitAt } from "../lexical-classes";
 import { productStrength } from "../lexical-classes.json";
 import { directDoseUnitAfter, doseNumberValue, dottedDoseUnitAt, clinicalMassTerm, normalizeClinicalDoseUnit, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgClauseContext } from "../rule-context";
+import type { CanonicalDoseRange } from "../../types";
 import { lexicalSign, type HpsgInstructionFeature, type HpsgSign } from "../signature";
 
 /** A complete ingredient term has a mass or activity unit. In liquids the
@@ -82,10 +83,10 @@ function strengthDescription(context: HpsgClauseContext, first: number, end: num
 /** A numeral can select a presentation across an intervening strength.
  * Its unit and the strength's measurement are separate lexical heads. */
 export function countedStrengthPresentation(
-  context: HpsgClauseContext, start: number, value: number
+  context: HpsgClauseContext, start: number, count: number | CanonicalDoseRange, first = start + 1
 ): HpsgSign | undefined {
-  if (!(value > 0) || start + 2 >= context.limit) return;
-  const first = start + 1;
+  if (first + 1 >= context.limit || !(typeof count === "number" ? count > 0 :
+      count.low !== undefined && count.low > 0 && count.high !== undefined && count.high >= count.low)) return;
   const next = context.tokens[first];
   if (!next || !/^[.0-9]/u.test(next.sourceText ?? next.original)) return;
   const end = strengthEnd(context, first, false);
@@ -97,7 +98,8 @@ export function countedStrengthPresentation(
     type: "dose-sign", rule: "hpsg.lex.dose.strengthBeforePresentation",
     tokens: context.tokens.slice(start, form.end),
     synsem: {
-      head: { dose: { value, unit: form.unit } },
+      head: { dose: typeof count === "number" ? { value: count, unit: form.unit }
+        : { range: count, unit: form.unit } },
       valence: { instructions: [modifier] }, cont: { clauseKind: "administration" }
     },
     score: 16

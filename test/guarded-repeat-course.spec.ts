@@ -88,3 +88,59 @@ it("keeps a registered whole indication intact", () => {
     expect(graph?.actions[0].args.some(a => a.role === "duration")).toBe(false);
   }
 });
+
+const nowThen = start + "then ";
+it.each([
+  [nowThen + "repeat ", "for 2 days", "every 6 hours", "PRN"],
+  [nowThen + "repeat ", "for 2 days", "twice daily", "for pain"],
+  [nowThen + "repeat ", "for 2 days", "every 6 hours", "if vomiting"],
+  [nowThen + "repeat 2 tablets ", "for 2 days", "every 6 hours", "PRN then stop"],
+  [nowThen + "repeat 2 blood tests ", "for 2 days", "every 6 hours", "PRN"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "เป็นเวลา 2 วัน", "ทุก 6 ชั่วโมง", "เมื่อจำเป็น"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ", "เป็นเวลา 2 วัน", "ทุก 6 ชั่วโมง", "ถ้าอาเจียน"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "เป็นเวลา 2 วัน", "วันละ 2 ครั้ง", "PRN แล้วหยุดยา"]
+])("keeps both orders of %s%s %s under %s", (head, course, interval, guard) => {
+  for (const pair of [course + " " + interval, interval + " " + course]) {
+    for (const dosage of views(head + pair + " " + guard)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const row = stages[0].administrations[0], graph = row.syntax!.instructionGraph!;
+      expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(row.schedule?.recurrence?.period).toBeUndefined();
+      expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(row.asNeeded).toBeFalsy();
+      const stop = guard.startsWith("PRN ");
+      expect(graph.actions.map(a => a.predicate.semanticClass)).toEqual(stop ? ["repeat", "stop"] : ["repeat"]);
+      const args = graph.actions[0].args;
+      expect(args.filter(a => a.role === "time")).toMatchObject([{ text: interval }]);
+      expect(args.filter(a => a.role === "duration")).toMatchObject([
+        { text: course, relation: "for", quantity: { value: 2, unit: "d" } }
+      ]);
+      if (guard.startsWith("PRN") || guard === "for pain")
+        expect(args.find(a => a.role === "manner")).toMatchObject({ asNeeded: true, text: stop ? "PRN" : guard });
+      else expect(graph.relations?.find(r => r.kind === (guard === "เมื่อจำเป็น" ? "when" : "if")))
+        .toMatchObject({ toActionIndex: 0 });
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      if (head.includes("blood tests")) {
+        expect(args[0]).toMatchObject({ role: "object", text: "2 blood tests" });
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+      } else expect(() => calculateTotalUnits({ ...query, dosage }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});
+
+it("keeps the range and interval on a registered procedure with no independent dose", () => {
+  const retake = { code: "again", display: "Retake", semanticClass: "repeat", procedural: true,
+    realizer: "relation-duration" as const, acceptsAmount: false, definesDose: false };
+  for (const dosage of views(nowThen + "retake for 2 to 3 days q6h as needed", { instructionActionMap: { retake } })) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "time", text: "q6h" },
+      { role: "duration", quantity: { range: { low: 2, high: 3 }, unit: "d" } },
+      { role: "manner", asNeeded: true }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});

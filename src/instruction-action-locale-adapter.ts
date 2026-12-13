@@ -1,4 +1,5 @@
 import { SNOMED_SYSTEM } from "./snomed";
+import { completeClockWindow } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
 import { changeProvider, nativeCallbackFieldsMatch } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
@@ -1264,13 +1265,52 @@ function retainedTimeWording(
 
 /** Keep a supplied phrase in its own language. In a different language
  * realize the selected windows in order, including every conjunct. */
-function clockChoiceWording(arg: AdviceArgument, locale: string): string {
+/** A heading or a partial list cannot stand for the selected limits.
+ * Compare the supplied wording against every bound in order, retaining
+ * any trailing qualifications when the full expression is present. */
+export function typedClockWordingCovered(
+  options: NonNullable<AdviceArgument["clockAlternatives"]>, label: string, locale: string
+): boolean {
+  if (!label?.trim() || !options.length || !options.every(completeClockWindow)) return false;
+  if (clockChoicesCoverWording(options, label)) return true;
+  const context = suppliedTimeContext(label, locale);
+  let cursor = 0;
+  const matches = (bound: typeof options[number], connector: "conjunction" | "disjunction") => {
+    if (cursor) {
+      if (context.tokens[cursor]?.original === ",") cursor++;
+      if (cursor >= context.limit ||
+          coordinationConnectorKind(normalizeTokenLower(context.tokens[cursor])) !== connector) return false;
+      cursor++;
+    }
+    const end = selectedTimeEnd(context, label, cursor, {
+      role: AdviceArgumentRole.Time, text: "", normalized: bound.time,
+      relation: bound.relation, quantity: bound.quantity
+    }, locale);
+    if (end === undefined) return false;
+    cursor = end;
+    return true;
+  };
+  return options.every(option => matches(option, "disjunction") &&
+    (!option.and || option.and.every(bound => matches(bound, "conjunction"))));
+}
+
+function clockChoiceWording(arg: AdviceArgument, locale: string, review?: CourseLanguage): string {
   const supplied = localizedValue(arg.i18n, locale);
+  if (!arg.clockAlternatives?.length) return supplied ?? arg.text;
+  if (review) {
+    const limits = clockChoiceWords(arg.clockAlternatives, locale, review);
+    const label = supplied ?? arg.text;
+    return clockChoicesCoverWording(arg.clockAlternatives, label) ? limits : joinLocalizedTokens(locale, [label, limits]);
+  }
   if (supplied) return supplied;
-  if (!arg.clockAlternatives?.length) return arg.text;
-  if (arg.text?.trim() && (baseLanguageTag(locale) === inferMedicationLocale(arg.text) ||
-      !clockChoicesCoverWording(arg.clockAlternatives, arg.text))) return arg.text;
-  return clockChoiceWords(arg.clockAlternatives, locale);
+  const limits = clockChoiceWords(arg.clockAlternatives, locale);
+  if (!arg.text?.trim()) return limits;
+  if (clockChoicesCoverWording(arg.clockAlternatives, arg.text))
+    return baseLanguageTag(locale) === inferMedicationLocale(arg.text) ? arg.text : limits;
+  if (typedClockWordingCovered(arg.clockAlternatives, arg.text, inferMedicationLocale(arg.text) ?? locale)) return arg.text;
+  // Retain the authored qualification. A summary without the typed
+  // limits cannot substitute for the limits in either language.
+  return joinLocalizedTokens(locale, [arg.text, limits]);
 }
 
 /** A label containing independent qualifications does not become redundant
@@ -1290,7 +1330,9 @@ export function clockChoicesCoverWording(
   return false;
 }
 
-function clockChoiceWords(options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string): string {
+function clockChoiceWords(
+  options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string, review?: CourseLanguage
+): string {
   const and = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.and, locale) ?? "and";
   const or = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
   const words: string[] = [];
@@ -1301,19 +1343,32 @@ function clockChoiceWords(options: NonNullable<AdviceArgument["clockAlternatives
   };
   for (const option of options) {
     if (words.length) words.push(or);
+    const start = words.length;
     addBound(option);
     if (option.and) for (const limit of option.and) {
       words.push(and);
       addBound(limit);
     }
+    if (review && !completeClockWindow(option))
+      words.push(review.reviewTiming(joinLocalizedTokens(locale, words.splice(start))));
   }
   return joinLocalizedTokens(locale, words);
 }
 
-export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
+/** A retained temporal phrase keeps its source word boundary when
+ * the target language normally joins adjacent tokens. The same
+ * rule applies to a primary Time and to subsequent adjuncts. */
+export function retainedTimeNeedsSpace(arg: AdviceArgument | undefined, phrase: string | undefined): boolean {
+  return !!phrase && arg?.role === AdviceArgumentRole.Time && !!arg.authoredPhrase &&
+    !arg.normalized && arg.text === phrase && !!localeRealizationProfile(inferMedicationLocale(phrase)).tokenSeparator;
+}
+
+export function realizeTimeArgument(c: SelectedTimeInput, review?: CourseLanguage): string | undefined {
   if (c.selectedTime?.clockAlternatives?.length) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
-    return clockChoiceWording(c.selectedTime, c.locale);
+    // The graph already localized the incomplete branch for this action.
+    if (c.time && !c.selectedTime.clockAlternatives.every(completeClockWindow)) return c.time;
+    return clockChoiceWording(c.selectedTime, c.locale, review);
   }
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
     const wording = completeAuthoredTime(c.selectedTime, localizedValue(c.selectedTime.i18n, c.locale), c.locale);
@@ -2042,14 +2097,16 @@ function thaiAsciiSeparated(value: string | undefined): string {
   return value && /^[0-9A-Za-z]/u.test(value) ? ` ${value}` : value ?? "";
 }
 
-function renderThaiRelationDuration(c: InstructionActionRealizationInput): string {
+function renderThaiRelationDuration(c: InstructionActionRealizationInput & SelectedTimeInput): string {
   const { object, target, relation, objectRelation, time, course } = relationDurationContent(c, THAI_COURSE);
   const gap = object && (relation && c.duration || time) && (c.frame.args.length === 2 || c.duration && time) &&
     c.frame.predicate.semanticClass === "repeat" && c.selectedObject?.text === object &&
     /[A-Za-z0-9]$/u.test(object) ? " " : "";
   const duration = target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : "";
+  const cadence = time && retainedTimeNeedsSpace(c.selectedTime, time) && (!gap || duration && !course)
+    ? " " + time : time ?? "";
   return `${c.label}${objectRelation ?? ""}${thaiAsciiSeparated(object)}${renderThaiAccompaniment(c)}` +
-    thaiAsciiSeparated(c.manner) + gap + (course && time ? time + " " + duration : duration + (time ?? ""));
+    thaiAsciiSeparated(c.manner) + gap + (course && time ? cadence + " " + duration : duration + cadence);
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
@@ -2799,6 +2856,13 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
 
 for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
   registerNativeInstructionActionLocaleAdapter(adapter);
+}
+
+/** A translated Coding labels its own display, never a separate direction. */
+export function selectedInstructionTranslation(instruction: CanonicalAdditionalInstructionExpr, locale: string): string | undefined {
+  return localizedValue(instruction.i18n, locale) ??
+    (!instruction.text?.trim() || instruction.text === instruction.coding?.display
+      ? getPrimitiveTranslation(instruction.coding?._display, locale) : undefined);
 }
 
 /** Retain the available wording of a label-only supplied instruction. */

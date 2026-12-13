@@ -24,7 +24,7 @@ import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCo
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { dailyClockCountConflict, namedDailyEventCount, singleDailyEventClock, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { dailyClockCountConflict, dailyEventCountConflict, namedDailyEventCount, singleDailyEventClock, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -1037,6 +1037,14 @@ export function formatNativeCanonicalClause(
   // proven conflict between the numeric recurrence and its coded rate.
   // The original label supplies wording only.
   const timing = clause.schedule;
+  if (timing?.when && !timing.calendarEvents?.length && !timing.eventAlternatives?.length &&
+      dailyEventCountConflict(timing, timing.timingCode, timing.when, timing.timeOfDay)) {
+    // The authored qualifier remains a review note beside the incompatible
+    // cadence and Events. It never supplies another administration position.
+    const note = words.reviewTiming(timing.timingText);
+    administrationTimingNote = administrationTimingNote ? administrationTimingNote + "; " + note : note;
+    clause = { ...clause, schedule: { ...timing, timingText: undefined } };
+  }
   if (timing?.independentCadenceConflict && timing.frequency && timing.period && timing.periodUnit &&
       !timing.calendarEvents?.length) {
     const code = timing.independentCadenceConflict;
@@ -1090,7 +1098,12 @@ export function formatNativeCanonicalClause(
     const conjunction = graph.connectorSpans?.some(span => span.coordination === "conjunction") &&
       graph.actions.some((action, index) => action.predicate.semanticClass === "repeat" &&
         index !== graph.primaryOwnership?.administrationActionIndex);
-    if (sequence || conjunction) {
+    // A condition on the whole administration already qualifies the
+    // short schedule. A position-specific Hold needs its own wording.
+    const hold = !clause.clinicalAdjuncts?.condition &&
+      graph.relations?.some(edge => edge.condition &&
+        graph.actions[edge.toActionIndex]?.predicate.semanticClass === "withhold-administration");
+    if (sequence || conjunction || hold) {
       const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
       // The primary administration can be represented by its clause alone.
       // Use the full label's selected connector at the actual boundary.
@@ -1098,7 +1111,7 @@ export function formatNativeCanonicalClause(
       const preview = realizeClauseInstructions(clause, locale ?? graph.sourceLocale ?? "en", {
         omitCanonicalAdministration: clause, instructionActionMap: options?.instructionActionMap
       }, () => undefined);
-      const separator = preview.postAdministrationSeparator ?? (sequence ? words.stageSeparator : undefined);
+      const separator = preview.postAdministrationSeparator ?? (sequence || hold ? words.stageSeparator : undefined);
       if (preview.post && separator !== undefined)
         rendered = rendered ? rendered + separator + preview.post : preview.post;
     }

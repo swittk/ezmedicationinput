@@ -94,3 +94,48 @@ it("preserves a provider nominal containing the registered indication token", ()
     expect(row.syntax?.instructionGraph?.actions[0].args[0].coding?.code).toBe("labprn");
   }
 });
+
+it.each([
+  lead + "repeat 30 minutes before exercise PRN",
+  lead + "repeat 30 minutes before exercise, PRN",
+  lead + "repeat 30 minutes before exercise, for pain",
+  lead + "repeat 6 hours after exercise PRN",
+  lead + "repeat 2 tablets 30 minutes before exercise, PRN",
+  lead + "repeat 2 tablets 6 hours after exercise, for pain",
+  lead + "retake 2 tablets 30 minutes before exercise, for pain",
+  lead + "repeat 2 blood tests 30 minutes before exercise, PRN",
+  lead + "repeat 2 blood tests 30 minutes before exercise, for pain",
+  "กิน 1 เม็ดทันที, กินซ้ำ 30 นาที ก่อนออกกำลังกาย PRN",
+  "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด 30 นาที ก่อนออกกำลังกาย, PRN"
+])("keeps the measured activity and trailing indication on one procedure in %s", source => {
+  const options = source.includes("retake") ? { instructionActionMap: { retake } } : undefined;
+  const after = source.includes("after"), relation = after ? "after" : "before";
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const a = stages[0].administrations[0];
+    expect(a.asNeeded).toBeFalsy();
+    expect(a.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(a.schedule?.recurrence?.offset).toBeUndefined();
+    const actions = a.syntax!.instructionGraph!.actions;
+    expect(actions).toHaveLength(1);
+    const args = actions[0].args;
+    const tests = source.includes("blood tests"), measured = source.includes("2 tablets") || source.includes("2 เม็ด");
+    expect(args).toHaveLength(measured || tests ? 4 : 3);
+    if (measured) expect(args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+    if (tests) expect(args[0]).toMatchObject({ role: "object", text: "2 blood tests" });
+    expect(args.find(arg => arg.role === "duration")).toMatchObject({
+      relation, quantity: after ? { value: 6, unit: "h" } : { value: 30, unit: "min" }
+    });
+    expect(args.find(arg => arg.role === "activity")).toMatchObject({ conceptId: "exercise", relation });
+    expect(args.find(arg => arg.role === "manner")).toMatchObject({
+      text: source.endsWith("PRN") ? "PRN" : "for pain", asNeeded: true
+    });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (tests) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    else {
+      expect(a.unresolvedFollowUpDose).toBe(true);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});

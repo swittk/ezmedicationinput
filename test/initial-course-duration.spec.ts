@@ -480,6 +480,11 @@ it.each([
 });
 
 it.each([
+  ["Week 1 take 1 tablet daily for 1 week week 2 take 2 tablets daily", [1, 2, 3, 4, 5, 6], 4, 7, 9, 21, 21],
+  ["Week 1 take 1 tablet daily for 1 week week 2 take 2 tablets daily for 2 days", [1, 2, 3, 4, 5, 6], 4, 7, 9, 11, 11],
+  ["Week 1 take 1 tablet daily for 3 days week 2 take 2 tablets daily for 1 week", [1, 2, 3, 8, 9, 10], 3, 3, 5, 17, 17],
+  ["สัปดาห์ที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง เป็นเวลา 1 สัปดาห์ สัปดาห์ที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง",
+    [1, 2, 3, 4, 5, 6], 4, 7, 9, 21, 21],
   ["Week 1 take 1 tablet daily for 3 days week 2 take 2 tablets daily", [1, 2, 3, 8, 9, 10], 3, 3, 5, 17, 17],
   ["Week 1 take 1 tablet daily week 2 take 2 tablets daily for 3 days", [1, 2, 3, 4, 5, 6], 4, 7, 9, 13, 13],
   ["Week 1 take 1 tablet daily week 2 take 2 tablets daily for 3 days week 3 take 1 tablet daily",
@@ -503,5 +508,80 @@ it.each([
     for (const [durationValue, total] of [[4, four], [7, seven], [8, eight], [14, fourteen], [21, twentyOne]]) {
       expect(calculateTotalUnits({ ...query, dosage, durationValue }).totalUnits).toBe(total);
     }
+  }
+});
+
+it.each([
+  "Week 1 take 1 tablet daily for 2 to 3 days week 2 take 2 tablets daily",
+  "สัปดาห์ที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง เป็นเวลา 2-3 วัน สัปดาห์ที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง"
+])("retains a range wholly within the first week in %s", source => {
+  const p = parseSig(source);
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    expect(label).toContain("2 to 3 days");
+    expect(label).toContain("Days 8–14");
+    const days = nextDueDosesDetailed(dosage, query).map(event => Number(event.time.slice(8, 10)));
+    expect(days.filter(day => day > 3)[0]).toBe(8);
+    const units = (durationValue: number) => calculateTotalUnits({ ...query, dosage, durationValue }).totalUnits;
+    expect(units(7)).toBe(units(3));
+    expect(units(8)).toBe(units(7) + 2);
+  }
+});
+
+it.each([
+  ["Week 1 take 1 tablet at 08:00 for 2 days week 2 take 2 tablets at 19:00", "08:00", "19:00", false],
+  ["สัปดาห์ที่ 1 กิน 1 เม็ด เวลา 08:00 เป็นเวลา 2 วัน สัปดาห์ที่ 2 กิน 2 เม็ด เวลา 19:00", "08:00", "19:00", false],
+  ["Week 1 take 1 tablet at 08:00 for 2 days week 2 take 2 tablets daily", "08:00", "09:00", false],
+  ["Week 1 take 1 tablet at 08:00 as needed for pain for 2 days week 2 take 2 tablets at 19:00", "08:00", "19:00", true],
+  ["สัปดาห์ที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง เมื่อปวด เป็นเวลา 2 วัน สัปดาห์ที่ 2 กิน 2 เม็ด เวลา 19:00", "09:00", "19:00", true]
+] as const)("keeps times and indications within their numbered week in %s", (source, first, second, pain) => {
+  const p = parseSig(source);
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const due = nextDueDosesDetailed(dosage, query);
+    expect(due.map(event => event.time.slice(8, 16))).toEqual([
+      `01T${first}`, `02T${first}`, `08T${second}`, `09T${second}`, `10T${second}`, `11T${second}`
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(2);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 21 }).totalUnits).toBe(16);
+    const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+    const parts = en.split("Days 8–14");
+    expect(parts).toHaveLength(2);
+    expect(parts[0].includes("as needed for pain")).toBe(pain);
+    expect(parts[1]).not.toContain("as needed");
+    expect(parts[1]).not.toContain("8:00 am");
+    expect(th).toContain("วันที่ 8–14");
+    expect(th.includes("เมื่อปวด")).toBe(pain);
+  }
+});
+
+it.each([
+  ["Week 1 take 1 tablet at 08:00 week 2 take 2 tablets daily",
+    ["01T08:00", "07T08:00", "08T09:00", "14T09:00"], 21],
+  ["Week 1 take 1 tablet at 08:00 and 14:00 week 2 take 2 tablets daily",
+    ["01T08:00", "07T14:00", "08T09:00", "14T09:00"], 28],
+  ["Week 1 take 1 tablet at 08:00 for 2 days week 2 take 2 tablets at 19:00 week 3 take 3 tablets daily",
+    ["01T08:00", "02T08:00", "08T19:00", "14T19:00", "15T09:00", "21T09:00"], 37],
+  ["Day 1 take 1 tablet at 08:00 day 2 take 2 tablets daily if fever", ["01T08:00", "02T09:00"], 3],
+  ["Day 1 take 1 tablet at 08:00 day 2 take 2 tablets at the same time", ["01T08:00", "02T08:00"], 3],
+  ["วันที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง เวลา 08:00 วันที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง", ["01T08:00", "02T09:00"], 3]
+] as const)("opens the next numbered period after a complete clock in %s", (source, boundaries, total) => {
+  const p = parseSig(source);
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const events = nextDueDosesDetailed(dosage, { ...query, limit: 32 });
+    const times = events.map(event => event.time.slice(8, 16));
+    for (const point of boundaries) expect(times).toContain(point);
+    expect(times[times.length - 1]).toBe(boundaries[boundaries.length - 1]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 28 }).totalUnits).toBe(total);
+    const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+    if (source.includes("if fever")) {
+      expect(en.indexOf("as needed for fever")).toBeGreaterThan(en.indexOf("take 2 tablets"));
+      expect(th.indexOf("เมื่อมีไข้")).toBeGreaterThan(th.indexOf("2 เม็ด"));
+    }
+    expect(en).not.toContain("at the same time");
   }
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { EventTiming, importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
 function administrations(source: string) {
   const p = parseSig(source, { locale: "en" });
@@ -22,7 +22,7 @@ it("keeps an immediately preceding scalp cadence and PRN outside the measured or
       expect(r.asNeeded).toBeFalsy();
       const t = r.schedule?.recurrence;
       expect(t?.frequency).not.toBe(2);
-      const held = t?.anchors?.includes("HS");
+      const held = t?.anchors?.includes(EventTiming["Before Sleep"]);
       expect(t?.dayOfWeek).toEqual(held ? ["thu"] : ["tue", "thu"]);
       expect(r.excludedWeekdays ?? []).toEqual(held ? ["tue"] : []);
     }
@@ -41,7 +41,30 @@ it("retains the preparation and its own administration before a separately measu
       expect(r.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
       expect(r.target).toBeUndefined();
       const t = r.schedule?.recurrence;
-      expect(t?.dayOfWeek).toEqual(t?.anchors?.includes("MORN") ? ["thu"] : ["tue", "thu"]);
+      expect(t?.dayOfWeek).toEqual(t?.anchors?.includes(EventTiming.Morning) ? ["thu"] : ["tue", "thu"]);
     }
+  }
+});
+
+it.each(["and", "or"])("keeps each day paired with its own clock across %s on one stated dose", word => {
+  const source = "Take 1 tablet every Monday at 08:00 " + word + " Thursday at 19:00 " + word + " Saturday at 20:00";
+  for (const rows of administrations(source)) {
+    expect(rows.map(m => [m.schedule?.recurrence?.dayOfWeek, m.schedule?.recurrence?.clocks])).toEqual([
+      [["mon"], ["08:00:00"]], [["thu"], ["19:00:00"]], [["sat"], ["20:00:00"]]
+    ]);
+    for (const row of rows) expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    if (word === "or") {
+      expect(rows[0].choice?.groupId).toBeTruthy();
+      expect(new Set(rows.map(m => m.choice?.groupId)).size).toBe(1);
+      expect(new Set(rows.map(m => m.choice?.branchId)).size).toBe(3);
+    } else for (const row of rows) expect(row.choice).toBeUndefined();
+  }
+});
+
+it("keeps unpunctuated applications on their own sites and sides of the event", () => {
+  const source = "Apply to the arm after use apply to the scalp before use apply to the face after use";
+  for (const rows of administrations(source)) {
+    expect(rows.map(m => [m.target?.text, m.schedule?.recurrence?.activityTiming?.map(a => [a.relation, a.activity.text])]))
+      .toEqual([["arm", [["after", "use"]]], ["scalp", [["before", "use"]]], ["face", [["after", "use"]]]]);
   }
 });

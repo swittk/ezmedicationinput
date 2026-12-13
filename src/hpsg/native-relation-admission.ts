@@ -220,7 +220,7 @@ type CompleteSiteFeatureFields = AssertNoMissingFields<
 type CompleteClinicalAdjunctFields = AssertNoMissingFields<
   Exclude<keyof HpsgClinicalAdjunctFeature,
     "courseStart" | "courseEnd" | "treatmentPause" | "condition" | "withholding" |
-    "calendarDayCondition" | "conditionTarget" | "excludedDates" | "excludedWeekdays" |
+    "calendarDayCondition" | "conditionTarget" | "excludedPosition" | "excludedDates" | "excludedWeekdays" |
     "programBoundary" | "unresolved" | "localRanges" | "evidence">
 >;
 type CompleteInstructionAmountFields = AssertNoMissingFields<
@@ -425,6 +425,7 @@ const K_ACTION_OWNER = hashKey("actionOwner"), K_ADMIN_OWNER = hashKey("administ
 const K_TARGETS = hashKey("targets");
 const K_COURSE_START = hashKey("courseStart"), K_COURSE_END = hashKey("courseEnd"), K_TREAT_PAUSE = hashKey("treatmentPause");
 const K_WITHHOLDING = hashKey("withholding"), K_CAL_DAY_COND = hashKey("calendarDayCondition"), K_COND_TARGET = hashKey("conditionTarget");
+const K_EXCL_POSITION = hashKey("excludedPosition");
 const K_EXCL_DATES = hashKey("excludedDates"), K_EXCL_WEEKDAYS = hashKey("excludedWeekdays");
 const K_PROG_BOUNDARY = hashKey("programBoundary"), K_UNRESOLVED = hashKey("unresolved"), K_LOCAL_RANGES = hashKey("localRanges");
 const K_RANGES = hashKey("ranges"), K_ANTECEDENT = hashKey("antecedent");
@@ -913,6 +914,7 @@ function equalClinicalAdjunct(a: HpsgClinicalAdjunctFeature | undefined, b: Hpsg
   if (!equalRangeList(a.localRanges, b.localRanges)) return false;
   if (!equalStringList(a.excludedDates, b.excludedDates) || !equalStringList(a.excludedWeekdays, b.excludedWeekdays)) return false;
   if (a.conditionTarget !== b.conditionTarget && !equalStructuredValues(a.conditionTarget, b.conditionTarget)) return false;
+  if (a.excludedPosition !== b.excludedPosition && !equalStructuredValues(a.excludedPosition, b.excludedPosition)) return false;
   if (a.programBoundary !== b.programBoundary &&
       (!a.programBoundary || !b.programBoundary || !equalRelationMarker(a.programBoundary, b.programBoundary))) return false;
   if (a.treatmentPause !== b.treatmentPause) {
@@ -2042,6 +2044,7 @@ export class NativeRelationAdmissionHash {
     }
     if (c.calendarDayCondition !== undefined) { hash = (hash + Math.imul(K_CAL_DAY_COND ^ hashStructuredValue(c.calendarDayCondition, this.values), 0x01000193)) >>> 0; count++; }
     if (c.conditionTarget !== undefined) { hash = (hash + Math.imul(K_COND_TARGET ^ hashStructuredValue(c.conditionTarget, this.values), 0x01000193)) >>> 0; count++; }
+    if (c.excludedPosition !== undefined) { hash = (hash + Math.imul(K_EXCL_POSITION ^ hashStructuredValue(c.excludedPosition, this.values), 0x01000193)) >>> 0; count++; }
     if (c.excludedDates !== undefined) { hash = (hash + Math.imul(K_EXCL_DATES ^ hashStringList(c.excludedDates), 0x01000193)) >>> 0; count++; }
     if (c.excludedWeekdays !== undefined) { hash = (hash + Math.imul(K_EXCL_WEEKDAYS ^ hashStringList(c.excludedWeekdays), 0x01000193)) >>> 0; count++; }
     if (c.programBoundary !== undefined) {

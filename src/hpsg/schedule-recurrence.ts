@@ -1,13 +1,17 @@
 import { FhirPeriodUnit } from "../types";
 import type { HpsgScheduleFeature } from "./signature";
 
-/** A numbered week can contain an exact course of one to seven days.
- * Ranges, dates and overlapping durations require independent resolution. */
+/** A labelled week may contain a shorter course or an explicit
+ * whole week. Both ends of a duration range must fit that week. */
 export function fitsNumberedWeek(course: HpsgScheduleFeature | undefined): boolean {
-  return course?.durationUnit === FhirPeriodUnit.Day && course.duration !== undefined &&
-    Number.isInteger(course.duration) && course.duration >= 1 && course.duration <= 7 &&
-    course.durationMax === undefined && course.durationComparator === undefined && course.durationMaxUnit === undefined &&
-    course.boundsStart === undefined && course.boundsEnd === undefined;
+  if (!course?.duration || course.durationComparator !== undefined ||
+      course.boundsStart !== undefined || course.boundsEnd !== undefined ||
+      course.durationMaxUnit !== undefined) return false;
+  if (course.durationUnit === FhirPeriodUnit.Week)
+    return course.duration === 1 && course.durationMax === undefined;
+  const end = course.durationMax ?? course.duration;
+  return course.durationUnit === FhirPeriodUnit.Day && Number.isInteger(course.duration) &&
+    Number.isInteger(end) && course.duration >= 1 && course.duration <= end && end <= 7;
 }
 
 /** Event choices locate the same occurrence as clock or event anchors.

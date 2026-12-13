@@ -74,3 +74,27 @@ it.each(["if pain persists every 6 hours", "every 6 hours if vomiting more than 
       expect(() => calculateTotalUnits({ ...chosen, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
+
+it.each([
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ทุก 6 ชั่วโมง ถ้าจำเป็น หรือกิน 3 เม็ดก่อนนอน", true],
+  ["กิน 1 เม็ดทันที และกินซ้ำ 2 เม็ด ทุก 6 ชั่วโมง เมื่อจำเป็น หรือกิน 3 เม็ดก่อนนอน", true],
+  ["Take 1 tablet now. Repeat 2 tablets q6h if needed or take 3 tablets at bedtime", false],
+  ["Take 1 tablet now then repeat 2 tablets every 6 hours if needed or take 3 tablets at bedtime", false]
+] as const)("uses the selected conjunction to delimit the two dosing branches in %s", (source, joined) => {
+  for (const dosage of views(source)) {
+    const [first, rest] = importCanonicalCourse(dosage).stages;
+    const immediate = first.administrations[0], [repeat, other] = rest.administrations;
+    expect(immediate.asNeeded).toBeFalsy();
+    expect(repeat.asNeeded).toBe(true);
+    expect(other.asNeeded).toBeFalsy();
+    const a = repeat.choice!, b = other.choice!;
+    expect(immediate.choice?.branchId).toBe(joined ? a.branchId : undefined);
+    expect(a.groupId).toBe(b.groupId);
+    expect(a.branchId).not.toBe(b.branchId);
+    const left = { ...query, alternativeChoices: { [a.groupId]: a.branchId } };
+    const right = { ...query, alternativeChoices: { [b.groupId]: b.branchId } };
+    expect(nextDueDosesDetailed(dosage, left).map(d => d.time.slice(11, 16))).toEqual(times);
+    expect(calculateTotalUnits({ ...left, dosage })).toMatchObject({ totalUnits: 7, quantityKind: "maximum" });
+    expect(calculateTotalUnits({ ...right, dosage }).totalUnits).toBe(joined ? 3 : 4);
+  }
+});

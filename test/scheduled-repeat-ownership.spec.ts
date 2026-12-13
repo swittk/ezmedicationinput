@@ -43,13 +43,41 @@ it.each([
   }
 });
 
+// An explicit Object owns the full nominal. A second scheduled dose
+// would count the same text again as medication (7 tablets in four days).
+function procedure(input: ReturnType<typeof views>[number]) {
+  const stages = importCanonicalCourse(input).stages;
+  expect(stages.map(s => s.administrations.length)).toEqual([1]);
+  const row = stages[0].administrations[0];
+  expect(row.amounts?.[0].quantity?.value).toBe(1);
+  expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+  expect(row.schedule?.recurrence?.period).toBeUndefined();
+  expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+  const actions = row.syntax!.instructionGraph!.actions;
+  expect(actions).toHaveLength(1);
+  expect(actions[0].args).toMatchObject([
+    { role: "object", text: "2 tablets" },
+    { role: "time", coding: { code: "QD" } },
+    { role: "duration", relation: "for", quantity: { value: 3, unit: "d" } }
+  ]);
+  const window = { ...query, durationValue: 4 };
+  expect(nextDueDosesDetailed(input, window)).toHaveLength(1);
+  expect(calculateTotalUnits({ ...window, dosage: input }).totalUnits).toBe(1);
+  return actions[0];
+}
+
+it("schedules the same nominal as an Amount when no Object owns it", () => {
+  for (const dosage of views("Take 1 tablet now then repeat 2 tablets daily for 3 days")) {
+    expect(calculateTotalUnits({ ...query, durationValue: 4, dosage }).totalUnits).toBe(7);
+  }
+});
+
 it("keeps a registered object that occupies the same text as a measure", () => {
   const options = { instructionConceptMap: {
     "2 tablets": { code: "whole", role: AdviceArgumentRole.Object, display: "whole" }
   } };
   for (const input of views("Take 1 tablet now then repeat 2 tablets daily for 3 days", options)) {
-    const row = importCanonicalCourse(input).stages[1].administrations[0];
-    expect(row.syntax?.instructionGraph?.actions[0].args[0].coding?.code).toBe("whole");
+    expect(procedure(input).args[0].coding?.code).toBe("whole");
   }
 });
 
@@ -57,7 +85,6 @@ it("keeps an object-only provider's selected action", () => {
   const options = { instructionActionMap: { retake: { code: "retry", display: "Retake", semanticClass: "repeat",
     procedural: true, realizer: "relation-duration" as const, acceptsAmount: false } } };
   for (const input of views("Take 1 tablet now then retake 2 tablets daily for 3 days", options)) {
-    const row = importCanonicalCourse(input).stages[1].administrations[0];
-    expect(row.syntax?.instructionGraph?.actions[0].predicate.lemma).toBe("retry");
+    expect(procedure(input).predicate.lemma).toBe("retry");
   }
 });

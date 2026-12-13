@@ -1078,6 +1078,9 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // A compact R5 clause cannot carry directions supplied solely in
   // the primitive companion. Keep these with the native administration.
   if (dosage._text && !dosage.text?.trim() && firstTranslationContent(dosage._text)) return true;
+  // A translated patient primitive belongs to the administration, even
+  // when it is the only wording and the compact clause has no scalar.
+  if (dosage._patientInstruction && firstTranslationContent(dosage._patientInstruction)) return true;
   // Primitive companions can declare unknown counts/cadence. The native
   // importer owns that distinction; compact clauses cannot retain it.
   const repeat = dosage.timing?.repeat;
@@ -1114,8 +1117,10 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   if (dosage.modifierExtension?.some(extension => extension.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL ||
       extension.url === DOSAGE_DETAILS_R5_URL &&
       extension.extension?.some(child => child.url === "timingOffsets" ||
-        // A single R5 component can carry its own non-numeric ceiling.
-        child.url === "component" && child.extension?.some(retainedTextLimit) ||
+        // A component can carry its own non-numeric ceiling or an action
+        // on the primitive companion that the compact clause cannot show.
+        child.url === "component" && child.extension?.some(field => retainedTextLimit(field) ||
+          field.url === "safety" && field.extension?.some(part => part.url === "ifExceeded")) ||
         missingSite &&
         // Compact rows expose the retained reference directly. Historical
         // full-course rows use the existing native owner reconciliation.
@@ -1409,8 +1414,8 @@ export function fromFhir(
     const projection = r5Rows[row++];
     items.push({
       fhir: projection,
-      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety),
-      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety),
+      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety, stage.provenance),
+      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety, stage.provenance),
       warnings: clause.warnings ?? [],
       meta: { consumedTokens: [],
         normalized: buildNormalizedMetaFromClause(clause, projection, options),
@@ -1549,7 +1554,7 @@ function fromFhirDosageInternal(
       nativeCourse?.stages.every(stage => stage === nativeStage
         ? stage.administrations.length === 1 : stage.administrations.length === 0) ? nativeCourse : {
     kind: "course", safety: nativeCourse?.safety,
-    stages: [{ administrations: [native], safety: nativeStage?.safety,
+    stages: [{ administrations: [native], safety: nativeStage?.safety, provenance: nativeStage?.provenance,
       start: nativeStage?.start, end: nativeStage?.end,
       count: nativeStage?.count, countUnresolved: nativeStage?.countUnresolved }],
   } : undefined;
@@ -1580,13 +1585,13 @@ function fromFhirDosageInternal(
     ? (target: "short" | "long") => r5ClauseDefault(clause, target, localization, options) : undefined;
   let shortText = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "short", options, compiled, shortAuthored)
-    : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety)
+    : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety, nativeStage?.provenance)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "short", options, undefined, shortAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "short", localization, options, false)
     : exactSource ?? formatCanonicalClause(clause, "short", localization, options, nativeDefault));
   let computedLong = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "long", options, compiled, longAuthored)
-    : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety)
+    : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety, nativeStage?.provenance)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "long", options, undefined, longAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "long", localization, options, false)
     : exactSource ?? formatCanonicalClause(clause, "long", localization, options, nativeDefault));

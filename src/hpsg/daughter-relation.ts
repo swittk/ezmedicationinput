@@ -30,15 +30,6 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     }
   }
 
-  rewind(): void {
-    // Reinstated entries may have been tombstones when a group was built.
-    // Immutable daughter projections themselves survive the rewind.
-    for (const projection of this.projections) {
-      projection.starts = new WeakMap();
-      projection.ends = new WeakMap();
-    }
-  }
-
   select(sign: HpsgSign, neighborsOnLeft: boolean, entries: T[], deliver: (group: T[]) => void,
     first = 0): void {
     for (let i = first; i < this.projections.length; i++) {

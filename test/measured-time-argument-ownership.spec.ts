@@ -43,8 +43,8 @@ it.each([
   } finally { registerInstructionActionLocaleAdapter(original); }
 }, 30000);
 
-it("restricts an evening Hold to Tuesday with a registered locale detector", () => {
-  const source = "Take 1 tablet at 08:00 and 20:00 on Tuesdays and Wednesdays, " +
+it.each(["08:00 and 20:00", "20:00 and 08:00"])("restricts an evening Hold to Tuesday with positions %s", clocks => {
+  const source = "Take 1 tablet at " + clocks + " on Tuesdays and Wednesdays, " +
     "hold the 8 pm dose on Tuesday if dizzy.";
   registerMedicationLocaleDetector({ locale: "zqy", test: text => text.includes("¤zqy¤") });
   const result = parseSig(source, { locale: "en" });

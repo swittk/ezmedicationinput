@@ -1,6 +1,6 @@
 import { isRepeatTime } from "../cadence-argument";
 import { licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
-import { medicationAmountAt, quantityTokenAvailable } from "../quantity-lexicon";
+import { medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, hasNeedRecipient, isElapsedRepeatReference,
   medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -25,7 +25,9 @@ import {
   buildCombinedPrnReasonCanonical
 } from "../../symptom-terminology";
 import { LexKind } from "../../lexer/token-types";
-import { isExplicitPrnClauseLead } from "../../event-timing-expression";
+import {
+  eventTimingExpressionAt, eventTimingNominalFacts, isExplicitPrnClauseLead, isMedicationDoseSlotNominal
+} from "../../event-timing-expression";
 import { medicationInstructionActionIsSafetyScopeTarget, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { frameActionDefinition } from "../../instruction-graph-ownership";
 import { getProceduralFrames } from "../procedural-context";
@@ -79,6 +81,8 @@ import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
   clinicalDurationAt,
   activityEventNominalAt,
+  hasPrecedingMedicationAmount,
+  timedActivityNominalAt,
   HpsgClauseContext,
   maximumCountLeadAt,
   maximumDosePeriodAt,
@@ -98,7 +102,84 @@ import {
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
 import { weekdayNominalAt, cadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
 import { productRouteHint } from "./product-route";
+import { selectedAnchoredSites } from "./site-rules";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
+
+/** The complete qualified medication Activity after a measured dose is
+ * a purpose nominal. Only an actual selected indication can compete. */
+export function medicationPurposeEnd(context: HpsgClauseContext, start: number): number | undefined {
+  const purpose = medicationPurposeAt(context, start);
+  return purpose && purpose.reasonEnd === undefined ? purpose.end : undefined;
+}
+
+/** A purpose may follow a measured dose directly or after its need.
+ * Without a delimiter, an independently targeted dose needs a distinct
+ * unit and Site. A marked upper limit cannot supply a new amount. */
+function separateNeedAmount(context: HpsgClauseContext, start: number, end: number, delimited = false): boolean {
+  const lead = precedingMedicationAmountEnd(context, start);
+  if (!lead) return false;
+  const first = normalizeTokenLower(context.tokens[lead]);
+  if (!(lead === start || lead + 1 === start && PRN_LEADS.has(first) || lead + 2 === start &&
+      AS_NEEDED_LEAD_PHRASES.has(first + " " + normalizeTokenLower(context.tokens[lead + 1])))) return false;
+  const left = normalizeUnit(normalizeTokenLower(context.tokens[lead - 1]), context.options);
+  const right = medicationAmountAt(context, end);
+  if (!left || !right?.unit) return false;
+  if (delimited) return right.end === context.limit || !startsMaximumCountLead(context, right.end);
+  return left !== right.unit && right.end < context.limit &&
+    selectedAnchoredSites(context, right.end).some(sign => !!sign.synsem.valence.site?.coding?.code);
+}
+
+/** A selected opaque nominal without a need must occupy the whole
+ * interval between the signed medication and the next amount. */
+export function directPurposeAt(context: HpsgClauseContext, start: number, end: number): boolean {
+  return start < end && resolveActionRelationSurface(normalizeTokenLower(context.tokens[start])) === AdviceRelation.For &&
+    timedActivityNominalAt(context, start + 1)?.end === end;
+}
+
+/** A clinical Activity inside a purpose can share a lexical head
+ * with a quantified command. The nominal reading still needs the
+ * complete, independently selected right-hand administration. */
+export function purposeBeforeAmount(context: HpsgClauseContext, amount: number, head: TextRange): boolean {
+  // A comma may belong to the coordination instead of an Action's
+  // argument list. Keep both attachments for the actual marker to select.
+  const end = amount && context.tokens[amount - 1].original === "," &&
+    quantityTokenAvailable(context, amount - 1) ? amount - 1 : amount;
+  if (!end || context.tokens[end - 1].sourceEnd !== head.end ||
+      resolveMedicationInstructionConcept(context.tokens[end - 1].original, context.options)?.role !== AdviceArgumentRole.Activity)
+    return false;
+  for (let i = end - 2; i > 0; i--) {
+    const token = context.tokens[i];
+    if (token.sourceStart >= head.start) continue;
+    if (isPunctuation(normalizeTokenLower(token))) break;
+    const relation = resolveActionRelationSurface(normalizeTokenLower(token));
+    if (!relation) continue;
+    if (relation !== AdviceRelation.For || !separateNeedAmount(context, i, amount, end < amount)) return false;
+    const nominal = timedActivityNominalAt(context, i + 1);
+    return !!nominal && nominal.end === end && context.tokens[nominal.start].sourceStart === head.start;
+  }
+  return false;
+}
+
+/** A dose noun can own a preceding event in a purpose. Require a complete
+ * registered dose slot, leaving an event alone available as timing. */
+function eventDosePurposeEnd(context: HpsgClauseContext, start: number): number | undefined {
+  const event = eventTimingExpressionAt(context.tokens, start, context.state.consumed, context.limit);
+  if (!event || !eventTimingNominalFacts(event.timing).bare) return;
+  const slot = tokensAvailable(context, start, event.length + 1);
+  if (slot && isMedicationDoseSlotNominal(slot.map(normalizeTokenLower), context.options)) return start + slot.length;
+}
+
+function medicationPurposeAt(context: HpsgClauseContext, start: number) {
+  const noun = timedActivityNominalAt(context, start + 1);
+  if (noun && !isMedicationAdministrationMethod(normalizeTokenLower(context.tokens[noun.start]), context.options)) return;
+  const end = noun?.end ?? eventDosePurposeEnd(context, start + 1);
+  if (end === undefined || !hasPrecedingMedicationAmount(context, start) ||
+      startsDoseComplement(context, end) && (!noun || !separateNeedAmount(context, start, end))) return;
+  const reason = context.tokens.slice(start + 1, end);
+  const reasonEnd = isKnownPrnReasonText(context, joinTokenText(reason)) ? end
+    : selectedPrnReasonEnd(context, [], start + 1, true);
+  return { end, reasonEnd };
+}
 
 function startsDoseComplement(context: HpsgClauseContext, start: number): boolean {
   const amount = context.tokens[start];
@@ -1172,6 +1253,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     } else if (PRN_STANDALONE_REASON_LEADS.has(leadLower)) {
       // A complete declared route owns its lead; its prefix is not an indication.
       if (routeLexicalRule().match(context, start).length) return [];
+      if (resolveActionRelationSurface(leadLower) === AdviceRelation.For &&
+          medicationPurposeEnd(context, start) !== undefined) return [];
       if (
         previousTokensEndNegatedDirectivePrefix(context, start)
       ) {
@@ -1239,6 +1322,13 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!closedNeed && needReasonEnd <= cursor && durationAfterNeed(context, cursor)) {
         needReasonEnd = selectedPrnReasonEnd(context, [], cursor, true) ?? -1;
         closedNeed = needReasonEnd <= cursor;
+      }
+      // The same purpose that follows a bare dose can also follow an
+      // explicit need. Preserve an indication selected by the caller.
+      if (!closedNeed && resolveActionRelationSurface(next) === AdviceRelation.For) {
+        const purpose = medicationPurposeAt(context, cursor);
+        if (purpose?.reasonEnd !== undefined) needReasonEnd = purpose.reasonEnd;
+        else if (purpose) closedNeed = true;
       }
     }
     while (!closedNeed && cursor < context.limit) {

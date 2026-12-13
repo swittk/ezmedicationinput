@@ -5,7 +5,7 @@ import { governedActionComplement, isClockTimeArgument } from "./hpsg/action-com
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import type { MedicationDateListMatch } from "./date-interpretation";
-import { medicationConditionLexicalFeatures, negatesConditionLead } from "./medication-condition";
+import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme, negatesConditionLead } from "./medication-condition";
 import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
@@ -25,7 +25,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
-import { onsetArgument, cadenceTimeArgument, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
+import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -36,6 +36,7 @@ import {
   clinicalDurationAt,
   immediateTreatmentOriginAt,
   activityEventNominalAt,
+  timedActivityNominalAt,
   medicationAmountAt,
   compoundDoseUnitAt,
   doseNumberValue,
@@ -46,7 +47,7 @@ import {
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
+import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
@@ -1992,7 +1993,7 @@ function possibleMeasuredRepeatObject(
           // A lexical cadence can already precede the local Event.
           // Its own unit never resolves the preceding bare number.
           isCadenceArgument(event) && event.span?.start === parts[stop]?.sourceStart &&
-            frame.args.some(isIndicatedRepeatEvent)
+            (frame.args.some(isIndicatedRepeatEvent) || frame.args.some(repeatCourse))
         : stop === start + 1 && closedCadenceNominalEnd({ tokens: parts, options }, stop) !== undefined)) {
       const number = repeatNumeral(parts, start, stop, options);
       if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
@@ -2210,6 +2211,13 @@ export function repeatPurposeAt(parts: readonly Lexeme[], index: number): boolea
     !durationNominalAt(parts, index);
 }
 
+/** A delimiter before a lexical indication belongs to the adjunct.
+ * Keep a purpose distinct from a course with the same governor. */
+function delimitedRepeatIndication(parts: readonly Lexeme[], end: number): boolean {
+  return end + 1 < parts.length && key(parts[end]) === "," &&
+    (repeatPurposeAt(parts, end + 1) || isExplicitPrnClauseLead(parts, end + 1));
+}
+
 /** A following course can close immediately before an explicit
  * indication. Its duration is part of the timed Repeat, while the
  * indication remains an independently selected daughter. */
@@ -2235,7 +2243,7 @@ function repeatTimingComplement(
   let end = registered;
   while (end < limit) {
     const lower = key(parts[end]);
-    if (isExplicitPrnClauseLead(parts, end) || isAdviceConditionCue(lower) ||
+    if (isExplicitPrnClauseLead(parts, end) || isAdviceConditionCue(lower) || delimitedRepeatIndication(parts, end) ||
         actionArgumentRelation(lower) || DURATION_LEAD_TOKENS.has(lower)) break;
     if (ACTION_SEQUENCE_MARKERS.has(lower) || /^[,;:.!?]$/u.test(lower) ||
         resolveMedicationInstructionAction(lower, options) ||
@@ -2259,11 +2267,11 @@ function repeatTimingComplement(
 /** A selected date can qualify an indicated Repeat without supplying
  * a cadence. Keep the complete declared range, including its lead. */
 function repeatDateAt(parts: Lexeme[], start: number, limit: number,
-  date: MedicationDateListMatch | undefined, input: string, options?: ParseOptions) {
+  date: MedicationDateListMatch | undefined, input: string, options?: ParseOptions, clock = false) {
   if (date) {
     if (date.eventChoice && date.eventChoice.start !== date.start) return;
     const end = partIndexAfterAbsoluteSourceEnd(parts, date.eventChoice?.end ?? date.end, 0, start);
-    if (!end || end > limit || end === limit && !date.unresolved) return;
+    if (!end || end > limit || end === limit && !date.unresolved && !clock) return;
     // The same lead can govern a registered Object. Its complete
     // name takes priority over date morphology inside that name.
     if (date.explicitLead && options?.instructionConceptMap &&
@@ -2289,39 +2297,183 @@ function repeatDateAt(parts: Lexeme[], start: number, limit: number,
   }, rangeFor(parts, start, end, 0), sourceFor(parts, start, end, input)) };
 }
 
-/** A count and an interval can be sisters in either order. A
- * following indication selects both on Repeat. An unguarded pair
- * stays available to the ordinary scheduled construction. */
-function indicatedCountedCadence(
+/** The selected duration and its argument must cover the same
+ * phrase. An offset and a course have different governors. */
+function repeatCourseArgument(parts: Lexeme[], start: number, end: number, input: string): AdviceArgument | undefined {
+  const duration = durationArgumentAt(parts, start, end, input, 0);
+  if (!duration || duration.span?.start !== parts[start].sourceStart ||
+      duration.span.end !== parts[end - 1].sourceEnd) return;
+  duration.relation = actionArgumentRelation(key(parts[start]));
+  if (repeatCourse(duration)) return duration;
+}
+
+/** An elapsed reference locates one follow-up. Its duration is
+ * never a recurrence, even beside a marked occurrence count. */
+function repeatOffsetAt(parts: Lexeme[], start: number, limit: number, input: string) {
+  if (start + 1 >= limit) return;
+  const relation = resolveActionRelationSurface(key(parts[start]), ["temporal"]);
+  if (relation !== AdviceRelation.After && relation !== AdviceRelation.In) return;
+  const duration = durationArgumentAt(parts, start + 1, limit, input, 0);
+  if (!duration?.span || !duration.quantity?.unit) return;
+  const end = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, 0, start + 1);
+  if (end && end <= limit) return { end, argument: { ...duration, relation } };
+}
+
+/** A complete governed position can flank a period ceiling.
+ * Resolve the position independently so that the maximum's numerator
+ * cannot extend a clock, event or activity nominal. */
+function repeatPositionLimit(
+  parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions
+) {
+  const context = { tokens: parts, options, limit };
+  const initial = MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[start]))
+    ? maximumConstituentAt(context, start) : undefined;
+  const edge = initial ? start + initial.tokens.length : start;
+  const from = initial && edge < limit && key(parts[edge]) === "," ? edge + 1 : edge;
+  if (from >= limit) return;
+  const offset = eventOffsetQuantityAt(context, from);
+  const at = offset?.next ?? from;
+  if (at + 1 >= limit) return;
+  const relation = actionArgumentRelation(key(parts[at]));
+  const clock = !offset && CLOCK_LEAD_TOKENS.has(key(parts[at])) ? referenceClocksAt(parts, at, input, 0, options) : undefined;
+  const event = !clock && relationHasGrammarFeature(relation, "timeComplement")
+    ? measuredActionEventEnd(parts, at + 1, relation) : undefined;
+  const activity = !clock && !event && semanticActivityWindowAt(context, at, true);
+  const stop = clock?.extent ?? event ?? (activity ? at + activity.tokens.length : undefined);
+  if (!stop || stop > limit) return;
+  const pos = initial ? start : stop < limit && key(parts[stop]) === "," ? stop + 1 : stop;
+  if (pos >= limit || !MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[pos]))) return;
+  const cap = initial ?? maximumConstituentAt(context, pos);
+  if (cap?.kind !== "occurrence" || cap.headStart !== pos || !cap.period || !("period" in cap.period)) return;
+  const until = pos + cap.tokens.length, end = initial ? stop : until;
+  if (end > limit || options?.instructionConceptMap && (
+      registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start ||
+      registeredArgumentEnd(parts, at + 1, limit, input, options, AdviceArgumentRole.Object) > stop)) return;
+  const args: AdviceArgument[] = [{ role: AdviceArgumentRole.Time, authoredPhrase: true,
+    text: sourceFor(parts, pos, until, input), span: rangeFor(parts, pos, until, 0) }];
+  const point = clock?.args ?? timeArgumentsFromParts(parts, at + 1, stop, input, 0, relation, stop, options, true, true);
+  if (!point?.length || !point.every(isIndicatedRepeatEvent)) return;
+  if (offset) {
+    const duration = durationArgumentAt(parts, from, at, input, 0);
+    if (!duration?.span || duration.span.end !== parts[at - 1].sourceEnd || !duration.quantity) return;
+    // An offset on an Event belongs to the selected Time. A measured
+    // Activity has separate Duration and Activity arguments.
+    if (activity) args.push({ ...duration, relation });
+    else if (point.length === 1 && point[0].role === AdviceArgumentRole.Time && !point[0].quantity) {
+      args.push({ ...point[0], quantity: duration.quantity, text: sourceFor(parts, from, stop, input),
+        span: rangeFor(parts, from, stop, 0) });
+      return { start, end, args, activity: false };
+    } else return;
+  }
+  for (const arg of point) args.push(arg);
+  return { start, end, args, activity: !!activity };
+}
+
+/** A count or course can bound a cadence in either order. A marked
+ * count can also quantify an elapsed follow-up. Such a point never
+ * supplies an interval for each of the additional occurrences. */
+function boundedRepeatTiming(
   parts: Lexeme[], start: number, limit: number, input: string, options: ParseOptions | undefined,
-  initial: ReturnType<typeof cadenceBoundaryNominalAt>
+  initial: ReturnType<typeof cadenceBoundaryNominalAt>, local: boolean, independentDose: boolean
 ): { start: number; end: number; args: AdviceArgument[] } | undefined {
   const context = { tokens: parts, options, limit };
   const cadenceFirst = initial?.schedule.period !== undefined;
-  const at = cadenceFirst ? initial.end : start;
+  const firstOffset = cadenceFirst ? undefined : repeatOffsetAt(parts, start, limit, input);
+  const edge = cadenceFirst ? initial.end : firstOffset?.end ?? start;
+  const at = (firstOffset || cadenceFirst) && edge + 1 < limit && key(parts[edge]) === "," &&
+    MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[edge + 1])) ? edge + 1 : edge;
   if (at >= limit) return;
-  const article = at + 1 < limit && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[at])) &&
-    OCCURRENCE_COUNT_MODIFIERS.has(key(parts[at + 1]));
-  const count = markedCountNominalAt(context, article ? at + 1 : at, true);
+  const count = markedCountNominalAt(context, at, true);
   const cap = !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[at]))
     ? maximumConstituentAt(context, at) : undefined;
+  // A completed trailing maximum retains its independent scope.
+  // Before a further directive or indication the elapsed action
+  // must close with its own limit before taking that continuation.
+  if (firstOffset && !count) {
+    if (cap?.kind !== "occurrence") return;
+    const end = at + cap.tokens.length;
+    // An IN duration can itself be the maximum's denominator.
+    // A following generic count on an unmeasured event instead
+    // closes over that event, leaving its relative point intact.
+    const independent = firstOffset.argument.relation !== AdviceRelation.In ||
+      cap.occurrenceScope === "medication" || independentDose;
+    if (independent && end === limit &&
+        (end === parts.length || sequenceConnectorEnd(parts, end) === undefined)) return;
+  }
+  // The period selected by a maximum belongs to the entire
+  // restriction. It supplies neither the next dose's onset nor a
+  // recurrence. Keep the same full Time as the constraint daughter.
+  const window = cap?.kind === "occurrence" && cap.headStart === at && cap.period && "period" in cap.period;
   // A trailing cardinal with an occurrence noun may stand alone.
   // In initial position it can form a frequency with the interval.
   const trailing = !count && !cap && cadenceFirst && at + 1 < limit && FREQUENCY_TIMES_WORDS.has(key(parts[at + 1]))
     ? cadenceBoundaryNominalAt(context, at, true) : undefined;
   const value = count?.value ?? trailing?.schedule.count ?? (cap?.kind === "occurrence" && !cap.period ? cap.count : undefined);
-  const after = count?.end ?? trailing?.end ?? (cap && at + cap.tokens.length);
-  if (!value || !after) return;
-  const interval = cadenceFirst ? initial : cadenceBoundaryNominalAt(context, after);
-  if (!interval || interval.unresolved || interval.eventStart !== undefined || interval.schedule.when?.length) return;
-  const end = cadenceFirst ? after : interval.end;
-  if (end >= limit || !(repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) ||
-      isExplicitPrnClauseLead(parts, end)) ||
-      registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
-  const from = cadenceFirst ? start : after;
-  const time = cadenceTimeArgument(interval.schedule, rangeFor(parts, from, interval.end, 0),
+  const unresolved = window || count?.unresolvedRange;
+  const course = !value && !unresolved && !cap && DURATION_LEAD_TOKENS.has(key(parts[at]))
+    ? durationNominalAt(parts, at, limit) : undefined;
+  const after = course?.span.end ?? count?.end ?? trailing?.end ?? (cap && at + cap.tokens.length);
+  if (!after || !value && !course && !unresolved) return;
+  // A complete cadence after an unmarked numeral selects the
+  // interval independently. A course or limit cannot reclassify
+  // that direct nominal as the frequency of the same interval.
+  if (cadenceFirst && initial.end > start + 1 && repeatNumeral(parts, start, start + 1, options) &&
+      closedCadenceNominalEnd(context, start + 1) === initial.end) return;
+  const nextStart = (window || course) && after + 1 < limit && key(parts[after]) === "," ? after + 1 : after;
+  // A duration and a rate ceiling constrain the same event in
+  // either order. Neither supplies the time between occurrences.
+  if (!cadenceFirst && (window || course) && nextStart < limit) {
+    const later = course && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[nextStart]))
+      ? maximumConstituentAt(context, nextStart) : undefined;
+    const courseSign = course ?? (DURATION_LEAD_TOKENS.has(key(parts[nextStart]))
+      ? durationNominalAt(parts, nextStart, limit) : undefined);
+    if (courseSign && (window || later?.kind === "occurrence" && later.headStart === nextStart &&
+        later.period && "period" in later.period) &&
+        registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) === start) {
+      const duration = repeatCourseArgument(parts, courseSign.span.start, courseSign.span.end, input);
+      if (duration) {
+        const from = later ? nextStart : at, stop = later ? nextStart + later.tokens.length : after;
+        const args: AdviceArgument[] = [{ role: AdviceArgumentRole.Time, authoredPhrase: true,
+          text: sourceFor(parts, from, stop, input), span: rangeFor(parts, from, stop, 0) }];
+        if (firstOffset) args.push(firstOffset.argument);
+        args.push(duration);
+        return { start, end: Math.max(courseSign.span.end, stop), args };
+      }
+    }
+  }
+  const interval = cadenceFirst ? initial : firstOffset ? undefined : cadenceBoundaryNominalAt(context, nextStart);
+  if (interval && (interval.unresolved || interval.eventStart !== undefined || interval.schedule.when?.length)) return;
+  const offset = firstOffset ?? (!window && !interval && (count || cap) ? repeatOffsetAt(parts, after, limit, input) : undefined);
+  if (!interval && !offset && !unresolved) return;
+  const end = cadenceFirst || firstOffset ? after : interval?.end ?? offset?.end ?? after;
+  // An unmeasured procedure can contrast with a repeat on the same
+  // action graph. A separately measured alternative needs its own
+  // administration, even when its lexical head is also procedural.
+  const connector = end + 1 < limit ? coordinationConnectorKind(key(parts[end])) : "unknown";
+  const next = connector !== "unknown" ? actionMatchAt(parts, end + 1, options) : undefined;
+  // An explicit interval can still schedule a dose with a maximum
+  // per period. Without the interval that maximum is only a limit.
+  const selected = window && !interval || delimitedRepeatIndication(parts, end) || (end === limit ? local || count?.unresolvedRange || offset : end < limit &&
+    (repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) || isExplicitPrnClauseLead(parts, end) ||
+      next && (unresolved || offset || local || value && connector === "disjunction" && next.definition.procedural && !next.definition.definesDose &&
+        !medicationAmountAt(context, end + 1 + next.length))));
+  if (!selected || registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
+  const from = cadenceFirst ? start : nextStart;
+  const time = interval && cadenceTimeArgument(interval.schedule, rangeFor(parts, from, interval.end, 0),
     sourceFor(parts, from, interval.end, input));
-  if (!isCadenceArgument(time)) return;
+  if (time && !isCadenceArgument(time)) return;
+  // A range or a window still restricts this event. Neither
+  // licenses a count or maximum on a different scheduled Dose.
+  if (unresolved) {
+    const bound: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true,
+      text: sourceFor(parts, at, after, input), span: rangeFor(parts, at, after, 0) };
+    return { start, end, args: offset ? [bound, offset.argument] : time ? [time, bound] : [bound] };
+  }
+  if (!value) {
+    if (!time) return;
+    const duration = repeatCourseArgument(parts, at, after, input);
+    return duration && { start, end, args: [time, duration] };
+  }
   const unit = key(parts[after - 1]);
   const kind = cap ? "maximum" : count?.additional ? "additional" :
     OCCURRENCE_COUNT_WORDS.has(unit) && !FREQUENCY_TIMES_WORDS.has(unit) ? "bounded" : undefined;
@@ -2331,27 +2483,58 @@ function indicatedCountedCadence(
     span: rangeFor(parts, at, after, 0), authoredPhrase: true, i18n, normalized: i18n.en,
     quantity: cap ? { value, comparator: "<=" } : { value }
   };
-  return { start, end, args: [time, bound] };
+  if (offset) return { start, end, args: [bound, offset.argument] };
+  if (time) return { start, end, args: [time, bound] };
 }
 
 /** A count or a cadence with a governed complement quantifies the
  * indicated Repeat. A course can precede or follow the event. */
 function indicatedRepeatTiming(
-  parts: Lexeme[], start: number, limit: number, input: string, dates?: ReadonlyMap<number, MedicationDateListMatch>, options?: ParseOptions
+  parts: Lexeme[], start: number, limit: number, input: string, localBound: boolean, measured: boolean, bare: boolean,
+  dates?: ReadonlyMap<number, MedicationDateListMatch>, options?: ParseOptions
 ): { start: number; end: number; args: AdviceArgument[] } | undefined {
   const date = repeatDateAt(parts, start, limit, dates?.get(parts[start].sourceStart), input, options);
   const at = date?.end ?? start;
   const nominal = cadenceBoundaryNominalAt({ tokens: parts, options, limit }, at, true);
   if (!date) {
-    const pair = indicatedCountedCadence(parts, start, limit, input, options, nominal);
+    const pair = boundedRepeatTiming(parts, start, limit, input, options, nominal, localBound, measured);
     if (pair) return pair;
   }
-  if (!date && !nominal || nominal && (nominal.end > limit || nominal.end === limit && !nominal.schedule.count ||
-      nominal.unresolved || nominal.eventStart !== undefined ||
-      nominal.schedule.when?.length)) return;
+  if (nominal && (nominal.end > limit || nominal.end === limit && !nominal.schedule.count ||
+      nominal.unresolved || nominal.eventStart !== undefined || nominal.schedule.when?.length)) return;
   const stop = nominal?.end ?? at, value = nominal?.schedule.count;
   let end = stop, course: AdviceArgument | undefined, adjuncts: AdviceArgument[] | undefined;
   let calendar = date?.arg;
+  // A governed clock and its calendar restriction form one event
+  // in either order. The date must begin exactly at the clock edge.
+  // Keep alternative clocks together with their original connector.
+  if (dates?.size && end < limit && CLOCK_LEAD_TOKENS.has(key(parts[end]))) {
+    const clocks = referenceClocksAt(parts, end, input, 0, options);
+    if (clocks && clocks.extent <= limit) {
+      const next = !calendar && clocks.extent < limit ? dates.get(parts[clocks.extent].sourceStart) : undefined;
+      if (next?.explicitLead) {
+        const retained = repeatDateAt(parts, clocks.extent, limit, next, input, options, true);
+        if (!retained) return;
+        calendar = retained.arg;
+        end = retained.end;
+      } else if (calendar) {
+        end = clocks.extent;
+      }
+      if (calendar) adjuncts = clocks.args;
+    }
+  }
+  if (!calendar && !nominal) {
+    const point = repeatTimingComplement(parts, at, limit, input, options);
+    // An offset immediately before a point belongs to that Event.
+    // An ordinary direct nominal already selects its own local point.
+    if (point && (delimitedRepeatIndication(parts, point.end) || bare &&
+        (repeatPurposeAt(parts, point.end) || isExplicitPrnClauseLead(parts, point.end))) &&
+        point.args.every(isIndicatedRepeatEvent) &&
+        registeredArgumentEnd(parts, at, limit, input, options, AdviceArgumentRole.Object) === at)
+      return { start, end: point.end, args: point.args };
+    return;
+  }
+  const datedClock = !!adjuncts;
   while (end < limit) {
     // A recognized but unresolved calendar after a cadence has no
     // executable reading. Its restriction binds the same action.
@@ -2368,15 +2551,14 @@ function indicatedRepeatTiming(
     const duration = !course && durationNominalAt(parts, end, limit);
     if (duration) {
       const next = duration.span.end;
-      course = durationArgumentAt(parts, end, next, input, 0);
-      if (!course || course.span?.start !== parts[end].sourceStart || course.span.end !== parts[next - 1].sourceEnd) return;
-      course.relation = actionArgumentRelation(key(parts[end]));
-      if (!repeatCourse(course)) return;
+      course = repeatCourseArgument(parts, end, next, input);
+      if (!course) return;
       end = next;
       continue;
     }
-    if (repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) ||
-        isExplicitPrnClauseLead(parts, end) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[end]))) break;
+    if (delimitedRepeatIndication(parts, end) || repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) ||
+        isExplicitPrnClauseLead(parts, end) && (!PRN_STANDALONE_REASON_LEADS.has(key(parts[end])) ||
+          actionArgumentRelation(key(parts[end])) === AdviceRelation.When)) break;
     const complement = !adjuncts && repeatTimingComplement(parts, end, limit, input, options);
     // A later unknown modifier cannot release an unresolved date
     // to the preceding dose. Leave that modifier independently open.
@@ -2385,10 +2567,12 @@ function indicatedRepeatTiming(
     adjuncts = complement.args;
     end = complement.end;
   }
-  // A period-free count quantifies the Repeat even at the end of
-  // its course. It never supplies a cadence. An unresolved calendar
-  // also has no independent schedule reading.
-  if (end >= limit && !value && (!calendar || calendar.normalized) || !value && !adjuncts && !calendar ||
+  // A period-free count, an unresolved date or a local dated
+  // point without recurrence cannot alone license a new regimen.
+  // Leave a complete unguarded cadence to scheduled composition.
+  const indicated = delimitedRepeatIndication(parts, end);
+  const local = value || calendar && !calendar.normalized || datedClock && !nominal || indicated;
+  if (end >= limit && !local || !value && !adjuncts && !calendar && !indicated ||
       registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
   const args: AdviceArgument[] = [];
   if (nominal) {
@@ -2421,6 +2605,15 @@ function recurringEventTime(
   return selected?.end === end ? selected.args : undefined;
 }
 
+/** Wording for an already selected recurring weekday or list. */
+export function recurringWeekdayLabels(days: readonly string[], choice?: Record<string, string>) {
+  const names = choice ?? weekdayListLabels(days);
+  return composeLocalizedRecords([names], ([name], locale) => {
+    const every = registeredTimeArgument("recurrence-interval", locale);
+    return every && joinLocalizedTokens(locale, [every, name]);
+  });
+}
+
 /** A distributive weekday selects a calendar argument of Repeat.
  * Its complete span includes the quantifier just as a daypart does. */
 function recurringWeekdayAt(
@@ -2442,7 +2635,7 @@ function recurringWeekdayAt(
       if (resolveMedicationInstructionConcept(word, options) !== resolveMedicationInstructionConcept(word)) return;
     }
   }
-  let names: Record<string, string>;
+  let names: Record<string, string> | undefined;
   let components: AdviceArgument["components"];
   if (days.alternative) {
     const members = argumentCoordinationMembers(parts, start, boundary);
@@ -2466,11 +2659,8 @@ function recurringWeekdayAt(
     const choice = composeLocalizedRecords(records, (values, locale) => joinLocalizedTokens(locale, values));
     if (!choice) return;
     names = choice;
-  } else names = weekdayListLabels(days.dayOfWeek);
-  const labels = composeLocalizedRecords([names], ([name], locale) => {
-    const every = registeredTimeArgument("recurrence-interval", locale);
-    return every && joinLocalizedTokens(locale, [every, name]);
-  });
+  }
+  const labels = recurringWeekdayLabels(days.dayOfWeek, names);
   const text = trimSemanticText(sourceFor(parts, start, boundary, input));
   const time: AdviceArgument = { role: AdviceArgumentRole.Time, text, relation: AdviceRelation.On,
     span: rangeFor(parts, start, boundary, offset), normalized: days.dayOfWeek.length === 1 ? days.dayOfWeek[0] : labels?.en,
@@ -2889,7 +3079,7 @@ function localInstructionObjectAt(parts: Lexeme[], start: number, end: number, o
 
 /** A numeral before a noun or a separate complement can be a count.
  * A medication unit, including a provider unit, selects an Amount. */
-function countedProcedureObject(parts: Lexeme[], start: number, end: number, options?: ParseOptions): boolean {
+export function countedProcedureObject(parts: Lexeme[], start: number, end: number, options?: ParseOptions): boolean {
   return end > start + 1 && !!repeatNumeral(parts, start, start + 1, options) &&
     !medicationAmountAt({ tokens: parts, options, limit: end }, start)?.unit;
 }
@@ -3341,6 +3531,34 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     rangeFor(parts, argumentStart, segmentEnd, offset))) };
   const measuredTime = measuredFirstDoseTime(c);
   if (measuredTime) return measuredTime;
+  // A withholding target owns both the qualified Object and its
+  // measured Amount. The event inside the qualification cannot set
+  // the clock of the restriction.
+  if (relation === AdviceRelation.For && c.amount?.span && c.amount.quantity?.unit &&
+      isMedicationWithholdingHeadCandidate(c.definition, c.polarity === AdvicePolarity.Negate) && !duration &&
+      c.amount.span.start === offset + parts[argumentStart].sourceStart &&
+      relIndex > argumentStart && c.amount.span.end <= offset + parts[relIndex - 1].sourceEnd) {
+    const purpose = timedActivityNominalAt({ tokens: parts, options, limit: segmentEnd }, relIndex + 1);
+    // A selected accompaniment has its own relation after the Object.
+    // Keep a temporal anchor (for instance a meal) with the time parser.
+    const following = purpose && purpose.end === relationTargetEnd && purpose.end < segmentEnd
+      ? actionArgumentRelation(key(parts[purpose.end])) : undefined;
+    const companion = purpose && relationHasSemanticClass(following, "accompaniment") &&
+        relationIndex(parts, purpose.end + 1, segmentEnd, options) < 0 &&
+        !timeArgumentFromParts(parts, purpose.end + 1, segmentEnd, input, false, options)
+      ? nominalAccompanimentArgument(parts, purpose.end + 1, segmentEnd, input, offset, following, options)
+      : undefined;
+    const from = purpose && (purpose.end === segmentEnd || companion)
+      ? partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset) : undefined;
+    const object = purpose && from !== undefined && (from < relIndex || from === relIndex &&
+        isMedicationAdministrationMethod(key(parts[purpose.start]), options))
+      ? argumentFromParts(parts, from, purpose.end, input, undefined, options) : undefined;
+    if (purpose && object && from !== undefined && object.role === AdviceArgumentRole.Object) {
+      const args = [{ ...object, span: rangeFor(parts, from, purpose.end, offset) }, c.amount];
+      if (companion) args.push(companion);
+      return { args, ownsFrameRelation: true, tailRelationIndex: -1 };
+    }
+  }
   // This valence owns one nominal complement. An unparsed negative tail must
   // remain source-backed rather than inherit the recognized action's coverage.
   const semanticEnd = relationTargetEnd < segmentEnd &&
@@ -5979,7 +6197,7 @@ function buildActionFrame(
   options?: ParseOptions,
   prefixed?: ActionDirectiveSelection,
   firstAdministrationTime?: AdviceArgument,
-  bound?: number | { start: number; args: AdviceArgument[] },
+  bound?: number | { start: number; args: AdviceArgument[]; activity?: boolean },
   selectedElapsed?: SelectedElapsedArguments,
   intrinsicMatch?: ActionMatch,
   routeEndAt?: RouteEndAt,
@@ -6020,6 +6238,10 @@ function buildActionFrame(
   const relationStart = definition.semanticClass === "repeat"
     ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object)
     : boundedDose?.end ?? argumentStart;
+  // A registered Repeat Object can contain both a measure and an
+  // apparent duration. Only material outside that lexical constituent
+  // can fill a separate Amount or Duration on this same action.
+  const measureStart = definition.semanticClass === "repeat" ? relationStart : argumentStart;
   const relIndex = relationIndex(parts, relationStart, argumentLimit, options, false,
     definition.argumentParser === "amount-material-destination", selectedDoseSlot);
   const rawRelation = relIndex >= 0
@@ -6054,7 +6276,7 @@ function buildActionFrame(
       selectedTemporalAdjunct, undefined
     );
     semanticEnd = preAnalysis.semanticEnd;
-    duration = selectedElapsed?.duration ?? parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
+    duration = selectedElapsed?.duration ?? parseAnyDurationArgument(parts, measureStart, semanticEnd, input, offset);
     if (duration?.span) {
       const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
       const governor = start === undefined ? undefined
@@ -6085,7 +6307,7 @@ function buildActionFrame(
     amountEnd = analysis.amountEnd;
     laterAccompaniments = analysis.laterAccompaniments;
   } else {
-    duration = selectedElapsed?.duration ?? parseAnyDurationArgument(parts, argumentStart, semanticEnd, input, offset);
+    duration = selectedElapsed?.duration ?? parseAnyDurationArgument(parts, measureStart, semanticEnd, input, offset);
     if (duration?.span) {
       const start = partIndexForAbsoluteSourceStart(parts, duration.span.start, offset);
       const governor = start === undefined ? undefined
@@ -6099,7 +6321,8 @@ function buildActionFrame(
   // The clock modifier and its dose noun form one selected Object.
   // Their internal numeral cannot also fill the same head's Amount slot.
   const amountStart = boundedDose?.object.role === AdviceArgumentRole.Object &&
-    boundedDose.object.conceptId === "medication-dose" ? boundedDose.end : argumentStart;
+    boundedDose.object.conceptId === "medication-dose" ? boundedDose.end :
+      measureStart;
   const amount = definition.acceptsAmount && !boundedDose?.time &&
       boundedDose?.object.role !== AdviceArgumentRole.Time && amountStart < semanticEnd
     ? parseQuantityArgument(parts, amountStart, semanticEnd, input, offset, options, amountEnd)
@@ -6129,16 +6352,21 @@ function buildActionFrame(
     pushArgument(args, boundedDose.site);
     pushArgument(args, boundedDose.time);
   }
-  // A modal or explicitly counted Repeat can select an Amount
-  // without an interval. Only a complete, unresolved direct nominal
-  // can fill the slot. Preserve a registered Object as a whole.
-  const counted = typeof bound === "object" && bound.args.some(isRepeatOccurrence);
+  // A modal, indicated or bounded Repeat can select an Amount
+  // without a standing interval. Only a complete, unresolved
+  // direct nominal can fill the slot. Preserve a registered Object.
+  const localTime = typeof bound === "object" && (delimitedRepeatIndication(parts, segmentEnd) ||
+    bound.args.some(arg => isRepeatOccurrence(arg) || !arg.normalized && isLocalRepeatEvent(arg)));
   if (definition.semanticClass === "repeat" && definition.acceptsAmount === undefined &&
       directObjectValence && polarity !== AdvicePolarity.Negate &&
-      (modality || counted ? args.length === 1 && semanticEnd > argumentStart &&
+      (modality || localTime ? args.length === 1 && semanticEnd > argumentStart &&
         !definition.argumentParserConfig?.directObjectRole && !definition.argumentParserConfig?.directObjectCategory :
-        relIndex > argumentStart && semanticEnd < argumentLimit && args.some(isElapsedRepeatReference))) {
-    const bounds = semanticArgumentBounds(parts, argumentStart, modality || counted ? semanticEnd : relIndex);
+        // An elapsed daughter may close directly at a delimited
+        // indication. The nominal still fills the same Amount slot
+        // as when a predicate is present inside the argument span.
+        relIndex > argumentStart && args.some(isElapsedRepeatReference) &&
+          (semanticEnd < argumentLimit || delimitedRepeatIndication(parts, segmentEnd)))) {
+    const bounds = semanticArgumentBounds(parts, argumentStart, modality || localTime ? semanticEnd : relIndex);
     for (let i = 0; i < args.length; i++) {
       const nominal = args[i], span = nominal.span;
       if (nominal.role !== AdviceArgumentRole.Object || !span || hasAdviceArgumentFacts(nominal) ||
@@ -6215,7 +6443,8 @@ function buildActionFrame(
     args[0].role === AdviceArgumentRole.Manner && args[0].conceptId && !args[0].relation;
   const frameRelation = coordinatedActivities || independentlyGovernedTimes || directManner ||
     parsed.ownsFrameRelation || parsed.tailRelationIndex === relIndex ? undefined
-    : relation ?? secondaryActivityRelation;
+    : relation ?? secondaryActivityRelation ?? (typeof bound === "object" && bound.activity
+      ? bound.args[bound.args.length - 1].relation : undefined);
   if (definition.argumentParser === "preposed-duration" &&
       !args.some((arg) => arg.role === AdviceArgumentRole.Duration)) {
     return undefined;
@@ -8100,10 +8329,17 @@ export function instructionActionLexicalCandidates(
       if (MEDICATION_OBJECT_FILLERS.has(key(parts[doseStart]))) doseStart++;
       if (doseStart < end && key(parts[doseStart]) === "per-dose") doseStart++;
     }
-    const measured = !wholeNominal && leadingCoordination === "unknown" && doseStart < end &&
+    const measured = !wholeNominal && objectEnd === argumentStart && leadingCoordination === "unknown" && doseStart < end &&
       (primary || definition.definesDose && definition.acceptsAmount)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, doseStart) : undefined;
-    const dependentRepeat = dependentRepeatPosition(definition, parts, argumentStart, end, options);
+    const dependentRepeat = objectEnd > argumentStart ||
+      dependentRepeatPosition(definition, parts, argumentStart, end, options);
+    // A complete measured nominal closes before an occurrence count
+    // just as it closes before a course. A registered Object remains
+    // a separate constituent even if its name begins with a measure.
+    const repeatAmount = definition.semanticClass === "repeat" && !wholeNominal && objectEnd === argumentStart &&
+      acceptsElidedRepeatDose(definition) && (definition.definesDose || definition.acceptsAmount === undefined)
+      ? measured ?? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     const primaryAmount = primary ? measured : undefined;
     const undosed = routeEndAt && !wholeNominal && primary && definition.administrationMethod &&
       !measured && argumentStart < end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate;
@@ -8125,6 +8361,7 @@ export function instructionActionLexicalCandidates(
     // procedure cannot absorb a separate medication maximum as an Object.
     const governingRelation = !measured && start > 0 ? actionArgumentRelation(key(parts[start - 1])) : undefined;
     let activityRelationStart: number | undefined;
+    let purpose: ReturnType<typeof timedActivityNominalAt>;
     let accompanimentRelationStart: number | undefined;
     let measuredAccompaniment: { start: number; end: number; amount: number } | undefined;
     let mediumStart = incorporatesMedium(definition, parts, actionStart, argumentStart)
@@ -8173,8 +8410,31 @@ export function instructionActionLexicalCandidates(
       if (definition.semanticClass === "repeat") {
         const lower = key(parts[index]);
         const bare = index === argumentStart;
+        if (!bare && repeatAmount?.unit && repeatAmount.end === index &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+          const point = repeatPositionLimit(parts, index, end, sourceText, options);
+          if (point) {
+            if (!dependentRepeat && !point.activity) {
+              end = index;
+              break;
+            }
+            const selected = buildActionFrame(parts, start, point.end, argumentStart, sourceText, 0, 0,
+              options, prefix, measuredReference, point, elapsed, match, routeEndAt);
+            if (selected) {
+              completedValence = selected;
+              end = point.end;
+              break;
+            }
+          }
+        }
         if ((bare || dependentRepeat) && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
-          const adjunct = indicatedRepeatTiming(parts, index, end, sourceText, dates, options);
+          // A dependent Repeat needs a preceding dose and a compatible
+          // direct nominal to open a scheduled stage. Otherwise both
+          // time complements stay with their governing action.
+          const local = repeatNeed === undefined && (!acceptsElidedRepeatDose(definition) ||
+            !definition.definesDose && !start || !bare && !repeatAmount?.unit);
+          const directMeasure = !bare && !!repeatAmount?.unit && repeatAmount.end === index;
+          const adjunct = indicatedRepeatTiming(parts, index, end, sourceText, local, directMeasure, bare, dates, options);
           if (adjunct) {
             const selected = buildActionFrame(parts, start, adjunct.end, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, adjunct, elapsed, match, routeEndAt);
@@ -8188,36 +8448,69 @@ export function instructionActionLexicalCandidates(
         // An unguarded Repeat with an explicit measure can select the
         // same scheduled course as a bare Repeat. An explicitly
         // procedural Amount or Object keeps its own course instead.
-        if ((bare || index > argumentStart && definition.acceptsAmount === undefined &&
-            !definition.definesDose && DURATION_LEAD_TOKENS.has(lower)) &&
+        if ((bare || repeatAmount?.unit && repeatAmount.end === index) &&
             !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
           const context = { tokens: parts, options, limit: end };
-          const count = bare ? markedCountNominalAt(context, index) : undefined;
+          const count = markedCountNominalAt(context, index);
           const course = !count && DURATION_LEAD_TOKENS.has(lower)
             ? durationNominalAt(parts, index, end) : undefined;
-          const cap = bare && !course && !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
+          const cap = !course && !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
             ? maximumConstituentAt(context, index) : undefined;
           const after = count?.value ? count.end : course ? index + course.tokens.length
-            : cap?.kind === "occurrence" && !cap.period ? index + cap.tokens.length : undefined;
-          const boundary = after !== undefined && after < end ? closedCadenceNominalEnd(context, after) : undefined;
-          // Retain any local condition or remaining adjunct on Repeat.
-          // A delimiter may precede a sequencer. Bare Repeat can also
-          // end at an overt conjunct selecting a new directive, but a
-          // provider-owned Object cannot supply a missing medication head.
-          const shared = boundary !== undefined && boundary < parts.length && bare &&
-            acceptsElidedRepeatDose(definition);
-          const next = shared && isPunctuation(key(parts[boundary])) ? boundary + 1 : boundary;
-          if (next !== undefined && (next === parts.length || sequenceConnectorEnd(parts, next) !== undefined ||
-              shared && next + 1 < parts.length && coordinationConnectorKind(key(parts[next])) === "conjunction" &&
-              actionMatchAt(parts, next + 1, options))) {
-            const amount = !bare && medicationAmountAt({ tokens: parts, options, limit: index }, argumentStart);
-            if (bare || amount && amount.unit && amount.end === index) {
-              end = index;
-              break;
+            : cap?.kind === "occurrence" && (!cap.period || "period" in cap.period) ? index + cap.tokens.length : undefined;
+          const intervalStart = cap && after !== undefined && after + 1 < end && key(parts[after]) === "," ? after + 1 : after;
+          const boundary = intervalStart !== undefined && intervalStart < end ? closedCadenceNominalEnd(context, intervalStart) : undefined;
+          // A dose-defining head can measure its own nominal. A
+          // following ceiling alone still cannot schedule that Dose.
+          // The period belongs to the maximum unless a separate
+          // recurrence licenses the independently measured action.
+          const direct = !dependentRepeat && !bare && boundary === undefined;
+          const elapsedLead = direct && resolveActionRelationSurface(lower, ["temporal"]);
+          if (direct && (course || cap?.kind === "occurrence" &&
+              cap.period && "period" in cap.period && cap.headStart === index ||
+              elapsedLead === AdviceRelation.In || elapsedLead === AdviceRelation.After)) {
+            const limit = boundedRepeatTiming(parts, index, end, sourceText, options, undefined, false, false);
+            if (limit && limit.args.length <= 2 && dependentRepeatLimit(limit.args[0], limit.args[1])) {
+              const next = limit.end;
+              const position = next < end && eventOffsetQuantityAt(context, next) || undefined;
+              const at = position?.next ?? next;
+              if (at < end && (eventTimingExpressionAt(parts, at) ||
+                  relationHasGrammarFeature(actionArgumentRelation(key(parts[at])), "timeComplement") &&
+                    eventTimingExpressionAt(parts, at + 1) ||
+                  !position && referenceClocksAt(parts, next, sourceText, 0, options, end))) {
+                end = index;
+                break;
+              }
+              const selected = buildActionFrame(parts, start, limit.end, argumentStart, sourceText, 0, 0,
+                options, prefix, measuredReference, limit, elapsed, match, routeEndAt);
+              if (selected) {
+                completedValence = selected;
+                end = limit.end;
+                break;
+              }
             }
           }
+          // Retain any local condition or remaining adjunct on Repeat.
+          // A delimiter may precede a sequencer. Only a medication
+          // recipient can close on a conjunct with a new directive.
+          const shared = boundary !== undefined && boundary < parts.length && acceptsElidedRepeatDose(definition);
+          const next = shared && isPunctuation(key(parts[boundary])) ? boundary + 1 : boundary;
+          // An independently dose-defining head takes the following
+          // indication on its own scheduled administration. Its count
+          // cannot also be an Object of that head.
+          const indicatedDose = !dependentRepeat && repeatAmount?.unit && repeatAmount.end === index &&
+            boundary !== undefined && boundary < end && (isAdviceConditionCue(key(parts[boundary])) ||
+              isExplicitPrnClauseLead(parts, boundary) || repeatPurposeAt(parts, boundary) ||
+              delimitedRepeatIndication(parts, boundary));
+          if (next !== undefined && (indicatedDose || next === parts.length || sequenceConnectorEnd(parts, next) !== undefined ||
+              shared && next + 1 < parts.length && coordinationConnectorKind(key(parts[next])) === "conjunction" &&
+              actionMatchAt(parts, next + 1, options))) {
+            end = index;
+            break;
+          }
         }
-        const purpose = dependentRepeat && index > argumentStart && repeatPurposeAt(parts, index);
+        const purpose = index > argumentStart && (dependentRepeat && repeatPurposeAt(parts, index) ||
+          !dependentRepeat && measured?.unit && definition.definesDose && delimitedRepeatIndication(parts, index));
         if (purpose || !PRN_STANDALONE_REASON_LEADS.has(lower) && isExplicitPrnClauseLead(parts, index)) {
           // A dose-licensing Repeat may already have completed its
           // measured nominal. PRN cannot extend that same Amount.
@@ -8299,15 +8592,27 @@ export function instructionActionLexicalCandidates(
         }
         // A measured Activity and any explicit indication beside it
         // are separate adjuncts. Neither can extend the direct Object.
-        if (index > argumentStart && prefix?.polarity !== AdvicePolarity.Negate) {
+        if ((index > argumentStart || dependentRepeat) && prefix?.polarity !== AdvicePolarity.Negate) {
           const context = { tokens: parts, options, limit: end };
           const offset = eventOffsetQuantityAt(context, index);
           const event = offset && semanticActivityWindowAt(context, offset.next, true);
+          if (offset && offset.next + 1 < end) {
+            const relation = actionArgumentRelation(key(parts[offset.next]));
+            const stop = relation === AdviceRelation.Before || relation === AdviceRelation.After
+              ? measuredActionEventEnd(parts, offset.next + 1, relation) : undefined;
+            if (stop && stop <= end && (delimitedRepeatIndication(parts, stop) || bare &&
+                (isExplicitPrnClauseLead(parts, stop) || repeatPurposeAt(parts, stop)))) {
+              end = stop;
+              break;
+            }
+          }
           if (offset && event) {
             const next = offset.next + event.tokens.length;
+            const indicated = delimitedRepeatIndication(parts, next) || next < end &&
+              (repeatPurposeAt(parts, next) || !PRN_STANDALONE_REASON_LEADS.has(key(parts[next])) &&
+                isExplicitPrnClauseLead(parts, next));
             const lead = repeatNeed !== undefined && repeatNeed < index ? repeatNeed :
-              next === end || next < end && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next])) &&
-                isExplicitPrnClauseLead(parts, next) ? index : undefined;
+              next === end && !bare || indicated ? index : undefined;
             if (lead !== undefined && !(options?.instructionConceptMap && (
                 resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, offset.next), options) ||
                 lead < index && resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, index), options)))) {
@@ -8324,6 +8629,10 @@ export function instructionActionLexicalCandidates(
                 !(options?.instructionConceptMap && resolveMedicationInstructionConcept(
                   canonicalTokenRange(parts, argumentStart, index), options))) {
               end = repeatNeed;
+              break;
+            }
+            if (delimitedRepeatIndication(parts, duration.end)) {
+              end = duration.end;
               break;
             }
             repeatIntervalEnd = duration.end;
@@ -8643,7 +8952,17 @@ export function instructionActionLexicalCandidates(
         nextHead.match.definition.semanticClass === "repeat" && nextHead.argumentStart < end &&
         parts[nextHead.argumentStart].kind === LexKind.Word && !heads[nextHead.argumentStart] &&
         !actionAtDirectiveBoundary(parts, nextHead.argumentStart);
+      // A terminal purpose complement on a qualified Amount can end in
+      // an Activity noun whose form is also a separate directive.
       const nominalHead = amountUnit || repeatedTask || repeatedObject || directActivity || materialModifier ||
+        competingHead && !nextHead.prefix && purpose?.start === index && nextHead.argumentStart === purpose.headEnd &&
+          (purpose.end === end || ACTION_COORDINATION_CONNECTORS.has(key(parts[purpose.end])) ||
+            LIST_SEPARATORS.has(key(parts[purpose.end])) && isPunctuation(key(parts[purpose.end])) ||
+            cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, purpose.end) ||
+            actionArgumentRelation(key(parts[purpose.end])) ||
+            weekdayNominalAt({ tokens: parts, options, limit: end }, purpose.end) ||
+            medicationGuardLeadLexeme(sourceText.slice(parts[purpose.end].sourceStart), false,
+              medicationConditionLexicalFeatures(options?.locale))?.start === 0) ||
         competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end, actionStart, nextHead.argumentStart);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
@@ -8864,6 +9183,9 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
+      if (argumentRelation === AdviceRelation.For && primaryAmount?.unit && primaryAmount.end <= index &&
+          isMedicationWithholdingHeadCandidate(definition, prefix?.polarity === AdvicePolarity.Negate))
+        purpose = timedActivityNominalAt({ tokens: parts, options, limit: end }, index + 1);
       if (relationHasSemanticClass(argumentRelation, "temporal")) activityRelationStart = index;
       if (relationHasSemanticClass(argumentRelation, "accompaniment") ||
           relationHasGrammarFeature(argumentRelation, "accompanimentComplement"))
@@ -8894,6 +9216,58 @@ export function instructionActionLexicalCandidates(
           end = index;
           break;
         }
+      }
+      // Give the explicit Manner its own daughter only after a complete
+      // licensed argument. A registered longer nominal stays available.
+      if (definition.procedural && !definitionCanRepresentPrimaryAdministration(definition) &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          index > argumentStart && !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) &&
+          isExplicitPrnClauseLead(parts, index)) {
+        const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+          options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+        for (const argument of completed?.frame.args ?? []) {
+          // A direct Site can have no intrinsic range until its lexical
+          // Action knows the exact object boundary. Bind straight from
+          // the authored noun, never a partial substring or wider frame.
+          const directSite = !argument.span && completed?.frame.args.length === 1 &&
+            argument.role === AdviceArgumentRole.Site && !argument.relation &&
+            argument.text === sourceFor(parts, argumentStart, index, sourceText);
+          if (directSite) {
+            if (options?.siteCodeResolvers || options?.siteCodeSuggestionResolvers) continue;
+            const map = options?.siteCodeMap;
+            let longerSite = false;
+            if (map) for (let stop = index + 1; stop <= end; stop++) {
+              const surface = sourceFor(parts, argumentStart, stop, sourceText);
+              const full = normalizeBodySiteKey(surface);
+              const bare = normalizeBodySiteKey(withoutBodySiteNominalArticles(surface));
+              if (lookupBodySiteDefinition(map, full) ||
+                  full !== bare && lookupBodySiteDefinition(map, bare)) {
+                longerSite = true;
+                break;
+              }
+            }
+            if (longerSite) continue;
+          }
+          const span = argument.span ?? (directSite ? rangeFor(parts, argumentStart, index, 0) : undefined);
+          if (!span || span.end !== parts[index - 1].sourceEnd) continue;
+          const material = argument.role === AdviceArgumentRole.Site ||
+            argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Material;
+          const activity = argument.role === AdviceArgumentRole.Activity &&
+            relationHasGrammarFeature(argument.relation, "activityFallback");
+          if (!activity && (!material || !argument.conceptId && !argument.coding?.code &&
+              !argument.components?.some(component => component.coding?.code))) continue;
+          if (options?.instructionConceptMap) {
+            let begin = argumentStart;
+            while (begin < index && parts[begin].sourceStart < span.start) begin++;
+            if (begin === index || registeredArgumentEnd(parts, begin, end, sourceText, options, argument.role) > index)
+              continue;
+          }
+          if (!argument.span) argument.span = span;
+          completedValence = completed;
+          end = index;
+          break;
+        }
+        if (end === index) break;
       }
       // A complete registered Time has closed this affirmative head's nominal.
       // The following PRN is an independent selected condition daughter, not

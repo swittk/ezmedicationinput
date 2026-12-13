@@ -154,3 +154,55 @@ it.each(["every week for 3 days", "for 3 days every week"])(
     }
   }
 );
+
+function registeredObject(text: string) {
+  return { ...provider, instructionConceptMap: {
+    [text]: { code: "plan-x", display: "Plan X", role: AdviceArgumentRole.Object, system: "urn:clinic" }
+  } };
+}
+
+it.each([
+  ["2 tablets before exercise", " at most 3 times in 6 hours", "time"],
+  ["2 tablets at 18:00", " at most 3 times in 6 hours, PRN", "time"],
+  ["2 tablets before exercise", " every 6 hours", "time"],
+  ["2 tablets before exercise", " after 2 hours, if needed", "duration"],
+  ["2 tablets at most 3 times in 6 hours", "", ""],
+  ["2 tablets at most 3 times in 6 hours", " for 2 days", "duration"],
+  ["2 เม็ด ก่อนอาหาร", " ไม่เกิน 3 ครั้ง ใน 6 ชั่วโมง, PRN", "time"]
+])("keeps quantities inside the provider Object in %s%s", (object, tail, role) => {
+  const head = object.includes("เม็ด") ? "กิน 1 เม็ดทันที, retake " : "Take 1 tablet now, retake ";
+  for (const dosage of views(head + object + tail, registeredObject(object))) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+    const graph = row.syntax!.instructionGraph!;
+    const action = graph.actions[0];
+    expect(action.predicate.lemma).toBe("retry");
+    expect(action.args[0]).toMatchObject({ role: "object", coding: { code: "plan-x" }, text: object,
+      span: { start: head.length, end: head.length + object.length } });
+    expect(action.args.some(arg => arg.role === "amount")).toBe(false);
+    if (!role) expect(action.args).toHaveLength(1);
+    else expect(action.args[1].role).toBe(role);
+    if (tail.includes("PRN")) expect(action.args[2].asNeeded).toBe(true);
+    if (tail.includes("if needed")) expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+    if (tail.includes("for 2 days")) expect(action.args[1]).toMatchObject({ relation: "for", quantity: { value: 2, unit: "d" } });
+    expect(nextDueDosesDetailed(dosage, query).map(d => [d.time.slice(11, 16), d.asNeeded])).toEqual([["00:00", false]]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it("preserves an independently scheduled measure spanning the complete coded Object", () => {
+  for (const dosage of views("Take 1 tablet now, retake 2 tablets every 6 hours", registeredObject("2 tablets"))) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1, 1]);
+    const repeat = stages[1].administrations[0];
+    expect(repeat.amounts?.[0]?.quantity?.value).toBe(2);
+    expect(repeat.syntax?.instructionGraph?.actions[0].args[0])
+      .toMatchObject({ role: "object", coding: { code: "plan-x" } });
+    expect(nextDueDosesDetailed(dosage, query).map(d => d.time.slice(11, 16))).toEqual(times);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(7);
+  }
+});

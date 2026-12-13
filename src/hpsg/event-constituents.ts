@@ -1,4 +1,4 @@
-import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
+import { canPlanNativeUnification } from "./native-unification-context";
 import { closedCadenceNominalEnd, countFrequencyNominalAt, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
@@ -36,7 +36,7 @@ import {
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
-  eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
+  eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation, MEAL_ANCHOR_BY_DAYPART,
   type EventOffsetQuantity
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
@@ -78,6 +78,20 @@ export interface HpsgEventNominal {
    * open Activity noun awaiting its own direct Site. */
   siteValence?: "action" | "nominal";
 }
+// A governed ellipsis specializes a lexical Event. Keep the actual
+// daughter for selection without adding a recursive semantic feature.
+const lexicalEvents = new WeakMap<HpsgEventNominal, HpsgEventNominal>();
+
+export function selectedEventNominalOrigin(nominal: HpsgEventNominal): HpsgEventNominal {
+  return lexicalEvents.get(nominal) ?? nominal;
+}
+
+function inheritEllipsis(nominal: HpsgEventNominal, nominalEllipsis: EventTimingExpression["nominalEllipsis"]) {
+  const copy = { ...nominal, event: { ...nominal.event!, nominalEllipsis } };
+  lexicalEvents.set(copy, selectedEventNominalOrigin(nominal));
+  return copy;
+}
+
 export interface HpsgEventHead {
   start: number;
   end: number;
@@ -160,6 +174,7 @@ export type HpsgEventSyntax =
   | { kind: "clock-reference"; head: HpsgEventHead; nominal: HpsgEventNominal;
       argument: AdviceArgument; components: NonNullable<AdviceArgument["components"]>;
       link?: { connector: string; range: TextRange } }
+  | { kind: "positions"; modifiers: readonly HpsgSynsem[]; shared: HpsgSynsem; link: TextRange }
   | { kind: "phrase"; selection: HpsgEventSelection };
 
 function source(context: HpsgClauseContext, start: number, end: number): string {
@@ -206,7 +221,7 @@ function governedMaterialNominal(
 ): HpsgEventNominal {
   const argument = nominal.argument;
   if (((context.options?.instructionConceptMap || context.options?.instructionActionMap) &&
-       !nativeDependencyOptions(context)) ||
+       !canPlanNativeUnification(context.deps)) ||
       (nominal.kind !== "substance" && nominal.kind !== "material") ||
       !argument?.conceptId || argument.quantity || nominal.event || nominal.temporalActivity ||
       nominal.action || nominal.actionSynsem || nominal.adjuncts || nominal.locations ||
@@ -309,12 +324,15 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   let event = eventTimingExpressionAt(context.tokens, start, context.state.consumed, context.limit);
   // A shared meal / dose noun needs a temporal governor for its meal reading.
   // Bare dose slots retain their target interpretation in instructions and guards.
-  if (!event && start > 0 && RELATIONAL_MEAL_HEADS.has(lead) &&
-      mealRelationFromToken(normalizeTokenLower(context.tokens[start - 1]))) {
-    const daypart = eventTimingExpressionAt(context.tokens, start + 1, context.state.consumed,
-      Math.min(context.limit, start + MAX_EVENT_TIMING_EXPRESSION_PARTS));
-    const timing = daypart && mealAnchorForDaypart(daypart.timing);
-    if (timing && daypart) event = { timing, length: daypart.length + 1 };
+  if (!event && start > 0 && RELATIONAL_MEAL_HEADS.has(lead)) {
+    const prior = normalizeTokenLower(context.tokens[start - 1]);
+    if (mealRelationFromToken(prior) || EVERY_INTERVAL_TOKENS_DATA.has(prior) ||
+        coordinationConnectorKind(prior) !== "unknown") {
+      const daypart = eventTimingExpressionAt(context.tokens, start + 1, context.state.consumed,
+        Math.min(context.limit, start + MAX_EVENT_TIMING_EXPRESSION_PARTS));
+      const timing = daypart && mealAnchorForDaypart(daypart.timing);
+      if (timing && daypart) event = { timing, length: daypart.length + 1, nominalEllipsis: MEAL_ANCHOR_BY_DAYPART };
+    }
   }
   let localTime = false;
   if (event && available(context, start, start + event.length)) {
@@ -518,7 +536,7 @@ function boundedEventLexicon(context: HpsgClauseContext): boolean {
  * noun retains all of its original phrase productions and scope options. */
 function hasRegisteredConceptSource(context: HpsgClauseContext): boolean {
   if (!context.options?.instructionConceptMap) return false;
-  if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return true;
+  if (!canPlanNativeUnification(context.deps)) return true;
   for (let start = 0; start < context.limit; start++) {
     let canonical = "";
     for (let end = start; end < context.limit; end++) {
@@ -806,12 +824,10 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
 }
 
 function instructionForSelectedNominal(
-  context: HpsgClauseContext, text: string, frame: AdviceFrame, event?: HpsgEventSelection
+  text: string, frame: AdviceFrame, event?: HpsgEventSelection
 ): CanonicalAdditionalInstructionExpr {
-  // The local frame below owns uncoded text. Avoid realizing the unbound
-  // frame just to discard its text, unless a provider observes that call.
-  const selected = selectAdditionalInstructionFromFrames(text, [frame],
-    context.clinicalCache.eventDaughters ? text : undefined);
+  // Only the completed local frame supplies the uncoded wording.
+  const selected = selectAdditionalInstructionFromFrames(text, [frame], text);
   // Whole-action terminology keeps the actual authored frame. An uncoded
   // nominal row owns only its completed Event arguments and source.
   const local = !selected.coding && event?.arguments?.length
@@ -848,7 +864,7 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
   if (daughters.length === 1 && first.nominal.argument &&
       (first.nominal.kind === "qualified-meal" || first.relation === "without")) {
     const frame = selectedNominalFrame(context, first);
-    if (frame) return instructionForSelectedNominal(context, text, frame, first.nominal.kind === "qualified-meal" ? selection : undefined);
+    if (frame) return instructionForSelectedNominal(text, frame, first.nominal.kind === "qualified-meal" ? selection : undefined);
   }
   const sameMaterialRelation = (first.relation === "with" || first.relation === "without") &&
     daughters.every(daughter => daughter.relation === first.relation &&
@@ -864,7 +880,7 @@ function nominalInstruction(context: HpsgClauseContext, selection: HpsgEventSele
         relation: first.relation as AdviceRelation | undefined ?? first.nominalRelation ?? first.nominal.argument?.relation,
         span: selection.source, sourceText: text, sequenceIndex: 0
       };
-      return instructionForSelectedNominal(context, text, frame);
+      return instructionForSelectedNominal(text, frame);
     }
   }
   return { text, attachment: "administration" };
@@ -921,7 +937,8 @@ function eventInstruction(context: HpsgClauseContext, selection: HpsgEventSelect
   }] };
 }
 
-function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelection): HpsgSynsem {
+function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelection,
+  distinctOffsets = false): HpsgSynsem {
   if (selection.representation === "condition")
     return { head: {}, valence: {}, cont: { eventSyntax: { kind: "phrase", selection } } };
   const cont: HpsgSynsem["cont"] = { clauseKind: "administration",
@@ -946,7 +963,10 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
       schedule = { eventAlternatives: branches as HpsgScheduleFeature[] };
     else {
       const first = branches[0] as HpsgScheduleFeature;
-      schedule = { ...first, when: (branches as HpsgScheduleFeature[]).reduce<EventTiming[]>(
+      // The shared Time of an instruction or an explicitly conflicting
+      // count preserves both signed measures on the event daughters. A
+      // scalar offset could represent only a single common displacement.
+      schedule = { ...(distinctOffsets ? {} : first), when: (branches as HpsgScheduleFeature[]).reduce<EventTiming[]>(
         (events, branch) => events.concat(branch.when ?? []), []) };
     }
     if (selection.daughters.some(daughter => daughter.recurring)) {
@@ -1031,7 +1051,28 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
     if (daughters.every(daughter => selectedTiming(daughter) &&
         (!daughter.quantity || daughter.quantity.minutes !== undefined)) &&
         daughters.some(daughter => daughter.quantity?.minutes !== first?.minutes ||
-          daughter.quantity?.bound !== first?.bound)) return undefined;
+          daughter.quantity?.bound !== first?.bound)) {
+      // A single nominal can discharge both overt directional heads.
+      // Retain each measured adjunct until the Amount selects the pair.
+      const heads = left.synsem.cont.eventSyntax;
+      if (syntax.selection.kind !== "relation-coordination" || heads?.kind !== "head" ||
+          heads.heads.length !== 2 || heads.coordination !== "conjunction" ||
+          !daughters.every(daughter => daughter.nominal.event && daughter.quantity &&
+            !daughter.quantity.ranged && !daughter.quantity.bound && !daughter.cadence && !daughter.recurring &&
+            (daughter.relation === "before" || daughter.relation === "after"))) return;
+      const [a, b] = heads.heads;
+      if (a.end >= b.start) return;
+      const modifiers: HpsgSynsem[] = [];
+      for (const head of heads.heads) {
+        const group = daughters.filter(d => d.start === head.start);
+        if (!group.length) return;
+        const single = group.length === 1;
+        modifiers.push(selectionSynsem(context, selection(context, head.start, group[group.length - 1].end,
+          group, single ? "complement" : "coordination", single ? undefined : "conjunction")));
+      }
+      const shared = selectionSynsem(context, syntax.selection, true);
+      syntax = { kind: "positions", modifiers, shared, link: sourceRange(context, a.end, b.start) };
+    }
   }
   const synsem: HpsgSynsem = syntax.kind === "measured-clock" ? {
     ...right.synsem,
@@ -1048,8 +1089,6 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
   const requirements = [...(left.synsem.nonlocal?.scopeRequirements ?? []),
     ...(right.synsem.nonlocal?.scopeRequirements ?? [])];
   if (requirements.length) synsem.nonlocal = { scopeRequirements: [...new Set(requirements)] };
-  const prior = acceptMother?.retained?.();
-  if (prior !== undefined) return prior || undefined;
   if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem,
       left.tokens.length + right.tokens.length, left.score + right.score + 8,
       left.evidence.length + right.evidence.length + 1)) return undefined;
@@ -1704,6 +1743,20 @@ function combineEventLeftWithClinicalRight(
           ? resolveMedicationInstructionConcept(!duration && declared != null ? declared :
             context.state.input.slice(lexicalHead.start, lexicalHead.end), context.options) : undefined;
         const concept = registeredActivity ?? (!duration || headConcept?.measuredActivity ? headConcept : undefined);
+        // A bare support verb can also be an Activity noun. Under a
+        // temporal head its unmeasured noun cannot absorb a calendar
+        // Course as verbal advice. A measured Activity or an independently
+        // targeted Action retains its own Duration.
+        if (duration && !concept && method?.supportVerb && !measured && !targeted &&
+            headConcept?.role === AdviceArgumentRole.Activity && duration.relation === AdviceRelation.For &&
+            l.kind === "head" && l.heads.length === 1) {
+          const governor = l.heads[0], unit = duration.quantity?.unit;
+          if ((governor.relation === "before" || governor.relation === "after") &&
+              !governor.quantity && !governor.cadence && !governor.recurring && !governor.unresolved &&
+              !governor.nominalRelation && !governor.argumentRelation &&
+              (unit === FhirPeriodUnit.Day || unit === FhirPeriodUnit.Week ||
+               unit === FhirPeriodUnit.Month || unit === FhirPeriodUnit.Year)) return undefined;
+        }
         const conceptRange = registeredActivity ? range : lexicalHead;
         // A bare selected Activity alias still owns its lexical identity.
         // A qualified Action cannot be realized from the head alone.
@@ -1945,14 +1998,15 @@ function combineEventNonHeadNominal(
       return eventMother(context, acceptMother, left, right, "event-head-phrase", {
         kind: "head", heads: [...l.heads, ...r.daughter.heads], coordination: r.coordination
       });
-    if (l.kind === "head" && l.coordination === "disjunction" && l.heads.length > 1 &&
+    if (l.kind === "head" && (l.coordination === "disjunction" && l.heads.length > 1 ||
+        l.coordination === "conjunction" && l.heads.length === 2 && l.heads.every(h => h.quantity)) &&
         r.kind === "phrase" && r.selection.kind === "coordination" &&
         r.selection.coordination === "conjunction" &&
         r.selection.daughters.every(daughter => daughter.bare && !daughter.relation && !daughter.quantity &&
           (daughter.nominal.event || daughter.nominal.kind === "qualified-meal") &&
           l.heads.every(head => acceptsNominal(head, daughter.nominal)))) {
-      // The two actual daughters are a coordinated head and a complete nominal
-      // list. Each head keeps that whole list inside its own alternative.
+      // The selected nominal list belongs to each directional head.
+      // Only a disjunction introduces alternative administrations.
       const groups = l.heads.map(head => r.selection.daughters.map(daughter => ({
         ...head, end: daughter.end, nominal: governedEventNominal(context, daughter.nominal, head.relation),
         connector: daughter.connector
@@ -1960,8 +2014,8 @@ function combineEventNonHeadNominal(
       const daughters: HpsgEventComplement[] = [];
       for (const group of groups) daughters.push(...group);
       const selected = selection(context, left.span.start, right.span.end, daughters,
-        "relation-coordination", "disjunction");
-      selected.alternativeDaughters = groups;
+        "relation-coordination", l.coordination);
+      if (l.coordination === "disjunction") selected.alternativeDaughters = groups;
       return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase", selection: selected });
     }
     // A neutral temporal governor selects an already headed Event phrase.
@@ -2063,14 +2117,15 @@ function combineEventNonHeadNominal(
       const inheritedNominal = nominalEllipsis?.[r.nominal.event.timing];
       if (relation && relation !== "without" && governing.nominal.event &&
           (MEAL_TIMING_BY_RELATION.get("with")?.has(governing.nominal.event.timing) || inheritedNominal) &&
-          mealTimingForRelation(relation, inheritedNominal ?? r.nominal.event.timing)) {
-        const nominal = inheritedNominal ? { ...r.nominal,
-          event: { ...r.nominal.event, nominalEllipsis } } : r.nominal;
+          mealTimingForRelation(relation, inheritedNominal ?? r.nominal.event.timing) ||
+          !relation && governing.recurring && inheritedNominal) {
+        const nominal = inheritedNominal ? inheritEllipsis(r.nominal, nominalEllipsis) : r.nominal;
         return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [...l.selection.daughters, { start: r.nominal.start, end: r.nominal.end,
               nominal, relation, quantity: governing.quantity, connector: "",
-              ...(inheritedNominal ? { timing: mealTimingForRelation(relation, inheritedNominal) } : {}) }],
+              ...(inheritedNominal ? { timing: relation ? mealTimingForRelation(relation, inheritedNominal) : inheritedNominal,
+                recurring: governing.recurring } : {}) }],
             "coordination", "conjunction") });
       }
     }
@@ -2137,6 +2192,11 @@ function combineEventTail(
           (mealAnchorForDaypart(daughter.nominal.event.timing) ||
            MEAL_TIMING_BY_RELATION.get("with")?.has(daughter.nominal.event.timing)))) return undefined;
     const governing = first[first.length - 1], inherited = governing.relation;
+    // A bare relational noun also names a dose slot. Only a selected
+    // meal can supply its missing governor across a coordinator.
+    if (next.bare && RELATIONAL_MEAL_HEADS.has(next.nominal.lead) &&
+        (!(inherited || governing.recurring) || !governing.nominal.event ||
+          !MEAL_TIMING_BY_RELATION.get("with")?.has(governing.nominal.event.timing))) return undefined;
     // The shared governor selects an Object only up to the boundary
     // of its actual recurrence daughter. Registered nouns remain intact.
     if ((inherited === "with" || inherited === "without") && following.length === 1 &&
@@ -2165,7 +2225,7 @@ function combineEventTail(
         (daughter.nominal.event || daughter.nominal.kind === "qualified-meal"));
     const daughters = [...first, ...following.map((daughter, index) => {
       const mealEllipsis = !daughter.relation && daughter.bare &&
-        daughter.nominal.event && inherited && inherited !== "without" &&
+        daughter.nominal.event && (inherited || governing.recurring) && inherited !== "without" &&
         governing.nominal.event?.nominalEllipsis
         ? governing.nominal.event.nominalEllipsis[daughter.nominal.event.timing] : undefined;
       // Known Events inherit only a licensed relation or declared meal ellipsis.
@@ -2179,9 +2239,9 @@ function combineEventTail(
         ? inherited : daughter.relation;
       return { ...daughter, nominal: governedEventNominal(context, daughter.nominal, relation),
         ...(relation ? { relation } : {}),
-        ...(mealEllipsis && relation && relation !== "without"
-          ? { timing: mealTimingForRelation(relation, mealEllipsis), nominal: { ...daughter.nominal,
-              event: { ...daughter.nominal.event!, nominalEllipsis: governing.nominal.event!.nominalEllipsis } } } : {}),
+        ...(mealEllipsis && relation !== "without"
+          ? { timing: relation ? mealTimingForRelation(relation, mealEllipsis) : mealEllipsis,
+              recurring: governing.recurring, nominal: inheritEllipsis(daughter.nominal, governing.nominal.event!.nominalEllipsis) } : {}),
         ...(!daughter.quantity && governing.quantity &&
           ((relation === "before" || relation === "after") && (inherited === "before" || inherited === "after") ||
             daughter.bare && relation === inherited) ? { quantity: governing.quantity } : {}),
@@ -2395,6 +2455,7 @@ function eventDemand(sign: HpsgSign): number {
     case "phrase": return clinical | EventSlot.Time | EventSlot.Phrase | EventSlot.ComplementList |
       (openEventDisplacement(value.selection) ? EventSlot.Displacement : 0);
     case "nominal": return clinical | nominalContinuation(value.nominal);
+    case "positions": return 0;
     case "tail": return clinical;
   }
 }
@@ -2564,7 +2625,7 @@ export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           if (sign?.span.end !== noun.span.end || value?.kind !== "nominal") continue;
           if (syntax.nominal.kind === "substance" && value.nominal.kind === "substance" ||
               value.nominal.kind === "material" && value.nominal.argument?.role === AdviceArgumentRole.Material &&
-              canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+              canPlanNativeUnification(context.deps)) {
             whole = true;
             break;
           }

@@ -449,7 +449,7 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
         frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
       expect(nextDueDoses(input, { ...query, limit: 2 }))
         .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 20, unit: "mL" });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -504,7 +504,7 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
         frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
       expect(nextDueDoses(input, { ...query, limit: 2 }))
         .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 20, unit: "mL", quantityKind: "scheduled" });
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -541,7 +541,7 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
         frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
       expect(nextDueDoses(input, { ...query, limit: 2 }))
         .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 20, unit: "mL", quantityKind: "scheduled" });
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -924,7 +924,7 @@ describe("FULL621167 selected reference and vehicle ownership", () => {
       }
       const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
       expect(nextDueDoses(input, query)).toEqual([]);
-      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toThrow(/prescribed quantity per administration is missing/);
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -1099,7 +1099,7 @@ describe("relative clock alternatives after an instruction object", () => {
         .toBe(instruction + (followUp ? "; then call the clinic." : "."));
       const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
       expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([]);
-      expect(() => calculateTotalUnits({ dosage: input, ...query, durationUnit: "d", durationValue: 2 }))
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationUnit: FhirPeriodUnit.Day, durationValue: 2 }))
         .toThrow(expect.objectContaining({ code: "missing-dose" }));
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -1117,6 +1117,144 @@ describe("relative clock alternatives after an instruction object", () => {
       expect(member.schedule).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Reinsert the ring before 08:00:00 and after 20:00:00.");
+    }
+  });
+});
+
+describe("631776 independent graph conditions and clock windows", () => {
+  const R = AdviceRelation, A = AdviceArgumentRole;
+  const item = (sourceText: string, args: AdviceFrame["args"], warning = true): AdviceFrame => ({
+    force: AdviceForce.Instruction, ...(warning ? { polarity: AdvicePolarity.Negate } : {}),
+    predicate: warning ? { lemma: "drive", display: "Drive", semanticClass: "activity" }
+      : { lemma: "reinsert", display: "Reinsert", semanticClass: "manipulate" },
+    args, span: { start: 0, end: sourceText.length }, sourceText
+  });
+  type Graph = NonNullable<Parameters<typeof buildInstructionGraphExtension>[0]>;
+  function inputs(graph: Graph, data: FhirDosage = {}) {
+    const row: FhirDosage = { ...data, extension: [buildInstructionGraphExtension(graph)!] };
+    return [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))];
+  }
+
+  it("keeps an inline finding display even on a warning with only a bare source head", () => {
+    for (const sourceText of ["", "Do not drive"]) {
+      const action = item(sourceText, [{ role: A.Condition, text: "", relation: R.If,
+        coding: { system: "urn:clinic", code: "orthostatic", display: "Dizziness on standing" } }]);
+      for (const input of inputs({ sourceText, sourceLocale: "en", actions: [action] })) {
+        const text = formatSig(input, "long", { locale: "en" });
+        expect(text).toMatch(/do not drive/i);
+        expect(text.match(/dizziness on standing/gi)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("retains a direct clock on the condition without scheduling the action", () => {
+    for (const normalized of ["08:00:00", "08:00"]) {
+      const timing = { role: A.Time, text: "", normalized };
+      const graph: Graph = { sourceText: "", sourceLocale: "en", actions: [item("", [])],
+        relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "dizziness" },
+          conditionTiming: timing }] };
+      for (const input of inputs(graph)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.syntax?.instructionGraph?.relations?.[0]?.conditionTiming).toMatchObject(timing);
+        expect(member.schedule).toBeUndefined();
+        expect(formatSig(input, "long", { locale: "en" })).toMatch(/0?8:00/);
+      }
+    }
+  });
+
+  it("preserves a window alongside its matching primary clock", () => {
+    const args: AdviceFrame["args"] = [{ role: A.Time, text: "", normalized: "08:00:00",
+      clockAlternatives: [{ relation: R.After, time: "07:00:00", and: [{ relation: R.Before, time: "09:00:00" }] }] }];
+    const graph: Graph = { sourceText: "", sourceLocale: "en", primaryOwnership: { administrationActionIndex: 0 },
+      actions: [item("", args, false)] };
+    for (const input of inputs(graph, { timing: { repeat: { timeOfDay: ["08:00:00"] } } })) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/after 0?7:00.*before 0?9:00/i);
+      expect(text.match(/0?8:00/g)).toHaveLength(1);
+    }
+  });
+
+  it.each([true, false])("requires complete typed time coverage before replay, warning %s", warning => {
+    const label = warning ? "outside clinic hours" : "in the morning";
+    const sourceText = (warning ? "Do not drive " : "Reinsert the ring ") + label;
+    const action = item(sourceText, [{ role: A.Time, text: label, clockAlternatives: warning
+      ? [{ relation: R.Before, time: "08:00:00" }, { relation: R.After, time: "20:00:00" }]
+      : [{ relation: R.After, time: "07:00:00", and: [{ relation: R.Before, time: "09:00:00" }] }] }], warning);
+    if (!warning) action.args.unshift({ role: A.Object, text: "the ring" });
+    const graph: Graph = { sourceText, sourceLocale: "en", actions: [action] };
+    for (const input of inputs(graph)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const text = realizeInstructionGraph(member.syntax!.instructionGraph!, "en", { preferSourceText: true })!;
+      expect(text.toLowerCase()).toContain(label);
+      expect(text).toMatch(warning ? /before 08:00.*or after 20:00/i : /after 07:00.*and before 09:00/i);
+    }
+  });
+
+  it("preserves independent warning wording when no single display owns the trigger", () => {
+    const sourceText = "Do not drive until reviewed";
+    for (const codings of [
+      [{ system: "urn:clinic", code: "local" }],
+      [{ system: "urn:clinic", code: "local", display: "First reading" },
+        { system: "urn:clinic", code: "other", display: "Second reading" }]
+    ]) {
+      const frame = item(sourceText, [{ role: A.Condition, text: "", relation: R.If, codings }]);
+      for (const input of inputs({ sourceText, sourceLocale: "en", actions: [frame] })) {
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        const text = realizeInstructionGraph(graph, "en", { preferSourceText: true })!;
+        expect(text).toBe(sourceText);
+      }
+    }
+  });
+
+  it.each([
+    "before 08:00, or after 20:00",
+    "before 08:00 or after 20:00 on clinic days",
+    "before 8 am or after 8 pm"
+  ])("retains one authored choice with all the limits in %s", text => {
+    const sourceText = "Do not drive " + text;
+    const action = item(sourceText, [{ role: A.Time, text, clockAlternatives: [
+      { relation: R.Before, time: "08:00:00" }, { relation: R.After, time: "20:00:00" }
+    ] }]);
+    for (const input of inputs({ sourceText, sourceLocale: "en", actions: [action] })) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(realizeInstructionGraph(graph, "en", { preferSourceText: true })).toBe(sourceText);
+    }
+  });
+
+  it("retains an authored condition and every limit on a timed guard", () => {
+    const graph: Graph = { sourceText: "", sourceLocale: "en", actions: [item("", [])],
+      relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "dizziness" },
+        conditionTiming: { role: A.Time, text: "outside clinic hours", clockAlternatives: [
+          { relation: R.Before, time: "08:00:00" }, { relation: R.After, time: "20:00:00" }
+        ] } }] };
+    for (const input of inputs(graph)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.relations?.[0]?.conditionTiming?.clockAlternatives).toHaveLength(2);
+      expect(member.schedule).toBeUndefined();
+      const text = formatSig(input, "long", { locale: "en" });
+      expect(text).toMatch(/dizziness.*outside clinic hours.*before 08:00.*or after 20:00/i);
+    }
+  });
+
+  it("keeps a complete clock choice once and declines an unsupported relationless time", () => {
+    const text = "before 08:00 or after 20:00";
+    const sourceText = "Do not drive " + text;
+    const action = item(sourceText, [{ role: A.Time, text, clockAlternatives: [
+      { relation: R.Before, time: "08:00:00" }, { relation: R.After, time: "20:00:00" }
+    ] }]);
+    for (const input of inputs({ sourceText, sourceLocale: "en", actions: [action] })) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(realizeInstructionGraph(graph, "en", { preferSourceText: true })).toBe(sourceText);
+    }
+    for (const normalized of ["27:61", "08:00 ward", "unknown"]) {
+      const graph: Graph = { sourceText: "", sourceLocale: "en", actions: [item("", [])],
+        relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "dizziness" },
+          conditionTiming: { role: A.Time, text: "", normalized } }] };
+      for (const input of inputs(graph)) {
+        const relation = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.relations![0];
+        expect(relation.conditionTiming).toBeUndefined();
+        expect(relation.sourceExtensions?.some(field => field.url === "conditionTiming")).toBe(true);
+      }
     }
   });
 });

@@ -302,24 +302,6 @@ registerMedicationDateResolver({
   }
 });
 
-// Keep the registered objects, since an application can replace a built-in
-// calendar under the same id. A policy without an explicit list can use
-// locale defaults, including a calendar installed by another pack.
-const nativeDateResolvers = new Map(DATE_RESOLVERS);
-
-export function nativeDatePolicy(policy?: MedicationDatePolicy): boolean {
-  if (policy?.calendars) {
-    for (const calendar of policy.calendars) {
-      const id = calendar.toLowerCase();
-      if (!nativeDateResolvers.has(id) || DATE_RESOLVERS.get(id) !== nativeDateResolvers.get(id)) return false;
-    }
-    return true;
-  }
-  if (DATE_RESOLVERS.size !== nativeDateResolvers.size) return false;
-  for (const [id, resolver] of nativeDateResolvers) if (DATE_RESOLVERS.get(id) !== resolver) return false;
-  return true;
-}
-
 function validGregorianDate(year: number, month: number, day: number): boolean {
   if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;

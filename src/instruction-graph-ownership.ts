@@ -771,7 +771,7 @@ export function frameWithCanonicalPrimaryContext(
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;
       continue;
     }
-    if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
+    if (arg.role === AdviceArgumentRole.Time && arg.normalized && !arg.clockAlternatives?.length) {
       // A separate supplied graph event is not owned by the schedule merely
       // because both are recognizable. Native evidence must select this exact
       // occurrence; serialized ownership already carries that proof.
@@ -884,6 +884,8 @@ export function selectedDirectClock(frame: AdviceFrame, arg: AdviceArgument): st
 export function scheduledClockForTimeArgument(
   frame: AdviceFrame, arg: AdviceArgument, clause: CanonicalSigClause
 ): string | undefined {
+  // The standing point does not cover additional limits on this display copy.
+  if (arg.clockAlternatives?.length) return undefined;
   const clock = selectedDirectClock(frame, arg);
   if (clock === undefined) return undefined;
   for (const time of clause.schedule?.timeOfDay ?? [])

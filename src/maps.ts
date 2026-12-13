@@ -155,6 +155,16 @@ function stockRouteLabel(route: RouteCode, text: string): boolean {
     key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase();
 }
 
+/** A stock route scalar cannot consume a distinct administration technique. */
+export function routePrimitiveQualification(
+  text: string | undefined, element: FhirPrimitiveElement | FhirR6PrimitiveElement | undefined,
+  code: RouteCode | undefined
+): string | undefined {
+  if (!element || (text?.trim() && (!code || !stockRouteLabel(code, text)))) return undefined;
+  return firstTranslationContent(element, label => !code ||
+    !stockRouteLabel(code, label) && !isStockRouteWording(code, label));
+}
+
 /** Resolve whole-concept wording separately from the selected coded-route label. */
 export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
@@ -166,6 +176,8 @@ export function routeDisplayForFormat(
   if (translated !== undefined) return translated;
   const coding = routeCodingForDisplay(route.coding, locale, code);
   if (code) {
+    const specific = routePrimitiveQualification(route.text, route._text, code);
+    if (specific) return { codingDisplay: specific };
     const detail = coding && selectedRouteQualification(coding, code, route.text);
     if (route.text !== undefined && !detail) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);
@@ -180,7 +192,7 @@ export function routeDisplayForFormat(
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;
-  return text?.trim() ? text : firstTranslationContent(route._text);
+  return text?.trim() ? text : firstTranslationContent(route._text) ?? firstTranslationContent(coding?._display);
 }
 
 export interface RouteSynonym {
@@ -1958,22 +1970,16 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     }
   ];
 
-export const DEFAULT_BODY_SITE_SNOMED = objectFromEntries(
-  DEFAULT_BODY_SITE_SNOMED_SOURCE.reduce<Array<[
-    string,
-    BodySiteDefinition
-  ]>>((entries, source) => {
-    const { names, definition } = source;
-    for (const name of names) {
+export const DEFAULT_BODY_SITE_SNOMED = (() => {
+  const sites: Record<string, BodySiteDefinition> = {};
+  for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+    for (const name of source.names) {
       const key = normalizeBodySiteKey(name);
-      if (!key) {
-        continue;
-      }
-      entries.push([key, definition]);
+      if (key) sites[key] = source.definition;
     }
-    return entries;
-  }, [])
-) as Record<string, BodySiteDefinition>;
+  }
+  return sites;
+})();
 
 export const DEFAULT_BODY_SITE_HINTS = (() => {
   const hints = new Set<string>();
@@ -1989,7 +1995,8 @@ export const DEFAULT_BODY_SITE_HINTS = (() => {
     }
   };
 
-  for (const [key, definition] of objectEntries(DEFAULT_BODY_SITE_SNOMED)) {
+  for (const key of Object.keys(DEFAULT_BODY_SITE_SNOMED)) {
+    const definition = DEFAULT_BODY_SITE_SNOMED[key];
     addPhrase(key);
     if (definition.aliases) {
       for (const alias of definition.aliases) {

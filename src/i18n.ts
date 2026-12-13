@@ -29,7 +29,7 @@ import {
   remainingEventCadence, frequencyDisplay, companionMethodWording, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
-import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
@@ -2226,9 +2226,10 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   }
   const technique = administrationTechniqueWordingThai(clause.administrationTechnique);
   if (technique) parts.push(technique.short);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay,
+    clause.route?.code && ROUTE_SHORT[clause.route.code]);
   if (routeDisplay?.kind) {
-    if (clause.route?.codingDisplay !== undefined && clause.route.code)
+    if (routeDisplay.kind === "qualified" && clause.route?.codingDisplay !== undefined && clause.route.code)
       parts.push(ROUTE_SHORT[clause.route.code] ?? ROUTE_TEXT[clause.route.code]);
     parts.push(routeDisplay.text);
   } else if (clause.route?.code) {
@@ -2361,7 +2362,7 @@ function thaiIntegratedAdministrationQualifier(
   const system = codingSystemWithSnomedDefault(coding);
   const definition = system !== undefined
     ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
-  const translation = localizedValue(instruction.i18n, locale);
+  const translation = selectedInstructionTranslation(instruction, locale);
   if (definition && (!isStockAdditionalInstructionWording(instruction.text, definition) ||
       translation && translation !== definition.i18n?.th)) return undefined;
   const declaredSuffix = definition?.verbSuffixI18n?.th?.trim();
@@ -2885,7 +2886,7 @@ function formatAdditionalInstructionThai(
   // retain it whole unless the caller supplied its Thai realization. Comma
   // and semicolon presentation alone do not add meaning to full stock wording.
   const authoredWording = definition && !isStockAdditionalInstructionWording(instruction.text, definition);
-  const translation = localizedValue(instruction.i18n, locale);
+  const translation = selectedInstructionTranslation(instruction, locale);
   const selectedTranslation = translation && translation !== definition?.i18n?.th;
   if (definition && !authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
     return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;

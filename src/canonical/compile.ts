@@ -27,7 +27,6 @@ import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { FhirR6Coding, FhirR6CodeableConcept, RouteCode } from "../types";
-import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
@@ -635,10 +634,9 @@ function additionalInstructionsForAdministration(a: CanonicalAdministration): Ca
       original = undefined;
       for (const item of source ?? []) if (matches(view, item)) { original = item; break; }
     }
-    // The selected Time keeps its syntax, but a changed or cleared display
-    // translation belongs to the live Coding. Whole-text translations win.
-    if (((coding as FhirR6Coding | undefined)?._display || original?.coding?._display) &&
-        coding?.code && coding.system && getMedicationInstructionConcept(coding.code, coding.system)?.role === "time") {
+    // Keep selected syntax and the supplied Coding display together.
+    // Whole-instruction translations remain authoritative.
+    if ((coding as FhirR6Coding | undefined)?._display || original?.coding?._display) {
       const textTranslations = getPrimitiveTranslations((instruction as FhirR6CodeableConcept)._text, original?.i18n);
       return Object.assign({}, original, view, { i18n: textTranslations });
     }

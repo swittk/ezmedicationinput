@@ -100,6 +100,8 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "จำนวน": "total",
   "เช้า": "morning",
   "เที่ยง": "noon",
+  "เที่ยงคืน": "00:00",
+  "ตอนเที่ยงคืน": "00:00",
   "กลางวัน": "noon",
   "บ่าย": "afternoon",
   "เย็น": "evening",
@@ -331,6 +333,7 @@ const THAI_WEEKDAY_RECURRENCE_PHRASES: LocalePhrase[] = [];
 const THAI_PHRASES: readonly LocalePhrase[] = [
   ...THAI_WEEKDAY_RECURRENCE_PHRASES,
   ...getRelationLocalePhrases("th"),
+  { parts: ["มื้อ", "อาหาร"], canonical: "meal" },
   { parts: ["ข้าง", "ซ้าย"], canonical: "left" },
   { parts: ["ข้าง", "ขวา"], canonical: "right" },
   { parts: ["วัน", "นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },

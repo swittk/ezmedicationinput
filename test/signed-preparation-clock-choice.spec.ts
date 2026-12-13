@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const week = {
   orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
-  durationValue: 7, durationUnit: "d" as const,
+  durationValue: 7, durationUnit: FhirPeriodUnit.Day,
   frequencyDefaults: { byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] }, byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } }
 };
 
@@ -68,6 +68,23 @@ it("prohibits administration after disjunction or its own explicit prohibition",
     "Do not mix 1 sachet twice daily in water or take 1 tablet at 8 am or 8 pm",
     "Do not mix 1 sachet twice daily in water and do not take 1 tablet at 8 am or 8 pm."
   ]) for (const dosage of views(parseSig(source))) {
+    const [en, th] = labels(dosage);
+    expect(en.toLowerCase()).toContain("do not take");
+    expect(th).toContain("ห้ามรับประทาน");
+    expect(nextDueDoses(dosage, week)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage, ...week })).toThrowError(
+      expect.objectContaining({ code: "missing-dose" }));
+  }
+});
+
+it("keeps both actions prohibited when the second clock can also start a bare dose", () => {
+  const result = parseSig("Do not mix 1 sachet or take 1 tablet at 8 am or 8 pm.");
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const dosage of views(result)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].syntax?.instructionGraph?.actions.map(a => [a.predicate.lemma, a.polarity]))
+      .toEqual([["mix", "negate"], ["take", "negate"]]);
     const [en, th] = labels(dosage);
     expect(en.toLowerCase()).toContain("do not take");
     expect(th).toContain("ห้ามรับประทาน");

@@ -14,15 +14,15 @@ import { DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, MEAL_RELATION_BY_TO
  * by event constructions; this module does not choose an administration owner. */
 
 const BASE_MEAL_EVENTS = new Set<EventTiming>([EventTiming.Breakfast, EventTiming.Lunch, EventTiming.Dinner]);
-const MEAL_ANCHOR_BY_DAYPART = new Map<EventTiming, EventTiming>();
+export const MEAL_ANCHOR_BY_DAYPART: Partial<Record<EventTiming, EventTiming>> = {};
 for (const [daypart, members] of DOSE_TARGET_EVENT_MEMBERS) {
   const meal = members.find(member => BASE_MEAL_EVENTS.has(member));
   if (!meal) continue;
   for (const member of members)
-    if (member === daypart || member.startsWith(daypart + ".")) MEAL_ANCHOR_BY_DAYPART.set(member, meal);
+    if (member === daypart || member.startsWith(daypart + ".")) MEAL_ANCHOR_BY_DAYPART[member] = meal;
 }
 export function mealAnchorForDaypart(timing: EventTiming): EventTiming | undefined {
-  return timing === EventTiming.Night ? EventTiming.Dinner : MEAL_ANCHOR_BY_DAYPART.get(timing);
+  return timing === EventTiming.Night ? EventTiming.Dinner : MEAL_ANCHOR_BY_DAYPART[timing];
 }
 
 export function mealTimingForRelation(

@@ -18,7 +18,7 @@ import { Token, ParserState } from "../parser-state";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
 import { AdviceArgumentRole, type AdviceFrame, type FhirCoding, AdviceRelation, EventTiming, FhirPeriodUnit, ParseOptions, type CanonicalScheduleExpr, type CanonicalSiteExpr, type CanonicalSigClause, type MedicationInstructionActionDefinition } from "../types";
 import { LexKind, type LexToken } from "../lexer/token-types";
-import { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../event-timing-expression";
+import { MAX_EVENT_TIMING_EXPRESSION_PARTS, eventTimingNominalFacts, resolveEventTimingExpression } from "../event-timing-expression";
 import { normalizeUnit } from "../unit-lexicon";
 import { FREQUENCY_NUMBER_WORDS, FREQUENCY_SIMPLE_WORDS, FREQUENCY_TIMES_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "./timing-lexicon";
 import type { MedicationDateListMatch } from "../date-interpretation";
@@ -42,6 +42,8 @@ import {
   DOSE_UNIT_CONNECTORS,
   DAYPART_INTERVAL_TOKENS,
   DOSE_FRACTION_ARTICLES,
+  PRODUCT_PURPOSE_MODIFIERS,
+  ACTIVITY_NOMINAL_RESTRICTORS,
   EVENT_ARTICLE_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
@@ -81,6 +83,8 @@ export interface PendingActivity {
   suffix?: HpsgSign;
 }
 
+export const UNRESOLVED_CALENDAR_WARNING = "Unresolved calendar restriction. Confirm the dates before scheduling.";
+
 export interface HpsgClauseContext {
   state: ParserState;
   tokens: Token[];
@@ -96,6 +100,8 @@ export interface HpsgClauseContext {
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
   clinicalCache: {
+    /** Course source bounds and their selected nonfinal alternative. */
+    internalAlternativeCourses?: Map<number, { owner: AdviceFrame; end: number }>;
     procedureIndication?: true;
     /** A sequence connector was proposed. The phase grammar checks its admitted sign. */
     explicitPhaseSequence?: true;
@@ -195,6 +201,8 @@ export interface HpsgClauseContext {
     leftDependentFragments?: Set<HpsgSign>;
     /** A directive with a shorter reading awaiting an external Time owner. */
     hasPendingCalendar?: true;
+    /** A signed relation immediately after a parallel measured head. */
+    openCalendar?: { owner: AdviceFrame; governor: HpsgSign };
     crossesSelectedTime?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** Only a unique selected Object constrains later Event closure. */
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
@@ -516,6 +524,29 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
   return { start, activity, phase, end };
 }
 
+
+/** An event, clock or product qualifier can modify a governed Activity
+ * nominal. It does not introduce an administration time there. */
+export function timedActivityNominalAt(context: QuantityLexicalContext, start: number) {
+  const { tokens, limit, state } = context;
+  const event = resolveEventTimingExpression(tokens, start, limit, state?.consumed);
+  const temporal = event && eventTimingNominalFacts(event.timing).bare ? event.length
+    : parseClockAt(tokens, start, limit, state?.consumed)?.tokens.length;
+  const length = temporal ?? (quantityTokenAvailable(context, start) && quantityTokenAvailable(context, start + 1) &&
+    PRODUCT_PURPOSE_MODIFIERS.get(normalizeTokenLower(tokens[start + 1]))?.has(normalizeTokenLower(tokens[start])) ? 1 : 0);
+  if (!length || !tokensAvailable(context, start, length)) return;
+  const noun = activityEventNominalAt(context, start + length);
+  if (!noun?.activity || noun.phase) return;
+  // Only the terminal postmodifier belongs to the nominal. The same
+  // restrictor before a guard remains available to the whole condition.
+  const end = quantityTokenAvailable(context, noun.end) &&
+    ACTIVITY_NOMINAL_RESTRICTORS.has(normalizeTokenLower(tokens[noun.end])) &&
+    (noun.end + 1 === (limit ?? tokens.length) || isPunctuation(normalizeTokenLower(tokens[noun.end + 1])) ||
+      !temporal && quantityTokenAvailable(context, noun.end + 1) &&
+      mapFrequencyAdverb(normalizeTokenLower(tokens[noun.end + 1])))
+    ? noun.end + 1 : noun.end;
+  return { start: noun.start, headEnd: noun.end, end };
+}
 
 export function rangeFromTokens(tokens: Token[]): { start: number; end: number } | undefined {
   if (!tokens.length) {

@@ -1,8 +1,9 @@
-import { getRelationLocalePhrases } from "../../relation-terminology";
+import { getRelationLocalePhrases, resolveActionRelationSurface } from "../../relation-terminology";
 import type { ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
 import { SHORT_DECIMAL } from "../../unicode-patterns";
-import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, parseClockToken } from "../../hpsg/lexical-classes";
+import { ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
+  CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, parseClockToken } from "../../hpsg/lexical-classes";
 import { classifyLexKind, mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
@@ -10,9 +11,21 @@ export const englishScriptBoundary = /[A-Za-z]/u;
 
 const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*([ap])\.?m\.?$/iu;
 
-/** English compact meridiem spellings contribute an explicit canonical clock.
+const NAMED_CLOCKS = new Map([["midnight", "00:00"]]);
+
+/** English named and compact meridiem lexemes contribute a canonical clock.
  * Numeric validation and conversion remain in the shared clock grammar. */
-export function englishCompactClockLexeme(value: string): string | undefined {
+export function englishCompactClockLexeme(value: string, next?: LexToken): string | undefined {
+  const named = NAMED_CLOCKS.get(value);
+  if (named) {
+    // A named time may instead modify an open-class noun. Preserve
+    // that nominal intact for the selecting preposition.
+    const word = next?.canonical ?? next?.lower;
+    if (next?.kind === LexKind.Word && word && !ACTION_COORDINATION_CONNECTORS.has(word) &&
+        !EVERY_INTERVAL_TOKENS_DATA.has(word) && !FREQUENCY_ADVERB_UNITS_DATA.has(word) &&
+        !resolveActionRelationSurface(word)) return;
+    return named;
+  }
   const match = COMPACT_MERIDIEM.exec(value);
   return match ? `${match[1]}:${match[2] ?? "00"}${match[3] === undefined ? "" : ":" + match[3]} ${match[4].toLowerCase()}m` : undefined;
 }
@@ -101,7 +114,7 @@ export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: st
       for (const part of pair) result.push({ ...part, index: result.length });
       continue;
     }
-    const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
+    const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower, tokens[cursor + 1]);
     result.push(clock ? { ...token, canonical: clock, kind: LexKind.TimeLike, index: result.length }
       : { ...token, index: result.length });
   }

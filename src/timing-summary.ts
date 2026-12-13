@@ -42,14 +42,14 @@ export function measuredClockPoint(target: ClockTarget): boolean {
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined;
 }
 
-/** A weekday restriction and a separate condition can each select an exact
- * clock on the same dose. Neither modifier is shared by the two actions. */
+/** A weekday restriction and an independent condition can each select
+ * a clock on the same dose. The weekday can also have its own guard. */
 export function separateClockRestrictions(members: readonly ClockTarget[]): boolean {
   if (members.length !== 2 || !members.every(measuredClockPoint)) return false;
   const first = members[0], second = members[1];
   if (!equalStructuredValues(first.dose, second.dose)) return false;
-  return !!first.excludedWeekdays?.length && !first.condition && !second.excludedWeekdays && !!second.condition ||
-    !!second.excludedWeekdays?.length && !second.condition && !first.excludedWeekdays && !!first.condition;
+  return !!first.excludedWeekdays?.length && !second.excludedWeekdays && !!second.condition ||
+    !!second.excludedWeekdays?.length && !first.excludedWeekdays && !!first.condition;
 }
 
 /** The selected nominal can restrict existing clocks without creating a Time. */
@@ -189,7 +189,7 @@ export function dailyClockCountConflict(
  * actual selected daily anchors, never expand a generic meal. */
 export function dailyEventCountConflict(
   repeat: DailyClockCadence, code: string | undefined, events: readonly EventTiming[] | undefined,
-  clocks?: readonly string[]
+  clocks?: readonly string[], resolve?: (event: EventTiming) => string | undefined
 ): boolean {
   const count = repeat.frequency;
   if (!events?.length || !count || events.length + (clocks?.length ?? 0) <= count || !code ||
@@ -201,20 +201,50 @@ export function dailyEventCountConflict(
   for (const event of events) {
     if (!INFERABLE_DAILY_EVENT_TIMINGS.has(event)) continue;
     positions.add(event);
-    if (positions.size > count) return true;
   }
+  // Execution can establish that a daypart and its corresponding meal
+  // describe one instant. Before/after and unrelated events stay distinct.
+  const unshifted = !repeat.clockQualifier && repeat.offset === undefined &&
+    repeat.offsetMin === undefined && repeat.offsetMax === undefined && repeat.weekdayOrdinal === undefined;
+  let shared = false;
+  if (resolve && unshifted && positions.size > 1) {
+    for (const meal of positions) {
+      if (MEAL_TIMING_DETAILS[meal]?.relation !== "with") continue;
+      const range = dailyEventClockRange(meal);
+      if (!range) continue;
+      for (const part of positions) {
+        if (MEAL_TIMING_DETAILS[part] || DOSE_TARGET_DAYPART_CLOCK_RANGES.get(part) !== range) continue;
+        const clock = resolve(meal), other = resolve(part);
+        if (clock && other && dailyClockPositions([clock, other])?.size === 1 &&
+            clockHourInRange(Number(clock.split(":")[0]), range)) {
+          positions.delete(part);
+          shared = true;
+        }
+      }
+    }
+  }
+  if (positions.size > count) return true;
   // A clock can specify a named event. Only the events outside all
   // selected clocks' dayparts prove additional positions. A measured
   // displacement or an explicit qualifier precludes that inference.
-  if (!clocks?.length || repeat.clockQualifier || repeat.offset !== undefined ||
-      repeat.offsetMin !== undefined || repeat.offsetMax !== undefined ||
-      repeat.weekdayOrdinal !== undefined || !positions.size) return false;
+  if (!clocks?.length || !unshifted || !positions.size) return false;
   const times = dailyClockPositions(clocks);
   if (!times) return false;
   let required = times.size;
   for (const event of positions) {
     const range = dailyEventClockRange(event);
     if (!range) continue;
+    // A single qualifying clock can specify a meal. Alongside a list
+    // of independent clocks, compare its actual configured or fallback time.
+    if (resolve && isSpecificMealTimingEvent(event) && (shared || times.size > 1)) {
+      const at = resolve(event);
+      const point = at && dailyClockPositions([at]);
+      if (point) {
+        for (const time of point) if (!times.has(time) ||
+            !clockHourInRange(Math.floor(time / 3600000), range)) required++;
+        continue;
+      }
+    }
     let overlaps = false;
     for (const time of times) {
       if (clockHourInRange(Math.floor(time / 3600000), range)) { overlaps = true; break; }

@@ -74,6 +74,8 @@ export const THAI_COURSE: CourseLanguage = {
   },
   doseLabel: "ขนาดยาต่อครั้ง: ",
   applicationSites: (count) => "รวม " + count + " จุด",
+  sharedSelectionFor: "ใช้ตัวเลือกเดียวกันสำหรับ",
+  amountRoleNames: { ordered: "ที่สั่ง", calculated: "ที่คำนวณ" },
   amountRoleLabel: (kind, role, sourceRole) => {
     const label = kind === "dose" ? "ขนาดยา" : kind === "rate" ? "อัตราการให้ยา" : "ช่วงอัตราการให้ยา";
     return label + (role === "ordered" ? "ที่สั่ง" : role === "calculated" ? "ที่คำนวณ" : " (" + sourceRole + ")") + ": ";

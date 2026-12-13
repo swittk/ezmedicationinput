@@ -1,3 +1,4 @@
+import { boundedRepeatActivity, dependentRepeatLimit } from "./cadence-argument";
 import { intrinsicActionDirective, registerActionLexicalValence } from "./action-binding";
 import { actionValenceCovering, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
 import { classifyArgument } from "../advice";
@@ -177,6 +178,13 @@ function actionDoseValence(
       (preparation ? frame.args.find(argument => argument.role === AdviceArgumentRole.Theme &&
         argument.quantity && !argument.relation) : undefined) : undefined;
   if (!amount?.quantity) return undefined;
+  // A measured Repeat can select an unresolved time restriction,
+  // including a ceiling with its own denominator. Without an
+  // independent cadence, the provider's Amount still belongs to
+  // the procedure. It cannot open another administration.
+  if (frame.predicate.semanticClass === "repeat" && frame.args[0] === amount &&
+      (frame.args.length <= 3 && dependentRepeatLimit(frame.args[1], frame.args[2]) ||
+        boundedRepeatActivity(frame))) return;
   return {
     actionBinding: { frame, argument: amount,
       ...(preparation ? { preparation: amount.role === AdviceArgumentRole.Theme ? "theme" as const : "amount" as const } : {}) },

@@ -18,14 +18,14 @@ describe("independent closed Site and Time dependencies", () => {
     expect(parsed.meta.leftoverText).toBeFalsy();
     const canonical = parsed.meta.canonical.course!;
     const rows = canonical.stages.flatMap(stage => stage.administrations);
-    expect(rows.map(row => row.amounts[0].quantity.value)).toEqual(times.map((_, i) => i % 4 + 1));
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(times.map((_, i) => i % 4 + 1));
     expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual(times.map(clock => [clock + ":00"]));
     expect(rows.some(row => row.choice?.nested)).toBe(true);
     const membership = (plan: typeof canonical) => plan.stages.flatMap(stage => stage.administrations.map(row => {
       const path = [];
       for (let choice = row.choice; choice; choice = choice.nested)
-        path.push([choice.groupId, choice.branchId, choice.selectionBehavior ?? "exactly-one"]);
-      return [row.schedule?.recurrence?.clocks, row.amounts[0].quantity.value, path];
+        path.push([choice.groupId, choice.branchId]);
+      return [row.schedule?.recurrence?.clocks, row.amounts?.[0]?.quantity?.value, path];
     }));
     for (const roundTrip of [importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
       importCanonicalCourse(parsed.fhirNext)]) {
@@ -52,7 +52,7 @@ describe("independent closed Site and Time dependencies", () => {
       for (let i = 0; i < clock.length; i++) {
         const views = rows.filter(row => row.schedule?.recurrence?.clocks?.[0] === clock[i] + ":00");
         expect(views).toHaveLength(2);
-        expect(views.map(row => row.amounts[0].quantity.value)).toEqual([i % 4 + 1, i % 4 + 1]);
+        expect(views.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([i % 4 + 1, i % 4 + 1]);
         expect(views[0].choice).toEqual(views[1].choice);
         const held = views.find(row => row.target?.coding?.[0].code === "1290032005");
         const other = views.find(row => row.target?.coding?.[0].code === "1290031003");
@@ -167,12 +167,23 @@ describe("independent closed Site and Time dependencies", () => {
       const restricted = rows.filter(row => row.predicate);
       expect(restricted.map(row => row.target?.coding?.[0].code)).toEqual(["1290032005", "1290031003"]);
       expect(restricted.map(row => row.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["12:00:00"]]);
-      expect(restricted.map(row => row.amounts[0].quantity.value)).toEqual([2, 4]);
+      expect(restricted.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([2, 4]);
       expect(restricted.map(row => row.predicate)).toEqual([
         expect.objectContaining({ kind: "not", condition: expect.objectContaining({ kind: "state", name: "eye pain" }) }),
         expect.objectContaining({ kind: "not", condition: expect.objectContaining({ kind: "state", name: "irritation" }) })
       ]);
     }
+  });
+  it("preserves the choices of the measured program when two conditions select earlier doses", () => {
+    const doses = body + " and instill 5 drops in both eyes at 14:00";
+    const original = parseSig(doses + ".", { locale: "en" }).meta.canonical.course!;
+    const parsed = parseSig([doses, right, left].join("; ") + ".", { locale: "en" });
+    const choices = original.stages.flatMap(stage => stage.administrations.map(row => row.choice));
+    expect(choices).toHaveLength(5);
+    expect(choices[4]).toBeUndefined();
+    const rows = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.choice)).toEqual(choices.flatMap(choice => [choice, choice]));
+    expect(rows.filter(row => row.predicate).map(row => row.amounts?.[0]?.quantity?.value)).toEqual([2, 4]);
   });
   it("keeps each signed recipient distinct through successive closed scopes", () => {
     const clocks = ["06:00", "08:00", "10:00", "12:00"];
@@ -191,7 +202,7 @@ describe("independent closed Site and Time dependencies", () => {
         const held = pair.find(row => row.target?.coding?.[0].code === "1290032005");
         const other = pair.find(row => row.target?.coding?.[0].code === "1290031003");
         expect(pair).toHaveLength(2);
-        expect(held?.amounts[0].quantity.value).toBe(i + 1);
+        expect(held?.amounts?.[0]?.quantity?.value).toBe(i + 1);
         expect(held?.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
         expect(other?.predicate).toBeUndefined();
         expect(other?.choice).toEqual(held?.choice);
@@ -215,7 +226,7 @@ describe("independent closed Site and Time dependencies", () => {
       expect(guarded).toHaveLength(1);
       const selected = guarded[0];
       expect(selected.target?.coding?.[0].code).toBe("1290032005");
-      expect(selected.amounts[0].quantity.value).toBe(2);
+      expect(selected.amounts?.[0]?.quantity?.value).toBe(2);
       expect(selected.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
       expect(selected.predicate).toMatchObject({
         kind: "all",
@@ -292,7 +303,7 @@ describe("independent closed Site and Time dependencies", () => {
       expect(guarded[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
       expect(guarded[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
       expect(rows.slice(-2).map(row => row.schedule?.recurrence?.clocks)).toEqual([["10:00:00"], ["12:00:00"]]);
-      expect(rows.slice(-2).map(row => row.amounts[0].quantity.value)).toEqual([3, 4]);
+      expect(rows.slice(-2).map(row => row.amounts?.[0]?.quantity?.value)).toEqual([3, 4]);
       expect(rows.slice(-2).every(row => !!row.choice)).toBe(true);
     }
   });

@@ -125,11 +125,6 @@ export interface BodySiteGrammarVocabulary {
   spatialRelationCodings: Record<string, FhirCoding>;
 }
 
-interface BodySiteCandidate {
-  phrase: string;
-  definition?: BodySiteDefinition;
-}
-
 type BodySiteCodeInput = string | BodySiteCode | FhirCoding;
 
 function toArray<T>(value: T | T[] | undefined): T[] {
@@ -307,48 +302,25 @@ async function applyAsyncResolvers(
   return result;
 }
 
-function addCandidate(
-  candidates: BodySiteCandidate[],
-  phrase: string | undefined,
-  definition?: BodySiteDefinition
-): void {
+function addCandidate(phrases: string[], phrase: string | undefined): void {
   const normalized = normalizeBodySiteKey(phrase ?? "");
-  if (!normalized) {
-    return;
-  }
-  candidates.push({ phrase: normalized, definition });
+  if (normalized) phrases.push(normalized);
 }
 
-function addDefinitionCandidates(
-  candidates: BodySiteCandidate[],
-  definition: BodySiteDefinition | undefined
-): void {
-  if (!definition) {
-    return;
-  }
-  addCandidate(candidates, definition.text, definition);
-  for (const alias of definition.aliases ?? []) {
-    addCandidate(candidates, alias, definition);
-  }
+function addDefinitionCandidates(phrases: string[], definition: BodySiteDefinition | undefined): void {
+  if (!definition) return;
+  addCandidate(phrases, definition.text);
+  for (const alias of definition.aliases ?? []) addCandidate(phrases, alias);
 }
 
-function collectBodySiteCandidates(
-  siteCodeMap: Record<string, BodySiteDefinition> | undefined
-): BodySiteCandidate[] {
-  const candidates: BodySiteCandidate[] = [];
-  for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
-    for (const name of source.names) {
-      addCandidate(candidates, name, source.definition);
-    }
-    addDefinitionCandidates(candidates, source.definition);
+function bodySitePhrases(siteCodeMap?: Record<string, BodySiteDefinition>): readonly string[] {
+  if (!siteCodeMap) return STOCK_SITE_PHRASES;
+  const phrases = STOCK_SITE_PHRASES.slice();
+  for (const [key, definition] of objectEntries(siteCodeMap)) {
+    addCandidate(phrases, String(key));
+    addDefinitionCandidates(phrases, definition);
   }
-  if (siteCodeMap) {
-    for (const [key, definition] of objectEntries(siteCodeMap)) {
-      addCandidate(candidates, String(key), definition);
-      addDefinitionCandidates(candidates, definition);
-    }
-  }
-  return candidates;
+  return phrases;
 }
 
 function codeFromInput(input: BodySiteCodeInput, options?: BodySiteTextOptions): BodySiteCode | undefined {
@@ -402,25 +374,29 @@ function parsedPostcoordinationForInput(
   };
 }
 
-// Stock terminology is immutable. Retain its first matching label once
-// without rebuilding every name and alias for each code lookup.
+// The reverse index needs the first nonempty phrase for each coding.
+// Keep the same ordered stock phrases for suggestions, including duplicates.
+// Resolution still uses the caller's map and context on every lookup.
+const STOCK_SITE_PHRASES: string[] = [];
 const BODY_SITE_CODE_TEXT = new Map<string, string>();
-for (const candidate of collectBodySiteCandidates(undefined)) {
-  const coding = candidate.definition?.coding;
+const PREFERRED_BODY_SITE_CODE_TEXT = new Map<string, string>();
+for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+  const { definition, names } = source;
+  const first = STOCK_SITE_PHRASES.length;
+  for (const name of names) addCandidate(STOCK_SITE_PHRASES, name);
+  addDefinitionCandidates(STOCK_SITE_PHRASES, definition);
+  const coding = definition.coding;
   if (!coding?.code) continue;
+  if (source.preferredForCode) {
+    PREFERRED_BODY_SITE_CODE_TEXT.set((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code,
+      definitionText(names[0], definition));
+  }
+  if (first === STOCK_SITE_PHRASES.length) continue;
   const system = codingSystemWithSnomedDefault(coding);
   if (system === undefined) continue;
   const key = system + "\0" + coding.code;
   if (!BODY_SITE_CODE_TEXT.has(key)) {
-    BODY_SITE_CODE_TEXT.set(key, definitionText(candidate.phrase, candidate.definition));
-  }
-}
-const PREFERRED_BODY_SITE_CODE_TEXT = new Map<string, string>();
-for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
-  const coding = source.definition.coding;
-  if (source.preferredForCode && coding?.code) {
-    PREFERRED_BODY_SITE_CODE_TEXT.set((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code,
-      definitionText(source.names[0], source.definition));
+    BODY_SITE_CODE_TEXT.set(key, definitionText(STOCK_SITE_PHRASES[first], definition));
   }
 }
 
@@ -444,10 +420,10 @@ function findBodySiteTextByCode(
   if (!siteCodeMap) return undefined;
   for (const [key, definition] of objectEntries(siteCodeMap)) {
     if (!codeMatches(coding, definition?.coding)) continue;
-    const candidates: BodySiteCandidate[] = [];
-    addCandidate(candidates, String(key), definition);
+    const candidates: string[] = [];
+    addCandidate(candidates, String(key));
     addDefinitionCandidates(candidates, definition);
-    if (candidates.length) return definitionText(candidates[0].phrase, definition);
+    if (candidates.length) return definitionText(candidates[0], definition);
   }
   return undefined;
 }
@@ -549,7 +525,7 @@ async function applyAsyncTextResolvers(
   return undefined;
 }
 
-function scoreCandidate(query: string, candidate: string): number {
+function scoreCandidate(query: string, queryTokens: readonly string[], candidate: string): number {
   const stableScore = (score: number) => Math.round(score * 10) / 10;
   if (!query || !candidate) {
     return 0;
@@ -560,17 +536,22 @@ function scoreCandidate(query: string, candidate: string): number {
   if (candidate.startsWith(query)) {
     return stableScore(90 - Math.min(candidate.length - query.length, 20) * 0.2);
   }
-  const candidateTokens = candidate.split(/\s+/).filter((token) => token.length > 0);
-  for (const token of candidateTokens) {
-    if (token.startsWith(query)) {
-      return stableScore(82 - Math.min(candidate.length - query.length, 20) * 0.2);
-    }
-  }
+  // A token prefix must occur literally in the phrase. Only inspect word
+  // boundaries for matching phrases, and only for single-word queries.
   if (candidate.includes(query)) {
+    if (queryTokens.length === 1) {
+      for (const token of candidate.split(/\s+/)) {
+        if (token.startsWith(query)) {
+          return stableScore(82 - Math.min(candidate.length - query.length, 20) * 0.2);
+        }
+      }
+    }
     return stableScore(72 - Math.min(candidate.length - query.length, 20) * 0.2);
   }
-  const queryTokens = query.split(/\s+/).filter((token) => token.length > 0);
-  if (queryTokens.length > 1 && queryTokens.every((token) => candidate.includes(token))) {
+  if (queryTokens.length > 1) {
+    for (const token of queryTokens) {
+      if (!candidate.includes(token)) return 0;
+    }
     return stableScore(60 - Math.min(candidate.length - query.length, 20) * 0.2);
   }
   return 0;
@@ -868,19 +849,20 @@ export function suggestBodySites(
     return [];
   }
 
+  const queryTokens = query.split(/\s+/).filter(token => token.length > 0);
   const ranked = new Map<string, BodySiteLookupResult>();
-  for (const candidate of collectBodySiteCandidates(options?.siteCodeMap)) {
-    const score = scoreCandidate(query, candidate.phrase);
+  for (const phrase of bodySitePhrases(options?.siteCodeMap)) {
+    const score = scoreCandidate(query, queryTokens, phrase);
     if (score <= 0) {
       continue;
     }
-    const resolved = resolveBodySitePhrase(candidate.phrase, options?.siteCodeMap, {
+    const resolved = resolveBodySitePhrase(phrase, options?.siteCodeMap, {
       bodySiteContext: options?.bodySiteContext
     });
     if (!resolved) {
       continue;
     }
-    const result = resultFromResolved(resolved, candidate.phrase, score);
+    const result = resultFromResolved(resolved, phrase, score);
     const key = resultKey(result);
     const existing = ranked.get(key);
     if (!existing || existing.score < result.score) {
@@ -906,14 +888,14 @@ export function listSupportedBodySiteText(
     return [];
   }
   const ranked = new Map<string, BodySiteLookupResult>();
-  for (const candidate of collectBodySiteCandidates(options?.siteCodeMap)) {
-    const resolved = resolveBodySitePhrase(candidate.phrase, options?.siteCodeMap, {
+  for (const phrase of bodySitePhrases(options?.siteCodeMap)) {
+    const resolved = resolveBodySitePhrase(phrase, options?.siteCodeMap, {
       bodySiteContext: options?.bodySiteContext
     });
     if (!resolved) {
       continue;
     }
-    const result = resultFromResolved(resolved, candidate.phrase, 100);
+    const result = resultFromResolved(resolved, phrase, 100);
     const key = resultKey(result);
     if (!ranked.has(key)) {
       ranked.set(key, result);

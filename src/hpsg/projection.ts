@@ -762,7 +762,7 @@ export function projectHpsgSignToState(
 
   if (dose && dose.attachmentClass !== "procedure") {
     state.selectedInstructionDoseBinding = dose.actionBinding;
-    if (selectedReviewOnlyFollowUp(sign.synsem, selectedActions))
+    if (selectedReviewOnlyFollowUp(sign, selectedActions))
       state.unresolvedFollowUpDose = true;
     const clinical = dose.clinicalQuantity;
     if (clinical) {
@@ -840,6 +840,14 @@ export function projectHpsgSignToState(
       const excessEvents = events && dailyEventCountConflict(schedule, code, schedule.when, schedule.timeOfDay);
       if (excessEvents || dailyClockCountConflict(schedule, code, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) {
         if (!schedule.timingCode) state.timingCode = code;
+        // Each displaced head keeps its measure in the selected wording.
+        // FHIR has just one repeat.offset and cannot distribute it differently.
+        if (excessEvents && schedule.offset === undefined) {
+          const event = sign.synsem.cont.eventSelections?.find(e => e.coordination === "conjunction" &&
+            e.daughters.every(d => d.quantity?.minutes !== undefined) &&
+            e.daughters.some(d => d.quantity?.minutes !== e.daughters[0].quantity?.minutes));
+          if (event) state.primaryClause.schedule!.timingText = event.sourceText;
+        }
         if (!excessEvents) state.warnings.push(
           "Unresolved schedule (frequency-clock-count-conflict). The clock times exceed the stated daily dose count. Confirm the times or daily count.");
         else state.warnings.push(schedule.timeOfDay?.length

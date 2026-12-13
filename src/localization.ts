@@ -181,10 +181,13 @@ export interface CourseLanguage {
   readonly exceptDates: string;
   readonly exceptWeekdays: string;
   readonly choicePrefix: string;
+  /** An unconditional choice can also apply within a branch. */
+  readonly sharedSelectionFor?: string;
   readonly stageSeparator: string;
   /** Contextual sequence wording; authored/custom text is never inflected. */
   sequentialPhase?(text: string, style: "short" | "long", generatedPrimary: boolean): string;
   readonly doseLabel: string;
+  readonly amountRoleNames?: Readonly<Record<"ordered" | "calculated", string>>;
   amountRoleLabel(kind: "dose" | "rate" | "rateRange", role: "ordered" | "calculated" | undefined, sourceRole: string): string;
   applicationSites(count: number): string;
   readonly rateLabel: string;

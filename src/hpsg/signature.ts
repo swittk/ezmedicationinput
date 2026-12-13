@@ -619,6 +619,13 @@ export interface HpsgClinicalAdjunctFeature {
   /** Day-domain meaning retained separately for typed anaphoric complements. */
   calendarDayCondition?: MedicationCondition;
   conditionTarget?: CanonicalClinicalAdjuncts["conditionTarget"];
+  /** A local exception selects one position inside this administration. */
+  excludedPosition?: {
+    range: TextRange;
+    text: string;
+    when: readonly EventTiming[];
+    clock?: { startHour: number; endHour: number };
+  };
   excludedDates?: string[];
   excludedWeekdays?: FhirDayOfWeek[];
   /** Actual connector daughter between adjacent authored instruction programs. */
@@ -970,10 +977,6 @@ export type HpsgMotherAcceptance = ((
   readonly improvesKnown?: (type: HpsgType, synsem: HpsgSynsem, consumed: number, score: number,
     evidenceCount: number, existing: HpsgSign) => boolean;
   readonly resolvesLocalJoins?: true;
-  /** The exact native rule and original daughters have reached the same
-   * construction after widening. False discharges a duplicate, undefined
-   * requests the ordinary derivation. */
-  readonly retained?: () => HpsgSign | false | undefined;
   /** Sibling forest alternatives may request the same local scope operation. */
   readonly sharedDaughterDemand?: true;
 };
@@ -985,6 +988,13 @@ export interface HpsgRestrictedProduction<TContext> {
   /** Native compose is a pure relation on the classified daughter nodes.
    * Its compiled edges may supply obligations between all live values. */
   nativeConstraintEdges?(context: TContext): boolean;
+  /** The staged production for these exact signs depends only on their
+   * content and fixed chart context, apart from mother admission. */
+  stableDaughters?(left: HpsgSign, right: HpsgSign): boolean;
+  /** A signed independent-scope witness separates this complete operand
+   * from its terminal input. Return false only for a source-owned port
+   * that this family's postposed scope cannot discharge; unknown is open. */
+  admitsSealedRight?(context: TContext, adjunct: HpsgSign): boolean;
   /** Each possible binary construction has a role bit. Native daughters
    * must share a possible construction in the indicated direction. */
   daughterRoles?(active: HpsgActiveConstraint): { left: number; right: number };
@@ -996,9 +1006,6 @@ export interface HpsgRestrictedProduction<TContext> {
     mother(active: HpsgActiveConstraint, left: number, right: number): number;
     incompatibleRight(left: number): number;
   };
-  /** Whether the current callable capabilities permit leaving unrelated partial
-   * deductions deferred after every complete dependency has been exhausted. */
-  canDeferPartial?(context: TContext): boolean;
   /** This constructed right operand can still combine with original
    * daughters but has no production accepting a constructed left operand. */
   needsNativeLeft?(right: HpsgSign): boolean;

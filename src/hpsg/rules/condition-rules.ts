@@ -1,5 +1,5 @@
 import { absorbsIndicationAndPredicate, prnAt } from "./prn-rules";
-import { canPlanNativeUnification, nativeDependencyOptions } from "../native-unification-context";
+import { canPlanNativeUnification } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
@@ -31,7 +31,7 @@ import { actionArgumentSpan, prepareInstructionCandidates } from "../procedural-
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, DOSE_INTERVAL_DETERMINERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../../maps";
-import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
+import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type MedicationDoseSlotEventSelection, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
@@ -828,6 +828,16 @@ function withholdingDoseTarget(
     // Keep each quantity with its own slot's clock/site qualifiers even when
     // HOLD has no independent Amount valence.
     let amount = span.allowsSite ? amountAt(start) : undefined;
+    // A complete quantity Object is the amount of the same Action as
+    // its Time complements. A separate unqualified slot would also
+    // withhold that amount at every other clock.
+    if (amount?.quantity && amount.span?.start === span.start && amount.span.end === span.end &&
+        nominalSpans.length > 1 &&
+        !nominalSpans.some(other => other !== span &&
+          (other.allowsSite || other.start < span.end && other.end > span.start))) {
+      target.dose = amount.quantity;
+      continue;
+    }
     for (let index = start; index < end; index++) {
       const token = context.tokens[index];
       if (amount?.span && token.sourceStart >= amount.span.end) amount = amountAt(index);
@@ -1101,6 +1111,32 @@ export function weekdayComplementReferenceLexicalRule(): HpsgLexicalRule<HpsgCla
   });
 }
 
+/** The event in a complete dose nominal belongs to the exclusion, even
+ * when that event can otherwise begin the next positive cadence. */
+function excludedDoseNominal(
+  context: HpsgClauseContext, start: number, afterCue: number, end: number
+): HpsgSign | undefined {
+  const nominal = overlappingAvailableTokens(context, afterCue, end);
+  if (!nominal.length || nominal[0].sourceStart < afterCue) return;
+  const words = nominal.map(token => normalizeTokenLower(token));
+  const selected: MedicationDoseSlotEventSelection = {};
+  if (medicationDoseSlotNominalEnd(words, context.options, true, selected) !== words.length ||
+      !selected.timing || selected.restrictive) return;
+  const event = selected.timing;
+  const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
+    .find(([relation]) => relation === selected.relation)?.[1].get(event);
+  if (selected.relation && !governed) return;
+  const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
+  const clock = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+  const range = { start, end: nominal[nominal.length - 1].sourceEnd };
+  const rule = "hpsg.lex.clinical.excluded-dose";
+  return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
+    excludedPosition: { range, text: context.state.input.slice(range.start, range.end),
+      when: exact ? [exact] : doseTargetEventFamily(event), clock },
+    localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
+  });
+}
+
 /** A withholding action can exclude calendar members for its selected dose
  * noun. The registered action, target NP and temporal argument already own
  * their meanings; a calendar exclusion must not apply to unrelated slots.
@@ -1167,6 +1203,10 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       if (prefix) { scopeEnd = prefixEnd; exclusion = prefix; }
     }
     if (!exclusion) {
+      if (cadenceBoundary !== undefined) {
+        const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd, durationBoundary ?? clauseEnd);
+        if (slot) return [slot];
+      }
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before
       // falling back to source-only unknown-calendar preservation.
@@ -1359,7 +1399,7 @@ export function conditionLexicalRule(
     const intrinsic = alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
     const primary = intrinsic.length ? intrinsic.filter(sign =>
       (intrinsic.length < 2 || !absorbsGuardedRate(context, sign, intrinsic) &&
-        !(splitsMeasurementUnit(context, sign, intrinsic) && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))) &&
+        !(splitsMeasurementUnit(context, sign, intrinsic) && canPlanNativeUnification(context.deps))) &&
       !absorbsIndicationAndPredicate(context, sign)) : intrinsic;
     const next = nextLexicalRule?.match(context, start);
     // Clinical guards are already among the intrinsic candidates. The only

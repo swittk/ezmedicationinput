@@ -280,3 +280,28 @@ it("partitions a weekday hold only when both its time and its day intersect the 
     }
   }
 });
+
+it("keeps a single held weekday with the measured event after a daily application", () => {
+  const source = "Apply 2 g to the knee every day. Take 2 capsules at noon on Tuesdays and Thursdays, hold the noon dose on Tuesday.";
+  for (const dosage of views(source)) {
+    const week = nextDueDosesDetailed(dosage, { ...query, eventClock: { ...query.eventClock, NOON: "12:00" } })
+      .filter(d => d.time < "2027-01-11");
+    expect(week.filter(d => d.administration.amounts?.[0].quantity?.unit === "g")).toHaveLength(7);
+    const oral = week.filter(d => d.administration.amounts?.[0].quantity?.unit === "cap");
+    expect(oral.map(d => d.time)).toEqual(["2027-01-07T12:00:00+00:00"]);
+    expect(oral[0].administration.amounts?.[0].quantity?.value).toBe(2);
+  }
+});
+
+it("keeps an untimed procedure on the one remaining weekday dose", () => {
+  const source = "Wash your hands. Take 2 capsules in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "wash")?.sourceText)
+      .toBe("Wash your hands");
+    expect(nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11").map(d => d.time))
+      .toEqual(["2027-01-07T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 2, unit: "cap" });
+  }
+});

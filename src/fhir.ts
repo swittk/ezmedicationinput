@@ -36,6 +36,7 @@ import {
   buildTranslationPrimitiveElement,
   cloneExtensions,
   clonePrimitiveElement,
+  firstTranslationContent,
   getPrimitiveTranslation,
   getPrimitiveTranslations,
   mergeTranslationPrimitiveElement
@@ -1599,15 +1600,48 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const coding = selectFirstCodingWithCode(concept);
   const system = codingSystemWithSnomedDefault(coding);
   const authoredText = concept.text?.trim() || coding?.display?.trim();
-  const fallback = defaultSymptomTextTranslations(system, coding?.code, authoredText);
-  const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
+  // A translation-only primitive can be the sole authored name. A stock
+  // finding cannot translate a qualification carried only on that primitive.
+  const stock = defaultSymptomTextTranslations(system, coding?.code, authoredText);
+  const independent = (text: string) => !stock || defaultSymptomTextTranslations(system, coding?.code, text) !== stock;
+  const generic = stock && stock === defaultSymptomTextTranslations(system, coding?.code, undefined);
+  // An ordinary translation of a coding is not a new concept label. With
+  // a stock scalar, replace it only when the concept primitive expands the
+  // named finding itself. Preserve regional synonyms and Coding translations.
+  const expandsFinding = (text: string) => {
+    if (!stock || !independent(text)) return false;
+    const label = normalizeSymptomKey(text);
+    return [authoredText, ...Object.keys(stock).map(locale => stock[locale])].some(name => {
+      if (!name) return false;
+      const head = normalizeSymptomKey(name);
+      return label.length > head.length && label.startsWith(head);
+    });
+  };
+  const companion = !authoredText ? firstTranslationContent(concept._text, independent) ??
+    firstTranslationContent(coding?._display, independent) :
+    generic ? firstTranslationContent(concept._text, expandsFinding) : undefined;
+  const i18n = codeableConceptTranslationI18n(concept, coding, companion ? undefined : stock);
+  if (companion) {
+    // Either primitive may repeat the broad code while the other locale
+    // qualifies the finding. Keep the usual concept-before-display priority.
+    const complete = (translations?: Record<string, string>) => {
+      let labels: Record<string, string> | undefined;
+      for (const locale in translations) {
+        const label = translations[locale];
+        if (independent(label)) (labels ??= {})[locale] = label;
+      }
+      return labels;
+    };
+    i18n.text = withTranslationFallback(complete(i18n.text), withTranslationFallback(complete(i18n.display),
+      defaultSymptomTextTranslations(system, coding?.code, companion)));
+  }
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   const source = concept.extension?.find(field => field.url === PRN_PREDICATE_EXTENSION_URL);
   const nested = source && cloneExtensions([source])?.[0];
   const predicate = nested && parseConditionExtension(nested);
   return {
     ...(predicate && "role" in predicate ? { predicate } : {}),
-    text: concept.text,
+    text: companion || concept.text,
     i18n: i18n.text,
     spatialRelation,
     triggerPhase: parsePrnTriggerPhase(concept),
@@ -2703,9 +2737,7 @@ export function deserializeCanonicalContext(
             system: coding.system,
             _system: clonePrimitiveElement(coding._system),
             version: coding.version,
-            ...(coding._display && coding.system &&
-              getMedicationInstructionConcept(coding.code, coding.system)?.role === "time"
-              ? { _display: clonePrimitiveElement(coding._display) } : {})
+            ...(coding._display ? { _display: clonePrimitiveElement(coding._display) } : {})
           }
           : undefined,
         frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined
