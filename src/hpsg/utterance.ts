@@ -2620,7 +2620,7 @@ function shareSchedule(
   if (!schedule || !hasScheduleKeys(schedule, keys) || hasScheduleKeys(target.synsem.head.schedule, keys) ||
       keys === CADENCE && target.synsem.valence.temporal?.singleDayOnset &&
         target.synsem.head.schedule?.timingReference !== "previous") return target;
-  if (keys === COURSE && successorOwnsCourse(target.synsem, donor.synsem, donor.synsem)) return target;
+  if (keys === COURSE && successorOwnsCourse(target.synsem, donor.synsem, donor.synsem, context)) return target;
   const original = memberSigns.get(target)!, source = memberSigns.get(donor)!;
   let sharesTime = false;
   for (const key of keys) if ((CONTINUATION_TIME as readonly SharedScheduleKey[]).indexOf(key) >= 0) {
@@ -2889,12 +2889,23 @@ function measuredSuccessorOfImmediate(left: HpsgSynsem, right: HpsgSynsem): Text
 
 /** A course after a new measured administration cannot turn its
  * preceding Immediate point into a course. Check the same selected
- * duration both inside the right clause and as a trailing adjunct. */
-function successorOwnsCourse(initial: HpsgSynsem, successor: HpsgSynsem, time: HpsgSynsem): boolean {
-  const durations = time.valence.temporal?.durations;
-  if (!durations?.length || time.head.schedule?.attachmentClass === "procedure") return false;
+ * duration or start inside the right clause and as a trailing adjunct. */
+function successorOwnsCourse(
+  initial: HpsgSynsem, successor: HpsgSynsem, time: HpsgSynsem, context: HpsgClauseContext
+): boolean {
+  const durations = time.valence.temporal?.durations, schedule = time.head.schedule;
+  if (!durations?.length && !schedule?.boundsStart || schedule?.attachmentClass === "procedure") return false;
   const amount = measuredSuccessorOfImmediate(initial, successor);
-  return !!amount && durations.some(duration => amount.end <= duration.sourceRange.start);
+  if (!amount) return false;
+  if (durations?.some(duration => amount.end <= duration.sourceRange.start)) return true;
+  if (!schedule?.boundsStart) return false;
+  // Only the selected onset can locate the boundary. A later Clock
+  // or cadence is not evidence of a locally authored start.
+  for (const date of context.dateSpans) {
+    if (date.start < amount.end || date.relation !== "start-inclusive" && date.relation !== "start-exclusive") continue;
+    if (schedule.sourceRanges?.some(r => r.start === date.start && r.end === date.end)) return true;
+  }
+  return false;
 }
 
 /** A repeated lexical Method has a new source identity; an inherited head
@@ -13502,7 +13513,7 @@ function postposedAdjunctHasLocalTiming(
     if ((adjunct.synsem.head.schedule || adjunct.synsem.valence.prn?.enabled ||
          adjunct.synsem.valence.instructionCondition?.predicate) && timedRepeatProcedure(prior.synsem)) return true;
   }
-  if (successorOwnsCourse(prior.synsem, adjacent.synsem, adjunct.synsem)) return true;
+  if (successorOwnsCourse(prior.synsem, adjacent.synsem, adjunct.synsem, context)) return true;
   // The Repeat branch owns its trailing predicate, delay and
   // occurrence maximum, including after its cadence has closed.
   if (prior.choice && adjacent.choice && (selectedOccurrenceCount(adjunct) || adjunct.synsem.valence.relativeInterval ||

@@ -1254,11 +1254,12 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (!members.length || members[members.length - 1].sourceEnd > match.end) return [];
 
-    // An unresolved event supplies no eligible days. A bound before
-    // a trailing indication must stay on that same recipient too.
-    // Keep the earlier frequency for review without scheduling it.
+    // An unresolved event or start supplies no eligible first day.
+    // A bare end can leave the preceding cadence as an editable
+    // suggestion. Before an indication it must retain that recipient.
     const edge = start + members.length;
-    if (match.unresolved && match.relation !== "event" && !(edge < context.limit &&
+    const endBound = match.relation === "end-inclusive" || match.relation === "end-exclusive";
+    if (match.unresolved && endBound && !(edge < context.limit &&
         (isExplicitPrnClauseLead(context.tokens, edge) || repeatPurposeAt(context.tokens, edge) ||
           isAdviceConditionCue(normalizeTokenLower(context.tokens[edge]))))) return [];
     const schedule: HpsgScheduleFeature | undefined = match.unresolved
