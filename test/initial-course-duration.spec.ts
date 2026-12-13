@@ -394,3 +394,36 @@ it.each([
     expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(count);
   }
 });
+
+it.each([
+  ["Week 1 take 1 tablet daily, week 2 take 2 tablets daily", ["09:00"], [1, 2]],
+  ["Week 1 take 1 tablet daily; week 2 take 2 tablets daily", ["09:00"], [1, 2]],
+  ["สัปดาห์ที่ 1 กินครึ่งเม็ดเวลา 07:00 และ 19:00 สัปดาห์ที่ 2 กิน 1 เม็ดเวลา 07:00 และ 19:00",
+    ["07:00", "19:00"], [0.5, 1]]
+] as const)("keeps each numbered week and its own clock times in %s", (source, clocks, amounts) => {
+  const parsed = parseSig(source, undefined);
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages.map(stage => stage.administrations.map(row => row.amounts?.[0].quantity?.value)))
+      .toEqual([[amounts[0]], [amounts[1]]]);
+    const due = nextDueDosesDetailed(dosage, { ...query, limit: 40 });
+    const expected: string[] = [];
+    for (let day = 1; day <= 14; day++) {
+      for (const clock of clocks) expected.push("2027-01-" + (day < 10 ? "0" : "") + day + "T" + clock + ":00+00:00");
+    }
+    expect(due.map(event => event.time)).toEqual(expected);
+    for (const [durationValue, total] of [[4, 4], [7, 7], [8, 9], [14, 21], [21, 21]]) {
+      expect(calculateTotalUnits({ ...query, durationValue, dosage }).totalUnits).toBe(total);
+    }
+  }
+});
+
+it("keeps an explicitly open final week anchored to day eight", () => {
+  for (const view of views("Week 1 take 1 tablet daily, week 2 and onwards take 2 tablets daily")) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    for (const [durationValue, total] of [[7, 7], [8, 9], [14, 21], [21, 35]]) {
+      expect(calculateTotalUnits({ ...query, dosage, durationValue }).totalUnits).toBe(total);
+    }
+  }
+});
