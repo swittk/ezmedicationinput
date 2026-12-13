@@ -262,6 +262,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   const members: Administration[] = [];
   let independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
   let mixed = false, groupedCalendar = false, partition = false, sharedAmount = false;
+  let openCourse: HpsgSign | undefined;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   function opensMember(start: number): boolean {
     return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit);
@@ -301,6 +302,14 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       const offset = unify && dose && !time && actual?.synsem.head.dose && !actual.synsem.head.dose.unit &&
         row.find(d => d.sign?.type === "event-measure-sign")?.sign;
       if (offset) actual = measuredActivity(context, starts, offset) ?? actual;
+      // Within a choice the last measured Day can take a Course
+      // before or after it joins the alternatives. Keep both edges
+      // live. Additive lists retain their normal parallel bounds.
+      if (!time && days && dose && !bounded && !duration && !partition &&
+          (mixed || relation === "alternative") && actual?.synsem.head.schedule?.duration) {
+        time = member.daughters.find(d => d.synsem.head.schedule?.dayOfWeek?.length);
+        if (time) openCourse = actual;
+      }
       if (time && dose && (actual?.synsem.head.method || actual?.synsem.head.dose?.unit)) break;
       // Once an independent Measure and Time are present a new temporal
       // dimension may scope over the entire coordination. Keep its own
@@ -572,7 +581,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   if (partition && members.some((m, i) => m.antecedent || m.openSite ||
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
       m.link === "coordination" && members[i + 1]?.link === "alternative")) return;
-  return { members, relation, mixed, partition, sharedAmount, end: at };
+  const openAttachments = sharedAmount || openCourse?.span.start === at;
+  return { members, relation, mixed, partition, openAttachments, end: at };
 }
 
 /** A signed Site argument identifies its own application even when
@@ -1172,10 +1182,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
     continuationStarts = snapshot;
   }
-  // A coordination containing both shared and independent Amounts
-  // can first close at either an Amount or a Time. An ensuing Day and
-  // Course may then modify the local predicate or the coordination.
-  const attachments = lexical?.sharedAmount ? new Map<number, Administration>() : undefined;
+  // An elided Amount or a Course following a choice can leave
+  // both an Amount and a Time available for further attachment.
+  const attachments = lexical?.openAttachments ? new Map<number, Administration>() : undefined;
   const competing = !!closed && members.some(m => m.openSite);
   // Sharing one Amount does not open every other predicate. A measured
   // command with all its own daughters can supply a local operand. Keep
@@ -2040,14 +2049,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (tail) {
         if (partition && tail.programEnd && right.span.end < tail.programEnd) return false;
         if (attachments && (right.span.end <= tail.end || tail === final)) {
-          // The marker takes the signed Time. A Site between its Amount
-          // and Time can instead head the remaining nominal, including
-          // its own preposition. Keep both scopes of a following Course.
+          // The marker can take the signed Time or its measured head
+          // before a Day. A Site can also head the remaining nominal,
+          // including its own preposition. Keep both scopes of a Course.
           if (split >= tail.end || (domain.provisional || terminal) && independentOperand(tail) &&
               left === tail.marker && right.span.end >= tail.end) return true;
           const edge = split === tail.start ? right.span.end : split;
           const time = tail.time!;
           if (edge === time.span.end ||
+              time.synsem.head.schedule?.dayOfWeek?.length &&
+                tail.daughters.some(d => d.synsem.head.dose?.actionBinding && d.span.end === edge) ||
               edge > tail.end && time.span.end === tail.end && !time.synsem.head.schedule?.dayOfWeek) return true;
           return (split === tail.start || right.span.end >= time.span.end) && tail.daughters.some(d =>
             d.synsem.valence.site && edge >= d.span.start && edge < d.span.end);
