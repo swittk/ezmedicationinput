@@ -161,3 +161,38 @@ it("binds the activity to the prohibited action preceding two alternative Sites"
     }
   }
 });
+
+it("keeps separately timed conjuncts with their own application under a registered action adapter", () => {
+  const original = getInstructionActionLocaleAdapter("en");
+  registerInstructionActionLocaleAdapter({
+    ...original,
+    bodySiteObject(features) {
+      return original.bodySiteObject!(features);
+    }
+  });
+  try {
+    const result = parseSig("Pour 2 mL into the palm; wash the face after use and clean the arm before use " +
+      "and apply to the wound after use or apply to the scalp before use", { locale: "en" });
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+      toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+      const [prep, actions, wound, scalp] = importCanonicalCourse(JSON.parse(JSON.stringify(view)))
+        .stages[0].administrations;
+      expect(prep.amounts?.[0]?.quantity?.value).toBe(2);
+      expect(prep.choice).toBeUndefined();
+      expect([actions, wound, scalp].map(row => [row.target?.text,
+        row.schedule?.recurrence?.activityTiming?.[0]?.relation])).toEqual([
+        ["face", "after"], ["wound", "after"], ["scalp", "before"]
+      ]);
+      const graph = actions.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["wash", "clean"]);
+      expect(graph?.actions[1].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before" }));
+      expect(wound.choice?.branchId).toBeTruthy();
+      expect(actions.choice?.branchId).toBe(wound.choice?.branchId);
+      expect(wound.choice?.groupId).toBe(scalp.choice?.groupId);
+      expect(scalp.choice?.branchId).not.toBe(wound.choice?.branchId);
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+});
