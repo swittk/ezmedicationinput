@@ -1016,7 +1016,7 @@ describe("FULL621209 selected Time and complement preservation", () => {
         expect(nextDueDoses(input, query)).toEqual([]);
         expect(nextDueDosesDetailed(input, query)).toEqual([]);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
-          .toMatchObject({ totalUnits: 1, unit: "g" });
+          .toMatchObject({ totalUnits: 1, unit: "g", quantityKind: "maximum" });
         expect(input).toStrictEqual(before);
       }
     });
@@ -3707,6 +3707,11 @@ describe("A measured prohibition owns its local cadence", () => {
   ] as const)("retains the independent administration and limits in %s", (source, total) => {
     const parsed = parseSig(source);
     for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      if (source === "Take 1 tablet every 8 hours as needed for pain. Do not exceed 3 tablets in 24 hours.") {
+        expect(importCanonicalCourse(dosage).stages[0].administrations[0].limits).toMatchObject([{
+          scope: "period", amount: { value: 3, unit: "tab" }, period: { value: 24, unit: "h" }
+        }]);
+      }
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
       if (source === "Take 1 tablet twice daily. Do not exceed 2 tablets per day.") {
         const member = importCanonicalCourse(dosage).stages[0].administrations[0];

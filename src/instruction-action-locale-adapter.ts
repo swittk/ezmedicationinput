@@ -1304,7 +1304,8 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
     return c.time;
   }
-  if (selected?.role === AdviceArgumentRole.Time && !selected.quantity && !selected.normalized &&
+  if (selected?.role === AdviceArgumentRole.Time && !selected.quantity &&
+      (!selected.normalized || CLOCK_ARGUMENT.test(selected.normalized) && selected.text !== selected.normalized) &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const wording = localizedValue(selected.i18n, c.locale) ?? selected.text;
     const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? c.locale);
@@ -1314,12 +1315,15 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       const anchorStart = duration.end + 1;
       const event = eventTimingExpressionAt(context.tokens, anchorStart);
       const clock = event ? undefined : parseClockAt(context.tokens, anchorStart);
-      if ((event || clock) && anchorStart + (event?.length ?? clock!.tokens.length) === context.limit) {
+      // A text-only range may qualify a structured clock. Retain it
+      // only when the complete wording names that very same clock.
+      if ((event || clock) && (!selected.normalized || clock?.value === selected.normalized) &&
+          anchorStart + (event?.length ?? clock!.tokens.length) === context.limit) {
         if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
         return wording;
       }
     }
-    const relative = eventRelativeTimeAt(context, 0);
+    const relative = selected.normalized ? undefined : eventRelativeTimeAt(context, 0);
     if (relative?.relation === relation) {
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return wording;

@@ -3767,8 +3767,9 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
 }
 
 /** A whole predicate label cannot cover an independently qualified edge. */
-export function selectedCompoundConditionWording(relation: CanonicalInstructionRelation, sourceLocale: string) {
-  const node = retainedCompoundWording(relation.condition, sourceLocale);
+export function selectedCompoundConditionWording(relation: CanonicalInstructionRelation) {
+  const condition = relation.condition;
+  const node = condition && "operator" in condition ? condition.text?.trim() : undefined;
   if (!node || !relation.text) return node;
   const body = conditionRelationBody(relation.text, relation.kind);
   return body && (node === body || extendsInstructionWording(node, body)) ? node : undefined;
@@ -3784,8 +3785,12 @@ function localizeConditionRelationText(
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Prefer the complete node wording when the edge names just its prefix.
   // Independently qualified edge text remains authoritative.
-  const compound = selectedInlineBody === undefined && selectedCompoundConditionWording(relation, sourceLocale);
-  const translated = compound && compoundWordingTranslation(relation.condition, targetLocale);
+  // A supplied translation can own the whole parent even when the
+  // operands exhaust its source wording. Without one, keep only a
+  // parent that contributes wording beyond the typed operands.
+  const parent = selectedInlineBody === undefined && selectedCompoundConditionWording(relation);
+  const translated = parent && compoundWordingTranslation(relation.condition, targetLocale);
+  const compound = parent && (translated ? parent : retainedCompoundWording(relation.condition, sourceLocale));
   let text = compound ? targetAdapter.joinConditionLead(
     localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, translated || compound)
     : selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")

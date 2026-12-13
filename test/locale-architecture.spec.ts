@@ -6207,6 +6207,7 @@ describe("requested language and grammar of as-needed reasons", () => {
     expect(label).toContain(expected);
     expect(hasUntranslatedText(course, "th")).toBe(missing);
     expect(label).toMatch(new RegExp("ใช้เมื่อ\\s*" + expected, "u"));
+    expect(label).toBe("ใช้ครั้งละ 1 เม็ด ใช้เมื่อ" + expected + ".");
   });
 
   it("selects a compatible concept before a parent Coding translation", () => {

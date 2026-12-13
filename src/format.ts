@@ -79,14 +79,24 @@ export function methodTextWording(
     };
     const selected = getPrimitiveTranslation(method._text, locale, qualified);
     if (selected) return { text: selected };
-    // A different language's bare verb is not a qualification. Only
-    // retain a phrase that extends this method's current action head.
+    // Placement can precede the verb. Keep the current action at a word
+    // boundary so an unrelated label cannot restore an edited method.
     const source = firstTranslationContent(method._text, label => {
       if (!qualified(label)) return false;
-      if (extendsInstructionWording(label, method.text!.trim()) || extendsInstructionWording(label, action.display)) return true;
-      for (const alias of action.aliases ?? []) if (extendsInstructionWording(label, alias)) return true;
-      for (const alias of flattenLocaleAliases(action.localeAliases)) if (extendsInstructionWording(label, alias)) return true;
-      for (const locale in action.i18n) if (extendsInstructionWording(label, action.i18n[locale])) return true;
+      const lower = label.toLowerCase();
+      const includesHead = (head: string) => {
+        if (!head) return false;
+        const key = head.toLowerCase();
+        for (let i = lower.indexOf(key); i >= 0; i = lower.indexOf(key, i + 1)) {
+          if (i && !/[\s,;:()]/u.test(label[i - 1])) continue;
+          if (i + head.length === label.length || extendsInstructionWording(label.slice(i), head)) return true;
+        }
+        return false;
+      };
+      if (includesHead(method.text!.trim()) || includesHead(action.display)) return true;
+      for (const alias of action.aliases ?? []) if (includesHead(alias)) return true;
+      for (const alias of flattenLocaleAliases(action.localeAliases)) if (includesHead(alias)) return true;
+      for (const locale in action.i18n) if (includesHead(action.i18n[locale])) return true;
       return false;
     });
     if (source) return { text: source, retained: true };
@@ -192,6 +202,16 @@ export function alternativeClockTimes(schedule: CanonicalScheduleExpr, asNeeded?
       schedule.timingCode === "QD" && (schedule.frequency ?? 1) === 1 && (schedule.period ?? 1) === 1 &&
       (schedule.periodUnit ?? FhirPeriodUnit.Day) === FhirPeriodUnit.Day) &&
     (schedule.frequencyMax ?? 1) === 1 && (schedule.periodMax ?? 1) === 1;
+}
+
+/** The clocks on each eligible weekday draw from one fixed weekly count. */
+export function sharesWeeklyPositions(schedule: CanonicalScheduleExpr | undefined): boolean {
+  if (!schedule || schedule.periodUnit !== FhirPeriodUnit.Week || schedule.frequencyWithinDay) return false;
+  const { period, frequency, frequencyMax, periodMax, dayOfWeek, timeOfDay } = schedule;
+  return period !== undefined && period > 0 && Number.isInteger(period) && (periodMax ?? period) === period &&
+    frequency !== undefined && frequency > 1 && Number.isInteger(frequency) && (frequencyMax ?? frequency) === frequency &&
+    !!dayOfWeek && dayOfWeek.length > 1 && !!timeOfDay && timeOfDay.length > 1 &&
+    frequency < period * dayOfWeek.length * timeOfDay.length;
 }
 
 export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {

@@ -176,15 +176,28 @@ export function routeDisplayForFormat(
   const coding = routeCodingForDisplay(route.coding, locale);
   // A clinic identifier supplies no standard code. An exact display match
   // still identifies generic wording for this route, without recoding it.
-  const labelCode = code ?? (coding?.display
+  let labelCode = code ?? (coding?.display
     ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code : undefined);
+  // A qualified clinic label may have only a stock translation. Use it
+  // to classify wording, without assigning a standard code to the order.
+  if (!labelCode && translated && coding?.display) {
+    const key = normalizeLoosePhraseKey(translated);
+    labelCode = DEFAULT_ROUTE_SYNONYMS[key]?.code;
+    if (!labelCode) for (const route in lexicalVocabulary.routeLexicon.labels) {
+      if (stockRouteLabel(route as RouteCode, key)) {
+        labelCode = route as RouteCode;
+        break;
+      }
+    }
+  }
   if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
   if (!code && labelCode) {
     const specific = routePrimitiveQualification(route.text, route._text, labelCode);
     if (specific) return { codingDisplay: specific };
   }
   if (!code && labelCode && translated !== undefined) {
-    const retained = retainedRouteQualification(route.coding, labelCode, locale, route.text, hasNativeRouteWording);
+    const separateText = route.text === coding?.display ? undefined : route.text;
+    const retained = retainedRouteQualification(route.coding, labelCode, locale, separateText, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.translated ? retained.text : translated + " (" + retained.text + ")" };
     if (!route.text || stockRouteLabel(labelCode, route.text)) return translated;
   }

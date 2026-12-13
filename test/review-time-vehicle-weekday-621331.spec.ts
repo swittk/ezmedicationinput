@@ -4512,6 +4512,7 @@ describe("Selected Call and Drive qualifiers across instruction views", () => {
         expect.soft(text, label).toContain(label);
         expect.soft(text, label).toContain(trigger);
         expect.soft(text.match(/เวียนศีรษะ/gu)).toHaveLength(1);
+        expect.soft([call + trigger + ".", call + " (" + trigger + ")."]).toContain(text);
       }
     }
   });

@@ -786,5 +786,10 @@ function inferredBodySiteTargetCount(
   if (count !== undefined || typeof site === "string") return count;
   // A compatible anatomical refinement can retain the selected coding's
   // laterality even when its more specific label has no vocabulary count.
-  return bodySiteCodingTargetCount(coding);
+  const intrinsic = bodySiteCodingTargetCount(coding);
+  if (intrinsic || site.text || !text || text !== coding?.display?.trim()) return intrinsic;
+  // A paired alias can share a singular code. Its placement wording is
+  // not part of the registered anatomy but must stay in the visible label.
+  if (codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;
+  return bodySiteWordingIncludesTarget(text, { code: coding.code }, undefined, 2) ? 2 : undefined;
 }

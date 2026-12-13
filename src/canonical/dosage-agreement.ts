@@ -561,6 +561,16 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               x?.restrictions?.length || y?.restrictions?.length)
             return !!state && uncertain(state, path, a, b, "uncompared-modifier");
         }
+        // A broad finding can carry the only side or placement in its
+        // display. Observation keys were already checked above.
+        if ((a.finding || b.finding) && (!state || state.policy.unknownContent === "indeterminate")) {
+          const left = first?.display?.trim(), right = second?.display?.trim();
+          if (left !== right && (left && left !== a.name || right && right !== b.name)) {
+            const known = resolveWholePrnSymptom(left || a.name);
+            if (!known?.text || known.text !== resolveWholePrnSymptom(right || b.name)?.text)
+              return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+          }
+        }
         return sameSelectedStateWording(a, b, state, path);
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));

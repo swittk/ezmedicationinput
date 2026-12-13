@@ -2176,6 +2176,10 @@ function courseChoiceLabels(
   return { labels, labelIndex };
 }
 
+function rateUnit(measure: (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined, locale?: string): string | undefined {
+  return measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? measure?.code;
+}
+
 /** Add only the separate terms that this amount supplies. The primary
  * dose and its live wording are already owned by the clause. */
 function appendRateAndExpressions(
@@ -2193,8 +2197,7 @@ function appendRateAndExpressions(
   // without introducing invalid R5 dose/rate choices.
   if (amount.rate) {
     const rate = amount.rate;
-    const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ??
-      firstTranslationContent((rate as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit) ?? rate.code;
+    const unit = rateUnit(rate, environment.locale);
     if (rate.value !== undefined || rate.unit || rate.code || unit) expressions.push(
       amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
         (rate.value === undefined
@@ -2205,8 +2208,8 @@ function appendRateAndExpressions(
   }
   const numerator = amount.rateRatio?.numerator;
   const denominator = amount.rateRatio?.denominator;
-  const numeratorUnit = measureUnitTranslation(numerator, environment.locale) ?? numerator?.unit ?? numerator?.code;
-  const denominatorUnit = measureUnitTranslation(denominator, environment.locale) ?? denominator?.unit ?? denominator?.code;
+  const numeratorUnit = rateUnit(numerator, environment.locale);
+  const denominatorUnit = rateUnit(denominator, environment.locale);
   // The existing carrier quantity belongs to the first dose/rate entry.
   const carrierMaterial = amountIndex === 0
     ? component.syntax?.clinicalQuantity?.carrierMaterial?.text : undefined;
@@ -2618,7 +2621,10 @@ function formatCourseStages(
           if (deferredDirections?.authoredPrimary) generatedPrimary = false;
           if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
-          if (sharedAmountLabel) body = sharedAmountLabel + " (" + body + ")";
+          if (sharedAmountLabel) {
+            generatedPrimary = false;
+            body = sharedAmountLabel + " (" + body + ")";
+          }
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
           if (independentAdvice?.additional) body = joinGeneratedClauses([body, independentAdvice.additional]);

@@ -2795,6 +2795,9 @@ describe("Selected clock and repeat boundaries", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toMatch(/1 drop[^.]*right eye/i);
       expect(en.slice(en.indexOf("2 drops"))).toContain(site);
+      expect(now.target).toMatchObject({ text: "right eye", coding: [{ code: "1290032005" }] });
+      expect(repeat.target).toMatchObject({ text: site, coding: [{ code: site === "left eye" ? "1290031003" : "1290032005" }] });
+      expect(en).toBe("Instill 1 drop immediately in the right eye. Then instill 2 drops every 8 hours in the " + site + ".");
     }
   });
 
@@ -2947,6 +2950,7 @@ describe("Independent component timing and supplied wording", () => {
       expect(visit.onsetReference).toBeUndefined();
       expect(visit.schedule?.explicitEvents).toEqual(["2027-01-10"]);
       expect(visit.amounts?.[0].quantity?.value).toBe(3);
+      expect(visit.schedule?.recurrence?.clocks).toEqual(["07:00:00"]);
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text).toContain("2 days after the end of the previous phase");
       expect(text).toContain("end of dialysis");
@@ -3570,6 +3574,25 @@ describe("Independent administration facts in bilingual previews", () => {
         expect(hasUntranslatedText(input, "th")).toBe(false);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 2, unit: "g" });
+      }
+    }
+  });
+
+  it("counts both soles independently of a placement restriction on the shared code", () => {
+    const display = "Both soles (avoiding broken skin)";
+    const site = { coding: [{ system, code: "731075006", display }] };
+    for (const [unit, perTarget] of [["spray", true], ["spray", false], ["g", false]] as const) {
+      const row = { site, doseAndRate: [{ doseQuantity: { value: 1, unit } }],
+        modifierExtension: perTarget ? [{
+          url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target"
+        }] : undefined,
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } };
+      const wire = { step: [{ component: [{ ...row, site: { concept: site } }] }] };
+      for (const input of [fresh(row), fresh(wire), importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].targetCount).toBe(2);
+        expect(fmt(input, "en").match(/avoiding broken skin/giu)).toHaveLength(1);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: perTarget ? 4 : 2, unit });
       }
     }
   });

@@ -3058,9 +3058,9 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       else {
         const span = { start: c.duration.span.start, end: time.argument.span.end };
         const text = c.input.slice(span.start - c.offset, span.end - c.offset);
-        time.argument = !c.duration.quantity && time.otherLimits
-          ? { role: AdviceArgumentRole.Time, relation: measuredRelation, text, span }
-          : { ...time.argument, text, span };
+        // A mixed-unit lead has no single quantity, but the selected
+        // clock remains structured just like the subsequent limits.
+        time.argument = { ...time.argument, text, span };
       }
       time.start = start;
     } else if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&

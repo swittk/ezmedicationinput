@@ -701,8 +701,12 @@ function thaiDigitClockAt(
   return { clock, suffix, end: end + 1 };
 }
 
-function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): readonly LexToken[] {
-  const hasDigitClock = input.includes(":") || /[๐-๙]/u.test(input) && input.includes(".");
+function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, clockSuffixProbe: boolean): readonly LexToken[] {
+  if (!tokens.length) return tokens;
+  // Repeated suffix probes own only this operand. Keep the original
+  // source and absolute offsets for constructing the selected tokens.
+  const window = clockSuffixProbe ? input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd) : input;
+  const hasDigitClock = window.includes(":") || /[๐-๙]/u.test(window) && window.includes(".");
   if (hasDigitClock) tokens = splitThaiClockConnectors(tokens, input);
   let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {
@@ -1267,7 +1271,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   const dateBounded = !clockSuffixProbe && /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
     ? splitTokensAtRecognizedThaiDateBoundaries(tokens, input, { locale: "th" })
     : tokens;
-  const prepared = splitThaiGrammarPrefixTokens(splitThaiQuantityTokens(dateBounded, input));
+  const prepared = splitThaiGrammarPrefixTokens(splitThaiQuantityTokens(dateBounded, input, clockSuffixProbe));
   const normalized: LexToken[] = [];
   let cursor = 0;
 

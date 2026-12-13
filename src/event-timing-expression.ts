@@ -19,6 +19,7 @@ export interface MedicationDoseSlotEventSelection {
   timing?: EventTiming;
   restrictive?: boolean;
   relation?: AdviceRelation;
+  eventStart?: number;
 }
 
 /** A dose head owns its complete registered event modifiers. Return the
@@ -29,7 +30,7 @@ export function medicationDoseSlotNominalEnd(
 ): number | undefined {
   let head = false, event = false, pendingMember = false;
   let singleEvent: EventTiming | undefined, simple = true, restrictive = false;
-  let singleRelation: AdviceRelation | undefined;
+  let singleRelation: AdviceRelation | undefined, singleStart: number | undefined;
   let completeEnd: number | undefined;
   for (let index = 0; index < words.length;) {
     const word = words[index];
@@ -62,6 +63,7 @@ export function medicationDoseSlotNominalEnd(
           if (singleEvent) simple = false;
           singleEvent = selected.timing;
           singleRelation = eventStart > index ? relation : undefined;
+          singleStart = eventStart;
         }
         event = true;
         pendingMember = false;
@@ -78,6 +80,7 @@ export function medicationDoseSlotNominalEnd(
     selectedEvent.timing = simple && completeEnd === words.length ? singleEvent : undefined;
     selectedEvent.restrictive = selectedEvent.timing && restrictive ? true : undefined;
     selectedEvent.relation = selectedEvent.timing ? singleRelation : undefined;
+    selectedEvent.eventStart = selectedEvent.relation ? singleStart : undefined;
   }
   return completeEnd;
 }

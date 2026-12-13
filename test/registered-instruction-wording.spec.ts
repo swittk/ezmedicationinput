@@ -143,6 +143,10 @@ describe("FULL623865 complete Release wording and identity", () => {
         } else if (expected.kind === "range-mg") {
           expect(member.amounts?.[0]?.range?.low).toMatchObject({ value: 250, unit: "mg" });
           expect(member.amounts?.[0]?.range?.high).toMatchObject({ value: 500, unit: "mg" });
+          for (const style of ["short", "long"] as const) {
+            expect(texts.en[style]).toMatch(/(?<![\d.])250\s*(?:to|[–-])\s*500\s*mg\b/iu);
+            expect(texts.th[style]).toMatch(/(?<![\d.])250\s*(?:ถึง|[–-])\s*500\s*(?:มก\.|มิลลิกรัม)/u);
+          }
           const projected = release623865.projectCanonicalCourse(course).fhir[0];
           expect(projected.doseAndRate?.[0]?.doseRange).toStrictEqual(fixture.r5![0].doseAndRate![0].doseRange);
           for (const locale of ["en", "th"] as const) {

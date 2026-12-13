@@ -455,6 +455,14 @@ describe("FULL6206779878 ADD continuation retains one event choice", () => {
 });
 
 
+function expectSingleMealTablet(option: string, locale: string) {
+  const live = option.split(/;\s*(?:original directions|ข้อความเดิม):/iu, 1)[0];
+  expect(live).toMatch(locale === "en"
+    ? /^(?:Current: )?(?:Take 1 tablet orally|1 tab PO)\s+(?:30 minutes|1 hour)\s+(?:before|after)\b/iu
+    : /^(?:ปัจจุบัน: )?(?:รับประทานครั้งละ 1 เม็ด|1 เม็ด PO)\s+(?:ก่อน|หลัง)อาหาร/u);
+  expect(live.match(locale === "en" ? /\b(?:tablets?|tabs?)\b/giu : /เม็ด/gu)).toHaveLength(1);
+}
+
 function expectDayTwoChoice(heading: string, options: string[], locale: string) {
   const finite = locale === "en"
     ? /(?:the next day|\b(?:on )?day 2(?: only)?[:.,]|\bdays 2[–-]2\b)/iu
@@ -465,6 +473,7 @@ function expectDayTwoChoice(heading: string, options: string[], locale: string) 
     ? /\b(?:onward|every day|daily)\b/iu : /เป็นต้นไป|ทุกวัน/u);
   for (const option of options) {
     expect(option).toMatch(locale === "en" ? /(?<![\d.])1\s*(?:tablet|tab)\b/iu : /(?<![\d.])1\s*เม็ด/u);
+    expectSingleMealTablet(option, locale);
     expect(option).not.toMatch(locale === "en"
       ? /\b(?:for\s+(?:\d+|two|several)\s+days|through\s+day|days?\s+2\s*[-–]\s*[3-9])/iu
       : /(?:เป็นเวลา|นาน|ต่อเนื่อง)?\s*(?:[2-9]\d*|1\d+|สอง)\s*วัน|ถึงวันที่/u);
@@ -568,6 +577,7 @@ describe("next-day selected event option counts", () => {
         expect(text.match(english ? /bedtime/gu : /ก่อนนอน/gu)).toHaveLength(1);
         const options = choices.split(english ? " or " : " หรือ ");
         expect(options).toHaveLength(2);
+        for (const option of options) expectSingleMealTablet(option, locale);
         expect(options[0]).toContain(english ? "30 minutes before breakfast" : "ก่อนอาหารเช้า 30 นาที");
         expect(options[1]).toContain(english ? "1 hour after breakfast" : "หลังอาหารเช้า 1 ชั่วโมง");
         for (const branch of [bedtime, ...options])
@@ -3534,6 +3544,8 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
           expect(step.start).toBeUndefined();
           expect(member).toMatchObject({ onsetReference: "previous-phase-end", onsetDays: 2 });
           expect(step.administrations[1].schedule?.explicitEvents).toEqual(["2027-01-10"]);
+          expect(step.administrations[1].schedule?.recurrence?.clocks).toEqual(["07:00:00"]);
+          expect(step.administrations[1].amounts).toMatchObject([{ quantity: { value: 3, unit: "tab" } }]);
           expect(step.administrations[1].onsetReference).toBeUndefined();
         } else expect(step.start).toMatchObject({ anchor: "previous-phase-end", displacement: { value: 2, unit: "d" } });
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
@@ -4148,6 +4160,28 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
         }
       }
     });
+
+  it("keeps the nominal appointment clock when a delay crosses a qualified cutoff", () => {
+    const options = { ...temporalQuery, orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T11:30:00Z" };
+    for (const delayMinutes of [30, 15, 14]) {
+      const prior: Member = { ...amount(1), schedule: { recurrence: { ...daily, clocks: ["08:00:00"],
+        courseLength: { value: 12, unit: "h", comparator: "~" } } } };
+      const visit: Member = { ...amount(2), delayMinutes, schedule: {
+        explicitEvents: ["2027-01-02"], recurrence: { ...daily, clocks: ["11:45:00"] }
+      } };
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [prior] }, { administrations: [visit] }
+      ] };
+      const expected = delayMinutes === 14 ? [] :
+        [delayMinutes === 15 ? "2027-01-02T12:00:00+00:00" : "2027-01-02T12:15:00+00:00"];
+      for (const input of forms(course)) {
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 2,
+          durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(expected.length * 2);
+      }
+    }
+  });
 
   it("checks the actual counted visit start against the preceding course cutoff", () => {
     const options = { ...temporalQuery, orderedAt: "2027-01-02T08:15:00Z", from: "2027-01-03T08:15:00Z" };

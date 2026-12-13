@@ -142,6 +142,15 @@ describe("complete clinical owners after measured and selected nominals", () => 
           const dizziness = locale === "en" ? /\bdizz(?:y|iness)\b/iu : /เวียนศีรษะ/u;
           if ((index ? 60 : 30) === held) {
             expect(option).toMatch(dizziness);
+            const before = held === 60 ? "1 hour" : "30 minutes";
+            const minutes = held === 60 ? "1 ชั่วโมง" : "30 นาที";
+            const threshold = target === "1 hour" ? minutes
+              : held === 60 ? "อย่างน้อย 45 นาที" : "ไม่เกิน 45 นาที";
+            expect(option.replace(/\.$/u, "")).toBe(locale === "en"
+              ? "Take 1 tablet orally " + before + " before breakfast unless dizziness. If dizzy, hold medication dose " +
+                target + " before breakfast"
+              : "รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า " + minutes + " เว้นแต่ เวียนศีรษะ. ถ้าเวียนศีรษะให้งดการให้ยาขนาดยาที่ให้" +
+                threshold + "ก่อนอาหารเช้า");
             expect(option).toMatch(locale === "en" ? /\b(?:unless|hold|omit|skip)\b|only if\s+not/iu : /เว้นแต่|งด|ห้าม|เฉพาะเมื่อไม่/u);
             if (locale === "en") {
               const holdIfDizzy = /(?:^|[.;])\s*(?:hold|omit|skip)\b[^.;\n]*\b(?:if|when)\s+(?:you\s+(?:are|feel|have)\s+)?dizz(?:y|iness)\s*(?=[.;]|$)/iu;
@@ -2995,6 +3004,50 @@ describe("FULL6288888445 independently supplied R6 conditions", () => {
     check(kg, grams, clinical, "equivalent");
   });
 
+  const eyePain = (display: string, native = false): review628034.FhirR6DosageInstruction => {
+    const finding = { system: "http://snomed.info/sct", code: "41652007", display };
+    return fresh<review628034.FhirR6DosageInstruction>({ step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: review628034.FhirPeriodUnit.Day } },
+      condition: [{
+        code: { coding: [{ system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" }] },
+        operation: "eq", valueBoolean: true, details: { text: "eye pain", ...(native ? { coding: [finding] } : {}) },
+        extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+          extension: [{ url: "predicate", extension: [
+            { url: "kind", valueCode: "state" }, { url: "name", valueString: "eye pain" },
+            { url: "text", valueString: "eye pain" }, { url: "expected", valueBoolean: true },
+            ...(native ? [] : [{ url: "finding", valueCoding: finding }]),
+            { url: "wording", extension: [
+              { url: "role", valueCode: "condition" }, { url: "text", valueString: "eye pain" }
+            ] }
+          ] }]
+        }]
+      }]
+    }] }] });
+  };
+
+  it("keeps the side named only in the finding display during clinical comparison", () => {
+    const left = eyePain("Left eye pain"), right = eyePain("Right eye pain");
+    for (const [a, b] of [[left, right], [right, left]]) {
+      expect(review628034.compareDosages(a, b, clinical).status).toBe("indeterminate");
+      expect(review628034.compareDosages(a, b, exact).status).toBe("different");
+    }
+    expect(review628034.compareDosages(left, eyePain("Left eye pain"), clinical).status).toBe("equivalent");
+    expect(review628034.compareDosages(eyePain("Pain in eye"), eyePain("ปวดตา"), clinical).status).toBe("equivalent");
+  });
+
+  it("retains a native eye finding alongside the wording supplied by the predicate", () => {
+    const wire = eyePain("Left eye pain", true);
+    const course = review628034.importCanonicalCourse(wire);
+    const finding = { code: "41652007", display: "Left eye pain" };
+    for (const input of [wire, fresh(review628034.projectCanonicalCourse(course).fhirNext),
+      fresh(review628034.toFhirR5Dosages(wire))]) {
+      expect(review628034.importCanonicalCourse(input).stages[0].administrations[0].predicate).toMatchObject({
+        kind: "state", name: "eye pain", expected: true, finding, wording: { role: "condition", text: "eye pain" }
+      });
+    }
+  });
+
   it("B02 compares the selected finding display even with identical state wording", () => {
     const a = source(5, "kg", "Dizziness");
     check(a, source(5, "kg", "Dizziness"), exact, "equivalent");
@@ -3373,7 +3426,9 @@ describe("Regional clinical wording and typed observation keys", () => {
   });
   it("exports the side selected by an eye resolver even when its translation is broader", () => {
     for (const [text, code, supplied, whole] of [["left eye","1290031003","ตา","ตาซ้าย"],
-      ["left eye","1290031003","ตาซ้าย","ตาซ้าย"], ["eye","81745001","ตา","ตา"]]) {
+      ["left eye","1290031003","ตาซ้าย","ตาซ้าย"], ["eye","81745001","ตา","ตา"],
+      [undefined,"1290031003","ตา","ตาซ้าย"], [undefined,"1290031003","ตาซ้าย","ตาซ้าย"],
+      [undefined,"1290032005","ตา","ตาขวา"], [undefined,"81745001","ตา","ตา"]] as const) {
       const parsed = api.parseSig("Instill 1 drop into the eye daily", {
         siteCodeResolvers: [() => ({ text, coding: { code, system }, i18n: { th: supplied } })]
       });
@@ -3383,6 +3438,19 @@ describe("Regional clinical wording and typed observation keys", () => {
       }
     }
   });
+  it("keeps a leading ICU amount label intact after a phase transition", () => {
+    const type = { text: "ICU loading infusion only",
+      coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] };
+    const loading = { type, doseQuantity: { value: 100, unit: "mL" }, rateQuantity: { value: 25, unit: "mL/h" } };
+    const wire = { step: [{ component: [dose] }, { component: [{ doseAndRate: [loading] }] }] };
+    for (const input of [wire, api.importCanonicalCourse(wire), fresh(api.toFhirR5Dosages(wire))]) {
+      const text = api.formatSig(input, "long", en);
+      expect(text).toContain("Then: " + type.text);
+      expect(text.split(type.text)).toHaveLength(2);
+      expect(text).toContain("25 mL/h");
+    }
+  });
+
   it("keeps the capitalized IV phase in authored directions", () => {
     const course: incremental628675.CanonicalCourse = { kind: "course", stages: [
       { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }] }] },

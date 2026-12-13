@@ -1222,9 +1222,13 @@ function excludedDoseNominal(
     if (!count) return;
     if (!selected.timing || selected.restrictive) return own(count, { allocationUnresolved: true });
     const event = selected.timing;
-    const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
-      .find(([relation]) => relation === selected.relation)?.[1].get(event);
-    if (selected.relation && !governed) return;
+    // Use the same lexical event as a positive relative time. Its
+    // governor can select sleep or waking as well as a meal.
+    const relation = selected.relation;
+    const governed = selected.eventStart !== undefined &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After || relation === AdviceRelation.With)
+      ? relatedEventTimingExpression(words.slice(selected.eventStart), relation)?.timing : undefined;
+    if (relation && !governed) return own(count, { allocationUnresolved: true });
     const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
     const range = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
     return own(count, { when: exact ? [exact] : [...doseTargetEventFamily(event)],

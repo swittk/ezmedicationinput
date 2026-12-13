@@ -15,6 +15,7 @@ import { getInstructionActionLocaleAdapter, selectedSiteModifierText, siteTransl
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality } from "./body-site-target";
+import { getBodySiteText } from "./body-site-lookup";
 
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
@@ -329,7 +330,8 @@ function applySiteDefinition(
     // the anatomical head for a registered whole-label translation.
     const selectedSite = suppliedI18n && selectedText
       ? resolveBodySitePhrase(selectedText) : undefined;
-    const selectedHead = selectedSite?.resolutionCanonical;
+    const selectedHead = selectedSite?.resolutionCanonical ??
+      (suppliedI18n && !selectedText && !local && coding?.code ? getBodySiteText(coding) : undefined);
     const translationHead = local && selectedText || selectedHead && splitBodySiteLaterality(selectedHead)
       ? selectedHead : internal.siteLookupRequest?.canonical;
     const wholeI18n = suppliedI18n

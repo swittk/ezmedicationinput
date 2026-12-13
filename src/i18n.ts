@@ -26,7 +26,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  defaultWeeklyDayChoice, alternativeClockTimes, frequencyDisplay, registeredMethodManner, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
+  defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, registeredMethodManner, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
 import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -1503,6 +1503,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
       const unitValue = rangeEnd === undefined ? period : undefined;
       const unit = words.timeUnit(periodUnit!, unitValue) ??
         THAI_COURSE.timeUnit(periodUnit!, unitValue) ?? periodUnit;
+      if (sharesWeeklyPositions(schedule)) return `รวม ${countPrefix}ทุก ${interval} ${unit}`;
       return `${countPrefix}ทุก ${interval} ${unit}`;
     }
     case "calendar-count":
@@ -1511,6 +1512,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
       const unit = words.timeUnit(periodUnit!, 1) ?? THAI_COURSE.timeUnit(periodUnit!, 1) ?? periodUnit;
       if (display.mode === "calendar-maximum") return `${unit}ละไม่เกิน ${stripTrailingZero(frequencyMax!)} ครั้ง`;
       if (display.mode === "calendar-range") return `${unit}ละ ${stripTrailingZero(frequency!)} ถึง ${stripTrailingZero(frequencyMax!)} ครั้ง`;
+      if (sharesWeeklyPositions(schedule)) return `รวม ${stripTrailingZero(frequency!)} ครั้งต่อ${unit}`;
       // Authored weekday positions use the established explicit numeral form.
       if (periodUnit === FhirPeriodUnit.Week && schedule?.dayOfWeek?.length && frequency !== undefined)
         return `${unit}ละ ${stripTrailingZero(frequency)} ครั้ง`;
@@ -2171,6 +2173,7 @@ function describeDayOfWeekThai(
     return schedule.weekdayOrdinal === -1 ? `ใน${joinWithAndThai(days)}สุดท้าย${monthly ? "ของทุกเดือน" : ""}` :
       `ใน${joinWithAndThai(days)}ครั้งที่ ${schedule.weekdayOrdinal}${monthly ? " ของแต่ละเดือน" : ""}`;
   }
+  if (days.length && sharesWeeklyPositions(schedule)) return "ในวันที่ให้ยาได้ (" + joinWithAndThai(days) + ")";
   if (days.length && defaultWeeklyDayChoice(schedule)) return "ใน" + joinLocalizedList(days, "หรือ");
   return days.length ? `ใน${joinWithAndThai(days)}` : undefined;
 }

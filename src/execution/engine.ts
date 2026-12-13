@@ -1827,6 +1827,17 @@ function compatibleDailyCount(timing: CanonicalTiming, repeat: CanonicalRecurren
   }
 }
 
+/** Complete only the comparison of authored positions. Validation and
+ * clock selection must see the same daily allowance without changing the
+ * supplied repeat or turning an interval, visit or PRN cap into a schedule. */
+function codedDailyPositions(member: CanonicalAdministration, repeat: CanonicalRecurrence): CanonicalRecurrence | undefined {
+  const timing = member.schedule;
+  if (!timing || member.asNeeded || timing.explicitEvents?.length || repeat.frequency !== undefined ||
+      (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) < 2) return;
+  const frequency = compatibleDailyCount(timing, repeat);
+  if (frequency !== undefined) return { ...repeat, frequency, period: 1, periodUnit: DurationUnit.Day };
+}
+
 function requireConsistentPositions(member: CanonicalAdministration, options?: NextDueDoseOptions): void {
   const recurrence = member.schedule?.recurrence;
   let config: NextDueDoseConfig | undefined;
@@ -1868,13 +1879,9 @@ function requireConsistentTiming(member: CanonicalAdministration, options?: Next
   // A standard daily code can supply an omitted count for comparison.
   // First require agreement across the codings. A matching interval on
   // its own does not assign a civil-day count to the authored positions.
-  if (timing && repeat && !member.asNeeded && !timing.explicitEvents?.length &&
-      (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) > 1 &&
-      repeat.frequency === undefined && cadence !== undefined && compatibleDailyCount(timing, repeat) === cadence) {
-    requireConsistentPositions({ ...member, schedule: { ...timing, recurrence: {
-      ...repeat, frequency: cadence, period: 1, periodUnit: DurationUnit.Day
-    } } }, options);
-  }
+  const positions = repeat && cadence !== undefined ? codedDailyPositions(member, repeat) : undefined;
+  if (positions && positions.frequency === cadence)
+    requireConsistentPositions({ ...member, schedule: { ...timing, recurrence: positions } }, options);
   if (cadence === undefined || repeat?.frequency === undefined || repeat.period === undefined || !repeat.periodUnit) return;
   const ranged = (repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) ||
     (repeat.periodMax !== undefined && repeat.periodMax !== repeat.period);
@@ -3756,7 +3763,9 @@ function independentAppointmentOpening(
       if (status.possible) return null;
     }
     const opening = new Date(occurrenceTime(first)).getTime() + Math.min(0, displacement);
-    return { instant: new Date(Math.max(clippedAt.getTime(), opening)), clinicalOpeningKnown: !status.clippedPrefix,
+    // Recurrence starts at the written clock. A positive delay may carry
+    // it across the actual admission floor of the preceding phase.
+    return { instant: new Date(opening), clinicalOpeningKnown: !status.clippedPrefix,
       unlocatedVisitDate: status.unlocatedVisitDate };
   }
   // Advances already move the opening. Positive delays are applied by the
@@ -4403,7 +4412,7 @@ function* independentAppointments(
     const visitOptions: PhaseCountOptions | undefined = eligible.unlocatedVisitDate
       ? { ...options, from: options?.from ?? opening, unlocatedVisitDate: true } : options;
     const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
-      timeZone, sourceClock, window.capClock, visitOptions, undefined, undefined, deferFiniteCompletion,
+      timeZone, sourceClock, window.capClock, visitOptions, undefined, closed, deferFiniteCompletion,
       capContext, undefined, cycleEnd, undefined, detail, undefined, false, clinicalOpeningKnown);
     dated.sourceIndex = sourceIndex;
     dated.unlocatedVisitDate = eligible.unlocatedVisitDate;
@@ -12261,7 +12270,7 @@ function singleQualifiedClock(
   dosage: CanonicalAdministration, repeat: CanonicalRecurrence, capture: boolean, config: NextDueDoseConfig
 ): ExpandedTime | undefined {
   if (repeat.clocks?.length !== 1 || repeat.anchors?.length !== 1 ||
-      !isUnshiftedSingleDailyPosition(repeat)) return undefined;
+      !isUnshiftedSingleDailyPosition(codedDailyPositions(dosage, repeat) ?? repeat)) return undefined;
   const anchor = repeat.anchors[0], clock = repeat.clocks[0];
   // An event shifted across midnight belongs to another source day.
   // A clock on the current day cannot stand in for that occurrence.

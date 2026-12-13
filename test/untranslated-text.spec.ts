@@ -3327,7 +3327,11 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
           expect(choices).toHaveLength(2);
           expect(choices[0]).toContain("10:00 am");
           expect(choices[1]).toContain("4:00 pm");
-          for (const choice of choices) expect(choice.match(/\b(?:left|right) eye\b/giu)).toEqual([eye + " eye"]);
+          for (const choice of choices) {
+            expect(choice.match(/\b(?:left|right) eye\b/giu)).toEqual([eye + " eye"]);
+            expect(choice.match(/(?<![\d.])\d+(?:\.\d+)?\s+drops?\b/giu)).toEqual(["1 drop"]);
+            expect(choice).not.toMatch(/\d\s*(?:drops?\s*)?(?:to|[-–])\s*\d/iu);
+          }
         }
         for (const [slot, clock] of [["early", "10"], ["late", "16"]]) {
           const alternativeChoices = { left: "clinic", right: "clinic", slot };
@@ -4215,6 +4219,38 @@ describe("Independent label coverage across imported orders", () => {
     }
   });
 
+  it("keeps the clinic route technique beside a stock translation of its qualified text", () => {
+    const text = "by mouth using an oral syringe", full = "ให้ทางปากโดยใช้กระบอกป้อนยา";
+    const coding = [{ system: "urn:clinic:routes", code: "local-1", display: text }];
+    for (const label of ["ทางปาก", full]) {
+      const route = { text, coding, _text: tr("th", label) };
+      const liquid = { doseAndRate: [{ doseQuantity: { value: 5, unit: "mL" } }], route };
+      const wire = { step: [{ component: [liquid] }] };
+      for (const input of [liquid, wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+        const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(preview).toContain(label);
+        expect(preview.split(text)).toHaveLength(label === full ? 1 : 2);
+        expect(hasUntranslatedText(input, "th")).toBe(label !== full);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].route?.coding).toMatchObject(coding);
+      }
+    }
+  });
+
+  it("audits the independent route display even when the graph covers the oral route", () => {
+    const display = "ให้ทางปากโดยใช้กระบอกป้อนยา";
+    const local = { system: "urn:clinic:routes", code: "local-1", display };
+    const oral = { system, code: "26643006" };
+    const graph = buildInstructionGraphExtension({ sourceText: "Take 5 mL by mouth", sourceLocale: "en",
+      actions: parseInstructionActions("Take 5 mL") })!;
+    for (const coding of [[oral], [oral, local], [local, oral]]) {
+      const course = importCanonicalCourse({ doseAndRate: [{ doseQuantity: { value: 5, unit: "mL" } }],
+        route: { text: "by mouth", coding }, extension: [graph] });
+      expect(formatSig(course, "long", { locale: "en", realizationMode: "normalized" }).includes(display))
+        .toBe(coding.length > 1);
+      expect(hasUntranslatedText(course, "en")).toBe(coding.length > 1);
+    }
+  });
+
   it("keeps a translated route technique when only the clinic display identifies the route", () => {
     const coding = [{ system: "urn:clinic", code: "local-1", display: "oral" }];
     const technique = "Oral via an oral syringe";
@@ -4290,7 +4326,7 @@ describe("Independent label coverage across imported orders", () => {
     } });
     expect(seen).toHaveLength(1);
     expect(seen[0]).toContain("Avoid driving");
-    expect(view).toContain("Avoid driving");
+    expect(view).toBe("Avoid driving");
   });
 });
 
@@ -4424,8 +4460,8 @@ describe("Shared timing and selected wording on independent orders", () => {
     }
   });
 
-  it("keeps the selected placement on an ordinary instillation method", () => {
-    const instruction = "Instill into the lower conjunctival sac";
+  it.each(["Instill into the lower conjunctival sac", "Into the lower conjunctival sac, instill the drop"])(
+    "keeps the selected placement on an ordinary instillation method %s", instruction => {
     const full = "หยอดลงในถุงเยื่อบุตาล่าง";
     const placement = withPrimitiveTranslation(undefined, "en-GB", instruction);
     for (const selected of [undefined, placement, withPrimitiveTranslation(placement, "th", "หยอด"),
@@ -4458,6 +4494,21 @@ describe("Shared timing and selected wording on independent orders", () => {
           expect(wording(input, "th")).toContain(display);
           expect(hasUntranslatedText(input, "th")).toBe(true);
         } else expect(en).not.toContain(display);
+      }
+    }
+  });
+
+  it("retains companion-only ratio units in the infusion preview", () => {
+    const system = "http://unitsofmeasure.org";
+    const en = "milliliters from the infusion bag", th = "มิลลิลิตรจากถุงสารน้ำ";
+    const supplied = withPrimitiveTranslation(undefined, "en", en);
+    for (const _unit of [undefined, supplied, withPrimitiveTranslation(supplied, "th", th)]) {
+      const rateRatio = { numerator: { value: 100, system, code: "mL", _unit },
+        denominator: { value: 1, system, code: "h" } };
+      const order = { step: [{ component: [{ doseAndRate: [{ rateRatio }] }] }] };
+      for (const input of [order, importCanonicalCourse(order), fresh(toFhirR5Dosages(order))]) {
+        expect(wording(input, "th")).toContain("100 " + (!_unit ? "mL" : _unit === supplied ? en : th) + " / 1 h");
+        expect(hasUntranslatedText(input, "th")).toBe(_unit === supplied);
       }
     }
   });
@@ -4578,6 +4629,16 @@ describe("Shared timing and selected wording on independent orders", () => {
       const course = importCanonicalCourse(input);
       const choices = course.stages[0].administrations.filter(member => member.choice);
       expect(choices).toHaveLength(2);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.split("From 7 days after treatment start onward: ").slice(1)).toEqual([
+        "Take 3 tablets orally at 8:00 pm on Monday; (1) Take 3 tablets orally 30 minutes before dinner on Monday; " +
+        "(2) Take 3 tablets orally 1 hour after dinner on Monday."
+      ]);
+      expect(th.split("ตั้งแต่7 วันหลังเริ่มการรักษาเป็นต้นไป: ").slice(1)).toEqual([
+        "รับประทานครั้งละ 3 เม็ด เวลา 20:00 ในวันจันทร์; (1) รับประทานครั้งละ 3 เม็ด ก่อนอาหารเย็น 30 นาที ในวันจันทร์; " +
+        "(2) รับประทานครั้งละ 3 เม็ด หลังอาหารเย็น 1 ชั่วโมง ในวันจันทร์."
+      ]);
       for (const [anchor, offset, dinner] of [["ACM", 30, "17:30"], ["PCM", 60, "19:00"]] as const) {
         const member = choices.find(item => item.schedule?.recurrence?.anchors?.some(event => event === anchor));
         expect(member?.schedule?.recurrence?.offset).toBe(offset);

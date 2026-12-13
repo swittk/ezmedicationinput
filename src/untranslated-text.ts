@@ -71,7 +71,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       return text !== site?.display?.trim() && !!bodySitePlacement(site) &&
         !suppliedTranslation(locale, site?._display, site?.i18n);
     }
-    if (kind !== "route" || !value._text) return false;
+    if (kind !== "route") return false;
     const label = routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale, hasNativeRouteWording);
     if (!label || typeof label === "string" && (label !== value.text ||
         label === getPrimitiveTranslation(value._text, locale) || compatibleLocale(getPrimitiveLanguage(value._text) ?? sourceLocale, locale)))
@@ -670,7 +670,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
       const translatedGroup = compoundWordingTranslation(relation.condition, locale) &&
-        selectedCompoundConditionWording(relation, sourceLocale ?? "en");
+        selectedCompoundConditionWording(relation);
       if (!translatedGroup) {
         if (!compatibleLocale(sourceLocale, locale) &&
             instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en") &&
