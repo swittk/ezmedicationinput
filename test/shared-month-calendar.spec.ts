@@ -182,3 +182,38 @@ it.each(["repeat", "repeat twice daily", "repeat 2 tablets", "repeat 2 blood tes
     else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  [lead, "take 2 tablets twice daily ", "from 31 February 2027"],
+  [lead, "take 2 tablets twice daily ", "after 31 February 2027"],
+  [lead, "2 tablets twice daily ", "starting 31/02/2027"],
+  ["", "Take 2 tablets twice daily ", "from 2 and 3 January"],
+  [thai, "กิน 2 เม็ด วันละ 2 ครั้ง ", "ตั้งแต่วันที่ 31 กุมภาพันธ์ 2570"],
+  [thai, "กิน 2 เม็ด วันละ 2 ครั้ง ", "หลังวันที่ 31/02/2570"]
+])("does not start the following cadence without a first date in %s%s%s", (prefix, head, start) => {
+  const parsed = parseSig(prefix + head + start, options);
+  const clauses = parsed.meta.canonical.clauses;
+  const target = clauses[clauses.length - 1];
+  expect(target.provisionalSchedule?.frequency).toBe(2);
+  expect(target.schedule).toBeUndefined();
+  for (const dosage of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual(prefix ? [1, 2] : [2]);
+    expect(rows[rows.length - 1].schedule).toBeUndefined();
+    expect(rows[rows.length - 1].asNeeded).toBeFalsy();
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(start.toLowerCase());
+    expect(nextDueDoses(dosage, query)).toEqual(prefix ? ["2027-01-01T00:00:00+00:00"] : []);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("retains the preceding immediate dose when a following schedule has a real start", () => {
+  for (const dosage of views(lead + "take 2 tablets twice daily from 2 January 2027")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(nextDueDoses(dosage, query).map(t => t.slice(8, 16)))
+      .toEqual(["01T00:00", "02T08:00", "02T20:00", "03T08:00", "03T20:00", "04T08:00"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(13);
+  }
+});

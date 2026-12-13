@@ -28,6 +28,25 @@ import { parseSig } from "./helpers/r5-parser";
 
 const REFERENCE_DATE = "2026-09-27";
 
+// An impossible start leaves the intended daily frequency editable,
+// but supplies no eligible first day for a scheduler or quantity calculation.
+function expectProvisionalDailyStart(parsed: ReturnType<typeof parseSig>, dateText: string) {
+  const clause = parsed.meta.canonical.clauses[0];
+  expect(clause.provisionalSchedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  expect(clause.schedule).toBeUndefined();
+  expect(parsed.fhir.timing).toBeUndefined();
+  expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+  expect(parsed.fhir.text).toContain(dateText);
+  expect(clause.instructionGraph?.opaqueSpans).toContainEqual(
+    expect.objectContaining({ text: "from " + dateText }));
+  const from = REFERENCE_DATE + "T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", limit: 4, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
+  for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+    expect(nextDueDoses(dosage, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+}
+
 function parseRawHpsgSign(input: string, options?: ParseOptions): {
   sign: HpsgSign;
   tokens: ReturnType<typeof tokenize>;
@@ -881,10 +900,7 @@ describe("calendar date interpretation", () => {
       }));
 
     const distant = parseSig("take 1 tab daily from 2400-01-01", options);
-    expect(distant.fhir.timing?.repeat).toMatchObject({
-      frequency: 1, period: 1, periodUnit: "d"
-    });
-    expect(distant.fhir.timing?.repeat?.boundsPeriod).toBeUndefined();
+    expectProvisionalDailyStart(distant, "2400-01-01");
     expect(findMedicationDateListSpans("take 1 tab daily from 2400-01-01", options))
       .toContainEqual(expect.objectContaining({ unresolved: true }));
   });
@@ -924,10 +940,13 @@ describe("calendar date interpretation", () => {
       const parsed = parseSig(input);
       const dateText = input.match(/\d{4}-\d{2}-\d{2}/u)![0];
       expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(parsed.fhir.timing?.repeat).toMatchObject({
-        frequency: 1, period: 1, periodUnit: "d"
-      });
-      expect(parsed.fhir.timing?.repeat?.boundsPeriod).toBeUndefined();
+      if (input.includes(" from ")) expectProvisionalDailyStart(parsed, dateText);
+      else {
+        expect(parsed.fhir.timing?.repeat).toMatchObject({
+          frequency: 1, period: 1, periodUnit: "d"
+        });
+        expect(parsed.fhir.timing?.repeat?.boundsPeriod).toBeUndefined();
+      }
       expect(parsed.fhir.text).toContain(dateText);
       expect(parsed.meta.canonical.clauses[0]?.instructionGraph?.opaqueSpans)
         .toContainEqual(expect.objectContaining({ text: expect.stringContaining(dateText) }));
