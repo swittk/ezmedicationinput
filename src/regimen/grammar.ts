@@ -791,6 +791,19 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('right.explicitUnit', f => f.explicitRightUnit),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
+  // A selected need can close a complete prescription without a
+  // fixed clock. An independently timed site dose in a different
+  // unit cannot supply a target or cadence for that prescription.
+  { id: 'regimen.adjacent-prn-and-site-dose', priority: 780, relation: 'independent',
+    acceptsAdjacentDose: true, constraints: [
+    constraint('connector.adjacent-dose', f => f.site.kind === 'adjacent-dose'),
+    constraint('left.complete-prn-dose', f => f.left.complete && f.left.prn && f.left.hasDose && f.left.method),
+    constraint('right.explicitUnit', f => f.explicitRightUnit),
+    constraint('right.complete-site-dose', f => f.right.complete && f.right.hasDose && f.right.hasTargets && f.right.hasSchedule),
+    constraint('units.distinct', f => !!f.left.clause.dose?.unit && !!f.right.clause.dose?.unit &&
+      f.left.clause.dose.unit !== f.right.clause.dose.unit),
+    constraint('right.not-procedural', f => !f.rightHasProcedure)
+  ] },
   { id: 'regimen.adjacent-timed-doses', priority: 760, relation: 'coordination',
     acceptsAdjacentDose: true, inheritFollowingDuration: true, constraints: [
     constraint('connector.adjacent-dose', f => f.site.kind === 'adjacent-dose'),

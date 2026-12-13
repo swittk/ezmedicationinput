@@ -3245,3 +3245,58 @@ describe("Alternate weekday list and authored period count", () => {
     }
   });
 });
+
+describe("An explicit need before a timed medicine purpose", () => {
+  const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+
+  it.each(["for evening use", "for 8 pm use", "for morning pain", "for morning sickness"])(
+    "keeps the need without setting a fixed time %s", tail => {
+      const parsed = parseSig("Take 1 tablet as needed " + tail + ".");
+      expect(parsed.fhir[0].asNeeded).toBe(true);
+      expect(parsed.fhir[0].timing).toBeUndefined();
+      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+        const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text.toLowerCase()).toContain(tail);
+        expect(text).toMatch(/as needed/i);
+        expect(text).not.toMatch(/then use/i);
+      }
+    }
+  );
+
+  it("keeps a separately measured and scheduled eye dose off the oral tablet", () => {
+    const parsed = parseSig("Take 1 tablet as needed for 8 pm use 2 drops in each eye daily.");
+    expect(parsed.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2]);
+    expect(parsed.fhir[0].site).toBeUndefined();
+    expect(parsed.fhir[0].asNeeded).toBe(true);
+    expect(parsed.fhir[0].timing).toBeUndefined();
+    expect(parsed.fhir[1].site).toBeDefined();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/1 tablet orally as needed/i);
+      expect(text).toMatch(/2 drops once daily in each eye/i);
+    }
+  });
+
+  it("retains a real course after the need", () => {
+    const parsed = parseSig("Take 1 tablet as needed for 2 days.");
+    expect(parsed.fhir[0].asNeeded).toBe(true);
+    expect(parsed.meta.canonical.clauses[0].prn?.reason).toBeUndefined();
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/for 2 days/i);
+  });
+
+  it("preserves a caller-declared indication without issuing its final noun as a directive", () => {
+    const text = "evening use";
+    const parsed = parseSig("Take 1 tablet as needed for evening use.", {
+      prnReasonMap: { [text]: { text, coding: { system: "urn:clinic", code: "P1", display: "Selected reason" } } }
+    });
+    expect(parsed.meta.canonical.clauses[0].prn?.reason).toMatchObject({ text, coding: { code: "P1" } });
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally as needed for evening use.");
+  });
+});

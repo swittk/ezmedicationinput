@@ -1,5 +1,5 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
-import { timedPurposeEnd } from "./prn-rules";
+import { qualifiedNeedAt, timedPurposeEnd } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
@@ -1467,6 +1467,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A recognizable suffix inside its nominal cannot donate dosing time.
     // Typed administration/timing leads were excluded above; selected actions
     // and quantities still keep their existing boundaries below.
+    // A selected need modifier is never the unknown head of an
+    // opaque instruction ending before its own indication.
+    if (!firstBodyAction && !selectedFrame && qualifiedNeedAt(context, cursor)) return [];
     const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
     const guard = medicationGuardForContext(context);

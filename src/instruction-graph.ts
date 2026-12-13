@@ -1768,6 +1768,15 @@ export function buildInstructionGraph(
       actions.splice(index, 1);
       continue;
     }
+    // An action noun fully contained by a selected indication does
+    // not contribute a separate directive. A directive outside the
+    // indication keeps its independently selected arguments.
+    if (clause.prn?.enabled && !actions[index].args.length && clause.evidence.some(evidence =>
+        evidence.lexicalCategory === "prn" && evidence.spans.some(reason =>
+          reason.start < span.start && span.end <= reason.end))) {
+      actions.splice(index, 1);
+      continue;
+    }
     // The closed HPSG antecedent owns its activities; only its separate
     // consequent contributes commanded actions to the instruction graph.
     if (clause.instructionScopes?.some(scope =>

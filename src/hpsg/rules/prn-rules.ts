@@ -72,7 +72,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
-import { isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
+import { durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { routeLexicalRule } from "./core-rules";
 
@@ -84,8 +84,32 @@ export function timedPurposeEnd(context: HpsgClauseContext, start: number): numb
       startsDoseComplement(context, noun.headEnd)) return;
   const reason = context.tokens.slice(start + 1, noun.headEnd);
   if (isKnownPrnReasonText(context, joinTokenText(reason)) ||
-      selectedPrnReasonEnd(context, [], start + 1) !== undefined) return;
+      selectedPrnReasonEnd(context, [], start + 1, noun.headEnd) !== undefined) return;
   return noun.end !== noun.headEnd && startsMedicationGuard(context, noun.headEnd) ? noun.headEnd : noun.end;
+}
+
+/** An overt need followed by a temporal-looking qualification has a
+ * typed owner. Only a complete nominal can distinguish it from a new
+ * administration with its own amount. */
+export function qualifiedNeedAt(context: HpsgClauseContext, start: number): boolean {
+  if (!quantityTokenAvailable(context, start)) return false;
+  const first = normalizeTokenLower(context.tokens[start]);
+  let cursor = start + 1;
+  if (!PRN_LEADS.has(first)) {
+    if (!quantityTokenAvailable(context, cursor)) return false;
+    const next = normalizeTokenLower(context.tokens[cursor]);
+    if (PRN_STANDALONE_REASON_LEADS.has(next) || !AS_NEEDED_LEAD_PHRASES.has(first + " " + next)) return false;
+    cursor++;
+  }
+  if (!quantityTokenAvailable(context, cursor) || normalizeTokenLower(context.tokens[cursor]) !== AdviceRelation.For ||
+      !hasPrecedingMedicationAmount(context, start)) return false;
+  const nominal = timedMedicationActivityAt(context, cursor + 1);
+  if (nominal) return !startsDoseComplement(context, nominal.headEnd);
+  return !!durationNominalAt(context.tokens, cursor, context.limit) ||
+    cursor + 2 < context.limit && !!EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[cursor + 1])] &&
+      quantityTokenAvailable(context, cursor + 2) &&
+      !PRN_REASON_COORDINATORS.has(normalizeTokenLower(context.tokens[cursor + 2])) &&
+      !endsPrnReasonAt(context, cursor + 2, true);
 }
 
 function startsDoseComplement(context: HpsgClauseContext, start: number): boolean {
@@ -298,7 +322,7 @@ function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: 
  * available administration-site complement. A selected symptom head alone
  * does not choose its attachment. */
 function selectedPrnReasonEnd(
-  context: HpsgClauseContext, reasonTokens: Token[], start: number
+  context: HpsgClauseContext, reasonTokens: Token[], start: number, nominalEnd?: number
 ): number | undefined {
   const options = context.options;
   const selections = options?.prnReasonSelections;
@@ -308,7 +332,8 @@ function selectedPrnReasonEnd(
   const parts = reasonTokens.slice();
   for (let cursor = start; cursor < context.limit; cursor++) {
     const token = context.tokens[cursor];
-    if (!token || context.state.consumed.has(token.index) || endsPrnReasonAt(context, cursor, true)) break;
+    if (!token || context.state.consumed.has(token.index) ||
+        (nominalEnd === undefined ? endsPrnReasonAt(context, cursor, true) : cursor >= nominalEnd)) break;
     parts.push(token);
     const text = joinTokenText(parts);
     if (isKnownPrnReasonText(context, text)) return cursor + 1;
@@ -932,7 +957,22 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       const nominal = context.clinicalCache.prnNominalLookahead?.get(start);
       if (nominal) return nominal;
     }
-    while (cursor < context.limit) {
+    // A complete need modifier can stand before a separate purpose
+    // without making the product's clock a fixed administration time.
+    let closedNeed = false;
+    let selectedReasonEnd = -1;
+    if (cursor === modifierEnd && quantityTokenAvailable(context, cursor) &&
+        normalizeTokenLower(context.tokens[cursor]) === AdviceRelation.For &&
+        hasPrecedingMedicationAmount(context, cursor)) {
+      const nominal = timedMedicationActivityAt(context, cursor + 1);
+      if (durationNominalAt(context.tokens, cursor, context.limit)) closedNeed = true;
+      else if (nominal && !startsDoseComplement(context, nominal.headEnd)) {
+        selectedReasonEnd = selectedPrnReasonEnd(context, [], cursor + 1, nominal.headEnd) ?? -1;
+        closedNeed = selectedReasonEnd < 0 && !isKnownPrnReasonText(context,
+          joinTokenText(context.tokens.slice(cursor + 1, nominal.headEnd)));
+      }
+    }
+    while (!closedNeed && cursor < context.limit) {
       const leadIn = context.tokens[cursor];
       if (!leadIn || context.state.consumed.has(leadIn.index)) {
         break;
@@ -961,15 +1001,14 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     }
 
     const reasonTokens: Token[] = [];
-    let selectedReasonEnd = -1;
-    for (; cursor < context.limit; cursor += 1) {
+    for (; !closedNeed && cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
       // A complete PRN modifier can precede its cadence without an
       // indication. An explicit reason introducer still selects its noun.
-      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0, cursor === modifierEnd)) {
+      if (cursor >= selectedReasonEnd && endsPrnReasonAt(context, cursor, reasonTokens.length > 0, cursor === modifierEnd)) {
         // A bare reason may start with a schedule word. Only the complete
         // selected nominal can take that word away from a real cadence.
         if (cursor !== modifierEnd || reasonTokens.length || !isScheduleLead(context, cursor) ||
