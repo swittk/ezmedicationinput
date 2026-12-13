@@ -552,6 +552,14 @@ function withTreatmentPause(
 export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.procedure.elapsed-complement",
   right: "procedure-duration-sign",
+  // The selected Duration belongs to an Amount, a directive, or
+  // the single procedural Action whose material Event it extends.
+  daughterKeys: [{ left: sign => {
+    const { head, valence, cont } = sign.synsem;
+    return !!(head.dose?.actionBinding || valence.instructionActions?.length &&
+      (valence.instructionDirectives?.length ||
+        head.method?.procedureHead && cont.eventSelections?.length));
+  } }],
   combine(context, left, right) {
     const duration = right.synsem.valence.nominalArgument;
     if (!duration?.quantity || !duration.span || left.span.end !== right.span.start) return undefined;

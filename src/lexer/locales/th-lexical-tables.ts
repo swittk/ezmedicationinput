@@ -128,6 +128,8 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "มล": "ml",
   "มล.": "ml",
   "มิลลิกรัม": "mg",
+  "มก": "mg",
+  "มก.": "mg",
   "ไมโครกรัม": "mcg",
   "กรัม": "g",
   "เม็ด": "tab",

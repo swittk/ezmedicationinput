@@ -2330,7 +2330,12 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       if (sign.type === "dose-sign" && dose?.unit) {
         const product = presentationWithStrength(context, sign);
-        if (product) (alternatives ??= signs.slice()).push(product);
+        if (product) {
+          (alternatives ??= signs.slice()).push(product);
+          // The parenthesized strength selects this complete product
+          // unit. Its own period cannot introduce another dose.
+          if (context.tokens[sign.span.end].parenthesis) continue;
+        }
       }
       if (sign.type !== "dose-sign" || !dose?.unit || dose.actionBinding ||
           sign.tokens[sign.tokens.length - 1]?.original !== "." ||

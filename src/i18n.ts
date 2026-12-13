@@ -2077,7 +2077,7 @@ function findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
 }
 
 function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
-  if (reason.predicate) {
+  if (reason.predicate || reason.conjunction) {
     const predicate = prnPredicateWording(reason, locale);
     if (predicate) return predicate;
   }

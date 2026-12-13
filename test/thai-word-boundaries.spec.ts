@@ -140,14 +140,16 @@ it("keeps a pressure action when the platform joins its verb to the anatomical n
   }
 });
 
-it("restores a weekday and its guard across a platform cut inside the finding", () => {
-  const source = "ทุกวันอังคารถ้าเวียนศีรษะ";
-  const split = thaiWordSegmenter(() => [
-    { segment: "ทุก", index: 0 }, { segment: "วัน", index: 3 },
-    { segment: "อังคารถ้าเวียน", index: 6 }, { segment: "ศีรษะ", index: source.indexOf("ศีรษะ") }
-  ]);
+it.each([
+  { parts: ["ทุก", "วัน", "อังคารถ้าเวียน", "ศีรษะ"], expected: ["ทุก", "วัน", "อังคาร", "ถ้า", "เวียนศีรษะ"] },
+  { parts: ["หากเวียน", "ศีรษะ"], expected: ["หาก", "เวียนศีรษะ"] }
+])("restores a conditional marker across a platform cut inside the finding $parts", ({ parts, expected }) => {
+  const source = parts.join("");
+  const split = thaiWordSegmenter(() => parts.map((segment, i) => ({
+    segment, index: parts.slice(0, i).join("").length
+  })));
   const words = Array.from(split(source));
-  expect(words.map(w => w.segment)).toEqual(["ทุก", "วัน", "อังคาร", "ถ้า", "เวียนศีรษะ"]);
+  expect(words.map(w => w.segment)).toEqual(expected);
   for (const word of words)
     expect(source.slice(word.index, word.index + word.segment.length)).toBe(word.segment);
 });

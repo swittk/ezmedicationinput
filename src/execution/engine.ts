@@ -1931,12 +1931,28 @@ function requireConsistentTimingCode(
   let cadence: number | undefined;
   for (const coding of codings) {
     if (!coding.code) continue;
-    if (repeat && (repeat.clocks || repeat.anchors && repeat.anchors.length > 1) && !timing?.explicitEvents?.length &&
-        (isStandardTimingCoding(coding) || coding.system === SIG_TIMING_SHORTHAND_SYSTEM)) {
+    const daily = standardTimingCodeFrequency(coding, true);
+    if (daily === undefined) continue;
+    if (cadence !== undefined && cadence !== daily)
+      throw new MedicationQuantityCalculationError("timing-code-repeat-conflict",
+        "The timing codes specify different numeric cadences. Resolve the conflicting schedule before scheduling or calculating supply.");
+    cadence = daily;
+  }
+  // A contradictory coding pair must fail consistently in either order.
+  // An elapsed interval alone cannot establish a daily position count.
+  if (repeat && (repeat.clocks || repeat.anchors && repeat.anchors.length > 1) && !timing?.explicitEvents?.length) {
+    for (const coding of codings) {
+      if (!coding.code || !isStandardTimingCoding(coding) && coding.system !== SIG_TIMING_SHORTHAND_SYSTEM) continue;
       // A standard code can state a count on its own. A PRN allowance
       // limits use, not the number of opportunities the patient is offered.
-      const supplied = !asNeeded && repeat.frequency === undefined && repeat.period === undefined &&
-        repeat.periodUnit === undefined ? positiveInteger(standardTimingCodeFrequency(coding)) : undefined;
+      // A compatible one-day period also leaves the code's count in
+      // force. Do not replace an explicit unknown with a daily default.
+      const compatiblePeriod = !repeat.frequencyUnresolved &&
+        (repeat.period === undefined || repeat.period === 1) &&
+        (repeat.periodUnit === undefined || repeat.periodUnit === DurationUnit.Day);
+      const supplied = !asNeeded && repeat.frequency === undefined &&
+        (repeat.period === undefined && repeat.periodUnit === undefined || compatiblePeriod)
+        ? positiveInteger(standardTimingCodeFrequency(coding)) : undefined;
       const cadence = supplied ? { ...repeat, frequency: supplied, period: 1, periodUnit: DurationUnit.Day } : repeat;
       if (repeat.clocks && dailyClockCountConflict(cadence, coding.code, repeat.clocks, repeat.anchors, repeat.monthDays))
         throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
@@ -1956,12 +1972,6 @@ function requireConsistentTimingCode(
             ? "The clock times and named events exceed the stated daily dose count. Confirm the times or daily count before execution."
             : "The named events exceed the stated daily dose count. Confirm the events or daily count before execution.");
     }
-    const daily = standardTimingCodeFrequency(coding, true);
-    if (daily === undefined) continue;
-    if (cadence !== undefined && cadence !== daily)
-      throw new MedicationQuantityCalculationError("timing-code-repeat-conflict",
-        "The timing codes specify different numeric cadences. Resolve the conflicting schedule before scheduling or calculating supply.");
-    cadence = daily;
   }
   if (cadence === undefined || repeat?.frequency === undefined || repeat.period === undefined || !repeat.periodUnit) return;
   const ranged = (repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) ||

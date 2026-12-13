@@ -83,3 +83,23 @@ it("keeps optional positions, qualified events and an uncounted daily period ind
     }
   }
 });
+
+it.each([
+  ["once daily", "30 minutes before breakfast and at bedtime", ["ACM", "HS"]],
+  ["once daily", "30 minutes before breakfast 15 minutes before dinner", ["ACM", "ACV"]],
+  ["twice daily", "immediately before breakfast; at noon; at bedtime", ["ACM", "NOON", "HS"]]
+] as const)("keeps one conflicting %s count with both displacements in %s", (frequency, phrase, anchors) => {
+  const source = "Take 1 tablet " + phrase + " " + frequency;
+  const p = parseSig(source);
+  expect(p.warnings.filter(w => w.indexOf(code) !== -1)).toHaveLength(1);
+  for (const v of views(p)) {
+    const rows = importCanonicalCourse(v).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: anchors.length - 1, anchors });
+    expect(rows[0].schedule?.recurrence?.offset).toBeUndefined();
+    expect(rows[0].schedule?.code?.text).toBe(phrase);
+    expect(() => nextDueDoses(v, query)).toThrowError(conflict);
+    expect(() => nextDueDosesDetailed(v, query)).toThrowError(conflict);
+    expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(conflict);
+  }
+});

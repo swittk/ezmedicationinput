@@ -1544,17 +1544,20 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     // A mixed list keeps the appropriate complement form for each reason.
     const reasons = clause.prn?.reasons?.length ? clause.prn.reasons : clause.prn?.reason && [clause.prn.reason];
     let onset = false;
-    let predicates: Set<CanonicalPrnReasonExpr> | undefined;
+    let predicates: Map<CanonicalPrnReasonExpr, string> | undefined;
     if (reasons) for (const item of reasons) {
       if (item.triggerPhase === "onset") onset = true;
-      else if (prnPredicateWording(item, wordingLocale)) (predicates ??= new Set()).add(item);
+      else {
+        const body = prnPredicateWording(item, wordingLocale, "if");
+        if (body) (predicates ??= new Map()).set(item, body);
+      }
     }
     const mixed = predicates && predicates.size !== reasons?.length ? predicates : undefined;
     const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
       (item, text) => {
         const site = !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined;
         if (onset && !predicates?.has(item)) return realizeTriggeredPrnReasonEnglish(item, text, wordingLocale, site);
-        const body = realizeGeneratedPrnReasonEnglish(item, text, wordingLocale, site);
+        const body = realizeGeneratedPrnReasonEnglish(item, predicates?.get(item) ?? text, wordingLocale, site);
         if (!body || !mixed) return body;
         if (mixed.has(item)) return (onset ? "as needed if " : "if ") + body;
         return "for " + body;

@@ -11,7 +11,7 @@ import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgum
 import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains } from "./directive-domains";
-import { calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
+import { displacedTime, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
@@ -103,11 +103,11 @@ import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRe
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
-import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   terminalDelimiter, compoundRecipientOrigin,
-  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5249,13 +5249,6 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
   let counted: HpsgSign | undefined;
   const measures: HpsgSign[] = [];
   let required = 0;
-  function displacedPhrase(start: number) {
-    return starts[start]?.find(d => {
-      const event = d.sign?.synsem.cont.eventSyntax;
-      return event?.kind === "phrase" && event.selection.representation === "schedule" &&
-        openEventDisplacement(event.selection);
-    })?.sign;
-  }
   for (const row of starts) for (const { sign } of row ?? []) {
     if (sign?.type !== "dose-sign") continue;
     const dose = sign.synsem.head.dose, binding = dose?.actionBinding;
@@ -5273,7 +5266,7 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
           event.quantity.minutes !== undefined && event.quantity.next > sign.span.end &&
           !event.quantity.ranged && !event.quantity.bound && !event.quantity.comparator;
       })?.sign;
-      if (measure && displacedPhrase(measure.span.end)) {
+      if (measure && displacedTime(starts, sign.span.start, measure)) {
         if (!measures[sign.span.start]) required++;
         measures[sign.span.start] = measure;
         continue;
@@ -5357,7 +5350,7 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
   // A measure or Immediate nominal adjacent to a directional Event
   // selects its displacement. A new position needs a separate marker.
   const modifiers: number[] = [], from: number[] = [], links: HpsgSign[] = [];
-  const until: number[] = [], positions: HpsgSign[] = [];
+  const until: number[] = [], positions: HpsgSign[] = [], gaps: number[] = [];
   function namedPosition(at: number) {
     if (starts[at]?.some(d => d.sign && d.sign.synsem.cont.eventSyntax?.kind !== "head" &&
         d.sign.synsem.cont.eventSyntax?.kind !== "phrase")) return;
@@ -5382,14 +5375,9 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
     }
   }
   for (let i = end; i < context.limit; i++) {
-    const modifier = measures[i] ?? starts[i]?.find(d => {
-      const event = d.sign?.synsem.cont.eventSyntax;
-      return event?.kind === "nominal" && event.nominal.event?.timing === EventTiming.Immediate;
-    })?.sign;
-    if (!modifier || !measures[i] && starts[i]?.some(d => d.sign !== modifier &&
-        (d.sign?.span.end !== modifier.span.end || d.sign.synsem.head.schedule?.when?.[0] !== EventTiming.Immediate))) continue;
-    const phrase = displacedPhrase(modifier.span.end);
-    if (!phrase) continue;
+    const time = displacedTime(starts, i, measures[i]);
+    if (!time) continue;
+    const { modifier, phrase } = time;
     modifiers[i] = modifier.span.end;
     for (const { sign } of starts[phrase.span.end] ?? []) {
       if (sign && terminalDelimiter(sign)) links.push(sign);
@@ -5404,6 +5392,11 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
     const marker = starts[phrase.span.end]?.find(d =>
       d.sign?.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
     if (marker && namedPosition(modifiers[marker.span.end] ?? marker.span.end)) enclose(i, phrase);
+    else if (!marker && (modifiers[i] || modifiers[phrase.span.end]) &&
+        namedPosition(modifiers[phrase.span.end] ?? phrase.span.end)) {
+      enclose(i, phrase);
+      gaps.push(phrase.span.end);
+    }
     i = phrase.span.end - 1;
   }
   // A number wholly selected by the trailing Course can compete
@@ -5420,14 +5413,24 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
     if (!duration) return;
   }
   for (const link of links) (context.clinicalCache.displacedEventLinks ??= new Set()).add(link);
+  for (const gap of gaps) (context.clinicalCache.displacedEventGaps ??= new Set()).add(gap);
   // A Time may inherit the very same measured head without repeating
   // the Action. The first member must own both daughters. Prove every
   // subsequent transfer from the selected link and local schedule.
   function sharedTimedHead(course: HpsgUtterance): boolean {
     const members = course.members, first = members[0];
-    if (start || members.length < 2 || course.adjuncts?.length || course.links.length !== members.length - 1 ||
+    if (start || members.length < 2 || course.links.length !== members.length - 1 ||
         !retainsHead(first.synsem) || first.sourceRange.start !== context.tokens[start].sourceStart ||
         first.sourceRange.end < context.tokens[end - 1].sourceEnd) return false;
+    // A later Event can extend the final position while leaving its
+    // inherited head intact. Require that exact selected Event.
+    for (const adjunct of course.adjuncts ?? []) {
+      const events = adjunct.synsem.cont.eventSelections, target = members[adjunct.to];
+      if (!modifiers.length || !target || adjunct.boundaryPending || adjunct.alternativeGroup ||
+          adjunct.synsem.head.method || adjunct.synsem.valence.instructionActions?.length ||
+          events?.length !== 1 || events[0].representation !== "schedule" || events[0].owner ||
+          (target.synsem.cont.eventSelections?.indexOf(events[0]) ?? -1) < 0) return false;
+    }
     for (let i = 0; i < members.length; i++) {
       const member = members[i], s = member.synsem, range = member.sourceRange;
       // A count on this administration applies to the whole set.
@@ -6799,7 +6802,80 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
   }
 }
 
+/** Each warning can select a temporal procedure with its own
+ * arguments. A complete Event separates those arguments from the
+ * next Action. Leave its internal derivations to the native chart. */
+function warningActivities(context: HpsgClauseContext, starts: LexicalBoundaries, first: HpsgSign) {
+  const { tokens, limit } = context;
+  const parts: { owner: AdviceFrame; event: HpsgSign }[] = [];
+  let start = 0;
+  while (start < limit) {
+    const row = starts[start];
+    const head = start ? row?.find(d => d.sign?.synsem.valence.instructionActions?.some(a =>
+      a.span.end === tokens[d.sign!.span.end - 1].sourceEnd))?.sign : first;
+    const owner = head?.synsem.valence.instructionActions?.[0];
+    if (!head || !owner || owner.modality || owner.span.start !== tokens[start].sourceStart ||
+        owner.span.end !== tokens[head.span.end - 1].sourceEnd || !owner.args.length ||
+        !owner.args.every(arg => arg.role === AdviceArgumentRole.Site && arg.span) ||
+        row?.some(d => !d.sign || d.sign.synsem.valence.instructionActions?.length !== 1 ||
+          selectedActionOrigin(d.sign.synsem.valence.instructionActions[0]) !== selectedActionOrigin(owner))) return;
+    const at = head.span.end;
+    const governor = starts[at]?.find(d => d.sign?.type === "event-head-sign")?.sign;
+    if (!governor) return;
+    let event: HpsgSign | undefined;
+    for (const { sign } of starts[governor.span.end] ?? []) {
+      if (!sign || sign.synsem.head.method?.headClass !== "procedure" ||
+          !sign.synsem.valence.instructionActions?.length) continue;
+      const phrase = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, governor, sign);
+      const selected = phrase?.synsem.cont.eventSelections?.[0], daughter = selected?.daughters[0];
+      if (!selected || daughter?.nominal.kind !== "activity" || !daughter.nominal.actionSynsem) continue;
+      if (event || !phrase || selected.representation !== "instruction" || selected.daughters.length !== 1 ||
+          selected.owner || daughter.quantity || selected.start !== at || selected.end !== sign.span.end ||
+          daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) return;
+      event = phrase;
+    }
+    if (!event) return;
+    const end = event.span.end;
+    parts.push({ owner: selectedActionOrigin(owner), event });
+    const boundary = soleSequenceLink(starts[end]);
+    if (!boundary) {
+      const link = starts[end]?.find(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
+      if (!link || link.synsem.cont.coordinationMarker?.implicit || link.span.end <= end) return;
+      start = link.span.end;
+      continue;
+    }
+    const primary = selectedMeasuredAction(starts, boundary);
+    if (!primary) return;
+    const body = boundary.span.end;
+    const sequence = separateSequenceMembers(end, body, limit, root => {
+      const s = root.synsem, actions = s.valence.instructionActions, events = s.cont.eventSelections;
+      if (!actions || actions.length !== parts.length + 1 || events?.length !== parts.length ||
+          s.head.dose?.actionBinding?.frame !== primary || selectedActionOrigin(actions[parts.length]) !== primary) return false;
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i], action = actions[i], actual = events[i];
+        if (selectedActionOrigin(action) !== part.owner || action.polarity !== AdvicePolarity.Negate ||
+            i && action.polaritySource !== "shared" || actual.owner !== action ||
+            actual.start !== part.event.span.start || actual.end !== part.event.span.end ||
+            actual.daughters[0]?.nominal.kind !== "activity") return false;
+      }
+      return true;
+    });
+    const edges = new Int32Array(limit);
+    for (const { event } of parts) edges.fill(event.span.end, event.span.start, event.span.end);
+    return {
+      ...sequence,
+      admits(from: number, to: number) {
+        if (edges[from] && to > edges[from] && !(from === parts[parts.length - 1].event.span.start && to === body)) return false;
+        return sequence.admits(from, to);
+      }
+    };
+  }
+}
+
 function procedureBeforeAdministration(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const first = starts[0]?.[0]?.sign;
+  if (first?.synsem.valence.instructionActions?.[0]?.polarity === AdvicePolarity.Negate &&
+      completeWarning(first, first.span.end)) return warningActivities(context, starts, first);
   const actions = prepareInstructionCandidates(context).actions;
   if (actions.length < 2) return;
   const last = actions[actions.length - 1], primary = selectedActionOrigin(last.frame);
@@ -7993,6 +8069,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   compareOwnedRoots(context, a, b) {
     if (!a.span.start && a.span.end === context.limit && a.consumedTokenIndices.length === context.limit) {
+      if (ownsSafetyCondition(a, b)) return 1;
+      if (ownsSafetyCondition(b, a)) return -1;
       const choice = recipientScope(a);
       const preferred = Number(choice) - Number(recipientScope(b));
       if (preferred) return preferred;

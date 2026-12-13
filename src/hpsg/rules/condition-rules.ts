@@ -1,4 +1,5 @@
 import { absorbsIndicationAndPredicate, prnAt } from "./prn-rules";
+import { hasAdviceArgumentFacts } from "../../advice";
 import { canPlanNativeUnification } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
@@ -7,7 +8,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { incompleteClockRangeAt } from "../quantity-lexicon";
+import { incompleteClockRangeAt, medicationAmountAt } from "../quantity-lexicon";
 import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt, parseClockAt } from "../lexical-classes";
 import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
@@ -27,12 +28,12 @@ import {
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, prepareInstructionCandidates } from "../procedural-context";
+import { actionArgumentSpan, actionCandidatePositions, getInstructionActionCandidates, prepareInstructionCandidates } from "../procedural-context";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, DOSE_INTERVAL_DETERMINERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../../maps";
 import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type MedicationDoseSlotEventSelection, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
+import { closedCadenceNominalEnd, coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { isClockTimeArgument } from "../action-complements";
@@ -1269,9 +1270,26 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
 
 function hasStrongBoundary(text: string): boolean { return /[.!?;]/u.test(text); }
 
+/** Native token boundaries after each lexical head or argument, in
+ * occurrence order. A source offset can cover multiple lexical tokens. */
+const guardBoundaries = new WeakMap<HpsgClauseContext["tokens"], Map<number, number[]>>();
+function boundariesAfter(tokens: HpsgClauseContext["tokens"], sourceEnd: number): readonly number[] {
+  let positions = guardBoundaries.get(tokens);
+  if (!positions) {
+    positions = new Map();
+    for (let i = 0; i < tokens.length; i++) {
+      const end = tokens[i].sourceEnd, prior = positions.get(end);
+      if (prior) prior.push(i + 1);
+      else positions.set(end, [i + 1]);
+    }
+    guardBoundaries.set(tokens, positions);
+  }
+  return positions.get(sourceEnd) ?? [];
+}
+
 /** A complete selected head may take its own lexical predicate. It
  * cannot take an opaque extension of that predicate across an adjacent
- * finite action and its own postfix condition. Consult only the signed
+ * finite action with its own condition or cadence. Consult only the signed
  * readings already available at this join, without parsing a later guard. */
 export function crossesGuardedAction(
   context: HpsgClauseContext, owner: HpsgSign, state: HpsgSign
@@ -1289,17 +1307,41 @@ export function crossesGuardedAction(
     frame => frame.span.end === last.sourceEnd)) return false;
   for (const reading of readings) {
     const part = reading.synsem.valence.instructionCondition, first = part?.clinicalCondition;
-    if (!part?.predicate || first?.kind !== "state" || !first.finding ||
+    if (!part?.predicate || first?.kind !== "state" ||
+        !first.finding && !("role" in part.predicate && part.predicate.conceptId) ||
         part.sourceStart !== whole.sourceStart || part.relation !== whole.relation ||
         part.predicate.span?.end !== part.sourceEnd || reading.span.end >= state.span.end ||
         context.tokens[reading.span.end - 1]?.sourceEnd !== part.sourceEnd) continue;
     const next = context.tokens[reading.span.end];
-    for (const { frame } of prepareInstructionCandidates(context).actions) {
-      if (frame.span.start !== next.sourceStart || frame.span.end >= whole.sourceEnd) continue;
+    const { actions } = prepareInstructionCandidates(context);
+    for (const pos of actionCandidatePositions(getInstructionActionCandidates(context), next.sourceStart)) {
+      const { frame } = actions[pos];
+      if (frame.span.end >= whole.sourceEnd) continue;
       const directive = intrinsicActionDirective(frame);
-      if (!directive || directive.head.start !== frame.span.start || directive.activityForm === "nonfinite") continue;
-      for (let i = reading.span.end + 1; i < state.span.end; i++) {
-        if (context.tokens[i - 1].sourceEnd !== frame.span.end) continue;
+      if (!directive || directive.activityForm === "nonfinite") continue;
+      // A warning cannot absorb a second prohibition. At the start of
+      // the instruction it also supplies no positive antecedent to a
+      // procedural Repeat. Its own measured Object and complete cadence
+      // close that imperative. A registered Object retains its own sense.
+      const argument = frame.args.length === 1 ? frame.args[0] : undefined;
+      if (argument?.span && argument.span.end === frame.span.end &&
+          (frame.polarity === AdvicePolarity.Negate && argument.role === AdviceArgumentRole.Amount ||
+           frame.predicate.semanticClass === "repeat" && argument.role === AdviceArgumentRole.Object &&
+             !hasAdviceArgumentFacts(argument) && !owner.span.start && !owner.synsem.head.dose) &&
+          owner.synsem.valence.instructionActions?.length === 1 &&
+          owner.synsem.valence.instructionActions[0].polarity === AdvicePolarity.Negate &&
+          owner.synsem.valence.instructionActions[0].args.some(arg => arg.role === AdviceArgumentRole.Amount)) {
+        for (const i of boundariesAfter(context.tokens, directive.head.end)) {
+          if (i <= reading.span.end || i >= state.span.end || context.tokens[i].sourceStart !== argument.span.start) continue;
+          const amount = medicationAmountAt(context, i);
+          if (!amount || context.tokens[amount.end - 1].sourceEnd !== frame.span.end) continue;
+          const end = closedCadenceNominalEnd(context, amount.end);
+          if (end && context.tokens[end - 1].sourceEnd === whole.sourceEnd) return true;
+        }
+      }
+      if (!first.finding || directive.head.start !== frame.span.start) continue;
+      for (const i of boundariesAfter(context.tokens, frame.span.end)) {
+        if (i <= reading.span.end || i >= state.span.end) continue;
         for (const candidate of guards.get(i) ?? []) {
           const trailing = candidate.synsem.valence.instructionCondition;
           if (trailing?.sourceEnd === whole.sourceEnd && trailing.predicate?.span?.end === whole.sourceEnd &&

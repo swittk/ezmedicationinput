@@ -269,6 +269,71 @@ describe("A local need on a prohibited measured dose", () => {
   });
 });
 
+describe("A measured imperative after a warning predicate", () => {
+  it.each([
+    "ห้ามกิน 1 เม็ด เมื่อจำเป็น กินซ้ำ 2 เม็ดทุก 6 ชั่วโมง",
+    "ห้ามกิน 1 เม็ดเมื่อจำเป็นกินซ้ำ 2 เม็ดทุก 6 ชั่วโมง",
+    "Do not take 1 tablet when needed repeat 2 tablets every 6 hours"
+  ])("preserves the measured Repeat beside the complete warning in %s", source => {
+    const parsed = parseSig(source);
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toMatchObject([
+      { polarity: "negate", predicate: { lemma: "take" } },
+      { predicate: { semanticClass: "repeat" }, args: [
+        { text: expect.stringMatching(/^2 (เม็ด|tablets)$/u) }, { role: "time", normalized: "Q6H" }
+      ] }
+    ]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      kind: "when", toActionIndex: 0, condition: expect.objectContaining({ conceptId: "needed" })
+    }));
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet when needed; repeat 2 tablets every 6 hours.");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("2 เม็ดทุก 6 ชั่วโมง");
+    }
+  });
+
+  it.each([
+    "ห้ามกิน 1 เม็ด เมื่อจำเป็น ห้ามกิน 2 เม็ดทุก 6 ชั่วโมง",
+    "Do not take 1 tablet when needed do not take 2 capsules every 6 hours.",
+    "Do not take 1 tablet if dizzy do not take 2 capsules every 6 hours."
+  ])("retains both prohibitions and the second cadence in %s", source => {
+    const parsed = parseSig(source);
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toMatchObject([
+      { polarity: "negate", args: [{ role: "amount", quantity: { value: 1 } }] },
+      { polarity: "negate", args: [
+        { role: "amount", quantity: { value: 2 } }, { role: "time", normalized: "Q6H" }
+      ] }
+    ]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({ toActionIndex: 0 }));
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/do not take 2 (tablets|capsules) every 6 hours/i);
+    }
+  });
+
+  it("honors an independently registered complete predicate", () => {
+    const parsed = parseSig("ห้ามกิน 1 เม็ด เมื่อจำเป็น กินซ้ำ 2 เม็ดทุก 6 ชั่วโมง", {
+      instructionConceptMap: {
+        "จำเป็น กินซ้ำ 2 เม็ดทุก 6 ชั่วโมง": {
+          display: "full condition", code: "day-case", role: AdviceArgumentRole.Condition,
+          i18n: { th: "เงื่อนไขเฉพาะ" }
+        }
+      }
+    });
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toHaveLength(1);
+    expect(graph.relations).toContainEqual(expect.objectContaining({
+      toActionIndex: 0, condition: expect.objectContaining({ conceptId: "day-case" })
+    }));
+    for (const dosage of views(parsed)) expect(nextDueDoses(dosage, query)).toEqual([]);
+  });
+});
+
 describe("A postposed condition before a new measured command", () => {
   it.each([
     "ห้ามรับประทาน 1 เม็ด เมื่อจำเป็น แล้วรับประทาน 2 แคปซูล ทุกเช้า",
@@ -325,6 +390,152 @@ describe("A postposed condition before a new measured command", () => {
           .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
       }
     });
+});
+
+describe("Repeat after a prohibition without an affirmative dose", () => {
+  it.each([
+    "ห้ามรับประทาน 1 เม็ด เมื่อจำเป็น กินซ้ำทุก 6 ชั่วโมง",
+    "ห้ามกิน 1 เม็ดเมื่อจำเป็นกินซ้ำทุก 6 ชั่วโมง",
+    "Do not take 1 tablet when needed repeat every 6 hours."
+  ])("keeps the guard on the tablet and the local interval on Repeat in %s", source => {
+    const parsed = parseSig(source);
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions).toMatchObject([
+      { polarity: "negate", args: [{ role: "amount", quantity: { value: 1, unit: "tab" } }] },
+      { predicate: { semanticClass: "repeat" }, args: [{ role: "time", normalized: "Q6H" }] }
+    ]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "when", toActionIndex: 0,
+      condition: expect.objectContaining({ conceptId: "needed" }) }));
+    expect(parsed.fhir[0].timing?.repeat).toBeUndefined();
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...query, ...week })).toThrowError(
+        expect.objectContaining({ code: "missing-dose" }));
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet when needed; repeat every 6 hours.");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("เมื่อจำเป็น; ทำซ้ำทุก 6 ชั่วโมง");
+    }
+  });
+
+  it("keeps a separate indication on Repeat and a warning's daily cadence local", () => {
+    const parsed = parseSig("Do not take 1 tablet daily. Repeat as needed.");
+    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions).toMatchObject([
+      { polarity: "negate", args: [{ role: "amount" }, { role: "time", normalized: "QD" }] },
+      { predicate: { semanticClass: "repeat" }, args: [{ role: "manner", text: "as needed" }] }
+    ]);
+    expect(parsed.fhir[0].asNeeded).not.toBe(true);
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet daily; repeat as needed.");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ห้ามรับประทาน 1 เม็ดวันละครั้ง. ทำซ้ำเมื่อจำเป็น.");
+    }
+  });
+
+
+  it.each([
+    ["ห้ามกิน 1 เม็ด เมื่อจำเป็น กินซ้ำทุก 6 ชั่วโมง ไม่เกิน 3 ครั้ง", "up to 3 times", "ไม่เกิน 3 ครั้ง"],
+    ["Do not take 1 tablet when needed then repeat every 6 hours for 3 doses.", "for 3 doses", "3 ครั้ง"],
+    ["Do not take 1 tablet if dizzy. Repeat every 6 hours for 2 days.", "for 2 days", "2 วัน"]
+  ])("keeps the whole bound after the local recurrence in %s", (source, english, thai) => {
+    const parsed = parseSig(source);
+    const repeat = parsed.meta.canonical.clauses[0].instructionGraph!.actions[1];
+    expect(repeat.predicate.semanticClass).toBe("repeat");
+    expect(repeat.args[0]).toMatchObject({ role: "time", normalized: "Q6H" });
+    expect(repeat.args).toHaveLength(2);
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain(english);
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
+    }
+  });
+
+  it("does not move Repeat's indication onto the following capsules", () => {
+    const parsed = parseSig("Do not take 1 tablet daily. Repeat as needed. Take 2 capsules every morning.");
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, ...week }))
+        .toMatchObject({ totalUnits: 14, unit: "cap", quantityKind: "scheduled" });
+    }
+  });
+
+  it.each([
+    ["Take 1 tablet now then repeat every 6 hours.", "scheduled"],
+    ["กิน 1 เม็ดทันที แล้วกินซ้ำทุก 6 ชั่วโมง", "scheduled"],
+    ["Take 1 tablet when needed repeat every 6 hours.", "maximum"],
+    ["รับประทาน 1 เม็ด เมื่อจำเป็น กินซ้ำทุก 6 ชั่วโมง", "maximum"]
+  ])("keeps a real repeat on its affirmative administration in %s", (source, quantityKind) => {
+    const parsed = parseSig(source);
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-04T00:00:00+00:00", "2027-01-04T06:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, ...week })).toMatchObject({ totalUnits: 28, unit: "tab", quantityKind });
+    }
+  });
+});
+
+describe("Procedural nominal under Repeat", () => {
+  it("keeps the rinse and its own interval after a prohibition", () => {
+    const parsed = parseSig("Do not take 1 tablet. Repeat the rinse every 6 hours.");
+    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions).toMatchObject([
+      { polarity: "negate", args: [{ role: "amount", quantity: { value: 1, unit: "tab" } }] },
+      { predicate: { semanticClass: "repeat" }, args: [
+        { role: "object", text: "the rinse" }, { role: "time", normalized: "Q6H" }
+      ] }
+    ]);
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...query, ...week })).toThrowError(
+        expect.objectContaining({ code: "missing-dose" }));
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet; repeat the rinse every 6 hours.");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ห้ามรับประทาน 1 เม็ด; ทำซ้ำการล้างทุก 6 ชั่วโมง.");
+    }
+  });
+
+  it.each([
+    "ห้ามกิน 1 เม็ด แล้วทำซ้ำการล้างทุก 6 ชั่วโมง",
+    "Do not take 1 tablet. Repeat the rinse with water every 6 hours."
+  ])("keeps a named task and any accompanying substance together in %s", source => {
+    const parsed = parseSig(source);
+    const action = parsed.meta.canonical.clauses[0].instructionGraph!.actions[1];
+    expect(action.predicate.semanticClass).toBe("repeat");
+    expect(action.args).toMatchObject(source.startsWith("Do") ? [
+      { role: "object", text: "the rinse" }, { role: "time", normalized: "Q6H" },
+      { role: "substance", conceptId: "water" }
+    ] : [{ role: "activity", conceptId: "washing" }, { role: "time", normalized: "Q6H" }]);
+    for (const dosage of views(parsed)) expect(nextDueDoses(dosage, query)).toEqual([]);
+  });
+
+  it.each([
+    ["Take 1 tablet now. Repeat the rinse every 6 hours.", 1],
+    ["Take 1 tablet daily. Repeat the rinse every 6 hours.", 7],
+    ["Do not take 1 tablet. Repeat the rinse every 6 hours. Take 2 capsules daily.", 14],
+    ["Repeat rinse 10 mL twice daily.", 140]
+  ] as const)("keeps the actual medication quantity and schedule in %s", (source, amount) => {
+    const parsed = parseSig(source);
+    for (const dosage of views(parsed)) {
+      expect(calculateTotalUnits({ dosage, ...query, ...week }).totalUnits).toBe(amount);
+      expect(nextDueDoses(dosage, query)).toHaveLength(amount === 1 ? 1 : query.limit);
+    }
+  });
+
+  it("preserves a caller's own object and its translation", () => {
+    const parsed = parseSig("Repeat the rinse every 6 hours.", { instructionConceptMap: {
+      "the rinse": { code: "rx1", display: "Prescribed rinse", role: AdviceArgumentRole.Object,
+        i18n: { th: "น้ำยาตามแพทย์สั่ง" } }
+    } });
+    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].args).toMatchObject([
+      { role: "object", conceptId: "rx1" }, { role: "time", normalized: "Q6H" }
+    ]);
+    for (const dosage of views(parsed)) {
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("น้ำยาตามแพทย์สั่งทุก 6 ชั่วโมง");
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+    }
+  });
 });
 
 describe("Timed purpose after a measured dose", () => {

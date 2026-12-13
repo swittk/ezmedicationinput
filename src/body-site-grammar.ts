@@ -165,12 +165,15 @@ export function bodySiteModifierHasLocativeGovernor(parts: readonly Token[], ind
     relationHasSemanticClass(resolveActionRelationSurface(normalizeTokenLower(parts[before])), "locative");
 }
 
+function bodySiteModifierMember(word: string, before?: string, after?: string): boolean {
+  return isBodySiteNominalModifier(word) || BODY_SITE_BARE_NOMINAL_PREFIXES.has(word) ||
+    coordinationConnectorKind(word) === "conjunction" && before !== undefined &&
+    isBodySiteNominalModifier(before) && isBodySiteNominalModifier(after ?? "");
+}
+
 function bodySiteModifierPrefix(words: readonly string[], following?: string): string[] | undefined {
-  if (!words.every((word, index) => isBodySiteNominalModifier(word) ||
-      BODY_SITE_BARE_NOMINAL_PREFIXES.has(word) ||
-      coordinationConnectorKind(word) === "conjunction" && index > 0 &&
-        isBodySiteNominalModifier(words[index - 1]) &&
-        isBodySiteNominalModifier(words[index + 1] ?? following ?? ""))) return undefined;
+  if (!words.every((word, index) => bodySiteModifierMember(word, words[index - 1], words[index + 1] ?? following)))
+    return undefined;
   return words.filter(word => coordinationConnectorKind(word) !== "conjunction");
 }
 
@@ -447,18 +450,24 @@ function composeClinicalAttributiveSite(
   const words = normalized.split(/\s+/u).filter(Boolean);
   if (words.length < 2) return undefined;
   const result: Record<string, string> = {};
-  for (let start = 1; start < words.length; start += 1) {
+  const modifiers: NonNullable<BodySiteDefinition["i18n"]>[] = [];
+  let clinical = false;
+  for (let start = 1; start < words.length; start++) {
+    const word = words[start - 1];
+    // Adding later words cannot repair a rejected modifier prefix.
+    // The exact Site suffix is useful only after the syntax is admitted.
+    if (!bodySiteModifierMember(word, words[start - 2], words[start])) break;
+    if (coordinationConnectorKind(word) !== "conjunction") {
+      const symptom = DEFAULT_SYMPTOM_DEFINITIONS[word], restriction = SITE_RESTRICTION_PREDICATES.get(word);
+      const localized = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word] ?? restriction?.i18n ??
+        symptom?.conditionI18n ?? symptom?.i18n;
+      if (!localized) break;
+      modifiers.push(localized);
+      if (!BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) && (restriction || symptom)) clinical = true;
+    }
+    if (!clinical) continue;
     const definition = lookupDefinitionForCanonical(words.slice(start).join(" "), customSiteMap);
     if (!definition?.i18n) continue;
-    const prefix = bodySiteModifierPrefix(words.slice(0, start), words[start]);
-    if (!prefix?.some(word => !BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word) &&
-        (SITE_RESTRICTION_PREDICATES.has(word) || DEFAULT_SYMPTOM_DEFINITIONS[word]))) continue;
-    const modifiers = prefix.map(word => {
-      const symptom = DEFAULT_SYMPTOM_DEFINITIONS[word];
-      return BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word] ??
-        SITE_RESTRICTION_PREDICATES.get(word)?.i18n ?? symptom?.conditionI18n ?? symptom?.i18n;
-    });
-    if (modifiers.some(value => !value)) continue;
     for (const adapter of registeredInstructionActionLocaleAdapters()) {
       if (result[adapter.locale] !== undefined || !adapter.composeAttributiveSite) continue;
       const head = localizedValue(definition.i18n, adapter.locale);

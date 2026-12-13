@@ -461,7 +461,29 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
   // requests. A final aspect may also govern preceding bare nominals.
   if (state.selectedInstructionConditions) for (const daughter of state.selectedInstructionConditions) {
     const { prnReading, predicate, prnExpression } = daughter;
-    if (!prnReading || !predicate || !prnExpression || daughter.relation !== AdviceRelation.If) continue;
+    if (!prnReading || !predicate || !prnExpression) continue;
+    // A conjunction selects one reason with ordered child requests.
+    // Each operand must own its complete request. Keeping the mother
+    // retains local aspect without assigning one finding to the group.
+    if ("operator" in predicate && predicate.operator === "all" && prnReading.reasons?.length === 1 &&
+        (daughter.relation === AdviceRelation.If || daughter.relation === AdviceRelation.When)) {
+      const { lookupRequest, conjuncts } = prnReading.reasons[0];
+      if (!lookupRequest || !conjuncts || predicate.operands.length !== conjuncts.length ||
+          prnExpression.kind !== "coordination" || prnExpression.operator !== "all" ||
+          prnExpression.parts.length !== conjuncts.length) continue;
+      let finite = false;
+      for (let i = 0; i < conjuncts.length; i++) {
+        const leaf = predicate.operands[i], range = conjuncts[i].range, form = prnExpression.parts[i];
+        if (!range || !("role" in leaf) || !leaf.coding?.code || leaf.measurement || leaf.quantity ||
+            !leaf.span || leaf.span.start !== range.start || leaf.span.end !== range.end ||
+            form.kind !== "predicate" || !form.instruction) { finite = false; break; }
+        if (leaf.aspect || form.instruction.bareNominal === false) finite = true;
+      }
+      if (finite) (state.prnReasonConjunctions ??= new Map()).set(lookupRequest,
+        { members: conjuncts, predicate: { ...predicate, operator: "all" } });
+      continue;
+    }
+    if (daughter.relation !== AdviceRelation.If) continue;
     const requests = prnReading.lookupRequests ?? [prnReading.lookupRequest];
     const coordinated = "operator" in predicate;
     if (coordinated && (predicate.operator !== "any" || predicate.operands.length !== requests.length ||
@@ -483,8 +505,9 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
     state.asNeededReasonTriggerPhase = prn.triggerPhase;
   }
   if (prn.reasons?.length) {
-    for (const reason of prn.reasons) if (reason.conjuncts && reason.lookupRequest)
-      (state.prnReasonConjunctions ??= new Map()).set(reason.lookupRequest, reason.conjuncts);
+    for (const reason of prn.reasons) if (reason.conjuncts && reason.lookupRequest &&
+        !state.prnReasonConjunctions?.has(reason.lookupRequest))
+      (state.prnReasonConjunctions ??= new Map()).set(reason.lookupRequest, { members: reason.conjuncts });
     state.asNeededReasons = prn.reasons.map((reason) => ({
       text: reason.text,
       triggerPhase: reason.triggerPhase
@@ -847,6 +870,16 @@ export function projectHpsgSignToState(
             e.daughters.every(d => d.quantity?.minutes !== undefined) &&
             e.daughters.some(d => d.quantity?.minutes !== e.daughters[0].quantity?.minutes));
           if (event) state.primaryClause.schedule!.timingText = event.sourceText;
+          else {
+            // Separate governed Events can share one contradictory cadence.
+            // Keep their actual displacements in source order for review.
+            const selected = sign.synsem.cont.eventSelections;
+            if (selected && selected.length > 1 && selected.every(e => e.representation === "schedule" && e.timing) &&
+                selected.some(e => e.timing!.schedule.offset !== selected[0].timing!.schedule.offset)) {
+              const start = selected[0].source.start, end = selected[selected.length - 1].source.end;
+              state.primaryClause.schedule!.timingText = state.input.slice(start, end);
+            }
+          }
         }
         if (!excessEvents) state.warnings.push(
           "Unresolved schedule (frequency-clock-count-conflict). The clock times exceed the stated daily dose count. Confirm the times or daily count.");

@@ -324,7 +324,23 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
   if (conditionDisplayTranslation(condition, locale)) return false;
   const definition = codedInstructionConditionDefinition(condition);
   const finiteForm = condition.aspect !== "worsens" && localizedValue(definition?.conditionI18n, locale);
-  return !finiteForm && Boolean(translatedArgumentConcept(condition, locale).trim());
+  const label = translatedArgumentConcept(condition, locale).trim();
+  if (definition?.text && baseLanguageTag(locale) === "en" && label === definition.text) {
+    // Registered findings use their English name as the default.
+    // Check the source too: a matching code alone cannot account
+    // for a differently qualified or independently authored label.
+    const coding = condition.coding;
+    const system = coding && codingSystemWithSnomedDefault(coding);
+    if (system && coding?.code && condition.text.trim()) {
+      const source = condition.text;
+      const adapter = condition.aspect &&
+        getInstructionActionLocaleAdapter(sourceLocale ?? inferMedicationLocale(source));
+      const nominal = condition.aspect === "persists" && adapter ? adapter.parseConditionPersistence(source).body
+        : condition.aspect === "worsens" && adapter ? adapter.parseConditionWorsening?.(source) : source;
+      if (nominal && resolveConditionFindingWording(system, coding.code, nominal)?.text === label) return false;
+    }
+  }
+  return !finiteForm && Boolean(label);
 }
 
 function untranslatedFrame(

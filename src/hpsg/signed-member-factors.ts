@@ -1,11 +1,12 @@
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
+import type { EventOffsetQuantity } from "./event-lexicon";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgUtterance } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
-import { type ClinicalMemberInput, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
+import { atClauseEnd, type ClinicalMemberInput, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
 
 import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import { type HpsgEventNominal, isCalendarGovernor, selectedEventNominalOrigin } from "./event-constituents";
+import { type HpsgEventNominal, isCalendarGovernor, selectedEventNominalOrigin, eventMeasureArgument } from "./event-constituents";
 import { equalEventComplement } from "./native-relation-admission";
 
 export type ActivityPair = { right: AdviceFrame; event: TextRange; marker: TextRange };
@@ -48,6 +49,7 @@ export interface SignedMemberDependency {
   readonly mark?: HpsgSign;
   readonly reference?: HpsgSign;
   readonly nominals?: readonly HpsgEventNominal[];
+  readonly displacement?: HpsgSign;
   readonly event?: HpsgSign;
   readonly course?: HpsgSign;
   readonly elapsed?: { owner: AdviceFrame; duration: HpsgSign };
@@ -75,6 +77,7 @@ export interface SignedMemberPosition {
 }
 
 export interface SignedMemberFactors {
+  readonly scope?: { key: SignedMemberDependency; admits(start: number, end: number): boolean };
   readonly dependencies: readonly Obligation[];
   suppliedBy(operands: readonly HpsgSign[]): boolean;
   readonly lexical?: readonly (SignedMemberDependency | undefined)[];
@@ -249,7 +252,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
     }
     if (owner) return { owner, duration };
   }
-  function add(index: number, group: ClinicalMemberInput) {
+  function add(index: number, group: ClinicalMemberInput, boundary?: HpsgSign) {
     const input = inputs[index], next = inputs[index + 1];
     const { start, owner, time, groupBound } = input;
     // A signed duration inside two overt alternative boundaries is
@@ -271,9 +274,11 @@ export function signedMemberFactors(context: HpsgClauseContext,
     }
     const elapsed = course ? undefined : elapsedActivity(input);
     if (elapsed) end = elapsed.duration.span.end;
-    const mark = input.marker && input.link !== "adjacent" ? input.marker : undefined;
+    const mark = input.marker && input.link !== "adjacent" ? input.marker : boundary;
+    const kind = mark && input.link === "adjacent" ? "coordination" :
+      mark ? input.link : group === input ? undefined : "adjacent";
     const dep: SignedMemberDependency = { start, end, owner: owner ?? input.antecedent!.owner!, mark, event: time,
-      course, elapsed, kind: mark ? input.link : group === input ? undefined : "adjacent", group, input };
+      course, elapsed, kind, group, input };
     dependencies.push(dep);
     record(input, dep);
     before[mark ? mark.span.start : start] = after[end] = dep;
@@ -294,6 +299,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
     }
     return noun;
   }
+  let scope: SignedMemberFactors["scope"];
   let prior: SignedMemberDependency | undefined;
   for (let i = 0; i < inputs.length; i++) {
     const a = inputs[i - 1], b = inputs[i];
@@ -301,11 +307,21 @@ export function signedMemberFactors(context: HpsgClauseContext,
       add(i, b);
       continue;
     }
-    // A single administration can contain a coordinated Calendar.
-    // The signed weekdays and their coordinator constrain one Time.
-    if (inputs.length === 1 && b.calendarList && b.start === 0 && b.owner && b.time &&
-        !b.marker && !prefix && !open(b)) {
-      add(i, b);
+    // A separate measured Action after a modifier gap cannot take the
+    // first Action's coordinated Calendar. Keep the entire gap open, and
+    // require the selected members to witness the actual boundary and both Actions.
+    if (b.calendarList && b.start === 0 && b.owner && b.time && !b.marker && !prefix && !open(b)) {
+      const next = inputs[i + 1];
+      if (!next) add(i, b);
+      else if ((next.link === "independent" || next.link === "adjacent") && next.owner && next.owner !== b.owner &&
+          next.time && !next.antecedent && !next.prohibition && !open(next) && next.marker &&
+          next.start === next.marker.span.end && next.marker.span.start > b.end) {
+        const boundary = next.marker.span.start;
+        add(i, b);
+        prior = add(i + 1, next, next.marker);
+        i++;
+        scope = { key: prior, admits: (start, end) => !start || start >= boundary || end <= boundary };
+      }
       continue;
     }
     if (!a || a.prohibition) continue;
@@ -364,8 +380,11 @@ export function signedMemberFactors(context: HpsgClauseContext,
         j++;
       }
       if (j === inputs.length) {
+        const selection = a.time.synsem.cont.eventSelections?.[0];
+        const displacement = selection && eventMeasureArgument(context, starts, end, selection);
+        if (displacement) end = displacement.span.end;
         const dep: SignedMemberDependency = { start, end, owner: a.owner, group: a, input: b,
-          nominals, kind: "alternative" };
+          nominals, displacement, kind: "alternative" };
         dependencies.push(dep);
         record(a, dep);
         argumentsAt[start] = { end, dep };
@@ -429,19 +448,31 @@ export function signedMemberFactors(context: HpsgClauseContext,
       else if (!exposed && arg.nominal) exposed = arg;
     }
   }
-  const head = argumentsBefore?.[0], next = argumentsBefore?.[1];
+  const head = argumentsBefore?.[0];
+  const last = dependencies[dependencies.length - 1];
+  const choice = first?.kind === "coordination" && last.kind === "alternative" ? first.mark : undefined;
+  // A procedure and its Event can precede the measured preparation.
+  // Locate the first Amount on its actual lexical owner. A different
+  // Amount or a separately measured recipient keeps its own scope.
+  let index = 0;
+  if (choice && argumentsBefore && !nested && !head?.slots &&
+      dependencies.every(d => !d.input.daughters.some(s => s.synsem.head.dose))) {
+    const at = argumentsBefore.findIndex(d => d.owner?.args.some(a => a.role === AdviceArgumentRole.Amount));
+    if (at > 0 && argumentsBefore[at + 1]?.owner?.args.some(a => a.role === AdviceArgumentRole.Substance))
+      index = at;
+  }
+  const source = argumentsBefore?.[index], next = argumentsBefore?.[index + 1];
   // An independently measured transfer supplies its Destination.
   // The next overt Action starts a separate recipient group. A signed
   // connector can introduce that group before its first Site closes.
-  const transfer = next?.owner && head?.owner?.args.some(a => a.role === AdviceArgumentRole.Amount) &&
-    head.owner.args.some(a => a.role === AdviceArgumentRole.Destination) ? head : undefined;
-  const last = dependencies[dependencies.length - 1];
+  const transfer = next?.owner && source?.owner?.args.some(a => a.role === AdviceArgumentRole.Amount) &&
+    source.owner.args.some(a => a.role === AdviceArgumentRole.Destination) ? source : undefined;
   // A material selected by the preparation or a negative instruction
   // accompanies the full alternative group. A positive Site instead
   // starts its own recipient group after the measured transfer.
   const warning = next?.owner?.polarity === AdvicePolarity.Negate ? next : undefined;
-  const common = transfer && last.kind === "alternative" && first.kind === "coordination" &&
-    (warning || next?.owner?.args.some(a => a.role === AdviceArgumentRole.Substance)) ? first.mark : undefined;
+  const common = transfer && (warning || next?.owner?.args.some(a => a.role === AdviceArgumentRole.Substance))
+    ? choice : undefined;
   const origin = common ? first.start : transfer ? next!.start : 0;
   // A final shared bound joins its complete recipient group. An
   // intervening separator starts a fresh group after the transfer.
@@ -493,8 +524,11 @@ export function signedMemberFactors(context: HpsgClauseContext,
       // Each alternative supplies one signed nominal to its own
       // coordinator. Only the growing Event can take a further tail.
       const syntax = s.synsem.cont.eventSyntax;
-      if (syntax?.kind !== "connector") left = r;
-      if (end > r.end || syntax?.kind !== "nominal" && syntax?.kind !== "tail") right = r;
+      const list = r.displacement?.synsem.cont.eventSyntax?.kind === "measure-choice" &&
+        start >= r.displacement.span.start;
+      if (syntax?.kind !== "connector" && !(list && syntax?.kind === "measure")) left = r;
+      if (end > r.end || syntax?.kind !== "nominal" && syntax?.kind !== "tail" && s !== r.displacement &&
+          !(list && (syntax?.kind === "measure" || syntax?.kind === "measure-choice"))) right = r;
     }
     if (l?.reference && start < l.start) left = right = l;
     if (r?.reference && end > r.end) left = right = r;
@@ -591,10 +625,14 @@ export function signedMemberFactors(context: HpsgClauseContext,
       if (consequent && (start === consequent.start || start === consequent.marker?.span.start) &&
           end !== consequent.end && end !== context.limit) right = head;
     }
+    if (scope && before[end] === scope.key && start > origin) left = scope.key;
     if (first?.mark && end === first.mark.span.start && start > (common ? 0 : origin)) left = first;
     if (transfer) {
-      if (end === transfer.end && (start !== transfer.start || common && s.synsem.valence.site ||
-          !s.synsem.head.dose?.actionBinding?.preparation)) left = transfer;
+      if (end === transfer.end) {
+        const binding = s.synsem.head.dose?.actionBinding;
+        if (start !== transfer.start && start !== 0 || common && s.synsem.valence.site ||
+            !binding?.preparation || selectedActionOrigin(binding.frame) !== transfer.owner) left = transfer;
+      }
       if (common) {
         if (start === transfer.end && end > common.span.start) right = transfer;
         if (end === first.end && start !== first.start) left = first;
@@ -711,11 +749,21 @@ export function signedMemberFactors(context: HpsgClauseContext,
     }
     for (const dep of dependencies) {
       if (dep.nominals) {
-        const nouns = dep.nominals;
+        const nouns = dep.nominals, syntax = dep.displacement?.synsem.cont.eventSyntax;
+        const mode = syntax?.kind === "measure" && syntax.quantity.minutes === undefined ? "instruction" : "schedule";
+        const measures: EventOffsetQuantity[] = [];
+        let part = syntax;
+        while (part?.kind === "measure-choice") {
+          measures.push(part.quantity);
+          part = part.tail.daughter;
+        }
+        if (part?.kind === "measure") measures.push(part.quantity);
         const selected = (s: HpsgSynsem) => s.valence.instructionActions?.some(a => selectedActionOrigin(a) === dep.owner) &&
           s.cont.eventSelections?.some(e => e.start === dep.start && (!e.owner || selectedActionOrigin(e.owner) === dep.owner) &&
-          e.end === dep.end && e.representation === "schedule" && e.coordination === "disjunction" &&
-          e.daughters.length === nouns.length && e.daughters.every((d, i) => selectedEventNominalOrigin(d.nominal) === nouns[i]));
+          e.end === dep.end && e.representation === mode && e.coordination === "disjunction" &&
+          e.daughters.length === nouns.length * (measures.length || 1) && e.daughters.every((d, i) =>
+            selectedEventNominalOrigin(d.nominal) === nouns[i % nouns.length] &&
+              (!measures.length || d.quantity === measures[Math.floor(i / nouns.length)])));
         if (!selected(root.synsem) && !u?.members.some(m => selected(m.synsem))) {
           if (!visit) return dep;
           visit(dep);
@@ -800,7 +848,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
             ok = false;
         }
       }
-      if (ok && dep.group !== dep.input && u) {
+      if (ok && (dep.group !== dep.input || dep === scope?.key) && u) {
         // A bare boundary has no connector sign. Its evidence is the
         // actual implicit link across the two authored source edges.
         const a = dep.mark ? context.tokens[dep.mark.span.start].sourceStart : context.tokens[dep.start - 1].sourceEnd;
@@ -808,23 +856,35 @@ export function signedMemberFactors(context: HpsgClauseContext,
         while (k < u.links.length && u.links[k].sourceRange.start < a) k++;
         const edge = u.links[k];
         ok = !!edge && !edge.condition && edge.to === m && edge.sourceRange.start === a && edge.sourceRange.end === b &&
+          (dep !== scope?.key || !!edge.implicit && edge.from === m - 1) &&
           (dep.mark ? edge.kind === dep.kind : !!edge.implicit && edge.kind === "coordination" && edge.from === m - 1);
       }
       if (!ok) {
         if (!visit) return dep;
         visit(dep);
+        if (scope && dep === first) visit(scope.key);
       }
     }
   }
-  return { lexical, dependencies: dependencies.length ? dependencies : argumentsBefore ?? [],
+  return { lexical, scope, dependencies: dependencies.length ? dependencies : argumentsBefore ?? [],
     suppliedBy(operands) {
       if (argumentsBefore?.length || !dependencies.length || operands.length !== dependencies.length) return false;
+      // A selected Event may still take a Calendar outside its local
+      // operand. Contiguous, independently timed Sites reaching the
+      // terminal delimiter leave no such Calendar to attach.
+      let selfContained: boolean | undefined;
       for (let i = 0; i < operands.length; i++) {
         const dep = dependencies[i], sign = operands[i];
-        // A selected Event can still take its own Calendar. Realizing
-        // this local operand does not close the Event's dependency.
-        if (sign.synsem.cont.eventSelections?.length ||
-            dep.input.antecedent || dep.input.sharedSchedule || dep.input.prohibition ||
+        if (sign.synsem.cont.eventSelections?.length) {
+          selfContained ??= !first.start && dependencies.length > 1 &&
+            first.input.time?.type === "event-coordination-phrase" &&
+            atClauseEnd(starts, last.end, context.limit) && dependencies.every((d, j) =>
+              !d.mark && !d.input.prn && !d.course && (!j || d.kind === "adjacent" &&
+                d.start === dependencies[j - 1].end) && !!operands[j].synsem.valence.site &&
+              !!(operands[j].synsem.head.schedule?.when?.length || operands[j].synsem.head.schedule?.timeOfDay?.length));
+          if (!selfContained) return false;
+        }
+        if (dep.input.antecedent || dep.input.sharedSchedule || dep.input.prohibition ||
             sign.span.start !== dep.start || sign.span.end !== dep.end ||
             sign.consumedTokenIndices.length !== dep.end - dep.start || !realizes(dep, sign.synsem)) return false;
       }

@@ -1,3 +1,4 @@
+import { ObligationAgenda, ObligationBucket, ObligationCoverage, type ObligationLink } from "./obligation-agenda";
 import type { ClinicalMemberInput } from "./clinical-daughter-domains";
 import type { HpsgUnpackBound } from "./constraint-forest";
 import { DaughterDemand, type DaughterFactors } from "./daughter-demand";
@@ -922,16 +923,21 @@ function preservesWholeActionProgram(direct: HpsgSign, fragmented: HpsgSign): bo
 /** Only the complete independent constructor contributes these member terms.
  * Each term has to reach every bound at once. Incomparable or tied daughters
  * leave the unrestricted complete-root comparison in charge. */
-export function uniqueIndependentMaximum(readings: HpsgSign[]): HpsgSign | undefined {
+export function uniqueIndependentMaximum(readings: HpsgSign[], completeEnd?: number): HpsgSign | undefined {
   let owned = 0, features = 0, score = -Infinity, evidence = Infinity;
   const ranks = readings.map(sign => {
+    if (completeEnd !== undefined && !closedRoot(sign, completeEnd)) return;
     const ranges = ownedClinicalSourceRanges(sign);
     if (ranges.some(r => r.start < sign.tokens[0].sourceStart || r.end > sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
     const width = sourceLength(ranges, sign.tokens), count = countSynsemFeatures(sign);
     owned = Math.max(owned, width);
     features = Math.max(features, count);
+    // A closed root has no remaining score contribution. As in
+    // isBetterSign, shorter evidence breaks only a tie in score.
+    // For open daughters keep both bounds independent.
+    if (completeEnd !== undefined && sign.score > score) evidence = sign.evidence.length;
+    else if (completeEnd === undefined || sign.score === score) evidence = Math.min(evidence, sign.evidence.length);
     score = Math.max(score, sign.score);
-    evidence = Math.min(evidence, sign.evidence.length);
     return { sign, width, count };
   });
   let witness: HpsgSign | undefined;
@@ -1794,16 +1800,17 @@ function applyChartLexicalClosure<TContext extends HpsgChartContext>(
   }
 }
 
-function fulfillSelectedDaughterRequests<TContext extends HpsgChartContext>(
+function fulfillSelectedDaughterRequests<
+  TContext extends HpsgChartContext,
+  TRequest extends { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; next?: TRequest }
+>(
   current: ChartEntry,
   currentSign: HpsgSign,
-  requests: readonly { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number }[],
+  request: TRequest | undefined,
   combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
 ): void {
-  for (let i = 0; i < requests.length; i++) {
-    const request = requests[i];
-    if (request.owner.sign && request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex &&
-        request.end === currentSign.span.end)
+  for (; request; request = request.next) {
+    if (request.owner.sign && request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex)
       combineRule(request.rule, request.owner.sign, currentSign);
   }
 }
@@ -1813,8 +1820,8 @@ function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
   current: ChartEntry,
   currentSign: HpsgSign,
   selectedRules: readonly HpsgPhraseRule<TContext>[],
-  requestedDaughters: Map<number, { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number }[]>,
-  byStart: (ChartEntry[] | undefined)[],
+  requestDaughter: (start: number, end: number, owner: ChartEntry, ownerSign: HpsgSign, rule: HpsgPhraseRule<TContext>) => void,
+  previousDaughters: (start: number, end: number) => readonly ChartEntry[] | undefined,
   combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
 ): void {
   for (let r = 0; r < selectedRules.length; r++) {
@@ -1823,17 +1830,13 @@ function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
     const spans = rule.selectedDaughters!(context, currentSign);
     for (let s = 0; s < spans.length; s++) {
       const span = spans[s];
-      const earlier = byStart[span.start];
+      const earlier = previousDaughters(span.start, span.end);
       if (earlier) for (let d = 0; d < earlier.length; d++) {
         const daughter = earlier[d];
-        if (daughter.sign && daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex &&
-            daughter.sign.span.end === span.end)
+        if (daughter.sign && daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex)
           combineRule(rule, currentSign, daughter.sign);
       }
-      const request = { owner: current, rule, end: span.end };
-      const bucket = requestedDaughters.get(span.start);
-      if (bucket) bucket.push(request);
-      else requestedDaughters.set(span.start, [request]);
+      requestDaughter(span.start, span.end, current, currentSign, rule);
     }
   }
 }
@@ -1902,7 +1905,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   sections?: Pick<LocalChartDomains, "provisional" | "owns" | "admitsStaged" | "deferred">,
   relations?: ForestDaughterRelations<TContext>,
   selectNativeOnly = false, deductions?: ForestDeductions<TContext>,
-  deferred = sections?.deferred, requireComplete = false
+  deferred = sections?.deferred, requireComplete = false,
+  signedScope?: LocalChartDomains["admitsStaged"]
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   const visited: HpsgSign[] = [];
@@ -2007,7 +2011,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     } };
   }
   const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
-    sections?.admitsStaged, deferred, relations, envelope, deductions);
+    sections?.admitsStaged ?? signedScope, deferred, relations, envelope, deductions);
   let sourceUpper: number | undefined;
   const dominatesFrom = (best: HpsgSign | undefined, upper: HpsgUnpackBound) => {
     if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||
@@ -2394,12 +2398,34 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const lexicalCoverage = partialRules.length ? new Uint8Array(limit) : undefined;
   const nextAfterUnparsed = new Map<number, number>();
   const beforeUnparsed = new Map<number, number>();
-  const requestedDaughters = new Map<number, {
-    owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number;
-  }[]>();
+  type Request = ObligationLink<Request> & {
+    start: number; end: number; owner: ChartEntry; rule: HpsgPhraseRule<TContext>;
+    startOrder: number; order: number; lo: number; hi: number; interval?: number;
+  };
+  // Open exact postings only at boundaries reached by a selected daughter.
+  // Other starts need no second index. Later publication appends once.
+  const selectedPostings = new Map<number, Map<number, ChartEntry[]>>();
+  function previousDaughters(start: number, end: number): readonly ChartEntry[] | undefined {
+    let postings = selectedPostings.get(start);
+    if (!postings) {
+      selectedPostings.set(start, postings = new Map());
+      const already = byStart[start];
+      if (already) for (let i = 0; i < already.length; i++) {
+        const entry = already[i];
+        if (entry.sign) addToIndex(postings, entry.sign.span.end, entry);
+      }
+    }
+    return postings.get(end);
+  }
+  const requestedDaughters = new Map<number, { order: number; entries: Set<Request> }>();
+  const requestsByInterval = new Map<number, ObligationBucket<Request>>();
+  const requestsByOwner = new WeakMap<ChartEntry, Request[]>();
+  const retiredRequests: Request[] = [];
+  let nextRequest = 0;
 
   let paths: ReturnType<typeof completeSpanPaths> | undefined;
   let excludedEnd: number[] | undefined;
+  let coverage: ObligationCoverage<Request> | undefined;
   let domains: ReturnType<NonNullable<HpsgLexicalClosure<TContext>["directiveDomains"]>>;
   let verifiedDomains: typeof domains;
   let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
@@ -2407,19 +2433,67 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // actual operands as the relation, never a cross product of their cells.
   type Rule = HpsgPhraseRule<TContext>;
   type Partners = Map<HpsgSign, Set<HpsgSign>>;
-  type Interval = { start: number; end: number; rules: Map<Rule, Partners> };
+  type Interval = ObligationLink<Interval> & { start: number; end: number; rules: Map<Rule, Partners> };
   const held = new Map<number, Interval>();
   let requestedInterval: Interval | undefined, delayedMother = false;
   // A delayed join belongs to its actual daughters. Packing a preferred
   // derivation into a slot cannot transfer the displaced sign's requests.
   let retired: WeakSet<HpsgSign> | undefined;
-  let retireRequests = false;
+  const widthLayers = new Map<number, ObligationBucket<Interval>>();
+  const widths = new ObligationAgenda<number, number>((left, right) => left < right);
+  const demanded = new ObligationAgenda<number, { key: number; request: Request }>((left, right) =>
+    left.request.startOrder < right.request.startOrder ||
+    left.request.startOrder === right.request.startOrder && left.request.order < right.request.order);
+
+  function refreshDemand(key: number): void {
+    if (held.has(key)) {
+      let request = requestsByInterval.get(key)?.first;
+      while (request && !request.owner.sign) request = request.next;
+      if (request) {
+        demanded.set(key, { key, request });
+        return;
+      }
+    }
+    demanded.delete(key);
+  }
+
+  function requestDaughter(start: number, end: number, owner: ChartEntry, ownerSign: HpsgSign, rule: Rule): void {
+    let siblings = requestedDaughters.get(start);
+    const order = nextRequest++;
+    const startOrder = siblings?.order ?? order;
+    const lo = Math.max(0, Math.min(start, ownerSign.span.start)), hi = Math.max(end, ownerSign.span.end);
+    const interval = start >= 0 && start < end && end <= limit ? start * spanStride + end : undefined;
+    const request = { start, end, owner, rule, startOrder, order, lo, hi, interval };
+    coverage?.request(lo, request, hi);
+    if (!siblings) requestedDaughters.set(start, siblings = { order, entries: new Set() });
+    siblings.entries.add(request);
+    const byOwner = requestsByOwner.get(owner);
+    if (!owner.sign) retiredRequests.push(request);
+    else if (byOwner) byOwner.push(request);
+    else requestsByOwner.set(owner, [request]);
+    if (interval === undefined) return;
+    let byInterval = requestsByInterval.get(interval);
+    if (!byInterval) requestsByInterval.set(interval, byInterval = new ObligationBucket());
+    byInterval.add(request);
+    if (byInterval.first === request) refreshDemand(interval);
+  }
+
   function postpone(rule: Rule, left: HpsgSign, right: HpsgSign): void {
     const start = Math.min(left.span.start, right.span.start);
     const end = Math.max(left.span.end, right.span.end);
     const key = start * spanStride + end;
     let interval = held.get(key);
-    if (!interval) held.set(key, interval = { start, end, rules: new Map() });
+    if (!interval) {
+      held.set(key, interval = { start, end, rules: new Map() });
+      const width = end - start;
+      let layer = widthLayers.get(width);
+      if (!layer) {
+        widthLayers.set(width, layer = new ObligationBucket());
+        widths.set(width, width);
+      }
+      layer.add(interval);
+      refreshDemand(key);
+    }
     let relation = interval.rules.get(rule);
     if (!relation) interval.rules.set(rule, relation = new Map());
     let partners = relation.get(left);
@@ -2432,30 +2506,33 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // unfinished layer together. Its equal-width spans cannot be proper
   // daughters of one another. Every new parent returns to the live agenda.
   function continueInterval(): void {
-    for (const [start, requests] of requestedDaughters) {
-      for (const request of requests) {
-        if (!request.owner.sign) continue;
-        const interval = held.get(start * spanStride + request.end);
-        if (interval) {
-          supportInterval(interval);
-          return;
-        }
+    for (let next = demanded.first(); next; next = demanded.first()) {
+      if (next.request.owner.sign) {
+        supportInterval(held.get(next.key)!);
+        return;
       }
+      refreshDemand(next.key);
     }
-    let first: Interval | undefined;
-    for (const interval of held.values())
-      if (!first || interval.end - interval.start < first.end - first.start) first = interval;
-    if (!first) return;
-    supportInterval(first);
-    if (!recordingOrder) return;
-    const width = first.end - first.start;
-    for (const interval of held.values()) {
-      if (interval.end - interval.start === width) supportInterval(interval);
-    }
+    const width = widths.first();
+    if (width === undefined) return;
+    do {
+      const next = widthLayers.get(width)?.first;
+      if (!next) return;
+      supportInterval(next);
+    } while (recordingOrder);
   }
 
   function supportInterval(next: Interval): void {
-    held.delete(next.start * spanStride + next.end);
+    const key = next.start * spanStride + next.end;
+    held.delete(key);
+    demanded.delete(key);
+    const width = next.end - next.start;
+    const layer = widthLayers.get(width)!;
+    layer.delete(next);
+    if (!layer.first) {
+      widthLayers.delete(width);
+      widths.delete(width);
+    }
     requestedInterval = next;
     for (const [rule, relation] of next.rules) for (const [left, partners] of relation) {
       processing = left;
@@ -2528,7 +2605,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (replacement >= 0) {
       const existing = bucket![replacement];
       if (held.size) (retired ??= new WeakSet()).add(signs[slot]);
-      if (requestedDaughters.size) retireRequests = true;
+      const requests = requestsByOwner.get(existing);
+      if (requests) for (const request of requests) retiredRequests.push(request);
       existing.slot = -1;
       existing.sign = undefined;
     }
@@ -2560,6 +2638,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     agenda.push(entry);
     addToSpanIndex(byStart, sign.span.start, entry);
     addToSpanIndex(byEnd, sign.span.end, entry);
+    if (selectedRules.length) {
+      const postings = selectedPostings.get(sign.span.start);
+      if (postings) addToIndex(postings, sign.span.end, entry);
+    }
     // These lists index actual live daughter references, not constructed
     // meanings or semantic decisions. Replacements leave the same tombstones
     // as the ordinary boundary index; unknown rule keys remain unrestricted.
@@ -2664,7 +2746,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     factors?.suppliedBy?.(operands.signs);
   if (supplied && operands.independentReadings && prepared && "provisional" in prepared) {
     const readings = operands.independentReadings;
-    const selected = readings.length === 1 ? readings[0] : uniqueIndependentMaximum(readings);
+    const selected = readings.length === 1 ? readings[0] : uniqueIndependentMaximum(readings, limit);
     if (selected && closedRoot(selected, limit) && prepared.owns(selected)) return { best: selected };
   }
   const demand = !supplied && factors?.dependencies.length
@@ -2779,7 +2861,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (!domains && !paths && outside) {
         const start = left.span.start, end = right.span.end;
         const prior = excludedEnd?.[start];
-        if (prior === undefined || end < prior) (excludedEnd ??= [])[start] = end;
+        if (prior === undefined || end < prior) {
+          (excludedEnd ??= [])[start] = end;
+          coverage?.exclude(start, end);
+        }
       }
       postpone(rule, left, right);
       return;
@@ -3015,14 +3100,22 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       return result;
     }
     if (agendaCursor === agenda.length) {
-      if (retireRequests) {
-        for (const [start, requests] of requestedDaughters) {
-          let active = 0;
-          for (const request of requests) if (request.owner.sign) requests[active++] = request;
-          if (active) requests.length = active;
-          else requestedDaughters.delete(start);
+      if (retiredRequests.length) {
+        const affectedRequestIntervals = new Set<number>();
+        for (const request of retiredRequests) {
+          const siblings = requestedDaughters.get(request.start)!;
+          siblings.entries.delete(request);
+          coverage?.request(request.lo, request);
+          if (!siblings.entries.size) requestedDaughters.delete(request.start);
+          const key = request.interval;
+          if (key === undefined) continue;
+          const intervalRequests = requestsByInterval.get(key)!;
+          intervalRequests.delete(request);
+          if (!intervalRequests.first) requestsByInterval.delete(key);
+          affectedRequestIntervals.add(key);
         }
-        retireRequests = false;
+        for (const key of affectedRequestIntervals) refreshDemand(key);
+        retiredRequests.length = 0;
       }
       const pending = held.size > 0 || validating;
       const staged = paths, sections = domains;
@@ -3034,8 +3127,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       let requestsConnected = !requestedDaughters.size;
       if (!requestsConnected && staged && (!sections || sections.unrestricted)) {
         requestsConnected = true;
-        requests: for (const [start, entries] of requestedDaughters) {
-          for (const entry of entries) {
+        requests: for (const [start, bucket] of requestedDaughters) {
+          for (const entry of bucket.entries) {
             const head = entry.owner.sign;
             if (!head || !staged.prefix[head.span.start] || !staged.suffix[head.span.end] ||
                 !staged.prefix[start] || !staged.suffix[entry.end] ||
@@ -3064,25 +3157,27 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // selected daughter. Its owner and the whole requested interval
       // must lie in a single unrestricted domain, including the gap.
       let external = staged ? !requestsConnected : requestedDaughters.size !== 0;
-      if (external && !staged && pending && (sections ? sections.unrestricted : excludedEnd)) {
-        external = false;
-        boundaries: for (const [start, requests] of requestedDaughters) {
-          for (const request of requests) {
-            const head = request.owner.sign;
-            if (!head) { external = true; break boundaries; }
-            const lo = Math.min(head.span.start, start), hi = Math.max(head.span.end, request.end);
-            if (sections?.unrestricted) {
-              if (!sections.unrestricted(lo, hi)) { external = true; break boundaries; }
-              continue;
-            }
-            // No omitted pair anywhere inside the request, including
-            // its head and gap, means all their ordinary deductions ran.
-            // Require this for every request and still check the root.
-            for (let i = lo; i < hi; i++) {
-              const omitted = excludedEnd![i];
-              if (omitted !== undefined && omitted <= hi) { external = true; break boundaries; }
+      if (external && !staged && pending) {
+        if (sections?.unrestricted) {
+          external = false;
+          boundaries: for (const bucket of requestedDaughters.values()) {
+            for (const request of bucket.entries) {
+              if (!sections.unrestricted(Math.min(request.start, request.owner.sign!.span.start), request.hi)) { external = true; break boundaries; }
             }
           }
+        } else if (!sections && excludedEnd) {
+          // Aggregate the same containment proof. An omitted right edge
+          // inside a request matters only if its left edge is inside too.
+          if (!coverage) {
+            coverage = new ObligationCoverage(limit);
+            for (let start = 0; start < excludedEnd.length; start++) {
+              const end = excludedEnd[start];
+              if (end !== undefined) coverage.exclude(start, end);
+            }
+            for (const bucket of requestedDaughters.values())
+              for (const request of bucket.entries) coverage.request(request.lo, request, request.hi);
+          }
+          external = coverage.blocked();
         }
       }
       const product = !releasedProduct && sections?.completeProduct && !external &&
@@ -3165,6 +3260,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         continue;
       }
       held.clear();
+      widthLayers.clear();
+      widths.clear();
+      demanded.clear();
       validating = false;
       // With no resolver there can be no further agenda insertions. The
       // closed, owned selection above already ranked the whole live chart,
@@ -3194,12 +3292,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // satisfy the indexed request; earlier daughters are already in the chart.
     // All licensed mothers re-enter this same agenda and compete normally.
     if (requestedDaughters.size) {
-      const requests = requestedDaughters.get(currentSign.span.start);
+      const requests = requestsByInterval.get(currentSign.span.start * spanStride + currentSign.span.end)?.first;
       if (requests) fulfillSelectedDaughterRequests(current, currentSign, requests, combineRule);
     }
     processingPhase = 1;
     if (hasSelectedRules) {
-      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule);
+      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestDaughter, previousDaughters, combineRule);
     }
 
     // Both directions see pairs. Keep the first visit, including its order.
@@ -3287,6 +3385,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (!deductions && (demand || held.size)) deductions = new Map();
     return selectFragment(selectStagedBest(context, grammar, stagedRules, signs, limit, orders,
       ownedSource, projectRootRanks, prefer, sections ?? evidence, forestRelations, options.bestOnly === true, deductions,
-      demand?.defer(signs, sections?.deferred), requireComplete));
+      demand?.defer(signs, sections?.deferred), requireComplete, demand?.stagedScope()));
   }
 }

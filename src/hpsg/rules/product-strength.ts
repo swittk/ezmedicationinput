@@ -1,3 +1,4 @@
+import { actionMatchAt } from "../../instruction-action-parser";
 import { signFeatureStructure } from "../feature-structure";
 import { getDoseUnitKind } from "../../unit-lexicon";
 import { getUnitCategory } from "../../utils/units";
@@ -124,8 +125,8 @@ function productExtent(context: HpsgClauseContext, start: number, previousEnd: n
  * nominal. A dotted unit can still terminate a sentence when the following
  * terms do not complete a strength for the preceding presentation. */
 export function ingredientUnitPeriod(context: HpsgClauseContext, index: number): boolean {
-  const tokens = context.tokens, next = tokens[index + 1];
-  if (index < 4 || next?.original !== "/" && next?.original !== "+" ||
+  const tokens = context.tokens;
+  if (index < 4 ||
       !(productStrength.dottedUnits as Readonly<Record<string, string>>)[tokens[index - 1].lower]) return false;
   const first = index - 2;
   const start = tokens[first].parenthesis ? first : first - 1;
@@ -136,7 +137,7 @@ export function ingredientUnitPeriod(context: HpsgClauseContext, index: number):
   if (!amount || amount <= 0 || !quantityTokenAvailable(context, form - 1)) return false;
   const unit = dotted ? dottedDoseUnitAt(tokens, form) : directDoseUnitAfter(context, form)?.unit;
   const extent = unit && productExtent(context, start, previous.sourceEnd, unit);
-  return !!extent && extent.end > index + 2;
+  return !!extent && extent.end > index;
 }
 
 /** Keep the unmodified Amount available. Only this longer daughter
@@ -149,7 +150,13 @@ export function presentationWithStrength(context: HpsgClauseContext, amount: Hps
       dose.unresolvedAmount) return;
   const extent = productExtent(context, start, amount.tokens[amount.tokens.length - 1].sourceEnd, dose.unit);
   if (!extent) return;
-  const { first, end } = extent;
+  const { first } = extent;
+  let end = extent.end;
+  // A following independent action can use the final unit period as
+  // its clause boundary. Internal dots and enclosed strengths stay whole.
+  if (!context.tokens[start].parenthesis && end < context.limit &&
+      context.tokens[end - 1].original === "." &&
+      actionMatchAt(context.tokens, end, context.options, false, undefined, false, false, context.limit)) end--;
   const modifier = strengthDescription(context, first, end);
   const rule = "hpsg.lex.dose.productStrength";
   const complement = lexicalSign({ type: "instruction-sign", rule, lexicalCategory: "instruction",

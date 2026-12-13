@@ -979,6 +979,9 @@ export type HpsgMotherAcceptance = ((
   readonly resolvesLocalJoins?: true;
   /** Sibling forest alternatives may request the same local scope operation. */
   readonly sharedDaughterDemand?: true;
+  /** After a declined offer, retain only the completed semantic proposal.
+   * A new competition supplies its own admission function. */
+  readonly deferMother?: (resume: (accept: HpsgMotherAcceptance) => HpsgSign | undefined) => void;
 };
 
 /** Active filtering state of a grammar-owned terminal constraint family.
@@ -1069,6 +1072,9 @@ export interface HpsgPhraseDaughterKeys {
  * binding cannot produce a mother or any observable provider effect.
  * Projections are pure and must remain valid through chart widening. */
 export interface HpsgDaughterRelation {
+  /** Both projections of every compatible pair share at least one key.
+   * The relation still tests candidates. Missing projections stay open. */
+  keys?(term: object | number, left: boolean, emit: (key: object | number) => void): void;
   left(sign: HpsgSign): object | number | undefined;
   right(sign: HpsgSign): object | number | undefined;
   admits(left: object | number, right: object | number): boolean;

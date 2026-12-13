@@ -1649,6 +1649,8 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const predicate = nested && parseConditionExtension(nested);
   return {
     ...(predicate && "role" in predicate ? { predicate } : {}),
+    ...(predicate && "operator" in predicate && predicate.operator === "all"
+      ? { conjunction: { ...predicate, operator: "all" as const } } : {}),
     text: companion || concept.text,
     i18n: i18n.text,
     spatialRelation,
@@ -2126,10 +2128,11 @@ export function serializeCanonicalContext(
           ];
         }
         const triggerExtension = prnTriggerPhaseExtension(reason.triggerPhase);
+        const predicate = reason.predicate ?? reason.conjunction;
         const reasonExtensions = [
           ...(buildBodySiteSpatialRelationExtensions(reason.spatialRelation) ?? []),
           ...(triggerExtension ? [triggerExtension] : []),
-          ...(reason.predicate ? [{ ...buildConditionExtension(reason.predicate), url: PRN_PREDICATE_EXTENSION_URL }] : [])
+          ...(predicate ? [{ ...buildConditionExtension(predicate), url: PRN_PREDICATE_EXTENSION_URL }] : [])
         ];
         concept.extension = reasonExtensions.length ? reasonExtensions : undefined;
         dosage.asNeededFor.push(concept);

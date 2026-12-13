@@ -2078,7 +2078,7 @@
   "productStrength": {
     "connectors": ["of", "ขนาด"],
     "coding": { "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "product-strength" },
-    "dottedUnits": { "มก": "mg", "มล": "mL" },
+    "dottedUnits": { "มก": "mg", "มล": "mL", "mg": "mg", "ml": "mL" },
     "labels": { "en": "Product strength", "th": "ความแรง" }
   },
   "productSourcePrepositions": [
@@ -2105,6 +2105,11 @@
     "wet",
     "moist"
   ],
+  "repeatedTaskNounI18n": {
+    "mouth rinse": { "th": "การบ้วนปาก" },
+    "rinse": { "th": "การล้าง" },
+    "rinsing": { "th": "การล้าง" }
+  },
   "destinationNounI18n": {
     "cup": { "th": "ถ้วย" },
     "ถ้วย": { "en": "a cup", "th": "ถ้วย" }
@@ -2678,6 +2683,7 @@
     "a"
   ],
   "dottedDoseUnitAbbreviations": {
+    "mg": "mg",
     "ml": "mL"
   },
   "instructionDurationUnits": {

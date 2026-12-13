@@ -146,13 +146,34 @@ function wholeSymptomMatchesStockCoding(
 
 /** Inflect only the typed selected predicate of this same finding.
  * An independent concept label cannot supply an aspect or a finite form. */
-export function prnPredicateWording(reason: CanonicalPrnReasonExpr, locale: string): string | undefined {
-  const p = reason.predicate;
-  if (!p || p.measurement || p.quantity || !p.coding?.code || reason.triggerPhase || reason.spatialRelation ||
-      reason.text !== p.text || p.coding.code !== reason.coding?.code ||
-      codingSystemWithSnomedDefault(p.coding) !== codingSystemWithSnomedDefault(reason.coding)) return undefined;
+export function prnPredicateWording(reason: CanonicalPrnReasonExpr, locale: string, repeatedLead?: string): string | undefined {
+  const p = reason.predicate ?? reason.conjunction;
+  if (!p || reason.triggerPhase || reason.spatialRelation || reason.text !== p.text) return undefined;
   const adapter = getInstructionActionLocaleAdapter(locale);
   if (baseLanguageTag(adapter.locale) !== baseLanguageTag(locale)) return undefined;
+  if ("operator" in p) {
+    // A resolved whole indication (including a provider translation)
+    // already owns the complete wording. Do not inflect its parts again.
+    if (p.operator !== "all" || p.operands.length < 2 || reason.coding || reason.i18n ||
+        !adapter.joinConditionOperands) return undefined;
+    const parts: string[] = [];
+    for (const leaf of p.operands) {
+      if (!("role" in leaf) || !leaf.coding?.code || leaf.measurement || leaf.quantity) return undefined;
+      const member = { text: leaf.text, coding: leaf.coding };
+      const nominal = !leaf.aspect && resolveWholePrnSymptom(leaf.text, readDefaultSymptomDefinition);
+      const body = nominal && prnReasonCodingCoversText(member, nominal)
+        ? localizedValue(nominal.i18n, locale) && localizedValue(nominal.conditionI18n, locale) ||
+          getLocalizedCanonicalPrnReasonText(member, undefined, locale)
+        : prnPredicateWording({ ...member, predicate: leaf }, locale);
+      if (!body) return undefined;
+      // An overt lead prevents a closing aspect from extending to an
+      // earlier unqualified finding on the next reading.
+      parts.push(parts.length && repeatedLead ? adapter.joinConditionLead(repeatedLead, body) : body);
+    }
+    return adapter.joinConditionOperands("all", parts);
+  }
+  if (p.measurement || p.quantity || !p.coding?.code || p.coding.code !== reason.coding?.code ||
+      codingSystemWithSnomedDefault(p.coding) !== codingSystemWithSnomedDefault(reason.coding)) return undefined;
   const definition = defaultSymptomForWording(codingSystemWithSnomedDefault(p.coding), p.coding.code, p.normalized ?? p.text);
   const label = localizedValue(definition?.i18n, locale);
   const form = localizedValue(p.i18n, locale);
@@ -170,7 +191,7 @@ export function prnPredicateWording(reason: CanonicalPrnReasonExpr, locale: stri
 export function getPrnReasonTextFallbackI18n(
   reason: CanonicalPrnReasonExpr, locale?: string
 ): Record<string, string> | undefined {
-  if (locale && reason.predicate) {
+  if (locale && (reason.predicate || reason.conjunction)) {
     const predicate = prnPredicateWording(reason, locale);
     if (predicate) return { [locale]: predicate };
   }
@@ -216,7 +237,7 @@ export function getLocalizedCanonicalPrnReasonText(
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
-    const translated = (item.predicate && prnPredicateWording(item, locale)) ?? localizedValue(item.i18n, locale) ??
+    const translated = prnPredicateWording(item, locale) ?? localizedValue(item.i18n, locale) ??
       localizedValue(getPrnReasonTextFallbackI18n(item, locale), locale);
     if (translated) return translated;
     const text = item.text?.trim();

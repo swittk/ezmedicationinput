@@ -1,11 +1,75 @@
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
 
 type Term = object | number;
+
+export function overlapKeys(term: Term, _left: boolean, emit: (key: Term) => void): void {
+  let bits = term as number;
+  while (bits) {
+    emit(bits & -bits);
+    bits &= bits - 1;
+  }
+}
+
+interface Group<T> {
+  term: Term | null;
+  entries: T[];
+  order: number;
+  seen: number;
+}
 interface Posting<T> {
   through: number;
   groups: Map<Term | null, T[]>;
   demand: Term;
   matches: T[][];
+  index?: Map<Term | null, Group<T>[]>;
+  generation: number;
+}
+
+function indexGroup<T>(posting: Posting<T>, relation: HpsgDaughterRelation, left: boolean,
+  term: Term | null, entries: T[], order: number) {
+  const group: Group<T> = { term, entries, order, seen: 0 };
+  function add(key: Term | null) {
+    const rows = posting.index!.get(key);
+    if (!rows) posting.index!.set(key, [group]);
+    else if (rows[rows.length - 1] !== group) rows.push(group);
+  }
+  if (term === null) add(null);
+  else relation.keys!(term, left, add);
+}
+
+/** A single demand uses append order directly. When bindings alternate,
+ * index each distinct term once per posting. Store only incidence lists
+ * and the current answer, never every pair of source identities. */
+function reselect<T>(posting: Posting<T>, relation: HpsgDaughterRelation, onLeft: boolean, term: Term) {
+  const matches = posting.matches;
+  matches.length = 0;
+  posting.demand = term;
+  if (!relation.keys || posting.groups.size <= 1) {
+    for (const [key, entries] of posting.groups)
+      if (key === null || (onLeft ? relation.admits(key, term) : relation.admits(term, key))) matches.push(entries);
+    return;
+  }
+  if (!posting.index) {
+    posting.index = new Map();
+    let order = 0;
+    for (const [key, entries] of posting.groups) indexGroup(posting, relation, onLeft, key, entries, order++);
+  }
+  const found: Group<T>[] = [], generation = ++posting.generation;
+  function visit(key: Term | null) {
+    const groups = posting.index!.get(key);
+    if (!groups) return;
+    for (const group of groups) {
+      if (group.seen === generation) continue;
+      group.seen = generation;
+      const k = group.term;
+      if (k === null || (onLeft ? relation.admits(k, term) : relation.admits(term, k))) found.push(group);
+    }
+  }
+  visit(null);
+  relation.keys(term, !onLeft, visit);
+  // Union keys can intersect. Preserve first occurrence for agenda ties.
+  if (found.length > 1) found.sort((a, b) => a.order - b.order);
+  for (const group of found) matches.push(group.entries);
 }
 
 interface Projection<T> {
@@ -47,15 +111,10 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       // reselects groups, never concrete partners. Repeated demands see
       // appended members through the same live arrays.
       if (!posting) {
-        posting = { through: 0, groups: new Map(), demand: term, matches: [] };
+        posting = { through: 0, groups: new Map(), demand: term, matches: [], generation: 0 };
         postings.set(entries, posting);
       } else if (posting.demand !== term) {
-        posting.demand = term;
-        posting.matches.length = 0;
-        for (const [key, group] of posting.groups) {
-          if (key === null || (neighborsOnLeft ? relation.admits(key, term) : relation.admits(term, key)))
-            posting.matches.push(group);
-        }
+        reselect(posting, relation, neighborsOnLeft, term);
       }
       const neighbors = neighborsOnLeft ? p.left : p.right;
       while (posting.through < entries.length) {
@@ -71,6 +130,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
         else {
           const fresh = [entry];
           posting.groups.set(key, fresh);
+          if (posting.index) indexGroup(posting, relation, neighborsOnLeft, key, fresh, posting.groups.size - 1);
           if (key === null || (neighborsOnLeft ? relation.admits(key, term) : relation.admits(term, key)))
             posting.matches.push(fresh);
         }

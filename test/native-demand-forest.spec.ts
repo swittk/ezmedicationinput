@@ -70,7 +70,7 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
     const event = { kind: "lexical" as const, index };
     orders.set(leaf, { created: event, first: event });
   }
-  let enabled = false;
+  let enabled = false, evaluations = 0, offers = 0;
   const rule: HpsgPhraseRule<object> = {
     id: "test.staged-admission",
     restricted: {
@@ -82,8 +82,13 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
     combine(_context, left, tail, accept) {
       if (left === absent || left === variable && !enabled) return;
       const result = sign(0, 2, left === variable ? 11 : 7, left.score + tail.score);
-      if (accept && !accept(result.type, 0, 2, result.synsem, 2, result.score, 0)) return;
-      return result;
+      if (left === low) evaluations++;
+      const offer = (consumer: NonNullable<typeof accept>) => {
+        if (left === low) offers++;
+        return consumer(result.type, 0, 2, result.synsem, 2, result.score, 0) ? result : undefined;
+      };
+      if (!accept || offer(accept)) return result;
+      accept.deferMother?.(offer);
     }
   };
   const context = {}, grammar = { lexicalRules: [], phraseRules: [rule] };
@@ -103,6 +108,8 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
   const third = select([high, low, absent, variable, right]);
   expect(third.output.map(value => value.score)).toEqual([11, 10]);
   expect(third.stats.constructivePairs).toBe(1);
+  expect(evaluations).toBe(1);
+  expect(offers).toBe(2);
 });
 
 it("rechecks the live role and rank when a new daughter takes an old position", () => {

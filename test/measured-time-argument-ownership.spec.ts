@@ -69,9 +69,9 @@ it.each([
   }
 }, 30000);
 
-it("keeps the next measured instruction outside an abutting weekday condition", () => {
+it.each([";", ",", "."])("keeps a measured successor outside an abutting weekday condition across %s", marker => {
   const source = "Take 1 tablet at bedtime and in the morning on Mondays and Thursdays " +
-    "hold the morning dose on Monday if dizzy; take 2 tablets on Friday.";
+    "hold the morning dose on Monday if dizzy" + marker + " take 2 tablets on Friday.";
   const p = parseSig(source, { locale: "en" });
   expect(p.meta.leftoverText).toBeFalsy();
   const from = "2027-01-04T00:00:00Z";
@@ -125,3 +125,41 @@ it.each([
     }
   }
 }, 30000);
+
+it("keeps a mismatched weekday clock unresolved on its own administration before a new command", () => {
+  const p = parseSig("Take 1 tablet in the morning on Mondays and Thursdays " +
+    "hold the 8 pm dose on Thursday if dizzy. Take 1 capsule at 17:00.", { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].conditionAllocationUnresolved).toBe(true);
+    expect(rows[0].conditionTarget).toMatchObject({ timeOfDay: ["20:00:00"], excludedWeekdays: ["thu"] });
+    expect(rows[1].schedule?.recurrence?.clocks).toEqual(["17:00:00"]);
+    expect(rows[1].conditionTarget).toBeUndefined();
+    const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+      eventClock: { MORN: "08:00" }, evaluateCondition: () => true, limit: 10 };
+    for (const read of [() => nextDueDosesDetailed(dosage, query), () => calculateTotalUnits({ dosage, ...query })])
+      expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+  }
+});
+
+it.each(["at bedtime and in the morning", "at 08:00 and 20:00"])(
+  "keeps the remaining weekday after a local exclusion with times %s", times => {
+    const p = parseSig("Take 1 tablet " + times + " on Mondays and Thursdays except on Monday; " +
+      "take 2 tablets on Friday.", { locale: "en" });
+    expect(p.meta.leftoverText).toBeFalsy();
+    const from = "2027-01-04T00:00:00Z";
+    const query = { from, orderedAt: from, timeZone: "UTC", limit: 12, durationValue: 7,
+      durationUnit: FhirPeriodUnit.Day, eventClock: { MORN: "08:00", HS: "20:00" } };
+    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+      toFhirR5Dosages(p.fhirNext)]) {
+      const dosage = JSON.parse(JSON.stringify(view));
+      const due = nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11");
+      expect(due.map(d => d.time.slice(8, 16))).toEqual(["07T08:00", "07T20:00", "08T00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(4);
+    }
+  }, 30000);

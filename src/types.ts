@@ -2208,6 +2208,8 @@ export interface CanonicalPrnReasonExpr {
   spatialRelation?: BodySiteSpatialRelation;
   /** The selected finite complement of this indication, never an administration guard. */
   predicate?: Extract<CanonicalInstructionCondition, { role: AdviceArgumentRole }>;
+  /** Jointly required findings of one indication. Alternative indications remain separate reasons. */
+  conjunction?: Extract<CanonicalInstructionCondition, { operator: "all" | "any" }> & { operator: "all" };
   /** Clinical trigger phase qualifying this PRN reason, e.g. symptom onset. */
   triggerPhase?: "onset";
 }

@@ -128,6 +128,7 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
 export const MEASURED_PRODUCT_SITE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.action.measured-product-site",
   right: "site-sign",
+  daughterKeys: [{ left: sign => !!sign.synsem.head.route?.productFormKey && !!sign.synsem.head.dose?.actionBinding }],
   combine(context, left, right) {
     const dose = left.synsem.head.dose, binding = dose?.actionBinding;
     const amount = binding?.argument, product = left.synsem.head.route;

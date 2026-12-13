@@ -2,6 +2,7 @@ import type { HpsgSign } from "./signature";
 import { RetainedDependencies, type RetainedDemand } from "./retained-dependencies";
 
 export interface DaughterFactors {
+  readonly scope?: { key: object; admits(start: number, end: number): boolean };
   /** Interior cuts through an indivisible signed argument. */
   readonly lexical?: readonly (object | undefined)[];
   /** An obligation depends on which side the sign occupies. */
@@ -91,6 +92,17 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
       (deferred ??= new Set(prior)).add(sign);
     }
     return deferred ?? prior;
+  }
+
+  /** Keep a staged span under the same signed obligation as the live
+   * postings. An unmet witness reopens both in the next selection. */
+  stagedScope() {
+    const scope = this.factors.scope;
+    if (!scope) return;
+    const block = this.block(scope.key, undefined)!;
+    if (block.live) return;
+    this.leaves.add(block);
+    return scope.admits;
   }
 
   support(key: object, witness: object): void {

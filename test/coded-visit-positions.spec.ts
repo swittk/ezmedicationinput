@@ -168,4 +168,57 @@ describe("independent visits and daily dose limits", () => {
       expect(() => calculateTotalUnits({ dosage, ...separate, ...oneDay })).toThrowError(conflict);
     }
   });
+
+  it("respects a standard daily code when the period omits its frequency", () => {
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }] };
+    const events = { when: [EventTiming.Noon, EventTiming["Before Lunch"]] };
+    const clocks = { timeOfDay: ["07:00:00", "19:00:00"] };
+    const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+    const split = { ...request, eventClock: { ACD: "11:30" } };
+    for (const positions of [events, clocks]) {
+      const repeat = { period: 1, periodUnit: FhirPeriodUnit.Day, ...positions };
+      for (const dosage of wireViews({ ...tablet, timing: { code, repeat } })) {
+        expect(importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.code?.coding)
+          .toContainEqual(expect.objectContaining(code.coding[0]));
+        if (positions === events) {
+          expect(nextDueDoses(dosage, request)).toEqual([
+            "2027-01-02T12:00:00+00:00", "2027-01-03T12:00:00+00:00"
+          ]);
+          expect(calculateTotalUnits({ dosage, ...request, ...oneDay }).totalUnits).toBe(1);
+        }
+        expect(() => nextDueDoses(dosage, split)).toThrowError(conflict);
+        expect(() => nextDueDosesDetailed(dosage, split)).toThrowError(conflict);
+        expect(() => calculateTotalUnits({ dosage, ...split, ...oneDay })).toThrowError(conflict);
+      }
+    }
+  });
+
+  it("keeps an unknown frequency element distinct from the independent timing code", () => {
+    const timeOfDay = ["07:00:00", "19:00:00"];
+    const unknown = { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] };
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }] };
+    const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+    for (const dosage of wireViews({ ...tablet, timing: { code, repeat: { timeOfDay, _frequency: unknown } } })) {
+      expect(() => nextDueDoses(dosage, request)).toThrowError(conflict);
+      expect(() => calculateTotalUnits({ dosage, ...request, ...oneDay })).toThrowError(conflict);
+    }
+  });
+
+  it("checks required clocks independently of the order of standard codings", () => {
+    const system = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+    const repeat = { period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["06:00:00", "10:00:00", "14:00:00", "18:00:00"] };
+    for (const [left, right, error] of [
+      ["TID", "Q8H", "frequency-clock-count-conflict"],
+      ["QD", "BID", "timing-code-repeat-conflict"]
+    ]) {
+      for (const codes of [[left, right], [right, left]]) {
+        const code = { coding: codes.map(value => ({ system, code: value })) };
+        for (const dosage of wireViews({ ...tablet, timing: { code, repeat } })) {
+          const conflict = expect.objectContaining({ code: error });
+          expect(() => nextDueDoses(dosage, request)).toThrowError(conflict);
+          expect(() => calculateTotalUnits({ dosage, ...request, ...oneDay })).toThrowError(conflict);
+        }
+      }
+    }
+  });
 });

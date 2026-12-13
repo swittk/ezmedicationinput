@@ -70,7 +70,10 @@ export class ParserState {
   prnReasonPredicates?: Map<PrnReasonLookupRequest, NonNullable<CanonicalPrnReasonExpr["predicate"]>>;
   prnReasonLookupRequest?: PrnReasonLookupRequest;
   prnReasonLookupRequests?: PrnReasonLookupRequest[];
-  prnReasonConjunctions?: Map<PrnReasonLookupRequest, readonly PrnReasonLookupRequest[]>;
+  prnReasonConjunctions?: Map<PrnReasonLookupRequest, {
+    members: readonly PrnReasonLookupRequest[];
+    predicate?: CanonicalPrnReasonExpr["conjunction"];
+  }>;
   prnReasonLookups: PrnReasonLookupDetail[];
   methodVerb?: string;
   productFormKey?: string;
@@ -457,6 +460,7 @@ export class ParserState {
         i18n: cloneI18nRecord(reason.i18n),
         spatialRelation: cloneBodySiteSpatialRelation(reason.spatialRelation),
         ...(reason.predicate ? { predicate: reason.predicate } : {}),
+        ...(reason.conjunction ? { conjunction: reason.conjunction } : {}),
         triggerPhase: reason.triggerPhase,
         coding: reason.coding
           ? {

@@ -100,7 +100,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { weekdayNominalAt, cadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
+import { weekdayNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { selectedAnchoredSites } from "./site-rules";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
@@ -1670,6 +1670,24 @@ export function prnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+function indicationEnd(context: HpsgClauseContext, at: number): boolean {
+  return at === context.limit || at + 1 === context.limit && isPunctuation(normalizeTokenLower(context.tokens[at]));
+}
+
+/** A following command could select the second condition itself.
+ * A complete schedule modifier can close the existing administration
+ * without supplying a new target. Its own lexical rule owns the timing. */
+function terminalIndicationModifier(context: HpsgClauseContext, end: number): boolean {
+  const maximum = maximumOccurrenceAt(context, end);
+  if (maximum) return indicationEnd(context, maximum.headStart + maximum.tokens.length);
+  if (DURATION_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[end]))) {
+    const course = clinicalDurationAt(context, end + 1, true);
+    return !!course && indicationEnd(context, course.end);
+  }
+  const cadence = closedCadenceNominalEnd(context, end);
+  return cadence !== undefined && indicationEnd(context, cadence);
+}
+
 /** A repeated PRN head owns a separate nominal. A conjunction requires
  * both findings, while a disjunction licenses either one. The ordinary
  * disjunction rule already handles unconditional alternatives. */
@@ -1680,8 +1698,6 @@ export function coordinatedIndication(context: HpsgClauseContext, left: HpsgSign
       left.warnings?.length || right.warnings?.length || left.synsem.nonlocal?.scopeRequirements?.length ||
       right.synsem.nonlocal?.scopeRequirements?.length || right.tokens.length < 2 ||
       edge.sourceRange.start !== right.tokens[0].sourceStart || edge.sourceRange.end !== right.tokens[0].sourceEnd) return;
-  // A subsequent command could select this second condition itself.
-  if (end !== context.limit && !(end + 1 === context.limit && isPunctuation(normalizeTokenLower(context.tokens[end])))) return;
   const first = left.synsem.valence, last = right.synsem.valence;
   const a = first.instructionCondition?.prnReading ?? first.prn, b = last.instructionCondition?.prnReading ?? last.prn;
   const all = edge.coordination === "conjunction";
@@ -1692,8 +1708,14 @@ export function coordinatedIndication(context: HpsgClauseContext, left: HpsgSign
       a.sourceRange?.start !== left.tokens[0].sourceStart || a.sourceRange.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
       b.sourceRange?.start !== right.tokens[1].sourceStart || b.sourceRange.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
       a.lookupRequest.range.end !== a.sourceRange.end || b.lookupRequest.range.end !== b.sourceRange.end ||
-      coordinationConnectorKind(normalizeTokenLower(context.tokens[left.span.start - 1])) !== "unknown" ||
-      !isKnownPrnReasonText(context, a.reasonText) || !isKnownPrnReasonText(context, b.reasonText)) return;
+      coordinationConnectorKind(normalizeTokenLower(context.tokens[left.span.start - 1])) !== "unknown") return;
+  const terminal = indicationEnd(context, end);
+  if (!terminal && !terminalIndicationModifier(context, end)) return;
+  // A shared modifier closes the pair before either marker can
+  // introduce a competing dose. Otherwise a bare OR needs two
+  // registered indications, since either can license a dose alone.
+  if ((!a.conditional || terminal && !all) &&
+      (!isKnownPrnReasonText(context, a.reasonText) || !isKnownPrnReasonText(context, b.reasonText))) return;
   const from = a.lookupRequest.range.start, to = b.lookupRequest.range.end;
   const text = context.state.input.slice(from, to);
   const tokens = left.tokens.filter(t => t.sourceStart >= from).concat(right.tokens);

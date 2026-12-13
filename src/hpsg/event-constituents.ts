@@ -1,3 +1,4 @@
+import { overlapKeys } from "./daughter-relation";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { closedCadenceNominalEnd, countFrequencyNominalAt, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
@@ -36,7 +37,7 @@ import {
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
-  eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation, MEAL_ANCHOR_BY_DAYPART,
+  eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation, MEAL_ANCHOR_BY_DAYPART,
   type EventOffsetQuantity
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
@@ -168,7 +169,8 @@ export type HpsgEventSyntax =
   | { kind: "nominal"; nominal: HpsgEventNominal }
   | { kind: "head"; heads: readonly HpsgEventHead[]; coordination?: "conjunction" | "disjunction" }
   | { kind: "modifier"; text: string; article: boolean }
-  | { kind: "measure"; quantity: EventOffsetQuantity }
+  | { kind: "measure"; quantity: EventOffsetQuantity; start: number }
+  | { kind: "measure-choice"; quantity: EventOffsetQuantity; tail: Extract<HpsgEventSyntax, { kind: "tail" }>; start: number }
   | { kind: "connector"; connector: string; coordination: "conjunction" | "disjunction" }
   | { kind: "tail"; connector: string; coordination: "conjunction" | "disjunction"; daughter: HpsgEventSyntax }
   | { kind: "clock-reference"; head: HpsgEventHead; nominal: HpsgEventNominal;
@@ -625,7 +627,7 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     const cadence = quantity && start > 0 && EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(context.tokens[start - 1])) &&
       closedCadenceNominalEnd(context, start - 1) === quantity.next;
     if (quantity && !cadence) signs.push(eventLexeme(context, start, quantity.next, "event-measure-sign",
-      { kind: "measure", quantity }));
+      { kind: "measure", quantity, start }));
     if (words) words[start] = signs;
     return signs;
   } };
@@ -1962,7 +1964,9 @@ function combineEventNonHeadNominal(
             ? { modifiedMealState: true as const } : {}) };
       return eventMother(context, acceptMother, left, right, "event-nominal-phrase", { kind: "nominal", nominal }, "right");
     }
-    if (l.kind === "connector" && (r.kind === "nominal" || r.kind === "phrase" || r.kind === "head"))
+    if (l.kind === "connector" && (r.kind === "nominal" || r.kind === "phrase" || r.kind === "head" ||
+        l.coordination === "disjunction" && (r.kind === "measure-choice" ||
+          r.kind === "measure" && r.quantity.minutes !== undefined && licensesTrailingEventOffset(r.quantity))))
       return eventMother(context, acceptMother, left, right, "event-coordination-tail", {
         kind: "tail", connector: l.connector, coordination: l.coordination, daughter: r
       });
@@ -2056,6 +2060,37 @@ function combineEventNonHeadNominal(
           group.map(daughter => daughters[r.selection.daughters.indexOf(daughter)]));
       return eventMother(context, acceptMother, left, right, "event-complement-phrase",
         { kind: "phrase", selection: selected }, "right");
+    }
+    const offsets = r.kind === "measure-choice" ? r : l.kind === "measure-choice" ? l : undefined;
+    const operand = l.kind === "phrase" ? l : r.kind === "phrase" ? r : undefined;
+    if (offsets && operand && openEventDisplacement(operand.selection)) {
+      const event = operand.selection, nouns = event.daughters;
+      if (event.representation !== "schedule" || event.alternativeDaughters ||
+          !nouns.every((d, i) => d.nominal.event && d.relation === nouns[0].relation && (!i || d.bare))) return;
+      const daughters: HpsgEventComplement[] = [], groups: HpsgEventComplement[][] = [];
+      // Each selected offset has one complete schedule under AND.
+      // Under OR each actual nominal supplies a distinct result branch.
+      let next: HpsgEventSyntax = offsets, connector = "";
+      while (next.kind === "measure-choice" || next.kind === "measure") {
+        const group: HpsgEventComplement[] = [];
+        for (let i = 0; i < nouns.length; i++) {
+          const d = nouns[i], quantity = next.quantity;
+          const item = { ...d, quantity, connector: i ? d.connector : connector,
+            start: offsets === l && !i ? next.start : d.start,
+            end: offsets === r && i === nouns.length - 1 ? quantity.next : d.end };
+          daughters.push(item);
+          if (event.coordination === "disjunction") groups.push([item]);
+          else group.push(item);
+        }
+        if (group.length) groups.push(group);
+        if (next.kind === "measure") break;
+        connector = next.tail.connector;
+        next = next.tail.daughter;
+      }
+      const selected = selection(context, left.span.start, right.span.end, daughters, "relation-coordination", "disjunction");
+      selected.alternativeDaughters = groups;
+      return eventMother(context, acceptMother, left, right, "event-coordination-phrase",
+        { kind: "phrase", selection: selected }, offsets === l ? "right" : "left");
     }
     if (l.kind === "phrase" && r.kind === "measure" &&
         openEventDisplacement(l.selection) && licensesTrailingEventOffset(r.quantity)) {
@@ -2157,6 +2192,13 @@ function combineEventTail(
   r: Extract<HpsgEventSyntax, { kind: "tail" }>,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
+    // Keep the displacement list as actual Measure and Coordinator
+    // daughters until a single directional Event selects its scope.
+    if (l.kind === "measure" && r.coordination === "disjunction" &&
+        (r.daughter.kind === "measure" || r.daughter.kind === "measure-choice") &&
+        l.quantity.minutes !== undefined && licensesTrailingEventOffset(l.quantity))
+      return eventMother(context, acceptMother, left, right, "event-coordination-phrase",
+        { kind: "measure-choice", quantity: l.quantity, tail: r, start: left.span.start });
     // A closed choice of temporal heads retains its shared nominal scope.
     // A separately headed Event forms an outer utterance choice; unpacking the
     // closed head choice here would erase its nested branch ownership.
@@ -2329,7 +2371,7 @@ const enum EventSlot {
   ComplementList = 32, Displacement = 64, Clock = 128,
   Site = 256, Amount = 512, Constraint = 1024, Action = 2048, Actions = 4096,
   Activity = 8192, Conjunct = 16384, Product = 32768, Daypart = 65536,
-  Modifiable = 131072, Time = 262144, Bounded = 524288
+  Modifiable = 131072, Time = 262144, Bounded = 524288, MeasureList = 1048576
 }
 
 /** These are the same clinical obligations for an indexed and a
@@ -2421,6 +2463,56 @@ function modifiableNominal(nominal: HpsgEventNominal): boolean {
     !!nominal.event && !!MEAL_TIMING_BY_RELATION.get("with")?.has(nominal.event.timing);
 }
 
+type EventRows = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+function localEventMeasure(starts: EventRows, at: number): HpsgSign | undefined {
+  let measure: HpsgSign | undefined;
+  for (const { sign } of starts[at] ?? []) {
+    const syntax = sign?.synsem.cont.eventSyntax;
+    if (!sign || syntax?.kind !== "measure") continue;
+    if (measure || !licensesTrailingEventOffset(syntax.quantity) ||
+        syntax.quantity.minutes === undefined && eventOffsetMinutes(syntax.quantity.value, syntax.quantity.unit) === undefined) return;
+    measure = sign;
+  }
+  if (!measure) return;
+  for (const { sign } of starts[at] ?? [])
+    if (sign?.synsem.head.schedule && sign.span.end > measure.span.end) return;
+  return measure;
+}
+
+/** A following directional head owns its adjacent displacement.
+ * Deduce the list once from right to left, with each lexical coordinator. */
+export function eventMeasureArgument(context: HpsgClauseContext, starts: EventRows, at: number, event?: HpsgEventSelection): HpsgSign | undefined {
+  if (event && (event.representation !== "schedule" || !openEventDisplacement(event))) return;
+  let measure = localEventMeasure(starts, at);
+  let pairs: HpsgSign[] | undefined;
+  while (measure) {
+    const row = starts[measure.span.end];
+    const link = row?.find(d => d.sign?.type === "event-coordinator-sign")?.sign;
+    const syntax = link?.synsem.cont.eventSyntax;
+    if (!link || syntax?.kind !== "connector" ||
+        !starts[link.span.end]?.some(d => d.sign?.synsem.cont.eventSyntax?.kind === "measure")) break;
+    if (syntax.coordination !== "disjunction" || row?.length !== 2 ||
+        !row.some(d => d.sign?.type === "connector-sign" && d.sign.span.end === link.span.end &&
+          d.sign.synsem.cont.coordinationMarker?.coordination === "disjunction")) return;
+    (pairs ??= []).push(measure, link);
+    measure = localEventMeasure(starts, link.span.end);
+  }
+  if (!measure || !event && !pairs) return;
+  const directed = starts[measure.span.end]?.some(d => {
+    const syntax = d.sign?.synsem.cont.eventSyntax;
+    return syntax?.kind === "head" && syntax.heads.some(h => h.relation === "before" || h.relation === "after");
+  });
+  if (event ? directed : !directed) return;
+  if (pairs) {
+    const rule = EVENT_CONSTITUENT_PHRASE_RULE;
+    for (let i = pairs.length - 1; i > 0 && measure; i -= 2) {
+      const tail = rule.combine(context, pairs[i], measure);
+      measure = tail && rule.combine(context, pairs[i - 1], tail);
+    }
+  }
+  return measure;
+}
+
 export function openEventDisplacement(selection: HpsgEventSelection): boolean {
   for (const daughter of selection.daughters) {
     if (daughter.quantity || daughter.relation !== "before" && daughter.relation !== "after") return false;
@@ -2447,10 +2539,13 @@ function eventDemand(sign: HpsgSign): number {
   switch (value.kind) {
     case "modifier": return clinical | EventSlot.Modifiable;
     case "head": return clinical | EventSlot.Head | EventSlot.Nominal | EventSlot.Phrase | EventSlot.HeadList;
+    case "measure-choice": return EventSlot.Phrase;
     case "measure": return clinical | EventSlot.Head | EventSlot.HeadList | EventSlot.Phrase |
+      (value.quantity.minutes !== undefined && licensesTrailingEventOffset(value.quantity) ? EventSlot.MeasureList : 0) |
       (value.quantity.bound ? EventSlot.Bounded : 0) |
       (!value.quantity.ranged && licensesTrailingEventOffset(value.quantity) ? EventSlot.Clock : 0);
     case "connector": return clinical | EventSlot.Nominal | EventSlot.Phrase | EventSlot.Head |
+      (value.coordination === "disjunction" ? EventSlot.Displacement : 0) |
       (LIST_SEPARATORS.has(value.connector) ? EventSlot.Connector : 0);
     case "phrase": return clinical | EventSlot.Time | EventSlot.Phrase | EventSlot.ComplementList |
       (openEventDisplacement(value.selection) ? EventSlot.Displacement : 0);
@@ -2477,7 +2572,9 @@ function syntacticEventSupply(value: HpsgEventSyntax): number {
     case "nominal": return nominalSupply(value.nominal);
     case "phrase": return EventSlot.Phrase;
     case "connector": return EventSlot.Connector;
-    case "tail": return value.daughter.kind === "head" ? EventSlot.HeadList : EventSlot.ComplementList;
+    case "tail": return value.daughter.kind === "head" ? EventSlot.HeadList :
+      value.daughter.kind === "measure" || value.daughter.kind === "measure-choice" ? EventSlot.MeasureList : EventSlot.ComplementList;
+    case "measure-choice": return EventSlot.Displacement;
     case "measure": return licensesTrailingEventOffset(value.quantity) ? EventSlot.Displacement : 0;
     default: return 0;
   }
@@ -2485,6 +2582,7 @@ function syntacticEventSupply(value: HpsgEventSyntax): number {
 
 function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation {
   return {
+    keys: overlapKeys,
     left: eventDemand,
     right: sign => eventSupply(context, sign),
     admits: (left, right) => !!((left as number) & (right as number))

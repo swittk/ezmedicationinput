@@ -40,6 +40,12 @@ export function directiveDaughterRelation(context: HpsgClauseContext): HpsgDaugh
   return {
     left: project,
     right: project,
+    keys(term, left, emit) {
+      const value = term as DirectiveTerm;
+      if (value.origin) emit(value.origin);
+      if (value.closed) emit(0);
+      if (left ? value.preparation : value.consumer) emit(1);
+    },
     admits(left, right) {
       const a = left as DirectiveTerm, b = right as DirectiveTerm;
       return a.closed && b.closed || a.origin !== undefined && a.origin === b.origin ||

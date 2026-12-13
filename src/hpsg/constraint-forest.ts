@@ -10,8 +10,9 @@ import { HPSG_TYPE_SYSTEM } from "./type-system";
  * New supports can remove a daughter or change its priority. A stored
  * mother still needs both live daughters and fresh admission in this pass. */
 export type ForestDeductions<TContext> = Map<HpsgPhraseRule<TContext>, {
-  actual: WeakMap<HpsgSign, WeakMap<HpsgSign, HpsgSign | false>>;
+  actual: WeakMap<HpsgSign, WeakMap<HpsgSign, HpsgSign | false | ((accept: HpsgMotherAcceptance) => HpsgSign | undefined)>>;
   inventory?: { features: number; leaves: WeakMap<HpsgSign, StructuralTerm> };
+  hashes?: NativeRelationAdmissionHash;
 }>;
 
 /** Pure constraints have no live agenda state. Each term belongs to one
@@ -612,9 +613,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       interface NativeBoundary { priors: LiveValue[]; followings: LiveValue[] }
       let nativeBoundaries: (NativeBoundary | undefined)[] | undefined;
       const deferredLeaves: ConstraintNode[] = [];
-      const phraseMeaningCells: (Map<number, LiveValue[]> | undefined)[] | undefined =
-        limit <= 256 ? new Array<Map<number, LiveValue[]> | undefined>(spanStride * spanStride) : undefined;
-      const phraseMeaningMap = phraseMeaningCells ? undefined : new Map<number, Map<number, LiveValue[]>>();
+      // Native SYNSEM is immutable. Its field hashes can follow the
+      // deductions, but live competitors belong to this agenda alone.
+      const hashes = retained ? (retained.hashes ??= meaningHashes) : meaningHashes;
+      type PhraseCell = LiveValue[] | Map<number, LiveValue[]>;
+      const phraseMeaningCells: (PhraseCell | undefined)[] | undefined =
+        limit <= 256 ? new Array<PhraseCell | undefined>(spanStride * spanStride) : undefined;
+      const phraseMeaningMap = phraseMeaningCells ? undefined : new Map<number, PhraseCell>();
       const otherMeanings = new Map<string, Map<number, LiveValue[]>>();
       const demanded = new Set<ConstraintNode>(), completed: LiveValue[] = [];
       let lastEvent: AgendaOrder | undefined;
@@ -643,19 +648,34 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         let cell: Map<number, LiveValue[]> | undefined;
         if (isPhrase) {
           const spanKey = start * spanStride + end;
-          if (phraseMeaningCells) {
-            cell = phraseMeaningCells[spanKey];
-            if (!cell) phraseMeaningCells[spanKey] = cell = new Map<number, LiveValue[]>();
+          const prior = phraseMeaningCells ? phraseMeaningCells[spanKey] : phraseMeaningMap!.get(spanKey);
+          if (prior && !Array.isArray(prior)) cell = prior;
+          else if (direct && !prior?.length) {
+            // A first meaning has no competitor to partition. The bucket
+            // remains empty until materialization and continuation succeed.
+            const first: LiveValue[] = prior ?? [];
+            if (!prior) {
+              if (phraseMeaningCells) phraseMeaningCells[spanKey] = first;
+              else phraseMeaningMap!.set(spanKey, first);
+            }
+            pendingAccept.bucket = first;
+            pendingAccept.cell = undefined;
+            pendingAccept.replacement = undefined;
+            pendingAccept.replacementIndex = -1;
+            return true;
           } else {
-            cell = phraseMeaningMap!.get(spanKey);
-            if (!cell) { cell = new Map<number, LiveValue[]>(); phraseMeaningMap!.set(spanKey, cell); }
+            // Restore the exact hash bucket before the first comparison.
+            cell = new Map<number, LiveValue[]>();
+            if (prior) cell.set(hashes.hash(prior[0].sign.synsem), prior);
+            if (phraseMeaningCells) phraseMeaningCells[spanKey] = cell;
+            else phraseMeaningMap!.set(spanKey, cell);
           }
         } else {
           const cellKey = `${type}:${start}:${end}`;
           cell = otherMeanings.get(cellKey);
           if (!cell) { cell = new Map<number, LiveValue[]>(); otherMeanings.set(cellKey, cell); }
         }
-        const hash = meaningHashes.hash(synsem);
+        const hash = hashes.hash(synsem);
         const bucket = cell.get(hash);
         pendingAccept.cell = cell;
         pendingAccept.hash = hash;
@@ -677,7 +697,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         return true;
       };
-      Object.assign(accept, { sharedDaughterDemand: true as const });
+      let deferredMother: ((consumer: HpsgMotherAcceptance) => HpsgSign | undefined) | undefined;
+      Object.assign(accept, { sharedDaughterDemand: true as const,
+        deferMother: values ? (resume: typeof deferredMother) => { deferredMother = resume; } : undefined
+      });
       function offer(left: LiveValue, right: LiveValue) {
         if (!left.live || !right.live) return;
         if (roles && !(operandRoles(left.node).left & operandRoles(right.node).right)) return;
@@ -897,17 +920,24 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const prior = row?.get(right);
         if (prior !== undefined) {
           // Compare before continuation filtering, just as in the production.
+          if (typeof prior === "function") {
+            const result = prior(accept);
+            if (result) row!.set(right, result);
+            return result;
+          }
           if (!prior || !accept(prior.type, prior.span.start, prior.span.end, prior.synsem,
               prior.consumedTokenIndices.length, prior.score, prior.evidence.length)) return;
           return prior;
         }
         stats.constructivePairs++;
         const sign = rule.combine(context, left, right, accept);
-        // A refusal by this forest's priority comparison says nothing about
-        // the next competition. Only a grammatical failure is permanent.
-        if (table && (sign || !pendingAccept.called)) {
+        // Only an immutable grammar failure is permanent. A packed proposal
+        // can compete again without rebuilding the utterance or its source graph.
+        const deduction = sign ?? (pendingAccept.called ? deferredMother : false);
+        deferredMother = undefined;
+        if (table && deduction !== undefined) {
           if (!row) table.set(left, row = new WeakMap());
-          row.set(right, sign ?? false);
+          row.set(right, deduction);
         }
         return sign;
       }

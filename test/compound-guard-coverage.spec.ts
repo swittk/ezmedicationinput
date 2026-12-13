@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
-  buildInstructionGraphExtension, formatSig, hasUntranslatedText, importCanonicalCourse,
+  buildInstructionGraphExtension, formatSig, hasUntranslatedText, importCanonicalCourse, parseSig, toFhirR5Dosages,
   projectCanonicalCourse, setDosageCondition, type CanonicalInstructionGraph, type FhirDosage
 } from "../src";
 
@@ -88,3 +88,47 @@ it("preserves a Thai posture qualifier outside the coded observations", () => {
     expect(hasUntranslatedText(input, "en")).toBe(true);
   }
 });
+
+it.each([
+  ["Do not take if needed or if dizzy", "do not take if needed or if dizzy", "ห้ามรับประทานถ้าจำเป็น หรือ เวียนศีรษะ"],
+  ["Hold dose if dizzy and if fever", "hold medication dose if dizzy and if fever", "งดการให้ยาถ้าเวียนศีรษะ และ มีไข้"],
+  ["Repeat if dizzy or if fever persists", "repeat if dizzy or if fever persists", "ทำซ้ำถ้าเวียนศีรษะ หรือ ยังมีไข้"],
+  ["Stop if dizzy or if Zorbix", "stop if dizzy or if zorbix", "หยุดใช้ถ้าเวียนศีรษะ หรือ ซอร์บิกซ์"]
+])("translates the full marked group while keeping the selected action in %s", (instruction, english, expected) => {
+  const p = parseSig("Take 1 tablet daily. " + instruction + ".", { locale: "en",
+    instructionConceptMap: { Zorbix: { code: "vendor-state", display: "Zorbix", role: AdviceArgumentRole.Condition,
+      i18n: { th: "ซอร์บิกซ์" } } } });
+  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const input = structuredClone(view);
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(th.split(expected)).toHaveLength(2);
+    expect(hasUntranslatedText(input, "th")).toBe(false);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+      .toContain(english);
+    expect(input).toEqual(view);
+  }
+});
+
+it("recognizes a repeated Thai marker without a space", () => {
+  const p = parseSig("กิน 1 เม็ดทุกเช้า หยุดยาถ้าเวียนศีรษะหรือถ้ามีไข้", { locale: "th" });
+  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext])
+    expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("stop if dizziness or fever");
+});
+
+it("keeps an unknown marked operand visible and flagged", () => {
+  const p = parseSig("Take 1 tablet daily. Stop if dizzy or if blorg.");
+  for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("blorg");
+    expect(hasUntranslatedText(view, "th")).toBe(true);
+  }
+});
+
+it.each([" or unless ", " or only if ", " and if ", " or if severe ", " orif "])(
+  "preserves unaccounted wording or a different connector in %s", connector => {
+    const { body, forms } = supplied("any", connector, "", true);
+    for (const input of forms) {
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(body);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+  });

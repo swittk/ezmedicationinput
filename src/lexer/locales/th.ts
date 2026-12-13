@@ -214,15 +214,17 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
     let changed = false;
     let pending: MedicationSurfaceSegment | undefined;
     for (const part of original) {
-      // A word breaker can group a weekday with a condition marker
-      // and only the beginning of a finding. Admit the lexical cuts
-      // only when one complete registered word crosses that boundary.
+      // A platform word may contain a conditional marker and only
+      // the beginning of its finding. Restore a complete lexical cover
+      // across that cut, including an optional preceding weekday.
       if (pending && lexical && pending.index + pending.segment.length === part.index) {
         const joined = lexical(pending.segment + part.segment);
-        if (joined.length === 3 && joined[2].index < pending.segment.length &&
-            DAY_OF_WEEK_TOKENS[canonicalLocaleLexeme(joined[0].segment) ?? joined[0].segment] &&
-            relationHasGrammarFeature(resolveActionRelationSurface(joined[1].segment), "conditionalTail") &&
-            KNOWN_THAI_DOMAIN_TERMS.has(joined[2].segment)) {
+        const marker = joined.length - 2;
+        if ((marker === 0 || marker === 1 &&
+            DAY_OF_WEEK_TOKENS[canonicalLocaleLexeme(joined[0].segment) ?? joined[0].segment]) &&
+            joined[marker + 1].index < pending.segment.length &&
+            relationHasGrammarFeature(resolveActionRelationSurface(joined[marker].segment), "conditionalTail") &&
+            KNOWN_THAI_DOMAIN_TERMS.has(joined[marker + 1].segment)) {
           parts.pop();
           for (const piece of joined) parts.push({ segment: piece.segment, index: pending.index + piece.index });
           changed = true;

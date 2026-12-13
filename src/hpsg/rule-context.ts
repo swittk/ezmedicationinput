@@ -209,6 +209,8 @@ export interface HpsgClauseContext {
     /** Delimiters following a locally displaced Event can coordinate
      * further positions with a different offset. */
     displacedEventLinks?: Set<HpsgSign>;
+    /** Adjacent positions can select different offsets without an overt link. */
+    displacedEventGaps?: Set<number>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
     /** Live chart admission of the opening Action and all of its arguments. */

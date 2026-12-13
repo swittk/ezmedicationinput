@@ -580,7 +580,8 @@ export function repeatCadenceNominal(action: AdviceFrame): AdviceArgument | unde
   // Its antecedent is still required to determine the Amount.
   const first = action.args[0];
   if (first?.span && !first.relation &&
-      (first.role === AdviceArgumentRole.Object || repeatMedicationReference(first))) return first;
+      (first.role === AdviceArgumentRole.Object || repeatMedicationReference(first) ||
+       first.role === AdviceArgumentRole.Activity && !first.quantity && first.conceptId)) return first;
   const amount = selectedProcedureAmount(action);
   if (amount?.span && !amount.relation) return amount;
   // Filling the whole direct Object from its own measure preserves

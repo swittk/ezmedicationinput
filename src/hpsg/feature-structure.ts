@@ -358,8 +358,9 @@ function eventSyntaxFeature(syntax: HpsgEventSyntax): HpsgFeatureNode {
     values.HEADS = eventHeadsFeature(syntax.heads); values.REQUIRES = featureAtom("nominal");
     if (syntax.coordination) values.COORDINATION = featureAtom(syntax.coordination);
   }
-  if (syntax.kind === "measure") {
+  if (syntax.kind === "measure" || syntax.kind === "measure-choice") {
     values.QUANTITY = eventQuantityFeature(syntax.quantity); values.REQUIRES = featureAtom("event");
+    if (syntax.kind === "measure-choice") values.DAUGHTER = eventSyntaxFeature(syntax.tail);
   }
   if (syntax.kind === "connector" || syntax.kind === "tail") {
     values.CONNECTOR = featureAtom(syntax.connector); values.COORDINATION = featureAtom(syntax.coordination);

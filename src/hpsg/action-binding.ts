@@ -3212,13 +3212,18 @@ export function opaqueInstructionDaughters(
   const affirmativeSequence = (action: AdviceFrame) => action.force === AdviceForce.Sequence &&
     action.polarity !== AdvicePolarity.Negate && !action.modality;
   const nominalOwner = (action: AdviceFrame) => ownsOpaqueNominal(action) || affirmativeSequence(action);
+  // The schedule daughter can qualify a clock before its governing
+  // Action binds the same nominal. Only this generated row can receive
+  // a localized realization before the nominal is selected.
+  const clockMeal = (row: CanonicalAdditionalInstructionExpr) =>
+    row.evidence?.[0].rule === "hpsg.cx.schedule.fixed-clock-meal-qualification";
+  const provisionalNominal = (row: CanonicalAdditionalInstructionExpr) =>
+    !row.frames?.length && !row.coding?.code && row.evidence?.length === 1 &&
+    (row.attachment === "administration" || clockMeal(row));
   const leftPreparation = left.synsem.head.dose?.actionBinding;
   const rightPreparation = right.synsem.head.dose?.actionBinding;
   if ((ls.valence.instructionDirectives?.length || rs.valence.instructionDirectives?.length) &&
-      (ls.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
-        row.attachment === "administration" && row.evidence?.length === 1) ||
-       rs.valence.instructions?.some(row => !row.frames?.length && !row.coding?.code &&
-        row.attachment === "administration" && row.evidence?.length === 1)) &&
+      (ls.valence.instructions?.some(provisionalNominal) || rs.valence.instructions?.some(provisionalNominal)) &&
       (leftPreparation?.preparation || rightPreparation?.preparation ||
        ls.valence.instructionActions?.some(nominalOwner) || rs.valence.instructionActions?.some(nominalOwner))) {
     // Only the current directive and selected arguments establish ownership.
@@ -3231,9 +3236,9 @@ export function opaqueInstructionDaughters(
       const synsem = sign.synsem, rows = synsem.valence.instructions;
       if (!rows?.length || !directives.length) return synsem;
       const remaining = rows.filter(row => {
-        if (row.coding?.code || row.i18n || row.frames?.length || row.attachment !== "administration" ||
-            row.evidence?.length !== 1 || row.evidence[0].lexicalCategory !== "instruction" ||
-            row.evidence[0].spans.length !== 1) return true;
+        if (!provisionalNominal(row) || !row.evidence || row.evidence[0].spans.length !== 1) return true;
+        const meal = clockMeal(row);
+        if (!meal && (row.i18n || row.evidence[0].lexicalCategory !== "instruction")) return true;
         const source = row.evidence[0].spans[0];
         for (const directive of directives) {
           // A lexical origin may have several current refinements. Only this
@@ -3243,7 +3248,7 @@ export function opaqueInstructionDaughters(
           if (!action || directive.head.end > source.start) continue;
           // The entire direct nominal may also be offered as an opaque
           // instruction. Discharge only that identical source occurrence.
-          if (affirmativeSequence(action) && row.text === source.text) {
+          if (!meal && affirmativeSequence(action) && row.text === source.text) {
             // A Repeat Object can select a count with no medication
             // unit. Its provisional quantity is a daughter of the Object,
             // never authority to promote the count to a second Dose.
@@ -3294,7 +3299,14 @@ export function opaqueInstructionDaughters(
               source.start <= argument.span.start && argument.span.end <= source.end) &&
             action.args.some(argument => argument.role === AdviceArgumentRole.Manner && argument.span &&
               source.start <= argument.span.start && argument.span.end <= source.end);
-          if ((!ownsOpaqueNominal(action) && !preparation && !pairedContainer) ||
+          if (meal) {
+            // A separate administration meal cannot satisfy both the same
+            // clock owner and the complete token coverage check below.
+            if (!ownsOpaqueNominal(action) || !action.args.some(isClockTimeArgument) ||
+                !action.args.some(argument =>
+                  (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Time) &&
+                  argument.span && source.start <= argument.span.start && argument.span.end === source.end)) continue;
+          } else if ((!ownsOpaqueNominal(action) && !preparation && !pairedContainer) ||
               !action.args.some(argument => argument.span &&
                 (!argument.relation || preparation && relationHasSemanticClass(argument.relation, "locative")) &&
                 (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||

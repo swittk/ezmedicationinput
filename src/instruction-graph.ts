@@ -2784,7 +2784,7 @@ function sharedWithholdingWording(
 function sameWithholdingTranslation(
   frame: AdviceFrame, binding: InstructionAdviceBinding,
   guards: CanonicalInstructionRelation[], locale: string, wording: string,
-  graph: CanonicalInstructionGraph, schedule?: CanonicalSigClause["schedule"]
+  graph: CanonicalInstructionGraph, schedule?: CanonicalSigClause["schedule"], current?: MedicationCondition
 ): boolean {
   const row = binding.instruction, selected = row.frames?.[0];
   if (!binding.completeRow || binding.actionIndices.length !== 1 || row.coding?.code ||
@@ -2813,15 +2813,36 @@ function sameWithholdingTranslation(
         localizedValue(frame.predicate.i18n, locale) !== localizedValue(sense.i18n, locale)) return false;
     return wording === realizeSelectedInstructionAction(frame, locale, graph);
   }
-  if (frame.args.length || frame.polarity !== AdvicePolarity.Negate) return false;
   const label = localizedValue(condition.i18n, locale);
-  if (label) {
-    // Some findings use one label both on its own and after the condition
-    // marker. A supplied label must match the selected finding in full.
+  const state = current?.kind === "not" && current.condition.kind === "state" ? current.condition : undefined;
+  const live = state?.expected && state.wording;
+  if (live) {
+    // A clinic's finite label can be shared only when the eligibility
+    // state renders that exact wording for the same selected finding.
+    if (!label || !live.coding?.code || !codingEquivalent(live.coding, condition.coding) ||
+        live.text !== condition.text || live.aspect || live.measurement || live.quantity ||
+        localizedValue(live.i18n, locale) !== label) return false;
+    if (frame.predicate.semanticClass === "withhold-administration" && frame.polarity !== AdvicePolarity.Negate) {
+      // Only a bare Hold or its stock dose can be stated in full by
+      // eligibility. Keep any more specific target or custom rendering.
+      const target = frame.args[0];
+      if (frame.args.length && (frame.args.length !== 1 || target.conceptId !== "medication-dose" ||
+          target.relation || target.quantity || target.components?.length ||
+          localizedValue(target.i18n, locale) !== localizedValue(getMedicationInstructionConcept("medication-dose")?.i18n, locale)))
+        return false;
+      const sense = getMedicationInstructionAction(frame.predicate.semanticClass);
+      const verb = instructionActionDefinitionForRealization(frame);
+      return !!sense && !!verb && frame.predicate.display === verb.display &&
+        localizedValue(frame.predicate.i18n, locale) === localizedValue(sense.i18n, locale) &&
+        !hasRegisteredInstructionActionWording(locale, false) && !hasRegisteredConditionWording(locale) &&
+        wording === realizeSelectedInstructionAction(frame, locale, graph);
+    }
+  } else if (label) {
     const finding = codedInstructionConditionDefinition(condition);
     if (!finding || label !== (localizedValue(finding.conditionI18n, locale) ??
         localizedValue(finding.i18n, locale))) return false;
   } else if (condition.coding?.code || condition.codings?.length || condition.normalized) return false;
+  if (frame.args.length || frame.polarity !== AdvicePolarity.Negate) return false;
   const definition = instructionActionDefinitionForRealization(frame);
   if (!definition || hasSelectedActionWording(frame, locale) ||
       (frame.predicate.realizer ?? definition.realizer ?? "default") !== "default") return false;
@@ -2832,10 +2853,21 @@ function sameWithholdingTranslation(
   }, wording, guard.kind, label ?? condition.text);
 }
 
+/** Two adjacent conditional heads can introduce separate operands.
+ * Only a repeated instance of the actual lead can accompany the
+ * selected connective. Keep extra words and unmatched cues authored. */
+function repeatedGuardMarker(gap: string, next: string, connector: "conjunction" | "disjunction", lead?: string): boolean {
+  if (!lead || !gap.trim().toLowerCase().endsWith(lead)) return false;
+  const before = gap.trim().slice(0, -lead.length);
+  return coordinationConnectorKind(before) === connector &&
+    (before.trim() !== before || shouldJoinAdjacentSourceTokens(before, lead)) &&
+    (/\s$/u.test(gap) || shouldJoinAdjacentSourceTokens(lead, next));
+}
+
 /** The selected mother retains the source it actually owns. Imported partial
  * predicates without that evidence cannot subsume independent relation wording. */
 function selectedConditionCoversBody(
-  condition: CanonicalInstructionCondition, body: string, sourceLocale?: string
+  condition: CanonicalInstructionCondition, body: string, sourceLocale?: string, lead?: string
 ): boolean {
   const selected = normalizedInstructionSurface(condition.text ?? "");
   if ("operator" in condition) {
@@ -2854,7 +2886,8 @@ function selectedConditionCoversBody(
         const start = child.span!.start - span.start, stop = child.span!.end - span.start;
         const gap = body.slice(end, start);
         if (start < end || stop <= start || stop > body.length ||
-            (normalizedInstructionSurface(gap) && (!end || coordinationConnectorKind(gap) !== connector)) ||
+            (normalizedInstructionSurface(gap) && (!end || coordinationConnectorKind(gap) !== connector &&
+              !repeatedGuardMarker(gap, body.slice(start, stop), connector, lead))) ||
             !selectedConditionCoversBody(child, body.slice(start, stop), sourceLocale)) return false;
         end = stop;
       }
@@ -3289,7 +3322,19 @@ export function instructionConditionRetainsAuthoredQualifier(
   relation: SelectedInstructionCondition, sourceLocale: string, targetLocale: string
 ): boolean {
   const condition = relation.condition;
-  if (retainedCompoundWording(condition, sourceLocale)) return true;
+  if (retainedCompoundWording(condition, sourceLocale)) {
+    // Only a complete relation can license the repeated head. This
+    // proves translation coverage, not that the action may be omitted.
+    const span = relation.span, body = condition?.span, text = relation.text;
+    if (!condition || !body || !span || !text || !condition.text || relation.kind !== AdviceRelation.If ||
+        relation.restrictive || relation.alternativeCue || relation.conditionTiming ||
+        text.length !== span.end - span.start || body.start <= span.start || body.end > span.end ||
+        text.slice(body.start - span.start, body.end - span.start) !== condition.text ||
+        conditionRelationBody(text, relation.kind) !== condition.text) return true;
+    const lead = text.slice(0, body.start - span.start).trim().toLowerCase();
+    return resolveActionRelationSurface(lead) !== relation.kind ||
+      !selectedConditionCoversBody(condition, condition.text, sourceLocale, lead);
+  }
   if (!relation.text || !condition) return false;
   // A bound alternative names its earlier predicate without repeating it.
   // Only the selected cue itself may yield to the complete translated guard.
@@ -4993,7 +5038,7 @@ function realizeInstructionGraphInternal(
            translation && binding.instruction.text &&
            normalizedInstructionSurface(binding.instruction.text) === source &&
            sameWithholdingTranslation(sourceFrame, binding, withholding, locale, translation, graph,
-             options?.omitCanonicalAdministration?.schedule)) &&
+             options?.omitCanonicalAdministration?.schedule, options?.omitCanonicalAdministration?.clinicalAdjuncts?.condition)) &&
           uncoveredSourceRanges(binding.range, withholdingRanges)
             .every(part => !trimOpaqueSpan(graph.sourceText, part.start, part.end));
         if (!covered) (independentWithholdingRows ??= new Set()).add(binding.rowIndex);

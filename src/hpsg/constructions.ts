@@ -723,7 +723,7 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
   switch (value.kind) {
     case "predicate": {
       const predicate = value.value;
-      const wording = predicate.kind === "state" && value.instruction?.condition.aspect
+      let wording = predicate.kind === "state" && value.instruction?.condition.aspect
         ? value.instruction.condition : undefined;
       if (eligibility && predicate.kind === "state") {
         const options = eligibility.options;
@@ -738,13 +738,37 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
         }
         const coding = definition?.coding;
         if (coding?.system && coding.code) {
+          // A configured finding may carry its own finite wording.
+          // Keep it only when the selected condition and the eligibility
+          // lookup agree. A separately supplied PRN reason can differ.
+          const selected = value.instruction?.condition;
+          if (!wording && definition && options?.symptomMap && name === predicate.name &&
+              selected?.role === AdviceArgumentRole.Condition && selected.text === predicate.text &&
+              selected.i18n && Object.keys(selected.i18n).length &&
+              equalStructuredValues(selected.coding, coding) &&
+              equalStructuredValues(selected.i18n, { ...definition.i18n, ...definition.conditionI18n }) &&
+              !equalStructuredValues(definition, resolveSymptomDefinition(name))) {
+            const { span, ...label } = selected;
+            wording = label;
+          }
           const { system, code, version, display } = coding;
           // Finding lookup may normalize the nominal, but the observation key remains authored.
           return { ...predicate, finding: { system, code, ...(version ? { version } : {}), ...(display ? { display } : {}) },
             ...(wording ? { wording } : {}) };
         }
       }
-      return predicate.kind === "state" && wording ? { ...predicate, wording } : predicate;
+      if (predicate.kind !== "state") return predicate;
+      // A selected condition can have registered wording without
+      // being a clinical finding. Keep its observation key unchanged.
+      const selected = value.instruction?.condition;
+      if (!wording && !predicate.finding && selected?.conceptId && selected.i18n &&
+          selected.text === predicate.text && selected.role === AdviceArgumentRole.Condition) {
+        // The graph retains each authored occurrence. Its offsets
+        // do not distinguish two otherwise identical state predicates.
+        const { span, ...wording } = selected;
+        return { ...predicate, wording };
+      }
+      return wording ? { ...predicate, wording } : predicate;
     }
     case "measurement-complement": return { kind: "text", text: value.text };
     case "negation": return { kind: "not", condition: guardPredicateValue(value.operand, eligibility) };
@@ -852,8 +876,15 @@ export function indicationMother(left: HpsgSign, right: HpsgSign,
   if (!prn.conditional || !prn.lookupRequest?.range || !a?.predicate || !b?.predicate || a.clinicalGuard || b.clinicalGuard ||
       a.restrictive || b.restrictive || a.alternative || b.alternative || a.predicateTiming || b.predicateTiming ||
       a.relation !== b.relation || a.relation === AdviceRelation.Unless || !a.prnExpression || !b.prnExpression ||
-      a.clinicalCondition?.kind !== "state" || !a.clinicalCondition.expected || !a.clinicalCondition.finding ||
-      b.clinicalCondition?.kind !== "state" || !b.clinicalCondition.expected || !b.clinicalCondition.finding) return;
+      a.clinicalCondition?.kind !== "state" || !a.clinicalCondition.expected ||
+      b.clinicalCondition?.kind !== "state" || !b.clinicalCondition.expected) return;
+  // An opaque qualification still belongs to its own marked state.
+  // It cannot turn two jointly required findings into alternatives.
+  for (const daughter of [a, b]) {
+    const p = daughter.predicate, range = daughter.prnReading?.lookupRequest?.range;
+    if (!p || !("role" in p) || p.measurement || p.quantity || !range ||
+        p.span?.start !== range.start || p.span.end !== range.end) return;
+  }
   const instructionCondition: HpsgInstructionConditionDaughter = {
     relation: a.relation, text: prn.lookupRequest.inputText.slice(a.sourceStart, b.sourceEnd),
     sourceStart: a.sourceStart, sourceEnd: b.sourceEnd,
@@ -1053,6 +1084,7 @@ function guardPredicateConstituent(
   while (end > start && /[\s.!?;,]/u.test(context.source[end - 1])) end--;
   if (start >= end) return undefined;
   const tokenRange = (from: number, to: number) => tokens.filter(token => token.sourceStart < to && from < token.sourceEnd);
+  let markedPredicates: Set<HpsgGuardExpression> | undefined;
   const atom = (from: number, to: number, coordinated = false,
     selected?: HpsgInstructionPredicateSelection): HpsgSign | undefined => {
     const members = tokenRange(from, to);
@@ -1068,8 +1100,11 @@ function guardPredicateConstituent(
           // exception heads are scoped separately by the clause driver below.
           const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
             synsem: { head: {}, valence: {}, cont: { guard: { marker: lead.marker } } }, score: 1 });
-          return guardMother(marker, predicate, "head-marker-phrase", predicate.synsem,
+          const marked = guardMother(marker, predicate, "head-marker-phrase", predicate.synsem,
             "hpsg.cx.guard.coordinated-marker", "right");
+          const expression = marked?.synsem.cont.guard?.expression;
+          if (expression) (markedPredicates ??= new Set()).add(expression);
+          return marked;
         }
       }
     }
@@ -1380,7 +1415,7 @@ function guardPredicateConstituent(
   const result = clauses?.[0] ?? (nodes.length === 1 ? nodes[0] : atom(start, end));
   const guard = result?.synsem.cont.guard;
   if (!result || !guard?.expression) return result;
-  const expression = shareGuardClosingAspect(guard.expression, context.lexicon);
+  const expression = shareGuardClosingAspect(guard.expression, context.lexicon, markedPredicates);
   return expression === guard.expression ? result : { ...result,
     synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: { ...guard, expression } } } };
 }
@@ -1489,19 +1524,23 @@ function selectInstructionCondition(body: string, options?: ParseOptions,
 
 /** Resolve coordinated observations once on the guard sign. Both the
  * instruction predicate and schedule eligibility consume this expression. */
-function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures): HpsgGuardExpression {
+function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures,
+  marked?: ReadonlySet<HpsgGuardExpression>): HpsgGuardExpression {
   if (expression.kind === "negation") {
-    const operand = shareGuardClosingAspect(expression.operand, lexicon);
+    const operand = shareGuardClosingAspect(expression.operand, lexicon, marked);
     return operand === expression.operand ? expression : { ...expression, operand };
   }
   if (expression.kind !== "coordination") return expression;
-  const parts = expression.parts.map(part => shareGuardClosingAspect(part, lexicon));
+  const parts = expression.parts.map(part => shareGuardClosingAspect(part, lexicon, marked));
   let changed = parts.some((part, index) => part !== expression.parts[index]);
   let trailingNominalStart = 0;
   for (let index = 0; index < parts.length; index++) {
     const member = parts[index];
     const selection = member.kind === "predicate" &&
       !(member.value.kind === "state" && !member.value.expected) ? member.instruction : undefined;
+    // An overt conditional head starts its own predicate. A closing
+    // aspect may still be shared by bare nominals within that predicate.
+    if (marked?.has(expression.parts[index])) trailingNominalStart = index;
     if (index === parts.length - 1 && selection?.closingAspect && selection.closingAspectSuffix) {
       // Each observation has its own subject. A shared plural verb can
       // also need singular agreement on the closing daughter itself.

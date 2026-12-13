@@ -114,7 +114,7 @@ import {
   ROUTE_SITE_PREPOSITIONS,
   NON_OCULAR_DOSE_UNITS,
   OCULAR_ROUTE_CODES,
-  SITE_ANCHORS, DESTINATION_NOUN_I18N,
+  SITE_ANCHORS, DESTINATION_NOUN_I18N, REPEATED_TASK_NOUN_I18N,
   SITE_RELATIVE_MARKERS,
   methodAuxiliaryVerbsForLocale
 } from "./hpsg/lexical-classes";
@@ -128,7 +128,7 @@ import {
 import {
   argumentFromConceptDefinition,
   isClinicalContact,
-  medicationInstructionConceptSpanLimit,
+  medicationInstructionConceptSpanLimit, normalizeConceptSurface,
   registeredConceptSurfaceState,
   resolveMedicationInstructionConcept,
   modalRepeat, isElapsedRepeatReference,
@@ -8286,6 +8286,43 @@ export function instructionActionLexicalCandidates(
   let governedElapsedNominals: InstructionActionProgram["governedElapsedNominals"];
   let widerResults: InstructionActionProgram["widerResults"];
   let dates: Map<number, MedicationDateListMatch> | undefined;
+  let rawStops: Int32Array | undefined, dateStops: Int32Array | undefined;
+  function argumentStops(withDates: boolean): Int32Array {
+    const previous = withDates ? dateStops : rawStops;
+    if (previous) return previous;
+    const boundaries = new Int32Array(parts.length + 1);
+    let next = parts.length;
+    boundaries[next] = next;
+    for (let i = next - 1; i >= 0; i--) {
+      const part = parts[i];
+      const date = withDates ? dates?.get(part.sourceStart) : undefined;
+      if (ACTION_SEQUENCE_MARKERS.has(key(part)) || /^[;.!?]$/u.test(part.lower) ||
+          date && (date.explicitLead || date.events.length)) next = i;
+      boundaries[i] = next;
+    }
+    if (withDates) dateStops = boundaries;
+    else rawStops = boundaries;
+    return boundaries;
+  }
+  let conceptWords: string[] | undefined, conceptWordOffsets: Int32Array | undefined;
+  function completeConcept(start: number, end: number): boolean {
+    if (!conceptWords || !conceptWordOffsets) {
+      const words: string[] = [], offsets = new Int32Array(parts.length + 1);
+      for (let i = 0; i < parts.length; i++) {
+        offsets[i] = words.length;
+        const part = normalizeConceptSurface(key(parts[i]));
+        if (part) for (const word of part.split(" ")) words.push(word);
+      }
+      offsets[parts.length] = words.length;
+      conceptWords = words;
+      conceptWordOffsets = offsets;
+    }
+    const from = conceptWordOffsets[start], to = conceptWordOffsets[end];
+    if (from === to || to - from > medicationInstructionConceptSpanLimit(conceptWords[from], options)) return false;
+    // Same normalized dictionary lookup; only a registered lexical
+    // span can justify constructing the source phrase at this head.
+    return !!resolveMedicationInstructionConcept(conceptWords.slice(from, to).join(" "), options);
+  }
   for (const head of heads) {
     if (!head) continue;
     const { start, actionStart, argumentStart, prefix, match } = head;
@@ -8294,8 +8331,13 @@ export function instructionActionLexicalCandidates(
       dates = new Map();
       for (const date of dateSpans) if (!dates.has(date.start)) dates.set(date.start, date);
     }
+    // Boundary identity is shared across lexical heads. A head still
+    // decides whether its actual date or dotted operand can extend it.
+    const stops = argumentStops(!!dates && definition.semanticClass === "repeat");
     let end = argumentStart;
-    while (end < parts.length && !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) {
+    while (end < parts.length) {
+      end = stops[end];
+      if (end >= parts.length || ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) break;
       // A recognized date owns its internal punctuation, including
       // the periods of a dotted month abbreviation.
       if (dates && definition.semanticClass === "repeat") {
@@ -8368,8 +8410,7 @@ export function instructionActionLexicalCandidates(
     // of its words also names an action. Its complete provider meaning wins.
     const objectEnd = definition.semanticClass === "repeat"
       ? registeredArgumentEnd(parts, argumentStart, end, sourceText, options, AdviceArgumentRole.Object) : argumentStart;
-    const wholeNominal = argumentStart < end && (objectEnd === end ||
-      resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options));
+    const wholeNominal = argumentStart < end && (objectEnd === end || completeConcept(argumentStart, end));
     // A coordinator cannot begin an unregistered direct nominal with no left
     // member. Retain its separate opaque-tail alternative before closing the
     // bare head below; a complete configured nominal keeps its own precedence.
@@ -8412,6 +8453,7 @@ export function instructionActionLexicalCandidates(
     let completedValence: ReturnType<typeof buildActionFrame>;
     let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
+    let repeatedNoun: { end: number; labels?: Record<string, string> } | undefined;
     let measuredRepeat: ReturnType<typeof buildActionFrame>;
     let measuredReference: AdviceArgument | undefined;
     let referenceCadence: AdviceArgument | undefined;
@@ -8987,16 +9029,44 @@ export function instructionActionLexicalCandidates(
         actionActivityForm(parts, index, nextHead.argumentStart,
           nextHead.match.definition, options) === "nonfinite" &&
         explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) === undefined;
-      // A bare procedure between Repeat and its own elapsed Time can name
-      // the repeated task. A measured command or a head with its own object
-      // cannot fill this nominal. Its independent lexical reading remains.
-      const repeatedTask = competingHead && !nextHead.prefix && definition.semanticClass === "repeat" &&
-        index === argumentStart && nextHead.match.definition.procedural &&
-        nextHead.argumentStart + 1 < end &&
-        !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-        (actionArgumentRelation(key(parts[nextHead.argumentStart])) === AdviceRelation.After ||
-          actionArgumentRelation(key(parts[nextHead.argumentStart])) === AdviceRelation.In) &&
-        durationArgumentAt(parts, nextHead.argumentStart + 1, end, sourceText, 0)?.quantity;
+      // A Repeat selects a procedural noun before its Time. A
+      // determiner or declared Activity also licenses a bare Object.
+      // Preserve the separate verb when it takes a measure or a new
+      // direct argument. The other head remains in the lexical inventory.
+      let repeatedTask = false;
+      if (competingHead && !nextHead.prefix && definition.semanticClass === "repeat" &&
+          nextHead.match.definition.procedural) {
+        const after = nextHead.argumentStart, task = nextHead.match.definition;
+        const determined = INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[argumentStart]));
+        const nounStart = argumentStart + (determined ? 1 : 0);
+        const activity = index > nounStart && directNominalArgument(canonicalTokenRange(parts, nounStart, after),
+          sourceFor(parts, nounStart, after, sourceText), options)?.role === AdviceArgumentRole.Activity;
+        const site = determined && index > nounStart && task.semanticClass === "cleanse" &&
+          argumentFromParts(parts, nounStart, index, sourceText, undefined, options)?.role === AdviceArgumentRole.Site;
+        if (index === nounStart || activity || site) {
+          const following = after < end ? key(parts[after]) : undefined;
+          const relation = following && actionArgumentRelation(following);
+          const nominal = determined || activity;
+          const cleanse = task.semanticClass === "cleanse";
+          repeatedTask = !!(nominal && (!following || isPunctuation(following) ||
+              ACTION_SEQUENCE_MARKERS.has(following) || ACTION_COORDINATION_CONNECTORS.has(following) ||
+              isExplicitPrnClauseLead(parts, after) || isAdviceConditionCue(following) ||
+              detachedTimeAt(parts, after, end, sourceText, options)) ||
+            after < end && (nominal || cleanse) &&
+              cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, after) ||
+            after + 1 < end && relation === AdviceRelation.With && cleanse &&
+              argumentFromParts(parts, after + 1, after + 2, sourceText, undefined, options)?.role === AdviceArgumentRole.Substance ||
+            after + 1 < end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+              (relation === AdviceRelation.After || relation === AdviceRelation.In) &&
+              durationArgumentAt(parts, after + 1, end, sourceText, 0)?.quantity);
+          if (repeatedTask) {
+            const surface = canonicalTokenRange(parts, index, after);
+            const labels = index === nounStart ? task.activityI18n : undefined;
+            repeatedNoun = { end: after, labels: labels ?? (task === resolveMedicationInstructionActionCandidate(surface)
+              ? REPEATED_TASK_NOUN_I18N.get(canonicalTokenRange(parts, nounStart, after)) : undefined) };
+          }
+        }
+      }
       // Preserve an entire lexical Amount even when its unit also has
       // an independent verbal reading. Keep that head in the inventory.
       const amountUnit = competingHead && !nextHead.prefix && primaryAmount?.unit &&
@@ -9790,6 +9860,14 @@ export function instructionActionLexicalCandidates(
       end = indicatedAmount.end;
     }
     if (!built) continue;
+    // Only the bare procedural noun may receive the task label.
+    // An explicit provider nominal wins, including its own translations.
+    if (repeatedNoun?.labels) {
+      const noun = built.frame.args[0];
+      if (noun?.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(noun) &&
+          noun.span?.start === parts[argumentStart].sourceStart && noun.span.end === parts[repeatedNoun.end - 1].sourceEnd)
+        built.frame.args[0] = { ...noun, i18n: withMedicationSourceI18n(noun.text, repeatedNoun.labels) };
+    }
     if (referenceCadence && measuredReference && built.frame.args.indexOf(measuredReference) >= 0)
       built.frame.args.push(referenceCadence);
     const candidates: Array<NonNullable<typeof built> & {

@@ -1,11 +1,28 @@
-import { AdviceArgumentRole, AdviceForce, type EventTiming, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, EventTiming, type TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
-import { isCalendarGovernor, sharedDaypartMeal } from "./event-constituents";
+import { isCalendarGovernor, openEventDisplacement, sharedDaypartMeal } from "./event-constituents";
 import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+/** The signed modifier and the open directional Event are one Time
+ * argument. Preserve the separate Immediate reading at any other edge. */
+export function displacedTime(starts: Daughters, start: number, measure?: HpsgSign) {
+  const modifier = measure ?? starts[start]?.find(d => {
+    const event = d.sign?.synsem.cont.eventSyntax;
+    return event?.kind === "nominal" && event.nominal.event?.timing === EventTiming.Immediate;
+  })?.sign;
+  if (!modifier || !measure && starts[start]?.some(d => d.sign !== modifier &&
+      (d.sign?.span.end !== modifier.span.end || d.sign.synsem.head.schedule?.when?.[0] !== EventTiming.Immediate))) return;
+  const phrase = starts[modifier.span.end]?.find(d => {
+    const event = d.sign?.synsem.cont.eventSyntax;
+    return event?.kind === "phrase" && event.selection.representation === "schedule" &&
+      openEventDisplacement(event.selection);
+  })?.sign;
+  if (phrase) return { modifier, phrase };
+}
 
 function measuredEntrance(starts: Daughters, members = false) {
   const head = starts[0]?.length === 1 ? starts[0][0].sign : undefined;
@@ -92,6 +109,7 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
   if (!positions || dose.clinicalQuantity || dose.occurrenceMaximum || dose.allocation || dose.unresolvedAmount) return;
   // ends bounds rightward growth. startsAt is its converse. The Method
   // can take an entire local position without taking its partial Time.
+  const displaced: HpsgSign[] = [];
   const members = positions, ends = new Int32Array(limit), startsAt = new Int32Array(limit);
   for (let i = 0; i <= members.length; i++) {
     const marker = i ? members[i - 1].start : 0;
@@ -101,7 +119,7 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     // nested readings up to its right edge participate as usual.
     ends.fill(amount.span.end, marker + 1, amount.span.end);
     ends.fill(end, amount.span.end, end);
-    let at = amount.span.end, clock = false;
+    let at = amount.span.end, clock = false, displacedEnd = 0;
     while (at < end) {
       let extent = at;
       for (const { sign } of starts[at] ?? []) {
@@ -113,6 +131,14 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
         extent = Math.max(extent, sign.span.end);
       }
       if (extent <= at) break;
+      // The stand-alone Immediate schedule is also the lexical
+      // modifier of a following directional Event. Keep both inside
+      // this member until its selected Time closes.
+      const time = at === amount.span.end && !clock && displacedTime(starts, at);
+      if (time && time.modifier.span.end === extent && time.phrase.span.end <= end) {
+        displaced[at] = time.modifier;
+        displacedEnd = extent = time.phrase.span.end;
+      }
       // The daypart and its selected meal make a single Time argument.
       // Keep their constituent rule available inside the interval.
       if (extent < end && dose.actionBinding!.frame.span.end <= tokens[end - 1].sourceEnd) {
@@ -142,6 +168,7 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     // Clocks may qualify an earlier Event. An indication, common
     // duration or calendar can still select the entire coordination.
     if (marker && !clock && at > amount.span.end) startsAt.fill(marker, marker + 1, at);
+    if (displacedEnd) startsAt.fill(amount.span.end, amount.span.end + 1, displacedEnd);
     const governor = at < end && starts[at]?.find(e => isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))?.sign;
     if (governor) {
       // The governed list grows from its first Day. A partial list is
@@ -225,6 +252,11 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     // coordination. A marker preceding both parts of the condition
     // belongs to the marked adjunct, outside the predicate.
     admitsDaughters(left: HpsgSign, right: HpsgSign) {
+      const modifier = displaced[left.span.start];
+      if (modifier?.span.end === left.span.end) {
+        const next = right.synsem.cont.eventSyntax;
+        return left === modifier && next?.kind === "phrase" && openEventDisplacement(next.selection);
+      }
       if (left.span.start !== 0) return true;
       const split = right.span.start;
       if (split >= tail) {
@@ -260,6 +292,10 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
         const expected = amount.synsem.head.dose!.actionBinding;
         if (expected && (selected.actionBinding?.argument !== expected.argument ||
             selectedActionOrigin(selected.actionBinding.frame) !== selectedActionOrigin(expected.frame))) return false;
+        const modifier = displaced[amount.span.end];
+        if (modifier && !member.synsem.cont.eventSelections?.some(e => e.daughters.some(d =>
+            d.quantity?.minutes === 0 && d.immediateSource?.start === tokens[modifier.span.start].sourceStart &&
+            d.immediateSource.end === tokens[modifier.span.end - 1].sourceEnd))) return false;
         for (const event of member.synsem.cont.eventSelections ?? [])
           if (event.source.start < ranges[0].end || event.source.end > member.sourceRange.end &&
               !(event.representation === "instruction" && event.owner?.force === AdviceForce.Warning &&

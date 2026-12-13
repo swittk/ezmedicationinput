@@ -480,6 +480,22 @@ function reasonConjunction(
   return whole?.i18n ? { text: request.text, i18n: whole.i18n } : undefined;
 }
 
+/** A complete registered or nominally composed indication keeps its
+ * wording. Only a still unresolved joint predicate needs inflection. */
+function resolvedPrnReason(internal: ParserState, request: PrnReasonLookupRequest, definition?: PrnReasonDefinition) {
+  const predicate = internal.prnReasonPredicates?.get(request);
+  const conjunction = !definition && internal.prnReasonConjunctions?.get(request)?.predicate;
+  return {
+    text: request.text,
+    i18n: definition?.i18n,
+    spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
+    triggerPhase: request.triggerPhase,
+    ...(predicate ? { predicate } : {}),
+    ...(conjunction ? { conjunction } : {}),
+    coding: codingFromPrnDefinition(definition)
+  };
+}
+
 function runMultiplePrnReasonResolutionSync(
   internal: ParserState,
   requests: PrnReasonLookupRequest[],
@@ -490,21 +506,14 @@ function runMultiplePrnReasonResolutionSync(
   const reasons = [];
   for (const request of requests) {
     let definition = resolvePrnReasonDefinitionSyncForRequest(internal, request, options);
-    const members = !definition && internal.prnReasonConjunctions?.get(request);
+    const members = !definition && internal.prnReasonConjunctions?.get(request)?.members;
     if (members) {
       const definitions = [];
       for (const member of members)
         definitions.push(resolvePrnReasonDefinitionSyncForRequest(internal, member, options));
       definition = reasonConjunction(request, members, definitions);
     }
-    reasons.push({
-      text: request.text,
-      i18n: definition?.i18n,
-      spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
-      triggerPhase: request.triggerPhase,
-      ...(internal.prnReasonPredicates?.has(request) ? { predicate: internal.prnReasonPredicates.get(request) } : {}),
-      coding: codingFromPrnDefinition(definition)
-    });
+    reasons.push(resolvedPrnReason(internal, request, definition));
     collectSuggestionsForRequestSync(internal, request, definition, options);
   }
   internal.asNeededReasons = reasons;
@@ -529,21 +538,14 @@ async function runMultiplePrnReasonResolutionAsync(
   const reasons = [];
   for (const request of requests) {
     let definition = await resolvePrnReasonDefinitionAsyncForRequest(internal, request, options);
-    const members = !definition && internal.prnReasonConjunctions?.get(request);
+    const members = !definition && internal.prnReasonConjunctions?.get(request)?.members;
     if (members) {
       const definitions = [];
       for (const member of members)
         definitions.push(await resolvePrnReasonDefinitionAsyncForRequest(internal, member, options));
       definition = reasonConjunction(request, members, definitions);
     }
-    reasons.push({
-      text: request.text,
-      i18n: definition?.i18n,
-      spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
-      triggerPhase: request.triggerPhase,
-      ...(internal.prnReasonPredicates?.has(request) ? { predicate: internal.prnReasonPredicates.get(request) } : {}),
-      coding: codingFromPrnDefinition(definition)
-    });
+    reasons.push(resolvedPrnReason(internal, request, definition));
     await collectSuggestionsForRequestAsync(internal, request, definition, options);
   }
   internal.asNeededReasons = reasons;
