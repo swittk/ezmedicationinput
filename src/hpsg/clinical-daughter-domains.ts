@@ -1125,6 +1125,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   function precedesTime(at: number) {
     return at === core || at === nominal;
   }
+  // A local prefix can become an operand in the ordinary chart. Apply
+  // the same selected-argument check as completed() before allocating
+  // its mother. Intermediate steps may still have an intervening argument
+  // to consume, but must stay within the selected member.
+  function admitLocal(_type: HpsgSign["type"], start: number, stop: number,
+    synsem: HpsgSynsem, consumed: number): boolean {
+    const member = cells[start];
+    return !!member && member.start === start && stop <= member.end &&
+      (stop < member.end || consumed === stop - start && fills(member, synsem));
+  }
   function completed(sign: HpsgSign): boolean {
     const member = cells[sign.span.start];
     if (member && member.start === sign.span.start && member.end === sign.span.end)
@@ -1462,12 +1472,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // are homogeneous. Only the continuation needs both scopes.
       const operands: HpsgSign[] | undefined =
         competing || mixed && !members.some(m => m.antecedent) ? [] : undefined;
+      const admission = operands || begin || end < limit ? admitLocal : undefined;
       for (let i = 0; i < members.length; i++) {
         const member = members[i];
         if (member.openSite) continue;
         let local: HpsgSign | undefined;
         for (const daughter of member.daughters) {
-          local = local ? unify.combine(context, local, daughter) : daughter;
+          local = local ? unify.combine(context, local, daughter, admission) : daughter;
           if (!local) return;
         }
         if (!local) return;
