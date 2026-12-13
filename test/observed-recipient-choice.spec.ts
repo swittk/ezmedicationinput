@@ -162,9 +162,9 @@ it("binds the activity to the prohibited action preceding two alternative Sites"
   }
 });
 
-it("keeps separately timed conjuncts with their own application under a registered action adapter", () => {
+it.each([false, true])("keeps conjunct timings with their application (registered site wording %s)", registered => {
   const original = getInstructionActionLocaleAdapter("en");
-  registerInstructionActionLocaleAdapter({
+  if (registered) registerInstructionActionLocaleAdapter({
     ...original,
     bodySiteObject(features) {
       return original.bodySiteObject!(features);
@@ -180,6 +180,7 @@ it("keeps separately timed conjuncts with their own application under a register
         .stages[0].administrations;
       expect(prep.amounts?.[0]?.quantity?.value).toBe(2);
       expect(prep.choice).toBeUndefined();
+      expect(prep.schedule?.recurrence?.activityTiming).toBeUndefined();
       expect([actions, wound, scalp].map(row => [row.target?.text,
         row.schedule?.recurrence?.activityTiming?.[0]?.relation])).toEqual([
         ["face", "after"], ["wound", "after"], ["scalp", "before"]
@@ -192,7 +193,20 @@ it("keeps separately timed conjuncts with their own application under a register
       expect(wound.choice?.groupId).toBe(scalp.choice?.groupId);
       expect(scalp.choice?.branchId).not.toBe(wound.choice?.branchId);
     }
+    const adjacent = parseSig("Pour 2 mL into the palm rub the hands and wash the face before use " +
+      "and apply to the wound after use or apply to the scalp before use for 3 days", { locale: "en" });
+    expect(adjacent.meta.leftoverText).toBeFalsy();
+    const rows = adjacent.meta.canonical.course!.stages[0].administrations;
+    expect(rows[0].syntax?.rawText).toBe("Pour 2 mL into the palm");
+    expect(rows[1].syntax?.rawText).toMatch(/^rub the hands/);
+    for (const view of [adjacent.fhir, adjacent.fhirNext]) {
+      const [transfer, next] = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+      expect(transfer.syntax?.instructionGraph?.actions[0].args)
+        .toContainEqual(expect.objectContaining({ role: "destination", relation: "into" }));
+      expect(transfer.syntax?.rawText).toMatch(/^Pour 2 mL into the palm\b/);
+      expect(next.syntax?.rawText).toMatch(/^rub the hands/i);
+    }
   } finally {
-    registerInstructionActionLocaleAdapter(original);
+    if (registered) registerInstructionActionLocaleAdapter(original);
   }
 });
