@@ -34,3 +34,15 @@ it.each([
     }
   }
 });
+
+it("retains the inner time choice when a later alternative borrows the second amount", () => {
+  const result = parseSig("Take 1 tablet at 08:00 or at 10:00 and take 2 tablets at 15:00 or at 20:00.");
+  const dosage = JSON.parse(JSON.stringify(result.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  const outer = rows[0].choice!, inner = rows[1].choice!.nested!;
+  const due = (alternativeChoices: Record<string, string>) =>
+    nextDueDoses(dosage, { ...query, alternativeChoices })
+      .filter(time => time.startsWith("2026-12-05")).map(time => time.slice(11, 16));
+  expect(due({ [outer.groupId]: outer.branchId, [inner.groupId]: inner.branchId })).toEqual(["10:00", "15:00"]);
+  expect(due({ [outer.groupId]: rows[3].choice!.branchId })).toEqual(["20:00"]);
+});
