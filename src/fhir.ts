@@ -44,7 +44,7 @@ import {
   getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5,
   limitValueAsText,
 } from "./fhir-quantity-operator";
-import { buildConditionExtension, parseConditionExtension, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { clockTargetExtension, readClockTarget, buildConditionExtension, parseConditionExtension, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn";
@@ -346,6 +346,7 @@ function writeAllocationTarget(target: AllocationTarget, children: FhirExtension
   }
   if (target.durationBounded) children.push({ url: "durationBounded", valueBoolean: true });
   if (target.clockWindow) children.push(clockWindowExtension(target.clockWindow));
+  if (target.clockLimit) children.push(clockTargetExtension(target.clockLimit));
   if (target.incompleteClockWindow) children.push({ url: "incompleteClockWindow", valueBoolean: true });
   if (target.quantifier) children.push({ url: "quantifier", valueCode: target.quantifier });
   for (const member of target.members ?? []) {
@@ -396,6 +397,10 @@ function readAllocationTarget(marker: FhirR6Extension, target: AllocationTarget)
       (target.timeOfDay ??= []).push(child.valueTime);
     } else if (child.url === TIMING_CLOCK_WINDOW_EXTENSION_URL) {
       target.clockWindow = getTimingClockWindow(marker);
+    } else if (child.url === "targetClockLimit") {
+      const limit = readClockTarget(child);
+      if (limit && !target.clockLimit) target.clockLimit = limit;
+      else target.incompleteClockWindow = true;
     } else if (child.url === "targetDaypart") {
       const startHour = extensionChild(child, "startHour")?.valueInteger;
       const endHour = extensionChild(child, "endHour")?.valueInteger;

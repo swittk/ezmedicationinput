@@ -329,8 +329,8 @@ function applyClinicalAdjunct(
   if (adjunct.conditionTarget) {
     // Only a selected recipient with positions awaiting allocation may
     // carry a window to execution. Other intervals remain local advice.
-    const { clockWindow, ...target } = adjunct.conditionTarget;
-    clinical.conditionTarget = clockWindow && !target.allocationUnresolved ? target : adjunct.conditionTarget;
+    const { clockWindow, clockLimit, ...target } = adjunct.conditionTarget;
+    clinical.conditionTarget = (clockWindow || clockLimit) && !target.allocationUnresolved ? target : adjunct.conditionTarget;
     // A complete domain can rule out every recipient while retaining the
     // unresolved reference and its condition. That still needs a warning.
     // An active withholding antecedent may instead scope a separate fallback.

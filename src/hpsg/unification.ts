@@ -2109,7 +2109,8 @@ export function mergeConditionTargets(
   if (!right || equalStructuredValues(left, right)) return left;
   // The same lexical target is visited again when another Action
   // attaches. Preserve its recipient obligation across that unification.
-  if (left.clockWindow && left.clockWindow === right.clockWindow && left.dose && left.dose === right.dose &&
+  if ((left.clockWindow && left.clockWindow === right.clockWindow ||
+      left.clockLimit && left.clockLimit === right.clockLimit) && left.dose && left.dose === right.dose &&
       left.sourceActionRanges?.length && left.allocationUnresolved !== right.allocationUnresolved) {
     const selected = left.allocationUnresolved ? left : right;
     const original = left.allocationUnresolved ? right : left;
@@ -2137,7 +2138,7 @@ export function mergeConditionTargets(
   append(left);
   append(right);
   if (members.length === 1) return members[0];
-  if (members.every(member => member.allocationUnresolved && member.clockWindow &&
+  if (members.every(member => member.allocationUnresolved && (member.clockWindow || member.clockLimit) &&
       member.excludedWeekdays?.length)) return { members, allocationUnresolved: true };
   // Calendar restrictions belong to their individual selectors. Predicate
   // targets still require the existing single shared condition owner.
@@ -4091,18 +4092,34 @@ export function displacedActivitySchedule(s: HpsgSynsem, tokens: HpsgSign["token
   const schedule = s.head.schedule, ranges = schedule?.sourceRanges;
   if (schedule?.unresolvedClock || !ranges?.length) return false;
   return !!s.valence.instructionActions?.some(frame => {
-    if (!signedActivity(s, frame) ||
-        s.head.dose && !ranges.some(range => range.end <= frame.span.start)) return false;
+    if (s.head.dose && s.head.dose.attachmentClass !== "procedure" &&
+        !ranges.some(range => range.end <= frame.span.start)) return false;
+    const measured = frame.polarity === AdvicePolarity.Negate && !frame.modality &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
+      s.valence.instructionDirectives?.some(d =>
+        d.frame === frame && !d.dependent && (d.explicit || frame.polaritySource === "shared"));
+    const cadence = frame.args.some(isCadenceArgument);
+    if (!measured && !signedActivity(s, frame)) return false;
     // A relative Clock can close over the cadence before its Action is
     // coordinated. That intervening daughter still needs a local owner.
-    if (!frame.args.some(isCadenceArgument) && frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+    if (!cadence && frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
         arg.span && (arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.Before) &&
         ranges.some(range => frame.span.start < range.start && range.end <= arg.span!.start))) return true;
     const next = tokens.find(token => token.sourceStart >= frame.span.end);
     if (!next) return false;
-    if (frame.args.some(isCadenceArgument) && s.valence.temporal?.clocks?.some(clock =>
-        !clock.owner && clock.sourceRange.start === next.sourceStart &&
-        (clock.relation === AdviceRelation.After || clock.relation === AdviceRelation.Before))) return true;
+    // A Clock attached across the next sentence cannot select its
+    // follow-up predicate. A locally intervening cadence is part of
+    // the same prohibition, even before that cadence has closed.
+    if (s.valence.temporal?.clocks?.some(clock => {
+      if (clock.relation !== AdviceRelation.After && clock.relation !== AdviceRelation.Before) return false;
+      if (clock.sourceRange.start !== next.sourceStart && !(measured && !cadence &&
+          ranges.some(range => next.sourceStart === range.start &&
+            tokens.find(token => token.sourceStart >= range.end)?.sourceStart === clock.sourceRange.start))) return false;
+      if (!clock.owner) return cadence;
+      const head = intrinsicActionDirective(selectedActionOrigin(clock.owner))?.head;
+      return !!head && sentenceBoundaryBetween({ tokens }, clock.sourceRange.end, head.start);
+    })) return true;
+    if (measured && !cadence) return false;
     if (ranges.some(range => range.start === next.sourceStart))
       return !!(schedule?.frequency || schedule?.clockWindow || schedule?.dayOfWeek || schedule?.timeOfDay);
     // A clock or weekday can carry a registered governor separately.
@@ -4293,7 +4310,9 @@ function selectedActionCalendarDaughters(
       calendarSign.tokens[calendarSign.tokens.length - 1].sourceEnd === pending.end &&
       Object.keys(schedule).every(key => key === "sourceRanges" || key === "unresolvedClock")
       ? pending : undefined;
-    const edge = incomplete ? pendingOwner : window ? intervalOwner : course ? owner : preposed ? head : schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
+    const relative = !schedule && !constraints?.length && temporal?.clocks?.length === 1 &&
+      temporal.clocks[0].arguments?.length === 1 && temporal.clocks[0].arguments[0].quantity;
+    const edge = incomplete ? pendingOwner : window ? intervalOwner : course ? owner : preposed ? head : relative || schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
       schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
       frame.polarity === AdvicePolarity.Negate
         ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
@@ -4306,14 +4325,16 @@ function selectedActionCalendarDaughters(
     // A calendar and its own exact clock restrict the same occurrences.
     // Their calendar must close before either is made a dose selector.
     const clock = edge && temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
-    // A bare Before/After clock restricts only the actual Activity.
-    // Keep its selected governor on the Time rather than call it a point.
-    const direction = edge && clock && signedActivity(target, edge) &&
+    // A Before/After clock restricts the actual signed occurrence.
+    // Its selected governor distinguishes a limit from a point.
+    const direction = edge && clock && (!relative && signedActivity(target, edge) ||
+      edge.polarity === AdvicePolarity.Negate &&
+      (signedActionAmount(target, edge) || explicitMeasuredRestriction(target, edge, true))) &&
       (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After)
       ? clock.relation : undefined;
     // A measured offset is a Time daughter with no separate schedule.
     // Its lexical argument owns the amount and both relation and clock.
-    const measuredPoint = direction && !schedule?.timeOfDay && weekdays &&
+    const measuredPoint = direction && !schedule?.timeOfDay && (weekdays || relative) &&
       clock?.arguments?.length === 1 && clock.arguments[0].quantity &&
       clock.arguments[0].span?.start === clock.sourceRange.start &&
       clock.arguments[0].span.end === clock.sourceRange.end;
@@ -4322,18 +4343,18 @@ function selectedActionCalendarDaughters(
       clock.arguments.every((point, i) => point.role === AdviceArgumentRole.Time &&
         point.relation === (direction ?? AdviceRelation.On) && point.normalized === clock.values[i] && point.span &&
         clock.sourceRange.start <= point.span.start && point.span.end <= clock.sourceRange.end) &&
-      schedule && (measuredPoint || schedule.sourceRanges?.some(range =>
+      (measuredPoint || schedule?.sourceRanges?.some(range =>
         range.start === clock.sourceRange.start && range.end === clock.sourceRange.end)) &&
-      Object.keys(schedule).every(key => key === "sourceRanges" || key === "dayOfWeek" ||
+      (!schedule || Object.keys(schedule).every(key => key === "sourceRanges" || key === "dayOfWeek" ||
         key === "attachmentClass" || key === "timeOfDay" || key === "calendarEvents" ||
-        key === "boundsStart" || key === "boundsEnd")
+        key === "boundsStart" || key === "boundsEnd"))
       ? clock : undefined;
     const dated = edge && schedule && !constraints?.length
       ? selectedProcedureDate(calendar, schedule, duration, anchored?.sourceRange) : undefined;
     const point = edge && (!calendar.cont.coordinationMarker || preposed && calendar.cont.coordinationMarker.implicit) &&
       !constraints?.length &&
       !schedule?.calendarEvents?.length && !schedule?.boundsStart && !schedule?.boundsEnd &&
-      schedule?.sourceRanges?.length === 1 ? anchored?.sourceRange ??
+      (relative || schedule?.sourceRanges?.length === 1) ? anchored?.sourceRange ??
         (edge.polarity !== AdvicePolarity.Negate ? eventPoint?.span : undefined) : undefined;
     // Two selected alternatives name a single Time complement. Keep
     // their actual link and never project it as a pair of scheduled times.
@@ -4365,8 +4386,14 @@ function selectedActionCalendarDaughters(
         const nominal = schedule!.sourceRanges![i];
         return part.sourceRange.start <= nominal.start && part.sourceRange.end === nominal.end;
       }) ? { start: operands[0].sourceRange.start, end: operands[1].sourceRange.end } : undefined;
+    // Sentence-final punctuation can attach to the measured phrase.
+    // The implicit delimiter remains outside the signed Time argument.
+    const closing = relative && anchored && calendar.cont.instructionRelationMarkers?.length === 1 &&
+      calendar.cont.instructionRelationMarkers[0];
     const restricted = edge && (preposed || (edge.polarity === AdvicePolarity.Negate || point) &&
-      targetSign.span.end === calendarSign.span.start && !calendar.cont.instructionRelationMarkers?.length) && schedule &&
+      targetSign.span.end === calendarSign.span.start && (!calendar.cont.instructionRelationMarkers?.length ||
+        closing && closing.implicit && closing.kind === AdviceRelation.Then &&
+        closing.sourceRange.start === anchored!.sourceRange.end)) && (schedule || relative && anchored) &&
       !calendar.cont.eventSelections?.length && !adjunct && !calendar.cont.guard &&
       !calendar.valence.instructionCondition && !calendar.valence.instructionConditionAntecedents?.length &&
       (dated || point || alternatives || course || window || incomplete || !calendar.cont.coordinationMarker && weekdays &&
@@ -4712,7 +4739,10 @@ function selectedActionCalendarDaughters(
     // for the ordinary calendar recipient agreement. A further Time
     // belongs to that same restriction. A weekday cannot discard its
     // unresolved positions and select the entire day instead.
-    const cadence = restricted && weekdays && !alternatives && action.args.find(isCadenceArgument);
+    const limit = direction && anchored?.arguments?.length === 1 && anchored.arguments[0].normalized
+      ? { relation: direction, time: anchored.arguments[0].normalized,
+        ...(anchored.arguments[0].quantity ? { quantity: anchored.arguments[0].quantity } : {}) } : undefined;
+    const cadence = restricted && (weekdays || limit) && !alternatives && action.args.find(isCadenceArgument);
     const measured = cadence && target.valence.instructionWithholding?.find(value =>
       selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
       value.target.dose && (!value.requiresNegation || value.targetComplete) &&
@@ -4768,7 +4798,8 @@ function selectedActionCalendarDaughters(
                 { ...value, frame, clockWindowRange: incomplete, adviceOnly: undefined,
                   target: { ...value.target, incompleteClockWindow: true as const } }
               : measured === value ? { ...value, frame, adviceOnly: undefined,
-                ...(anchored ? { target: { ...value.target, timeOfDay: anchored.values.slice() } } : {}) }
+                 ...(limit ? { target: { ...value.target, clockLimit: limit } }
+                   : anchored ? { target: { ...value.target, timeOfDay: anchored.values.slice() } } : {}) }
               : { ...value, frame, ...(choice || timeRange || restricted ? { adviceOnly: true as const } : {}) } : value),
         instructions: target.valence.instructions?.map(value => {
           if (!value.frames) return value;
@@ -5924,7 +5955,7 @@ export function deferredMeasuredWindow(
   frame: AdviceFrame | undefined
 ): boolean {
   const { dose, schedule } = member.head;
-  if (!target.clockWindow || target.clockWindow.start === target.clockWindow.end ||
+  if (!(target.clockLimit || target.clockWindow && target.clockWindow.start !== target.clockWindow.end) ||
       !target.dose || target.dose.allocation || target.site || target.quantifier || target.members ||
       target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
       target.excludedDates || target.timeOfDay || target.when || target.clockRanges ||
@@ -5932,7 +5963,7 @@ export function deferredMeasuredWindow(
       !frame || frame.modality || frame.polarity !== AdvicePolarity.Negate ||
       !dose?.actionBinding || dose.defaulted || dose.attachmentClass === "procedure" ||
       !schedule?.frequency || schedule.period !== 1 || schedule.periodUnit !== "d" ||
-      schedule.attachmentClass === "procedure" || schedule.timeOfDay?.length || schedule.when?.length ||
+      schedule.attachmentClass === "procedure" || schedule.timeOfDay?.length && !target.clockLimit || schedule.when?.length ||
       schedule.eventAlternatives?.length || schedule.eventWindow || schedule.activityTiming?.length ||
       schedule.unresolvedClock || member.valence.prn || member.cont.guard || member.cont.condition ||
       sameScalarTargetDose(target.dose, dose) !== true) return false;
@@ -5942,7 +5973,9 @@ export function deferredMeasuredWindow(
   for (const arg of frame.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
     if (arg.relation === AdviceRelation.On && target.excludedWeekdays?.length) continue;
-    if (arg.authoredPhrase && !arg.relation && !arg.quantity && !arg.coding && !interval) {
+    if (!interval && (target.clockLimit ? arg.relation === target.clockLimit.relation &&
+        arg.normalized === target.clockLimit.time && arg.quantity === target.clockLimit.quantity :
+        arg.authoredPhrase && !arg.relation && !arg.quantity && !arg.coding)) {
       interval = true;
       continue;
     }
@@ -6046,7 +6079,7 @@ function conflictingStandingClock(
       return { frame, target: { ...target, sourceActionRanges: [frame.span], allocationUnresolved: true } };
     // The signed daughter can close a pending measured target. As for
     // a calendar restriction, the selected negative occurrence is required.
-    if (daughter.requiresNegation && !(target.clockWindow &&
+    if (daughter.requiresNegation && !((target.clockWindow || target.clockLimit) &&
           selectWithholdingTarget(daughter, warning.valence.instructionActions)) ||
         daughter.adviceOnly || daughter.calendarAdviceOnly ||
         target.excludedDates || target.excludedWeekdays || target.durationBounded ||
@@ -6054,7 +6087,7 @@ function conflictingStandingClock(
         frame.args.some(argument => argument.role === AdviceArgumentRole.Duration) ||
         !warning.valence.instructionActions?.some(action =>
           selectedActionOrigin(action) === selectedActionOrigin(frame))) continue;
-    if (!owner.head.schedule?.timeOfDay?.length) {
+    if (target.clockLimit || !owner.head.schedule?.timeOfDay?.length) {
       if (deferredMeasuredWindow(target, owner, frame))
         return { frame, target: { ...target, sourceActionRanges: [frame.span], allocationUnresolved: true } };
       continue;
@@ -6198,7 +6231,7 @@ function unifyClinicalAdjunctsAndCoordination(
     clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...pending, allocationUnresolved: true } };
   let conflictFrame: AdviceFrame | undefined;
   if (dose && (schedule?.timeOfDay?.length ||
-      right.valence.instructionWithholding?.some(w => w.target.incompleteClockWindow || w.target.clockWindow ||
+      right.valence.instructionWithholding?.some(w => w.target.incompleteClockWindow || w.target.clockWindow || w.target.clockLimit ||
         measuredPendingWindow(w))) && !clinicalAdjunct?.conditionTarget &&
       !clinicalAdjunct?.condition && !condition && !prn && !calendarWithholding) {
     const conflict = conflictingStandingClock(left, right);
@@ -8713,7 +8746,7 @@ function prnConditionalBlockedBySentenceBoundary(prnSign: HpsgSign, targetSign: 
   return sentenceBoundaryBetween(targetSign, end, source.start) || sentenceBoundaryBetween(prnSign, end, source.start);
 }
 
-function sentenceBoundaryBetween(sign: HpsgSign, start: number, end: number): boolean {
+function sentenceBoundaryBetween(sign: Pick<HpsgSign, "tokens">, start: number, end: number): boolean {
   for (const token of sign.tokens) {
     if (start <= token.sourceStart && token.sourceEnd <= end && /^[;.!?]$/u.test(token.original)) return true;
   }

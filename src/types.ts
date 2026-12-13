@@ -2403,6 +2403,9 @@ export interface CanonicalClinicalAdjuncts {
     /** A complete interval on the withholding target, evaluated against
      * actual dose times when the standing schedule lacks explicit clocks. */
     clockWindow?: CanonicalScheduleExpr["clockWindow"];
+    /** A single directional limit on the actual selected dose time.
+     * An authored quantity narrows the comparison to the exact offset. */
+    clockLimit?: AdviceClockLimit;
     /** A withholding interval with an incomplete clock. Its authored
      * endpoints stay on the Action, never an inferred daily position. */
     incompleteClockWindow?: true;

@@ -7861,7 +7861,7 @@ function weekdayTargetClock(
   one: CanonicalAdministration, options: Pick<NextDueDoseOptions, "timeZone" | "config" | "frequencyDefaults">
 ): TargetPosition | undefined {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
-  if (!target?.excludedWeekdays?.length || target.members || target.clockWindow ||
+  if (!target?.excludedWeekdays?.length || target.members || target.clockWindow || target.clockLimit ||
       target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource || target.excludedDates?.length ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined) return;
   // A bare weekday condition covers every occurrence on its own day.
@@ -7930,7 +7930,8 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
 type MeasuredWindowTarget = NonNullable<CanonicalAdministration["conditionTarget"]>;
 
 function hasMeasuredWindow(target: MeasuredWindowTarget | undefined): boolean {
-  return !!(target?.clockWindow || target?.members?.some(member => member.clockWindow));
+  return !!(target?.clockWindow || target?.clockLimit ||
+    target?.members?.some(member => member.clockWindow || member.clockLimit));
 }
 
 /** An unresolved clock plus measured event, like an unresolved weekday,
@@ -7966,11 +7967,12 @@ function windowAllowsOccurrence(one: CanonicalAdministration, target: MeasuredWi
   // already chosen by the occurrence scheduler, on the selected days.
   if (target.excludedWeekdays?.length && (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(local, zone)) < 0)
     return true;
-  const window = target.clockWindow!;
-  const start = normalizeClock(window.start), end = normalizeClock(window.end);
-  if (start === end || target.members || otherWindowSelector(target) || !matchesMeasuredTarget(one, target))
+  const window = target.clockWindow, limit = target.clockLimit;
+  if (window && (limit || normalizeClock(window.start) === normalizeClock(window.end)) ||
+      target.members || otherWindowSelector(target) || !matchesMeasuredTarget(one, target))
     unresolvedConditionAllocation(one);
-  if (!targetSelectsClock(target, inferredLocalClock(local, zone))) return true;
+  const time = inferredLocalClock(local, zone);
+  if (limit ? !matchesBoundary(time, limit) : !targetSelectsClock(target, time)) return true;
   if (!target.condition) {
     if (target.excludedWeekdays?.length) return false;
     unresolvedConditionAllocation(one);
@@ -7989,13 +7991,13 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
     const local = new Date(at);
     if (typeof clock === "string" && inferredLocalClock(local, zone) !== clock) return true;
     const target = one.conditionTarget!;
-    if (target.clockWindow) return windowAllowsOccurrence(one, target, options, at, local, zone);
-    if (target.members?.some(member => member.clockWindow)) {
+    if (target.clockWindow || target.clockLimit) return windowAllowsOccurrence(one, target, options, at, local, zone);
+    if (target.members?.some(member => member.clockWindow || member.clockLimit)) {
       // The measured calendar members are independent prohibitions,
       // not independent doses. A compound or guarded selector needs
       // its own allocation proof and cannot be reduced to this case.
       if (target.condition || target.dose || target.excludedWeekdays || otherWindowSelector(target) ||
-          !target.members.every(member => member.clockWindow && member.excludedWeekdays?.length &&
+          !target.members.every(member => (member.clockWindow || member.clockLimit) && member.excludedWeekdays?.length &&
             !member.condition)) unresolvedConditionAllocation(one);
       return target.members.every(member => windowAllowsOccurrence(one, member, options, at, local, zone));
     }

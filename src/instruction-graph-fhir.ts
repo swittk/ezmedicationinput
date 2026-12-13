@@ -176,6 +176,26 @@ function clockLimitExtension(limit: AdviceClockLimit): FhirExtension {
   return { ...limit.source, url, valueTime: limit.time };
 }
 
+/** A withholding target has a single boundary. Preserve the selected
+ * quantity with the same encoding as that boundary on an instruction. */
+export function clockTargetExtension(limit: AdviceClockLimit): FhirExtension {
+  const extension = [clockLimitExtension(limit)];
+  if (limit.quantity) appendArgumentQuantity(extension, limit);
+  return { url: "targetClockLimit", extension };
+}
+
+export function readClockTarget(entry: FhirR6Extension): AdviceClockLimit | undefined {
+  // The graph codec reads the same Time and nested value/unit fields
+  // in both versions. It does not decode an R6 valueQuantity as R5.
+  const parts = entry.extension as FhirExtension[] | undefined;
+  if (!parts?.length || parts.length > 2) return;
+  const limit = parseClockLimit(parts[0]);
+  if (!limit || parts.length === 1) return limit;
+  if (parts[1].url !== "quantity") return;
+  const quantity = parseArgumentQuantity(parts[1]);
+  if (quantity) return { ...limit, quantity };
+}
+
 function appendArgumentQuantity(nested: FhirExtension[], argument: Pick<AdviceArgument, "quantity">): void {
   if (argument.quantity) {
     const quantity: FhirExtension[] = [];

@@ -42,7 +42,7 @@ import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bind
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { singleClockTargetDomain, targetSelectsClock } from "../timing-summary";
+import { singleClockTargetDomain, targetSelectsClock, timingCodeFrequency } from "../timing-summary";
 import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
@@ -5841,9 +5841,9 @@ function selectCalendarTargets(
     // the day belonging to each interval; the last one cannot stand
     // for the entire set or combine its weekday with an earlier time.
     const current = targets[0];
-    const joint = previous?.allocationUnresolved && current.clockWindow &&
+    const joint = previous?.allocationUnresolved && (current.clockWindow || current.clockLimit) &&
       current.excludedWeekdays?.length && (previous.members ?? [previous]).every(member =>
-        member.allocationUnresolved && member.clockWindow && member.excludedWeekdays?.length)
+        member.allocationUnresolved && (member.clockWindow || member.clockLimit) && member.excludedWeekdays?.length)
       ? mergeConditionTargets(previous, current) : undefined;
     const synsem = { ...selected.synsem, cont: { ...selected.synsem.cont, clinicalAdjunct: {
       ...clinical, conditionTarget: joint ?? current
@@ -6105,7 +6105,7 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
     !value.hasUnconsumedSource && !value.durationBounded && !value.allocationUnresolved && !value.condition &&
     (value.excludedWeekdays?.length || value.excludedDates?.length) &&
     (value.quantifier === "both" && !value.when?.length && !value.timeOfDay?.length && !value.clockRanges?.length ||
-      !value.quantifier && (value.clockWindow || value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
+      !value.quantifier && (value.clockWindow || value.clockLimit || value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
         selectedMedicationCalendarTarget(value, sign.synsem))))
     ? targets : undefined;
 }
@@ -6886,7 +6886,7 @@ function completeNominalTarget(
 ): boolean {
   if (selected.members || selected.quantifier || selected.hasUnconsumedSource ||
       selected.durationBounded || selected.allocationUnresolved || selected.condition ||
-      selected.excludedDates?.length || selected.excludedWeekdays?.length ||
+      selected.excludedDates?.length || selected.excludedWeekdays?.length && !selected.clockLimit ||
       selected.offset !== undefined || selected.offsetMin !== undefined || selected.offsetMax !== undefined ||
       !selected.sourceActionRanges?.length) return false;
   const dose = selected.dose;
@@ -6926,7 +6926,9 @@ function completeTargetDayparts(target: SelectedCalendarTarget): boolean {
   return equalStructuredValues(ranges, target.clockRanges) && equalStructuredValues(events, target.when ?? []);
 }
 
-function incompatibleNominalTarget(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
+function incompatibleNominalTarget(
+  target: SelectedCalendarTarget, member: HpsgUtteranceMember, frames: readonly AdviceFrame[]
+): boolean {
   const { dose, schedule } = member.synsem.head, source = memberSigns.get(member)!;
   if (!dose || dose.attachmentClass === "procedure" || dose.defaulted || dose.range ||
       dose.clinicalQuantity || dose.divisionCount !== undefined || member.choice || member.daughters?.length ||
@@ -6943,6 +6945,22 @@ function incompatibleNominalTarget(target: SelectedCalendarTarget, member: HpsgU
   const sameDose = sameScalarTargetDose(target.dose, dose);
   if (sameDose === undefined) return false;
   if (!sameDose) return true;
+  // The same Amount on a different daily cadence is not this signed
+  // occurrence. Require two exact counts from the selected daughters.
+  if (target.clockLimit && target.sourceActionRanges?.length === 1 && schedule?.period === 1 &&
+      schedule.periodUnit === "d" && schedule.frequency && !schedule.frequencyWithinDay &&
+      schedule.frequencyMax === undefined && schedule.periodMax === undefined) {
+    const source = target.sourceActionRanges[0];
+    const owner = frames.find(frame => frame.span.start === source.start && frame.span.end === source.end);
+    const cadence = owner?.args.find(isCadenceArgument);
+    if (cadence?.coding?.code && cadence.span) {
+      const actual = cadenceTimeArgument(schedule, cadence.span, cadence.text).coding;
+      const required = timingCodeFrequency(cadence.coding.code, false);
+      if (required && actual?.code && actual.system === cadence.coding.system &&
+          timingCodeFrequency(actual.code, false) === schedule.frequency && required !== schedule.frequency)
+        return true;
+    }
+  }
   if ((!target.timeOfDay?.length && !target.clockRanges?.length) || !schedule?.timeOfDay?.length ||
       schedule.when?.length || schedule.activityTiming?.length || schedule.eventAlternatives?.length ||
       schedule.clockWindow || schedule.eventWindow || schedule.offset !== undefined ||
@@ -6966,7 +6984,7 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
     if (!clinical || !target || scope.alternativeGroup || scope.boundaryPending ||
         target.quantifier || target.hasUnconsumedSource || target.durationBounded ||
         target.allocationUnresolved || target.condition || target.excludedDates?.length ||
-        target.excludedWeekdays?.length || target.offset !== undefined ||
+        target.excludedWeekdays?.length && !target.clockLimit || target.offset !== undefined ||
         target.offsetMin !== undefined || target.offsetMax !== undefined ||
         target.members && (target.dose || target.site || target.timeOfDay?.length || !completeTargetDayparts(target)))
       continue;
@@ -6986,7 +7004,7 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
       }
       if (!complete) break;
       if (!bound) for (let index = scope.from; index <= scope.to; index++)
-        if (!incompatibleNominalTarget(selected, value.members[index])) { complete = false; break; }
+        if (!incompatibleNominalTarget(selected, value.members[index], clinical.withholding!.frames)) { complete = false; break; }
       if (!complete) break;
     }
     if (!complete) continue;
@@ -7138,7 +7156,7 @@ export function eventCalendarTargetMatches(
 ): boolean {
   if (adjunct?.cont.eventSelections?.some(event => directionalTargetEvent(target, adjunct, event))) return false;
   const dose = member.synsem.head.dose, site = member.synsem.valence.site;
-  if (target.clockWindow || target.hasUnconsumedSource || target.allocationUnresolved ||
+  if (target.clockWindow || target.clockLimit || target.hasUnconsumedSource || target.allocationUnresolved ||
       disjointChoiceWeekdays(target, member)) return false;
   if (!dose) {
     // A calendar exclusion can select an actual scheduled administration
@@ -14543,7 +14561,7 @@ function extendCore(
     // A per-Site partition can settle the recipient before an actual
     // timetable settles its position. Keep each view of the selected
     // Amount in scope, even when a different view owns the words.
-    if (!selectedTargets?.length && selectedDay && selectedDay.clockWindow && !conditionalTargets &&
+    if (!selectedTargets?.length && selectedDay && (selectedDay.clockWindow || selectedDay.clockLimit) && !conditionalTargets &&
         selectedWindowRecipient(value, selectedDay, adjunct))
       selectedTargets = [{ ...selectedDay, allocationUnresolved: true }];
     if (!selectedTargets?.length && selectedDay && singleAction && selectedDay.dose && !conditionalTargets &&
