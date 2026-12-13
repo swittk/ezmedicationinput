@@ -900,14 +900,14 @@ function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalB
 /** A partial clause cannot detach a governed Action from its explicit
  * prohibition. The signed lexical daughter and every complete reading
  * remain available. A later independent command lies outside this span. */
-function prohibitionBoundary(context: HpsgClauseContext, starts: LexicalBoundaries): number {
-  let end = 0;
-  for (const { sign } of starts[0] ?? []) {
+function prohibitionInteriors(context: HpsgClauseContext, starts: LexicalBoundaries): Set<number> {
+  const inside = new Set<number>();
+  for (let start = 0; start < context.limit; start++) for (const { sign } of starts[start] ?? []) {
     if (sign?.type !== "instruction-sign") continue;
     const alternative = sign.prohibitedAlternative;
     if (alternative && alternative.span.start >= sign.tokens[0].sourceStart &&
         alternative.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd) {
-      end = Math.max(end, sign.span.end);
+      for (let i = start + 1; i < sign.span.end; i++) inside.add(i);
       continue;
     }
     const { instructionActions: actions, instructionDirectives: directives } = sign.synsem.valence;
@@ -916,14 +916,15 @@ function prohibitionBoundary(context: HpsgClauseContext, starts: LexicalBoundari
     if (directive.frame !== action || !directive.explicit || directive.dependent || directive.complementRelation ||
         action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning ||
         action.span.start !== sign.tokens[0].sourceStart || directive.head.start < action.span.start) continue;
-    if (!action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span &&
-        arg.span.start >= directive.head.end && arg.span.end <= action.span.end)) continue;
-    // A separated Time can still be open on this lexical head. The
-    // dependency extends through its own arguments, not just the Amount.
-    const span = tokenSpanForSource(context, action.span);
-    if (span) end = Math.max(end, span.end);
+    // An overt negative prefix governs its lexical head even when
+    // another instruction precedes it. A measured prohibition also
+    // governs its arguments, including a separated Time complement.
+    const measured = action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span &&
+      arg.span.start >= directive.head.end && arg.span.end <= action.span.end);
+    const span = tokenSpanForSource(context, measured ? action.span : directive.head);
+    if (span) for (let i = start + 1; i < span.end; i++) inside.add(i);
   }
-  return end;
+  return inside;
 }
 
 /** A terminal Action of a partial clause may already have a complete
@@ -7139,10 +7140,11 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);
-    const limit = Math.max(measuredConsequentBoundary(context, starts, guardEnd), prohibitionBoundary(context, starts));
+    const limit = measuredConsequentBoundary(context, starts, guardEnd);
+    const prohibited = prohibitionInteriors(context, starts);
     return sign => {
       // A governed head or its arguments cannot start inside their directive.
-      if (sign.span.start > 0 && sign.span.start < limit) return false;
+      if (sign.span.start > 0 && (sign.span.start < limit || prohibited.has(sign.span.start))) return false;
       // A noun inside the compulsory predicate is not an independent
       // treatment site. Preserve full readings and following instructions.
       const site = sign.synsem.valence.site;
@@ -7151,7 +7153,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.valence.instructionActions?.length)
         return false;
       const members = sign.synsem.cont.utterance?.members;
-      if (limit > 0 && detachedPostposedCondition(context, starts, sign.span.end,
+      if ((limit > 0 || prohibited.size > 0) && detachedPostposedCondition(context, starts, sign.span.end,
           members?.[members.length - 1]?.synsem ?? sign.synsem)) return false;
       if (!members) return !borrowedMeasure(context, sign.synsem, starts);
       // A shared Site licenses a second administration only in a complete
