@@ -14887,7 +14887,7 @@ function scopeOperand(sign: HpsgSign): boolean {
     !!cont.clinicalAdjunct || !!cont.scopedAdministrations?.length || !!head.schedule ||
     !!pendingConditionalTarget(sign.synsem);
 }
-function terminalDelimiter(sign: HpsgSign): boolean {
+export function terminalDelimiter(sign: HpsgSign): boolean {
   return sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
     sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit));
 }

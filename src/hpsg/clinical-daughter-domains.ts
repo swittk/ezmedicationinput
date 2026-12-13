@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, selectedTimeDaughter, selectsAnatomicalSite } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -984,6 +984,30 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
     }
   }
+  // Keep the original lexical receipts for a possible measured
+  // continuation after a bound condition. Do not rescan chart-built
+  // phrases when validating the continuation's actual native donors.
+  let continuationStarts: Daughters | undefined;
+  let pendingAnatomical = false, measuredContinuation = false;
+  if (closed && unify && !begin && !phases) scan: for (let i = end; i < limit; i++) {
+    for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      if (pendingAnatomical && sign.synsem.head.method?.headClass === "administration") {
+        measuredContinuation = true;
+        break scan;
+      }
+      if (sign.synsem.valence.instructionWithholding?.some(hold =>
+          hold.target.site && !hold.adviceOnly && !hold.calendarAdviceOnly && !hold.requiresNegation)) pendingAnatomical = true;
+    }
+  }
+  if (measuredContinuation) {
+    const snapshot: Array<Array<{ sign: HpsgSign | undefined }> | undefined> = [];
+    for (let i = end; i < limit; i++) {
+      const row = starts[i];
+      if (row) snapshot[i] = row.map(entry => ({ sign: entry.sign }));
+    }
+    continuationStarts = snapshot;
+  }
   const competing = !!closed && members.some(m => m.openSite);
   const cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
   if (!closed) {
@@ -1082,6 +1106,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       return { synsem, target, clinical, predicate: condition.predicateDaughter,
         origin, residual, retainedAdvice: new Set<AdviceFrame>(), covered: 0, unresolved: 0 };
     }
+    let lastScopeEnd = 0;
     const allocations: NonNullable<ReturnType<typeof selection>>[] = [];
     if (begin) {
       // A fronted complete conditional is an actual admitted daughter,
@@ -1116,31 +1141,83 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         allocations.push(witness);
         through = scope.sourceRange.end;
       }
+      lastScopeEnd = through;
     }
     const outgoing = new Map<number, typeof course.links[number]>();
     for (const link of course.links) {
       if (outgoing.has(link.from) || link.to !== link.from + 1 || link.condition) return false;
       outgoing.set(link.from, link);
     }
+    let selectedMembers = members;
+    if (continuationStarts && lastScopeEnd) {
+      const suffix = course.members.findIndex(row => row.sourceRange.start >= lastScopeEnd);
+      if (suffix > 0) {
+        const incoming = outgoing.get(suffix - 1), start = course.members[suffix].sourceRange.start;
+        if (!incoming || incoming.implicit || incoming.condition ||
+            incoming.kind !== "coordination" && incoming.kind !== "alternative" ||
+            incoming.sourceRange.start < lastScopeEnd || incoming.sourceRange.end > start) return false;
+        let entry: HpsgSign | undefined, next = -1;
+        for (let i = end; i < limit; i++) {
+          if (tokens[i].sourceStart === start) { next = i; break; }
+          if (tokens[i].sourceStart !== incoming.sourceRange.start) continue;
+          for (const { sign } of continuationStarts[i] ?? []) {
+            const marker = sign?.synsem.cont.coordinationMarker;
+            if (sign?.type !== "connector-sign" || marker?.implicit ||
+                marker?.coordination !== (incoming.kind === "alternative" ? "disjunction" : "conjunction") ||
+                !equalStructuredValues(marker.sourceRange, incoming.sourceRange)) continue;
+            if (entry) return false;
+            entry = sign;
+          }
+        }
+        if (!entry || entry.span.end !== next || !unify) return false;
+        const local = lexicalArguments(context, continuationStarts, next, unify);
+        if (!local || local.partition || local.members.some(m => m.antecedent || m.openSite) ||
+            local.end < limit && !continuationStarts[local.end]?.some(({ sign }) =>
+              sign?.span.end === limit && terminalDelimiter(sign))) return false;
+        const [first, ...rest] = local.members;
+        selectedMembers = members.concat({ ...first, marker: entry, link: incoming.kind }, rest);
+      }
+    }
+    const mixedLinks = mixed || selectedMembers !== members &&
+      selectedMembers.some(m => m.link === "coordination") && selectedMembers.some(m => m.link === "alternative");
     let at = 0, groupId: string | undefined;
-    const branches = relation === "alternative" && !mixed ? new Set<string>() : undefined;
-    const originalGroups = mixed ? new Set<string>() : undefined;
-    const overtChoices = mixed ? new Set<string>() : undefined;
+    const branches = relation === "alternative" && !mixedLinks ? new Set<string>() : undefined;
+    const originalGroups = mixedLinks ? new Set<string>() : undefined;
+    const overtChoices = mixedLinks ? new Set<string>() : undefined;
     let previousAliases: Map<string, string> | undefined;
-    for (let index = 0; index < members.length; index++) {
-      const original = members[index], first = tokens[original.start].sourceStart;
+    for (let index = 0; index < selectedMembers.length; index++) {
+      const original = selectedMembers[index], first = tokens[original.start].sourceStart;
       const last = tokens[original.end - 1].sourceEnd;
       const anatomical = original.daughters.find(sign => sign.synsem.valence.site)?.synsem.valence.site;
-      const parts = anatomical && anatomicalRecipientParts(anatomical);
+      let parts = anatomical && anatomicalRecipientParts(anatomical);
       if (!anatomical?.range || !parts?.length || !original.owner) return false;
       const parentDose = original.daughters.find(sign => sign.synsem.head.dose)?.synsem.head.dose?.actionBinding?.argument;
       if (!parentDose) return false;
+      let composite = false;
+      if (index >= members.length && selectedMembers !== members) {
+        const row = course.members[at], actual = row?.synsem;
+        const local = original.daughters.find(sign => sign.synsem.valence.site);
+        const actualParts = actual?.valence.site && anatomicalRecipientParts(actual.valence.site);
+        if (row && actual && local && realizes(local.synsem, actual, original.owner, true, true) &&
+            actualParts?.length === parts.length && parts.every((part, i) =>
+                equalStructuredValues(part.coding, actualParts[i].coding) &&
+                equalStructuredValues(part.spatialRelation, actualParts[i].spatialRelation))) {
+          // A continuation may preserve the original anatomical
+          // selection where no projected part takes the prior condition.
+          for (const part of parts) {
+            const projection = { ...row, synsem: { ...actual, valence: { ...actual.valence, site: part } } };
+            if (allocations.some(w => eventCalendarTargetMatches(w.target, projection, false, w.synsem))) return false;
+          }
+          parts = [anatomical];
+          composite = true;
+        }
+      }
       let branchId: string | undefined;
       let memberChoice: typeof course.members[number]["choice"];
       for (let i = 0; i < parts.length; i++, at++) {
         const row = course.members[at], actual = row?.synsem, selected = actual?.valence.site, part = parts[i];
         const choice = row?.choice;
-        if (mixed) {
+        if (mixedLinks) {
           // Keep every lexical split offered to the ordinary mixed chart.
           // The anatomical view must retain its complete actual alias
           // path, including the chosen nested branches.
@@ -1179,7 +1256,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           } else if (choice.branchId !== branchId) return false;
         } else if (choice) return false;
         if (!actual || !row || !selected || row.phase !== course.members[0].phase || row.sourceRange.start !== (begin ? tokens[0].sourceStart : first) || row.sourceRange.end < last ||
-            actual.head.dose?.actionBinding?.argument !== parentDose || !part.coding?.code ||
+            actual.head.dose?.actionBinding?.argument !== parentDose || !composite && !part.coding?.code ||
             !equalStructuredValues(selected.coding, part.coding) || !equalStructuredValues(selected.range, anatomical.range) ||
             !equalStructuredValues(selected.spatialRelation, part.spatialRelation) ||
             original.sharedBound && !realizes(original.sharedBound.synsem, actual, original.owner, true, true) ||
