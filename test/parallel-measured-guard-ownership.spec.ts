@@ -305,3 +305,33 @@ it.each(boundedPrograms)("separates bounded lists under distinct conditions in %
       }
     }
   });
+
+it.each(boundedPrograms)("shares a trailing duration only within its measured command in %s",
+  (locale, first, _second, _third, _fourth, and, or, name) => {
+    const th = locale === "th";
+    const evening = th ? "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเย็น" :
+      "If pulse < 60, take 2 tablets every evening";
+    const bedtime = th ? "กิน 3 เม็ดก่อนนอน 3 วัน" : "take 3 tablets at bedtime for 3 days";
+    for (const link of [and, or]) {
+      for (const dosage of views(first + " " + evening + link + bedtime, locale)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(r => r.predicate)).toMatchObject([{ name: "sbp" }, { name }, { name }]);
+        expect(rows.map(r => r.schedule?.recurrence?.courseLength?.value)).toEqual([7, 3, 3]);
+        const [, a, b] = rows.map(r => r.choice);
+        if (link === or) {
+          expect(a!.groupId).toBe(b!.groupId);
+          expect(a!.branchId).not.toBe(b!.branchId);
+        } else expect([a, b]).toEqual([undefined, undefined]);
+        for (const choice of link === or ? [a, b] : [undefined]) {
+          const options = { ...query, dosage, durationValue: 10, limit: 20,
+            eventClock: { ...query.eventClock, HS: "22:00" },
+            alternativeChoices: choice && { [choice.groupId]: choice.branchId } };
+          expect(calculateTotalUnits(options).totalUnits).toBe(!choice ? 22 : choice === a ? 13 : 16);
+          expect(nextDueDoses(dosage, options).map(time => time.slice(5, 10))).toEqual([
+            ...Array(choice ? 2 : 3).fill("01-04"), ...Array(choice ? 2 : 3).fill("01-05"),
+            ...Array(choice ? 2 : 3).fill("01-06"), "01-07", "01-08", "01-09", "01-10"
+          ]);
+        }
+      }
+    }
+  });
