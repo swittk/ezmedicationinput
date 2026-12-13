@@ -9,6 +9,7 @@ import {
   normalizeClock,
   parseClockParts,
   ClockParts,
+  getDateTimeFormat,
   getTimeParts,
   getOffset,
   calendarOffsetTransition,
@@ -1826,16 +1827,24 @@ function requireConsistentPositions(member: CanonicalAdministration, options?: N
   let config: NextDueDoseConfig | undefined;
   const conflict = dailyClockConflict(member, recurrence?.anchors?.length
     ? anchor => {
-        config ??= resolveExecutionConfig(options ?? {}, options?.timeZone ?? "UTC");
+        config ??= resolveExecutionConfig(options ?? {}, options?.timeZone ?? options?.config?.timeZone ?? "UTC");
         // A named meal enables the same event defaults used by
         // resolveExplicitClockEntries, even without a separate clock.
         const fallback = recurrence.clocks?.length ? "named-meals" : recurrence.anchors?.some(isSpecificMealTimingEvent);
         const resolved = fallback ? expandWhenCodes([anchor], config, recurrence, fallback)
           : expandTiming(anchor, config, recurrence);
-        // Only an unshifted position on this same source day can cover
-        // a clock. Elapsed offsets can cross a daylight-saving change.
         const entry = resolved[0];
-        return resolved.length === 1 && !entry.dayShift && !entry.elapsedOffsetMinutes ? entry.time : undefined;
+        if (resolved.length !== 1 || entry.dayShift) return undefined;
+        if (entry.elapsedOffsetMinutes) {
+          // The count applies to the recurrence, not just today's date.
+          // A shifted wall clock proves coincidence for every source day
+          // only in a fixed-offset zone and without subsecond rounding.
+          if (!config.timeZone) return undefined;
+          const zone = getDateTimeFormat(config.timeZone).resolvedOptions().timeZone;
+          if (!/^(?:UTC|Etc\/GMT(?:[+-]\d{1,2})?|[+-]\d{2}:\d{2})$/u.test(zone) ||
+              !Number.isInteger(entry.elapsedOffsetMinutes * SECONDS_PER_MINUTE)) return undefined;
+        }
+        return entry.time;
       } : undefined);
   if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", conflict);
 }
@@ -4568,6 +4577,8 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
   rangeWitness?: { remaining: number; quantity: number; maximum: number; historyAfter: number; after?: number } | null;
 }
 interface CycleEventQuota extends CycleCountAllowance {
+  /** A deliberately overlapping course retains its own daily PRN allowance. */
+  daily?: { day: number; remaining: number };
   shared?: SharedCycleCountAllowance;
   /** Explicit-event uncertainty is checked after this phase's accepted plan. */
   explicitEventStatus?: ExplicitEventStatus;
@@ -4631,7 +4642,8 @@ type EmitCycleOpportunity = (
 function hasRollingCycleLimit(course: CanonicalCourse): boolean {
   for (const stage of course.stages)
     for (const component of stage.administrations)
-      if (hasPeriodLimits(component) || getTimingOccurrenceCap(component.schedule?.recurrence))
+      if (hasPeriodLimits(component) || getTimingOccurrenceCap(component.schedule?.recurrence) ||
+          (component as PrnCycleMember)[cycleDailyMaximum])
         return true;
   return false;
 }
@@ -5322,7 +5334,8 @@ interface ChronologicalCapPolicy {
   heads: number[];
   range?: ExecutableDoseRange;
   occurrence?: AdmissionCap;
-  daily?: { day: number; remaining: number; prior?: Map<number, number> };
+  daily?: { day: number; remaining: number };
+  priorDays?: Map<number, number>;
   occurrenceKey?: string;
   occurrenceUsed: number;
   /** Generated occurrences belong to this member, unlike shared quantities. */
@@ -5778,21 +5791,28 @@ function chronologicalCapAcceptor(
     // A daily PRN frequency can coexist with a different occurrence period.
     // Reuse the calendar quota so ranged supply and chronological selection
     // charge the very same day, including already recorded administrations.
-    const dailyMax = policy.occurrence?.[prnDailyMaximum];
+    const perCycle = (event.member as PrnCycleMember)[cycleDailyMaximum];
+    const dailyMax = perCycle ?? policy.occurrence?.[prnDailyMaximum];
     if (dailyMax !== undefined) {
       const day = getLocalDayNumber(new Date(event.at), zone);
-      if (policy.daily?.day !== day) {
-        let counts = policy.daily?.prior;
+      const owner = perCycle ? event.quota : policy;
+      if (owner.daily?.day !== day) {
+        let counts = policy.priorDays;
         if (!counts && prior.length) {
           counts = new Map<number, number>();
           for (const time of prior) {
             const key = getLocalDayNumber(new Date(time), zone);
             counts.set(key, (counts.get(key) ?? 0) + 1);
           }
+          policy.priorDays = counts;
         }
-        policy.daily = { day, prior: counts, remaining: Math.max(0, dailyMax - (counts?.get(day) ?? 0)) };
+        // Reserve actual use once, in order of eligible windows. Any
+        // excess belongs to the next independent allowance on that day.
+        const used = counts?.get(day) ?? 0;
+        if (perCycle && used) counts!.set(day, Math.max(0, used - dailyMax));
+        owner.daily = { day, remaining: Math.max(0, dailyMax - used) };
       }
-      event.calendarAllowance = policy.daily;
+      event.calendarAllowance = owner.daily;
     }
     if (state.rangePlan) {
       state.rangePlan.candidates.push(event);
@@ -7107,13 +7127,15 @@ function advanceInitialStageCompletion<T extends NextDueDoseOptions>(
 // A second period (e.g. three times per week) must share the same
 // admission decision with the daily cadence. Keep it local to execution.
 const prnDailyMaximum = Symbol("prnDailyMaximum");
+const cycleDailyMaximum = Symbol("cycleDailyMaximum");
+type PrnCycleMember = CanonicalAdministration & { [cycleDailyMaximum]?: number };
 type AdmissionCap = CanonicalOccurrenceCapExpr & { [prnDailyMaximum]?: number };
 
 /** Optional clocks retain the choice of which dose to take. The exact
  * daily frequency limits admitted administrations on the local calendar.
  * Apply once at the public boundary, before any uncapped candidate scan. */
 function prnMemberForExecution(
-  member: CanonicalAdministration, canRevisitDay: boolean, detail?: DetailedExecution
+  member: CanonicalAdministration, canRevisitDay: boolean, detail?: DetailedExecution, independentCycles = false
 ): CanonicalAdministration {
   if (!member.asNeeded) return member;
   // A daily code can complete a partial recurrence as well as supply
@@ -7139,8 +7161,18 @@ function prnMemberForExecution(
   // share this member's allowance even if a single window fits it.
   // Explicit dates and instants can contribute opportunities beyond the
   // displayed clock list. They still pass through the same local-day ledger.
-  if (!max || !canRevisitDay && !member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
-      repeat.clocks?.length && repeat.clocks.length <= max) return member;
+  if (!max) return member;
+  if (!member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
+      repeat.clocks?.length && repeat.clocks.length <= max) {
+    if (!canRevisitDay) return member;
+    // A fixed list already fits its own daily ceiling. Recorded history
+    // needs a ledger, but must not merge independent course windows.
+    if (independentCycles) {
+      const execution: PrnCycleMember = { ...member, [cycleDailyMaximum]: max };
+      if (detail) detail.owners.set(execution, dueOwner(detail, member));
+      return execution;
+    }
+  }
   const cap = repeat.occurrenceCap;
   const daily = cap?.period === 1 && cap.periodUnit === DurationUnit.Day;
   if (daily && cap.max <= max) return member;
@@ -7158,7 +7190,7 @@ function prnExecutionInput(
   if (Array.isArray(input)) input = courseFromCanonicalRows(input);
   if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, Boolean(priorDoseTimes?.length), detail);
   let stages: CanonicalStage[] | undefined;
-  const canRevisitDay = Boolean(priorDoseTimes?.length || input.trackCycles?.some(track => track.count !== 1));
+  const repeatedTrack = input.trackCycles?.some(track => track.count !== 1);
   const cycle = input.cycleCount !== 1 ? input.cycleInterval : undefined;
   for (let i = 0; i < input.stages.length; i++) {
     const step = input.stages[i];
@@ -7172,8 +7204,9 @@ function prnExecutionInput(
       const length = item.schedule?.recurrence?.courseLength;
       const independent = cycle && length && !length.comparator && !cycle.comparator &&
         durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle);
-      const prepared = prnMemberForExecution(item,
-        canRevisitDay || (step.count ?? 1) > 1 || Boolean(cycle && !independent), detail);
+      const sharedDay = repeatedTrack || (step.count ?? 1) > 1 || Boolean(cycle && !independent);
+      const prepared = prnMemberForExecution(item, sharedDay || !!priorDoseTimes?.length,
+        detail, !!independent && !sharedDay);
       if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;
     }
     if (members) (stages ??= input.stages.slice())[i] = { ...step, administrations: members };
@@ -8341,16 +8374,19 @@ function missingDaypart(repeat: CanonicalRecurrence, config: NextDueDoseConfig) 
     ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
 }
 /** A missing daypart cannot spend a count outside its civil hours.
- * Require a single local day with no offset transition. An actual clock,
- * a shifted event or an uncovered position keeps ordinary strict replay. */
+ * On consecutive dates check both sides of midnight. A full intervening
+ * day, shifted event or offset transition keeps ordinary strict replay. */
 function historyExcludesDaypart(
   repeat: CanonicalRecurrence, config: NextDueDoseConfig, start: Date, end: Date, zone: string
 ): boolean {
   const range = missingDaypart(repeat, config);
   if (!range) return false;
   const first = getTimeParts(start, zone), last = getTimeParts(new Date(end.getTime() - 1), zone);
-  if (first.year !== last.year || first.month !== last.month || first.day !== last.day ||
-      calendarOffsetTransition(start, end, zone) !== undefined) return false;
+  if (calendarOffsetTransition(start, end, zone) !== undefined) return false;
+  if (first.year !== last.year || first.month !== last.month || first.day !== last.day) {
+    return range.startHour < range.endHour && first.hour >= range.endHour && last.hour < range.startHour &&
+      getLocalDayNumber(new Date(end.getTime() - 1), zone) === getLocalDayNumber(start, zone) + 1;
+  }
   return range.startHour <= range.endHour
     ? first.hour >= range.endHour || last.hour < range.startHour
     : first.hour >= range.endHour && last.hour < range.startHour;
@@ -12136,6 +12172,9 @@ function singleQualifiedClock(
   // A clock on the current day cannot stand in for that occurrence.
   if (config.mealOffsets && config.eventClock && expandTiming(anchor, config, repeat).some(entry => entry.dayShift !== 0))
     return undefined;
+  // A PRN frequency caps use, so it cannot by itself identify a named
+  // meal with the explicit clock. Equal resolved clocks merge downstream.
+  if (dosage.asNeeded && isSpecificMealTimingEvent(anchor)) return undefined;
   if (!hasDailyClockQualifier(dosage, anchor, clock)) return undefined;
   const entry = clockEntry(clock, capture);
   if (capture) entry.origins!.unshift(timingAnchorOrigin(anchor));

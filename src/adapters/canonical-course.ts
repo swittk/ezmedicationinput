@@ -484,7 +484,11 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
   // An executable anchor identifies the position. A supplied concept
   // label can still qualify which treatment or phase occurs there.
   const i18n = getPrimitiveTranslations(b.contextCode?._text);
-  let contextCode: CanonicalBoundary["contextCode"] = !recognized || b.contextCode?.text?.trim() || i18n
+  const namedAnchor = recognized && b.contextCode?.coding?.some(coding =>
+    getPrimitiveTranslations(coding._display) || coding.display?.trim() &&
+    !(coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start" &&
+      coding.display.trim().toLowerCase() === "start of treatment"));
+  let contextCode: CanonicalBoundary["contextCode"] = !recognized || b.contextCode?.text?.trim() || i18n || namedAnchor
     ? b.contextCode : undefined;
   if (contextCode) {
     if (i18n) {

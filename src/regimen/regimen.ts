@@ -23,6 +23,8 @@ import type {
 export interface RegimenPhase {
   id: number;
   members: number[];
+  /** Alternative rows cannot collectively supply concurrent positions. */
+  hasAlternatives?: true;
   /** Cycle agreed by every typed administration member in this phase. */
   repeatCycle?: FhirQuantity;
   repeatCount?: number;
@@ -68,6 +70,7 @@ export function buildRegimenGraph(
       phases.push({ id, members: [] });
       if (incoming?.kind === 'sequence' && id > 0) sequences.push({ from: id - 1, to: id, relation: incoming });
     }
+    if (incoming?.kind === "alternative") phases[phases.length - 1].hasAlternatives = true;
     phases[phases.length - 1].members.push(index);
   }
   for (const phase of phases) {
@@ -516,6 +519,28 @@ function expandsPredecessor(state: ParserState): boolean {
   return adjustment === "add" || adjustment === "replace-target";
 }
 
+/** A resolved adjustment can distribute a daily clock set across
+ * concurrent administrations. A stated daily count must describe all of
+ * its own row's clocks. No clock may count twice across the rows. */
+function concurrentClockPositions(schedules: CanonicalSigClause["schedule"][]): string[] | undefined {
+  if (schedules.length < 2) return;
+  const clocks: string[] = [];
+  for (const schedule of schedules) {
+    if (!schedule?.timeOfDay?.length || schedule.when?.length || schedule.eventAlternatives?.length ||
+        schedule.clockWindow || schedule.eventWindow || schedule.activityTiming?.length ||
+        schedule.calendarEvents?.length || schedule.timingReference ||
+        schedule.periodMax !== undefined || schedule.frequencyMax !== undefined ||
+        schedule.frequencyWithinDay || schedule.period !== undefined && schedule.period !== 1 ||
+        schedule.periodUnit !== undefined && schedule.periodUnit !== FhirPeriodUnit.Day ||
+        schedule.frequency !== undefined && schedule.frequency !== schedule.timeOfDay.length) return;
+    for (const clock of schedule.timeOfDay) {
+      if (clocks.indexOf(clock) >= 0) return;
+      clocks.push(clock);
+    }
+  }
+  return clocks.sort();
+}
+
 function inheritSequentialPhases(
   states: readonly ParserState[], segments: readonly HpsgSigSegment[],
   graph: RegimenGraph, source: string,
@@ -819,6 +844,8 @@ function inheritSequentialPhases(
     // A replacement names the changed positions, not all the positions of its
     // phase. Defer an explicit reference (and chains of those references)
     // until the unchanged positions and their branch identities are present.
+    if (graph.phases[edge.from].hasAlternatives && next.some(i => expandsPredecessor(states[i])))
+      graph.phases[edge.to].hasAlternatives = true;
     if (pending && next.some(i => states[i].primaryClause.schedule?.timingReference === "previous") &&
         prior.some(i => expandsPredecessor(states[i]) || pending.has(states[i]))) {
       for (const target of next) {
@@ -888,7 +915,10 @@ function inheritSequentialPhases(
     // explicit timing references and ordinary sequential ellipsis.
     const recurringAnchors = (completeProjectedChoice ? independentWhen : shared?.when)
       ?.filter(event => event !== SequenceEventTiming.Immediate);
-    const donorTimes = completeProjectedChoice ? independentTimes : shared?.timeOfDay;
+    const concurrent = canProject && !graph.phases[edge.from].hasAlternatives &&
+        prior.every(index => !states[index].eventAlternativeProjection)
+      ? concurrentClockPositions(schedules) : undefined;
+    const donorTimes = completeProjectedChoice ? independentTimes : concurrent ?? shared?.timeOfDay;
     const eventDonor = completeProjectedChoice ? independent : shared;
     const eventTiming = recurringAnchors?.length ? { when: recurringAnchors,
       offset: eventDonor?.offset, offsetMin: eventDonor?.offsetMin, offsetMax: eventDonor?.offsetMax } : undefined;
@@ -925,6 +955,8 @@ function inheritSequentialPhases(
     const sameAlternativeAnchorCount = eventAlternatives?.every(alternative =>
       (alternative.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0) === alternativeAnchorCount) ?? true;
     const sharedAnchors = schedules.every((schedule, position) =>
+      // An unallocated exception cannot donate the unmodified positions.
+      !states[prior[position]].primaryClause.clinicalAdjuncts?.conditionTarget?.localException &&
       // Equal wording in independently authored choices is not one antecedent.
       (completeProjectedChoice || (schedule?.eventAlternatives?.length ?? 0) === (eventAlternatives?.length ?? 0)) &&
       (completeProjectedChoice || (schedule?.eventAlternatives?.every((alternative, index) => alternative === eventAlternatives?.[index] ||
@@ -935,7 +967,7 @@ function inheritSequentialPhases(
         alternative.offsetMin === eventAlternatives?.[index].offsetMin &&
         alternative.offsetMax === eventAlternatives?.[index].offsetMax) ?? true)) &&
       (completeProjectedChoice || sameSet(schedule?.when, shared?.when)) &&
-      (completeProjectedChoice || sameSet(schedule?.timeOfDay, shared?.timeOfDay)) &&
+      (completeProjectedChoice || concurrent !== undefined || sameSet(schedule?.timeOfDay, shared?.timeOfDay)) &&
       equalStructuredValues(schedule?.clockWindow, shared?.clockWindow) &&
       equalStructuredValues(schedule?.eventWindow, shared?.eventWindow) &&
       equalStructuredValues(schedule?.activityTiming, shared?.activityTiming) &&
@@ -971,11 +1003,18 @@ function inheritSequentialPhases(
           schedules.some(schedule => schedule?.frequency !== alternativeAnchorCount))
         cadence.frequency = alternativeAnchorCount + independentCount;
     }
+    if (concurrent && schedules.some(schedule => schedule?.frequency !== undefined)) {
+      cadence.frequency = concurrent.length;
+      cadence.period = 1;
+      cadence.periodUnit = FhirPeriodUnit.Day;
+      delete cadence.timingCode;
+    }
     const cadenceKeys = Object.keys(cadence) as (keyof typeof cadence)[];
     // A branch-local hold can subtract weekdays from the projected schedule.
     // The original cadence owns the new phase, while its chosen anchors keep
     // their current offsets. Independently authored schedules must still agree.
     const sharedCadence = schedules.every((schedule, position) => cadenceKeys.every(key =>
+      concurrent && (key === "frequency" || key === "period" || key === "periodUnit" || key === "timingCode") ? true :
       key === "frequency" && projectedDaily ? true :
       key === "dayOfWeek" && completeProjectedChoice
         ? sameSet(states[prior[position]].eventAlternativeProjection!.sourceDays, cadence.dayOfWeek) :

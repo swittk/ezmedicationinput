@@ -4302,11 +4302,17 @@ function instructionGraphCondition(
       const body = !edge || selected.includes(edge) ? selected : edge.includes(selected) ? edge :
         joinLocalizedTokens(targetLocale, [selected, "(" + edge + ")"]);
       selectedInlineBody = body;
-      if (condition.aspect && !conditionBodyHasAspect(body, condition.aspect, targetLocale)) {
+      const suffix: { start?: number } = {};
+      if (condition.aspect && relation.conditionTiming)
+        selectedConditionTimeWording(body, relation.conditionTiming, targetLocale, true, suffix);
+      // The condition predicate precedes its own final timing phrase.
+      const head = body.slice(0, suffix.start).trim();
+      if (condition.aspect && !conditionBodyHasAspect(head, condition.aspect, targetLocale)) {
         const predicate = realizeCodedCondition({
-          ...condition, i18n: { ...condition.i18n, [targetLocale]: body }
+          ...condition, i18n: { ...condition.i18n, [targetLocale]: head || body }
         }, targetLocale);
-        if (predicate) selectedInlineBody = predicate;
+        if (predicate) selectedInlineBody = head && suffix.start !== undefined
+          ? joinLocalizedTokens(targetLocale, [predicate, body.slice(suffix.start)]) : predicate;
         else {
           // The edge may own the only wording of a worsening trigger. Keep
           // that trigger alongside the more specific inline finding.

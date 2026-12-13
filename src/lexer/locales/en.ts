@@ -1,10 +1,28 @@
 import { eventOffsetOperatorNames, getRelationLocalePhrases } from "../../relation-terminology";
-import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES } from "../../hpsg/lexical-classes";
+import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, NEXT_DAY_START_LEADS, TEMPORAL_RELATION_LEAD_WORDS } from "../../hpsg/lexical-classes";
+import { getQuantityDurationUnit } from "../../unit-lexicon";
 import lexicalSource from "../../hpsg/lexical-classes.json";
 import { mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
 export const englishScriptBoundary = /[A-Za-z]/u;
+
+/** Only an identified offset can replace a number in the source label.
+ * Preserve the rest when it identifies a particular event occurrence. */
+export function englishRelativeEventDescription(
+  description: string, event: string, measured: boolean
+): { qualifier?: string } | undefined {
+  const text = description.toLowerCase();
+  if (!text.endsWith(event.toLowerCase())) return undefined;
+  const lead = text.slice(0, -event.length).trim();
+  const parts = lead.split(/\s+/u);
+  if (NEXT_DAY_START_LEADS.has(parts[0]) &&
+      (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return {};
+  if (measured && parts.length >= 3 && Number.isFinite(Number(parts[0])) &&
+      getQuantityDurationUnit({ unit: parts[1] }) && TEMPORAL_RELATION_LEAD_WORDS.has(parts[2]))
+    return parts.length === 3 ? {} : { qualifier: description.replace(/^\S+\s+\S+\s+/u, "") };
+  return undefined;
+}
 
 const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*(a\.?m\.?|p\.?m\.?)$/iu;
 

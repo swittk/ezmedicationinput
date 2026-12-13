@@ -8,7 +8,7 @@ import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview, formatDoseLimits, independentTimingDisplay, hasTimingDisplayEvidence, bareBedtimeTiming } from "./canonical/format-course";
+  suppliedAmountRoleWording, rateRangePreview, formatDoseLimits, independentTimingDisplay, hasTimingDisplayEvidence, bareBedtimeTiming } from "./canonical/format-course";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
@@ -1298,6 +1298,9 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   if (primary?.type?._text && (getPrimitiveTranslation(primary.type._text,
       resolveSigWordingLocale(options?.locale, options?.i18n)) ||
       !primary.type.text && getPrimitiveTranslation(primary.type._text, resolveSigWordingLocale()))) return true;
+  if (primary?.type?.coding?.some(coding => coding._display) &&
+      (suppliedAmountRoleWording(primary.type, resolveSigWordingLocale(options?.locale, options?.i18n)) ||
+       !primary.type.text && suppliedAmountRoleWording(primary.type, resolveSigWordingLocale()))) return true;
   if ((dosage.doseAndRate?.length ?? 0) > 1 || primary?.type && hasAmountRole(primary.type)) return true;
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;

@@ -7,7 +7,7 @@ import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
 import lexicalSource from "../hpsg/lexical-classes.json";
 import { setMedicationScriptBoundaries } from "./surface-segmenter";
-import { applyEnglishLocaleLexicon, englishScriptBoundary } from "./locales/en";
+import { applyEnglishLocaleLexicon, englishScriptBoundary, englishRelativeEventDescription } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
   listThaiMedicationLocaleLexemes
@@ -44,6 +44,9 @@ export interface MedicationLexerLocalePack {
   dateLexicon?: MedicationDateLexicon;
   /** Prepared once by registration, never compiled on a parse path. */
   dateLexicalFeatures?: MedicationDateLexicalFeatures;
+  /** Recognize the source around a typed boundary event. A decline keeps
+   * the whole description. A match may retain an occurrence qualifier. */
+  relativeEventDescription?(text: string, event: string, measured: boolean): { qualifier?: string } | undefined;
 }
 
 const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
@@ -63,6 +66,8 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
   LOCALE_PACKS.set(locale, { ...pack, locale,
     scriptBoundary, dottedAbbreviationLetter,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
+    relativeEventDescription: "relativeEventDescription" in pack
+      ? pack.relativeEventDescription : previous?.relativeEventDescription,
     clockSuffixSequences: "clockSuffixSequences" in pack ? pack.clockSuffixSequences : previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
@@ -150,6 +155,7 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 
 registerMedicationLexerLocalePack({
   locale: "en", scriptBoundary: englishScriptBoundary, dottedAbbreviationLetter: englishScriptBoundary,
+  relativeEventDescription: englishRelativeEventDescription,
   apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
 });
 

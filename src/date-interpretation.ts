@@ -636,7 +636,8 @@ export function findMedicationDateListSpans(
   if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
-  const scans = licensedDateContext || yearful ? 2 : 1;
+  // A registered bare-date scan owns its own year grammar.
+  const scans = licensedDateContext || yearful || lexicon.listScans[1] !== DEFAULT_DATE_LEXICON.listScans[1] ? 2 : 1;
   for (let i = 0; i < scans; i += 1) {
     const pattern = i === 1 && licensedDateContext ? lexicon.licensedListScan : lexicon.listScans[i];
     for (let cursor = 0; cursor <= input.length;) {

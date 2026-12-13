@@ -2710,7 +2710,9 @@ describe("Relative clock limits on an explicitly quantified action", () => {
       if (unit === "mL") expect(action?.args.find(item => item.role === AdviceArgumentRole.Duration)?.quantity)
         .toMatchObject({ value: 30, unit: "s" });
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(text).toMatch(/before (?:0?8:00|8 am)/i);
+      if (source.startsWith("30 minutes")) expect(text).toMatch(/30 minutes before (?:0?8:00|8 am)/i);
+      else if (source.includes("15 minutes")) expect(text).toMatch(/15 minutes before (?:0?8:00|8 am)/i);
+      else expect(text).toMatch(/before (?:0?8:00|8 am)/i);
       if (count === 2) expect(text).toMatch(/before (?:0?8:00(?::00)?|8 am)\s+or\s+(?:before )?(?:20:00(?::00)?|8 pm)\b/i);
       expect(text).not.toMatch(/use 8\b|8 mL|8 tablets/i);
     }
@@ -4684,4 +4686,63 @@ it("shares a trailing meridiem only with an unmarked twelve-hour start", () => {
     expect(course.stages[0].administrations[0].schedule?.recurrence?.clockWindow)
       .toEqual({ start, end, endInclusive: true });
   }
+});
+
+describe("Measured meal offsets beside explicit daily clocks", () => {
+  const options = { from: "2027-01-03T00:00:00Z", orderedAt: "2027-01-03T00:00:00Z",
+    timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 2 };
+  const schedules = (clock: string, event = EventTiming["Before Breakfast"]) => {
+    const row: FhirDosage = { timing: { repeat: { frequency: 1, period: 1, periodUnit: day,
+      timeOfDay: [clock], when: [event], offset: 30 } },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    return [importCanonicalCourse(row), row, fresh([row]), fresh({ step: [{ component: [row] }] })];
+  };
+
+  it.each([
+    [EventTiming["Before Breakfast"], "07:30:00"],
+    [EventTiming["After Breakfast"], "08:30:00"]
+  ] as const)("counts the resolved %s dose once and retains both origins", (event, clock) => {
+    const times = ["03", "04"].map(date => "2027-01-" + date + "T" + clock + "+00:00");
+    for (const dosage of schedules(clock, event)) {
+      expect(nextDueDoses(dosage, options)).toEqual(times);
+      const details = nextDueDosesDetailed(dosage, options);
+      expect(details.map(dose => dose.time)).toEqual(times);
+      for (const dose of details) {
+        expect(dose.origins).toHaveLength(2);
+        expect(dose.origins).toEqual(expect.arrayContaining([
+          { kind: "anchor", code: event, event: "CM" }, { kind: "clock", clock }
+        ]));
+      }
+      const supply = calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: day });
+      expect(supply).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(supply.quantityKind).not.toBe("maximum");
+    }
+  });
+
+  it("resolves the configured fixed-offset time zone without borrowing a UTC query date", () => {
+    const start = "2027-01-02T17:00:00Z";
+    const settings = { from: start, orderedAt: start, limit: 1,
+      config: { timeZone: "Etc/GMT-7", eventClock: { CM: "08:00" } } };
+    for (const dosage of schedules("07:30:00")) {
+      expect(nextDueDoses(dosage, settings)).toEqual(["2027-01-03T07:30:00+07:00"]);
+      expect(calculateTotalUnits({ dosage, ...settings, durationValue: 1, durationUnit: day }).totalUnits).toBe(1);
+    }
+  });
+
+  it.each([
+    ["07:31:00", "08:00", "UTC"],
+    ["07:30:00.001", "08:00", "UTC"],
+    ["23:45:00", "00:15", "UTC"],
+    ["01:45:00", "02:15", "America/New_York"]
+  ])("retains the conflict for %s beside breakfast at %s in %s", (clock, breakfast, timeZone) => {
+    const from = "2027-11-07T04:00:00Z";
+    const settings = { from, orderedAt: from, limit: 2, config: { timeZone, eventClock: { CM: breakfast } } };
+    const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+    for (const dosage of schedules(clock)) {
+      expect(() => nextDueDoses(dosage, settings)).toThrowError(conflict);
+      expect(() => nextDueDosesDetailed(dosage, settings)).toThrowError(conflict);
+      expect(() => calculateTotalUnits({ dosage, ...settings, durationValue: 2, durationUnit: day }))
+        .toThrowError(conflict);
+    }
+  });
 });

@@ -275,12 +275,30 @@ function trailingCourseDurationBoundary(
       if (sign.synsem.head.schedule?.duration === undefined || !sign.tokens.length) continue;
       const start = Math.min(...sign.tokens.map((item) => item.sourceStart));
       const end = Math.max(...sign.tokens.map((item) => item.sourceEnd));
-      if (start <= exclusionStart || end > clauseEnd ||
-          !/^[\s.,!?]*$/u.test(context.state.input.slice(end, clauseEnd))) continue;
+      if (start <= exclusionStart || end > clauseEnd) continue;
+      if (!/^[\s.,!?]*$/u.test(context.state.input.slice(end, clauseEnd))) {
+        let next = sign.tokens[sign.tokens.length - 1].index + 1;
+        while (next < context.limit && LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[next]))) next++;
+        if (next >= context.limit || !guardedCourseEnd(context, next, clauseEnd)) continue;
+      }
       boundary = boundary === undefined ? start : Math.min(boundary, start);
     }
   }
   return boundary;
+}
+
+/** A complete guard or PRN after a course modifies its administration.
+ * Leave both constituents outside the preceding excluded dose nominal. */
+function guardedCourseEnd(context: HpsgClauseContext, at: number, end: number): boolean {
+  const closes = (stop: number) => stop <= end && /^[\s.,!?]*$/u.test(context.state.input.slice(stop, end));
+  const guard = medicationGuardForContext(context);
+  if (guard && guard.start === context.tokens[at].sourceStart &&
+      guard.end > guard.markerEnd && closes(guard.end)) return true;
+  return prnAt(context, at).some(sign => {
+    const need = sign.synsem.valence.prn;
+    if (!need || !sign.tokens.length || !closes(sign.tokens[sign.tokens.length - 1].sourceEnd)) return false;
+    return !!need.reasonText || sign.tokens.length > 1 || !isMedicationGuardMarker(context, at);
+  });
 }
 
 function overlappingAvailableTokens(
@@ -1175,31 +1193,37 @@ function excludedDoseNominal(
   const words = nominal.map(token => normalizeTokenLower(token));
   const clockStart = INSTRUCTION_NOMINAL_ARTICLES.has(words[0]) ? 1 : 0;
   const clock = parseClockAt(nominal, clockStart);
-  let target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+  // The anchor inside a dose nominal cannot double as a positive schedule.
+  // If its trailing qualification has no unique attachment, keep a local
+  // exception for review instead of applying it to every occurrence.
+  const own = (count: number, target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>): HpsgSign => {
+    const range = { start, end: nominal[count - 1].sourceEnd };
+    const rule = "hpsg.lex.clinical.excluded-dose";
+    return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
+      conditionTarget: { ...target, localException: true },
+      localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
+    });
+  };
   if (clock) {
-    const head = words[words.length - 1];
-    if (clockStart + clock.tokens.length !== words.length - 1 ||
-        !DOSE_TARGET_SLOT_HEADS.has(head) && resolveMedicationInstructionConcept(head, context.options)?.code !== "medication-dose") return;
-    target = { timeOfDay: [clock.value] };
+    const count = clockStart + clock.tokens.length + 1;
+    const head = words[count - 1];
+    if (!head || !DOSE_TARGET_SLOT_HEADS.has(head) &&
+        resolveMedicationInstructionConcept(head, context.options)?.code !== "medication-dose") return;
+    return own(count, count === words.length ? { timeOfDay: [clock.value] } : { allocationUnresolved: true });
   } else {
     const selected: MedicationDoseSlotEventSelection = {};
-    if (medicationDoseSlotNominalEnd(words, context.options, true, selected) !== words.length ||
-        !selected.timing || selected.restrictive) return;
+    const count = medicationDoseSlotNominalEnd(words, context.options, true, selected);
+    if (!count) return;
+    if (!selected.timing || selected.restrictive) return own(count, { allocationUnresolved: true });
     const event = selected.timing;
     const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
       .find(([relation]) => relation === selected.relation)?.[1].get(event);
     if (selected.relation && !governed) return;
     const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
     const range = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
-    target = { when: exact ? [exact] : [...doseTargetEventFamily(event)],
-      ...(range && { clockRanges: [{ ...range }] }) };
+    return own(count, { when: exact ? [exact] : [...doseTargetEventFamily(event)],
+      ...(range && { clockRanges: [{ ...range }] }) });
   }
-  const range = { start, end: nominal[nominal.length - 1].sourceEnd };
-  const rule = "hpsg.lex.clinical.excluded-dose";
-  return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
-    conditionTarget: { ...target, localException: true },
-    localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
-  });
 }
 
 export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

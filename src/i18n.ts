@@ -25,7 +25,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  defaultWeeklyDayChoice, frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
+  defaultWeeklyDayChoice, singleWeeklyAllowance, frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
 import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -60,7 +60,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
-import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
+import { getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
@@ -2201,7 +2201,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   // we actually need to translate a non-Thai/no-source reason into Thai.
   const sourceText = reason.text?.trim() ?? reason.coding?.display?.trim();
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
-  const reasonTranslation = localizedValue(reason.i18n, locale);
+  const reasonTranslation = selectedPrnReasonTranslation(reason, locale);
   const fallbackTranslation = sourceIsThai || !reasonTranslation
     ? localizedValue(getPrnReasonTextFallbackI18n(reason, locale), locale) : undefined;
   const translated = reasonTranslation ?? fallbackTranslation;
@@ -2501,13 +2501,17 @@ function thaiIntegratedAdministrationQualifier(
 }
 
 
-function describeLongClocksThai(times: NonNullable<CanonicalScheduleExpr["timeOfDay"]>): string | undefined {
+function describeLongClocksThai(schedule: CanonicalScheduleExpr): string | undefined {
+  const times = schedule.timeOfDay;
+  if (!times?.length) return undefined;
   const timeStrings: string[] = [];
   for (const time of times) {
     const clock = formatAdministrationClockThai(time);
     if (clock) timeStrings.push(clock);
   }
-  return timeStrings.length ? `เวลา ${timeStrings.join(", ")}` : undefined;
+  if (!timeStrings.length) return undefined;
+  return "เวลา " + (timeStrings.length > 1 && singleWeeklyAllowance(schedule)
+    ? joinLocalizedList(timeStrings, "หรือ") : timeStrings.join(", "));
 }
 
 function describeBoundedDoseCountThai(count: number | undefined, maximum: number): string {
@@ -2524,7 +2528,7 @@ function formatLongThai(
   words: CourseLanguage = THAI_COURSE,
   resolvedMethod?: MedicationInstructionActionDefinition,
   authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string },
+  deferredDirections?: { text?: string; current?: string; advice?: { additional?: string } },
   requestedLocale = "th",
   administrationTimingNote?: string
 ): string {
@@ -2616,8 +2620,7 @@ function formatLongThai(
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   const frequencyPart = frequencyBesideThaiLabel(schedule, cadence, timingText);
   const eventWindowPart = describeEventWindowThai(schedule, words);
-  const clockTimes = schedule.timeOfDay;
-  const clockPart = clockTimes?.length ? describeLongClocksThai(clockTimes) : undefined;
+  const clockPart = describeLongClocksThai(schedule);
   appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
   const weekdays = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : schedule.dayOfWeek;
@@ -2796,6 +2799,11 @@ function formatLongThai(
     const parts = [formatPatientInstructionSentence(preGraphInstruction, false),
       formatPatientInstructionSentence(graphInstruction, false), fallbackPatientInstruction]
       .filter((value): value is string => Boolean(value));
+    if (deferredDirections?.advice && parts.length) {
+      const advice = parts.join(" ");
+      deferredDirections.advice.additional = roundTrip ? makeThaiRoundTripSurface(advice) : advice;
+      parts.length = 0;
+    }
     if (deferredDirections?.current || authoredPrimary || clause.clinicalAdjuncts?.condition || clause.clinicalAdjuncts?.excludedDates?.length ||
         clause.clinicalAdjuncts?.excludedWeekdays?.length) {
       const primary = composeNativePrimaryDirections(authoredPrimary ? "" : verb, authoredPrimary,
@@ -2837,7 +2845,9 @@ function formatLongThai(
     !(postFlowsFromAdministration && postGraphInstruction)) || /[.!?]$/u.test(administrationText)
     ? administrationText
     : `${administrationText}.`;
-  const rendered = [leadingInstructionText, baseSentence, trailingInstructionText]
+  if (deferredDirections?.advice && trailingInstructionText)
+    deferredDirections.advice.additional = roundTrip ? makeThaiRoundTripSurface(trailingInstructionText) : trailingInstructionText;
+  const rendered = [leadingInstructionText, baseSentence, deferredDirections?.advice ? undefined : trailingInstructionText]
     .filter(Boolean).join(" ").trim();
   return roundTrip ? makeThaiRoundTripSurface(rendered) : rendered;
 }

@@ -3799,6 +3799,7 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(preview.match(/08:00/g)).toHaveLength(1);
       expect(preview.match(/17:00/g)).toHaveLength(1);
+      expect(preview).toContain("15 minutes before 08:00 or after 17:00");
       if (annotated) {
         const limit = member.syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)!.clockAlternatives![0];
         expect(limit.windowExtensions).toEqual([extra]);
@@ -4519,7 +4520,9 @@ describe("Complete lexical arguments at medication boundaries", () => {
       const doses = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(doses).toHaveLength(1);
       expect(doses[0].amounts?.map(a => a.quantity)).toMatchObject([{ value, unit: "tab" }]);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("500 mg");
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain("500 mg");
+      expect(preview.match(/\b(\d+(?:\.\d+)?) tablets?\b/i)?.[1]).toBe(String(value));
       expect(calculateTotalUnits({ ...temporalQuery, dosage: input, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 4 * value, unit: "tab" });
     }
@@ -4567,4 +4570,81 @@ describe("Complete lexical arguments at medication boundaries", () => {
     expect(suggestSig(prefix + "มีไข้เมื่อมีอาการหนาว", options)).toEqual([prefix + "มีไข้เมื่อมีอาการหนาวสั่นหลังให้ยา"]);
     expect(suggestSig(prefix + "มีอาการ", options)).toEqual([prefix + "มีอาการไข้"]);
   });
+});
+
+describe("Clock references after a selective adjustment", () => {
+  const query = { orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", durationValue: 7,
+    durationUnit: FhirPeriodUnit.Day, from: "2027-01-18T00:00:00Z" };
+
+  it.each([
+    ["1 tablet at 08:00 and 2 tablets at 20:00", "08:00", ["08:00", "20:00"]],
+    ["1 tablet twice daily at 08:00 and 20:00", "20:00", ["08:00", "20:00"]],
+    ["1 tablet at 08:00, 12:00 and 20:00", "20:00", ["08:00", "12:00", "20:00"]]
+  ] as const)("inherits the complete clock set from %s", (initial, target, times) => {
+    const source = "Take " + initial + " for 7 days, then increase only the " + target +
+      " dose to 2 tablets for 7 days, then take 3 tablets at the same times for 14 days";
+    for (const dosage of views(parseSig(source))) {
+      const { stages } = importCanonicalCourse(dosage);
+      expect(stages).toHaveLength(3);
+      const rows = stages[2].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule?.recurrence?.clocks).toEqual(times.map(time => time + ":00"));
+      const due = nextDueDosesDetailed(dosage, { ...query, limit: times.length });
+      expect(due.map(item => item.time)).toEqual(times.map(time => "2027-01-18T" + time + ":00+00:00"));
+      for (const item of due)
+        expect(item.administration.amounts?.[0]?.quantity).toMatchObject({ value: 3, unit: "tab" });
+      expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: times.length * 21, unit: "tab" });
+    }
+  });
+
+  it.each(["1 tablet at 08:00 or 1 tablet at 20:00", "1 tablet at 08:00 and 20:00 on Mondays"])(
+    "does not merge choices or different calendars in %s", initial => {
+      const source = "Take " + initial + " for 7 days, then increase only the 20:00 dose to 2 tablets " +
+        "for 7 days, then take 3 tablets at the same times for 14 days";
+      for (const dosage of views(parseSig(source))) {
+        const { stages } = importCanonicalCourse(dosage);
+        expect(stages).toHaveLength(3);
+        expect(stages[2].administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+        const config = { ...query, limit: 2 };
+        if (initial.includes(" or ")) {
+          expect(() => nextDueDoses(dosage, config)).toThrow(/Choose one branch/);
+          const choices = stages[0].administrations.map(m => m.choice!);
+          expect(choices).toHaveLength(2);
+          for (const { groupId, branchId } of choices)
+            expect(nextDueDoses(dosage, { ...config, alternativeChoices: { [groupId]: branchId } })).toEqual([]);
+        } else expect(nextDueDoses(dosage, config)).toEqual([]);
+      }
+    });
+
+  it("retains a bounded evening position with its guard in the middle phase", () => {
+    const source = "Take 1 tablet at 08:30 and 20:30 for 7 days, then take 2 tablets at the same times " +
+      "except the morning dose for 7 days if dizzy, then take 3 tablets at the same times";
+    for (const dosage of views(parseSig(source))) {
+      const { stages } = importCanonicalCourse(dosage);
+      expect(stages.map(stage => !!stage.administrations[0].asNeeded)).toEqual([false, true, false]);
+      for (const [day, total, kind] of [["11", 14, "maximum"], ["18", 21, "scheduled"]] as const) {
+        const current = { ...query, from: "2027-01-" + day + "T00:00:00Z" };
+        expect(nextDueDoses(dosage, { ...current, limit: 1 })).toEqual(["2027-01-" + day + "T20:30:00+00:00"]);
+        expect(calculateTotalUnits({ dosage, ...current })).toMatchObject({ totalUnits: total, quantityKind: kind });
+      }
+      for (const [locale, reason] of [["en", "dizziness"], ["th", "เวียนศีรษะ"]] as const)
+        expect(formatSig(dosage, "long", { locale, realizationMode: "normalized" })).toContain(reason);
+    }
+  });
+
+  it.each(["the morning dose if dizzy for 7 days", "the 20:30 dose for 7 days after surgery"])(
+    "keeps an uncertain attachment in except %s unresolved", phrase => {
+      const source = "Take 1 tablet at 08:30 and 20:30 for 7 days, then take 2 tablets at the same times " +
+        "except " + phrase + ", then take 3 tablets at the same times";
+      for (const dosage of views(parseSig(source))) {
+        const { stages } = importCanonicalCourse(dosage);
+        expect(stages).toHaveLength(3);
+        expect(stages[2].administrations[0].schedule?.recurrence?.clocks).toBeUndefined();
+        const current = { ...query, from: "2027-01-11T00:00:00Z" };
+        expect(nextDueDoses(dosage, { ...current, limit: 2 })).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage, ...current })).toThrow(
+          expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("except " + phrase.split(" for")[0]);
+      }
+    });
 });

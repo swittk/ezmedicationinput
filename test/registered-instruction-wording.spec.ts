@@ -10,7 +10,7 @@ import {
   toFhirR5Dosages,
   getMedicationLexerLocalePack,
   registerInstructionActionLocaleAdapter,
-  registerMedicationLexerLocalePack
+  registerMedicationLexerLocalePack, withPrimitiveTranslation
 } from "../src/index";
 import { lexInput } from "../src/lexer/lex";
 import { LexKind } from "../src/lexer/token-types";
@@ -163,6 +163,8 @@ describe("FULL623865 complete Release wording and identity", () => {
           expect(time.quantity?.fieldMetadata?.unit).toStrictEqual({ _valueString: { id: "duration-unit" } });
           const selected = texts[expected.locale].long;
           expect(selected).toContain(expected.fragment);
+          if (expected.label === "breakfast at home")
+            expect(selected).toMatch(/\bcall\b[^.;]*\b15 minutes before breakfast at home\b/iu);
           expect(literalCount(selected, expected.fragment)).toBe(1);
           expect(Array.from(selected.matchAll(/(?<![\d.])15(?![\d.])/gu))).toHaveLength(1);
           // Existing short formatting owns the primary dose; separate graph Call instructions are long wording.
@@ -2405,7 +2407,11 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
           const baseOptions = { locale, realizationMode: "roundtrip" as const };
           const plain = { short: release625031.formatSig(input, "short", baseOptions),
             long: release625031.formatSig(input, "long", baseOptions) };
-          if (expected.cadence === "weekly") {
+          if (expected.cadence === "daily") {
+            expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+            for (const preview of [plain.short, plain.long])
+              expect(preview).toMatch(locale === "en" ? /(?:\bonce daily\b|(?<![\d.])1x\/d\b)/iu : /วันละ(?:ครั้ง|หนึ่งครั้ง|\s*1\s*ครั้ง)/u);
+          } else {
             expect(plain.short).toMatch(locale === "en" ? /Mon.*Wed.*Fri/iu : /จันทร์.*พุธ.*ศุกร์/u);
             expect(member.schedule?.recurrence).toMatchObject({ frequency: 3, period: 1, periodUnit: "wk" });
             for (const preview of [plain.short, plain.long]) {
@@ -7051,5 +7057,98 @@ describe("repeated grouped R5 previews", () => {
     expect(sites).toEqual([right, left, right, left, right, left]);
     expect(clinical631.formatSig(wire, "long", { locale: "en" })).toBe(en);
     expect(wire).toStrictEqual(before);
+  });
+});
+
+describe("Independent dose roles, starting events and authored clinical wording", () => {
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const label = "For the loading dose only";
+  const event = { system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" };
+  const en = { locale: "en", realizationMode: "normalized" as const };
+  const th = { locale: "th", realizationMode: "normalized" as const };
+  const wire = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+
+  it("keeps a pump alarm outside the qualified infusion across component conversions", () => {
+    const warning = "Call the clinic if the pump alarms";
+    const component = {
+      doseAndRate: [{
+        type: { text: label, coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+        doseQuantity: { value: 100, unit: "mL" }, rateQuantity: { value: 25, unit: "mL/h" }
+      }],
+      additionalInstruction: [{ text: warning }]
+    };
+    const course = { step: [{ component: [component] }] };
+    for (const input of [course, importCanonicalCourse(course), wire(toFhirR5Dosages(course))]) {
+      for (const options of [en, th]) {
+        const preview = formatSig(input, "long", options);
+        expect(preview.split(label)).toHaveLength(2);
+        expect(preview.split(warning)).toHaveLength(2);
+        expect(preview).toMatch(/For the loading dose only \([^)]*\b100\s*(?:mL|มล\.?|มิลลิลิตร)[^)]*\b25\s*mL\/h\b[^)]*\)[.; ]+Call the clinic if the pump alarms/u);
+      }
+    }
+  });
+
+  it("uses the selected Coding translation on an otherwise unlabelled two-tablet amount", () => {
+    const coding = [{ _display: withPrimitiveTranslation(undefined, "en-GB", label) }];
+    const row = { doseAndRate: [{ type: { coding }, doseQuantity: { value: 2, unit: "tab" } }] };
+    for (const input of [row, [row], importCanonicalCourse(row)]) {
+      const preview = formatSig(input, "long", { ...en, locale: "en-GB" });
+      expect(preview.split(label)).toHaveLength(2);
+      expect(preview).toMatch(/(?<![\d.])2 tablets\b/u);
+    }
+  });
+
+  it("retains the severity of a supplied regional PRN reason where Thai has only the stock noun", () => {
+    const text = "Severe pain";
+    const reason = { text: "Pain", _text: withPrimitiveTranslation(undefined, "en-GB", text) };
+    const symptom = [{ system: "http://snomed.info/sct", code: "22253000", display: "Pain" }];
+    for (const coding of [undefined, symptom]) {
+      const row = { ...tablet, asNeeded: true, asNeededFor: [{ ...reason, coding }] };
+      for (const input of [row, importCanonicalCourse(row), wire(toFhirR5Dosages([row]))]) {
+        const preview = formatSig(input, "long", th);
+        expect(preview).toContain("1 เม็ด");
+        expect(preview.split(text)).toHaveLength(2);
+      }
+      const full = { ...reason, coding, _text: withPrimitiveTranslation(reason._text, "th", "ปวดรุนแรง") };
+      const preview = formatSig({ ...row, asNeededFor: [full] }, "long", th);
+      expect(preview).toContain("ปวดรุนแรง");
+      expect(preview).not.toContain(text);
+    }
+  });
+
+  it("keeps the induction label alongside a known start and does not repeat the standard anchor", () => {
+    for (const display of ["Start of induction therapy", "Start of Treatment"]) {
+      const start = { contextCode: { coding: [{ ...event, display }] } };
+      const input = { step: [{ start, component: [tablet] }] };
+      const native = importCanonicalCourse(input);
+      expect(native.stages[0].start?.anchor).toBe("treatment-start");
+      for (const view of [input, native]) {
+        const preview = formatSig(view, "long", en);
+        expect(preview).toMatch(/(?<![\d.])1 tablet\b/u);
+        expect(preview.split(display)).toHaveLength(display === "Start of Treatment" ? 1 : 2);
+      }
+    }
+  });
+
+  it("keeps an authored IV initialism in the successor instruction", () => {
+    const direction = "IV infusion per clinic protocol.";
+    const input = { step: [{ component: [tablet] }, { component: [{ text: direction }] }] };
+    expect(formatSig(input, "long", en)).toMatch(/Then:? IV infusion per clinic protocol\./u);
+  });
+
+  it("keeps an uncovered dialysis event description when its registered reader declines", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    const description = "2 hours after dialysis";
+    const start = { text: description, contextCode: { text: "dialysis" }, offsetDuration: { value: 3, unit: "h" } };
+    const input = { step: [{ start, component: [tablet] }] };
+    const ordinary = formatSig(input, "long", en);
+    expect(ordinary).toContain("3 hours after dialysis");
+    expect(ordinary).not.toContain(description);
+    try {
+      registerMedicationLexerLocalePack({ ...original, relativeEventDescription: () => undefined });
+      const preview = formatSig(input, "long", en);
+      expect(preview).toContain(description);
+      expect(preview).toContain("3 hours after dialysis");
+    } finally { registerMedicationLexerLocalePack(original); }
   });
 });

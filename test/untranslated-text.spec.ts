@@ -689,10 +689,12 @@ describe("hasUntranslatedText", () => {
     });
 
     it.each([
-      ["milligrams/kilogram", true], ["mg/kilogram", true], ["mg/kg", false]
-    ] as const)("audits the retained dimensional label %s", (unit, expected) => {
+      ["milligrams/kilogram", "mg/kg", true], ["mg/kilogram", "mg/kg", true], ["mg/kg", "mg/kg", false],
+      ["micrograms/kilogram", "ug/kg", true], ["µg/kilogram", "ug/kg", true],
+      ["µg/kg", "ug/kg", false], ["μg/kg", "ug/kg", false], ["ug/kg", "ug/kg", false]
+    ] as const)("audits the retained dimensional label %s", (unit, code, expected) => {
       const source: FhirDosage = { ...tablet(), doseAndRate: [{
-        doseQuantity: { value: 1, unit, system: "http://unitsofmeasure.org", code: "mg/kg" }
+        doseQuantity: { value: 1, unit, system: "http://unitsofmeasure.org", code }
       }] };
       for (const input of nativeAndWire(source)) {
         expect(formatSig(input, "long", { locale: "th" })).toContain(unit);
@@ -826,8 +828,12 @@ describe("located PRN wording", () => {
       const combined = combineMultilingualDosages({ "en-US": left, "th-TH": right });
       expect(combined.ok).toBe(true);
       if (combined.ok) {
-        expect(hasUntranslatedText(combined.fhir, "en-US")).toBe(false);
-        expect(hasUntranslatedText(combined.fhir, "th-TH")).toBe(false);
+        for (const wire of [combined.fhir, combined.fhirNext]) {
+          const member = importCanonicalCourse(fresh(wire)).stages[0].administrations[0];
+          expect(member.syntax?.prn?.reason?.coding?.code).toBe(code);
+          expect(hasUntranslatedText(wire, "en-US")).toBe(false);
+          expect(hasUntranslatedText(wire, "th-TH")).toBe(false);
+        }
       }
     }
   });
@@ -4234,11 +4240,58 @@ describe("Shared timing and selected wording on independent orders", () => {
   const wording = (input: Parameters<typeof formatSig>[0], locale = "en") =>
     formatSig(input, "long", { locale, realizationMode: "normalized" });
 
+  it("flags a retained PRN severity until the complete Thai reason is available", () => {
+    const supplied = withPrimitiveTranslation(undefined, "en-GB", "Severe pain");
+    const coding = [{ system: snomed, code: "22253000", display: "Pain" }];
+    for (const thai of [undefined, "ปวด", "ปวดรุนแรง"]) {
+      const reason = { text: "Pain", coding, _text: thai ? withPrimitiveTranslation(supplied, "th", thai) : supplied };
+      const wire = { ...tablet, asNeeded: true, asNeededFor: [reason] };
+      const course = importCanonicalCourse(wire);
+      for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhirNext)]) {
+        const missing = thai !== "ปวดรุนแรง";
+        expect(wording(input, "th")).toContain(missing ? "Severe pain" : "ปวดรุนแรง");
+        expect(hasUntranslatedText(input, "th")).toBe(missing);
+        expect(hasUntranslatedText(input, "en-GB")).toBe(false);
+      }
+    }
+  });
+
+  it("uses the translated event display only for a matching opening description", () => {
+    const display = "First dressing change", thai = "การเปลี่ยนผ้าปิดแผลครั้งแรก";
+    const coding = { system: "urn:clinic:events", code: "change", display,
+      _display: withPrimitiveTranslation(undefined, "th", thai) };
+    for (const text of [display, "After the first dressing change"]) {
+      const start = { text, contextCode: { coding: [coding] } };
+      const wire = { step: [{ start, component: [tablet] }] };
+      for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+        const th = wording(input, "th");
+        expect(th).toContain(thai);
+        if (text === display) expect(th).not.toContain(display);
+        else expect(th).toContain(text);
+        expect(hasUntranslatedText(input, "th")).toBe(text !== display);
+      }
+    }
+  });
+
+  it.each(["milliliters", "mL"])("checks the rendered Mix amount in %s", unit => {
+    const sourceText = "Mix 10 " + unit;
+    const frame = parseInstructionActions("Mix 10 mL")[0];
+    frame.sourceText = sourceText;
+    frame.span = { start: 0, end: sourceText.length };
+    frame.args = [{ role: AdviceArgumentRole.Amount, text: "10 " + unit, quantity: { value: 10, unit } }];
+    const wire = { ...tablet, extension: [buildInstructionGraphExtension({ sourceText, actions: [frame] })!] };
+    const course = importCanonicalCourse(wire);
+    for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhirNext)]) {
+      const th = wording(input, "th");
+      expect(th).toContain(unit === "mL" ? "10 มิลลิลิตร" : "10 milliliters");
+      expect(hasUntranslatedText(input, "th")).toBe(unit === "milliliters");
+    }
+  });
+
   it("shows one explicit weekly allowance across the listed days and clock positions", () => {
     for (const count of [{ frequency: 1 }, {}]) {
-      const repeat = { ...count, period: 2, periodUnit: FhirPeriodUnit.Week,
-        dayOfWeek: ["mon", "thu"], timeOfDay: ["08:00:00", "20:00:00"] };
-      const input = [{ ...tablet, timing: { repeat } }];
+      const input: FhirDosage[] = [{ ...tablet, timing: { repeat: { ...count, period: 2,
+        periodUnit: FhirPeriodUnit.Week, dayOfWeek: ["mon", "thu"], timeOfDay: ["08:00:00", "20:00:00"] } } }];
       const en = wording(input), th = wording(input, "th");
       expect(en).toMatch(/2 weeks/i);
       expect(en).toMatch(/Monday.*Thursday/);
@@ -4246,14 +4299,25 @@ describe("Shared timing and selected wording on independent orders", () => {
       expect(th).toMatch(/08:00.*20:00/);
       if ("frequency" in count) {
         expect(en).toMatch(/once every 2 weeks/i);
+        expect(en).toMatch(/8:00 am or 8:00 pm/i);
+        expect(th).toMatch(/08:00 หรือ 20:00/);
         expect(en).toMatch(/Monday or Thursday/i);
         expect(th).toMatch(/1 ครั้ง ทุก 2 สัปดาห์/);
         expect(th).toMatch(/จันทร์.*หรือ.*พฤหัส/);
       } else {
+        expect(en).not.toMatch(/8:00 am or 8:00 pm/i);
+        expect(th).not.toMatch(/08:00 หรือ 20:00/);
         expect(en).not.toMatch(/once/i);
         expect(th).not.toContain("1 ครั้ง");
       }
     }
+  });
+
+  it("keeps one weekly allowance across two times even on a single weekday", () => {
+    const input: FhirDosage = { ...tablet, timing: { repeat: { frequency: 1, period: 1,
+      periodUnit: FhirPeriodUnit.Week, dayOfWeek: ["mon"], timeOfDay: ["08:00:00", "20:00:00"] } } };
+    expect(wording(input)).toMatch(/once weekly.*8:00 am or 8:00 pm.*Monday/i);
+    expect(wording(input, "th")).toMatch(/สัปดาห์ละ 1 ครั้ง.*08:00 หรือ 20:00.*วันจันทร์/);
   });
 
   it("retains a coded knee and a separate placement in the same site", () => {
@@ -4302,6 +4366,8 @@ describe("Shared timing and selected wording on independent orders", () => {
     for (const wire of [projected.fhir, projected.fhirNext]) {
       const start = importCanonicalCourse(wire).stages[1].start;
       expect(start?.anchor).toBe("previous-phase-next-day");
+      expect(start?.contextCode?.text).toBe("Follow-up phase");
+      expect(start?.contextCode?.i18n?.th).toBe("ระยะติดตาม");
       expect(JSON.stringify(wire)).toContain("Follow-up phase");
       expect(JSON.stringify(wire)).toContain("ระยะติดตาม");
     }
@@ -4313,24 +4379,34 @@ describe("Shared timing and selected wording on independent orders", () => {
       repeat: { frequency: timeOfDay.length, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay } } }]);
     expect(show(["22:00:00"])).toMatch(/bedtime at 10:00 pm/i);
     expect(show(["12:00:00"])).not.toMatch(/bedtime at 12:00 pm/i);
-    expect(show(["10:00:00", "22:00:00"])).not.toMatch(/bedtime at [0-9]/i);
+    const pair = show(["10:00:00", "22:00:00"]);
+    expect(pair).toMatch(/bedtime/i);
+    expect(pair).toMatch(/10:00 am.*10:00 pm/i);
+    expect(pair).not.toMatch(/bedtime at [0-9]/i);
   });
 
   it("removes a prior morning dose within each choice and preserves a common evening clock", () => {
     const p = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 20:00 for 7 days, " +
       "then take 3 tablets at the same times every Monday except the morning dose");
     const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-18T00:00:00Z",
-      timeZone: "UTC", eventClock: { CM: "08:00", CV: "18:00" }, limit: 2 };
-    for (const input of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      timeZone: "UTC", eventClock: { CM: "08:00", CV: "18:00" }, limit: 4 };
+    for (const input of [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)]) {
       const course = importCanonicalCourse(input);
       const choices = course.stages[0].administrations.filter(member => member.choice);
       expect(choices).toHaveLength(2);
       for (const [i, member] of choices.entries()) {
         const choice = member.choice!;
         const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
-        const due = nextDueDoses(input, options);
-        expect(due).toEqual([i ? "2027-01-18T19:00:00+00:00" : "2027-01-18T17:30:00+00:00",
-          "2027-01-18T20:00:00+00:00"]);
+        const dinner = i ? "19:00" : "17:30";
+        const expected: string[] = [];
+        for (const day of ["18", "25"]) for (const time of [dinner, "20:00"])
+          expected.push("2027-01-" + day + "T" + time + ":00+00:00");
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time, amounts: dose.administration.amounts?.map(amount => ({
+            value: amount.quantity?.value, unit: amount.quantity?.unit
+          }))
+        }))).toEqual(expected.map(time => ({ time, amounts: [{ value: 3, unit: "tab" }] })));
       }
     }
   });

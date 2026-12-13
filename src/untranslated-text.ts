@@ -22,7 +22,7 @@ import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording, codingDisplayCoversWording } from "./instruction-concept-terminology";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
-import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
+import { prnReasonCodingCoversText, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
@@ -110,7 +110,14 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
     definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
-    complete = Boolean(definition && !qualifiedBodySiteDisplay(coding, codedText ?? text));
+    const label = text || codedText;
+    complete = Boolean(definition && !qualifiedBodySiteDisplay(coding, label));
+    // A locale can supply its stock anatomy separately from the terminology.
+    // An unchanged fallback cannot establish coverage for an authored label.
+    if (complete && label && !registeredTranslation(locale, definition?.i18n)) {
+      const native = getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(label)?.trim();
+      if (native && native !== label) return false;
+    }
   } else if (kind === "activity") {
     definition = instructionConceptDefinitionForWording(text, coding);
     complete = Boolean(definition);
@@ -167,7 +174,8 @@ function untranslatedUnit(unit: string | undefined, locale: string,
     if (authoredLabel !== text && authoredLabel !== factorLabel?.long &&
         authoredLabel !== factorLabel?.short && authoredLabel !== code &&
         authoredLabel.toLowerCase() !== canonical.toLowerCase())
-      return baseLanguageTag(locale) === "en" && isEnglishMetricUnitName(authoredLabel);
+      return isMetricDoseUnitAbbreviation(authoredLabel) ||
+        baseLanguageTag(locale) === "en" && isEnglishMetricUnitName(authoredLabel);
     if (factorLabel?.long.trim() || factorLabel?.short.trim() || baseLanguageTag(locale) === "en") return true;
     const kind = getDoseUnitKind(canonical);
     return canonical === code || (kind === "metric" || kind === "biologic_unit") &&
@@ -255,7 +263,7 @@ function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: stri
     (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, primaryClause));
 }
 
-function untranslatedClockLead(quantity: AdviceArgument["quantity"], locale: string): boolean {
+function untranslatedInstructionQuantity(quantity: AdviceArgument["quantity"], locale: string): boolean {
   if (!quantity?.unit || quantity.value === undefined &&
       quantity.range?.low === undefined && quantity.range?.high === undefined) return false;
   // The graph renderer uses exact instruction unit keys. An alias that
@@ -270,12 +278,14 @@ function untranslatedArgument(
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
   for (const option of argument.clockAlternatives ?? []) {
-    if (untranslatedClockLead(option.quantity, locale) ||
-        option.and?.some(bound => untranslatedClockLead(bound.quantity, locale))) return true;
+    if (untranslatedInstructionQuantity(option.quantity, locale) ||
+        option.and?.some(bound => untranslatedInstructionQuantity(bound.quantity, locale))) return true;
   }
   if (argument.quantity && (argument.quantity.value !== undefined ||
       argument.quantity.range?.low !== undefined || argument.quantity.range?.high !== undefined)) {
-    if (untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
+    if (argument.role === "amount" && argument.quantity.unit?.trim()
+        ? untranslatedInstructionQuantity(argument.quantity, locale)
+        : untranslatedUnit(argument.quantity.unit, locale, argument.quantity.fieldMetadata?.unit?._valueString))
       return true;
     if (conditionTiming) {
       const anchor = measuredConditionActivityAnchor(argument, locale);
@@ -433,7 +443,12 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
           : missingCompanionWording(reference._display, locale))) return true;
   }
   const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
-  return boundary.description?.trim()
+  const description = boundary.description?.trim();
+  // The selected Coding can supply the event label when the concept has
+  // no text. Its translation covers a repeated label, not a separate note.
+  if (description && !whole && boundary.anchor === "coded-event" &&
+      display && description.toLowerCase() === display.toLowerCase()) return false;
+  return description
     ? boundary.description !== boundary.contextCode?.text && !suppliedTranslation(locale, companion)
     : Boolean(missingCompanionWording(companion, locale));
 }
@@ -501,8 +516,12 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
 function untranslatedPrnReason(
   reason: CanonicalPrnReasonExpr, raw: Wording | undefined, locale: string, sourceLocale?: string
 ): boolean {
-  const i18n = localizedValue(reason.i18n, locale) !== undefined
-    ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
+  const requested = localizedValue(reason.i18n, locale);
+  const selected = selectedPrnReasonTranslation(reason, locale);
+  // A retained qualification from another locale takes precedence over a
+  // stock noun. Only the selected whole label can cover that wording.
+  if (selected && selected !== requested) return true;
+  const i18n = requested !== undefined ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
   if (!reason.text?.trim() && !reason.coding?.display?.trim() &&
       !localizedValue(i18n, locale) && missingCompanionWording(raw?._text, locale)) return true;
   // A companion can replace a missing or generic scalar. When it does,

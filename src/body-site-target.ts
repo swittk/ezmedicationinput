@@ -510,17 +510,19 @@ function codingCoversWordingTarget(
  * its coded target once. wordingCoding describes recognized rendered words,
  * never the separately supplied site coding. Broader wording retains laterality. */
 export function bodySiteWordingIncludesTarget(
-  text: string, coding: FhirCoding, wordingCoding?: FhirCoding
+  text: string, coding: FhirCoding, wordingCoding?: FhirCoding, targetCount?: number
 ): boolean {
   if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return false;
   const targetIdentity = bodySiteSelectionIdentity({ coding });
-  if (wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
+  if (!targetCount && wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
   const wording = " " + normalizeBodySiteKey(text) + " ";
-  const codedText = getBodySiteText(coding);
+  const codedText = !targetCount && getBodySiteText(coding);
   if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;
   for (const alias in DEFAULT_BODY_SITE_SNOMED) {
     if (!wording.includes(" " + alias + " ")) continue;
-    const candidate = DEFAULT_BODY_SITE_SNOMED[alias].coding;
+    const definition = DEFAULT_BODY_SITE_SNOMED[alias];
+    if (targetCount && definition.administrationTargetCount !== targetCount) continue;
+    const candidate = definition.coding;
     if (candidate && codingCoversWordingTarget(candidate, coding.code, targetIdentity)) return true;
   }
   return false;
@@ -554,7 +556,10 @@ function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string): str
   const display = qualifiedBodySiteDisplay(coding, anatomy);
   if (!display) return anatomy;
   const target = { code: coding.code, system: codingSystemWithSnomedDefault(coding) };
-  if (bodySiteWordingIncludesTarget(display, target)) return display;
+  // A single anatomy code can name one site or a pair. Placement
+  // replaces the selected label only if it also names the pair.
+  const count = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(anatomy)]?.administrationTargetCount;
+  if (bodySiteWordingIncludesTarget(display, target, undefined, count)) return display;
   return anatomy + " (" + display + ")";
 }
 
@@ -736,7 +741,13 @@ export function getBodySiteAdministrationTargetCount(
 function inferredBodySiteTargetCount(
   site:string|SiteLike|FhirR6CodeableConcept,options?:BodySiteTargetCountOptions
 ):number|undefined {
-  const text = resolveBodySiteTargetText(site, options);
+  const codings = typeof site === "string" ? undefined : site.coding;
+  const coding = Array.isArray(codings)
+    ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
+    : codings;
+  // Count the selected anatomy before composing any placement label.
+  const text = typeof site === "string" ? site :
+    (site.text && compatibleBodySiteText(site.text, coding)) || resolveBodySiteTargetText(site, options);
   const key = text && nativeTargetVocabulary(options) ? (options?.bodySiteContext ?? "") + "\u0000" + text : undefined;
   const known = key === undefined ? undefined : defaultTargetCounts.get(key);
   let count: number | undefined;
@@ -756,9 +767,5 @@ function inferredBodySiteTargetCount(
   if (count !== undefined || typeof site === "string") return count;
   // A compatible anatomical refinement can retain the selected coding's
   // laterality even when its more specific label has no vocabulary count.
-  const codings = site.coding;
-  const coding = Array.isArray(codings)
-    ? selectPreferredSiteCoding(site as FhirR6CodeableConcept)
-    : codings;
   return bodySiteCodingTargetCount(coding);
 }

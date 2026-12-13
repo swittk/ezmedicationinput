@@ -2826,6 +2826,8 @@ describe("FULL621954 complete clinical preview oracles", () => {
       expect(options).toHaveLength(2);
       const selectedPlans = Array.from(text.matchAll(/\(([^()]*)\)/gu));
       expect(text).toContain(locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ");
+      expect(text.slice(0, selectedPlans[0].index).trim()).toBe(locale === "en" ? "Choose one:" : "เลือกอย่างใดอย่างหนึ่ง:");
+      expect(text.slice(selectedPlans[1].index! + selectedPlans[1][0].length).trim()).toMatch(/^[.。]?$/u);
       expect(text.slice(selectedPlans[0].index! + selectedPlans[0][0].length, selectedPlans[1].index).trim())
         .toBe(locale === "en" ? "or" : "หรือ");
       for (const [index, option] of options.entries()) {

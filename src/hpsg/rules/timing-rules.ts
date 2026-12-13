@@ -2965,6 +2965,9 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
       const choices = qualified.start === start ? qualified.eventAlternatives ??
         (alternative && right ? [{ when: alternative.left }, right] : undefined) : undefined;
+      // Only the quantity-led rule can decide whether both sides have
+      // executable offsets or the complete comparison must stay as advice.
+      if (choices && eventOffsetQuantityStartsEndingAt(context, start).length) return [];
       return choices && sourceRangeAttachmentClass(
         context, first.sourceStart, context.tokens[qualified.end - 1].sourceEnd
       ) !== "procedure" ? [eventOffsetAlternativeSign(

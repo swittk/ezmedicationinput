@@ -143,14 +143,18 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
     ? descriptor?.code ?? code : code;
 }
 
-/** A single administration across a whole-week period admits one of the
- * listed weekdays. The display leaves the authored frequency unchanged. */
-export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
+/** One allowance covers all eligible days and times in a whole-week
+ * period. Several clock positions need an explicit single frequency. */
+export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean {
   const period = schedule.period;
   return period !== undefined && Number.isInteger(period) && period > 0 && schedule.periodUnit === FhirPeriodUnit.Week &&
     (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
-    (schedule.periodMax === undefined || schedule.periodMax === period) && (schedule.dayOfWeek?.length ?? 0) > 1 &&
+    (schedule.periodMax === undefined || schedule.periodMax === period) &&
     (schedule.frequency === 1 || (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1);
+}
+
+export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
+  return (schedule.dayOfWeek?.length ?? 0) > 1 && singleWeeklyAllowance(schedule);
 }
 
 /** Select clinical display meaning once; each locale retains its wording. */

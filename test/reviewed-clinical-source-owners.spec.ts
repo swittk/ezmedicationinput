@@ -691,7 +691,7 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
       timing: { repeat: { timeOfDay: ["08:00:00"] } }
     }] }] };
     const input = r6Views(source)[forms.indexOf(form)], before = structuredClone(input);
-    expect(formatSig(input, "long", formatOptions)).toMatch(/2\s*g/u);
+    expect(formatSig(input, "long", formatOptions)).toMatch(/(?:^|\s)2\s*g(?=\s|[.,]|$)/u);
     expect(importCanonicalCourse(input).stages[0].administrations[0].amounts[0].quantity)
       .toMatchObject({ value: 2, unit: "g" });
     expect(input).toStrictEqual(before);
@@ -3759,4 +3759,55 @@ it("rebases every branch of a nested withholding target once", () => {
   shiftTargets([clause], 17);
   expect(shared).toEqual({ start: 18, end: 22 });
   expect(separate).toEqual({ start: 25, end: 29 });
+});
+
+describe("Anatomical scope and translated condition qualifiers on imported orders", () => {
+  it.each(["plantar heel", "cracked skin", "plantar surface of both heels", "Entire heel"])(
+    "retains both heels and the placement for %s", display => {
+      const concept = { text: "both heels", coding: [{ system: "http://snomed.info/sct", code: "362804005", display }] };
+      const order = { step: [{ component: [{ site: { concept },
+        doseAndRate: [{ doseQuantity: { value: 2, unit: "g" } }] }] }] };
+      for (const input of [order, importCanonicalCourse(order), fresh(toFhirR5Dosages(order))]) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.targetCount).toBe(2);
+        expect(member.target?.coding?.[0]).toMatchObject({ code: "362804005", display });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en.match(/\bboth heels\b/gi)).toHaveLength(1);
+        if (display !== "Entire heel") expect(en).toContain(display);
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain(display === "Entire heel" ? "ส้นเท้าทั้งสองข้าง" : display);
+        expect(review628034.hasUntranslatedText(input, "th")).toBe(display !== "Entire heel");
+      }
+    });
+
+  it("distinguishes standing from seated dizziness with the same English finding", () => {
+    const source = (thai: string, locale: string) => {
+      const valueCoding = { system: "urn:clinic:observations", code: "dizziness", display: "Dizziness" };
+      const condition = { code: { text: "dizziness" }, text: "dizziness", extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension: [
+          { url: "kind", valueCode: "state" }, { url: "name", valueString: "dizziness" },
+          { url: "text", valueString: "dizziness" }, { url: "expected", valueBoolean: true },
+          { url: "finding", valueCoding }, { url: "wording", extension: [
+            { url: "role", valueCode: "condition" }, { url: "text", valueString: "dizziness" },
+            { url: "coding", valueCoding }, { url: "translation", extension: [
+              { url: "locale", valueCode: locale }, { url: "text", valueString: thai }
+            ] }
+          ] }
+        ] }]
+      }] };
+      return fresh({ step: [{ component: [{ condition: [condition],
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] });
+    };
+    const standing = "เวียนศีรษะขณะยืน", seated = "เวียนศีรษะขณะนั่ง";
+    for (const [a, b] of [[standing, seated], [seated, standing]]) {
+      for (const [l, r] of [["th", "th"], ["th", "th-TH"], ["th-TH", "th"]]) {
+        const left = source(a, l), right = source(b, r);
+        expect(formatSig(left, "long", { locale: r, realizationMode: "normalized" })).toContain(a);
+        expect(formatSig(right, "long", { locale: l, realizationMode: "normalized" })).toContain(b);
+        expect(review628034.compareDosages(left, source(a, r), { mode: "clinical" }).status).toBe("equivalent");
+        expect(review628034.compareDosages(left, right, { mode: "clinical" }).status).toBe("indeterminate");
+      }
+    }
+  });
 });

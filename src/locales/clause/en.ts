@@ -29,7 +29,7 @@ import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordi
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, methodDisplayWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, methodDisplayWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, singleWeeklyAllowance, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -1320,7 +1320,9 @@ function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigCl
   return `${prefix}${verb.charAt(0).toLowerCase()}${verb.slice(1)}`;
 }
 
-function describeLongClocksEnglish(times: NonNullable<CanonicalScheduleExpr["timeOfDay"]>): string | undefined {
+function describeLongClocksEnglish(schedule: CanonicalScheduleExpr): string | undefined {
+  const times = schedule.timeOfDay;
+  if (!times?.length) return undefined;
   const timeStrings: string[] = [];
   for (const time of times) {
     const parts = time.split(":");
@@ -1335,7 +1337,9 @@ function describeLongClocksEnglish(times: NonNullable<CanonicalScheduleExpr["tim
     const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
     timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
   }
-  return timeStrings.length ? `at ${timeStrings.join(", ")}` : undefined;
+  if (!timeStrings.length) return undefined;
+  return "at " + (timeStrings.length > 1 && singleWeeklyAllowance(schedule)
+    ? joinLocalizedList(timeStrings, "or") : timeStrings.join(", "));
 }
 
 function describeBoundedDoseCountEnglish(count: number | undefined, maximum: number): string {
@@ -1348,7 +1352,7 @@ function describeBoundedDoseCountEnglish(count: number | undefined, maximum: num
 
 export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOptions | undefined, words: CourseLanguage,
   resolvedMethod?: SigLongContext["resolvedMethod"], authoredPrimary?: string,
-  deferredDirections?: { text?: string; current?: string }, requestedLocale = "en",
+  deferredDirections?: { text?: string; current?: string; advice?: { additional?: string } }, requestedLocale = "en",
   administrationTimingNote?: string): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
@@ -1455,8 +1459,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
     const frequencyPart = timingText ? frequencyBesideTimingLabel(schedule, cadence, timingText) : cadence;
     const eventWindowPart = schedule.eventWindow ? describeEventWindowEnglish(schedule, words) : undefined;
-    const clockTimes = schedule.timeOfDay;
-    const clockPart = clockTimes?.length ? describeLongClocksEnglish(clockTimes) : undefined;
+    const clockPart = describeLongClocksEnglish(schedule);
     if (clockPart || timingText || temporalQualifiers || independentTemporalInstructions)
       appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
     const timing = eventParts.length ? combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options)
@@ -1597,6 +1600,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       let directions = leading ?? "";
       if (main) directions += (directions ? " " : "") + main;
       if (fallbackPatientInstruction) directions += (directions ? " " : "") + fallbackPatientInstruction;
+      // An unquantified dose can still have a separately rendered, qualified rate.
+      if (deferredDirections?.advice && directions) {
+        deferredDirections.advice.additional = directions;
+        directions = "";
+      }
       if (deferredDirections?.current || authoredPrimary || condition || hasCalendarQualifiers) {
         const primary = composeNativePrimaryDirections(
           authoredPrimary ? "" : verb, authoredPrimary, condition, words, deferredDirections, clause, conditionLocale);
@@ -1674,6 +1682,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const effectiveTrailing = trailingInstructionText && graphContinuesWithThen
       ? `${sequenceSurface.charAt(0).toUpperCase()}${sequenceSurface.slice(1)} ${trailingInstructionText.charAt(0).toLowerCase()}${trailingInstructionText.slice(1)}`
       : trailingInstructionText;
+    if (deferredDirections?.advice && effectiveTrailing) {
+      deferredDirections.advice.additional = effectiveTrailing;
+      return [leadingInstructionText, effectiveBase].filter(Boolean).join(" ").trim();
+    }
     return [leadingInstructionText, effectiveBase, effectiveTrailing].filter(Boolean).join(" ").trim();
   }
 }

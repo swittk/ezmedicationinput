@@ -1685,6 +1685,8 @@ describe("FULL621954 complete locale wording and audit", () => {
           expect(context.formatDefault("long")).toBe(plainLong);
           const short = context.formatDefault("short");
           expect(context.formatDefault("short")).toBe(short);
+          if (locale === "th") for (const long of [context.defaultText, context.formatDefault("long")])
+            expect(long).toMatch(/ยกเว้น[^.]*เสาร์[^.]*อาทิตย์/u);
           expect(short).toContain(locale === "th" ? "ยกเว้น" : "except");
           expect(short).toContain(locale === "th" ? "เสาร์" : "Saturday");
           expect(short).toContain(locale === "th" ? "อาทิตย์" : "Sunday");
@@ -6067,5 +6069,100 @@ describe("FULL625273 selected wording and residual annotations", () => {
       expect(completeDoseCap625273("Take 2 " + label + ".", label)).toBe(false);
       expect(completeDoseCap625273("สูงสุดตลอดคำสั่งการใช้ยานี้: 2 " + label + ".", label)).toBe(false);
     }
+  });
+});
+
+import { tokenize } from "../src/parser";
+import { ParserState } from "../src/parser-state";
+import type { HpsgClauseContext } from "../src/hpsg/rule-context";
+import { eventTimingPhraseRule, quantityFirstEventOffsetRule } from "../src/hpsg/rules/timing-rules";
+import { parseInstructionActionProgram } from "../src/instruction-action-parser";
+import { compileMedicationDateLexicon, findMedicationDateListSpans } from "../src/date-interpretation";
+
+describe("Timing evidence and registered clinical language", () => {
+  const meal = (lead: string) => {
+    const source = "Take 1 tablet " + lead + "before or 1 hour after breakfast";
+    const tokens = tokenize(source);
+    const unexpected = (): never => { throw new Error("Lexical evidence must precede projection"); };
+    const context: HpsgClauseContext = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
+      dateSpans: [], clinicalCache: {}, deps: {
+        addDayOfWeekList: unexpected, addWhen: unexpected, markToken: unexpected,
+        recordEvidence: unexpected, refreshMethodSurface: unexpected, setRoute: unexpected,
+        normalizeSiteText: unexpected, isCompatibleRouteRefinement: unexpected
+      } };
+    const before = tokens.findIndex(token => token.original === "before");
+    const first = tokens.findIndex(token => token.sourceStart === "Take 1 tablet ".length);
+    return { whole: quantityFirstEventOffsetRule().match(context, first),
+      inner: eventTimingPhraseRule().match(context, before) };
+  };
+
+  it("keeps a strict offset on the whole breakfast choice instead of releasing an unmeasured left arm", () => {
+    const strict = meal("more than 30 minutes ");
+    expect(strict.whole).toMatchObject([{ type: "instruction-sign", synsem: { valence: { instructions: [
+      { text: "more than 30 minutes before or 1 hour after breakfast" }
+    ] } } }]);
+    expect(strict.inner.some(sign => sign.synsem.head.schedule?.eventAlternatives)).toBe(false);
+  });
+
+  it("retains the two exact offsets and the genuinely unmeasured alternative", () => {
+    const right = { when: ["PCM"], offset: 60 };
+    expect(meal("30 minutes ").whole[0].synsem.head.schedule?.eventAlternatives)
+      .toEqual([{ when: ["ACM"], offset: 30 }, right]);
+    expect(meal("").inner[0].synsem.head.schedule?.eventAlternatives)
+      .toEqual([{ when: ["ACM"] }, right]);
+  });
+
+  it.each(["and", "or"])("keeps the original procedure clock spans across %s with only one measured lead", connector => {
+    const source = "Gargle 5 mL for 30 seconds twice daily 15 minutes before 8 am " + connector + " before 8 pm";
+    const program = parseInstructionActionProgram(source);
+    const [frame] = program.frames;
+    const limits = program.interleavedCadences?.get(frame)?.clockAlternatives;
+    expect(limits?.map(arg => [arg.normalized, arg.relation, arg.quantity, source.slice(arg.span!.start, arg.span!.end)]))
+      .toEqual([
+        ["08:00:00", AdviceRelation.Before, { value: 15, unit: "min" }, "8 am"],
+        ["20:00:00", AdviceRelation.Before, undefined, "8 pm"]
+      ]);
+    const times = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+    if (connector === "and") {
+      expect(times.map(arg => arg.normalized)).toEqual(["08:00:00", "20:00:00"]);
+      expect(times[0].text).toBe("15 minutes before 8 am");
+    } else {
+      expect(times).toHaveLength(1);
+      expect(times[0].clockAlternatives?.map(arg => arg.time)).toEqual(["08:00:00", "20:00:00"]);
+    }
+  });
+
+  it("uses the registered bare two-digit-year date scan without changing stock English", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    const input = "Take 1 tablet 15-01-27";
+    const options: ParseOptions = { locale: "en", datePolicy: {
+      calendars: ["gregory"], referenceDate: "2027-01-01", dateOrder: "DMY" } };
+    const features = compileMedicationDateLexicon({});
+    expect(findMedicationDateListSpans(input, options)).toEqual([]);
+    try {
+      registerMedicationLexerLocalePack({ ...original, dateLexicon: undefined, dateLexicalFeatures: {
+        ...features, listScans: [features.listScans[0], /(\b\d{2}-\d{2}-\d{2}\b)/gu] } });
+      expect(findMedicationDateListSpans(input, options)).toMatchObject([{
+        start: input.indexOf("15-01-27"), end: input.length, explicitLead: false,
+        unresolved: false, events: [{ isoDate: "2027-01-15" }]
+      }]);
+    } finally { registerMedicationLexerLocalePack(original); }
+    expect(findMedicationDateListSpans(input, options)).toEqual([]);
+  });
+
+  it("offers the preferred Thai clinical reason first and excludes incompatible predicates", () => {
+    const options = { locale: "th", limit: 1, symptomMap: {
+      "incision pain": { conditionI18n: { th: "มีอาการปวดแผล" } },
+      fever: { conditionI18n: { th: "มีไข้" } }
+    } };
+    expect(suggestSig("เมื่อมีอาการป", options)).toEqual(["เมื่อมีอาการปวดแผล"]);
+    expect(suggestSig("เมื่อมีอาการม", { ...options, limit: 12 })).not.toContain("เมื่อมีอาการมีไข้");
+    expect(suggestSig("เมื่อมีไ", options)).toEqual(["เมื่อมีไข้"]);
+  });
+
+  it("retains an earlier supplied noun ahead of a matching predicate and then stock", () => {
+    const options = { locale: "th", limit: 2, prnReasons: ["ปวดเข่าซ้าย"],
+      symptomMap: { incision: { conditionI18n: { th: "มีอาการปวดแผล" } } } };
+    expect(suggestSig("เมื่อมีอาการป", options)).toEqual(["เมื่อมีอาการปวดเข่าซ้าย", "เมื่อมีอาการปวดแผล"]);
   });
 });

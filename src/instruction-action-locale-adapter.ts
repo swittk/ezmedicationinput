@@ -1317,7 +1317,7 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
         : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity, relation) : undefined;
       let rendered: string | undefined;
       if (supplied && supplied !== anchor && suppliedAnchor === undefined) rendered = supplied;
-      else if (supplied === undefined || requested !== undefined) {
+      else {
         const adapter = getInstructionActionLocaleAdapter(c.locale);
         const directTime = adapter.directTime;
         const before = relation === AdviceRelation.Before;

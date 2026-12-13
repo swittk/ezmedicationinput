@@ -30,7 +30,8 @@ import { localizedInstructionConceptText } from "../instruction-concept-terminol
 import { getDoseQuantityUnit } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
-import { EVENT_PREPOSITIONS, NEXT_DAY_START_LEADS, TEMPORAL_RELATION_LEAD_WORDS } from "../hpsg/lexical-classes";
+import { getMedicationLexerLocalePack } from "../lexer/locale";
+import { inferMedicationLocale } from "../locale-detection";
 import { getQuantityDurationUnit, isDiscreteUnit } from "../unit-lexicon";
 import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
@@ -388,7 +389,9 @@ function calendarBoundaryNote(
 ): string | undefined {
   if (!boundary || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
       !isPreviousPhaseAnchor(boundary.anchor)) return undefined;
-  const context = (localizedValue(boundary.contextCode?.i18n, locale) ?? boundary.contextCode?.text)?.trim();
+  const coding = boundaryContextCoding(boundary, locale);
+  const context = (localizedValue(boundary.contextCode?.i18n, locale) ?? getPrimitiveTranslation(coding?._display, locale) ??
+    localizedValue(coding?.i18n, locale) ?? (boundary.contextCode?.text?.trim() || coding?.display))?.trim();
   const event = context && !timing.toLowerCase().includes(context.toLowerCase()) ? context : undefined;
   const note = point && boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
   if (!note || note === context) return event;
@@ -408,25 +411,13 @@ function codedEventDescription(
   if (translated) return translated;
   const description = boundary.description?.trim();
   if (!description) return undefined;
-  const event = (boundary.contextCode?.text?.trim() || coding?.display?.trim())?.toLowerCase();
-  const text = description.toLowerCase();
-  if (!event || !text.endsWith(event)) return description;
-  const lead = text.slice(0, -event.length).trim();
-  if (!lead) return undefined;
-  const parts = lead.split(/\s+/u);
-  if (NEXT_DAY_START_LEADS.has(parts[0]) &&
-      (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return undefined;
-  if (boundary.displacement?.value !== undefined || boundary.displacementRange) {
-    // The source text survives projection. Render a measured position from
-    // current fields even when the incoming scalar still has the old value.
-    if (parts.length >= 3 && Number.isFinite(Number(parts[0])) && getQuantityDurationUnit({ unit: parts[1] }) &&
-        TEMPORAL_RELATION_LEAD_WORDS.has(parts[2])) {
-      if (parts.length === 3) return undefined;
-      // The remaining phrase can identify an occurrence of this event.
-      return description.replace(/^\S+\s+\S+\s+/u, "");
-    }
-  }
-  return description;
+  const event = boundary.contextCode?.text?.trim() || coding?.display?.trim();
+  if (!event) return description;
+  if (description.toLowerCase() === event.toLowerCase()) return undefined;
+  const provider = getMedicationLexerLocalePack(inferMedicationLocale(description) ?? locale);
+  const match = provider?.relativeEventDescription?.(
+    description, event, boundary.displacement?.value !== undefined || !!boundary.displacementRange);
+  return match ? match.qualifier : description;
 }
 
 /** A whole-boundary translation suppresses a bare code fallback, so a
@@ -1532,7 +1523,7 @@ function formatCanonicalBaseNative(
   sharedCountAlreadyDisplayed = false,
   sharedInstructions?: { alreadyRendered: boolean; rendered: boolean },
   primaryRateLabelled = false,
-  independentAdvice?: { patient?: string }
+  independentAdvice?: { patient?: string; additional?: string }
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
@@ -1556,7 +1547,10 @@ function formatCanonicalBaseNative(
   const sourceSafety = a.provenance?.data.safety ?? a.provenance?.retained?.safety;
   const ifExceeded = a.safety || sourceSafety ? safetyActionText(a.safety, sourceSafety, env.locale) : undefined;
   if (authoredDirectionsOnly && !a.limits?.length && !ifExceeded &&
-      !a.additionalInstructions?.length && !patient) return authoredText!;
+      !a.additionalInstructions?.length && !patient) {
+    if (deferredDirections) deferredDirections.authoredPrimary = true;
+    return authoredText!;
+  }
   // This one compiled view carries native and imported source-agreement proof.
   const base = compiled ?? clauseForAdministration(a, options);
   const clause = patientClause(a, base, env.locale, patient);
@@ -1657,7 +1651,8 @@ function formatCanonicalBaseNative(
   if (labelled || primaryAmount?.range)
     appendSeparateAmounts(ranges ??= [], a, clause, displayClause, primaryAmount, style, env,
       resolveSigDoseFormatter(env.localization), !!independentAdvice);
-  let primaryDirections = deferredDirections?.current ? deferredDirections
+  let primaryDirections: { text?: string; current?: string; advice?: { additional?: string } } | undefined =
+    deferredDirections?.current ? deferredDirections
     : authoredPrimary && hasPrimaryQualifiers ? deferredDirections ?? {} : undefined;
   if (ranges?.length) primaryDirections = {
     ...primaryDirections,
@@ -1691,6 +1686,10 @@ function formatCanonicalBaseNative(
       displayClause.patientInstruction;
     displayClause = { ...displayClause, patientInstruction: undefined, patientInstructionI18n: undefined };
   }
+  // Locale realization separates full instructions from integrated dose
+  // modifiers. Carry only the former past the paired dose and rate label.
+  if (style === "long" && independentAdvice && !displayClause.instructionGraph && displayClause.additionalInstructions?.length)
+    primaryDirections = { ...primaryDirections, advice: independentAdvice };
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed,
     administrationTimingNote);
@@ -2567,7 +2566,7 @@ function formatCourseStages(
             const { count: _count, countMax: _countMax, ...recurrence } = display.schedule.recurrence;
             display = { ...display, schedule: { ...display.schedule, recurrence } };
           }
-          const independentAdvice: { patient?: string } | undefined = sharedAmountLabel ? {} : undefined;
+          const independentAdvice: { patient?: string; additional?: string } | undefined = sharedAmountLabel ? {} : undefined;
           const recognized = formatCanonicalBaseNative(
             display,
             style,
@@ -2588,6 +2587,7 @@ function formatCourseStages(
           if (sharedAmountLabel) body = sharedAmountLabel + " (" + body + ")";
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
+          if (independentAdvice?.additional) body = joinGeneratedClauses([body, independentAdvice.additional]);
           if (independentAdvice?.patient) body = joinGeneratedClauses([body, independentAdvice.patient]);
           const memberTiming = component.phaseStart || component.phaseEnd || origin || component.phasePredecessors?.length
             ? memberBoundaryWording(component, oneOrCourse, index, environment, cycleStart) : undefined;

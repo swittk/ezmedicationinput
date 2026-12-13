@@ -39,6 +39,7 @@ import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } fr
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
+import { localizedValue } from "../localization";
 import { resolveCompletePrnWording, resolveLocatedPrnWording, resolveWholePrnSymptom } from "../prn";
 import { defaultSymptomDefinitionByCoding, matchesDefaultSymptomText } from "../symptom-terminology";
 import {
@@ -380,8 +381,20 @@ function sameSelectedStateWording(
   }
   const left = a.wording?.text ?? a.text ?? a.name;
   const right = b.wording?.text ?? b.text ?? b.name;
-  if (left === right || left === a.name && right === b.name) return true;
   const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
+  // A shared observation name does not establish agreement on a qualifier
+  // expressed only in a translation selected for the same locale.
+  if (firstLabels && secondLabels) {
+    // A base tag and its regional form can select one another's labels.
+    for (const locale of new Set([...Object.keys(firstLabels), ...Object.keys(secondLabels)])) {
+      const label = localizedValue(firstLabels, locale), translated = localizedValue(secondLabels, locale);
+      if (!label || !translated || translated === label) continue;
+      const known = resolveWholePrnSymptom(label);
+      if (!known?.text || known.text !== resolveWholePrnSymptom(translated)?.text)
+        return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+    }
+  }
+  if (left === right || left === a.name && right === b.name) return true;
   if (firstLabels) for (const locale of Object.keys(firstLabels)) if (firstLabels[locale] === right) return true;
   if (secondLabels) for (const locale of Object.keys(secondLabels)) if (secondLabels[locale] === left) return true;
   const first = resolveWholePrnSymptom(left);
