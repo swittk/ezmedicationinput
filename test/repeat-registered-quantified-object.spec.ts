@@ -164,6 +164,8 @@ it.each([
   [lead + "repeat ", "twice", "every morning", ""],
   [lead + "repeat ", "once", "every night", " PRN"],
   [lead + "repeat ", "2 times", "every morning and evening", " PRN"],
+  [lead + "repeat ", "twice", "every Monday", " PRN"],
+  [lead + "repeat ", "twice", "every Monday and Friday", " PRN"],
   [lead + "repeat ", "2 times", "every morning", " for 3 days PRN"],
   ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 ครั้ง", "ทุกเช้า", " PRN"],
   ["กิน 1 เม็ดทันที, กินซ้ำ ", "สองครั้ง", "ทุกเช้า", " PRN"]
@@ -175,6 +177,7 @@ it.each([
     expect(row.asNeeded).toBeFalsy();
     expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
     expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(row.schedule?.recurrence?.frequency).toBeUndefined();
     const args = row.syntax!.instructionGraph!.actions[0].args;
     expect(args[0]).toMatchObject({ role: "object", text: count });
     expect(args[1]).toMatchObject({ role: "time", text: time });
@@ -214,6 +217,16 @@ it.each([
   [lead + "repeat ", "2", "twice every morning", "PRN", "object", true],
   [lead + "retake ", "2 tablets", "twice every morning", "PRN", "amount", true],
   [lead + "retake ", "2 tablets", "twice every night", "PRN", "object", false],
+  [lead + "retake ", "2 tablets", "twice every morning and evening", "PRN", "object", false],
+  [lead + "retake ", "2 tablets", "twice every morning or evening", "PRN", "object", false],
+  [lead + "retake ", "2 tablets", "twice every morning and evening", "for pain", "object", false],
+  [lead + "retake ", "2 tablets", "twice every monday and friday", "PRN", "amount", true],
+  [lead + "retake ", "2 tablets", "twice every monday", "PRN", "object", false],
+  [lead + "repeat ", "2 tablets", "twice every morning and evening", "for 3 days PRN", "amount", true],
+  [lead + "repeat ", "2 tablets", "twice every monday", "PRN", "amount", true],
+  [lead + "repeat ", "2 blood tests", "twice every morning and evening", "PRN", "object", false],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 เม็ด", "2 ครั้ง ทุกเช้าและเย็น", "PRN", "amount", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 เม็ด", "2 ครั้ง ทุกวันจันทร์และวันศุกร์", "PRN", "amount", true],
   ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 เม็ด", "2 ครั้ง ทุกเช้า", "PRN", "amount", true]
 ] as const)("keeps the count and event on the indicated action in %s%s %s %s", (start, object, time, tail, role, open) => {
   const source = start + object + " " + time + " " + tail;
@@ -227,6 +240,7 @@ it.each([
     expect(row.asNeeded).toBeFalsy();
     expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
     expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(row.schedule?.recurrence?.frequency).toBeUndefined();
     const args = row.syntax!.instructionGraph!.actions[0].args;
     // A procedural provider binds its accepted Amount after Time.
     const amountLast = options?.instructionActionMap.retake.acceptsAmount;
@@ -310,5 +324,54 @@ it("preserves a registered procedure whose entire name reads as an occurrence an
     expect(row.asNeeded).toBeFalsy();
     expect(nextDueDoses(dosage, query)).toEqual([immediate]);
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it("keeps the clock with a counted procedural position without licensing a dose", () => {
+  const options = { instructionActionMap: { retake: { ...retake, acceptsAmount: false } } };
+  for (const dosage of views(lead + "retake 2 tablets twice every morning at 08:00 PRN", options)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.syntax!.instructionGraph!.actions[0].args).toMatchObject([
+      { role: "object", text: "2 tablets" }, { role: "time", text: "twice every morning" },
+      { role: "time", normalized: "08:00:00" }, { role: "manner", text: "PRN" }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it.each(["twice every morning and evening", "morning and evening", "morning at 08:00"])(
+  "respects the registered name %s within a counted position", name => {
+    const options = { instructionConceptMap: {
+      [name]: { role: AdviceArgumentRole.Object, code: "check", display: "special check" }
+    } };
+    const nominal = "2 tablets twice every " + (name.includes("08:00") ? name : "morning and evening") + " PRN";
+    for (const dosage of views(lead + "repeat " + nominal, options)) {
+      const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(row.asNeeded).toBeFalsy();
+      expect(row.syntax!.instructionGraph!.actions[0].args).toMatchObject([{ role: "object", text: nominal }]);
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+);
+
+it("requires a choice between two separately measured indicated repeats", () => {
+  const source = lead + "repeat 2 tablets twice every morning and evening PRN or repeat 1 tablet daily PRN";
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    for (const [i, time] of ["twice every morning and evening", "daily"].entries()) {
+      expect(rows[i].syntax!.instructionGraph!.actions[0].args).toMatchObject([
+        { role: "amount", quantity: { value: 2 - i, unit: "tab" } },
+        { role: "time", text: time }, { role: "manner", text: "PRN" }
+      ]);
+    }
+    const unresolved = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDoses(dosage, query)).toThrowError(unresolved);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(unresolved);
   }
 });
