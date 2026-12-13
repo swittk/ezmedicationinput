@@ -3450,9 +3450,15 @@ function scopeSynsem(
         const owner = selectWithholdingTarget(member, condition!.frames);
         // A conjunct can have its own weekday. Restore the calendar of
         // this actual nominal only, including when another has one too.
-        const calendar = owner?.target.dose && prior?.members
-          ? prior.members.find(item => item.dose === owner.target.dose &&
-            equalStructuredValues(item.sourceActionRanges, owner.target.sourceActionRanges)) : prior;
+        let calendar = prior;
+        if (owner?.target.dose && prior?.members) {
+          // An open weekday list and its completed form can refer to
+          // the same action. Neither is an independent second selector.
+          const matching = prior.members.filter(item => item.dose === owner.target.dose &&
+            equalStructuredValues(item.sourceActionRanges, owner.target.sourceActionRanges));
+          if (matching.length !== 1) return owner;
+          calendar = matching[0];
+        }
         if (!owner || !calendar?.excludedWeekdays?.length || owner.target.dose !== calendar.dose ||
             !equalStructuredValues(calendar.sourceActionRanges, owner.target.sourceActionRanges)) return owner;
         if (!calendar.dose) {
