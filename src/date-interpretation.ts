@@ -28,6 +28,8 @@ export interface MedicationDateListMatch {
   sourceText: string;
   /** True when medication syntax explicitly introduced the date relation (for example `until` or `วันที่`). */
   explicitLead?: boolean;
+  /** Span of the complete disjunction when this event is a coordinated operand. */
+  eventChoice?: { start: number; end: number };
   relation: MedicationDateRelation;
   events: CanonicalCalendarEventExpr[];
   unresolved: boolean;
@@ -57,6 +59,8 @@ export interface MedicationDateLexicalFeatures {
   yearfulList: string;
   listScans: readonly [RegExp, RegExp];
   licensedListScan: RegExp;
+  choiceLeadScan?: RegExp;
+  choiceMember?: RegExp;
   leadPrefix: RegExp;
   leadListAnchored: RegExp;
   listAnchored: RegExp;
@@ -105,6 +109,8 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   // member's named month. Never look for bare numbers in a free scan
   // where they could be quantities, clock components or fractions.
   const SHARED_MONTH = String.raw`(?:\d{1,2}(?!\d)${DATE_LIST_SEPARATOR_SOURCE})+(?:${TEXTUAL_DMY_DATE_SOURCE}|${YEARLESS_DMY}${YEARLESS_SUFFIX})`;
+  const CHOICE_ELEMENT = String.raw`(?:${TEXTUAL_DATE_SOURCE}|\d{1,2}(?!\d))`;
+  const CHOICE_MEMBER = `${CHOICE_ELEMENT}(?:${DATE_LIST_SEPARATOR_SOURCE}${CHOICE_ELEMENT})*`;
   const LED_DATE_LIST = `(?:${CALENDAR_DATE_SOURCE}|${SHARED_MONTH})${DATE_LIST_TAIL}`;
   const UNANCHORED_YEARFUL_DATE_LIST_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${YEARFUL_SLASH_DATE_SOURCE}|${YEARFUL_TEXTUAL_DATE_SOURCE})(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
   const DATE_EVENT_LEAD_SOURCE = dateLexicon.eventLead;
@@ -179,6 +185,8 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
       new RegExp(`(${DATE_RELATION_LEAD_SOURCE})(${LED_DATE_LIST})`, "giu"),
       new RegExp(`(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "giu")
     ],
+    choiceLeadScan: new RegExp(`(${DATE_RELATION_LEAD_SOURCE})(${LED_DATE_LIST}|${CHOICE_MEMBER})`, "giu"),
+    choiceMember: new RegExp(`(${DATE_RELATION_LEAD_SOURCE})?(${CHOICE_MEMBER})`, "iuy"),
     licensedListScan: new RegExp(`(${DATE_LIST_SOURCE})`, "giu"),
     leadPrefix: new RegExp(`^${DATE_LEAD_REQUIRED_SOURCE}`, "iu"),
     leadListAnchored: new RegExp(`^(${DATE_RELATION_LEAD_SOURCE})(${LED_DATE_LIST})`, "iu"),
@@ -605,6 +613,68 @@ function resolveDatePart(
   return candidates[0];
 }
 
+function resolveDateParts(parts: NumericDatePart[], locale: string, options?: ParseOptions) {
+  const resolved = parts.map(part => part.month === undefined
+    ? undefined : resolveDatePart(part, undefined, locale, options));
+  // Resolve each coordinated group against its own following month
+  // in one pass. An invalid donor also invalidates its bare days.
+  let donor: CanonicalCalendarEventExpr | undefined;
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const part = parts[index];
+    if (part.month !== undefined) donor = resolved[index];
+    else resolved[index] = resolveDatePart(part, donor, locale, options);
+  }
+  return resolved;
+}
+
+// A disjunction coordinates separate events. Share a named month or
+// year across its members, but leave every connector available to the
+// native alternative construction. A bare final number is never a date.
+function eventAlternatives(
+  input: string, start: number, leadLength: number, lexicon: MedicationDateLexicalFeatures,
+  locale: string, options: ParseOptions | undefined, alternatives: ReadonlyMap<number, number>
+): MedicationDateListMatch[] | undefined {
+  if (!lexicon.choiceMember) return undefined;
+  const starts: number[] = [];
+  let cursor = start + leadLength, end = cursor;
+  for (;;) {
+    lexicon.choiceMember.lastIndex = cursor;
+    const member = lexicon.choiceMember.exec(input);
+    if (!member) break;
+    const lead = matchedDateRelationLead(member, lexicon, !!member[1]);
+    if (lead.relation !== "event") break;
+    starts.push(cursor);
+    cursor = lexicon.choiceMember.lastIndex;
+    end = cursor;
+    const next = alternatives.get(cursor);
+    if (next === undefined) break;
+    cursor = next;
+  }
+  if (starts.length < 2) return undefined;
+  const { parts, effectiveEnd } = parseStructuralParts(input.slice(starts[0], end), lexicon);
+  if (starts[0] + effectiveEnd <= starts[1]) return undefined;
+  const resolved = resolveDateParts(parts, locale, options);
+  const result: MedicationDateListMatch[] = [];
+  // A member can itself be a list. Keep its conjunction intact,
+  // and stop at the resolver's last date before an unrelated dose.
+  let index = 0;
+  for (let i = 0; i < starts.length && index < parts.length; i++) {
+    const from = i ? starts[i] : start, limit = starts[i + 1] ?? end;
+    const explicitLead = starts[0] + parts[index].start > from;
+    const events: CanonicalCalendarEventExpr[] = [];
+    let unresolved = false;
+    while (index < parts.length && starts[0] + parts[index].start < limit) {
+      const event = resolved[index++];
+      if (event) events.push(event);
+      else unresolved = true;
+    }
+    const to = starts[0] + parts[index - 1].end;
+    result.push({ start: from, end: to, sourceText: input.slice(from, to), relation: "event",
+      explicitLead, events: unresolved ? [] : events, unresolved });
+  }
+  return result;
+}
+
 function parseMatchedDateList(
   input: string,
   start: number,
@@ -618,18 +688,8 @@ function parseMatchedDateList(
   const structural = parseStructuralParts(listText, lexicon);
   if (!structural.parts.length || structural.effectiveEnd <= 0) return undefined;
 
-  const effectiveListText = listText.slice(0, structural.effectiveEnd);
   const events: CanonicalCalendarEventExpr[] = [];
-  const resolved = structural.parts.map(part => part.month === undefined
-    ? undefined : resolveDatePart(part, undefined, locale, options));
-  // Resolve each coordinated group against its own following month
-  // in one pass. An invalid donor also invalidates its bare days.
-  let donor: CanonicalCalendarEventExpr | undefined;
-  for (let index = structural.parts.length - 1; index >= 0; index--) {
-    const part = structural.parts[index];
-    if (part.month !== undefined) donor = resolved[index];
-    else resolved[index] = resolveDatePart(part, donor, locale, options);
-  }
+  const resolved = resolveDateParts(structural.parts, locale, options);
   for (const event of resolved) {
     if (!event) {
       return {
@@ -662,11 +722,20 @@ export function findMedicationDateListSpans(
   options?: ParseOptions,
   licensedDateContext = false
 ): MedicationDateListMatch[] {
+  return scanMedicationDateListSpans(input, options, licensedDateContext);
+}
+
+export function scanMedicationDateListSpans(
+  input: string, options: ParseOptions | undefined, licensedDateContext: boolean,
+  alternativeEdges?: () => ReadonlyMap<number, number>
+): MedicationDateListMatch[] {
   const locale = effectiveLocale(input, options), lexicon = dateLexicalFeatures(locale);
   if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
-  const patterns = licensedDateContext ? [lexicon.listScans[0], lexicon.licensedListScan] : lexicon.listScans;
+  const edges = alternativeEdges?.();
+  const led = edges?.size && lexicon.choiceLeadScan ? lexicon.choiceLeadScan : lexicon.listScans[0];
+  const patterns = [led, licensedDateContext ? lexicon.licensedListScan : lexicon.listScans[1]];
   for (const pattern of patterns) {
     for (let cursor = 0; cursor <= input.length;) {
       pattern.lastIndex = cursor;
@@ -674,8 +743,16 @@ export function findMedicationDateListSpans(
       if (!match) break;
       // Keep this scan's position before invoking registered date resolvers.
       cursor = pattern.lastIndex + (match[0].length === 0 ? 1 : 0);
-      const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale,
-        matchedDateRelationLead(match, lexicon, pattern === lexicon.listScans[0]));
+      const lead = matchedDateRelationLead(match, lexicon, pattern === led);
+      if (edges && lead.length && lead.relation === "event" && edges.has(cursor)) {
+        const members = eventAlternatives(input, match.index, lead.length, lexicon, locale, options, edges);
+        if (members) {
+          for (const member of members) output.push(member);
+          cursor = members[members.length - 1].end;
+          continue;
+        }
+      }
+      const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale, lead);
       if (parsed) {
         const key = `${parsed.start}:${parsed.end}`;
         if (!seen.has(key)) {
@@ -691,7 +768,37 @@ export function findMedicationDateListSpans(
   const maximal:MedicationDateListMatch[]=[];
   let greatestEnd=-1;
   for(const span of output){if(span.end<=greatestEnd)continue;maximal.push(span);greatestEnd=span.end;}
-  return maximal;
+  if (!edges?.size) return maximal;
+  // A schedule selects individual alternatives. A dependent Time
+  // selects the entire constituent. No part of an invalid choice
+  // supplies an executable subset.
+  const grouped: MedicationDateListMatch[] = [];
+  for (let i = 0; i < maximal.length; i++) {
+    const first = maximal[i];
+    grouped.push(first);
+    if (!first.explicitLead || first.relation !== "event") continue;
+    let j = i, invalid = first.unresolved;
+    while (j + 1 < maximal.length && maximal[j + 1].relation === "event" &&
+        edges.get(maximal[j].end) === maximal[j + 1].start) {
+      j++;
+      if (maximal[j].unresolved) invalid = true;
+    }
+    if (j === i) continue;
+    const start = first.start, end = maximal[j].end;
+    if (invalid) {
+      grouped[grouped.length - 1] = { ...first, end, sourceText: input.slice(start, end),
+        events: [], unresolved: true };
+    } else {
+      const choice = { start, end };
+      first.eventChoice = choice;
+      for (let k = i + 1; k <= j; k++) {
+        maximal[k].eventChoice = choice;
+        grouped.push(maximal[k]);
+      }
+    }
+    i = j;
+  }
+  return grouped;
 }
 
 /** Resolve a date list beginning exactly at the supplied source offset. */

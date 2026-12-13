@@ -3816,6 +3816,55 @@ function closeGovernedAmountHead(
   return selected && closed(selected) ? changedMember(target, synsem, selected) : undefined;
 }
 
+/** Only the dates vary inside a governed event disjunction. Select
+ * the adjacent operands by their lexical dates and shared Dose.
+ * An earlier independent dose stays outside the choice. */
+function dateAlternativeDomain(
+  left: HpsgUtteranceMember[], right: HpsgUtteranceMember[], connector: TextRange, context: HpsgClauseContext
+): { first: number; last: number } | undefined {
+  const prior = left[left.length - 1], dose = prior.synsem.head.dose;
+  if (!dose || dose.actionBinding?.preparation || !prior.synsem.head.schedule?.calendarEvents ||
+      !right[0].synsem.head.schedule?.calendarEvents || dose.attachmentClass === "procedure") return;
+  const range = context.dateSpans.find(date => date.eventChoice &&
+    date.end <= connector.start && date.eventChoice.end > connector.end)?.eventChoice;
+  if (!range) return;
+  const { start, end } = range;
+  const binding = dose.actionBinding;
+  // Selecting different Time arguments can refine the same Action
+  // into distinct frames. Keep the original predicate and Amount.
+  function operand(item: HpsgUtteranceMember) {
+    const s = item.synsem, schedule = s.head.schedule;
+    const other = s.head.dose?.actionBinding;
+    const shared = dose === s.head.dose || binding && other && binding.argument === other.argument &&
+      selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(other.administration ?? other.frame);
+    return shared && schedule?.calendarEvents?.length && schedule.attachmentClass !== "procedure" &&
+      schedule.sourceRanges?.some(r => r.start >= start && r.end <= end);
+  }
+  if (!operand(prior) || !operand(right[0])) return;
+  let first = left.length - 1, last = 0;
+  while (first && operand(left[first - 1])) first--;
+  while (last + 1 < right.length && operand(right[last + 1])) last++;
+  const head = left[first], tail = right[last];
+  // Both prefix and suffix modify the same selected predicate.
+  // Preserve actual schedule evidence and existing local arguments.
+  function qualify(item: HpsgUtteranceMember) {
+    for (const donor of [head, tail]) {
+      if (donor === item) continue;
+      item = shareSchedule(item, donor, CADENCE, context);
+      item = shareSchedule(item, donor, CONTINUATION_TIME, context);
+      const prn = donor.synsem.valence.prn;
+      if (prn?.enabled && !item.synsem.valence.prn && !item.synsem.valence.instructionCondition &&
+          prn.sourceRange && (prn.sourceRange.start >= end || prn.sourceRange.end <= start)) {
+        item = changedMember(item, { ...item.synsem, valence: { ...item.synsem.valence, prn } });
+      }
+    }
+    return item;
+  }
+  for (let i = first; i < left.length; i++) left[i] = qualify(left[i]);
+  for (let i = 0; i <= last; i++) right[i] = qualify(right[i]);
+  return { first, last };
+}
+
 /** A disjunctive Time complement reuses the actual selected head and Amount.
  * Its own Clock or Event replaces the other branch's Time arguments. */
 function shareAlternativeTime(
@@ -13051,22 +13100,25 @@ function join(
     rightMembers[0] = makeBranchMember(rightMembers[0], false, predecessor.choice.groupId, predecessor.choice.branchId);
   }
   if (connective.kind === "alternative") {
+    const dates = !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
+      dateAlternativeDomain(leftMembers, rightMembers, connective.sourceRange, context);
+    const first = dates ? dates.first : 0;
     let flatLeft = !condition && (a.kind === "alternative" || extension && !!siteDonor.choice);
     if (flatLeft) {
-      for (let i = 0; i < a.members.length; i++) if (!a.members[i].choice) { flatLeft = false; break; }
+      for (let i = first; i < a.members.length; i++) if (!a.members[i].choice) { flatLeft = false; break; }
     }
     const groupId = condition ? "choice-" + condition.sourceStart
-      : continuedAlternative?.alternativeGroup ?? (flatLeft ? a.members[0].choice!.groupId : "choice-" + connective.sourceRange.start);
-    const leftBranch = "branch-" + (condition?.antecedent?.targetStart ?? a.members[0].sourceRange.start);
+      : continuedAlternative?.alternativeGroup ?? (flatLeft ? a.members[first].choice!.groupId : "choice-" + connective.sourceRange.start);
+    const leftBranch = "branch-" + (condition?.antecedent?.targetStart ?? a.members[first].sourceRange.start);
     const rightBranch = "branch-" + successor.sourceRange.start;
     const flattenLeft = flatLeft || Boolean(continuedAlternative);
-    for (let index = 0; index < leftMembers.length; index++) {
+    for (let index = first; index < leftMembers.length; index++) {
       if (condition && !ownsAntecedent(leftMembers[index], condition) ||
           !condition && continuedAlternative && leftMembers[index].choice?.groupId !== groupId) continue;
       if (!concurrentWithholding)
         leftMembers[index] = makeBranchMember(leftMembers[index], flattenLeft, groupId, leftBranch);
     }
-    const end = condition ? alternateDomainEnd(b) : b.members.length - 1;
+    const end = condition ? alternateDomainEnd(b) : dates ? dates.last : b.members.length - 1;
     const flattenRight = b.kind === "alternative";
     for (let index = 0; index <= end; index++) {
       if (!concurrentWithholding)

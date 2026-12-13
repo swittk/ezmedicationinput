@@ -2264,7 +2264,8 @@ function repeatTimingComplement(
 function repeatDateAt(parts: Lexeme[], start: number, limit: number,
   date: MedicationDateListMatch | undefined, input: string, options?: ParseOptions) {
   if (date) {
-    const end = partIndexAfterAbsoluteSourceEnd(parts, date.end, 0, start);
+    if (date.eventChoice && date.eventChoice.start !== date.start) return;
+    const end = partIndexAfterAbsoluteSourceEnd(parts, date.eventChoice?.end ?? date.end, 0, start);
     if (!end || end > limit || end === limit && !date.unresolved) return;
     // The same lead can govern a registered Object. Its complete
     // name takes priority over date morphology inside that name.
@@ -2273,7 +2274,9 @@ function repeatDateAt(parts: Lexeme[], start: number, limit: number,
     const text = sourceFor(parts, start, end, input), span = rangeFor(parts, start, end, 0);
     // The lead licenses a temporal complement even when no calendar
     // value can be resolved. Preserve only the authored restriction.
-    if (date.unresolved) {
+    // An alternative is one local temporal qualification, never a
+    // positive list of all possible dates or just its first member.
+    if (date.unresolved || date.eventChoice) {
       if (!date.explicitLead) return;
       const arg: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true, text, span };
       return { end, arg };
@@ -2307,7 +2310,7 @@ function indicatedRepeatTiming(
     // executable reading. Its restriction binds the same action.
     if (!calendar && dates) {
       const candidate = dates.get(parts[end].sourceStart);
-      if (candidate?.unresolved && candidate.explicitLead) {
+      if (candidate?.explicitLead && (candidate.unresolved || candidate.eventChoice)) {
         const retained = repeatDateAt(parts, end, limit, candidate, input, options);
         if (!retained) return;
         calendar = retained.arg;
@@ -7972,7 +7975,8 @@ export function instructionActionLexicalCandidates(
       if (dates && definition.semanticClass === "repeat") {
         const date = dates.get(parts[end].sourceStart);
         if (date && (date.explicitLead || date.events.length)) {
-          while (end < parts.length && parts[end].sourceStart < date.end) end++;
+          const until = date.eventChoice?.end ?? date.end;
+          while (end < parts.length && parts[end].sourceStart < until) end++;
           continue;
         }
       }

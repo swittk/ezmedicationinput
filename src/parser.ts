@@ -6,7 +6,8 @@ import { parseHpsgClause } from "./hpsg/clause-parser";
 import { projectHpsgSignToState } from "./hpsg/projection";
 import type { HpsgSign } from "./hpsg/signature";
 import type { HpsgClauseContext } from "./hpsg/rule-context";
-import { findMedicationDateListSpans } from "./date-interpretation";
+import { scanMedicationDateListSpans } from "./date-interpretation";
+import { coordinationConnectorKind } from "./hpsg/lexical-classes";
 import { buildTranslationPrimitiveElement } from "./fhir-translations";
 import { lexInput } from "./lexer/lex";
 import type { LexToken } from "./lexer/token-types";
@@ -455,7 +456,15 @@ function parseTypedClauseSign(
     tokens: state.tokens,
     rawTokens,
     options,
-    dateSpans: findMedicationDateListSpans(state.input, options),
+    dateSpans: scanMedicationDateListSpans(state.input, options, false, () => {
+      const edges = new Map<number, number>(), tokens = state.tokens;
+      for (let i = 1; i + 1 < tokens.length; i++) {
+        if (coordinationConnectorKind(tokens[i].original) !== "disjunction") continue;
+        const from = tokens[i - 1].sourceEnd, to = tokens[i + 1].sourceStart;
+        if (coordinationConnectorKind(state.input.slice(from, to)) === "disjunction") edges.set(from, to);
+      }
+      return edges;
+    }),
     limit: state.tokens.length,
     clinicalCache: {},
     inheritedAdministration,
