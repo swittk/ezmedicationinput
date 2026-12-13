@@ -17,7 +17,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { bareEventTime, selectedActionLink, sharedProhibitionAmount, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
@@ -3416,8 +3416,14 @@ function scopeSynsem(
         const member = selected[index];
         // A condition can discharge an unresolved position only when
         // the warning does not apply. Keep the temporal selector live.
-        if (!member.target.incompleteClockWindow && !alternatives?.has(selectedActionOrigin(member.frame))) continue;
-        const unresolved = { ...member.target, allocationUnresolved: true as const };
+        const window = member.clockWindowRange;
+        const pending = member.target.incompleteClockWindow || window && member.target.dose &&
+          (measuredPendingWindow(member) || measuredPendingWindow(member, member.frame.args.filter(argument =>
+            argument.role === AdviceArgumentRole.Time && argument.span &&
+            (argument.span.end <= window.start || window.end <= argument.span.start))));
+        if (!pending && !alternatives?.has(selectedActionOrigin(member.frame))) continue;
+        const unresolved = { ...member.target, allocationUnresolved: true as const,
+          ...(pending ? { incompleteClockWindow: true as const } : {}) };
         if (unresolved.members) unresolved.members = unresolved.members.map(part =>
           ({ ...part, allocationUnresolved: true }));
         selected[index] = { ...member, target: unresolved };
@@ -10696,6 +10702,17 @@ function finalizeCombinedSynsem(
   }
   if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)
     synsem = extendGuardedEvent(synsem, context);
+  // A postfix indication provisionally bound on an affirmative daughter
+  // cannot survive as an independent PRN after the same occurrence acquires
+  // shared negation. The predicate closes on the signed coordination.
+  const boundIndication = synsem.valence.prn?.sourceRange;
+  if (boundIndication && synsem.valence.instructionConditionAntecedents?.length) {
+    const owner = sharedProhibitionAmount(synsem);
+    if (owner && synsem.valence.instructionConditionAntecedents.some(guard =>
+        guard.prnReading && guard.targetEnd <= guard.sourceStart &&
+        guard.sourceStart === boundIndication.start && guard.sourceEnd === boundIndication.end &&
+        guard.frames.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(owner)))) return undefined;
+  }
   // The right directive can inherit its negative solely from the
   // selected coordination. Its recurrence may attach before or after
   // that boundary, but neither order licenses a positive Dose.

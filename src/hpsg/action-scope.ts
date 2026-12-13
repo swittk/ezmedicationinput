@@ -24,6 +24,28 @@ export function selectedActionLink(synsem: HpsgSynsem, left: AdviceFrame, right:
   }
 }
 
+/** The last Amount remains a complement of the negative directive.
+ * A predicate can select the complete signed list without sharing that
+ * Amount across its members or authorizing a separate administration. */
+export function sharedProhibitionAmount(
+  target: HpsgSynsem, frames = target.valence.instructionActions
+): AdviceFrame | undefined {
+  const dose = target.head.dose, binding = dose?.actionBinding;
+  if (!dose || !binding || dose.attachmentClass !== "procedure" || !frames || frames.length < 2) return undefined;
+  const owner = frames[frames.length - 1];
+  if (owner !== binding.frame || owner.polaritySource !== "shared" ||
+      owner.args.indexOf(binding.argument) < 0 ||
+      !target.valence.instructionAmounts?.some(amount => amount.dose === dose)) return undefined;
+  for (let i = 0; i < frames.length; ++i) {
+    if (frames[i].polarity !== AdvicePolarity.Negate) return undefined;
+    if (i) {
+      const link = selectedActionLink(target, frames[i - 1], frames[i]);
+      if (!link || link.implicit || link.coordination !== "disjunction") return undefined;
+    }
+  }
+  return owner;
+}
+
 /** A complete affirmative Repeat with an elapsed complement. Its
  * direct nominal may be a measured Amount or a procedure Object. */
 export function elapsedRepeatHead(first: AdviceFrame): boolean {
@@ -2508,7 +2530,8 @@ export function selectedInstructionCondition(
   // procedure cannot make that amount part of its own postfix condition.
   const administration = !opaqueTarget && conditionTargetIsAdministration(
     targetSign.synsem, frames, daughter.sourceEnd <= first.sourceStart, daughter);
-  if (binding && !administration && frames.some(frame => selectedActionOrigin(frame) !==
+  if (binding && !administration && !sharedProhibitionAmount(targetSign.synsem, frames) &&
+      frames.some(frame => selectedActionOrigin(frame) !==
       selectedActionOrigin(binding.administration ?? binding.frame) &&
       !targetSign.synsem.valence.instructionReferences?.some(reference =>
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return undefined;

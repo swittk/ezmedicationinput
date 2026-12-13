@@ -5541,7 +5541,11 @@ function conditionalTargetDaughter(
     eventSelections,
     clinicalAdjunct: { ...clinical, condition: undefined, calendarDayCondition: undefined, withholding: undefined,
       conditionTarget: bounded || (unresolved && !incompatible) ? { ...pending, condition: clinical.condition,
-        ...(bounded ? { durationBounded: true as const } : {}), allocationUnresolved: true } : undefined }
+        ...(bounded ? { durationBounded: true as const } : {}),
+        // The incomplete interval remains bound to one selector. The
+        // common condition governs whether the recipient needs allocation.
+        ...(targets.some(t => t.incompleteClockWindow) ? { incompleteClockWindow: true as const } : {}),
+        allocationUnresolved: true } : undefined }
   } };
 }
 
@@ -14330,6 +14334,33 @@ function extendCore(
   }
   let measuredOwner = distribute && (entirePhrase || sharedProhibition(adjunct))
     ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined;
+  // A measured prohibition may name two quantities, only one of which
+  // belongs to a standing order. Bind its open interval only on a unique
+  // recipient, retaining disjoint directives as local warning text.
+  let disjointAmounts = false;
+  if (conditionalTargets?.some(t => t.incompleteClockWindow) && conditionalTargets.length > 1 &&
+      conditionalTargets.every(t => t.dose) && measuredOwner === undefined) {
+    let certain = true, recipient: number | undefined;
+    for (let i = domainStart; i <= domainEnd && certain; i++) {
+      const item = value.members[i], dose = item.synsem.head.dose;
+      if (item.choice || !dose?.actionBinding || dose.attachmentClass === "procedure") {
+        certain = false;
+        break;
+      }
+      for (const selector of conditionalTargets) {
+        const match = sameScalarTargetDose(selector.dose!, dose);
+        if (match === undefined || match && recipient !== undefined && recipient !== i) {
+          certain = false;
+          break;
+        }
+        if (match) recipient = i;
+      }
+    }
+    if (certain) {
+      disjointAmounts = recipient === undefined;
+      measuredOwner = recipient;
+    }
+  }
   // The actual weekday and position can select one measured recipient
   // inside the choice. Only that branch owns the complete warning.
   const selectedDay = eventTargets?.length === 1 && targets?.length === 1 &&
@@ -14499,6 +14530,7 @@ function extendCore(
       if (!incompatible) break;
     }
   }
+  if (disjointAmounts) incompatible = true;
   const shareManner = conditionalTargets && independentAdministrationManner(adjunct.synsem);
   // A complete bound that fills the adjacent selected Action's actual
   // argument is local to that occurrence. Equal values on another member
