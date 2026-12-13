@@ -6,7 +6,7 @@ import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
 import { repeatCadenceAdjunct, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
-import { relationHasGrammarFeature } from "../relation-terminology";
+import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
 import { composeAdministrationTechnique } from "./administration-technique";
@@ -31,7 +31,7 @@ import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-sit
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
 import { targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, normalizeTokenLower, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -4037,6 +4037,44 @@ function explicitMeasuredRestriction(s: HpsgSynsem, frame: AdviceFrame, complete
       a.span?.start === member.clockWindowRange.start && a.span.end === member.clockWindowRange.end);
 }
 
+/** A selected Activity prohibition may be directed at the activity itself
+ * or coordinated under an explicit negative. A clock on that occurrence
+ * cannot select a position on an earlier medication. */
+function signedActivity(s: HpsgSynsem, frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "activity" && frame.polarity === AdvicePolarity.Negate &&
+    !frame.modality && !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
+    !!s.valence.instructionDirectives?.some(d => d.frame === frame && !d.dependent &&
+      (d.explicit || frame.polaritySource === "shared"));
+}
+
+/** A separate Activity prohibition cannot add a new clock or cadence to
+ * an earlier scheduled dose or create a dose of its own. The same local
+ * obligation survives when a closing condition owns the outer phrase. */
+export function displacedActivitySchedule(s: HpsgSynsem, tokens: HpsgSign["tokens"]): boolean {
+  const schedule = s.head.schedule, ranges = schedule?.sourceRanges;
+  if (schedule?.unresolvedClock || !ranges?.length) return false;
+  return !!s.valence.instructionActions?.some(frame => {
+    if (!signedActivity(s, frame) ||
+        s.head.dose && !ranges.some(range => range.end <= frame.span.start)) return false;
+    // A relative Clock can close over the cadence before its Action is
+    // coordinated. That intervening daughter still needs a local owner.
+    if (!frame.args.some(isCadenceArgument) && frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+        arg.span && (arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.Before) &&
+        ranges.some(range => frame.span.start < range.start && range.end <= arg.span!.start))) return true;
+    const next = tokens.find(token => token.sourceStart >= frame.span.end);
+    if (!next) return false;
+    if (frame.args.some(isCadenceArgument) && s.valence.temporal?.clocks?.some(clock =>
+        !clock.owner && clock.sourceRange.start === next.sourceStart &&
+        (clock.relation === AdviceRelation.After || clock.relation === AdviceRelation.Before))) return true;
+    if (ranges.some(range => range.start === next.sourceStart))
+      return !!(schedule?.frequency || schedule?.clockWindow || schedule?.dayOfWeek || schedule?.timeOfDay);
+    // A clock or weekday can carry a registered governor separately.
+    return !!(schedule?.dayOfWeek?.length && resolveAdviceRelationSurface(normalizeTokenLower(next)) === AdviceRelation.On ||
+      schedule?.timeOfDay?.length && CLOCK_LEAD_TOKENS.has(next.canonical ?? next.lower)) &&
+      ranges.some(range => range.start === tokens[next.index + 1]?.sourceStart);
+  });
+}
+
 /** A signed measured Action can carry its weekday and interval as
  * separate Time daughters. Neither a larger calendar phrase nor a
  * subsequent guard may project the interval across its actual owner. */
@@ -4189,7 +4227,11 @@ function selectedActionCalendarDaughters(
     const covered = directHead && directHead.span.end === calendarSign.tokens[calendarSign.tokens.length - 1]?.sourceEnd &&
       target.valence.temporal?.constraints?.some(day => day.owner === directHead &&
         day.selectedScope === "procedure" && day.value.dayOfWeek?.length && day.sourceRange.end <= last.sourceEnd);
-    const intervalOwner = owner ?? (directHead && (covered ||
+    const activity = schedule?.clockWindow && targetSign.span.end === calendarSign.span.start &&
+      !calendar.head.method && !calendar.head.dose && !calendar.valence.instructionActions?.length
+      ? target.valence.instructionActions?.find(frame => frame.span.end === last.sourceEnd &&
+        frame.args.some(isCadenceArgument) && signedActivity(target, frame)) : undefined;
+    const intervalOwner = owner ?? activity ?? (directHead && (covered ||
       directHead.span.end === last.sourceEnd && directHead.args.some(isCadenceArgument)) ? directHead : undefined);
     // A single ClockWindow already contains both endpoints. Its
     // lexical daughter owns the range and supplies the full Time.
@@ -4221,18 +4263,30 @@ function selectedActionCalendarDaughters(
           frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
           frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
             d.frame === frame && !d.dependent &&
-            (d.activityForm !== "nonfinite" || signedActionAmount(target, frame)))
+            (d.activityForm !== "nonfinite" || signedActionAmount(target, frame) || signedActivity(target, frame)))
         : (temporal?.clocks?.length || eventPoint) && (frame.span.end === last.sourceEnd ||
           pointGuard?.sourceEnd === last.sourceEnd) && timedProcedurePoint(frame, target)) : undefined;
     // A calendar and its own exact clock restrict the same occurrences.
     // Their calendar must close before either is made a dose selector.
     const clock = edge && temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
-    const anchored = clock && !clock.owner && !clock.relation && clock.arguments?.length &&
-      clock.arguments.length === clock.values.length && equalStructuredValues(schedule?.timeOfDay, clock.values) &&
+    // A bare Before/After clock restricts only the actual Activity.
+    // Keep its selected governor on the Time rather than call it a point.
+    const direction = edge && clock && signedActivity(target, edge) &&
+      (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After)
+      ? clock.relation : undefined;
+    // A measured offset is a Time daughter with no separate schedule.
+    // Its lexical argument owns the amount and both relation and clock.
+    const measuredPoint = direction && !schedule?.timeOfDay && weekdays &&
+      clock?.arguments?.length === 1 && clock.arguments[0].quantity &&
+      clock.arguments[0].span?.start === clock.sourceRange.start &&
+      clock.arguments[0].span.end === clock.sourceRange.end;
+    const anchored = clock && !clock.owner && (!clock.relation || direction) && clock.arguments?.length &&
+      clock.arguments.length === clock.values.length && (measuredPoint || equalStructuredValues(schedule?.timeOfDay, clock.values)) &&
       clock.arguments.every((point, i) => point.role === AdviceArgumentRole.Time &&
-        point.relation === AdviceRelation.On && point.normalized === clock.values[i] && point.span &&
+        point.relation === (direction ?? AdviceRelation.On) && point.normalized === clock.values[i] && point.span &&
         clock.sourceRange.start <= point.span.start && point.span.end <= clock.sourceRange.end) &&
-      schedule?.sourceRanges?.some(range => range.start === clock.sourceRange.start && range.end === clock.sourceRange.end) &&
+      schedule && (measuredPoint || schedule.sourceRanges?.some(range =>
+        range.start === clock.sourceRange.start && range.end === clock.sourceRange.end)) &&
       Object.keys(schedule).every(key => key === "sourceRanges" || key === "dayOfWeek" ||
         key === "attachmentClass" || key === "timeOfDay" || key === "calendarEvents" ||
         key === "boundsStart" || key === "boundsEnd")
@@ -4700,7 +4754,7 @@ function selectedActionCalendarDaughters(
           if (frames.length === 1 && frames[0] === value.frames[0]) return value;
           return { ...value, frames };
         }) } },
-      calendar: window
+      calendar: window && !activity
         ? { ...calendar, valence: { ...calendar.valence, temporal: { ...temporal,
           constraints: [{ ...window, owner: frame, selectedScope: "procedure" as const }] } } }
         : timeRange || restricted && !measured
@@ -10572,7 +10626,7 @@ function finalizeCombinedSynsem(
     // still licenses the cadence of its own signed occurrence.
     const measured = synsem.head.dose && signedActionAmount(synsem, owner, synsem.head.dose);
     const directive = synsem.valence.instructionDirectives?.find(d =>
-      d.frame === owner && !d.dependent && (d.activityForm !== "nonfinite" || measured));
+      d.frame === owner && !d.dependent && (d.activityForm !== "nonfinite" || measured || signedActivity(synsem, owner)));
     if (link && !link.implicit && directive && link.sourceRange.end <= owner.span.start &&
         !owner.args.some(isCadenceArgument) && owner.args.every(arg => !!arg.span)) {
       // A selected implicit delimiter closes the clause, outside
@@ -10597,6 +10651,8 @@ function finalizeCombinedSynsem(
       }
     }
   }
+  if (synsem.head.schedule && context.sourceTokens &&
+      displacedActivitySchedule(synsem, context.sourceTokens)) return undefined;
   const retained = synsem.valence.instructionActions;
   // A count local to a Repeat Object cannot be a second, unbound
   // Dose. A complete measured nominal stays open until its own
