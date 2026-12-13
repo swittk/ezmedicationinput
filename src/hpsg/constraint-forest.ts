@@ -86,7 +86,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
   admits?: (start: number, end: number) => boolean, deferredLeaves?: ReadonlySet<HpsgSign>,
-  relations?: ForestDaughterRelations<TContext>) {
+  relations?: ForestDaughterRelations<TContext>,
+  envelope?: { features: number; ownedSource: number }) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -196,10 +197,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       for (const neighbor of byEnd[current.start] ?? []) if (neighbor.id < current.id) pair(neighbor, current);
       for (const neighbor of byStart[current.end] ?? []) if (neighbor.id < current.id) pair(current, neighbor);
     }
-    const featureBound = (node: ConstraintNode) => production.ranking!.featureBound?.(node.active) ??
+    const originalFeatureBound = (node: ConstraintNode) => production.ranking!.featureBound?.(node.active) ??
       production.ranking!.memberCount(node.active) * features!;
+    const featureBound = (node: ConstraintNode) => Math.min(originalFeatureBound(node), envelope?.features ?? Infinity);
     const nodeOwnedSourceBound = production.ranking?.ownedSourceBound;
-    const familyOwnedSourceBound = production.ranking?.familyOwnedSourceBound?.(context, native, features);
+    const familyOwnedSourceBound = envelope?.ownedSource ?? production.ranking?.familyOwnedSourceBound?.(context, native, features);
     const ownedSourceBound = familyOwnedSourceBound === undefined ? nodeOwnedSourceBound
       : (active: HpsgActiveConstraint): number => {
         const bound = nodeOwnedSourceBound?.(active);

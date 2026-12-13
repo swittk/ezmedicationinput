@@ -1419,8 +1419,41 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
     return true;
   }
+  /** The admitted local origins exhaust the source. No later scope,
+   * lexical consumer or coarse feature allowance can create another slot. */
+  function fixedRankDaughters(signs: readonly HpsgSign[]): boolean {
+    if (!lexical || begin || intro || width || phases || partition || competing ||
+        signs.length !== members.length || signs.length < 2 ||
+        end < limit && (!starts[end]?.length ||
+          !starts[end]!.every(row => row.sign && terminalDelimiter(row.sign) && row.sign.span.end === limit)))
+      return false;
+    const owners = new Set<AdviceFrame>();
+    for (let i = 0; i < signs.length; i++) {
+      const sign = signs[i], { head, valence, cont } = sign.synsem, source = members[i];
+      if (sign.span.start !== source.start || sign.span.end !== source.end ||
+          sign.consumedTokenIndices.length !== source.end - source.start ||
+          source.openSite || source.antecedent || source.groupBound || source.sharedBound || source.prn ||
+          i > 0 && (!source.marker || source.link !== "alternative" && source.link !== "coordination")) return false;
+      const dose = head.dose, time = head.schedule, owner = valence.instructionActions?.[0];
+      if (!owner || valence.instructionActions?.length !== 1 || owner.polarity || owner.modality ||
+          !dose?.unit || !dose.actionBinding || dose.actionBinding.preparation ||
+          selectedActionOrigin(dose.actionBinding.frame) !== source.owner ||
+          selectedActionOrigin(owner) !== source.owner || owners.has(source.owner!) ||
+          head.method?.headClass !== "administration" || head.method.procedureHead || !head.route ||
+          !time?.timeOfDay?.length || time.timeOfDay.length !== 1 ||
+          Object.keys(time).some(key => key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass") ||
+          !valence.site || valence.site.coordination || valence.prn || valence.instructions?.length ||
+          valence.patientInstruction || valence.instructionCondition || valence.instructionWithholding?.some(h => !h.requiresNegation) ||
+          cont.clauseKind !== "administration" || cont.guard || cont.condition ||
+          cont.scopedAdministrations?.length || cont.clinicalAdjunct || cont.eventSelections?.length ||
+          cont.instructionRelationMarkers?.length || cont.regimenAdjustment || cont.utterance ||
+          sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+      owners.add(source.owner!);
+    }
+    return true;
+  }
   const domain = {
-    provisional: undefined as { signs: HpsgSign[]; supplies: typeof supplies; discard(): void } | undefined,
+    provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
       if (!closed) return;
       let root: HpsgSign | undefined;
@@ -1478,7 +1511,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         }
       }
       if (operands) {
-        domain.provisional = { signs: operands, supplies, discard() { domain.provisional = undefined; } };
+        domain.provisional = { signs: operands, ...(fixedRankDaughters(operands) ? { fixedRankProducer: utterance.id } : {}),
+          supplies, discard() { domain.provisional = undefined; } };
         return;
       }
       // An initial modifier selects the whole coordination. Its actual

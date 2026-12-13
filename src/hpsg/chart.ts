@@ -50,6 +50,7 @@ interface LocalChartDomains {
   /** Lexical variants offered only under a complete ownership proof. */
   provisional?: {
     signs: readonly HpsgSign[];
+    fixedRankProducer?: string;
     supplies?(owner: HpsgSign, start: number, end: number): boolean;
     discard(): void;
   };
@@ -1877,13 +1878,27 @@ function selectStagedBest<TContext extends HpsgChartContext>(
         compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
   };
   for (const sign of signs) visit(sign);
+  const projection = sections?.provisional;
+  const receipts = stagedRules.size === 1 && projection?.fixedRankProducer &&
+    stagedRules.values().next().value!.id === projection.fixedRankProducer ? projection.signs : undefined;
+  let envelope: { features: number; ownedSource: number } | undefined;
+  if (receipts) {
+    const ranges: Array<{ start: number; end: number }> = [];
+    let features = 0;
+    for (const sign of receipts) {
+      features += countSynsemFeatures(sign);
+      for (const range of ownedClinicalSourceRanges(sign)) ranges.push(range);
+    }
+    envelope = { features, ownedSource: sourceLength(ranges, context.tokens) };
+  }
   const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
-    sections?.admitsStaged, sections?.deferred, relations);
+    sections?.admitsStaged, sections?.deferred, relations, envelope);
   let sourceUpper: number | undefined;
   forest.selectComplete(visit, upper => {
     if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||
         best.synsem.cont.eventSelections?.length) return false;
     const bestOwned = ownedSource(best);
+    if (envelope && (bestOwned > envelope.ownedSource || countSynsemFeatures(best) > envelope.features)) return false;
     if (upper.ownedSource !== undefined) {
       if (bestOwned > upper.ownedSource) return true;
       if (bestOwned < upper.ownedSource) return false;
@@ -2459,7 +2474,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const nativeDomains = contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
   const stagedArguments = nativeDomains && recordingOrder && !independent && !stagedScope;
   let incident = stagedArguments ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
-  if (independent || observer || incident) {
+  const fixedProducer = independent?.provisional?.fixedRankProducer;
+  const hasFixedRank = stagedRules.size === 1 && !!fixedProducer &&
+    stagedRules.values().next().value!.id === fixedProducer;
+  if (independent && !hasFixedRank || observer || incident) {
     stagedRules.clear();
     recordingOrder = false;
   }
