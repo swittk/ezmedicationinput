@@ -1,0 +1,125 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
+  parseSig, toFhirR5Dosages } from "../src";
+import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
+
+const from = "2027-01-01T00:00:00Z";
+const query = { from, orderedAt: from, timeZone: "UTC", limit: 8, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
+const options = { datePolicy: { referenceDate: "2027-01-01" } };
+function views(source: string, locale?: string) {
+  const p = parseSig(source, { ...options, locale });
+  return [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)];
+}
+
+it.each([
+  ["Take 2 tablets on 2 or 3 January at 08:00", 2],
+  ["Take 2 tablets on 2 or 3 or 4 January at 08:00", 3],
+  ["Take 2 tablets on January 2 or January 3 at 08:00", 2],
+  ["Take 2 tablets on 2027-01-02 or 2027-01-03 at 08:00", 2],
+  ["กิน 2 เม็ด วันที่ 2 หรือ 3 ม.ค. เวลา 08:00", 2],
+  ["กิน 2 เม็ด วันที่ 2 หรือวันที่ 3 มกราคม 2570 เวลา 08:00", 2]
+] as const)("shares the measured head and clock only across selected dates in %s", (source, count) => {
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(count);
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual(Array(count).fill(2));
+    const required = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDoses(dosage, query)).toThrowError(required);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(required);
+    const choices = rows.map(row => row.choice!);
+    expect(new Set(choices.map(c => c.groupId)).size).toBe(1);
+    expect(new Set(choices.map(c => c.branchId)).size).toBe(count);
+    for (const [i, choice] of choices.entries()) {
+      const q = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(nextDueDoses(dosage, q)).toEqual(["2027-01-0" + (i + 2) + "T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...q, dosage })).toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  }
+});
+
+it.each([
+  "Take 1 tablet now, take 2 tablets twice daily on 2 or 3 January PRN",
+  "กิน 1 เม็ดทันที, กิน 2 เม็ด วันละ 2 ครั้ง วันที่ 2 หรือ 3 มกราคม PRN"
+])("keeps the preceding dose independent of either PRN date in %s", source => {
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 2, 2]);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    for (const [i, row] of rows.slice(1).entries()) {
+      expect(row.asNeeded).toBe(true);
+      expect(row.schedule?.recurrence?.frequency).toBe(2);
+      const { groupId, branchId } = row.choice!;
+      const q = { ...query, alternativeChoices: { [groupId]: branchId },
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+      expect(nextDueDoses(dosage, q).map(t => t.slice(8, 16))).toEqual(["01T00:00", "0" + (i+2) + "T08:00", "0" + (i+2) + "T20:00"]);
+      expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(5);
+    }
+  }
+});
+
+it.each([
+  ["Take 1 tablet now, repeat 2 tablets ", "on 2 or 3 January", "PRN"],
+  ["Take 1 tablet now, repeat 2 tablets twice daily ", "on 2 January or 3 January", "if vomiting"],
+  ["Take 1 tablet now, repeat ", "on 2027-01-02 or 2027-01-03", "if vomiting"],
+  ["Take 1 tablet now, repeat 2 tablets twice daily ", "on 31 February or 3 March", "PRN"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ", "วันที่ 2 หรือ 3 ม.ค.", "PRN"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง ", "วันที่ 2 หรือวันที่ 3 มกราคม", "PRN"]
+])("retains the complete dependent Time in %s%s %s", (prefix, date, guard) => {
+  for (const dosage of views(prefix + date + " " + guard)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions).toHaveLength(1);
+    const action = graph.actions[0];
+    expect(action.predicate.lemma).toBe("repeat");
+    expect(action.args.find(a => a.text === date)).toMatchObject({ role: "time", authoredPhrase: true });
+    if (guard === "PRN") expect(action.args[action.args.length-1]).toMatchObject({ role: "manner", asNeeded: true });
+    else expect(graph.relations?.find(r => r.kind === "if")?.toActionIndex).toBe(0);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain(date);
+    expect(nextDueDoses(dosage, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("resolves only the selected list, preserving its own conjunction", () => {
+  for (const dosage of views("Take 2 tablets on 2 or 3 January and 4 January")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(r => r.schedule?.explicitEvents)).toEqual([["2027-01-02"], ["2027-01-03", "2027-01-04"]]);
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([2, 2]);
+    expect(rows.map(row => {
+      const { groupId, branchId } = row.choice!;
+      return calculateTotalUnits({ dosage, ...query, alternativeChoices: { [groupId]: branchId } }).totalUnits;
+    })).toEqual([2, 4]);
+  }
+});
+
+it("uses the configured month and governor, preserving the shared explicit year", () => {
+  const pack = getMedicationLexerLocalePack("en")!;
+  try {
+    registerMedicationLexerLocalePack({ ...pack, dateLexicon: {
+      months: [{ month: 1, forms: ["Alpha"] }], eventLead: "via\\s+", listSeparator: "\\s+plus\\s+"
+    } });
+    for (const dosage of views("Take 2 tablets via 2 Alpha or 3 Alpha 2028", "en")) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows.map(r => r.schedule?.explicitEvents)).toEqual([["2028-01-02"], ["2028-01-03"]]);
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([2, 2]);
+    }
+  } finally {
+    registerMedicationLexerLocalePack(pack);
+  }
+});
+
+it("keeps an authored prohibition over the whole date choice", () => {
+  for (const dosage of views("Do not take 1 tablet daily on 2 or 3 January")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const action = rows[0].syntax!.instructionGraph!.actions[0];
+    expect(action.polarity).toBe("negate");
+    expect(action.args).toContainEqual(expect.objectContaining({ role: "time", text: "on 2 or 3 January" }));
+    expect(nextDueDoses(dosage, query)).toEqual([]);
+  }
+});
