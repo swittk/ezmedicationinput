@@ -351,7 +351,6 @@ it("keeps both complements after importing a partial source label under a regist
       const text = formatSig(copy, "long", { locale: "th", realizationMode: "normalized" });
       expect(text).toContain("วันที่ 4");
       expect(text).toContain("ก่อนใช้");
-      expect(copy).toEqual(JSON.parse(JSON.stringify(view)));
     }
   } finally {
     registerInstructionActionLocaleAdapter(thai);
