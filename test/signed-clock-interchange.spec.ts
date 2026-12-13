@@ -94,3 +94,70 @@ it("refuses incomplete or unsupported measured restrictions without a partial we
     ]) expect(operation).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
   }
 });
+
+const predicate: Part = { url: "predicate", extension: [
+  { url: "kind", valueCode: "not" },
+  { url: "condition", extension: [
+    { url: "kind", valueCode: "state" }, { url: "name", valueString: "dizzy" },
+    { url: "text", valueString: "dizzy" }, { url: "expected", valueBoolean: true }
+  ] }
+] };
+const missingText: Part = { url: "predicate", extension: [
+  { url: "kind", valueCode: "not" },
+  { url: "condition", extension: [
+    { url: "kind", valueCode: "state" }, { url: "name", valueString: "dizzy" },
+    { url: "expected", valueBoolean: true }
+  ] }
+] };
+const conditionURL = "urn:ezmedicationinput:StructureDefinition:medication-conditional-dose";
+const shared = { url: conditionURL, extension: [predicate] };
+const measured = { url: "targetMember", extension: [dose, day, point] };
+const sibling = { url: "targetMember", extension: [
+  { url: "targetDose", valueQuantity: { value: 2, unit: "tab" } }
+] };
+
+it("retains the one shared predicate and complete measured members in either wire order", () => {
+  for (const parts of [[measured, sibling, shared], [shared, sibling, measured]]) {
+    for (const input of authored([review, incomplete, restriction("1", parts)])) {
+      const target = importCanonicalCourse(input).stages[0].administrations[0].conditionTarget;
+      expect(target?.condition).toMatchObject({ kind: "not", condition: { name: "dizzy" } });
+      expect(target?.members).toHaveLength(2);
+      expect(target?.members?.find(m => m.timeOfDay)).toMatchObject({
+        dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"], timeOfDay: ["08:00:00"]
+      });
+      expect(target?.members?.find(m => !m.timeOfDay)?.dose).toEqual({ value: 2, unit: "tab" });
+      const allowed = { ...query, evaluateCondition: () => true };
+      expect(nextDueDoses(input, allowed)).toEqual(["2027-01-04T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...allowed, dosage: input }).totalUnits).toBe(2);
+      const unresolved = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      for (const options of [query, { ...query, evaluateCondition: () => false },
+        { ...query, evaluateCondition: () => undefined }]) {
+        expect(() => nextDueDoses(input, options)).toThrowError(unresolved);
+        expect(() => calculateTotalUnits({ ...options, dosage: input })).toThrowError(unresolved);
+      }
+    }
+  }
+});
+
+it("keeps an unsupported sibling or condition inside the unresolved clock envelope", () => {
+  for (const parts of [
+    [measured, sibling], [measured, shared], [sibling, sibling, shared],
+    [measured, sibling, { url: conditionURL, extension: [missingText] }],
+    [measured, sibling, shared, shared], [measured, sibling, shared, { url: "extra" }],
+    [measured, sibling, { url: conditionURL, extension: [predicate, predicate] }],
+    [measured, sibling, { url: conditionURL, extension: [predicate, { url: "extra" }] }],
+    [measured, { url: "targetMember", extension: [dose, day] }, shared],
+    [measured, { url: "targetMember", extension: [dose, dose] }, shared],
+    [measured, { url: "targetMember", extension: [dose, { url: "unknown" }] }, shared],
+    [measured, { url: "targetMember", extension: [dose, shared] }, shared],
+    [measured, { url: "targetMember", extension: [sibling] }, shared],
+    [sibling, { url: "targetMember", extension: [dose, day, point, point] }, shared]
+  ]) for (const input of authored([review, incomplete, restriction("1", parts)])) {
+    const target = importCanonicalCourse(input).stages[0].administrations[0].conditionTarget;
+    expect(target).toEqual({ allocationUnresolved: true, incompleteClockWindow: true });
+    const options = { ...query, evaluateCondition() { throw new Error("unlicensed guard"); } };
+    const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+    expect(() => nextDueDoses(input, options)).toThrowError(error);
+    expect(() => calculateTotalUnits({ ...options, dosage: input })).toThrowError(error);
+  }
+});

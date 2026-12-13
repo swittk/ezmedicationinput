@@ -1040,4 +1040,42 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet between 8 pm and 10 pm on Friday or take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet at 9 pm on Friday or take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. If dizzy, do not take 1 tablet between 8 pm and 10 pm on Friday or take 2 tablets."
+  ])("requires explicit clearance for the shared measured warning in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.conditionTarget).toMatchObject({
+        condition: { kind: "not" }, allocationUnresolved: true,
+        members: [{ dose: { value: 1 }, excludedWeekdays: ["fri"] }, { dose: { value: 2 } }]
+      });
+      const slots = [4, 5, 6, 7, 8, 9, 10].map(day =>
+        `2027-01-${day < 10 ? "0" : ""}${day}T21:00:00+00:00`);
+      const seen: string[] = [];
+      type Condition = Parameters<typeof evaluateMedicationCondition>[0];
+      const options = { ...query, limit: 5, evaluateCondition(condition: Condition, at: string) {
+        expect(condition).toEqual(row.conditionTarget?.condition);
+        seen.push(at);
+        return evaluateMedicationCondition(condition, { dizzy: false });
+      } };
+      expect(nextDueDoses(order, options)).toEqual(slots.slice(0, 5));
+      expect(nextDueDosesDetailed(order, options).map(dose => dose.time)).toEqual(slots.slice(0, 5));
+      expect(calculateTotalUnits({ ...options, dosage: order }).totalUnits).toBe(7);
+      expect(seen).toEqual([...slots.slice(0, 5), ...slots.slice(0, 5), ...slots]);
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      for (const evaluateCondition of [
+        undefined, () => false, () => undefined, (_: Condition, at: string) => at !== slots[4]
+      ]) {
+        const guarded = { ...query, limit: 5, evaluateCondition };
+        expect(() => nextDueDoses(order, guarded)).toThrowError(error);
+        expect(() => nextDueDosesDetailed(order, guarded)).toThrowError(error);
+        expect(() => calculateTotalUnits({ ...guarded, dosage: order })).toThrowError(error);
+      }
+      const abort = new Error("condition evaluation stopped");
+      expect(() => nextDueDoses(order, { ...query, evaluateCondition() { throw abort; } })).toThrow(abort);
+    }
+  });
 });
