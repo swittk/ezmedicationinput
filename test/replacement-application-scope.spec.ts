@@ -113,3 +113,21 @@ it.each(["may apply Zorbix at night", "may take Zorbix with food", "take Zorbix 
         .toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
+
+it("keeps a removal qualifier on its object when the patch has a separate application site", () => {
+  const source = "Apply one patch every 24 hours to clean dry hairless skin; remove old patch first.";
+  for (const input of views(source)) {
+    const label = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(label).toContain("Remove old patch first.");
+    expect(label.match(/\bfirst\b/gi)).toHaveLength(1);
+    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 3, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(3);
+  }
+});
+
+it("retains separate first aid advice after the patch removal instruction", () => {
+  const source = "Apply one patch every 24 hours to clean dry hairless skin; remove old patch first. First aid only.";
+  for (const input of views(source)) {
+    const label = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(label).toContain("Remove old patch first. First aid only.");
+  }
+});
