@@ -308,3 +308,99 @@ it("preserves the separately planned dose and its course in the absence of a gua
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(13);
   }
 });
+
+const thNow = "กิน 1 เม็ดทันที, ";
+const enDated = lead + "repeat 2 tablets ", thDated = thNow + "กินซ้ำ 2 เม็ด ";
+it.each([
+  [enDated, "on 2 January", "2027-01-02"],
+  [enDated, "on January 2", "2027-01-02"],
+  [enDated, "on 2027-01-02", "2027-01-02"],
+  [enDated, "from 2 January", "2027-01-02/.."],
+  [enDated, "until 2 January", "../2027-01-02"],
+  [lead + "repeat ", "on 2 January", "2027-01-02"],
+  [lead + "repeat the dose ", "on 2 January", "2027-01-02"],
+  [thDated, "วันที่ 2 มกราคม 2570", "2027-01-02"],
+  [thDated, "วันที่ 2 ม.ค.", "2027-01-02"],
+  [thNow + "กินซ้ำ ", "วันที่ 2 ม.ค.", "2027-01-02"]
+])("retains an indicated date without adding a frequency in %s%s", (prefix, date, normalized) => {
+  for (const dosage of views(prefix + date + " PRN", reference)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(stage => stage.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.amounts?.[0].quantity?.value).toBe(1);
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.frequency).toBeUndefined();
+    expect(row.schedule?.explicitEvents?.length ?? 0).toBe(0);
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    if (prefix === enDated || prefix === thDated)
+      expect(args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+    expect(args.slice(-2)).toMatchObject([
+      { role: "time", text: date, normalized, authoredPhrase: true },
+      { role: "manner", text: "PRN", asNeeded: true }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  [enDated, "from day 2", 1],
+  [enDated, "week 2 onwards", 7],
+  [thDated, "สัปดาห์ที่ 2 เป็นต้นไป", 7]
+] as const)("retains only the authored repeat offset in %s%s", (prefix, text, value) => {
+  for (const dosage of views(prefix + text + " PRN")) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.onsetDays ?? 0).toBe(0);
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.syntax!.instructionGraph!.actions[0].args).toMatchObject([
+      { role: "amount" }, { role: "time", text, quantity: { value, unit: "d" } }, { role: "manner", asNeeded: true }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([[enDated, "on 2 January", "if vomiting"], [thDated, "วันที่ 2 มกราคม", "หากอาเจียน"]])
+("keeps the stated predicate on the dated repeat in %s%s %s", (prefix, date, guard) => {
+  for (const dosage of views(prefix + date + " " + guard, reference)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0], graph = row.syntax!.instructionGraph!;
+    expect(row.asNeeded).toBeFalsy();
+    expect(graph.actions[0].args).toMatchObject([{ role: "amount" }, { role: "time", text: date }]);
+    expect(graph.relations?.find(r => r.kind === "if")?.toActionIndex).toBe(0);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("if vomiting");
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([false, true])("respects a dated procedure accepting amounts %s", acceptsAmount => {
+  const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+    realizer: "relation-duration" as const, acceptsAmount, definesDose: false };
+  const options = { ...reference, instructionActionMap: { retake } };
+  for (const dosage of views(lead + "retake 2 tablets on 2 January PRN", options)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.syntax!.instructionGraph!.actions[0].args).toMatchObject([
+      { role: acceptsAmount ? "amount" : "object", text: "2 tablets" },
+      { role: "time", text: "on 2 January" }, { role: "manner", asNeeded: true }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (acceptsAmount) expect(() => calculateTotalUnits({ dosage, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(1);
+  }
+});
+
+it("keeps both indicated choices when the first date precedes its cadence", () => {
+  for (const dosage of views(enDated + "on 2 January twice daily PRN or repeat 1 tablet daily PRN", reference)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.syntax!.instructionGraph!.actions[0].args.map(a => a.text)))
+      .toEqual([["2 tablets", "twice daily", "on 2 January", "PRN"], ["1 tablet", "daily", "PRN"]]);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    const choice = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDoses(dosage, query)).toThrowError(choice);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(choice);
+  }
+});
