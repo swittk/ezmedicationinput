@@ -2714,10 +2714,13 @@ function dependentRepeatAmount(
   // A direct nominal selected inside a PRN alternative cannot
   // supply an unqualified Dose for the other Repeat's schedule.
   if (!primaryBinding && actions?.length === 2 && prnRepeatChoice(synsem)) {
-    const span = actions[0].args[0].span, range = synsem.valence.temporal?.doseRanges?.[0];
-    if (dose && span && range && span.start === range.start && span.end === range.end) return undefined;
-    if (!actions[1].args.length && synsem.valence.temporal?.recurrenceRanges?.some(time =>
-        actions[1].span.end <= time.start)) return undefined;
+    const range = synsem.valence.temporal?.doseRanges?.[0];
+    if (dose && range) for (const action of actions) {
+      const span = (repeatCadenceNominal(action) ?? action.args[0])?.span;
+      if (span && span.start === range.start && span.end === range.end) return undefined;
+    }
+    if ((!actions[1].args.length || repeatCadenceNominal(actions[1])) &&
+        synsem.valence.temporal?.recurrenceRanges?.some(time => actions[1].span.end <= time.start)) return undefined;
   }
   // A measured antecedent supplies the Immediate event before an
   // elapsed Repeat. It cannot also be a second onset for that Repeat.
@@ -2753,8 +2756,9 @@ function dependentRepeatAmount(
         // A marked occurrence count can itself spell a recurrence.
         // The same count already modifies the selected local Event.
         if (nominal && synsem.valence.temporal.recurrenceRanges.some(time =>
-            action.span.end <= time.start || time.start === nominal.start &&
-            time.end === nominal.end && action.args.some(isLocalRepeatEvent))) return undefined;
+            action.span.end <= time.start || action.args.some(arg => isLocalRepeatEvent(arg) &&
+              (time.start === nominal.start && time.end === nominal.end ||
+               arg.span && time.start < arg.span.end && arg.span.start < time.end)))) return undefined;
       }
       if (action.args.length && action.args[0].role !== AdviceArgumentRole.Object &&
           action.args[0].role !== AdviceArgumentRole.Amount &&

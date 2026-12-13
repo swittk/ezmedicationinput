@@ -2781,7 +2781,7 @@ function resolveDefaultDirectObjectTimeOrSlot(
     // The count of a quantified Event cannot also extend the
     // direct nominal. Only an independently marked count qualifies.
     let position = quantifier;
-    if (repeat && quantifier < index) {
+    if (repeat) {
       for (let i = argumentStart + 1; i < quantifier; i++) {
         const count = countFrequencyNominalAt({ tokens: parts, options, limit: quantifier }, i);
         if (count?.end === quantifier && count.schedule.count) {
@@ -3115,9 +3115,20 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (options?.instructionConceptMap && c.polarity !== AdvicePolarity.Negate &&
       dependentRepeatPosition(c.definition, parts, argumentStart, segmentEnd, options)) {
     for (let i = argumentStart + 1; i < segmentEnd; i++) {
-      if (EVERY_INTERVAL_TOKENS.has(key(parts[i])) || weeklyWeekdayFromSurface(key(parts[i]))) {
-        const registered = registeredArgumentEnd(parts, i, segmentEnd, input, options, AdviceArgumentRole.Object);
-        if (registered <= i) break;
+      const every = EVERY_INTERVAL_TOKENS.has(key(parts[i]));
+      const weekday = weeklyWeekdayFromSurface(key(parts[i]));
+      // A provider can name the whole counted position or just
+      // the complement of its quantifier. Both close the Object.
+      if (every || weekday || countFrequencyNominalAt({ tokens: parts, options, limit: segmentEnd }, i)) {
+        let registered = registeredArgumentEnd(parts, i, segmentEnd, input, options, AdviceArgumentRole.Object);
+        if (every && registered === i) {
+          registered = registeredArgumentEnd(parts, i + 1, segmentEnd, input, options, AdviceArgumentRole.Object);
+          if (registered <= i + 1) break;
+        }
+        if (registered === i) {
+          if (weekday) break;
+          continue;
+        }
         const boundary = durationNominalAt(parts, registered, segmentEnd)?.span.end ?? registered;
         if (boundary === segmentEnd || isExplicitPrnClauseLead(parts, boundary)) {
           const object = argumentFromParts(parts, argumentStart, segmentEnd, input, undefined, options);
@@ -8839,16 +8850,34 @@ export function instructionActionLexicalCandidates(
       const cadenceEnd = nominal.end;
       // A complete marked count and the quantified Event form one
       // Time. Keep the local indication outside that whole constituent.
-      if (index > argumentStart && cadenceEnd < end && dependentRepeat && !prefix?.modality &&
-          prefix?.polarity !== AdvicePolarity.Negate && nominal.eventStart !== undefined &&
-          nominal.eventStart > index + 1 && nominal.schedule.frequency &&
-          EVERY_INTERVAL_TOKENS.has(key(parts[nominal.eventStart - 1]))) {
-        const indication = indicatedRepeatTimeEnd(parts, cadenceEnd) ??
-          (repeatPurposeAt(parts, cadenceEnd) || isAdviceConditionCue(key(parts[cadenceEnd])) ? cadenceEnd : undefined);
-        if (indication && indication < end &&
-            recurringEventAt(parts, nominal.eventStart - 1, end, sourceText, 0, options, true)?.end === cadenceEnd) {
-          end = indication;
-          break;
+      if (cadenceEnd < end && dependentRepeat && !prefix?.modality &&
+          prefix?.polarity !== AdvicePolarity.Negate) {
+        // A weekday can begin at the right edge of a count, while
+        // a daypart can already be its first selected position.
+        const at = nominal.eventStart !== undefined ? nominal.eventStart - 1 :
+          EVERY_INTERVAL_TOKENS.has(key(parts[cadenceEnd - 1])) ? cadenceEnd - 1 : cadenceEnd;
+        const count = at > index && (EVERY_INTERVAL_TOKENS.has(key(parts[at])) ||
+          weeklyWeekdayFromSurface(key(parts[at]))) ?
+          countFrequencyNominalAt({ tokens: parts, options, limit: at }, index) : undefined;
+        if (count?.schedule.count && count.end === at) {
+          const registered = registeredArgumentEnd(parts, index, end, sourceText, options, AdviceArgumentRole.Object);
+          if (registered > index) {
+            index = registered - 1;
+            continue;
+          }
+          // The nominal can describe just the first position. An
+          // overt coordination or clock belongs to the same Event.
+          const time = recurringEventAt(parts, at, end, sourceText, 0, options, true);
+          if (!time && options?.instructionConceptMap &&
+              recurringEventAt(parts, at, end, sourceText, 0, undefined, true)) continue;
+          if (time && time.end >= cadenceEnd && time.end < end) {
+            const indication = indicatedRepeatTimeEnd(parts, time.end) ??
+              (repeatPurposeAt(parts, time.end) || isAdviceConditionCue(key(parts[time.end])) ? time.end : undefined);
+            if (indication && indication < end) {
+              end = indication;
+              break;
+            }
+          }
         }
       }
       // A numeral can precede a separately quantified Event or
