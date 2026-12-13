@@ -262,3 +262,46 @@ it.each([
     }
   }
 });
+
+const boundedPrograms = [
+  ["en", morning, "take 2 tablets every evening for 3 days", "If pulse < 60, take 3 tablets at bedtime for 2 weeks",
+    "take 4 tablets at noon for 1 month", " and ", " or ", "pulse"],
+  ["th", pressure, "กิน 2 เม็ดทุกเย็น 3 วัน", "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 3 เม็ดก่อนนอน เป็นเวลา 2 สัปดาห์",
+    "กิน 4 เม็ดตอนเที่ยง 1 เดือน", "และ", "หรือ", "ชีพจร"]
+] as const;
+
+it.each(boundedPrograms)("separates bounded lists under distinct conditions in %s",
+  (locale, first, second, third, fourth, and, or, name) => {
+    for (const link of [and, or]) {
+      const source = first + link + second + " " + third + link + fourth;
+      for (const dosage of views(source, locale)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(rows.map(r => r.predicate)).toMatchObject([
+          { name: "sbp" }, { name: "sbp" }, { name }, { name }
+        ]);
+        expect(rows.map(r => r.schedule?.recurrence?.courseLength?.value)).toEqual([7, 3, 2, 1]);
+        const [a, b, c, d] = rows.map(r => r.choice);
+        if (link === or) {
+          expect(a!.groupId).toBe(b!.groupId);
+          expect(c!.groupId).toBe(d!.groupId);
+          expect(a!.groupId).not.toBe(c!.groupId);
+          expect(a!.branchId).not.toBe(b!.branchId);
+          expect(c!.branchId).not.toBe(d!.branchId);
+        } else expect([a, b, c, d]).toEqual([undefined, undefined, undefined, undefined]);
+        for (const left of link === or ? [a, b] : [undefined]) {
+          for (const right of link === or ? [c, d] : [undefined]) {
+            const alternativeChoices = left && right
+              ? { [left.groupId]: left.branchId, [right.groupId]: right.branchId } : undefined;
+            const lowPressure = !left ? 13 : left === a ? 7 : 6;
+            const lowPulse = !right ? 98 : right === c ? 42 : 56;
+            for (const active of [[], ["sbp"], [name], ["sbp", name]]) {
+              const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" && active.includes(p.name);
+              const total = calculateTotalUnits({ ...query, eventClock: { ...query.eventClock, HS: "22:00", NOON: "12:00" },
+                durationValue: 14, alternativeChoices, evaluateCondition, dosage });
+              expect(total.totalUnits).toBe((active.includes("sbp") ? lowPressure : 0) + (active.includes(name) ? lowPulse : 0));
+            }
+          }
+        }
+      }
+    }
+  });
