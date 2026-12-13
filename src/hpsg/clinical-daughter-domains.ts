@@ -1803,7 +1803,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   // positions and their attachment order on the ordinary agenda.
   const admittedLocals = () => attachments || domain.provisional?.boundsOnly ? undefined : domain.provisional;
   const domain = {
-    provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; localRankHeads?: ReadonlySet<HpsgSign>; boundsOnly?: boolean; supplies: typeof supplies; discard(): void } | undefined,
+    provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; scopeBodyStart?: number; localRankHeads?: ReadonlySet<HpsgSign>; boundsOnly?: boolean; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
       if (!closed || attachments && begin) return;
       let root: HpsgSign | undefined;
@@ -1939,6 +1939,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           }
         }
         domain.provisional = { signs: operands, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end, localRankHeads,
+            // A closed selector consumes the whole witnessed body. Smaller
+            // right operands remain admissible until this proof exists.
+            ...((anatomicalDomain || witnessedScalarScope) ? { scopeBodyStart: begin } : {}),
             // Nested predicates are a complete rank witness for this
             // terminal scope, not a proof of one ordinary daughter path
             // through the body of the recipient program.

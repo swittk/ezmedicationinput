@@ -87,7 +87,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
   admits?: (start: number, end: number) => boolean, deferredLeaves?: ReadonlySet<HpsgSign>,
   relations?: ForestDaughterRelations<TContext>,
-  envelope?: { features: number; ownedSource: number; memberCount?(start: number, end: number): number | undefined; scope?: { bodyEnd: number; complete: number }; localRankHeads?: ReadonlySet<HpsgSign> }) {
+  envelope?: { features: number; ownedSource: number; memberCount?(start: number, end: number): number | undefined; scope?: { bodyStart?: number; bodyEnd: number; complete: number }; localRankHeads?: ReadonlySet<HpsgSign> }) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -97,6 +97,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
 
   function buildFamily(rule: HpsgPhraseRule<TContext>, ruleIndex: number) {
     const production = rule.restricted!;
+    const scope = envelope?.scope;
+    const bodyStart = scope?.bodyStart, bodyEnd = scope?.bodyEnd;
+    const permitsScope = bodyStart === undefined || bodyEnd === undefined ? undefined :
+      (start: number, end: number) => end <= bodyEnd || start >= bodyEnd || start === bodyStart;
+
     const relation = relations?.get(rule);
     const output: HpsgSign[] = [];
     const features = production.ranking?.memberFeatures(context, envelope?.localRankHeads?.size
@@ -193,8 +198,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const roles = direct ? production.daughterRoles : undefined;
     const pair = (left: ConstraintNode, right: ConstraintNode) => {
       if (roles && !(left.roles!.left & right.roles!.right)) return;
-      if (admits && !admits(left.start, right.end)) return;
-      const scope = envelope?.scope;
+      if (admits && !admits(left.start, right.end) ||
+          permitsScope && !permitsScope(left.start, right.end)) return;
       // This domain proved the actual consequent supplies the external
       // modifier. A fragment ending before it cannot select the body.
       if (scope && left.end === scope.bodyEnd && right.end < scope.complete) return;
@@ -512,7 +517,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       Object.assign(accept, { sharedDaughterDemand: true as const });
       function offer(left: LiveValue, right: LiveValue) {
         if (!left.live || !right.live) return;
-        if (admits && !admits(left.node.start, right.node.end)) return;
+        if (admits && !admits(left.node.start, right.node.end) ||
+            permitsScope && !permitsScope(left.node.start, right.node.end)) return;
         stats.actualFilteringPairs++;
         const active = production.compose(context, left.node.active, right.node.active,
           left.sign.span.start, left.sign.span.end, right.sign.span.end);
