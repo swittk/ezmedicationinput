@@ -2327,7 +2327,7 @@ function closeUtteranceDependencies(
   value = closeWeekdayComplementReferences(value, context, completeSource);
   if (value.adjuncts?.length) value = closeAlternativeCadence(value, context);
   if (completeSource) value = closeAlternativeCalendar(closeProcedureCalendar(value), context);
-  value = closeLabelledWeeks(value, context);
+  value = closeLabelledPeriods(value, context);
   value = closeRoutineEventTransitions(value, completeSource, context);
   value = closeSinglePointNextDay(value);
   let boundary = false, explicit = false;
@@ -4296,8 +4296,14 @@ function treatmentIndexAtEdge(sign: HpsgSign, edge: "start" | "end"): TextRange 
 }
 /** Without a connector, the independent index must precede a second
  * overt measured administration. Its Amount cannot complete the first. */
-function indexedAdministrationPair(first: HpsgSign, second: HpsgSign): boolean {
-  const index = frontedTreatmentIndex(second);
+function indexedAdministrationPair(first: HpsgSign, second: HpsgSign, context: HpsgClauseContext): boolean {
+  const previous = first.synsem.valence.temporal?.periodHeader;
+  const following = second.synsem.valence.temporal?.periodHeader;
+  const series = context.clinicalCache.periodSeries;
+  const index = previous && following && series?.measured && series.starts.has(second.span.start) &&
+    following.unit === previous.unit && !previous.openEnded && following.ordinal === previous.ordinal + 1 &&
+    previous.sourceRange.start === sourceRange(first).start && following.sourceRange.start === sourceRange(second).start
+    ? following.sourceRange : frontedTreatmentIndex(second);
   if (!index || index.start < sourceRange(first).end) return false;
   for (const sign of [first, second]) {
     const { head, valence, cont } = sign.synsem;
@@ -5276,7 +5282,7 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
     b && right.synsem.cont.utterance!.adjuncts?.[0]?.to === right.synsem.cont.utterance!.members.length - 1 &&
     (leftGroup || frontedMeasuredCommand(first, from)) && frontedMeasuredGroup(right.synsem.cont.utterance!);
   if (!followUp && !parallel && !separateGroup && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
-      !indexedAdministrationPair(first, second)) {
+      !indexedAdministrationPair(first, second, context)) {
     // A complete indication can also close an independently recurring
     // measured Action before the next timed, measured command.
     const indicated = first.synsem.valence.prn?.sourceRange;
@@ -10812,11 +10818,11 @@ function orderedClockAndDaypart(left: HpsgUtteranceMember, right: HpsgUtteranceM
   return true;
 }
 
-/** The first two consecutive header daughters license the weekly construction.
+/** The first two consecutive header daughters license a period series.
  * Scope follows coordinated administrations until another selected header or
- * an independent boundary. No lone ordinal implies a one-week course. */
-function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
-  const first = value.members[0]?.synsem.valence.temporal?.weekHeader;
+ * an independent boundary. No lone ordinal implies a series. */
+function closeLabelledPeriods(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  const first = value.members[0]?.synsem.valence.temporal?.periodHeader;
   if (!first || first.ordinal !== 1 || first.openEnded || value.pending || value.members.length < 2 ||
       first.sourceRange.start !== value.members[0].sourceRange.start) return value;
   const edges = new Map<number, HpsgUtteranceLink>();
@@ -10825,11 +10831,11 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
   let header = first, end = value.members.length;
   starts.set(0, first);
   for (let i = 0; i < value.members.length; i++) {
-    const item = value.members[i], own = item.synsem.valence.temporal?.weekHeader;
+    const item = value.members[i], own = item.synsem.valence.temporal?.periodHeader;
     const edge = edges.get(i), schedule = item.synsem.head.schedule;
     if (i && (!edge || edge.condition || edge.kind === "alternative")) { end = i; break; }
     if (i && own && own !== header) {
-      if (header.openEnded || own.ordinal !== header.ordinal + 1 || own.sourceRange.start !== item.sourceRange.start)
+      if (header.openEnded || own.unit !== header.unit || own.ordinal !== header.ordinal + 1 || own.sourceRange.start !== item.sourceRange.start)
         return value;
       starts.set(i, own);
       header = own;
@@ -10837,7 +10843,7 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
       end = i; break;
     }
     const declared = own?.openEnded && schedule?.phaseStartReference === "treatment-day-start" &&
-      schedule.treatmentStartOffsetDays === (own.ordinal - 1) * 7;
+      schedule.treatmentStartOffsetDays === (own.ordinal - 1) * (own.unit === FhirPeriodUnit.Week ? 7 : 1);
     if (!item.synsem.head.dose || item.synsem.head.dose.attachmentClass === "procedure" || item.choice ||
         schedule && (hasScheduleKeys(schedule, COURSE) || !declared && (schedule.phaseStartReference !== undefined ||
           schedule.treatmentStartOffsetDays !== undefined))) return value;
@@ -10850,14 +10856,15 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
     if (own) {
       header = own;
       phase = own.ordinal - 1;
-      proof = { rule: "hpsg.cx.regimen.ordinal-week-stage-duration",
+      proof = { rule: own.unit === FhirPeriodUnit.Week ? "hpsg.cx.regimen.ordinal-week-stage-duration" :
+          "hpsg.cx.regimen.ordinal-day-stage-duration",
         tokenIndices: collectTokenIndicesInRange(context.tokens, own.sourceRange.start, own.sourceRange.end),
         scheduleFields: ["duration", "durationUnit"] };
     }
     const item = members[i], synsem = item.synsem, sign = memberSigns.get(item)!;
     if (header.openEnded) members[i] = changedMember(item, synsem, undefined, phase);
     else {
-      const schedule = { ...synsem.head.schedule, duration: 1, durationUnit: FhirPeriodUnit.Week };
+      const schedule = { ...synsem.head.schedule, duration: 1, durationUnit: header.unit };
       members[i] = changedMember(item, { ...synsem, head: { ...synsem.head, schedule } },
         { ...sign, evidence: sign.evidence.concat(proof!) }, phase);
     }
@@ -16740,7 +16747,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (leftAdministration && (rightAdministration || b && bc?.juxtaposition && context.clinicalCache.explicitConjunction &&
         proceduralOperand(b)) &&
         ((!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
-          a && b && frontedTreatmentIndex(b)) &&
+          a && b && (frontedTreatmentIndex(b) || b.synsem.valence.temporal?.periodHeader)) &&
         (a && b ? juxtaposed(a, b, context) : true))
       // Native juxtaposition is implicit coordination. The literal fragment
       // excludes pause, sequence and phase-origin producers, so two known

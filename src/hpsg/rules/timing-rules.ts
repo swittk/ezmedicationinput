@@ -183,7 +183,8 @@ const ORDINAL_WEEK_STAGE_FILLERS = new Set(ORDINAL_WEEK_STAGE_HEADERS.ordinalFil
 const ORDINAL_WEEK_STAGE_VALUES: Readonly<Record<string, number>> =
   ORDINAL_WEEK_STAGE_HEADERS.ordinalValues;
 
-export interface OrdinalWeekStageHeader {
+export interface OrdinalPeriodStageHeader {
+  unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day;
   tokenStart: number;
   tokenEnd: number;
   start: number;
@@ -206,18 +207,22 @@ function onwardEnd(tokens: readonly Token[], start: number): number | undefined 
 }
 
 /**
- * Recognize a bounded ordinal-week regimen header as a typed lexical shape.
+ * Recognize an ordinal regimen header as a typed lexical shape.
  * The caller decides whether several headers form a treatment sequence; this
  * matcher does not split text or infer a regimen from a lone occurrence.
  */
-export function ordinalWeekStageHeaderAt(
+export function ordinalPeriodStageHeaderAt(
   tokens: readonly Token[],
   start: number
-): OrdinalWeekStageHeader | undefined {
+): OrdinalPeriodStageHeader | undefined {
   const headerLexeme = (token: Token): string =>
     normalizeTokenLower(token).replace(/^[.:]+|[.:]+$/gu, "");
   const unit = tokens[start];
-  if (!unit || !ORDINAL_WEEK_STAGE_UNITS.has(headerLexeme(unit))) return undefined;
+  if (!unit) return undefined;
+  const label = headerLexeme(unit);
+  const period = ORDINAL_WEEK_STAGE_UNITS.has(label) ? FhirPeriodUnit.Week :
+    mapIntervalUnit(label) === FhirPeriodUnit.Day ? FhirPeriodUnit.Day : undefined;
+  if (!period) return undefined;
   let cursor = start + 1;
   const filler = tokens[cursor];
   if (filler && ORDINAL_WEEK_STAGE_FILLERS.has(headerLexeme(filler))) cursor += 1;
@@ -241,6 +246,7 @@ export function ordinalWeekStageHeaderAt(
   return {
     tokenStart: start,
     tokenEnd: cursor,
+    unit: period,
     start: unit.sourceStart,
     end: last.sourceEnd,
     ordinal,
@@ -248,10 +254,10 @@ export function ordinalWeekStageHeaderAt(
   };
 }
 
-export function ordinalWeekStageHeaders(tokens: readonly Token[]): OrdinalWeekStageHeader[] {
-  const headers: OrdinalWeekStageHeader[] = [];
+export function ordinalPeriodStageHeaders(tokens: readonly Token[]): OrdinalPeriodStageHeader[] {
+  const headers: OrdinalPeriodStageHeader[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
-    const header = ordinalWeekStageHeaderAt(tokens, index);
+    const header = ordinalPeriodStageHeaderAt(tokens, index);
     if (!header) continue;
     headers.push(header);
     index = header.tokenEnd - 1;
@@ -259,12 +265,12 @@ export function ordinalWeekStageHeaders(tokens: readonly Token[]): OrdinalWeekSt
   return headers;
 }
 
-/** A regimen-stage construction requires at least Week 1 + Week 2. */
-export function ordinalWeekStageSequence(tokens: readonly Token[]): OrdinalWeekStageHeader[] {
-  const headers = ordinalWeekStageHeaders(tokens);
+/** A regimen-stage construction requires a sequence starting at period one. */
+export function ordinalPeriodStageSequence(tokens: readonly Token[]): OrdinalPeriodStageHeader[] {
+  const headers = ordinalPeriodStageHeaders(tokens);
   if (headers.length < 2 || headers[0].tokenStart !== 0 || headers[0].ordinal !== 1 ||
       headers.some((header, index) => header.tokenEnd >= (headers[index + 1]?.tokenStart ?? tokens.length) ||
-        index > 0 && (headers[index - 1].openEnded || header.ordinal !== headers[index - 1].ordinal + 1 ||
+        index > 0 && (header.unit !== headers[0].unit || headers[index - 1].openEnded || header.ordinal !== headers[index - 1].ordinal + 1 ||
           TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(tokens[header.tokenStart - 1]))))) return [];
   return headers;
 }
@@ -2455,15 +2461,49 @@ function nextDayScheduleSign(context: HpsgClauseContext, start: number): HpsgSig
 
 const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$`), "u");
 
+/** A numbered day can locate a procedure or bound its own course.
+ * A sequence of measured commands also licenses bare juxtaposition. */
+function measuredPeriodSeries(context: HpsgClauseContext, series: readonly OrdinalPeriodStageHeader[]): boolean {
+  for (let i = 0; i < series.length; i++) {
+    const stage = series[i], next = series[i + 1];
+    const head = context.tokens[stage.tokenEnd];
+    const action = selectedActionValenceAt(context, head.sourceStart, head.sourceEnd);
+    if (!action?.dose || action.attachmentClass !== "administration" ||
+        action.frame.span.start !== head.sourceStart || action.frame.polarity === AdvicePolarity.Negate ||
+        action.frame.args.some(arg => arg.role === AdviceArgumentRole.Duration ||
+          next && arg.role === AdviceArgumentRole.Object && arg.span && arg.span.end > next.start)) return false;
+    // An alternative separates two readings. A stated course competes
+    // with the duration inferred by the period construction.
+    for (let at = stage.tokenEnd, end = next?.tokenStart ?? context.tokens.length; at < end; at++) {
+      const word = normalizeTokenLower(context.tokens[at]);
+      if (coordinationConnectorKind(word) === "disjunction" ||
+          DURATION_LEAD_TOKENS.has(word) && durationNominalAt(context.tokens, at, end)) return false;
+    }
+  }
+  return series.length > 0;
+}
+
+function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
+  const cache = context.clinicalCache;
+  if (!cache.periodSeries) {
+    const series = ordinalPeriodStageSequence(context.tokens);
+    const measured = measuredPeriodSeries(context, series);
+    const starts = new Set<number>();
+    // Weekly labels also select schedules without an overt measured
+    // verb. These still require the existing connector construction.
+    if (measured || series[0]?.unit === FhirPeriodUnit.Week) {
+      for (const stage of series) starts.add(stage.tokenStart);
+    }
+    cache.periodSeries = { starts, measured };
+  }
+  return cache.periodSeries.starts.has(start);
+}
+
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
   const header = treatmentRelativePeriodHeaderAt(context.tokens, start, context);
   if (!header) return undefined;
-  // Consecutive week headers select separate regimen stages. A local
-  // interval cannot consume a header already selected by that series.
-  if (header.unit === FhirPeriodUnit.Week &&
-      (context.clinicalCache.ordinalWeekStarts ??= new Set(
-        ordinalWeekStageSequence(context.tokens).map(stage => stage.tokenStart)
-      )).has(start)) return undefined;
+  // A single local interval cannot consume a position in a series.
+  if (inPeriodSeries(context, start)) return undefined;
   // A selected date may end in a fraction-shaped day/month token.
   // Its leading value cannot also be an ordinal treatment day.
   if (context.dateSpans.some(date => !date.unresolved &&
@@ -2762,32 +2802,33 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (nextDay) return [nextDay];
     const relativePeriod = treatmentRelativePeriodSign(context, start);
     if (relativePeriod) return [relativePeriod];
-    const ordinalWeekStage = ordinalWeekStageHeaderAt(context.tokens, start);
+    const ordinalPeriodStage = ordinalPeriodStageHeaderAt(context.tokens, start);
     // A prefixed relative period is one larger licensed schedule daughter:
     // "from week 2" / "ในสัปดาห์ที่ 2" must not be reduced to the
     // unanchored "week 2" header with its treatment onset discarded.
-    const prefixedRelativePeriod = ordinalWeekStage && (
+    const prefixedRelativePeriod = ordinalPeriodStage && (
       start > 0 && treatmentRelativePeriodStartAt(context.tokens, start - 1)
-        ?.tokenEnd === ordinalWeekStage.tokenEnd ||
+        ?.tokenEnd === ordinalPeriodStage.tokenEnd ||
       start > 1 && treatmentRelativePeriodStartAt(context.tokens, start - 2)
-        ?.tokenEnd === ordinalWeekStage.tokenEnd
+        ?.tokenEnd === ordinalPeriodStage.tokenEnd
     );
-    if (ordinalWeekStage && !prefixedRelativePeriod &&
-        ordinalWeekStage.tokenEnd <= context.limit) {
-      const members = context.tokens.slice(start, ordinalWeekStage.tokenEnd);
+    if (ordinalPeriodStage && !prefixedRelativePeriod &&
+        (ordinalPeriodStage.unit === FhirPeriodUnit.Week || inPeriodSeries(context, start)) &&
+        ordinalPeriodStage.tokenEnd <= context.limit) {
+      const members = context.tokens.slice(start, ordinalPeriodStage.tokenEnd);
       if (members.every(member => !context.state.consumed.has(member.index))) {
-        const { ordinal, openEnded } = ordinalWeekStage;
-        const sourceRange = { start: ordinalWeekStage.start, end: ordinalWeekStage.end };
+        const { ordinal, openEnded, unit } = ordinalPeriodStage;
+        const sourceRange = { start: ordinalPeriodStage.start, end: ordinalPeriodStage.end };
         return [lexicalSign({
           type: "schedule-sign",
-          rule: "hpsg.lex.schedule.ordinalWeekStage.header",
+          rule: unit === FhirPeriodUnit.Week ? "hpsg.lex.schedule.ordinalWeekStage.header" : "hpsg.lex.schedule.ordinalDayStage.header",
           tokens: members,
           // An explicit onward marker supplies its own origin, even
-          // outside a series of consecutively labelled weeks.
+          // outside a series of consecutively labelled periods.
           synsem: { head: { schedule: { sourceRanges: [sourceRange],
               ...(openEnded ? { phaseStartReference: "treatment-day-start" as const,
-                treatmentStartOffsetDays: (ordinal - 1) * 7 } : {}) } },
-            valence: { temporal: { weekHeader: { ordinal, openEnded, sourceRange } } },
+                treatmentStartOffsetDays: (ordinal - 1) * (unit === FhirPeriodUnit.Week ? 7 : 1) } : {}) } },
+            valence: { temporal: { periodHeader: { unit, ordinal, openEnded, sourceRange } } },
             cont: { clauseKind: "administration" } },
           score: 54 + members.length
         })];

@@ -219,7 +219,7 @@ export interface HpsgClauseContext {
     /** Only the daughters of a complete lexical range maximum exclude
      * overlapping cadence, date-list and duration fallbacks. */
     maximumRangeTokenIndices?: Set<number>;
-    ordinalWeekStarts?: Set<number>;
+    periodSeries?: { starts: Set<number>; measured: boolean };
     /** A recognized per-time expression still owns its numeral when no rate
      * head licenses it. Scalar-dose fallback must not detach that numeral. */
     unlicensedRateTokenIndices?: Set<number>;
