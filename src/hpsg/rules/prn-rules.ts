@@ -1073,12 +1073,12 @@ function independentNeedOperand(context: HpsgClauseContext, start: number) {
     if (!guard?.clinicalGuard || guard.restrictive || guard.relation === AdviceRelation.Unless ||
         !p || !("operands" in p) || p.operands.length !== 2) continue;
     const [left, right] = p.operands;
-    if (!("conceptId" in left) || left.conceptId !== "needed" || !left.span ||
+    if ("operands" in left || !left.span || left.conceptId !== "needed" && !left.coding ||
         !("measurement" in right) || !right.measurement) continue;
     const compound = guard.clinicalCondition, sign = selectedNeedOperand(left);
     if (!sign || !compound || (compound.kind !== "all" && compound.kind !== "any") ||
         compound.conditions.length !== 2 || compound.conditions[0].kind !== "state" ||
-        compound.conditions[0].finding || !compound.conditions[0].expected || sign.span.start <= start) continue;
+        !compound.conditions[0].expected || sign.span.start <= start) continue;
     const link = sign.span.end;
     if (link + 1 >= whole.span.end || context.tokens[link - 1].sourceEnd !== left.span.end ||
         coordinationConnectorKind(normalizeTokenLower(context.tokens[link])) === "unknown") continue;
@@ -1377,7 +1377,9 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!operand) return signs;
     for (const sign of signs) {
       const need = sign.synsem.valence.prn;
-      if (need?.conditional && !need.reasonText && need.sourceRange?.end === operand.predicate.span?.end) {
+      if (need?.conditional && need.sourceRange?.end === operand.predicate.span?.end &&
+          (need.reasonText ? need.reasons?.length === 1 && need.reasonText === operand.predicate.text &&
+            need.lookupRequest?.range?.start === operand.predicate.span?.start : operand.predicate.conceptId === "needed")) {
         prnOperands.set(sign, operand);
         return [sign];
       }

@@ -4434,13 +4434,37 @@ function measuredTimeArgument(sign: HpsgSign, amount: TextRange, end: number): b
       d.sourceRange.start >= amount.end && d.sourceRange.end === end);
 }
 
-function bareNeed(prn: HpsgSynsem["valence"]["prn"], range: TextRange) {
-  if (!prn?.enabled || prn.sourceRange?.start !== range.start || prn.sourceRange.end !== range.end ||
-      !onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments"])) return false;
+/** A local need can have one selected indication. A list, onset or
+ * frequency introduces its own scope and needs the full competition. */
+function localNeed(prn: HpsgSynsem["valence"]["prn"], range: TextRange) {
+  if (!prn?.enabled || prn.sourceRange?.start !== range.start || prn.sourceRange.end !== range.end) return false;
   const args = prn.instructionArguments;
-  return !args || args.length === 1 && args[0].role === AdviceArgumentRole.Manner &&
-    args[0].span?.start === range.start && args[0].span.end === range.end &&
-    onlyDefinedFields(args[0], ["role", "text", "authoredPhrase", "span"]);
+  if (args && (args.length !== 1 || args[0].role !== AdviceArgumentRole.Manner ||
+      args[0].span?.start !== range.start || args[0].span.end !== range.end)) return false;
+  if (!prn.reasonText) return onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments"]) &&
+    (!args || onlyDefinedFields(args[0], ["role", "text", "authoredPhrase", "span"]));
+  const lookup = prn.lookupRequest;
+  if (!lookup?.range || lookup.isProbe || lookup.triggerPhase || lookup.range.start <= range.start ||
+      lookup.range.end !== range.end || prn.lookupRequests?.length !== 1 || prn.lookupRequests[0] !== lookup ||
+      prn.reasons?.length !== 1 || prn.reasons[0].lookupRequest !== lookup || prn.reasons[0].text !== prn.reasonText ||
+      !onlyDefinedFields(prn.reasons[0], ["text", "lookupRequest"]) ||
+      !onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments",
+        "reasonText", "reasons", "lookupRequest", "lookupRequests"])) return false;
+  // Conditional attachment consumes its marker but keeps the original lookup.
+  if (!args) return true;
+  const parts = args[0].components;
+  return parts?.length === 1 && parts[0].role === "qualifier" && !!parts[0].coding &&
+    parts[0].text === prn.reasonText && onlyDefinedFields(args[0], ["role", "text", "authoredPhrase", "span", "components"]);
+}
+
+function needPredicate(guard: HpsgInstructionConditionDaughter) {
+  const p = guard.predicate, need = guard.prnReading;
+  if (guard.relation === AdviceRelation.Unless || !need?.conditional || !p || "operands" in p) return false;
+  if (!need.reasonText) return p.conceptId === "needed";
+  const state = guard.clinicalCondition;
+  return state?.kind === "state" && state.expected && !!state.finding && !!p.span &&
+    p.span.start === need.lookupRequest?.range?.start && p.span.end === guard.sourceEnd &&
+    p.text === need.reasonText && !!p.coding;
 }
 
 /** A conditional need can close the Action first. Its own antecedent
@@ -4450,13 +4474,12 @@ function primaryMeasuredAntecedent(s: HpsgSynsem) {
   if (!guards?.length) return;
   if (guards.length === 1) return guards[0];
   const source = s.valence.prn?.sourceRange;
-  if (source && guards.length === 2 && bareNeed(s.valence.prn, source)) {
+  if (source && guards.length === 2 && localNeed(s.valence.prn, source)) {
     const local = guards[0].prnReading ? guards[0] : guards[1];
     const front = local === guards[0] ? guards[1] : guards[0];
     if (front.clinicalCondition?.kind === "measurement" && local.prnReading?.conditional &&
         !local.alternative && !local.clinicalGuard && selectedConditionPredicateSign(local) &&
-        bareNeed(local.prnReading, source) && local.predicate && "conceptId" in local.predicate &&
-        local.predicate.conceptId === "needed" && local.sourceStart === source.start &&
+        localNeed(local.prnReading, source) && needPredicate(local) && local.sourceStart === source.start &&
         local.sourceEnd === source.end && front.targetEnd === source.end &&
         front.targetStart === local.targetStart && local.targetEnd <= local.sourceStart &&
         local.frames.length === 1 && front.frames.length === 1 && local.frames[0] === front.frames[0] &&
@@ -4472,7 +4495,7 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
   const s = sign.synsem, { head, valence, cont } = s;
   const guard = primaryMeasuredAntecedent(s), binding = head.dose?.actionBinding;
   const need = valence.prn?.sourceRange;
-  if (valence.prn && (!need || shared || localEnd !== undefined || !bareNeed(valence.prn, need) ||
+  if (valence.prn && (!need || shared || localEnd !== undefined || !localNeed(valence.prn, need) ||
       need.end !== guard?.targetEnd || need.start < amount.end)) return false;
   if (!guard || guard.frames.length !== 1 ||
       guard.clinicalCondition?.kind !== "measurement" || !frontedPrimaryCondition(s, guard) ||
@@ -17190,14 +17213,39 @@ export function postposedNeed(starts: GuardLexicon, at: number): HpsgSign | unde
   }
   if (!need) return;
   const guard = need.synsem.valence.instructionCondition, end = need.span.end;
-  if (!bareNeed(guard?.prnReading ?? need.synsem.valence.prn, sourceRange(need))) return;
+  if (!localNeed(guard?.prnReading ?? need.synsem.valence.prn, sourceRange(need))) return;
   if (guard) {
-    if (need.type !== "medication-guard-phrase" || !guard.prnReading?.conditional || !guard.predicate ||
-        !("conceptId" in guard.predicate) || guard.predicate.conceptId !== "needed" ||
+    if (need.type !== "medication-guard-phrase" || !needPredicate(guard) ||
         !onlyDefinedFields(guard, ["relation", "text", "sourceStart", "sourceEnd", "predicate", "clinicalCondition",
           "prnReading", "prnExpression"])) return;
   } else if (need.type !== "prn-sign") return;
-  for (let i = at + 1; i < end; i++) if (starts[i]?.length) return;
+  // The full lexer can also select the reason alone, or an opaque
+  // nominal and its modifier. Require the same finding and source.
+  for (let i = at + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.span.start !== i || sign.span.end !== end || sign.consumedTokenIndices.length !== end - i ||
+        sign.warnings?.length || sign.selectedScheduleDaughters ||
+        sign.synsem.nonlocal?.scopeRequirements?.length || !onlyDefinedFields(sign.synsem.head, [])) return;
+    const { valence, cont } = sign.synsem;
+    if (sign.type === "prn-sign" && valence.prn && !guard) {
+      const full = need.synsem.valence.prn;
+      if (!full?.reasonText || !localNeed(valence.prn, sourceRange(sign)) ||
+          !onlyDefinedFields(valence, ["prn"]) || !onlyDefinedFields(cont, ["clauseKind"]) ||
+          !equalStructuredValues(valence.prn.lookupRequest, full.lookupRequest) ||
+          !equalStructuredValues(valence.prn.instructionArguments?.[0].components, full.instructionArguments?.[0].components)) return;
+      continue;
+    }
+    // Compare lexical argument codes here. A clinic can separately
+    // override the clinical finding selected for this same predicate.
+    const syntax = cont.eventSyntax, predicate = guard?.predicate;
+    if (!predicate || "operands" in predicate || !guard?.prnReading?.reasonText ||
+        sign.tokens[0].sourceStart !== guard.prnReading.lookupRequest?.range?.start ||
+        !onlyDefinedFields(valence, []) || !onlyDefinedFields(cont, ["eventSyntax"])) return;
+    if (sign.type === "event-modifier-sign" && syntax?.kind === "modifier" && !syntax.article &&
+        syntax.text === guard.prnReading.reasonText) continue;
+    if (sign.type !== "event-nominal-sign" || syntax?.kind !== "nominal" || syntax.nominal.kind !== "opaque" ||
+        syntax.nominal.event || syntax.nominal.argument?.role !== AdviceArgumentRole.Object ||
+        !equalStructuredValues(syntax.nominal.argument.coding, predicate.coding)) return;
+  }
   for (const { sign } of entries) {
     if (!sign || sign.span.start !== at || sign.warnings?.length || sign.selectedScheduleDaughters ||
         sign.synsem.nonlocal?.scopeRequirements?.length || sign.consumedTokenIndices.length !== sign.span.end - at ||
@@ -17226,10 +17274,11 @@ export function postposedNeed(starts: GuardLexicon, at: number): HpsgSign | unde
       return;
     }
     if (!other || other.relation !== guard.relation || other.clinicalCondition?.kind !== "state" ||
-        other.clinicalCondition.finding || !other.clinicalCondition.expected ||
+        !other.clinicalCondition.expected ||
         !onlyDefinedFields(other, ["relation", "sourceStart", "sourceEnd", "predicate", "text", "clinicalCondition"])) return;
-    if (sign.span.end === end && equalStructuredValues(other.predicate, guard.predicate)) continue;
-    if (sign.span.end <= end || !other.predicate || !onlyDefinedFields(other.predicate, ["role", "span", "text"]) ||
+    if (sign.span.end === end && equalStructuredValues(other.predicate, guard.predicate) &&
+        equalStructuredValues(other.clinicalCondition, guard.clinicalCondition)) continue;
+    if (other.clinicalCondition.finding || sign.span.end <= end || !other.predicate || !onlyDefinedFields(other.predicate, ["role", "span", "text"]) ||
         !starts[end]?.some(d => d.sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement" &&
           d.sign.span.end >= sign.span.end)) return;
   }
@@ -17834,6 +17883,8 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
     if (prn && prn.span.end <= limit) {
       rows[at] = [{ sign: prn }];
       prefix[prn.span.end] = 1;
+      // postposedNeed already proved every interior reading.
+      at = prn.span.end - 1;
       need = true;
       continue;
     }

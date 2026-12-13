@@ -854,7 +854,11 @@ function coordinateGuardPredicates(left: HpsgSign, right: HpsgSign,
   operator: "all" | "any", rule: string): HpsgSign | undefined {
   const first = left.synsem.cont.guard, tail = right.synsem.cont.guard;
   if (!first?.expression || !tail?.expression) return undefined;
-  if (first.expression.kind === "predicate" && first.expression.instruction?.condition.conceptId === "needed")
+  if (first.expression.kind === "predicate" && first.expression.instruction &&
+      (first.expression.instruction.condition.conceptId === "needed" ||
+       first.expression.value.kind === "state" && first.expression.value.expected &&
+       first.expression.instruction.condition.coding && tail.expression.kind === "predicate" &&
+       tail.expression.value.kind === "measurement"))
     needOperands.set(first.expression.instruction.condition, left);
   const last = bindGuardMeasurementHead(tail.expression, guardMeasurementHead(first.expression));
   const parts = first.expression.kind === "coordination" && first.expression.operator === operator
