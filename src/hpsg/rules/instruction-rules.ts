@@ -1275,7 +1275,16 @@ function matchProceduralActionAt(
             isLocalRepeatEvent(arg)) &&
           !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount);
         if (!nominal || head.definition.definesDose || !indicatedMeasuredPosition(context, frame, nominal)) {
-          if (!counted) signs.push(actionHead);
+          // A complete direct Amount is already bound to its selected
+          // Repeat. A detached verb carrying the same Amount would let
+          // a second Dose take the very same span.
+          const binding = durationOwner?.dose?.actionBinding;
+          const measured = frame.predicate.semanticClass === "repeat" && !frame.modality &&
+            frame.force === AdviceForce.Sequence && frame.polarity !== AdvicePolarity.Negate &&
+            frame.args.length === 1 && binding?.frame === frame && binding.argument === frame.args[0] &&
+            binding.argument.role === AdviceArgumentRole.Amount && binding.argument.span?.end === frame.span.end &&
+            binding.argument.span.start === context.tokens[actionHead.span.end]?.sourceStart;
+          if (!counted && !measured) signs.push(actionHead);
           if (nominal) signs.push(nominal);
         }
       }

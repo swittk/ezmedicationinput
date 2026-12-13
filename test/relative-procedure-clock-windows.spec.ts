@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { AdviceForce, type AdviceFrame, type FhirDosage } from "../src/types";
 import {
   AdviceArgumentRole, AdviceRelation, FhirPeriodUnit, calculateTotalUnits,
   formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
@@ -102,4 +104,33 @@ describe("relative clock limits of one selected procedure", () => {
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
     }
   });
+});
+
+it("assigns measured procedure limits by their displaced clocks while retaining shared windows", () => {
+  const before = AdviceRelation.Before, after = AdviceRelation.After;
+  const at = (relation: AdviceRelation.Before | AdviceRelation.After, time: string, minutes?: number) =>
+    ({ role: AdviceArgumentRole.Time, text: time, normalized: time, relation,
+      quantity: minutes === undefined ? undefined : { value: minutes, unit: "min" } });
+  function check(args: AdviceFrame["args"], clocks: string[], valid: boolean) {
+    const sourceText = "Rinse 10 mL twice daily";
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+      timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en",
+        primaryOwnership: { administrationActionIndex: 0 }, actions: [{
+          force: AdviceForce.Sequence, predicate: { lemma: "rinse", display: "Rinse" },
+          sourceText, span: { start: 0, end: sourceText.length }, args
+        }] })!]
+    };
+    for (const input of [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [row] }] })])
+      checkRounds(input, clocks, valid);
+  }
+  const limits = [at(before, "09:00:00", 30), at(after, "08:45:00", 30)];
+  check(limits, ["08:30", "09:15"], true);
+  check(limits, ["08:30", "09:00"], false);
+  check([at(before, "10:00:00", 15), at(after, "08:45:00", 30)], ["09:15", "09:45"], true);
+  check([at(before, "09:00:00", 10), at(before, "09:30:00", 60)], ["08:30", "08:50"], true);
+  const shared = [at(before, "09:00:00"), at(after, "08:00:00")];
+  check(shared, ["08:15", "08:45"], true);
+  check(shared, ["07:45", "09:15"], false);
 });

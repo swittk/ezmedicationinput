@@ -52,3 +52,51 @@ describe("separately authored directives with identical conditions", () => {
     }
   });
 });
+
+const eyeChoice = "instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 07:00";
+const withhold = "if eye pain, omit the right eye at 07:00 if needed";
+
+it.each([
+  [eyeChoice, withhold, "if eye pain", "if needed", "ถ้าปวดตา", "ถ้าจำเป็น"],
+  [eyeChoice, "if eye pain, omit the right eye at 07:00 if dizzy", "if eye pain", "if dizzy", "ถ้าปวดตา", "ถ้าเวียนศีรษะ"],
+  ["Take 1 tablet daily", "if fever, stop if dizzy", "if fever", "if dizzy", "ถ้ามีไข้", "ถ้าเวียนศีรษะ"],
+  ["Take 1 tablet daily", "if fever, call the clinic if dizzy", "if fever", "if dizzy", "ถ้ามีไข้", "ถ้าเวียนศีรษะ"]
+])("preserves both guards once per occurrence in %s followed by two copies of %s",
+  (lead, action, pre, post, preTh, postTh) => {
+    const p = parseSig([lead, action, action].join("; ") + ".", { locale: "en" });
+    for (const original of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const view = structuredClone(original);
+      const selected = [];
+      for (const stage of importCanonicalCourse(view).stages) {
+        for (const row of stage.administrations) if (row.syntax?.instructionGraph?.actions.length) selected.push(row);
+      }
+      expect(selected).toHaveLength(1);
+      const graph = selected[0].syntax!.instructionGraph!;
+      expect(graph.actions).toHaveLength(2);
+      expect(graph.actions[0].authoredOccurrenceId).not.toEqual(graph.actions[1].authoredOccurrenceId);
+      expect(graph.relations?.map(edge => edge.toActionIndex)).toEqual([0, 0, 1, 1]);
+      if (lead === eyeChoice) {
+        expect(selected[0].schedule?.recurrence?.clocks).toEqual(["07:00:00"]);
+        expect(selected[0].predicate).toMatchObject({ kind: "not", condition: { kind: "all" } });
+      }
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.split(pre)).toHaveLength(3);
+      expect(en.split(post)).toHaveLength(3);
+      expect(th.split(preTh)).toHaveLength(3);
+      expect(th.split(postTh)).toHaveLength(3);
+      expect(th.toLowerCase()).not.toContain(pre);
+      expect(view).toEqual(original);
+    }
+  });
+
+it("keeps a separately supplied translation on its selected occurrence", () => {
+  const p = parseSig([eyeChoice, withhold, withhold].join("; ") + ".", { locale: "en" });
+  const course = importCanonicalCourse(structuredClone(p.fhirNext));
+  const row = course.stages[0].administrations.find(m => m.syntax?.instructionGraph?.actions.length)!;
+  row.syntax!.additionalInstructions![0].i18n = { th: "คำเตือนพิเศษ" };
+  const th = formatSig(course, "long", { locale: "th", realizationMode: "normalized" });
+  expect(th.split("คำเตือนพิเศษ")).toHaveLength(2);
+  expect(th.split("ถ้าปวดตา")).toHaveLength(3);
+  expect(th.split("ถ้าจำเป็น")).toHaveLength(3);
+});

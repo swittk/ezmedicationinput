@@ -103,4 +103,69 @@ describe("independent visits and daily dose limits", () => {
       }
     }
   });
+
+  it("admits only the dated round through its end date after a clipped induction", () => {
+    type Member = CanonicalCourse["stages"][number]["administrations"][number];
+    const dose = (value: number) => [{ quantity: { value, unit: "tab" } }];
+    const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+    const induction: Member = { kind: "administration", amounts: dose(1), schedule: { recurrence: {
+      ...daily, clocks: ["08:00:00"], courseLength: { value: 1, unit: "d", comparator: "~" }
+    } } };
+    const visit: Member = { kind: "administration", amounts: dose(2), schedule: {
+      explicitEvents: ["2027-01-04", "2027-01-05"],
+      recurrence: { clocks: ["09:00:00"], calendarWindow: { end: "2027-01-04" } }
+    } };
+    const sibling: Member = { kind: "administration", amounts: dose(3),
+      schedule: { recurrence: { ...daily, clocks: ["11:00:00"] } } };
+    for (const administrations of [[visit], [visit, sibling], [sibling, visit]]) {
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [induction] }, { administrations }] };
+      const { fhir, fhirNext } = projectCanonicalCourse(course);
+      const options = { ...request, from: "2027-01-04T00:00:00Z" };
+      for (const dosage of [course, fresh(fhir), fresh(fhirNext)]) {
+        const expected = ["2027-01-04T09:00:00+00:00"];
+        expect(nextDueDoses(dosage, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, options).map(item => item.time)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage, ...options, ...oneDay, durationValue: 2 }).totalUnits).toBe(2);
+      }
+    }
+  });
+
+  it("reserves prior use against a daily code beside a partial clock or appointment repeat", () => {
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }] };
+    const daily = { period: 1, periodUnit: FhirPeriodUnit.Day };
+    const repeat = { ...daily, timeOfDay: ["09:00:00"] };
+    for (const timing of [{ code, repeat: daily }, { code, repeat },
+      { code, repeat, event: ["2027-01-02", "2027-01-03"] }]) {
+      for (const dosage of wireViews({ ...tablet, asNeeded: true, timing })) {
+        const options = { ...request, from: "2027-01-02T08:00:00Z", limit: 1 };
+        const used = { ...options, priorDoseTimes: ["2027-01-02T07:00:00Z"] };
+        const interval = { dosage, durationValue: 16, durationUnit: FhirPeriodUnit.Hour };
+        expect(nextDueDoses(dosage, options)).toEqual(["2027-01-02T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...options, ...interval }).totalUnits).toBe(1);
+        const expected = ["2027-01-03T09:00:00+00:00"];
+        expect(nextDueDoses(dosage, used)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, used).map(item => item.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...used, ...interval }).totalUnits).toBe(0);
+      }
+    }
+  });
+
+  it("counts noon and before lunch once only when the fallback or configured QD positions coincide", () => {
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }] };
+    const when = [EventTiming.Noon, EventTiming["Before Lunch"]];
+    const repeat = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when };
+    for (const dosage of wireViews({ ...tablet, timing: { code, repeat } })) {
+      for (const options of [request, { ...request, eventClock: { ACD: "12:00" } }]) {
+        const expected = ["2027-01-02T12:00:00+00:00", "2027-01-03T12:00:00+00:00"];
+        expect(nextDueDoses(dosage, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, options).map(item => item.time)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage, ...options, ...oneDay }).totalUnits).toBe(1);
+      }
+      const separate = { ...request, eventClock: { ACD: "11:30" } };
+      const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+      expect(() => nextDueDoses(dosage, separate)).toThrowError(conflict);
+      expect(() => nextDueDosesDetailed(dosage, separate)).toThrowError(conflict);
+      expect(() => calculateTotalUnits({ dosage, ...separate, ...oneDay })).toThrowError(conflict);
+    }
+  });
 });

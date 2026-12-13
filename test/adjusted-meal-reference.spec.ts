@@ -21,12 +21,67 @@ describe("Complete daily positions and bounded observation", () => {
     }
   });
 
+
+  it.each([
+    ["immediately before breakfast and at bedtime", "07:30", "22:00", 1],
+    ["daily after breakfast and immediately after dinner", "08:30", "18:30", 1],
+    ["immediately before breakfast and at noon for 7 days", "07:30", "12:00", 7],
+    ["after breakfast and immediately after dinner for 7 days", "08:30", "18:30", 7],
+    ["now and after breakfast", "00:00", "08:30", 1]
+  ] as const)("binds an adjacent modifier and preserves a separate immediate dose in %s", (tail, first, second, days) => {
+    const query = { ...options, durationValue: days, limit: 2 * days,
+      eventClock: { ACM: "07:30", PCM: "08:30", PCV: "18:30", NOON: "12:00", HS: "22:00" } };
+    const expected: string[] = [];
+    for (let day = 1; day <= days; day++) {
+      for (const time of [first, second]) expected.push("2027-01-0" + day + "T" + time + ":00+00:00");
+    }
+    for (const dosage of views("Take 1 tablet " + tail)) {
+      expect(nextDueDoses(dosage, query)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, query).map(item => item.time)).toEqual(expected);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(expected.length);
+    }
+  });
+
+  it.each([
+    "2 times a day immediately before breakfast and at bedtime",
+    "immediately before breakfast and at bedtime 2 times a day",
+    "immediately before breakfast and at bedtime twice daily"
+  ])("counts the two named positions once in %s", tail => {
+    const source = "Take 1 tablet " + tail + " for 7 days";
+    const query = { ...options, durationValue: 7, limit: 15, eventClock: { ACM: "07:30", HS: "22:00" } };
+    const expected: string[] = [];
+    for (let day = 1; day <= 7; day++) {
+      expected.push("2027-01-0" + day + "T07:30:00+00:00", "2027-01-0" + day + "T22:00:00+00:00");
+    }
+    for (const dosage of views(source)) {
+      expect(nextDueDoses(dosage, query)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, query).map(item => item.time)).toEqual(expected);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(14);
+    }
+  });
+
   it("keeps the monitoring duration separate from the dose", () => {
     for (const dosage of views("Take 1 tablet now, then monitor for bleeding every 6 hours for 3 days")) {
       expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
         .toMatch(/observe for bleeding for 3 days every 6 hours/i);
       expect(nextDueDoses(dosage, options)).toEqual(["2027-01-01T00:00:00+00:00"]);
       expect(calculateTotalUnits({ ...options, dosage, durationValue: 4 }).totalUnits).toBe(1);
+    }
+  });
+
+  it("keeps a monitoring interval and its duration off both measured doses", () => {
+    const source = "Take 1 tablet now, then monitor for bleeding every 6 hours for 3 days, " +
+      "then take 2 tablets daily for 2 days";
+    for (const dosage of views(source)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual([1, 1]);
+      const [first, second] = stages.map(s => s.administrations[0]);
+      expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(first.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(second.amounts?.[0].quantity?.value).toBe(2);
+      expect(second.schedule?.recurrence?.courseLength?.value).toBe(2);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/observe for bleeding for 3 days every 6 hours/i);
     }
   });
 });

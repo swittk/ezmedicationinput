@@ -209,11 +209,17 @@ export function dailyEventCountConflict(
   let shared = false;
   if (resolve && unshifted && positions.size > 1) {
     for (const meal of positions) {
-      if (MEAL_TIMING_DETAILS[meal]?.relation !== "with") continue;
+      if (!isSpecificMealTimingEvent(meal)) continue;
       const range = dailyEventClockRange(meal);
       if (!range) continue;
       for (const part of positions) {
-        if (MEAL_TIMING_DETAILS[part] || DOSE_TARGET_DAYPART_CLOCK_RANGES.get(part) !== range) continue;
+        // Two different meal relations are independent, even if a
+        // clinic assigns the same clock to both. A corresponding daypart
+        // (including noon for lunch) can instead name that very position.
+        if (isSpecificMealTimingEvent(part)) continue;
+        const family = DOSE_TARGET_EVENT_MEMBERS.get(part);
+        if (!(family && family.indexOf(meal) >= 0) &&
+            !(MEAL_TIMING_DETAILS[meal]?.relation === "with" && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(part) === range)) continue;
         const clock = resolve(meal), other = resolve(part);
         if (clock && other && dailyClockPositions([clock, other])?.size === 1 &&
             clockHourInRange(Number(clock.split(":")[0]), range)) {

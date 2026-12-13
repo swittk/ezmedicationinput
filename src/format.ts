@@ -182,6 +182,16 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
     ? descriptor?.code ?? code : code;
 }
 
+/** One explicit administration in a whole-week period is shared across
+ * the eligible days. An independent list keeps its own repetition count. */
+export function singleWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
+  const period = schedule.period;
+  return period !== undefined && Number.isInteger(period) && period > 0 && schedule.periodUnit === FhirPeriodUnit.Week &&
+    schedule.frequency === 1 && (schedule.frequencyMax ?? 1) === 1 &&
+    (schedule.periodMax === undefined || schedule.periodMax === period) && (schedule.dayOfWeek?.length ?? 0) > 1 &&
+    (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1;
+}
+
 /** Select clinical display meaning once; each locale retains its wording. */
 export function frequencyDisplay(
   schedule: CanonicalScheduleExpr | undefined, uppercaseTimingCode = false

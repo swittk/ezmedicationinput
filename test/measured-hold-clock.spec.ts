@@ -1,29 +1,33 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse,
+  AdviceArgumentRole, calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse,
   nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 
-function courses(source: string) {
-  const parsed = parseSig(source, { locale: "en" });
+function courses(source: string, locale: "en" | "th" = "en") {
+  const parsed = parseSig(source, { locale });
   expect(parsed.meta.leftoverText).toBeFalsy();
   return [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]
     .map(value => JSON.parse(JSON.stringify(value)));
 }
 
-it("withholds a measured dose at its own clock even when the same amount is also due earlier", () => {
-  const input = "Take 2 tablets at 06:00 and take 2 tablets at 07:00; if dizzy, omit 2 tablets at 07:00.";
+it.each([
+  ["en", "dizzy", "Take 2 tablets at 06:00 and take 2 tablets at 07:00; if dizzy, omit 2 tablets at 07:00."],
+  ["en", "dizzy", "Take 2 capsules at 06:00 and take 2 capsules at 07:00. If dizzy, avoid 2 capsules at 07:00."],
+  ["th", "เวียนหัว", "รับประทาน 2 เม็ด เวลา 06:00 และรับประทาน 2 เม็ด เวลา 07:00 ถ้าเวียนหัว งด 2 เม็ด เวลา 07:00"]
+] as const)("withholds only the selected measured dose at its own clock (%s)", (locale, name, input) => {
   const start = "2027-01-04T00:00:00Z";
-  for (const dosage of courses(input)) {
+  for (const dosage of courses(input, locale)) {
     const rows = importCanonicalCourse(dosage).stages[0].administrations;
     expect(rows).toHaveLength(2);
+    expect(rows.some(row => row.asNeeded)).toBe(false);
     expect(rows[0].predicate).toBeUndefined();
-    expect(rows[1].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+    expect(rows[1].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name } });
     for (const dizzy of [true, false]) {
       const query = {
         orderedAt: start, from: start, timeZone: "UTC", limit: 2,
         evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
-          evaluateMedicationCondition(condition, { dizzy })
+          evaluateMedicationCondition(condition, { [name]: dizzy })
       };
       const due = nextDueDoses(dosage, query).filter(value => value.startsWith("2027-01-04"));
       expect(due.map(value => value.slice(11, 16))).toEqual(dizzy ? ["06:00"] : ["06:00", "07:00"]);
@@ -31,6 +35,33 @@ it("withholds a measured dose at its own clock even when the same amount is also
         .toBe(dizzy ? 2 : 4);
     }
   }
+});
+
+it.each([
+  ["2 capsules", true],
+  ["2 bottles", false],
+  ["2 tablets of sugar", false]
+] as const)("keeps a mismatched dose distinct from physical advice for %s", (object, unresolved) => {
+  const input = "Take 2 tablets at 06:00 and take 2 tablets at 07:00. If dizzy, avoid " + object + " at 07:00.";
+  for (const dosage of courses(input)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows.some(row => row.asNeeded || row.predicate)).toBe(false);
+    expect(rows.some(row => row.conditionAllocationUnresolved)).toBe(unresolved);
+  }
+});
+
+it.each([
+  ["en", "pastilles", "Take 2 tablets at 06:00 and take 2 tablets at 07:00. If dizzy, avoid 2 pastilles at 07:00."],
+  ["th", "เม็ด", "รับประทาน 2 เม็ด เวลา 06:00 และรับประทาน 2 เม็ด เวลา 07:00. ถ้าเวียนหัว งด 2 เม็ด เวลา 07:00"]
+] as const)("respects a separate configured object even when it doubles as a dose unit (%s)", (locale, unit, source) => {
+  const parsed = parseSig(source, {
+    locale, unitMap: { [unit]: "tab" },
+    instructionConceptMap: { [unit]: { role: AdviceArgumentRole.Object, code: "sweets", display: "sweets" } }
+  });
+  const rows = parsed.meta.canonical.course!.stages[0].administrations;
+  expect(rows).toHaveLength(2);
+  expect(rows.some(row => row.predicate || row.asNeeded || row.conditionAllocationUnresolved)).toBe(false);
 });
 
 it("keeps successive measured holds on the same named member of a mixed coordination", () => {

@@ -43,8 +43,11 @@ it.each([
   } finally { registerInstructionActionLocaleAdapter(original); }
 }, 30000);
 
-it.each(["08:00 and 20:00", "20:00 and 08:00"])("restricts an evening Hold to Tuesday with positions %s", clocks => {
-  const source = "Take 1 tablet at " + clocks + " on Tuesdays and Wednesdays, " +
+it.each([
+  ["08:00 and 20:00", ","], ["20:00 and 08:00", ","],
+  ["08:00 and 20:00", ""], ["20:00 and 08:00", ""]
+])("restricts an evening Hold to Tuesday with positions %s and separator '%s'", (clocks, separator) => {
+  const source = "Take 1 tablet at " + clocks + " on Tuesdays and Wednesdays" + separator + " " +
     "hold the 8 pm dose on Tuesday if dizzy.";
   registerMedicationLocaleDetector({ locale: "zqy", test: text => text.includes("¤zqy¤") });
   const result = parseSig(source, { locale: "en" });
@@ -89,6 +92,36 @@ it("keeps the next measured instruction outside an abutting weekday condition", 
         ...(dizzy ? [] : ["04T07:15"]), "04T22:00", "07T07:15", "07T22:00", "08T00:00"
       ]);
       expect(calculateTotalUnits({ dosage, ...options }).totalUnits).toBe(dizzy ? 5 : 6);
+    }
+  }
+}, 30000);
+
+it.each([
+  ["วันอังคารและวันพุธ งดยามื้อ 20:00 วันอังคาร", "20:00"],
+  ["ทุกวันอังคารและวันพุธ, งดยาเวลา 08:00 น. ทุกวันอังคาร", "08:00"],
+  ["วันอังคารและวันพุธ งดยา 20:00 วันอังคาร", "20:00"]
+])("binds only the selected Thai clock and weekday in %s", (calendar, clock) => {
+  const p = parseSig("รับประทาน 1 เม็ด เวลา 08:00 และ 20:00 " + calendar + "ถ้าเวียนศีรษะ", { locale: "th" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00+07:00";
+  const all = ["05T08:00", "05T20:00", "06T08:00", "06T20:00"];
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.filter(r => r.conditionTarget).map(r => r.conditionTarget)).toMatchObject([
+      { timeOfDay: [clock + ":00"], excludedWeekdays: ["tue"],
+        condition: { kind: "not", condition: { kind: "state", name: "เวียนศีรษะ" } } }
+    ]);
+    for (const dizzy of [true, false, undefined]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition =>
+        evaluateMedicationCondition(condition, dizzy === undefined ? {} : { เวียนศีรษะ: dizzy });
+      const options = { from, orderedAt: from, timeZone: "Asia/Bangkok", limit: 8,
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day, evaluateCondition };
+      const due = nextDueDosesDetailed(dosage, options).filter(x => x.time < "2027-01-11");
+      const expected = all.filter(t => dizzy === false || t !== "05T" + clock);
+      expect(due.map(x => x.time.slice(8, 16))).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...options }).totalUnits).toBe(expected.length);
     }
   }
 }, 30000);

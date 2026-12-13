@@ -11,7 +11,7 @@ import {
 } from "./types";
 import { objectEntries, objectFromEntries } from "./utils/object";
 import { baseLanguageTag } from "./localization";
-import { getInstructionActionLocaleAdapter, selectedSiteWording } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, selectedSiteModifierText, selectedSiteWording } from "./instruction-action-locale-adapter";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition as lookupSiteDefinition, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, getBodySiteAdministrationTargetCount } from "./body-site-target";
@@ -333,7 +333,7 @@ function applySiteDefinition(
           if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&
               (sourceCoding.system ?? SNOMED_SYSTEM) === (selected.coding.system ?? SNOMED_SYSTEM)) {
             const remaining = modifiers.filter(modifier => (selected.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
-            if (remaining.length) wholeText = adapter.bodySiteNominalModifiers(wholeText, remaining) || wholeText;
+            if (remaining.length) wholeText = selectedSiteModifierText(adapter, wholeText, remaining) ?? wholeText;
           }
         }
         return [locale, wholeText];

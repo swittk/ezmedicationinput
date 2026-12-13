@@ -3523,8 +3523,13 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       // Amount, even beside a clock list. A local clock lead, suffix
       // or meridiem already supplies the explicit Time reading.
       if (token.kind === LexKind.Number && parsed.tokens.length === 1 &&
-          (timeOfDay.length || !consumed.length) && (medicationAmountAt(context, cursor)?.unit ||
-            unresolvedTimedMeasureEnd(context, cursor) !== undefined || coordinatedTimedDuration(context, cursor))) break;
+          (timeOfDay.length || !consumed.length)) {
+        if (medicationAmountAt(context, cursor)?.unit || unresolvedTimedMeasureEnd(context, cursor) !== undefined) break;
+        // A complete elapsed measure keeps its numeral. A later
+        // governor may select the measure, but never its unit alone.
+        const duration = clinicalDurationAt(context, cursor, true);
+        if (duration && !EVENT_TIMING_TOKENS[duration.unitSurface!]) break;
+      }
       // The lexical relation and clock retain their source as one daughter.
       // Its actual selected action mother determines local or dose timing.
       // AT can introduce the clock within a relative complement.

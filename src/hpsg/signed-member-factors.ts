@@ -1,5 +1,6 @@
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
+import type { HpsgUtterance } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
 import { type ClinicalMemberInput, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
 
@@ -83,11 +84,21 @@ export interface SignedMemberFactors {
   unmet(root: HpsgSign, visit: (key: Obligation) => void): void;
 }
 
-function realizes(dep: SignedMemberDependency, actual: HpsgSynsem): boolean {
+function realizes(dep: SignedMemberDependency, actual: HpsgSynsem, timePosition?: number): boolean {
   const { input, course } = dep;
   if (course && course.span.end > input.end &&
       !realizesClinicalDaughter(course.synsem, actual, dep.owner, true, false)) return false;
+  const list = input.eventList, last = list?.[list.length - 1];
+  if (list && last && !actual.cont.eventSelections?.some(e => e.start === list[0].span.start &&
+      e.end === last.span.end && e.coordination === "conjunction" && e.representation === "schedule" &&
+      e.owner && selectedActionOrigin(e.owner) === dep.owner && e.daughters.length * 2 === list.length + 1 &&
+      e.daughters.every((child, i) => {
+        const wanted = list[2 * i].synsem.cont.eventSelections![0].daughters[0];
+        return child.start === wanted.start && child.end === wanted.end && child.relation === wanted.relation &&
+          child.timing === wanted.timing && selectedEventNominalOrigin(child.nominal) === selectedEventNominalOrigin(wanted.nominal);
+      }))) return false;
   for (const d of input.daughters) {
+    if (list && last && d.span.start >= list[0].span.start && d.span.end <= last.span.end) continue;
     if (dep.elapsed && d === input.time) {
       const { owner, duration } = dep.elapsed;
       const argument = duration.synsem.valence.nominalArgument!;
@@ -103,12 +114,39 @@ function realizes(dep: SignedMemberDependency, actual: HpsgSynsem): boolean {
       if (!ok) return false;
       continue;
     }
-    if (realizesClinicalDaughter(d.synsem, actual, input.owner, true, false, input.calendarList ? "dayOfWeek" : undefined)) continue;
+    if (realizesClinicalDaughter(d.synsem, actual, input.owner, true, false,
+        input.calendarList ? "dayOfWeek" : undefined, d === input.time ? timePosition : undefined)) continue;
     const event = d === input.time && d.synsem.cont.eventSelections?.[0];
     if (!event || !input.owner || event.daughters.length !== 1 ||
         !conjunctEvent(actual, input.owner, event.source.start, event.source.end) ||
         !actual.cont.eventSelections?.some(e => !e.owner && e.start === event.start && e.end === event.end &&
           e.daughters.length === 1 && equalEventComplement(event.daughters[0], e.daughters[0]))) return false;
+  }
+  return true;
+}
+
+// A selective modifier splits a Clock list into one member per position.
+// Require the original Time arguments in order, the same owner, and the
+// remaining signed daughters (including the Calendar) in every position.
+function realizesClockList(dep: SignedMemberDependency, u: HpsgUtterance, m: number, start: number, end: number) {
+  const time = dep.input.time?.synsem;
+  const clocks = time?.valence.temporal?.clocks;
+  if (clocks?.length !== 1 || !dep.input.calendarList || dep.group !== dep.input) return false;
+  const clock = clocks[0], n = clock.values.length;
+  if (n < 2 || clock.arguments?.length !== n || time?.head.schedule?.timeOfDay?.length !== n ||
+      m + n > u.members.length) return false;
+  for (let i = 0; i < n; i++) {
+    const member = u.members[m + i], actual = member.synsem;
+    if (i) {
+      const link = u.links[m + i - 1];
+      if (!link?.implicit || link.kind !== "coordination" || link.condition ||
+          link.from !== m + i - 1 || link.to !== m + i) return false;
+    }
+    if (time.head.schedule.timeOfDay[i] !== clock.values[i] || member.sourceRange.start > start || member.sourceRange.end < end ||
+        member.choice || member.allowance || member.phase !== u.members[m].phase ||
+        !actual.valence.temporal?.clocks?.some(c => c.arguments === clock.arguments && c.values === clock.values &&
+          c.selectedScope === "administration" && c.owner && selectedActionOrigin(c.owner) === dep.owner) ||
+        !realizes(dep, actual, i)) return false;
   }
   return true;
 }
@@ -140,6 +178,17 @@ export function signedMemberFactors(context: HpsgClauseContext,
   const argumentsAt: ({ end: number; shared?: boolean; dep: SignedMemberDependency } | undefined)[] = [];
   const governors: ({ start: number; calendar: boolean; dep: SignedMemberDependency } | undefined)[] = [];
   function record(input: ClinicalMemberInput, dep: SignedMemberDependency) {
+    const list = input.eventList;
+    if (list) {
+      // Each marker combines with its own following Event. Only the
+      // complete coordination can be selected by the measured Action.
+      argumentsAt[list[0].span.start] = { end: list[list.length - 1].span.end, dep };
+      for (let i = 1; i < list.length; i += 2) {
+        const marker = list[i], event = list[i + 1];
+        governors[event.span.start] = { start: marker.span.start, calendar: false, dep };
+        argumentsAt[marker.span.start] = argumentsAt[event.span.start] = { end: event.span.end, dep };
+      }
+    }
     // A governed nominal first combines with its own head. In a
     // shared schedule the outer governor can also take the entire list.
     for (let i = 1; i < input.daughters.length; i++) {
@@ -738,7 +787,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
       }
       const member = u?.members[m];
       let ok = !!member && member.sourceRange.start <= start && member.sourceRange.end >= end &&
-        realizes(dep, member.synsem);
+        (realizes(dep, member.synsem) || !!u && realizesClockList(dep, u, m, start, end));
       if (ok && dep.input.antecedent && member) {
         // The two local schedules must still select the same actual
         // Amount and Action, including the original argument bindings.

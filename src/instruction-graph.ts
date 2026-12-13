@@ -1597,7 +1597,7 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
   }
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
     const localized = localizedTimeArgument(arg.normalized, locale);
-    if (localized) return localized;
+    if (localized) return qualifiedConditionTime(arg, inferMedicationLocale(arg.text) ?? "en", locale)?.anchor ?? localized;
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return direct;
@@ -2042,7 +2042,8 @@ function followsDistinctSite(graph: CanonicalInstructionGraph, frame: AdviceFram
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: ActionRealizationCoverage, clause?: CanonicalSigClause, useAdviceWording = true,
-  trailingPreparations?: string[], presentation?: "adjunct" | "dose", graph?: CanonicalInstructionGraph
+  trailingPreparations?: string[], presentation?: "adjunct" | "dose", graph?: CanonicalInstructionGraph,
+  stopPhrases?: string[]
 ): string {
   if (presentation === "adjunct" && frame.args.length && frame.args.every(argument => argument.authoredPhrase))
     return frame.args.map(argument => argument.text).join(" ");
@@ -2403,6 +2404,9 @@ function realizeAction(
         trailingPreparations.push(coordinated
           ? joinLocalizedTokens(locale, [localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.and, locale) ?? "and", temporalPhrase])
           : temporalPhrase);
+      } else if (stopPhrases && adjunct.role === AdviceArgumentRole.Result && adjunct.relation === AdviceRelation.Until) {
+        // The endpoint limits the administration, including its route and regimen.
+        stopPhrases.push(temporalPhrase);
       } else temporalPhrases.push(temporalPhrase);
       if (coverage && clause) {
         if (timeInput?.timeWasRendered !== false && timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause))
@@ -2610,7 +2614,7 @@ export function realizeRichPrimaryWithCanonicalDose(
   coverage?: ActionRealizationCoverage,
   amountOwner: PrimaryDoseAmountOwner | null | undefined =
     clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause) : undefined,
-  trailingPreparations?: string[]
+  trailingPreparations?: string[], stopPhrases?: string[]
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
@@ -2664,12 +2668,13 @@ export function realizeRichPrimaryWithCanonicalDose(
     // when a saved graph is read. Its selected dose binding is persistent.
     const directDose = realizer === "mix-substance" && dose && sourceAmount?.role === AdviceArgumentRole.Amount &&
       clause.instructionGraph?.primaryOwnership?.dose?.preparation === "amount";
-    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, directDose ? "dose" : undefined);
+    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations,
+      directDose ? "dose" : undefined, undefined, stopPhrases);
   }
   // A preceding preparation already supplies the unchanged amount. Add the
   // live dose only when no independently rendered owner still supplies it.
   if (amountOwner && amountOwner.action !== sourceFrame)
-    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations);
+    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, undefined, undefined, stopPhrases);
   const { value, range, unit, comparator } = dose;
   return realizeAction({
     ...frame, sourceText: "",
@@ -2677,7 +2682,7 @@ export function realizeRichPrimaryWithCanonicalDose(
       role: AdviceArgumentRole.Amount,
       text: "", quantity: { value, range, unit, comparator }
     }, ...frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)]
-  }, locale, false, coverage, clause, true, trailingPreparations);
+  }, locale, false, coverage, clause, true, trailingPreparations, undefined, undefined, stopPhrases);
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
@@ -3332,7 +3337,9 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
     (timing.normalized ? localizedTimeArgument(timing.normalized, locale) : undefined);
   if (selected !== undefined) return { text: selected, retained: false };
   const source = timing.text || translatedArgumentConcept(timing, locale);
-  const activity = instructionConceptDefinitionForWording(source, timing.coding);
+  const activity = !source && !timing.coding && timing.conceptId
+    ? getMedicationInstructionConcept(timing.conceptId)
+    : instructionConceptDefinitionForWording(source, timing.coding);
   if (activity?.role === AdviceArgumentRole.Activity) {
     const label = localizedValue(activity.i18n, locale) ??
       (baseLanguageTag(locale) === "en" ? activity.display : undefined);
@@ -3525,7 +3532,8 @@ function inlineConditionRelationCoversArgument(
   // On a textless edge the relation is carried by the edge itself. Only an
   // identical selected leaf can discharge the inline occurrence.
   const leaf = relation.condition;
-  if (!leaf || "operator" in leaf || leaf.aspect || leaf.measurement ||
+  // The aspect on the selected edge applies to this same finding.
+  if (!leaf || "operator" in leaf || leaf.measurement ||
       leaf.relation !== undefined && leaf.relation !== kind) return false;
   return sameAdviceArgumentMeaning(argument, { ...leaf, relation: argument.relation,
     sourceRelationCoding: argument.sourceRelationCoding });
@@ -4061,7 +4069,24 @@ function selectedGuardedRange(
   const action = graph.actions[edge.toActionIndex];
   if (!action?.authoredOccurrenceId) return undefined;
   const start = Math.min(action.span.start, edge.span.start), end = Math.max(action.span.end, edge.span.end);
-  return source.slice(start, end).trim() === phrase ? { start, end } : undefined;
+  if (source.slice(start, end).trim() === phrase) return { start, end };
+  // A leading and a postposed condition can qualify the same Action.
+  // Use only the typed edges on that occurrence. A clinical target
+  // binding is independent of the source span of an advice row.
+  if (!edge.condition || !edge.text || edge.text !== graph.sourceText.slice(edge.span.start, edge.span.end) ||
+      end - start >= phrase.length) return undefined;
+  for (const other of graph.relations ?? []) {
+    if (other === edge || other.toActionIndex !== edge.toActionIndex || other.fromActionIndex !== undefined ||
+        !other.span || !other.condition || !other.text || !relationHasGrammarFeature(other.kind, "conditionScope") ||
+        other.text !== graph.sourceText.slice(other.span.start, other.span.end)) continue;
+    const before = edge.span.end <= action.span.start ? edge.span : other.span;
+    const after = before === edge.span ? other.span : edge.span;
+    if (before.end > action.span.start || after.start < action.span.end ||
+        source.slice(before.start, after.end).trim() !== phrase ||
+        trimOpaqueSpan(graph.sourceText, before.end, action.span.start) ||
+        trimOpaqueSpan(graph.sourceText, action.span.end, after.start)) continue;
+    return { start: before.start, end: after.end };
+  }
 }
 
 /** Repeated patient text has no unique row ID. Every occurrence must
@@ -4136,12 +4161,18 @@ function completeInstructionAdviceWordingBinding(
   if (!range && actionIndices.length === 1 && instruction.frames?.length === 1 && !instruction.coding?.code) {
     const action = graph.actions[actionIndices[0]], selected = instruction.frames[0];
     const label = localizedValue(instruction.i18n, locale);
-    if ((!label || label === instruction.text) && selected.authoredOccurrenceId !== undefined &&
-        selected.authoredOccurrenceId === action.authoredOccurrenceId && selectedAdviceFrameMatchesGraph(selected, action)) {
+    if (selected.authoredOccurrenceId !== undefined && selected.authoredOccurrenceId === action.authoredOccurrenceId &&
+        selectedAdviceFrameMatchesGraph(selected, action)) {
       const { start, end } = action.span;
-      const local = instructionSourceRange(graph, instruction.text, source.slice(start, end));
+      const translated = label && label !== instruction.text;
+      const local = !translated && instructionSourceRange(graph, instruction.text, source.slice(start, end));
       if (local) range = { start: start + local.start, end: start + local.end };
-      else if (instruction.text) {
+      // The detached row can carry the stock translation of this
+      // occurrence including its guards. A distinct label keeps its
+      // independent wording and does not discharge those relations.
+      else if (instruction.text && (!translated || !hasRegisteredAdviceCallbacks() &&
+          !hasRegisteredInstructionActionCallbacks() &&
+          label === realizeSelectedInstructionAction(selected, locale, graph, false))) {
         const phrase = instruction.text.trim().toLocaleLowerCase("en");
         for (const edge of graph.relations ?? []) {
           if (edge.toActionIndex !== actionIndices[0]) continue;
@@ -5355,7 +5386,7 @@ function realizeInstructionGraphInternal(
       const finding = !measured && !relation.text?.trim() && condition && !("operator" in condition) &&
         !condition.text.trim() && !condition.normalized?.trim() &&
         (codedInstructionConditionDefinition(condition) || argumentTextFallback(condition) ||
-          localizedValue(condition.i18n, locale)?.trim());
+          conditionDisplayTranslation(condition, locale) || localizedValue(condition.i18n, locale)?.trim());
       const needsGuard = measured || relation.conditionTiming || finding ||
         condition && !("operator" in condition) && condition.aspect;
       // Shared rows must leave the supplement on the actual target below.

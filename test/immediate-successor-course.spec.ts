@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
-  nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+  EventTiming, nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse,
+  toFhirR5Dosages, type CanonicalCourse } from "../src";
 
 const from = "2027-01-01T00:00:00Z";
 const query = { from, orderedAt: from, timeZone: "UTC", limit: 8, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
@@ -53,5 +54,30 @@ it("retains the choice between a point and a three-day course", () => {
     const rows = importCanonicalCourse(dosage).stages[0].administrations;
     expect(rows.map(m => m.schedule?.recurrence?.courseLength?.value)).toEqual([undefined, 3]);
     expect(() => nextDueDoses(dosage, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+  }
+});
+
+it("uses the clinic lunch clock when opening a finite course after an immediate dose", () => {
+  const tablets = (value: number) => [{ quantity: { value, unit: "tab" } }];
+  const course: CanonicalCourse = { kind: "course", stages: [
+    { administrations: [{ kind: "administration", amounts: tablets(1),
+      schedule: { recurrence: { anchors: [EventTiming.Immediate] } } }] },
+    { administrations: [{ kind: "administration", amounts: tablets(2), schedule: {
+      code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }] },
+      recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        anchors: [EventTiming.Noon, EventTiming.Lunch], courseLength: { value: 2, unit: "d" } }
+    } }] }
+  ] };
+  const { fhir, fhirNext } = projectCanonicalCourse(course);
+  const atNoon = { ...query, eventClock: { CD: "12:00" } };
+  const separate = { ...query, eventClock: { CD: "12:30" } };
+  const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+  const expected = ["2027-01-01T00:00:00+00:00", "2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00"];
+  for (const dosage of [course, structuredClone(fhir), structuredClone(fhirNext)]) {
+    expect(nextDueDoses(dosage, atNoon)).toEqual(expected);
+    expect(nextDueDosesDetailed(dosage, atNoon).map(item => item.time)).toEqual(expected);
+    expect(calculateTotalUnits({ ...atNoon, dosage }).totalUnits).toBe(5);
+    expect(() => nextDueDoses(dosage, separate)).toThrowError(conflict);
+    expect(() => calculateTotalUnits({ ...separate, dosage })).toThrowError(conflict);
   }
 });

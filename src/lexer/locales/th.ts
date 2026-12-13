@@ -212,7 +212,25 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
     if (text.length < 2) return original;
     const parts: MedicationSurfaceSegment[] = [];
     let changed = false;
+    let pending: MedicationSurfaceSegment | undefined;
     for (const part of original) {
+      // A word breaker can group a weekday with a condition marker
+      // and only the beginning of a finding. Admit the lexical cuts
+      // only when one complete registered word crosses that boundary.
+      if (pending && lexical && pending.index + pending.segment.length === part.index) {
+        const joined = lexical(pending.segment + part.segment);
+        if (joined.length === 3 && joined[2].index < pending.segment.length &&
+            DAY_OF_WEEK_TOKENS[canonicalLocaleLexeme(joined[0].segment) ?? joined[0].segment] &&
+            relationHasGrammarFeature(resolveActionRelationSurface(joined[1].segment), "conditionalTail") &&
+            KNOWN_THAI_DOMAIN_TERMS.has(joined[2].segment)) {
+          parts.pop();
+          for (const piece of joined) parts.push({ segment: piece.segment, index: pending.index + piece.index });
+          changed = true;
+          pending = undefined;
+          continue;
+        }
+      }
+      pending = undefined;
       if (part.segment.length > 1 && !KNOWN_THAI_DOMAIN_TERMS.has(part.segment)) {
         const split = (lexical ??= lexicalThaiSegmenter())(part.segment, text, part.index);
         if (split.length > 1) {
@@ -220,6 +238,7 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
           changed = true;
           continue;
         }
+        pending = part;
       }
       parts.push(part);
     }
@@ -527,6 +546,27 @@ function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): r
   let result: LexToken[] | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i], colon = tokens[i + 1];
+    // A surface may already contain both clocks. Keep decimal quantities
+    // intact and split only a licensed link between colon-delimited fields.
+    if (token.kind === LexKind.Word && !token.canonical && token.original.includes(":")) {
+      const clock = /(?:^|[^0-9๐-๙:.])([0-9๐-๙]{1,2}:[0-9๐-๙]{2}(?::[0-9๐-๙]{2})?)([^0-9๐-๙:.\s]+)(?=[0-9๐-๙]{1,2}:[0-9๐-๙]{2}(?::[0-9๐-๙]{2})?(?![0-9๐-๙:.]))/gu;
+      let start = token.sourceStart;
+      for (let match; (match = clock.exec(token.original));) {
+        const connector = canonicalLocaleLexeme(match[2]) ?? match[2];
+        if (RANGE_CONNECTORS.has(connector) || ACTION_COORDINATION_CONNECTORS.has(connector)) {
+          const stop = token.sourceStart + clock.lastIndex;
+          result ??= tokens.slice(0, i);
+          result.push(fragmentToken(token, input, start, stop - match[2].length),
+            fragmentToken(token, input, stop - match[2].length, stop));
+          start = stop;
+        }
+        clock.lastIndex--;
+      }
+      if (start !== token.sourceStart) {
+        result!.push(fragmentToken(token, input, start, token.sourceEnd));
+        continue;
+      }
+    }
     const fields = colon?.original === ":" && colon.sourceStart === token.sourceEnd &&
       token.kind === LexKind.Word && !token.canonical &&
       /^([0-9๐-๙]*)([^0-9๐-๙]+)([0-9๐-๙]{1,2})$/u.exec(token.original);
@@ -593,12 +633,75 @@ function thaiDigitClockAt(
   return { clock, suffix, end: end + 1 };
 }
 
+// A numeral can keep the whole clock and later words in one surface
+// token. Segment the remaining runs with the registered word breaker.
+function splitDaypartHours(tokens: readonly LexToken[], input: string): readonly LexToken[] {
+  const result: LexToken[] = [];
+  const pattern = /[0-9๐-๙]{1,2}(?:[.:][0-9๐-๙]{2}(?::[0-9๐-๙]{2})?)?โมง(?:เช้า|เย็น)?/gu;
+  for (const token of tokens) {
+    if (token.kind !== LexKind.Word || token.canonical || token.invalidFraction || token.original.indexOf("โมง") < 0) {
+      result.push(token);
+      continue;
+    }
+    let at = token.sourceStart;
+    const segment = (end: number) => {
+      if (at === end) return;
+      for (const word of scanSurfaceTokens(input.slice(at, end)))
+        result.push(fragmentToken(token, input, at + word.start, at + word.end));
+    };
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(token.original))) {
+      const start = token.sourceStart + match.index;
+      if (start && /[0-9๐-๙:./]/u.test(input[start - 1])) continue;
+      segment(start);
+      at = start + match[0].length;
+      result.push(fragmentToken(token, input, start, at));
+    }
+    if (at === token.sourceStart) result.push(token);
+    else segment(token.sourceEnd);
+  }
+  return result;
+}
+
+// A daypart can qualify an hour, whether the word breaker attached
+// the hour marker or split it. Leave a bare marker and ambiguous
+// early-hour numbering open. The common clock grammar checks minutes.
+function daypartClockAt(tokens: readonly LexToken[], start: number, input: string) {
+  const first = tokens[start];
+  if (first.invalidFraction || first.canonical || !/^[0-9๐-๙]/u.test(first.original)) return;
+  const at = first.sourceStart;
+  if (at && /[0-9๐-๙:./]/u.test(input[at - 1])) return;
+  const match = /^([0-9๐-๙]{1,2})([:.][0-9๐-๙]{2}(?::[0-9๐-๙]{2})?)?[ \t]*โมง[ \t]*(เช้า|เย็น)/u.exec(input.slice(at));
+  if (!match) return;
+  const stop = at + match[0].length;
+  if (/^[ \t]*(?:ครึ่ง|[0-9๐-๙]+[ \t]*นาที)/u.test(input.slice(stop))) return;
+  let last = start;
+  while (last + 1 < tokens.length && tokens[last].sourceEnd < stop) last++;
+  if (tokens[last].sourceEnd !== stop) return;
+  const hour = medicationNumberValue(match[1]);
+  if (hour === undefined) return;
+  const morning = match[3] === "เช้า";
+  if (morning ? hour < 6 || hour > 11 : hour < 4 || hour > 6) return;
+  const rest = match[2]?.replace(/[๐-๙]/gu, d => String(d.charCodeAt(0) - 0x0e50)) ?? "";
+  const clock = mergeSourceSpan(tokens, start, last, input, hour + rest + (morning ? "am" : "pm"));
+  clock.kind = LexKind.TimeLike;
+  if (parseClockAt([clock], 0)) return { clock, last };
+}
+
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
-  const hasDigitClock = /[๐-๙]/u.test(input) && /[:.]/u.test(input);
+  const hasDaypartClock = /โมง[ \t]*(?:เช้า|เย็น)/u.test(input);
+  if (hasDaypartClock) tokens = splitDaypartHours(tokens, input);
+  const hasDigitClock = input.includes(":") || /[๐-๙]/u.test(input) && input.includes(".");
   if (hasDigitClock) tokens = splitThaiClockConnectors(tokens, input);
   const result: LexToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
+    const hour = hasDaypartClock && daypartClockAt(tokens, index, input);
+    if (hour) {
+      result.push(hour.clock);
+      index = hour.last;
+      continue;
+    }
     const selected = hasDigitClock && thaiDigitClockAt(tokens, index, input);
     if (selected) {
       result.push(selected.clock);

@@ -2,6 +2,7 @@ import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
 import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
+import { uniqueIndependentMaximum } from "./chart";
 import { selectedActionOrigin, unannotatedCoordinatedArgument } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
@@ -42,7 +43,7 @@ function realizesAmount(dose: NonNullable<HpsgSynsem["head"]["dose"]>, selected:
 }
 
 function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame | undefined,
-  local: boolean, requireTypedNominal: boolean, jointField?: "timeOfDay" | "dayOfWeek"): boolean {
+  local: boolean, requireTypedNominal: boolean, jointField?: "timeOfDay" | "dayOfWeek", timePosition?: number): boolean {
   const event = reading.cont.eventSelections?.[0];
   // On selection by an administration head the very same Activity
   // becomes a schedule. Require the owner, complement and offset.
@@ -90,6 +91,8 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame | 
     activity && key === "attachmentClass" || schedule[key as keyof typeof schedule] === undefined ||
     (jointField === "dayOfWeek" && key === "dayOfWeek" ? schedule.dayOfWeek!.every(day =>
       selected.dayOfWeek && selected.dayOfWeek.indexOf(day) >= 0) :
+      timePosition !== undefined && key === "timeOfDay" ?
+      selected.timeOfDay?.length === 1 && selected.timeOfDay[0] === schedule.timeOfDay![timePosition] :
       jointField === "timeOfDay" && key === "timeOfDay" ? schedule.timeOfDay!.every(t =>
       selected.timeOfDay && selected.timeOfDay.indexOf(t) >= 0) :
       key === "sourceRanges" ? schedule.sourceRanges!.every(r =>
@@ -254,6 +257,7 @@ interface Administration {
   prohibition?: readonly number[];
   sharedSchedule?: boolean;
   calendarList?: boolean;
+  eventList?: readonly HpsgSign[];
   groupBound?: HpsgSign;
   sharedBound?: HpsgSign;
   prn?: HpsgSign;
@@ -282,6 +286,52 @@ function measuredActivity(context: HpsgClauseContext, starts: Daughters, measure
   return result;
 }
 
+// A coordinated Event can select its Calendar after the Action
+// has selected each Time nominal. Follow those arguments in order,
+// leaving production of the actual coordination to the chart.
+function calendarEvents(context: HpsgClauseContext, starts: Daughters, first: HpsgSign,
+  args: AdviceFrame["args"]): HpsgSign[] | undefined {
+  if (first.type !== "event-complement-phrase" ||
+      !starts[first.span.end]?.some(d => d.sign?.type === "event-coordinator-sign")) return;
+  const parts: HpsgSign[] = [];
+  let position = first;
+  for (const arg of args) {
+    if (arg.role !== AdviceArgumentRole.Time) continue;
+    if (parts.length) {
+      const marker = starts[position.span.end]?.find(d => d.sign?.type === "event-coordinator-sign")?.sign;
+      const syntax = marker?.synsem.cont.eventSyntax;
+      if (!marker || syntax?.kind !== "connector" || syntax.coordination !== "conjunction") return;
+      const next = starts[marker.span.end]?.find(d => d.sign?.type === "event-complement-phrase")?.sign;
+      if (!next) return;
+      parts.push(marker);
+      position = next;
+    }
+    if (!arg.span || !selectedTimeDaughter(starts, position)) return;
+    const nominal = position.synsem.cont.eventSelections![0].daughters[0].nominal;
+    if (arg.span.start !== context.tokens[nominal.start].sourceStart ||
+        arg.span.end !== context.tokens[nominal.end - 1].sourceEnd) return;
+    parts.push(position);
+  }
+  const end = position.span.end;
+  if (parts.length > 1 && starts[end]?.some(d => isCalendarGovernor(d.sign?.synsem.cont.eventSyntax)) &&
+      starts[end + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek)) return parts;
+}
+
+// A single Clock can already realize every selected Time. Only
+// then may a separate governed Calendar supply its own weekdays.
+function allClockArguments(time: HpsgSign, args: AdviceFrame["args"]): boolean {
+  const clocks = time.synsem.valence.temporal?.clocks;
+  const slots = clocks?.length === 1 && clocks[0].arguments;
+  if (!slots || slots.length < 2 || slots.length !== time.synsem.head.schedule?.timeOfDay?.length) return false;
+  let i = 0;
+  for (const arg of args) if (arg.role === AdviceArgumentRole.Time) {
+    const slot = slots[i++];
+    if (!arg.span || !slot?.span || slot.span.start !== arg.span.start || slot.span.end !== arg.span.end ||
+        slot.normalized !== arg.normalized) return false;
+  }
+  return i === slots.length;
+}
+
 function accompaniesTime(first: HpsgSign, next: HpsgSign): boolean {
   const left = first.synsem.cont.eventSelections, right = next.synsem.cont.eventSelections;
   return left?.length === 1 && right?.length === 1 && timedAccompaniment(left[0], right[0]);
@@ -293,7 +343,7 @@ function atClauseEnd(starts: Daughters, end: number, limit: number): boolean {
 }
 
 export type ClinicalMemberInput = Readonly<Pick<Administration,
-  "start" | "end" | "owner" | "marker" | "link" | "time" | "openSite" | "groupBound" | "prn" | "prohibition" | "sharedSchedule" | "calendarList" | "eventGovernor">> & {
+  "start" | "end" | "owner" | "marker" | "link" | "time" | "openSite" | "groupBound" | "prn" | "prohibition" | "sharedSchedule" | "calendarList" | "eventList" | "eventGovernor">> & {
   readonly daughters: readonly HpsgSign[];
   /** Alternative readings of a boundary stay live beside the signed operand. */
   readonly competing?: readonly HpsgSign[];
@@ -755,7 +805,19 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       // Close a governed list inside the argument with its real
       // coordinator. An alternative is still a separate choice.
       const ordered = inputs && dose && time && relation !== "alternative" ? member.owner?.args : undefined;
+      if (ordered && actual === time) {
+        const group = calendarEvents(context, starts, actual, ordered);
+        if (group) {
+          member.eventList = group;
+          for (let i = 0; i < group.length - 1; i++) member.daughters.push(group[i]);
+          actual = group[group.length - 1];
+          at = actual.span.end;
+        }
+      }
       if (head.schedule?.dayOfWeek && (unify || ordered || inputs && (dose && !time || time && relation === "alternative"))) {
+        const complete = member.eventList || ordered && time && time.span.end + 1 === actual.span.start &&
+          starts[time.span.end]?.some(d => isCalendarGovernor(d.sign?.synsem.cont.eventSyntax)) &&
+          allClockArguments(time, ordered);
         let cursor = 0;
         for (;;) {
           const marker = starts[at]?.find(d => d.sign?.type === "connector-sign" &&
@@ -771,7 +833,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             // A preceding Event or Clock can already have selected
             // this Calendar. Keep each additional nominal with the
             // same measured Action only on its actual Time argument.
-            if (ordered) {
+            if (ordered && !complete) {
               const start = context.tokens[next.span.start].sourceStart;
               while (cursor < ordered.length && (ordered[cursor].role !== AdviceArgumentRole.Time ||
                   (ordered[cursor].span?.start ?? -1) < start)) cursor++;
@@ -1005,8 +1067,13 @@ function selectedPatientArguments(context: HpsgClauseContext, starts: Daughters,
         site = sign;
         member.daughters.push(sign);
       }
-      if (head.dose?.unit && head.dose.actionBinding && selectedActionOrigin(head.dose.actionBinding.frame) === member.owner)
+      if (head.dose?.unit && head.dose.actionBinding) {
+        // A separately measured Action has its own valence. Its Time
+        // cannot close an earlier Site predicate across that Amount.
+        // Leave both attachments to the ordinary phrase rules.
+        if (selectedActionOrigin(head.dose.actionBinding.frame) !== member.owner) return;
         member.daughters.push(sign);
+      }
       if (!member.time && site && head.schedule && !head.schedule.duration &&
           (head.schedule.when || head.schedule.frequency || head.schedule.timeOfDay || head.schedule.activityTiming)) {
         member.time = sign;
@@ -2251,6 +2318,30 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
           }
         }
+      }
+    }
+    // A predicate can also have a lexical PRN reading. Once bound
+    // inside the same withholding Action it contributes a condition,
+    // never a PRN license for the measured recipient. Rank these local
+    // proofs before another independent condition has to join them.
+    if (scoped.length > 1) {
+      const first = scoped[0].synsem.cont;
+      const bindings = first.scopedAdministrations;
+      if (first.clinicalAdjunct?.conditionTarget?.site && bindings && scoped.every(sign => {
+        const { clinicalAdjunct, scopedAdministrations: actual } = sign.synsem.cont;
+        return equalStructuredValues(clinicalAdjunct, first.clinicalAdjunct) &&
+          actual?.length === bindings.length && bindings.every(({ condition }, i) => {
+            const next = actual[i].condition;
+            const a = condition.boundWithholdingActions?.[0], b = next.boundWithholdingActions?.[0];
+            return a && b && selectedActionOrigin(a) === selectedActionOrigin(b) &&
+              condition.sourceStart === next.sourceStart && condition.sourceEnd === next.sourceEnd &&
+              equalStructuredValues(condition.predicate, next.predicate) &&
+              equalStructuredValues(condition.predicateDaughter?.clinicalCondition,
+                next.predicateDaughter?.clinicalCondition);
+          });
+      })) {
+        const chosen = uniqueIndependentMaximum(scoped);
+        if (chosen) return [chosen];
       }
     }
     return scoped;

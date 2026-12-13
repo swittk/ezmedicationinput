@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  FhirPeriodUnit, formatSig, importCanonicalCourse, toFhirR5Dosages,
+  FhirPeriodUnit, formatSig, hasUntranslatedText, importCanonicalCourse, projectCanonicalCourse,
+  toFhirR5Dosages, type CanonicalCourse,
   withPrimitiveTranslation, type FhirR6DosageInstruction
 } from "../src";
 
@@ -137,3 +138,55 @@ for (const [wording, expected] of [
     }
   });
 }
+
+it("retains a localized induction label on the treatment anchor in both dose formats", () => {
+  const label = { text: "Start of induction", i18n: { th: "เริ่มช่วงนำ" } };
+  const course: CanonicalCourse = { kind: "course", stages: [{
+    start: { anchor: "treatment-start", contextCode: label },
+    administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["08:00:00"] } } }]
+  }] };
+  const { fhir, fhirNext } = projectCanonicalCourse(course);
+  for (const input of [fresh(fhir), fresh(fhirNext)]) {
+    expect(importCanonicalCourse(input).stages[0].start).toMatchObject({
+      anchor: "treatment-start", contextCode: { ...label,
+        coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] }
+    });
+    expect(formatSig(input, "long", { locale: "th" })).toContain(label.i18n.th);
+  }
+});
+
+it("keeps severity after a Thai presence predicate on a coded as-needed indication", () => {
+  const coding = [{ system: "http://snomed.info/sct", code: "25064002", display: "Headache" }];
+  for (const severe of [true, false]) {
+    const th = severe ? "มีอาการปวดศีรษะรุนแรง" : "มีอาการปวดศีรษะ";
+    const row = { asNeeded: true, asNeededFor: [{ text: "Headache", coding, _text: translation(th) }] };
+    for (const input of [fresh([row]), fresh({ step: [{ component: [row] }] })]) {
+      const en = formatSig(input, "long", { locale: "en" });
+      if (severe) expect(en).toContain(th);
+      else expect(en).toMatch(/headache/i);
+      expect(hasUntranslatedText(input, "en")).toBe(severe);
+      expect(formatSig(input, "long", { locale: "th" })).toContain(severe ? th : "ปวดศีรษะ");
+    }
+  }
+});
+
+it("requires a medication-specific result to say that all medication is taken", () => {
+  const coding = [{ system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+    code: "C200475", display: "Exhausted" }];
+  for (const text of [undefined, "all medication is taken"]) {
+    const wire = { step: [{ end: { contextCode: { coding, text } }, component: [tablet] }] };
+    const course = importCanonicalCourse(wire);
+    expect(course.stages[0].end?.contextCode?.coding).toMatchObject(coding);
+    for (const input of [wire, course]) {
+      const en = formatSig(input, "long", { locale: "en-GB", realizationMode: "normalized" });
+      if (text) {
+        expect(en.toLowerCase()).toContain(text);
+        expect(formatSig(input, "long", { locale: "th" })).toContain("ยาหมด");
+      } else {
+        expect(en).toMatch(/exhausted/i);
+        expect(en).not.toMatch(/all medication is taken/i);
+      }
+    }
+  }
+});

@@ -20,7 +20,7 @@ import {
   parseMedicationDateListAt
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
-import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { conditionTokens, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt, guardHasMeasurement } from "../constructions";
 import {
   relationHasGrammarFeature,
@@ -597,6 +597,24 @@ function selectMedicationWithholdingFrame(
       const concept = resolveMedicationInstructionConcept(word, context.options)?.code;
       return concept === "medication-dose" || concept === "product";
     })) return true;
+    // A timed avoidance can select a measured dosage form even when
+    // its classifier has no standalone nominal sense. The whole Object
+    // must be that Amount. A container or qualified object stays advice.
+    if (effect === "withhold-selected-dose" && span && !argument.relation &&
+        !argument.coding && !argument.conceptId && frame.args.length === 2 &&
+        frame.args.some(member => member.role === AdviceArgumentRole.Time && selectedDirectClock(frame, member))) {
+      const amount = parseQuantityArgument(nominalTokens, 0, nominalTokens.length, context.state.input, 0, context.options);
+      const quantity = amount?.quantity;
+      if (amount?.span?.start === span.start && amount.span.end === span.end && quantity?.value &&
+          !quantity.comparator && (quantity.unit === "tab" || quantity.unit === "cap")) {
+        // A classifier can be normalized to its unit before this lookup.
+        // Preserve the configured nominal sense of the original surface.
+        const last = nominalTokens[nominalTokens.length - 1];
+        const surface = context.state.input.slice(last.sourceStart, last.sourceEnd);
+        const head = resolveMedicationInstructionConcept(surface, context.options);
+        if (!head || isMedicationDosageFormConcept(head.code)) return true;
+      }
+    }
     if (effect === "withhold") {
       // An explicit medication hold supplies the medication sense of a
       // quantified slot noun even without an event modifier. A general

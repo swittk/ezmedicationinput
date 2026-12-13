@@ -510,10 +510,11 @@ export function instructionConceptDefinitionForWording(
   const authored = text ? resolveMedicationInstructionConcept(text) : undefined;
   const definition = coding?.code ? getMedicationInstructionConcept(coding.code, coding.system) : authored;
   if (!text || authored?.code === definition?.code) return definition;
-  // A registered Coding's complete display is a label for the same concept,
-  // even when it is not an input-language alias. Independent qualifiers remain text.
+  // An external result can omit what was used up or completed. Only the
+  // registered wording above or the concept's own display licenses that detail.
   const normalized = normalizeConceptSurface(text);
   if (definition?.coding?.display && normalizeConceptSurface(definition.coding.display) === normalized ||
+      definition?.role !== AdviceArgumentRole.Result &&
       definition?.externalCodings?.some(item => item.display && normalizeConceptSurface(item.display) === normalized))
     return definition;
   return undefined;
@@ -533,6 +534,12 @@ export function localizedInstructionConceptText(
       getPrimitiveTranslation(value.coding?._display, locale);
     if (codingTranslation !== undefined) return codingTranslation;
   }
+  // An external result display can be less specific than the local
+  // concept. Keep that label when the sender supplied no narrower text.
   const definition = instructionConceptDefinitionForWording(text, value.coding);
+  if (!text && definition?.role === AdviceArgumentRole.Result) {
+    const display = value.coding?.display?.trim();
+    if (display && !instructionConceptDefinitionForWording(display, value.coding)) return display;
+  }
   return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
 }

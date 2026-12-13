@@ -9,7 +9,7 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
 import { measureUnitTranslation, registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
-import { translatedCadenceTime, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
+import { translatedCadenceTime, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedClockWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { qualifiedSiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -248,6 +248,10 @@ function untranslatedArgument(
         locale, "concept", argument.i18n, sourceLocale);
     return false;
   }
+  if (conditionTiming && argument.role === "time") {
+    const retained = qualifiedClockWording(argument, sourceLocale ?? "en", locale);
+    if (retained) return untranslatedWording({ text: retained.qualifier }, locale, "concept", undefined, sourceLocale);
+  }
   if (argument.role === "time" && translatedCadenceTime(argument, locale, timeRelation)) return false;
   if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
   const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
@@ -348,18 +352,22 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
   const context = boundary.contextCode, coding = boundaryContextCoding(boundary);
+  const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
+  const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
+  // An unmeasured opening can be expressed by the whole occurrence label
+  // alone. Its translation and the event's own translation are independent.
+  if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange)
+    return !suppliedTranslation(locale, companion);
   const registered = context?.text && instructionConceptDefinitionForWording(context.text.trim(), coding);
   if (!(registered && registeredTranslation(locale, registered.i18n)) &&
       untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
   if (reference) {
-    const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
     // A whole translation can stand alone, but an offset can still name the reference.
     if (!event && (!whole || boundary.displacement?.value !== undefined || boundary.displacementRange) &&
         (reference.display?.trim() ? untranslatedWording({ text: reference.display, _text: reference._display }, locale)
           : missingCompanionWording(reference._display, locale))) return true;
   }
-  const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
   return boundary.description?.trim()
     ? boundary.description !== boundary.contextCode?.text && !suppliedTranslation(locale, companion)
     : Boolean(missingCompanionWording(companion, locale));

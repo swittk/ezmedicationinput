@@ -3,7 +3,7 @@ import { disjointBodySiteSelections } from "../body-site-target";
 import { equalStructuredValues } from "../stable-structure";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
-import { isCalendarGovernor } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
 import { selectedActionOrigin } from "./action-binding";
 import { postposedNeed, terminalDelimiter } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
@@ -298,12 +298,39 @@ function conflictingTarget(starts: Lexicon, parts: PhaseExtent[], limit: number)
 /** Different lexical routes to a complete measured phase remain in the main
  * chart. Cross the explicit sequence boundary with the actual local readings;
  * a joint maximum in each independent interval also permits a direct product. */
-export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon, utterance?: Production) {
+export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon,
+  utterance?: Production, adjacent?: Production) {
   const parallel = !context.clinicalCache.explicitPhaseSequence;
   if (parallel && !context.clinicalCache.explicitConjunction) return;
-  const links = explicitLinks(context, starts, parallel);
-  if (!links) return;
+  const selectedLinks = explicitLinks(context, starts, parallel);
+  if (!selectedLinks) return;
+  const links = selectedLinks;
   const parts: PhaseExtent[] = [], localEnd: number[] = [], markedEnd: number[] = [], prefix: boolean[] = [];
+  function signedLocalSchedule(sign: HpsgSign, bounded: boolean): boolean {
+    const schedule = sign.synsem.head.schedule;
+    if (!schedule || schedule.duration || schedule.dayOfWeek?.length ||
+        schedule.timingReference || schedule.eventAlternatives?.length) return false;
+    // A recurrence may join this closed phase only where its duration
+    // already defines a phase boundary independent of its neighbors.
+    if (schedule.period) return bounded && !!schedule.periodUnit &&
+      !!schedule.sourceRanges?.length && !schedule.timeOfDay?.length && !schedule.when?.length;
+    const clocks = sign.synsem.valence.temporal?.clocks;
+    return schedule.timeOfDay?.length === 1 && clocks?.length === 1 && !schedule.when?.length ||
+      !schedule.timeOfDay?.length && schedule.when?.length === 1 && schedule.sourceRanges?.length === 1;
+  }
+  function closedPointPhase(part: PhaseExtent): boolean {
+    if (!part.method || !part.amount || part.reference || part.replacement || part.exception || part.indicated ||
+        part.alternatives?.length || part.weekdayChoice || part.sites.length) return false;
+    const dose = part.amount.synsem.head.dose?.actionBinding;
+    const head = part.method.synsem.valence.instructionActions?.[0];
+    if (!dose || !head || dose.preparation ||
+        selectedActionOrigin(dose.frame) !== selectedActionOrigin(head)) return false;
+    const atEnd = (at: number) => at === part.end || starts[at]?.some(({ sign: end }) =>
+      end?.span.end === part.end && terminalDelimiter(end));
+    return part.timings.some(sign => signedLocalSchedule(sign, !!part.bounds.length) && (part.bounds.length
+      ? part.bounds.some(bound => bound.span.start === sign.span.end && atEnd(bound.span.end))
+      : atEnd(sign.span.end)));
+  }
   for (let i = 0; i <= links.length; i++) {
     const previous = links[i - 1], start = previous?.span.end ?? 0, end = links[i]?.span.start ?? context.limit;
     const part = phaseExtent(starts, start, end, i === links.length, parallel);
@@ -313,7 +340,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     if (!parallel && i) {
       const donor = parts[i - 1];
       if (!donor.bounds.length && !(part.reference && donor.method && donor.amount &&
-          donor.timings.some(d => d.synsem.head.schedule?.dayOfWeek?.length))) return;
+          donor.timings.some(d => d.synsem.head.schedule?.dayOfWeek?.length)) &&
+          !(closedPointPhase(donor) && closedPointPhase(part))) return;
     }
     const sourceStart = context.tokens[start].sourceStart, sourceEnd = context.tokens[end - 1].sourceEnd;
     for (const { sign } of starts[start] ?? []) for (const frame of sign?.synsem.valence.instructionActions ?? []) {
@@ -449,9 +477,98 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       i = end - 1;
     }
   }
+  const pointOnly = !parallel && !dependent && parts.every(closedPointPhase);
+  function signedPointProduct(): HpsgSign | undefined {
+    if (!utterance || !adjacent || !pointOnly) return;
+    let course: HpsgSign | undefined, finalDelimiter: HpsgSign | undefined;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i], head = part.method!, amount = part.amount!;
+      if (head.span.end !== amount.span.start) return;
+      let measured = adjacent.combine(context, head, amount);
+      if (!measured) return;
+      if (part.routes.length) {
+        let routeBound: HpsgSign | undefined;
+        for (const route of part.routes) {
+          if (route.span.start !== measured.span.end) continue;
+          const candidate = adjacent.combine(context, measured, route);
+          if (!candidate) continue;
+          if (routeBound && !equalStructuredValues(routeBound.synsem, candidate.synsem)) return;
+          if (!routeBound || candidate.score > routeBound.score) routeBound = candidate;
+        }
+        if (!routeBound) return;
+        measured = routeBound;
+      }
+      const schedules = new Set(part.timings), bounds = new Set(part.bounds);
+      let member = measured, sawSchedule = false;
+      while (member.span.end < part.end) {
+        let next: HpsgSign | undefined, completeBound = false;
+        for (const { sign } of starts[member.span.end] ?? []) {
+          if (!sign || sign.span.end > part.end) continue;
+          if (i === parts.length - 1 && sign.span.end === part.end && terminalDelimiter(sign)) {
+            finalDelimiter = sign;
+            continue;
+          }
+          const bound = bounds.has(sign);
+          if (bound ? !sawSchedule : !schedules.has(sign) || !signedLocalSchedule(sign, !!bounds.size)) continue;
+          // Close a signed internal dependency with its native production.
+          // A complete phase link cannot become a new recipient of this Event list.
+          let daughter = sign;
+          const event = sign.synsem.cont.eventSyntax;
+          if (bounds.size && event?.kind === "phrase" && event.selection.representation === "schedule") {
+            for (;;) {
+              let linked: HpsgSign | undefined;
+              for (const { sign: connector } of starts[daughter.span.end] ?? []) {
+                const link = connector?.synsem.cont.eventSyntax;
+                if (!connector || link?.kind !== "connector" || link.coordination !== "conjunction") continue;
+                for (const { sign: position } of starts[connector.span.end] ?? []) {
+                  const syntax = position?.synsem.cont.eventSyntax;
+                  if (!position || !schedules.has(position) || syntax?.kind !== "phrase" ||
+                      syntax.selection.representation !== "schedule" || !signedLocalSchedule(position, true)) continue;
+                  const tail = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, connector, position);
+                  const combined = tail && EVENT_CONSTITUENT_PHRASE_RULE.combine(context, daughter, tail);
+                  const selection = combined?.synsem.cont.eventSyntax;
+                  if (!combined || selection?.kind !== "phrase" ||
+                      selection.selection.representation !== "schedule") continue;
+                  if (linked && (linked.span.end !== combined.span.end ||
+                      !equalStructuredValues(linked.synsem, combined.synsem))) return;
+                  if (!linked || combined.score > linked.score) linked = combined;
+                }
+              }
+              if (!linked) break;
+              daughter = linked;
+            }
+          }
+          const candidate = adjacent.combine(context, member, daughter);
+          if (!candidate || bound && !candidate.synsem.head.schedule?.duration) continue;
+          if (next && (next.span.end !== candidate.span.end || !equalStructuredValues(next.synsem, candidate.synsem))) return;
+          if (!next || candidate.score > next.score) { next = candidate; completeBound = bound; }
+        }
+        if (!next) break;
+        member = next;
+        finalDelimiter = undefined;
+        if (!completeBound) sawSchedule = true;
+        if (completeBound) {
+          if (i === parts.length - 1 && member.span.end < part.end)
+            finalDelimiter = starts[member.span.end]?.find(({ sign }) =>
+              sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
+          break;
+        }
+      }
+      if (!sawSchedule || !phaseReading(part, member.synsem) ||
+          !(member.span.end === part.end || i === parts.length - 1 && finalDelimiter) ||
+          member.consumedTokenIndices.length !== member.span.end - part.start) return;
+      if (!course) course = member;
+      else {
+        const marked = utterance.combine(context, links[i - 1], member);
+        course = marked && utterance.combine(context, course, marked);
+        if (!course) return;
+      }
+    }
+    return course && finalDelimiter ? utterance.combine(context, course, finalDelimiter) : course;
+  }
   const conflict = dependent ? conflictingTarget(starts, parts, context.limit) : undefined;
   let local = !!utterance && !dependent;
-  return {
+  const domain = {
     coversArguments: conflict && ((root: HpsgSign) =>
       root.span.start === 0 && root.span.end === conflict.prefix.end && root.consumedTokenIndices.length === root.span.end),
     admits(start: number, end: number): boolean {
@@ -609,9 +726,11 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         course.links.length === links.length && course.links.every((link, i) => (parallel ?
           link.kind === "coordination" && !link.phaseBoundary && !link.implicit &&
             disjointBodySiteSelections(course.members[i].synsem.valence.site!, course.members[i + 1].synsem.valence.site!, "measured") :
-          link.kind === "sequence" && link.phaseBoundary) && !link.condition && !link.recipientDomain && link.from === i && link.to === i + 1 &&
+          link.kind === "sequence" && (pointOnly && !parts[i].bounds.length || link.phaseBoundary)) && !link.condition && !link.recipientDomain && link.from === i && link.to === i + 1 &&
           equalStructuredValues(link.sourceRange, parallel ? links[i].synsem.cont.coordinationMarker!.sourceRange :
             links[i].synsem.cont.instructionRelationMarkers![0].sourceRange));
     }
   };
+  const product = signedPointProduct();
+  return { ...domain, product: product && product.span.end === context.limit && domain.owns(product) ? product : undefined };
 }

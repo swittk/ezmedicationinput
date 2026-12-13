@@ -591,21 +591,39 @@ function sameClockAlternatives(
   // Share the comparison's quantity equivalence within these windows. The
   // same clock with a different displacement denotes a different limit.
   type Window = NonNullable<typeof left>[number];
-  const limits: Window[] = [], clocks: string[] = [], windows: Window[] = [];
-  const key = (limit: Window) => {
+  const normalizedTime = (limit: Window) => {
     let clock = limit.time;
     // Compare civil values without changing the supplied primitive. Invalid
     // external values remain distinct from valid clocks.
     if (/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
       try { clock = normalizeClock(clock); } catch { /* compare out-of-range values literally */ }
     }
-    const index = limits.findIndex((other, i) => other.relation === limit.relation && clocks[i] === clock &&
-      other.quantity?.comparator === limit.quantity?.comparator && sameClockDisplacement(other.quantity, limit.quantity, state) &&
-      (state?.policy.unknownContent !== "exact" || other.time === limit.time && equalStructuredValues(other.source, limit.source) &&
-        equalStructuredValues(other.quantity?.fieldMetadata, limit.quantity?.fieldMetadata) &&
-        equalStructuredValues(other.quantity?.comparatorElement, limit.quantity?.comparatorElement) &&
-        equalStructuredValues(other.quantity?.comparatorExtensions, limit.quantity?.comparatorExtensions)) &&
-      (state?.policy.generatedIds !== "preserve" || other.source?.id === limit.source?.id && other.quantity?.id === limit.quantity?.id));
+    return clock;
+  };
+  const sameMetadata = (a: Window, b: Window) =>
+    (state?.policy.generatedIds !== "preserve" || a.windowId === b.windowId) &&
+    (state?.policy.unknownContent !== "exact" || equalStructuredValues(a.windowExtensions, b.windowExtensions));
+  const sameBound = (other: Window, limit: Window) =>
+    other.relation === limit.relation && other.quantity?.comparator === limit.quantity?.comparator &&
+    sameClockDisplacement(other.quantity, limit.quantity, state) &&
+    (state?.policy.unknownContent !== "exact" || other.time === limit.time && equalStructuredValues(other.source, limit.source) &&
+      equalStructuredValues(other.quantity?.fieldMetadata, limit.quantity?.fieldMetadata) &&
+      equalStructuredValues(other.quantity?.comparatorElement, limit.quantity?.comparatorElement) &&
+      equalStructuredValues(other.quantity?.comparatorExtensions, limit.quantity?.comparatorExtensions)) &&
+    (state?.policy.generatedIds !== "preserve" || other.source?.id === limit.source?.id && other.quantity?.id === limit.quantity?.id);
+  // Ordered windows already identify corresponding positions. An earlier
+  // unknown unit must not become a representative for later known offsets.
+  if (state?.policy.ordering === "preserve") {
+    const paired: Comparison<Window> = (a, b) => equivalent(a, b, (x, y) =>
+      normalizedTime(x) === normalizedTime(y) && sameBound(x, y));
+    const bounds = ordered(paired);
+    return ordered<Window>((a, b) => equivalent(a, b, (x, y) =>
+      sameMetadata(x, y) && paired(x, y) && bounds(x.and, y.and)))(left, right);
+  }
+  const limits: Window[] = [], clocks: string[] = [], windows: Window[] = [];
+  const key = (limit: Window) => {
+    const clock = normalizedTime(limit);
+    const index = limits.findIndex((other, i) => clocks[i] === clock && sameBound(other, limit));
     if (index >= 0) return index;
     clocks.push(clock);
     return limits.push(limit) - 1;
@@ -613,12 +631,10 @@ function sameClockAlternatives(
   const window = (option: Window) => {
     const bounds = [key(option)];
     if (option.and) for (const limit of option.and) bounds.push(key(limit));
-    if (state?.policy.ordering !== "preserve") bounds.sort();
+    bounds.sort();
     // IDs and annotations belong to the entire window, even when its
     // first serialized bound moves under an order-insensitive policy.
-    const index = windows.findIndex(other =>
-      (state?.policy.generatedIds !== "preserve" || other.windowId === option.windowId) &&
-      (state?.policy.unknownContent !== "exact" || equalStructuredValues(other.windowExtensions, option.windowExtensions)));
+    const index = windows.findIndex(other => sameMetadata(other, option));
     const identity = index < 0 ? windows.push(option) - 1 : index;
     return identity + ":" + bounds.join("&");
   };
@@ -1076,7 +1092,7 @@ function unmodeledConditions(source: ReturnType<typeof conditionSources>, other:
     const details = condition.details;
     // Observation context can be attached to the concept even when the
     // enclosing condition has no label and the logic owns the predicate.
-    if (native && details && !details.coding?.length && !qualifiers?.[index] &&
+    if (native && details && !qualifiers?.[index] &&
         condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
       const wording = details.text?.trim();
       const otherDetails = peer?.details;

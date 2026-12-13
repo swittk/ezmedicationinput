@@ -185,6 +185,23 @@ describe("independent closed Site and Time dependencies", () => {
     expect(rows.map(row => row.choice)).toEqual(choices.flatMap(choice => [choice, choice]));
     expect(rows.filter(row => row.predicate).map(row => row.amounts?.[0]?.quantity?.value)).toEqual([2, 4]);
   });
+  it("binds each nested condition to its own withheld dose without making other doses optional", () => {
+    const parsed = parseSig([body, right + " if needed", left + " if needed"].join("; ") + ".", { locale: "en" });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const course of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(8);
+      const held = rows.filter(row => row.predicate);
+      expect(held.map(row => row.target?.coding?.[0].code)).toEqual(["1290032005", "1290031003"]);
+      expect(held.map(row => row.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["12:00:00"]]);
+      expect(held.map(row => row.predicate)).toMatchObject(["eye pain", "irritation"].map(name => ({
+        kind: "not", condition: { kind: "all", conditions: [{ name }, { name: "needed" }] }
+      })));
+    }
+  });
+
   it("keeps each signed recipient distinct through successive closed scopes", () => {
     const clocks = ["06:00", "08:00", "10:00", "12:00"];
     const holds = clocks.map(clock => "if eye pain, omit the right eye at " + clock);

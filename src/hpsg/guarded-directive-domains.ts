@@ -510,7 +510,10 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
   const time = action.args[action.args.length - 1], range = time?.span;
   if (time?.role !== AdviceArgumentRole.Time || !range) return;
   if (position) {
-    if (action.args.length !== 2 || action.args[0].role !== AdviceArgumentRole.Object ||
+    const first = action.args[0];
+    if (action.args.length !== 2 || first.role !== AdviceArgumentRole.Object &&
+        !(first.role === AdviceArgumentRole.Time && first.span && first.span.end <= range.start &&
+          position.timeOfDay?.length === 1 && first.normalized === position.timeOfDay[0]) ||
         position.dose || position.site || position.members || position.quantifier || position.hasUnconsumedSource) return;
   } else if (successor || action.args.length !== 1 || guards.size !== 1 || !guard.clinicalGuard) return;
   let point: HpsgSign | undefined;

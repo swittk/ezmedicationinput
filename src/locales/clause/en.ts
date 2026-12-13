@@ -29,7 +29,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { matchesCadenceArgument } from "../../locale-realization";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyDayChoice, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -1075,6 +1075,7 @@ function describeDayOfWeek(schedule: CanonicalScheduleExpr | undefined): string 
     const period = dayOfMonthUsesSingleMonth(schedule) ? " of each month" : "";
     return `on the ${names[schedule.weekdayOrdinal]} ${joinWithAnd(days)}${period}`;
   }
+  if (schedule && singleWeeklyDayChoice(schedule)) return "on " + joinLocalizedList(days, "or");
   return days.length ? `on ${joinWithAnd(days)}` : undefined;
 }
 
@@ -1438,8 +1439,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
+  const stopPhrases: string[] | undefined = richPrimaryPreparations ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
+        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
@@ -1611,7 +1614,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : [];
     richGraphAdministrationSentence = richPrimaryGraphText
       ? formatPatientInstructionSentence(
-          [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ")
+          [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? []), ...(stopPhrases ?? [])]
+            .filter(Boolean).join(" ")
         )
       : undefined;
   }

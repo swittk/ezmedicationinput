@@ -293,13 +293,22 @@ it("keeps a single held weekday with the measured event after a daily applicatio
   }
 });
 
-it("keeps an untimed procedure on the one remaining weekday dose", () => {
-  const source = "Wash your hands. Take 2 capsules in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+it.each([
+  ["Wash your hands", "wash", "sequence"],
+  ["Rinse your mouth", "rinse_mouth", "sequence"],
+  ["Rinse the mouth", "rinse", "sequence"],
+  ["Shake well", "shake", "sequence"],
+  ["Do not rinse your mouth", "rinse_mouth", "warning"],
+  ["Do not drive", "drive", "warning"]
+])("preserves the directive '%s' with the one remaining weekday dose", (procedure, lemma, force) => {
+  const source = `${procedure}. Take 2 capsules in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.`;
   for (const dosage of views(source)) {
     const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
     expect(rows).toHaveLength(1);
-    expect(rows[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "wash")?.sourceText)
-      .toBe("Wash your hands");
+    const step = rows[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === lemma);
+    expect(step?.sourceText).toBe(procedure);
+    expect(step?.force).toBe(force);
+    expect(step?.polarity).toBe(force === "warning" ? "negate" : undefined);
     expect(nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11").map(d => d.time))
       .toEqual(["2027-01-07T08:00:00+00:00"]);
     expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 2, unit: "cap" });

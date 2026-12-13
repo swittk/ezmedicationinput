@@ -91,6 +91,20 @@ describe("Calendar position and event wording", () => {
       expect(view).toContain("1 tablet");
     }
   });
+  it("retains both regional range units when a successor shortens the first stage heading", () => {
+    const hours = (value: number) => ({ value, unit: "h", code: "h", system: "http://unitsofmeasure.org",
+      _unit: translated("elapsed hours", "en-GB") });
+    const contextCode = { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] };
+    const start = { contextCode, offsetRange: { low: hours(2), high: hours(4) } };
+    const wire = { step: [{ start, component: [tablet] },
+      { component: [{ ...tablet, doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }] }] }] };
+    for (const dosage of [wire, importCanonicalCourse(wire)]) {
+      const view = formatSig(dosage, "long", english);
+      expect(view).toContain("2 elapsed hours");
+      expect(view).toContain("4 elapsed hours");
+      expect(view).toContain("2 tablets");
+    }
+  });
   it("shares one early or late appointment at root and inside a plan in either order", async () => {
     const en = { locale: "en", realizationMode: "normalized" } as const, th = { ...en, locale: "th" };
     const daily = { frequency: 1, period: 1, periodUnit: api.FhirPeriodUnit.Day };

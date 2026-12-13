@@ -2077,6 +2077,66 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   return result;
 }
 
+function coversTokens(sign: HpsgSign): boolean {
+  const syntax = sign.synsem.cont.eventSyntax;
+  const openCandidate = hasOpenInstructionDirective(sign.synsem) || sign.synsem.valence.site?.lateralComplementRequired || syntax?.kind === "modifier" ||
+    syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
+  return !openCandidate;
+}
+
+/** The ordered root and the agenda share one inventory. A failed
+ * adjacency proof requests the remaining positions once, in source
+ * order. Selected arguments retain their own boundaries. */
+function nativeLexicon<TContext extends HpsgChartContext>(
+  context: TContext, grammar: HpsgGrammar<TContext>, limit: number,
+  closure: HpsgLexicalClosure<TContext>
+) {
+  type Entry = { sign: HpsgSign; agendaIndex: number };
+  const rows: (Entry[] | undefined)[] = [];
+  let ordinal = 0;
+  const read = (start: number): Entry[] => {
+    const prior = rows[start];
+    if (prior) return prior;
+    const row: Entry[] = [];
+    for (const rule of grammar.lexicalRules) for (const sign of rule.match(context, start))
+      row.push({ sign, agendaIndex: ordinal++ });
+    rows[start] = row;
+    return row;
+  };
+  function cover(first: HpsgSign, origins: readonly LiveDaughter[]): boolean {
+    if (!closure.adjacentSpans?.(context, grammar)) return false;
+    const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
+    const prefix = new Uint8Array(limit + 1);
+    prefix[0] = 2;
+    const extend = (sign: HpsgSign, start: number): boolean => {
+      const end = sign.span.end;
+      if (sign.span.start !== start || !Number.isInteger(end) || end <= start || end > limit ||
+          sign.selectedScheduleDaughters?.some(slot => slot.span.start !== end)) return false;
+      // Actions and adjustment operators can bind an argument or a
+      // connector inside their own span. Retain those starts, but do not
+      // let it certify coverage of the prefix on its own.
+      if (sign.synsem.valence.instructionActions?.length || sign.synsem.cont.regimenAdjustment)
+        for (let i = start + 1; i < end; i++) if (!prefix[i]) prefix[i] = 1;
+      for (const rule of selectedRules) if (typeMatches(sign.type, rule.left) &&
+          rule.selectedDaughters!(context, sign).length) return false;
+      // 1 reaches a possible boundary. 2 also witnesses lexical coverage
+      // of every token, so no production across unparsed text is needed.
+      if (prefix[start] === 2 && sign.consumedTokenIndices.length === end - start && coversTokens(sign))
+        prefix[end] = 2;
+      else if (!prefix[end]) prefix[end] = 1;
+      return true;
+    };
+    for (const { sign } of origins)
+      if (!sign || sign.span.end !== first.span.end || !extend(sign, 0)) return false;
+    for (let start = first.span.end; start < limit; start++) {
+      if (!prefix[start]) continue;
+      for (const entry of read(start)) if (!extend(entry.sign, start)) return false;
+    }
+    return prefix[limit] === 2;
+  }
+  return { read, rows, cover };
+}
+
 export function parseHpsgChart<TContext extends HpsgChartContext>(
   context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly: true },
   lexicalClosure?: HpsgLexicalClosure<TContext>, projectRootRanks?: boolean
@@ -2094,25 +2154,28 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // additive increments. Preserve eager reads on arbitrary callers.
   projectRootRanks = false
 ): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
-  let receipts: LiveDaughter[][] | undefined;
-  if (projectRootRanks && options.bestOnly && !grammar.observedFeatureStructure && lexicalClosure?.orderedRoot) {
-    let ordinal = 0;
-    const root = lexicalClosure.orderedRoot(context, start => {
-      const row: LiveDaughter[] = [];
-      (receipts ??= []).push(row);
-      for (const rule of grammar.lexicalRules) for (const sign of rule.match(context, start))
-        row.push({ sign, agendaIndex: ordinal++ });
-      return row;
-    });
-    if (root && closedRoot(root, options.limit ?? context.tokens.length)) return { best: root };
+  const limit = options.limit ?? context.tokens.length;
+  const inventory = projectRootRanks && options.bestOnly && !grammar.observedFeatureStructure && lexicalClosure &&
+    (lexicalClosure.orderedRoot || lexicalClosure.connectedLexicon)
+    ? nativeLexicon(context, grammar, limit, lexicalClosure) : undefined;
+  if (inventory && lexicalClosure?.orderedRoot) {
+    const origins = limit ? inventory.read(0) : [];
+    const first = origins[0]?.sign;
+    if (first && (first.synsem.head.method || first.synsem.head.dose) && inventory.cover(first, origins)) {
+      // No production can reach the unused starts. Empty rows keep
+      // the same token coordinates in both consumers.
+      for (let i = 1; i < limit; i++) inventory.rows[i] ??= [];
+    }
+    const root = lexicalClosure.orderedRoot(context, inventory.read);
+    if (root && closedRoot(root, limit)) return { best: root };
   }
-  return runChartAgenda(context, grammar, options, lexicalClosure, projectRootRanks, receipts);
+  return runChartAgenda(context, grammar, options, lexicalClosure, projectRootRanks, inventory);
 }
 
 function runChartAgenda<TContext extends HpsgChartContext>(
   context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly?: boolean },
   lexicalClosure: HpsgLexicalClosure<TContext> | undefined, projectRootRanks: boolean,
-  receipts: readonly (readonly LiveDaughter[])[] | undefined
+  inventory: ReturnType<typeof nativeLexicon<TContext>> | undefined
 ): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
   const observe = grammar.observedFeatureStructure;
   let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
@@ -2517,12 +2580,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
   };
 
-  const coversTokens = (sign: HpsgSign): boolean => {
-    const syntax = sign.synsem.cont.eventSyntax;
-    const openCandidate = hasOpenInstructionDirective(sign.synsem) || sign.synsem.valence.site?.lateralComplementRequired || syntax?.kind === "modifier" ||
-      syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
-    return !openCandidate;
-  };
   const admitLexeme = (sign: HpsgSign): void => {
     enqueue(sign);
     if (lexicalClosure?.bindArguments && requestsLexicalBinding(sign, byEnd[sign.span.start]?.[0].sign?.type) &&
@@ -2536,66 +2593,24 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;
   };
 
-  // A complete root is assembled from adjacent daughters. Start at the
-  // compulsory first sign and extend *every* lexical path. A selected
-  // interior, a gap or an uncertified domain needs the full inventory.
-  const lexicalRules = grammar.lexicalRules;
-  let requested: ({ sign: HpsgSign }[] | undefined)[] | undefined;
   let connected: LocalChartDomains | undefined;
-  const requestCover = (first: HpsgSign) => {
-    if (!lexicalClosure?.adjacentSpans?.(context, grammar)) return;
-    const origins: { sign: HpsgSign }[] = [];
-    const rows: ({ sign: HpsgSign }[] | undefined)[] = [origins];
-    const prefix = new Uint8Array(limit + 1);
-    prefix[0] = 2;
-    const extend = (sign: HpsgSign, start: number): boolean => {
-      const end = sign.span.end;
-      if (sign.span.start !== start || !Number.isInteger(end) || end <= start || end > limit ||
-          sign.selectedScheduleDaughters?.length) return false;
-      for (const rule of selectedRules) if (typeMatches(sign.type, rule.left) &&
-          rule.selectedDaughters!(context, sign).length) return false;
-      // 1 reaches a possible boundary. 2 also witnesses lexical coverage
-      // of every token, so no production across unparsed text is needed.
-      if (prefix[start] === 2 && sign.consumedTokenIndices.length === end - start && coversTokens(sign))
-        prefix[end] = 2;
-      else if (!prefix[end]) prefix[end] = 1;
-      return true;
-    };
-    for (const entry of byStart[0]!) {
-      const sign = entry.sign;
-      if (!sign || sign.span.end !== first.span.end || !extend(sign, 0)) return;
-      origins.push({ sign });
-    }
-    requested = rows;
-    for (let start = first.span.end; start < limit; start++) {
-      if (!prefix[start]) continue;
-      const row: { sign: HpsgSign }[] = [];
-      rows[start] = row;
-      let valid = true;
-      for (const rule of lexicalRules) for (const sign of rule.match(context, start)) {
-        row.push({ sign });
-        if (!extend(sign, start)) valid = false;
-      }
-      if (!valid) return;
-    }
-    if (prefix[limit] !== 2) return;
-    return { starts: rows, complete: completeLexicalRows(rows, limit) };
-  };
-
   for (let index = 0; index < limit; index++) {
-    // Reuse already requested terminals in grammar order even when a
-    // complete cover could not be certified. Never rerun their matchers.
-    const existing = requested?.[index] ?? receipts?.[index];
+    const existing = connected ? inventory?.rows[index] : inventory?.read(index);
     if (existing) {
-      for (const entry of existing) admitLexeme(entry.sign!);
+      for (const entry of existing) admitLexeme(entry.sign);
     } else if (!connected) {
-      for (const rule of lexicalRules)
+      for (const rule of grammar.lexicalRules)
         for (const sign of rule.match(context, index)) admitLexeme(sign);
     }
-    if (!index && options.bestOnly && projectRootRanks && lexicalClosure?.connectedLexicon &&
-        byStart[0]?.[0].sign) {
+    if (!index && inventory && lexicalClosure?.connectedLexicon && byStart[0]?.[0].sign) {
       const first = byStart[0][0].sign;
-      const proof = lexicalClosure.connectedLexicon(context, first, () => requestCover(first));
+      const proof = lexicalClosure.connectedLexicon(context, first, () => {
+        const origins = byStart[0]!;
+        if (!inventory.cover(first, origins)) return;
+        const starts = inventory.rows.slice();
+        starts[0] = origins.map(entry => ({ sign: entry.sign!, agendaIndex: entry.agendaIndex }));
+        return { starts, complete: completeLexicalRows(starts, limit) };
+      });
       if (proof && "span" in proof) {
         if (closedRoot(proof, limit)) return { best: proof };
       } else connected = proof;

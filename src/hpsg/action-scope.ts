@@ -12,7 +12,7 @@ import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./sig
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
 import { selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
@@ -100,7 +100,25 @@ export function measuredRepeatBinding(target: HpsgSynsem) {
       action.predicate.semanticClass === "repeat" && action.args.indexOf(binding.argument) >= 0) return binding;
 }
 
-/** An overt medication measure can close its own bounded recurrence
+export function hasIndependentAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
+  return Boolean(schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.activityTiming?.length ||
+    schedule?.dayOfWeek?.length || schedule?.dayOfMonth?.length || schedule?.calendarEvents?.length);
+}
+export function hasAnchors(schedule: HpsgScheduleFeature | undefined): boolean {
+  return Boolean(schedule?.eventAlternatives?.length) || hasIndependentAnchors(schedule);
+}
+
+/** A fixed interval without a separate event or local anchor can
+ * measure the separation from an earlier Immediate administration. */
+export function fixedRepeatInterval(s: HpsgSynsem): boolean {
+  const time = s.head.schedule;
+  return !!time?.period && !time.relativeAdministrationInterval && !time.eventWindow &&
+    !hasAnchors(time) &&
+    (time.periodUnit === FhirPeriodUnit.Hour || time.periodUnit === FhirPeriodUnit.Minute ||
+     time.periodUnit === FhirPeriodUnit.Second) && !!s.valence.temporal?.independentCadence;
+}
+
+/** An overt medication measure can close its own recurrence
  * before a separate procedure. Every range must belong to this
  * occurrence. A limit or an embedded measure alone is not a Dose. */
 export function measuredRepeatBoundary(s: HpsgSynsem, frame: AdviceFrame, options?: ParseOptions): number | undefined {
@@ -110,17 +128,30 @@ export function measuredRepeatBoundary(s: HpsgSynsem, frame: AdviceFrame, option
       !dose?.unit || dose.defaulted || dose.occurrenceMaximum || dose.attachmentClass === "procedure" ||
       !schedule?.period || schedule.attachmentClass === "procedure" || prn || s.valence.relativeInterval ||
       !temporal?.independentCadence || temporal.recurrenceRanges?.length !== 1 ||
-      temporal.doseRanges?.length !== 1 ||
       options?.instructionActionMap && !acceptsElidedRepeatDose(frameActionDefinition(frame, options))) return;
-  const amount = frame.args[0].span, range = temporal.doseRanges[0];
-  if (!amount || amount.start !== range.start || amount.end !== range.end || amount.end !== frame.span.end ||
-      dose.actionBinding && measuredRepeatBinding(s)?.frame !== frame) return;
+  // A dose-defining action selects the actual Amount argument. A free
+  // nominal instead has to match the separate Dose daughter exactly.
+  const arg = frame.args[0], amount = arg.span, ranges = temporal.doseRanges;
+  if (!amount || amount.end !== frame.span.end) return;
+  if (dose.actionBinding) {
+    const binding = measuredRepeatBinding(s);
+    if (binding?.frame !== frame || binding.argument !== arg || arg.role !== AdviceArgumentRole.Amount) return;
+  } else if (ranges?.length !== 1 || amount.start !== ranges[0].start || amount.end !== ranges[0].end) return;
   const cadence = temporal.recurrenceRanges[0];
   const count = temporal.constraints?.length === 1 ? temporal.constraints[0] : undefined;
   const bound = schedule.duration ? temporal.durations?.[0]?.sourceRange :
     count && !count.owner && (count.value.count || count.value.countMax || count.value.occurrenceCap) ? count.sourceRange : undefined;
-  if (!bound || frame.span.end > cadence.start || frame.span.end > bound.start ||
-      cadence.end > bound.start && bound.end > cadence.start) return;
+  if (frame.span.end > cadence.start) return;
+  if (!bound) {
+    // An independent interval needs no count or course to precede an
+    // overt sequel. The time of an alternative or a coded Object
+    // cannot stand in for that closed medication recurrence.
+    if ((dose.actionBinding || !hasAdviceArgumentFacts(arg)) && !schedule.duration &&
+        !temporal.constraints?.length && !temporal.durations?.length && fixedRepeatInterval(s) &&
+        !s.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction")) return cadence.end;
+    return;
+  }
+  if (frame.span.end > bound.start || cadence.end > bound.start && bound.end > cadence.start) return;
   return Math.max(bound.end, cadence.end);
 }
 
@@ -2353,6 +2384,14 @@ export function selectedInstructionCondition(
   // delimiter outside the lexical span still separates the clauses.
   const timePeriod = (token: HpsgSign["tokens"][number]) => {
     if (token.original !== ".") return false;
+    // Nominal trimming can leave the final stop outside the displayed
+    // argument. Require its actual clock unit and the same selected Hold.
+    const unit = targetSign.tokens[targetSign.tokens.indexOf(token) - 1];
+    if (unit?.clockSuffixLength === 2 && targetSign.synsem.valence.instructionWithholding?.some(member =>
+        member.target.timeOfDay?.length === 1 && member.frame.span.end > token.sourceEnd &&
+        member.frame.args.some(argument =>
+          (argument.role === AdviceArgumentRole.Time || argument.conceptId === "medication-dose") &&
+          argument.span?.end === unit.sourceEnd))) return true;
     const calendar = targetSign.synsem.head.schedule;
     if ((calendar?.unresolvedCalendar || calendar?.calendarEvents?.length || calendar?.boundsStart || calendar?.boundsEnd) &&
         calendar.sourceRanges?.some(range => range.start < token.sourceStart && token.sourceEnd <= range.end))

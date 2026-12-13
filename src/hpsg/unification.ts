@@ -4,7 +4,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
-import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
+import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, selectedWarningWording } from "../advice";
 import { isClockTimeArgument } from "./action-complements";
 import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
@@ -48,6 +48,7 @@ import {
   HpsgPrnFeature,
   HpsgPatientInstructionFeature,
   HpsgInstructionFeature,
+  HpsgClockDaughter,
   HpsgConditionFeature,
   HpsgClosedInstructionCondition,
   HpsgInstructionConditionDaughter,
@@ -574,7 +575,7 @@ function mergeInstructionActions(
 /** An uncoded lexical remainder may be the end of an Object already
  * selected by the other daughter. A separate occurrence has its own range. */
 function selectedObjectTail(
-  row: HpsgInstructionFeature, actions: readonly AdviceFrame[]
+  row: HpsgInstructionFeature, actions: readonly AdviceFrame[], left?: HpsgClockDaughter[], right?: HpsgClockDaughter[]
 ): boolean {
   if (row.coding || row.i18n || row.frames?.length !== 0 || row.attachment !== "administration" ||
       row.evidence?.length !== 1) return false;
@@ -587,6 +588,14 @@ function selectedObjectTail(
     if (arg.role !== AdviceArgumentRole.Object || !span ||
         span.start >= tail.start || span.end !== tail.end ||
         action.span.start >= span.start || span.end > action.span.end) continue;
+    // A selected Clock can occupy the start of a provisional Object.
+    // Its preposition belongs to the Clock, not to the separate row.
+    if (action.predicate.semanticClass === "administration") {
+      const overlaps = (clock: HpsgClockDaughter) =>
+        clock.sourceRange.start <= span.start && span.start < clock.sourceRange.end &&
+        clock.sourceRange.end <= tail.start && (!clock.owner || selectedActionOrigin(clock.owner) === selectedActionOrigin(action));
+      if (left?.some(overlaps) || right?.some(overlaps)) continue;
+    }
     // A provisional Object over the selected Amount does not establish
     // ownership of subsequent words. A licensed nominal connector has
     // already bound its own complement in opaqueInstructionDaughters.
@@ -602,7 +611,7 @@ function mergeInstructions(
   left: HpsgInstructionFeature[] | undefined,
   right: HpsgInstructionFeature[] | undefined,
   consumed?: ReadonlySet<HpsgInstructionFeature>,
-  actions?: readonly AdviceFrame[]
+  actions?: readonly AdviceFrame[], first?: HpsgClockDaughter[], second?: HpsgClockDaughter[]
 ): HpsgInstructionFeature[] | undefined {
   const leftLength = left?.length ?? 0;
   const rightLength = right?.length ?? 0;
@@ -613,7 +622,7 @@ function mergeInstructions(
   let unlocated: HpsgInstructionFeature | null | undefined;
   for (let index = 0; index < leftLength + rightLength; index++) {
     const instruction = index < leftLength ? left![index] : right![index - leftLength];
-    if (consumed?.has(instruction) || (actions?.length && selectedObjectTail(instruction, actions))) continue;
+    if (consumed?.has(instruction) || (actions?.length && selectedObjectTail(instruction, actions, first, second))) continue;
     if (leftLength + rightLength === 1) return [instruction];
     const frames = instruction.frames;
     if (!frames?.length) {
@@ -3518,7 +3527,9 @@ function scopeSynsem(
           if (!target.valence.instructionActions) return owner;
           const occurrences = selectedActionOccurrences(target.valence.instructionActions);
           const frame = occurrences.current(owner.frame);
-          if (!frame || !selectedActionWeekdayTime(frame, target.valence.temporal?.constraints, occurrences)) return owner;
+          const clocks = owner.target.timeOfDay;
+          if (!frame || !selectedActionWeekdayTime(frame, target.valence.temporal?.constraints, occurrences,
+              clocks?.length === 1 ? clocks[0] : undefined)) return owner;
           const { excludedWeekdays, excludedDates, ...selector } = calendar;
           if (!equalStructuredValues(selector, owner.target)) return owner;
         }
@@ -4094,10 +4105,12 @@ function localizedStockHead(
   const coding = row.coding;
   if (!coding?.system || !coding.code) return false;
   const definition = findAdditionalInstructionDefinitionByCoding(coding.system, coding.code);
-  // A grammar-built elliptical prohibition can select this same
-  // stock row even though the nominal lacks the template's full verb.
+  // The registered avoidance wording covers only the selected head
+  // before its Time is attached. An elliptical prohibition can also
+  // select that row without the template's full verb.
   const frame = row.frames?.[0];
   return !!definition && (localizedValue(definition.i18n, locale) === source ||
+      frame?.polarity === AdvicePolarity.Negate && selectedWarningWording(frame, coding) === "avoidance" ||
       frame?.origin === "grammar" && frame.polarity === AdvicePolarity.Negate &&
       frame.force === AdviceForce.Warning && frame.args.length === 1 &&
       frame.args[0].role === AdviceArgumentRole.Substance) &&
@@ -7228,7 +7241,8 @@ export function unifySynsem(
   if (!selectedActionEventsCompatible(instructionActions, eventSelections, dose, method, durationDaughters,
       split !== undefined, context.sourceTokens)) return undefined;
   const mergedInstructions = mergeInstructions(
-    left.valence.instructions, right.valence.instructions, manners?.consumed, instructionActions
+    left.valence.instructions, right.valence.instructions, manners?.consumed, instructionActions,
+    left.valence.temporal?.clocks, right.valence.temporal?.clocks
   );
   const materialReferences = instructionActions?.length &&
       left.valence.instructionActions?.length && right.valence.instructionActions?.length
@@ -11268,8 +11282,16 @@ function finalizeCombinedSynsem(
       synsem.valence.prn.sourceRange && source) {
     const span = synsem.valence.prn.sourceRange;
     for (const action of retained) {
-      if (action.predicate.semanticClass !== "repeat" || action.span.end > span.start ||
-          source(action.span.end, span.start).trim()) continue;
+      if (action.span.end > span.start || source(action.span.end, span.start).trim()) continue;
+      // The local adjunct construction already selects an explicit PRN as
+      // Manner on a measured prohibition. Closing another action first cannot
+      // move that same adjacent indication onto an affirmative prescription.
+      if (action.polarity === AdvicePolarity.Negate && !synsem.valence.prn.conditional &&
+          action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit && arg.span) &&
+          synsem.valence.prn.instructionArguments.some(arg =>
+            arg.role === AdviceArgumentRole.Manner && arg.span?.start === span.start && arg.span.end === span.end))
+        return undefined;
+      if (action.predicate.semanticClass !== "repeat") continue;
       if (action.args.some(arg => isElapsedRepeatReference(arg) && arg.span?.end === action.span.end) ||
           synsem.valence.temporal?.durations?.some(duration => duration.kind === "relative-interval" &&
             !duration.treatmentOrigin && !duration.phaseOrigin && span.end <= duration.sourceRange.start &&
@@ -11623,12 +11645,16 @@ function finalizeCombinedSynsem(
     const prior = synsem.head.dose?.actionBinding?.argument.span ?? temporal?.doseRanges?.[0];
     if ((prior || retained.length > 1) && (temporal?.recurrenceRanges?.length || temporal?.durations?.length)) {
       for (const frame of retained) {
-        // A second warning supplies no positive recipient for the
-        // recurrence of an explicitly measured negative directive.
-        const signedAmount = !prior && !synsem.head.dose &&
-          frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit && arg.span);
-        const prohibited = frame.polarity === AdvicePolarity.Negate &&
-          (frame.args.some(isCadenceArgument) || (prior || signedAmount) &&
+        // An explicit prohibition owns its adjacent recurrence even
+        // without an Amount. A lexical withholding operation instead
+        // proves that reading through its own selected target.
+        const withhold = !prior && !synsem.head.dose &&
+          frame.predicate.semanticClass === "withhold-administration" &&
+          synsem.valence.instructionWithholding?.some(member => !member.requiresNegation &&
+            !member.calendarAdviceOnly && !member.adviceOnly &&
+            selectedActionOrigin(member.frame) === selectedActionOrigin(frame));
+        const prohibited = withhold || frame.polarity === AdvicePolarity.Negate &&
+          (frame.args.some(isCadenceArgument) || (prior || !synsem.head.dose) &&
            synsem.valence.instructionDirectives?.some(d =>
              // The signed list member retains its own Amount even
              // when a distinct prescription heads the combined sign.

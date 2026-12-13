@@ -966,11 +966,18 @@ export function scheduledWeekday(s: HpsgSynsem): TextRange | undefined {
  * an origin match never substitutes for the actual current Action. */
 export function selectedActionWeekdayTime(
   action: AdviceFrame, constraints: readonly HpsgScheduleConstraintDaughter[] | undefined,
-  occurrences: SelectedActionOccurrenceIndex
+  occurrences: SelectedActionOccurrenceIndex, point?: string
 ): AdviceArgument | undefined {
   let time: AdviceArgument | undefined;
   for (const argument of action.args) {
     if (argument.role !== AdviceArgumentRole.Time) continue;
+    // A selected withholding clock occupies a distinct argument. It
+    // cannot discharge a weekday, and no second clock is licensed here.
+    if (point && isClockTimeArgument(argument) && argument.normalized === point &&
+        !argument.quantity && argument.span && (!argument.relation || argument.relation === AdviceRelation.On)) {
+      point = undefined;
+      continue;
+    }
     if (time) return undefined;
     time = argument;
   }

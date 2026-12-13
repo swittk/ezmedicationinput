@@ -55,7 +55,7 @@ it("keeps the right ophthalmic target and four daily drops across Thai word boun
       expect(course.instruction).toBe(source);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
-      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "drop" });
       expect(members[0].target?.coding?.[0].code).toBe("1290032005");
       expect(members[0].route?.coding?.[0].code).toBe("54485002");
       expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 4, period: 1, periodUnit: "d" });
@@ -76,7 +76,7 @@ it("keeps one morning and evening cleansing dose and the douching prohibition ac
       const members = course.stages[0].administrations;
       expect(members).toHaveLength(1);
       const member = members[0];
-      expect(member.amounts[0].range).toMatchObject({ low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } });
+      expect(member.amounts?.[0]?.range).toMatchObject({ low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } });
       expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
       const actions = member.syntax!.instructionGraph!.actions.filter(action => action.predicate.lemma !== "use");
       expect(actions.map(action => action.predicate.lemma))
@@ -106,7 +106,7 @@ it("preserves both daily amounts when a platform joins a unit with a daypart", (
   expect(parsed.meta.leftoverText).toBeFalsy();
   for (const data of views(parsed)) {
     const members = importCanonicalCourse(data).stages[0].administrations;
-    expect(members.map(m => m.amounts[0].quantity?.value)).toEqual([0.5, 1]);
+    expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([0.5, 1]);
     expect(members.map(m => m.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"]]);
     expect(calculateTotalUnits({ ...query, dosage: data }).totalUnits).toBe(10.5);
   }
@@ -138,4 +138,16 @@ it("keeps a pressure action when the platform joins its verb to the anatomical n
     }]);
     expect(member.amounts).toBeUndefined();
   }
+});
+
+it("restores a weekday and its guard across a platform cut inside the finding", () => {
+  const source = "ทุกวันอังคารถ้าเวียนศีรษะ";
+  const split = thaiWordSegmenter(() => [
+    { segment: "ทุก", index: 0 }, { segment: "วัน", index: 3 },
+    { segment: "อังคารถ้าเวียน", index: 6 }, { segment: "ศีรษะ", index: source.indexOf("ศีรษะ") }
+  ]);
+  const words = Array.from(split(source));
+  expect(words.map(w => w.segment)).toEqual(["ทุก", "วัน", "อังคาร", "ถ้า", "เวียนศีรษะ"]);
+  for (const word of words)
+    expect(source.slice(word.index, word.index + word.segment.length)).toBe(word.segment);
 });

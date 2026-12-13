@@ -17,7 +17,7 @@ import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./ti
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
-  getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording,
+  getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording, qualifiedConditionTime,
   instructionActionDefinitionForRealization
 } from "./instruction-action-locale-adapter";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
@@ -1018,7 +1018,9 @@ export function primaryActionCoveredByCanonicalClause(
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
     (timeArgumentCoveredBySchedule(frame, arg, clause) &&
-      (!arg.quantity || offsetCoversDuration(clause.schedule!, arg))) ||
+      (arg.quantity ? offsetCoversDuration(clause.schedule!, arg) :
+        !qualifiedConditionTime(arg, clause.instructionGraph?.sourceLocale ?? "en",
+          clause.instructionGraph?.sourceLocale ?? "en"))) ||
     (selectedClockArguments?.indexOf(arg) ?? -1) >= 0 ||
     mannerCoveredBySelectedInstruction(arg, sourceFrame, clause) ||
     conditionCoveredBySelectedPrn(arg, sourceFrame, clause) ||

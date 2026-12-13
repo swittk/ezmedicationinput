@@ -206,6 +206,9 @@ export interface HpsgClauseContext {
     crossesSelectedTime?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** Only a unique selected Object constrains later Event closure. */
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
+    /** Delimiters following a locally displaced Event can coordinate
+     * further positions with a different offset. */
+    displacedEventLinks?: Set<HpsgSign>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
     /** Live chart admission of the opening Action and all of its arguments. */

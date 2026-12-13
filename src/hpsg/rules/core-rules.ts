@@ -2188,7 +2188,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // an independent cardinal. Registered medication units and ambiguous
     // dayparts still have their own dose readings.
     if (!amount && (numerator !== undefined || wordFraction !== undefined) && start > 0 &&
-        (coordinationConnectorKind(normalizeTokenLower(context.tokens[start - 1])) === "conjunction" ||
+        (coordinationConnectorKind(normalizeTokenLower(context.tokens[start - 1])) !== "unknown" ||
          LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[start - 1])))) {
       const elapsed = clinicalDurationAt(context, start, true);
       if (elapsed && elapsed.end > start + 1 && !EVENT_TIMING_TOKENS[elapsed.unitSurface!]) return [];

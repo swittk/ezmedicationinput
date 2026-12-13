@@ -83,6 +83,69 @@ describe("A product label with a timed activity", () => {
   });
 });
 
+describe("A local cadence before a separate warning", () => {
+  function warnings(source: string, head: string, code: string, following: string, warningCode?: string) {
+    const parsed = parseSig(source);
+    if (warningCode) {
+      for (const rows of [parsed.fhir[0].additionalInstruction, parsed.fhirNext.step?.[0].component?.[0].additionalInstruction]) {
+        expect(rows?.[0].coding).toContainEqual(expect.objectContaining({ code: warningCode }));
+        expect(rows?.[0].text).toMatch(/daily/i);
+      }
+    }
+    const actions = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
+    expect(actions).toMatchObject([
+      { predicate: { lemma: head } },
+      { predicate: { lemma: following }, polarity: "negate" }
+    ]);
+    if (head !== "withhold-administration") expect(actions[0].polarity).toBe("negate");
+    expect(actions[0].args.filter(a => a.role === AdviceArgumentRole.Time))
+      .toMatchObject([{ coding: { code } }]);
+    expect(actions[1].args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...query, ...week }))
+        .toThrow(expect.objectContaining({ code: "missing-dose" }));
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/^(?:do not|avoid|withhold).+daily.+do not /i);
+      expect(th).toMatch(/^(?:ห้าม|หลีกเลี่ยง|งด).+วันละ.+ห้าม/u);
+    }
+    return actions[0];
+  }
+
+  it("keeps patch pressure duration and frequency on the same prohibition", () => {
+    const frame = warnings("Do not press the patch for 10 seconds twice daily. Do not drive.", "press", "BID", "drive");
+    expect(frame.args).toContainEqual(expect.objectContaining({
+      role: "duration", quantity: expect.objectContaining({ value: 10, unit: "s" })
+    }));
+  });
+
+  it("keeps a daily rinse prohibition separate from a swallowing warning", () => {
+    warnings("Do not rinse mouth daily. Do not swallow.", "rinse_mouth", "QD", "swallow");
+  });
+
+  it("keeps the frequency on the prohibited drink", () => {
+    const frame = warnings("Do not drink alcohol daily. Do not drive.", "drink", "QD", "drive", "419822006");
+    expect(frame.args).toContainEqual(expect.objectContaining({ role: "substance", conceptId: "alcohol" }));
+  });
+
+  it("keeps a daily tablet hold on the Thai withholding predicate", () => {
+    const frame = warnings("งดยา 1 เม็ด วันละครั้ง ห้ามขับรถ", "withhold-administration", "QD", "drive");
+    expect(frame.args).toContainEqual(expect.objectContaining({ role: "object", text: "1 เม็ด" }));
+  });
+
+  it("retains independent daily use before two prohibitions", () => {
+    const parsed = parseSig("Use daily. Do not take 1 tablet. Do not drive.");
+    for (const dosage of views(parsed)) {
+      const due = nextDueDoses(dosage, query);
+      expect(due).toHaveLength(2);
+      expect(Date.parse(due[1]) - Date.parse(due[0])).toBe(86400000);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/^Use .+daily.+do not take 1 tablet.+do not drive/i);
+    }
+  });
+});
+
 describe("A measured prohibition beside another directive", () => {
   it.each([
     "Do not take 1 tablet daily. Do not drive.",
@@ -160,6 +223,108 @@ describe("A measured prohibition beside another directive", () => {
         .toMatch(/do not take 1 tablet for 8 pm use.+take 2 tablets/i);
     }
   });
+});
+
+describe("A local need on a prohibited measured dose", () => {
+  it.each([
+    "Do not take 1 tablet daily as needed. Do not drive.",
+    "Do not take 1 tablet PRN. Do not drive.",
+    "Do not take 1 tablet as needed for pain. Do not drive.",
+    "Do not take 1 tablet as needed daily. Do not drive."
+  ])("keeps the indication within the warning in %s", source => {
+    const parsed = parseSig(source);
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.prn?.enabled).not.toBe(true);
+    const [first, second] = clause.instructionGraph!.actions;
+    expect(first.polarity).toBe("negate");
+    expect(first.args).toContainEqual(expect.objectContaining({ role: "manner", authoredPhrase: true }));
+    expect(second).toMatchObject({ predicate: { lemma: "drive" }, polarity: "negate" });
+    for (const dosage of views(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/^ห้ามรับประทาน.+ห้ามขับรถ\.$/u);
+    }
+  });
+
+  it("does not turn an independently prescribed morning dose into an optional dose", () => {
+    const parsed = parseSig("Do not take 1 tablet PRN. Take 2 capsules each morning.");
+    for (const dosage of views(parsed)) {
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet PRN. Take 2 capsules orally daily in the morning.");
+      expect(calculateTotalUnits({ dosage, ...query, ...week }))
+        .toMatchObject({ totalUnits: 14, quantityKind: "scheduled" });
+    }
+  });
+
+  it("keeps the need when it belongs to the independently prescribed dose", () => {
+    const parsed = parseSig("Do not take 1 tablet. Take 2 tablets as needed.");
+    for (const dosage of views(parsed)) {
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet. Take 2 tablets orally as needed.");
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...query, ...week }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+});
+
+describe("A postposed condition before a new measured command", () => {
+  it.each([
+    "ห้ามรับประทาน 1 เม็ด เมื่อจำเป็น แล้วรับประทาน 2 แคปซูล ทุกเช้า",
+    "Do not take 1 tablet when needed then take 2 capsules each morning.",
+    "ห้ามรับประทาน 1 เม็ด เมื่อจำเป็น. รับประทาน 2 แคปซูล ทุกเช้า"
+  ])("keeps the need on the prohibited tablet in %s", source => {
+    const parsed = parseSig(source);
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    expect(graph.actions[0]).toMatchObject({ polarity: "negate", predicate: { lemma: "take" },
+      args: [{ role: "amount", quantity: { value: 1, unit: "tab" } }] });
+    expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "when", toActionIndex: 0,
+      condition: expect.objectContaining({ conceptId: "needed" }) }));
+    expect(parsed.fhir[0].asNeeded).not.toBe(true);
+    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "cap" });
+    const unrelated = () => { throw new Error("The tablet warning cannot govern a capsule"); };
+    for (const dosage of views(parsed)) {
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet when needed. Take 2 capsules orally daily in the morning.");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("ห้ามรับประทาน 1 เม็ดเมื่อจำเป็น. รับประทานครั้งละ 2 แคปซูล ทุกวัน ตอนเช้า.");
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition: unrelated }))
+        .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, ...week, evaluateCondition: unrelated }))
+        .toMatchObject({ totalUnits: 14, quantityKind: "scheduled" });
+    }
+  });
+
+  it("keeps the need on the capsule when it follows the marker", () => {
+    const parsed = parseSig("ห้ามรับประทาน 1 เม็ด แล้วเมื่อจำเป็น รับประทาน 2 แคปซูล ทุกเช้า");
+    expect(parsed.fhir[0].asNeeded).toBe(true);
+    for (const dosage of views(parsed)) {
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Do not take 1 tablet. Take 2 capsules orally daily in the morning as needed.");
+      expect(calculateTotalUnits({ dosage, ...query, ...week }))
+        .toMatchObject({ totalUnits: 14, quantityKind: "maximum" });
+    }
+  });
+
+  it.each([["1 tablet", "1 tablet"], ["1 g", "1000 mg"]])(
+    "still evaluates a matching prohibited %s before %s", (amount, recipient) => {
+      const parsed = parseSig("Do not take " + amount + " if dizzy then take " + recipient + " each morning.");
+      for (const dosage of views(parsed)) {
+        expect(nextDueDoses(dosage, { ...query, evaluateCondition: () => false })).toEqual([]);
+        expect(nextDueDoses(dosage, { ...query, evaluateCondition: () => true }))
+          .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+      }
+    });
+
+  it.each([["1 tablet", "2 tablets"], ["5 mg", "2 capsules"]])(
+    "does not infer allocation of %s from %s", (amount, recipient) => {
+      const parsed = parseSig("Do not take " + amount + " if dizzy then take " + recipient + " each morning.");
+      for (const dosage of views(parsed)) {
+        expect(() => calculateTotalUnits({ dosage, ...query, ...week }))
+          .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    });
 });
 
 describe("Timed purpose after a measured dose", () => {

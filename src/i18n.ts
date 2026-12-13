@@ -20,7 +20,7 @@ import {
   appendLongAdministrationTiming,
   composeNativePrimaryDirections,
   describeClockWindow,
-  dayOfMonthUsesSingleMonth,
+  dayOfMonthUsesSingleMonth, singleWeeklyDayChoice,
   richGraphAdministrationTail,
   instructionGraphActionHasSequenceSuccessor,
   instructionGraphCanStandAlone,
@@ -1705,7 +1705,11 @@ function formatSiteThai(
   const codingBaseTranslation = authoredTranslation && codingCode &&
       codingSystemWithSnomedDefault(clause.site?.coding) === SNOMED_SYSTEM
     ? THAI_SITE_CODE_TRANSLATIONS[codingCode] : undefined;
-  const selectedTranslation = authoredTranslation && text && authoredTranslation === codingBaseTranslation &&
+  // A translation on a Coding names the anatomical nominal. An independent
+  // spatial relation still locates it, even when its target is this same site.
+  const selectedTranslation = wholeSite === undefined && authoredTranslation && clause.site?.spatialRelation
+    ? translateSiteThai(text ?? authoredTranslation, codingCode, clause.site.spatialRelation, renderedMeaning, authoredTranslation)
+    : authoredTranslation && text && authoredTranslation === codingBaseTranslation &&
       clause.site?.coding && bodySiteWordingIncludesTarget(text, clause.site.coding, resolvedSite?.coding)
     ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning)
     : authoredTranslation && resolvedSite?.nominalModifiers?.length &&
@@ -1819,7 +1823,8 @@ function translateSpatialTargetThai(
 
 function translateSpatialSiteThai(
   site: string | undefined,
-  relation?: BodySiteSpatialRelation
+  relation?: BodySiteSpatialRelation,
+  targetLabel?: string
 ): string | undefined {
   const siteSpatialRelation = site ? resolveBodySitePhrase(site)?.spatialRelation : undefined;
   const spatialRelation = relation ?? siteSpatialRelation;
@@ -1839,7 +1844,7 @@ function translateSpatialSiteThai(
   if (!surface) {
     return undefined;
   }
-  const target = translateSpatialTargetThai(spatialRelation);
+  const target = targetLabel ?? translateSpatialTargetThai(spatialRelation);
   if (!target) {
     return undefined;
   }
@@ -1867,7 +1872,8 @@ function translateSiteThai(
   site: string | undefined,
   code?: string,
   spatialRelation?: BodySiteSpatialRelation,
-  wording?: ThaiRenderedSiteMeaning
+  wording?: ThaiRenderedSiteMeaning,
+  nominalLabel?: string
 ): string | undefined {
   if (!site) {
     if (code) {
@@ -1884,12 +1890,12 @@ function translateSiteThai(
   });
   const qualifier = resolvedPhrase?.features.qualifier;
   const qualified = (value: string): string => appendBodySiteQualifierThai(value, qualifier);
-  const spatial = translateSpatialSiteThai(site, spatialRelation);
   const targetText = spatialRelation && resolveBodySiteSpatialTargetText(spatialRelation);
   const visibleSite = normalizeBodySiteKey(resolvedPhrase?.englishObjectText ?? resolvedPhrase?.displayText ?? site);
-  const resolvedTarget = spatial && targetText ? resolveBodySitePhrase(targetText) : undefined;
+  const resolvedTarget = targetText ? resolveBodySitePhrase(targetText) : undefined;
   const sameTarget = targetText && visibleSite === normalizeBodySiteKey(
     resolvedTarget?.englishObjectText ?? resolvedTarget?.displayText ?? targetText);
+  const spatial = translateSpatialSiteThai(site, spatialRelation, sameTarget ? nominalLabel : undefined);
   const sourceSpatial = resolvedPhrase?.spatialRelation &&
     translateSpatialSiteThai(site, resolvedPhrase.spatialRelation);
   if (spatial && (!spatialRelation || sourceSpatial === spatial || sameTarget ||
@@ -1900,6 +1906,7 @@ function translateSiteThai(
   const withSpatial = (value: string): string =>
     spatial && !value.includes(spatial) ? value + spatial : value;
   const composed = (value: string): string => qualified(withSpatial(value));
+  if (nominalLabel) return composed(nominalLabel);
   const nominal = resolvedPhrase?.nominalModifiers?.length ? resolvedPhrase.resolutionCanonical : normalized;
   const exactTranslation = THAI_SITE_DEFINITION_TRANSLATIONS[nominal] ?? THAI_SITE_TRANSLATIONS[nominal];
   const lateralized = exactTranslation ? undefined : splitBodySiteLaterality(nominal);
@@ -2014,6 +2021,7 @@ function describeDayOfWeekThai(schedule: CanonicalScheduleExpr | undefined): str
     return schedule.weekdayOrdinal === -1 ? `ใน${joinWithAndThai(days)}สุดท้าย${monthly ? "ของทุกเดือน" : ""}` :
       `ใน${joinWithAndThai(days)}ครั้งที่ ${schedule.weekdayOrdinal}${monthly ? " ของแต่ละเดือน" : ""}`;
   }
+  if (schedule && days.length && singleWeeklyDayChoice(schedule)) return "ใน" + joinLocalizedList(days, "หรือ");
   return days.length ? `ใน${joinWithAndThai(days)}` : undefined;
 }
 

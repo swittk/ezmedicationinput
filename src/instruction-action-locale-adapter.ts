@@ -865,11 +865,41 @@ function coveredClockPrefix(
   return undefined;
 }
 
+function selectedClockStart(
+  tokens: ReturnType<typeof suppliedTimeContext>["tokens"], relation?: AdviceRelation
+): number {
+  const lead = tokens[0] && normalizeTokenLower(tokens[0]);
+  return lead && CLOCK_LEAD_TOKENS.has(lead) ? 1 : suppliedEventStart(tokens, relation);
+}
+
+/** A bare clock label cannot represent a restriction on the same point.
+ * The action renderer and audit share this decision about the retained text. */
+export function qualifiedClockWording(
+  selected: AdviceArgument, sourceLocale: string, locale: string
+): QualifiedTimePoint | undefined {
+  if (selected.role !== AdviceArgumentRole.Time || selected.quantity || selected.authoredPhrase ||
+      !selected.text || !selected.normalized || !CLOCK_ARGUMENT.test(selected.normalized) ||
+      selected.clockAlternatives?.length || selected.relationAlternatives?.length) return undefined;
+  const label = localizedValue(selected.i18n, locale);
+  if (!label || label === selected.text) return undefined;
+  const supplied = suppliedTimeContext(label, locale);
+  const lead = selectedClockStart(supplied.tokens, selected.relation);
+  if (selectedTimeAnchorEnd(supplied, label, lead, selected, locale, false) !== supplied.limit) return undefined;
+  const source = suppliedTimeContext(selected.text, sourceLocale);
+  const start = selectedClockStart(source.tokens, selected.relation);
+  const end = selectedTimeAnchorEnd(source, selected.text, start, selected, sourceLocale, false);
+  if (end === undefined || end === source.limit) return undefined;
+  return { anchor: selected.text.slice(source.tokens[start].sourceStart),
+    qualifier: selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd) };
+}
+
 /** An unmeasured event label covers the selected head only. Preserve
  * its attached wording verbatim unless its own translation supplies it. */
 export function qualifiedConditionTime(
   selected: AdviceArgument, sourceLocale: string, locale: string
 ): QualifiedTimePoint | undefined {
+  if (selected.normalized && CLOCK_ARGUMENT.test(selected.normalized))
+    return qualifiedClockWording(selected, sourceLocale, locale);
   if (selected.role !== AdviceArgumentRole.Time || selected.quantity || selected.authoredPhrase ||
       !selected.normalized || !selected.text || selected.relationAlternatives?.length ||
       selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After) return undefined;
@@ -950,9 +980,7 @@ function suppliedTimeAnchor(
       ? anchorLabel : undefined;
   }
   const lead = tokens[0] && normalizeTokenLower(tokens[0]);
-  const start = lead && (CLOCK_LEAD_TOKENS.has(lead) ||
-    (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
-      resolveActionRelationSurface(lead) === relation) ? 1 : 0;
+  const start = selectedClockStart(tokens, relation);
   const clock = parseClockAt(tokens, start, limit);
   if (!clock && !start && lead &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
@@ -2635,6 +2663,18 @@ const TH_SITE_WORDING: SiteWording = {
     return suffix && !text.endsWith(suffix) ? text + suffix : text;
   },
 };
+
+/** A declined modifier still has its registered wording. Invoke the
+ * selected provider on its own adapter, once, before any native fallback. */
+export function selectedSiteModifierText(
+  adapter: InstructionActionLocaleAdapter, head: string, modifiers: readonly string[]
+): string | undefined {
+  const selected = adapter.bodySiteNominalModifiers?.(head, modifiers);
+  if (selected?.trim()) return selected;
+  const native = NATIVE_ADAPTERS.get(adapter.locale);
+  if (native?.bodySiteNominalModifiers !== adapter.bodySiteNominalModifiers)
+    return native?.bodySiteNominalModifiers?.(head, modifiers);
+}
 
 export function selectedSiteWording(adapter: InstructionActionLocaleAdapter): SiteWording {
   return adapter.bodySiteNominalModifiers === applyBodySiteNominalModifiersThai &&
