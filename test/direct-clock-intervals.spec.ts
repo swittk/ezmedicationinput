@@ -19,6 +19,80 @@ const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 16, durat
 
 describe("Direct clock intervals and independent amounts", () => {
   it.each([
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดให้ยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 21:00 ไม่ต้องให้ยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 เม็ด หลัง 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา ๑ เม็ด ก่อน ๒๐:๐๐ ถึง ๒๒:๐๐ วันศุกร์",
+    "Take 1 tablet at 9 pm. Withhold 1 tab before 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Skip 1 tab before 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Omit 1 tab before 8 pm to 10 pm on Fridays.",
+    "Take 5 mL at 9 pm. Withhold 5 mL before 8 pm to 10 pm on Fridays.",
+    "Take 200 mg at 9 pm. Withhold 200 mg before 8 pm to 10 pm on Fridays.",
+    "Take 1 drop at 9 pm. Withhold 1 drop before 8 pm to 10 pm on Fridays."
+  ])("matches a medication withholding head to its measured dose and weekday in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      const amount = row.amounts?.[0].quantity;
+      expect(amount?.unit).toBeDefined();
+      expect(row.conditionTarget).toMatchObject({
+        dose: { value: amount!.value, unit: amount!.unit }, excludedWeekdays: ["fri"],
+        incompleteClockWindow: true, allocationUnresolved: true
+      });
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "en" })).toContain("Friday");
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "th" })).toContain("ศุกร์");
+      expect(nextDueDoses(order, { ...query, limit: 1 })).toEqual(["2027-01-04T21:00:00+00:00"]);
+      const friday = { ...query, from: "2027-01-08T00:00:00Z", limit: 1 };
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, friday)).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, friday)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+    }
+  });
+
+  it.each([
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ แล้วรับประทาน 2 เม็ดตอนเที่ยง",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ แล้วรับประทาน 2 เม็ด ตอนเที่ยง",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ แล้วรับประทาน 1 เม็ดตอนเที่ยง",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ แล้วรับประทาน 1 เม็ด ตอนเที่ยง",
+    "Take 1 tablet at 9 pm. Withhold 1 tab before 8 pm to 10 pm on Friday, then take 2 tablets at noon.",
+    "Take 1 tablet at 9 pm. Withhold 1 tab before 8 pm to 10 pm on Friday, then take 1 tablet at noon."
+  ])("keeps a bound withdrawal before a new explicit noon dose in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, excludedWeekdays: ["fri"],
+        incompleteClockWindow: true, allocationUnresolved: true
+      });
+      expect(rows[1].conditionTarget).toBeUndefined();
+      expect(rows[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+      expect(rows[1].amounts?.[0].quantity?.unit).toBe("tab");
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "en" })).toContain("at noon");
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "th" })).toContain("เที่ยง");
+    }
+  });
+
+  it.each([
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 2 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 แคปซูล ก่อน 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 มล. ก่อน 20:00 ถึง 22:00 วันศุกร์",
+    "Take 1 tablet at 9 pm. Hold 1 tab before 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Withhold 2 tabs before 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Withhold 1 mL before 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Withhold 1 bottle before 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Hold the bottle with both hands.",
+    "Take 1 tablet at 9 pm. Hold 1 puff for ten seconds."
+  ])("keeps physical retention and unmatched withholding separate in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.conditionTarget).toBeUndefined();
+      expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(7);
+    }
+  });
+
+  it.each([
     "Take 1 tablet 8 pm-10 pm.",
     "Take 1 tablet 8pm-10pm.",
     "Take 1 tablet 8 pm-10pm.",
