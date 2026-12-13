@@ -249,7 +249,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   const { limit } = context;
   const members: Administration[] = [];
   let independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
-  let mixed = false, groupedCalendar = false, partition = false;
+  let mixed = false, groupedCalendar = false, partition = false, sharedAmount = false;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   function opensMember(start: number): boolean {
     return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit);
@@ -448,6 +448,16 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         break;
       }
     }
+    // A second signed Time can supply its own Calendar but share the
+    // preceding Amount. Keep its Site, marker and temporal daughters
+    // live for the ordinary utterance productions.
+    if (unify && time && !member.antecedent && !dose && !member.owner && relation === "alternative" &&
+        (time.synsem.head.schedule?.timeOfDay?.length || time.synsem.head.schedule?.when?.length)) {
+      const previous = members[members.length - 1];
+      member.antecedent = previous.antecedent ?? previous;
+      if (!member.antecedent.daughters.some(d => d.synsem.head.dose?.unit)) return;
+      sharedAmount = true;
+    }
     if (!time || !member.antecedent && !dose && !(site && member.owner)) return;
     if (homograph) {
       const a = homograph.synsem.head.schedule!, b = time.synsem.head.schedule!;
@@ -515,8 +525,10 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     at = marker.span.end;
   }
   if (!relation) return;
+  // A single measured head keeps its existing argument competition.
+  if (sharedAmount && !members.some((m, i) => i && m.daughters.some(d => d.synsem.head.dose?.unit))) return;
   if (mixed && members.some(m => m.antecedent) &&
-      members.some(m => m.link === "alternative" && !m.antecedent || m.openSite)) return;
+      members.some(m => m.link === "alternative" && !m.antecedent || m.openSite && !m.antecedent)) return;
   // Coordinating a Calendar calls for the actual governing Event on
   // each parallel list, including the ones with just one Day. A free
   // marker is still available to the agenda if the head cannot close.
@@ -542,7 +554,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   if (partition && members.some((m, i) => m.antecedent || m.openSite ||
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
       m.link === "coordination" && members[i + 1]?.link === "alternative")) return;
-  return { members, relation, mixed, partition, end: at };
+  return { members, relation, mixed, partition, sharedAmount, end: at };
 }
 
 /** A signed Site argument identifies its own application even when
@@ -1083,6 +1095,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
     continuationStarts = snapshot;
   }
+  // A coordination containing both shared and independent Amounts
+  // can first close at either an Amount or a Time. An ensuing Day and
+  // Course may then modify the local predicate or the coordination.
+  const attachments = lexical?.sharedAmount ? new Map<number, Administration>() : undefined;
   const competing = !!closed && members.some(m => m.openSite);
   const cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
   if (!closed) {
@@ -1093,9 +1109,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   for (const member of members) {
     if (member.marker) tails[member.marker.span.start] = member;
     if (member.groupBound) cells[member.groupBound.span.start] = member;
-    if (member.openSite) {
+    if (attachments && member.marker) {
+      attachments.set(member.time!.span.end, member);
+      for (const d of member.daughters) if (d.synsem.head.dose) attachments.set(d.span.end, member);
+    }
+    if (member.openSite && !attachments) {
       for (let i = member.start; i < member.end; i++) cells[i] = member;
-    } else if (closed) for (const d of member.daughters) cells[d.span.start] = member;
+    } else if (closed && !attachments) for (const d of member.daughters) cells[d.span.start] = member;
     else for (let i = member.start; i < member.end; i++) {
       if (starts[i]?.some(({ sign }) => sign && sign.span.end > member.end)) return;
       cells[i] = member;
@@ -1539,7 +1559,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   const domain = {
     provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
-      if (!closed) return;
+      if (!closed || attachments) return;
       let root: HpsgSign | undefined;
       // A choice between bare Calendars is local to its measured
       // antecedent. With no outer disjunction the remaining links
@@ -1680,6 +1700,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (!member) return false;
       // The coordinator can select a measured core before the rest
       // of its local attachments have arrived.
+      if (attachments && (start === begin && attachments.has(stop) ||
+          member === final && stop > end || tails[start] && stop <= member.end)) return true;
       if (!closed && tails[start] && stop >= member.time!.span.end && stop <= member.end) return true;
       if (stop < member.end) return (!domain.provisional || !!member.openSite) && !!cells[start] && cells[stop] === member;
       if (stop === member.end && !tails[start]) return !domain.provisional || !!member.openSite;
@@ -1713,21 +1735,25 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (domain.provisional && mixed && (tail?.antecedent || cells[start]?.antecedent)) return false;
       if (tail) {
         if (partition && tail.programEnd && right.span.end < tail.programEnd) return false;
+        if (attachments && (right.span.end <= tail.end || tail === final)) return true;
         if (!closed && split > tail.start) return right.span.end <= tail.end;
         return left === tail.marker && (tail === final && precedesTime(right.span.end) ||
           right.span.end >= (closed ? tail.end : tail.time!.span.end));
       }
       if (partition && cells[split]?.link === "adjacent" && cells[split]?.start === split)
         return right.span.end >= cells[split]!.programEnd!;
+      if (start === begin && attachments?.has(split)) return true;
       const next = tails[split];
       if (partition && next?.programEnd && right.span.end < next.programEnd) return false;
       if (next) return right.type === "utterance-coordination-tail" &&
-        (right.span.end >= next.end || next === final && precedesTime(right.span.end)) &&
+        (right.span.end >= next.end || next === final && precedesTime(right.span.end) ||
+          attachments?.get(right.span.end) === next) &&
         (!domain.provisional || mixed || competing || left === domain.provisional.signs[0]);
       // An unmarked last dose can take a following qualifier before
       // meeting the prefix, just as an explicit tail can.
       if (domain.provisional && relation === "adjacent" && split === final.start &&
           left === domain.provisional.signs[0]) return right.span.end >= end;
+      if (attachments && cells[start] === final) return true;
       if (domain.provisional && !cells[start]?.openSite) return false;
       return right.span.end <= (cells[start]?.end ?? -1);
     },
@@ -1764,7 +1790,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (!previous.choice || !selected.choice || previous.choice.groupId !== selected.choice.groupId ||
               previous.choice.branchId === selected.choice.branchId ||
               !previous.synsem.head.dose || !realizesAmount(previous.synsem.head.dose, selected.synsem.head.dose) ||
-              !realizes(prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
+              member.time!.synsem.head.schedule?.dayOfWeek &&
+                !realizes(prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
+          // The authored dose range is licensed on the antecedent.
+          // An elided operand must retain its Method and the selected
+          // Amount argument, but need not introduce a second range.
+          if (attachments && !prior.daughters.every(d => d.synsem.head.dose
+              ? realizesAmount(d.synsem.head.dose, selected.synsem.head.dose)
+              : !d.synsem.head.method || realizes(d.synsem, selected.synsem, prior.owner, true, true))) return false;
         }
         const prn = selected.synsem.valence.prn;
         const required = member.prn?.synsem.valence;
