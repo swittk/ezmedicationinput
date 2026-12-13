@@ -120,6 +120,14 @@ export function localizedCadenceArgument(
   return registeredCadenceArgument(code, locale) ?? registeredCadenceArgument(code, "en");
 }
 
+/** Every label denotes the complete selected position in the course. */
+export function treatmentPeriodLabels(key: string, ordinal: number): Record<string, string> {
+  const labels: Record<string, string> = {};
+  const patterns = TIME_ARGUMENTS[key];
+  for (const locale of Object.keys(patterns)) labels[locale] = patterns[locale].replace("{index}", String(ordinal));
+  return labels;
+}
+
 /** A display fallback does not attest a translation in the requested locale. */
 export function registeredTimeArgument(value: string, locale: string | undefined): string | undefined {
   return localizedValue(TIME_ARGUMENTS[value], locale);

@@ -1,3 +1,4 @@
+import { treatmentPeriodLabels } from "../../locale-realization";
 import { preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
 import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
@@ -2280,8 +2281,31 @@ const TREATMENT_PERIOD_LEAD_TOKENS = new Set([
   ...lexicalClasses.treatmentPeriodStartLeads,
   AdviceRelation.On
 ]);
-function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number):
-  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean; indicatedOnset?: boolean } | undefined {
+
+/** A local calendar position requires a direct, undosed procedure.
+ * A competing cadence or a separate administration keeps its own
+ * temporal valence. The selected Method and object are checked again
+ * when the two daughters combine. */
+function periodProcedureAt(context: HpsgClauseContext, at: number): boolean {
+  const tokens = context.tokens;
+  if (at >= context.limit) return false;
+  const token = tokens[at], action = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
+  if (!action?.definition?.procedural || action.dose || action.frame.span.start !== token.sourceStart ||
+      action.frame.args.some(arg => arg.role === AdviceArgumentRole.Time) ||
+      !action.frame.args.some(arg => !arg.relation && (arg.role === AdviceArgumentRole.Site ||
+        arg.role === AdviceArgumentRole.Object && !arg.quantity))) return false;
+  let end = at;
+  while (end < context.limit && tokens[end].sourceEnd <= action.frame.span.end) end++;
+  if (end === context.limit) return true;
+  const tail = normalizeTokenLower(tokens[end]);
+  if (ACTION_COORDINATION_CONNECTORS.has(tail) || ACTION_SEQUENCE_MARKERS.has(tail)) return true;
+  const relation = resolveActionRelationSurface(tail, ["temporal"]);
+  return relation === AdviceRelation.Before || relation === AdviceRelation.After;
+}
+
+function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number, context?: HpsgClauseContext):
+  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day;
+    bounded: boolean; indicatedOnset?: boolean; procedure?: { nominalEnd: number; ordinal: number } } | undefined {
   // Cheap gate before creating any per-candidate grammar closures; normal
   // medication doses have no treatment-relative week/day introducer.
   const first = tokens[start];
@@ -2300,7 +2324,7 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
     // A unit inside a duration or a quantified cadence cannot
     // simultaneously introduce a postposed ordinal.
     const previous = text(start - 1);
-    if (!start || tokens[start - 1].kind === LexKind.Number || FREQUENCY_NUMBER_WORDS[previous] !== undefined ||
+    if (!start ? !context : tokens[start - 1].kind === LexKind.Number || FREQUENCY_NUMBER_WORDS[previous] !== undefined ||
         EVERY_INTERVAL_TOKENS.has(previous) || SCHEDULE_UNIT_SEPARATOR_TOKENS.has(previous) ||
         FREQUENCY_CONNECTOR_WORDS.has(previous) || TREATMENT_PERIOD_LEAD_TOKENS.has(previous)) return;
   }
@@ -2337,12 +2361,15 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   const edge = onward ?? tokenEnd;
   const indicated = start > 0 && edge < tokens.length && (isExplicitPrnClauseLead(tokens, edge) ||
     repeatPurposeAt(tokens, edge) || edge + 1 < tokens.length && isAdviceConditionCue(text(edge)));
-  const bounded = bound || indicated && !onward &&
-    (!starts || resolveActionRelationSurface(text(governor), ["temporal"]) === AdviceRelation.In);
+  const position = !starts || resolveActionRelationSurface(text(governor), ["temporal"]) === AdviceRelation.In;
+  const at = tokenEnd + (LIST_SEPARATORS.has(text(tokenEnd)) ? 1 : 0);
+  const procedure = context && !onward && position && (!start || starts || bound || text(governor) === AdviceRelation.On) &&
+    periodProcedureAt(context, at) ? { nominalEnd: tokenEnd, ordinal } : undefined;
+  const bounded = bound || !!procedure || indicated && !onward && position;
   const indicatedOnset = indicated && !bounded && (starts || !!onward);
   if (!bounded && !starts && !indicatedOnset) return;
-  return { tokenEnd: indicatedOnset ? edge : tokenEnd, offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1),
-    unit, bounded, indicatedOnset };
+  return { tokenEnd: procedure ? at : indicatedOnset ? edge : tokenEnd,
+    offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1), unit, bounded, indicatedOnset, procedure };
 }
 
 /** Does a source lead license a new treatment-relative phase onset? No
@@ -2381,7 +2408,7 @@ function nextDayScheduleSign(context: HpsgClauseContext, start: number): HpsgSig
 const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\.[0-9]+)?)([\p{L}-]+)$`), "u");
 
 function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
-  const header = treatmentRelativePeriodHeaderAt(context.tokens, start);
+  const header = treatmentRelativePeriodHeaderAt(context.tokens, start, context);
   if (!header) return undefined;
   // A selected date may end in a fraction-shaped day/month token.
   // Its leading value cannot also be an ordinal treatment day.
@@ -2390,6 +2417,25 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
     return;
   const members = tokensAvailable(context, start, header.tokenEnd - start);
   if (!members) return undefined;
+  if (header.procedure) {
+    const { nominalEnd, ordinal } = header.procedure;
+    const sourceRange = { start: members[0].sourceStart, end: context.tokens[nominalEnd - 1].sourceEnd };
+    const text = context.deps.sourceText?.(sourceRange.start, sourceRange.end);
+    if (!text) return;
+    const value = { duration: 1, durationUnit: header.unit, treatmentStartOffsetDays: header.offsetDays,
+      phaseStartReference: "treatment-day-start" as const, sourceRanges: [sourceRange] };
+    // Retain the whole authored position on the argument. The length
+    // of its interval alone would be identical on every treatment day.
+    const normalized = "treatment-period/" + header.unit;
+    const argument: AdviceArgument = { role: AdviceArgumentRole.Time, span: sourceRange, text, authoredPhrase: true,
+      normalized, quantity: { value: ordinal, unit: header.unit }, i18n: treatmentPeriodLabels(normalized, ordinal) };
+    return lexicalSign({
+      type: "schedule-sign", rule: "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
+      synsem: { head: { schedule: { sourceRanges: [sourceRange], attachmentClass: "procedure" } },
+        valence: { temporal: { constraints: [{ value, sourceRange, argument }] } },
+        cont: { clauseKind: "administration" } }, score: 52 + members.length
+    });
+  }
   // An initial bounded period can also be a local Action duration.
   // Keep the same complete daughter so the existing ownership check
   // prevents its measure from bounding a second prescription.

@@ -5086,9 +5086,9 @@ function realizeInstructionGraphInternal(
         binding.instruction.frames?.length === 1 &&
         binding.range.start >= sourceFrame.span.start && binding.range.end <= sourceFrame.span.end &&
         (binding.range.start !== sourceFrame.span.start || binding.range.end !== sourceFrame.span.end) &&
-        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks() &&
         selectedAdviceFrameMatchesGraph(binding.instruction.frames[0], sourceFrame) &&
         (targetLanguage === sourceLanguage && explicitWording === binding.instruction.text ||
+          !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks() &&
           explicitWording === realizeSelectedInstructionAction(frame, locale, graph, false)))
       explicitWording = undefined;
     if (explicitWording && (registeredAdviceWording ||

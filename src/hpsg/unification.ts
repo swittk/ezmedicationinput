@@ -4278,6 +4278,27 @@ function selectedActionCalendarDaughters(
 ): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
   const bind = (targetSign: HpsgSign, calendarSign: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem) => {
     let constraints = calendar.valence.temporal?.constraints;
+    // A leading indexed period selects the adjacent procedure. Its
+    // single Time cannot also bound the preceding preparation.
+    const period = constraints?.length === 1 && constraints[0].value.treatmentStartOffsetDays !== undefined &&
+      !constraints[0].owner && calendar.head.schedule?.attachmentClass === "procedure" ? constraints[0] : undefined;
+    if (period) {
+      const source = context.sourceText, action = target.valence.instructionActions?.[0], arg = period.argument;
+      if (!source || !arg || !action || target.valence.instructionActions?.length !== 1 || target.head.dose ||
+          !(target.head.method?.procedureHead && target.valence.site?.actionOwner === action ||
+            !target.head.method && !target.valence.site && action.args.some(a =>
+              a.role === AdviceArgumentRole.Object && !a.relation && !a.quantity)) ||
+          calendarSign.span.end !== targetSign.span.start || period.sourceRange.end > action.span.start ||
+          action.span.end !== targetSign.tokens[targetSign.tokens.length - 1].sourceEnd) return null;
+      const span = period.sourceRange;
+      // Preserve the same argument order when the postposed Activity
+      // has already closed and when it is still a separate daughter.
+      const frame = preserveSelectedActionOrigin(action, { ...action, args: [arg, ...action.args],
+        span: { start: span.start, end: action.span.end }, sourceText: source(span.start, action.span.end) });
+      return { target: publishSelectedActionOccurrences(target, target.head.method, [frame]),
+        calendar: { ...calendar, valence: { ...calendar.valence, temporal: {
+          constraints: [{ ...period, owner: frame, selectedScope: "procedure" as const }] } } } };
+    }
     const adjunct = calendar.cont.clinicalAdjunct;
     // A day-domain constituent can fill this selected withholding head's Time
     // valence. An If/Unless predicate remains a condition, not a Time nominal.

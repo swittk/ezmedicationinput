@@ -6671,7 +6671,9 @@ function timedProcedureSuccessor(starts: LexicalBoundaries, link: HpsgSign): Adv
     }
     const time = sign.synsem.head.schedule;
     if (!time?.sourceRanges?.length || !(time.dayOfWeek?.length || time.timeOfDay?.length ||
-        time.when?.length || time.frequency) || sign.synsem.head.method ||
+        time.when?.length || time.frequency ||
+        sign.synsem.valence.temporal?.constraints?.[0]?.value.treatmentStartOffsetDays !== undefined) ||
+        sign.synsem.head.method ||
         sign.synsem.head.dose || sign.synsem.valence.instructionActions) continue;
     const next = independentSuccessor(starts, sign.span.end, true, true);
     if (next) return next;
