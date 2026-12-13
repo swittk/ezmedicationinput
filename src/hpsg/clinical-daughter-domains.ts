@@ -1281,16 +1281,21 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             original.sharedBound && !realizes(original.sharedBound.synsem, actual, original.owner, true, true) ||
             !original.daughters.every(d => d.synsem.valence.site || realizes(d.synsem, actual, original.owner, true, true)))
           return false;
+        let expected: NonNullable<typeof allocations[number]["clinical"]["condition"]>[] | undefined;
+        const projected = actual.cont.scopedAdministrations;
+        const verified = projected && projected.length > 1 ? new Set<typeof projected[number]>() : undefined;
         for (const witness of allocations) {
           const { synsem, target, clinical, predicate, origin } = witness;
           const readsSite = eventCalendarTargetMatches(target, row, false, synsem);
-          const projected = actual.cont.scopedAdministrations;
           if (readsSite) {
-            const bound = projected?.[0].condition;
-            if (projected?.length !== 1 || !bound || bound.predicateDaughter !== predicate ||
-                bound.boundWithholdingActions?.length !== 1 ||
-                selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin ||
-                !equalStructuredValues(actual.cont.clinicalAdjunct?.condition, clinical.condition)) return false;
+            const entry = projected?.find(item => item.condition.predicateDaughter === predicate &&
+              item.condition.boundWithholdingActions?.length === 1 &&
+              selectedActionOrigin(item.condition.boundWithholdingActions[0]) === origin);
+            if (!entry) return false;
+            const bound = entry.condition;
+            verified?.add(entry);
+            if (!clinical.condition) return false;
+            if (!(expected ??= []).some(prior => equalStructuredValues(prior, clinical.condition))) expected.push(clinical.condition);
             for (const frame of bound.frames) {
               const current = selectedActionOrigin(frame);
               if (current !== origin && !witness.residual.has(current)) return false;
@@ -1321,6 +1326,25 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             if (!equalStructuredValues(reference, target) || !equalStructuredValues(unresolvedPredicate, clinical.condition))
               return false;
             witness.unresolved++;
+          }
+        }
+        if (expected?.length) {
+          const actualCondition = actual.cont.clinicalAdjunct?.condition;
+          if (!actualCondition || verified && verified.size !== projected!.length) return false;
+          // Treat the native conjunction as an exact set of proven scope
+          // restrictions. Do not turn an OR or an opaque predicate into AND.
+          if (!equalStructuredValues(actualCondition, expected[0]) || expected.length !== 1) {
+            const remaining = expected;
+            const stack = [actualCondition];
+            while (stack.length) {
+              const term = stack.pop()!;
+              const match = remaining.findIndex(wanted => equalStructuredValues(wanted, term));
+              if (match >= 0) remaining.splice(match, 1);
+              else if (term.kind === "all") {
+                for (const condition of term.conditions) stack.push(condition);
+              } else return false;
+            }
+            if (remaining.length) return false;
           }
         }
         const prn = actual.valence.prn, required = original.prn?.synsem.valence;

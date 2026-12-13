@@ -1,3 +1,4 @@
+import { requiresExtensionType } from "./type-system";
 import type { HpsgUtterance } from "./utterance-model";
 import { scheduleDaughterRelation } from "./schedule-relation";
 import { signedLocalIndicationAlternative } from "../instruction-action-parser";
@@ -397,6 +398,12 @@ const LEXICAL_RULES = [
 ];
 const BOUND_LEXICAL_RULES = LEXICAL_RULES.map(rule => withLexicalArguments(rule));
 
+const nativeLexicalFamilies = new WeakMap<HpsgGrammar<HpsgClauseContext>["lexicalRules"],
+  HpsgGrammar<HpsgClauseContext>["lexicalRules"]>();
+function markNativeLexicalFamily(lexicalRules: HpsgGrammar<HpsgClauseContext>["lexicalRules"]) {
+  if (!nativeLexicalFamilies.has(lexicalRules)) nativeLexicalFamilies.set(lexicalRules, lexicalRules.slice());
+}
+
 function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
@@ -417,8 +424,10 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const base = candidates.governedElapsedNominals ? ELAPSED_GRAMMAR :
     candidates.hasDurationNominal ? DURATION_GRAMMAR : BASE_GRAMMAR;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
-      !context.options?.enableMealDashSyntax)
+      !context.options?.enableMealDashSyntax) {
+    markNativeLexicalFamily(base.lexicalRules);
     return base;
+  }
 
   const mealPattern = context.options?.enableMealDashSyntax;
   const lexicalRules = [hasMedicationGuardLead || mealPattern
@@ -430,6 +439,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
     const rule = LEXICAL_RULES[index];
     lexicalRules.push(BOUND_LEXICAL_RULES[index]);
   }
+  markNativeLexicalFamily(lexicalRules);
   return { lexicalRules, phraseRules: base.phraseRules };
 }
 
@@ -6547,10 +6557,36 @@ function selectedTerminalQualifiers(context: HpsgClauseContext, starts: LexicalB
 }
 
 const terminalQualifierRanks = new WeakMap<HpsgClauseContext, (left: HpsgSign, right: HpsgSign) => number>();
+const extensionProductionProof = new WeakMap<HpsgGrammar<HpsgClauseContext>, boolean>();
 function nativeProductions(grammar: HpsgGrammar<HpsgClauseContext>): boolean {
-  return grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
-    grammar.phraseRules === DURATION_GRAMMAR.phraseRules;
+  if (grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
+      grammar.phraseRules === DURATION_GRAMMAR.phraseRules) return true;
+  const proven = extensionProductionProof.get(grammar);
+  if (proven !== undefined) return proven;
+  const result = nativeProductionExtension(grammar);
+  extensionProductionProof.set(grammar, result);
+  return result;
 }
+
+function nativeProductionExtension(grammar: HpsgGrammar<HpsgClauseContext>): boolean {
+  if (grammar.observedFeatureStructure) return false;
+  const lexical = nativeLexicalFamilies.get(grammar.lexicalRules), phrase = grammar.phraseRules;
+  if (!lexical || lexical.length !== grammar.lexicalRules.length) return false;
+  for (let i = 0; i < lexical.length; i++) if (lexical[i] !== grammar.lexicalRules[i]) return false;
+  for (const schema of [PHRASE_RULES, ELAPSED_GRAMMAR.phraseRules, DURATION_GRAMMAR.phraseRules]) {
+    if (schema.length > phrase.length) continue;
+    let i = 0;
+    while (i < schema.length && schema[i] === phrase[i]) i++;
+    if (i !== schema.length) continue;
+    // No appended rule can be the first to introduce a new nominal.
+    // Reachable or open custom productions still require full competition.
+    for (; i < phrase.length; i++)
+      if (!requiresExtensionType(phrase[i].left) && !requiresExtensionType(phrase[i].right)) break;
+    if (i === phrase.length) return true;
+  }
+  return false;
+}
+
 function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<HpsgClauseContext>): boolean {
   // Only these native productions concatenate adjacent spans and opt
   // into retention after their own agenda-dependent checks.

@@ -407,7 +407,7 @@ const SIGN_TYPES = [
   "site-predicate-sign"
 ];
 
-export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
+const NATIVE_HPSG_TYPES: HpsgTypeDefinition[] = [
   { name: "top" },
   { name: "atom", parents: ["top"] },
   { name: "string", parents: ["atom"] },
@@ -868,4 +868,24 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
     features: { SCOPE_REQUIREMENT: { valueType: "scope-requirement-feature" } }
   },
   { name: "scope-requirement-feature", parents: ["top"] }
-]);
+];
+
+export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem(NATIVE_HPSG_TYPES);
+const nativeDefinitions = new Map<string, HpsgTypeDefinition>();
+for (const type of NATIVE_HPSG_TYPES) nativeDefinitions.set(type.name, HPSG_TYPE_SYSTEM.definition(type.name)!);
+let nativeRevision = HPSG_TYPE_SYSTEM.revision, nativeTypesUnchanged = true;
+
+/** A built-in producer cannot introduce this nominal type. A rule
+ * requiring it cannot be the first extension rule to derive a sign. */
+export function requiresExtensionType(type: string | undefined): boolean {
+  if (!type || nativeDefinitions.has(type)) return false;
+  const revision = HPSG_TYPE_SYSTEM.revision;
+  if (revision !== nativeRevision) {
+    nativeRevision = revision;
+    nativeTypesUnchanged = true;
+    for (const [name, definition] of nativeDefinitions) {
+      if (HPSG_TYPE_SYSTEM.definition(name) !== definition) { nativeTypesUnchanged = false; break; }
+    }
+  }
+  return nativeTypesUnchanged;
+}
