@@ -99,3 +99,12 @@ it("does not infer a fixed pair from tablet count, a frequency range or an inter
     }
   }
 });
+
+it("keeps an independently timed Friday dose outside the choice of untimed weekdays", () => {
+  const parsed = parseSig("Take 1 tablet on Monday or on Tuesday and take 2 tablets at 19:00 on Friday.");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const { due, totals } = alternatives(dosage);
+  expect(due.map(times => times.map(time => time.slice(0, 2)))).toEqual([["04", "08"], ["05", "08"]]);
+  expect(due.map(times => times[1])).toEqual(["08T19:00", "08T19:00"]);
+  expect(totals()).toEqual([3, 3]);
+});
