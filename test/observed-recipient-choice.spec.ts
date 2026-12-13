@@ -266,3 +266,38 @@ it("retains both site procedures in the first alternative after a measured prepa
     expect(wound.choice?.branchId).not.toBe(scalp.choice?.branchId);
   }
 });
+
+it.each(["", " for 3 days"])("keeps each activity local before a final alternative%s", tail => {
+  const p = parseSig("Pour 2 mL into the palm; wash the arm after use and wash the face before use " +
+    "and wash the hands after use and apply to the wound after use or clean the scalp before use" + tail, { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext,
+    toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    const instructions = [];
+    expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
+    for (const row of rows) {
+      const repeat = row.schedule?.recurrence;
+      if (row !== rows[0]) expect(repeat?.courseLength?.value).toBe(tail ? 3 : undefined);
+      const graph = row.syntax?.instructionGraph;
+      if (repeat?.activityTiming) expect(repeat.activityTiming).toHaveLength(1);
+      for (const [index, action] of (graph?.actions ?? []).entries()) {
+        const activity = action.args.find(a => a.role === "activity");
+        const scheduled = graph?.primaryOwnership?.administrationActionIndex === index
+          ? row.schedule?.recurrence?.activityTiming?.[0] : undefined;
+        instructions.push([action.predicate.lemma, action.args.find(a => a.role === "site")?.text,
+          activity?.relation ?? scheduled?.relation]);
+      }
+    }
+    expect(instructions).toEqual([
+      ["pour", undefined, undefined], ["wash", "the arm", "after"], ["wash", "the face", "before"],
+      ["wash", "the hands", "after"], ["clean", "the scalp", "before"]
+    ]);
+    const local = rows[rows.length - 1];
+    expect([local.method?.text, local.target?.text, local.schedule?.recurrence?.activityTiming?.[0]?.relation])
+      .toEqual(["Apply", "wound", "after"]);
+    expect(local.syntax?.instructionGraph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", text: "or"
+    }));
+  }
+});
