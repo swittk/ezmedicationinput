@@ -104,7 +104,7 @@ import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRe
 import { TokenWordClass } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
 import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
-import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, FhirPeriodUnit, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   compoundRecipientOrigin,
@@ -5646,7 +5646,7 @@ function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: nu
  * over its members but cannot recreate it as a daughter. Keep the
  * actual signed pending link or its completed utterance edge. */
 function retainsMemberLink(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
-  link: HpsgSign, kind: "alternative" | "coordination"): boolean {
+  link: HpsgSign, kind: "alternative" | "coordination" | "independent"): boolean {
   const { start, end } = link.span;
   if (left.span.start > start || right.span.end <= start) return true;
   if (right.span.end === end) return false;
@@ -5658,8 +5658,8 @@ function retainsMemberLink(context: HpsgClauseContext, left: HpsgSign, right: Hp
   const from = context.tokens[start].sourceStart, to = context.tokens[end - 1].sourceEnd;
   if (daughter.span.start === start) return phrase.pending?.kind === kind &&
     phrase.pending.sourceRange.start === from && phrase.pending.sourceRange.end === to;
-  return phrase.links.some(edge => edge.kind === kind && !edge.implicit && !edge.condition &&
-    edge.sourceRange.start === from && edge.sourceRange.end === to);
+  return phrase.links.some(edge => edge.kind === kind && !edge.condition &&
+    !!edge.implicit === (kind === "independent") && edge.sourceRange.start === from && edge.sourceRange.end === to);
 }
 
 function projectsAdministrationSite(starts: LexicalBoundaries, at: number, owner: AdviceFrame) {
@@ -7059,6 +7059,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
               link => link.kind === AdviceRelation.Then))))) return;
     if (!projectsAdministrationSite(starts, first.head, first.owner)) return;
     const links: { mark: HpsgSign; owner: AdviceFrame }[] = [];
+    const localLinks: typeof links = [];
     let prior = first;
     for (const edge of required) {
       if (edge === first) continue;
@@ -7067,8 +7068,19 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
         sign.span.end === edge.head && sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
         !sign.synsem.cont.coordinationMarker.implicit)?.sign;
       if (!mark) return;
-      if (prior !== first && !(separateStep && prior === required[1]) &&
-          projectsAdministrationSite(starts, edge.head, edge.owner)) links.push({ mark, owner: edge.owner });
+      const site = projectsAdministrationSite(starts, edge.head, edge.owner);
+      const governed = site && edge.owner.args.some(a => a.role === AdviceArgumentRole.Site && a.relation);
+      if (site) {
+        const recipient = { mark, owner: edge.owner };
+        if (prior !== first && !(separateStep && prior === required[1])) links.push(recipient);
+        // A local alternative can still take the opening pair inside
+        // one member. Its selected Site can host the intervening Event
+        // while the next Action owns its own Activity. A procedural
+        // conjunct without its own Method can accompany a governed Site.
+        const opening = prior === first || prior === required[1];
+        if (!opening || (projectsAdministrationSite(starts, prior.head, prior.owner) ? separateStep : !governed))
+          localLinks.push(recipient);
+      }
       const choice = starts[edge.end]?.find(({ sign }) => sign?.type === "connector-sign" &&
         sign.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
         !sign.synsem.cont.coordinationMarker.implicit && tokens[sign.span.end]?.sourceStart === edge.next.span.start)?.sign;
@@ -7076,18 +7088,61 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
         // An independent alternative selects a governed or direct Site.
         // Time inside the Action keeps its own scope competition.
         const target = edge.next.args[0];
-        if (!links.length || edge.next.args.length !== 1 || target.role !== AdviceArgumentRole.Site ||
-            !target.span) return;
+        if (edge.next.args.length !== 1 || target.role !== AdviceArgumentRole.Site || !target.span) return;
         const projects = target.relation ? edge.owner.args.some(arg => arg.role === target.role &&
           arg.relation === target.relation && arg.span) : projectsAdministrationSite(starts, choice.span.end, edge.next);
-        return projects ? links : undefined;
+        if (projects) return !local && links.length ? { links } : undefined;
+        if (target.relation || !governed) return;
+        const tail = tokenSpanForSource(context, edge.next.span);
+        const end = tail && localActivity(starts, tail.end);
+        const marker = choice.synsem.cont.coordinationMarker?.sourceRange;
+        if (!end || !marker) return;
+        const through = end.phrase.span.end;
+        const course = through < limit ? activityCourse(starts[through]) : undefined;
+        if (through !== limit && course?.span.end !== limit) return;
+        return { links: localLinks, terminal: { left: edge.owner, right: edge.next, marker,
+          event: end.event.source, course } };
       }
       prior = edge;
     }
   }
+  // A text-only workflow can start at a selected Event and consume
+  // subsequent timed Actions. It is redundant only along a continuous
+  // chain of these exact Actions, Events and signed conjuncts.
+  function activityText() {
+    let shadowed: Set<HpsgSign> | undefined;
+    let ends: Set<number> | undefined;
+    for (let i = required.length - 2; i >= 0; i--) {
+      const first = required[i], next = required[i + 1];
+      if (!("event" in first) || !("event" in next) || first.pair?.right !== next.owner ||
+          next.owner.span.end !== tokens[next.event.span.start - 1].sourceEnd) {
+        ends?.clear();
+        continue;
+      }
+      (ends ??= new Set()).add(next.end);
+      for (const { sign } of starts[first.event.span.start] ?? []) {
+        if (sign && ends.has(sign.span.end) && workflowTextStart(context, sign) === first.event.span.start) {
+          (shadowed ??= new Set()).add(sign);
+        }
+      }
+    }
+    return shadowed;
+  }
   const timed = timedArguments(required[0]);
-  const links = (!joint || scope === "recipients") && !timed ? recipientLinks() : undefined;
+  const demand = scope !== "arguments" && !timed ? recipientLinks() : undefined;
+  const links = demand?.links;
+  const shadowed = demand && activityText();
+  const course = demand?.terminal?.course;
+  const boundary = demand?.terminal && initial.head ? soleSequenceLink(starts[initial.head - 1]) : undefined;
+  const step = boundary?.span.end === initial.head &&
+    boundary.synsem.cont.instructionRelationMarkers?.[0].implicit ? boundary : undefined;
   function joins(left: HpsgSign, right: HpsgSign): boolean {
+    if (shadowed && (shadowed.has(left) || shadowed.has(right))) return false;
+    // A shared Course attaches to the completed alternative. Attaching
+    // the last Event with it can copy that Event into earlier members.
+    if (course && left.span.start < course.span.start && right.span.end > course.span.start &&
+        (left.span.start || left.span.end !== course.span.start || right !== course)) return false;
+    if (step && !retainsMemberLink(context, left, right, step, "independent")) return false;
     for (const { mark } of links!) {
       if (mark.span.start >= right.span.end) break;
       if (!retainsMemberLink(context, left, right, mark, "coordination")) return false;
@@ -7096,17 +7151,51 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
   }
   function covers(root: HpsgSign): boolean {
     const u = root.synsem.cont.utterance;
-    if (!u || !coordinatedPreparation(root, true)) return false;
-    let index = 1;
-    if (separateStep && !u.members[1]?.choice) {
-      const owner = u.members[1]?.synsem.valence.site?.actionOwner;
-      if (!owner || selectedActionOrigin(owner) !== initial.owner) return false;
-      index++;
+    if (!u || !demand) return false;
+    if (demand.terminal) {
+      const last = demand.terminal;
+      if (step) {
+        const entry = u.links[0], range = step.synsem.cont.instructionRelationMarkers![0].sourceRange;
+        if (!range || entry?.kind !== "independent" || !entry.implicit || entry.condition ||
+            entry.sourceRange.start !== range.start || entry.sourceRange.end !== range.end) return false;
+      }
+      if (course) {
+        const bound = course.synsem.head.schedule!;
+        const range = course.synsem.valence.temporal!.durations![0].sourceRange;
+        for (let i = 0; i < u.members.length; i++) {
+          const actual = u.members[i].synsem.head.schedule;
+          if (!i && step) {
+            if (actual?.duration !== undefined) return false;
+          } else if (!actual || actual.duration !== bound.duration || actual.durationUnit !== bound.durationUnit ||
+              !actual.sourceRanges?.some(r => r.start === range.start && r.end === range.end)) return false;
+          if (i + 1 < u.members.length && u.members[i].synsem.cont.eventSelections?.some(e =>
+              e.source.start === last.event.start && e.source.end === last.event.end)) return false;
+        }
+      }
+      const member = u.members[u.members.length - 1].synsem;
+      if (!member.cont.eventSelections?.some(event => event.owner && selectedActionOrigin(event.owner) === last.right &&
+            event.source.start === last.event.start && event.source.end === last.event.end) ||
+          !member.valence.instructionCoordinations?.some(link => !link.implicit && link.coordination === "disjunction" &&
+            link.sourceRange.start === last.marker.start && link.sourceRange.end === last.marker.end &&
+            selectedActionOrigin(link.right) === last.right &&
+            selectedActionOrigin(link.left) === last.left)) return false;
     }
-    const start = u.members[index], branch = start?.choice;
-    if (!branch || compoundRecipientOrigin(start) !== required[index - 1].owner) return false;
-    let i = 1;
-    for (const { mark, owner } of links!) {
+    function initialBranch() {
+      if (!u || !coordinatedPreparation(root, true)) return;
+      let index = 1;
+      if (separateStep && !u.members[1]?.choice) {
+        const owner = u.members[1]?.synsem.valence.site?.actionOwner;
+        if (!owner || selectedActionOrigin(owner) !== initial.owner) return;
+        index++;
+      }
+      const start = u.members[index];
+      if (start?.choice && compoundRecipientOrigin(start) === required[index - 1].owner)
+        return start.choice;
+    }
+    const branch = demand.terminal ? undefined : initialBranch();
+    if (!demand.terminal && !branch) return false;
+    let i = branch ? 1 : 0;
+    for (const { mark, owner } of demand.links) {
       const source = mark.synsem.cont.coordinationMarker!.sourceRange;
       if (!source) return false;
       while (i < u.links.length && u.links[i].sourceRange.start < source.start) i++;
@@ -7114,8 +7203,9 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
       if (!edge || edge.kind !== "coordination" || edge.implicit || edge.condition ||
           edge.sourceRange.start !== source.start || edge.sourceRange.end !== source.end) return false;
       const member = u.members[edge.to], site = member.synsem.valence.site?.actionOwner;
-      if (!site || selectedActionOrigin(site) !== owner || member.choice?.groupId !== branch.groupId ||
-          member.choice.branchId !== branch.branchId) return false;
+      if (!site || selectedActionOrigin(site) !== owner || (branch ?
+          member.choice?.groupId !== branch.groupId || member.choice.branchId !== branch.branchId : member.choice))
+        return false;
     }
     return true;
   }
@@ -7133,7 +7223,8 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
     deferRank: timed?.independent,
     compound,
     completes(start: number, end: number) {
-      return !closed || !choice || start > choice.head || end <= choice.end || end === limit;
+      return !closed && !course || !choice || start > choice.head || end <= choice.end ||
+        end === limit || end === course?.span.start;
     },
     // The second Action can be lexical or already composed with its
     // Event. Preserve both attachment orders under this same marker.
@@ -7553,7 +7644,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const lo = left.span.start, hi = right.span.end;
         if (!owners) {
           if (!activities || !lo && !activities.compound) return true;
-          if (!activities.completes(lo, hi)) return false;
+          if (!activities.completes(lo, hi) || activities.admitsDaughters?.(left, right) === false) return false;
           return activities.admits(lo, hi) || !!(left.synsem.cont.eventSelections?.length &&
             (right.type === "connector-sign" || activities.crosses(left, right) ||
               left.synsem.cont.coordinationMarker && right.synsem.valence.site?.actionOwner));
@@ -8986,6 +9077,29 @@ function procedureDuration(rows: LexicalBoundaries[number]): HpsgSign | undefine
   if (duration?.length === 1 && duration[0].kind === "duration" && duration[0].introducer &&
       duration[0].sourceRange.start === sign.tokens[0].sourceStart &&
       duration[0].sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return sign;
+}
+
+// A calendar bound can also have a nominal Duration reading. Only
+// coextensive readings with the same signed quantity are interchangeable
+// here. Short measures remain available for local elapsed procedures.
+function activityCourse(rows: LexicalBoundaries[number]) {
+  if (!rows?.length || rows.length > 2) return;
+  const nominal = rows.find(x => x.sign?.type === "procedure-duration-sign")?.sign;
+  const course = procedureDuration(nominal ? rows.filter(x => x.sign !== nominal) : rows);
+  const schedule = course?.synsem.head.schedule, unit = schedule?.durationUnit;
+  const bound = course?.synsem.valence.temporal?.durations?.[0];
+  if (!schedule || !course || !bound || bound.relation !== AdviceRelation.For ||
+      bound.selectedScope || bound.pairedRange || bound.followsCourse || bound.treatmentOrigin ||
+      unit !== FhirPeriodUnit.Day && unit !== FhirPeriodUnit.Week &&
+      unit !== FhirPeriodUnit.Month && unit !== FhirPeriodUnit.Year) return;
+  if (nominal) {
+    const arg = nominal.synsem.valence.nominalArgument;
+    if (nominal.warnings?.length || nominal.span.end !== course.span.end ||
+        arg?.role !== AdviceArgumentRole.Duration || arg.relation !== bound.relation ||
+        arg.span?.start !== bound.sourceRange.start || arg.span.end !== bound.sourceRange.end ||
+        !arg.quantity || arg.quantity.unit !== unit || arg.quantity.value !== schedule.duration) return;
+  }
+  return course;
 }
 
 /** The number is still a chart daughter. It need not reopen the earlier
@@ -10605,26 +10719,30 @@ function closedActionCoordinationMembership(context: HpsgClauseContext, starts: 
     }) ? { members: members.concat(last), separators, polarity, entry: scopeEnd, scope } : undefined;
 }
 
+function workflowTextStart(context: HpsgClauseContext, sign: HpsgSign) {
+  if (sign.type !== "instruction-sign" || sign.warnings?.length ||
+      sign.evidence[0]?.lexicalCategory !== "workflow" || sign.evidence.length > 2 ||
+      !equalStructuredValues(sign.synsem, { head: {},
+        valence: { patientInstruction: { text: sign.synsem.valence.patientInstruction?.text } },
+        cont: { clauseKind: "administration" } })) return;
+  const connector = sign.evidence[1];
+  if (connector && connector.lexicalCategory !== "connector") return;
+  const start = sign.span.start + (connector?.tokenIndices.length ?? 0);
+  const text = sign.synsem.valence.patientInstruction?.text;
+  if (text && start < sign.span.end && context.state.input.slice(context.tokens[start].sourceStart,
+      context.tokens[sign.span.end - 1].sourceEnd).trim() === text) return start;
+}
+
 /** A workflow reading with only an authored fallback row is not an
  * alternate typed construction. Remove its crossing from the dependency
  * graph only after the whole spelling has an exact typed Action cover;
  * any real unregistered component leaves the ordinary agenda in charge. */
 function typedWorkflowCover(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  const source = context.state.input;
   const opaque = new Map<HpsgSign, number>();
   for (const row of starts) for (const { sign } of row ?? []) {
-    if (!sign || sign.type !== "instruction-sign" || sign.warnings?.length ||
-        sign.evidence[0]?.lexicalCategory !== "workflow" || sign.evidence.length > 2 ||
-        !equalStructuredValues(sign.synsem, { head: {},
-          valence: { patientInstruction: { text: sign.synsem.valence.patientInstruction?.text } },
-          cont: { clauseKind: "administration" } })) continue;
-    const connector = sign.evidence[1];
-    if (connector && connector.lexicalCategory !== "connector") continue;
-    const start = sign.span.start + (connector?.tokenIndices.length ?? 0);
-    const text = sign.synsem.valence.patientInstruction?.text;
-    if (!text || start >= sign.span.end || source.slice(context.tokens[start].sourceStart,
-        context.tokens[sign.span.end - 1].sourceEnd).trim() !== text) continue;
-    opaque.set(sign, start);
+    if (!sign) continue;
+    const start = workflowTextStart(context, sign);
+    if (start !== undefined) opaque.set(sign, start);
   }
   if (!opaque.size) return;
   const graph = lexicalCoordinationCuts(starts, context.limit, new Set(opaque.keys()));
