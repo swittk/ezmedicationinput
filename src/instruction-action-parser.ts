@@ -2067,14 +2067,24 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       c.amount.span.end <= offset + parts[relIndex - 1].sourceEnd) {
     const context = { tokens: parts, options, limit: segmentEnd };
     const purpose = timedMedicationActivityAt(context, relIndex + 1);
-    const from = purpose && (purpose.end === segmentEnd ||
+    // A following material belongs to the same warning and keeps its
+    // own governor. A meal or other temporal landmark is not a material.
+    const following = purpose && purpose.end === relationTargetEnd && purpose.end < segmentEnd
+      ? actionArgumentRelation(key(parts[purpose.end])) : undefined;
+    const companion = purpose && relationHasSemanticClass(following, "accompaniment") &&
+        relationIndex(parts, purpose.end + 1, segmentEnd, options) < 0 &&
+        !timeArgumentFromParts(parts, purpose.end + 1, segmentEnd, input, false, options)
+      ? nominalAccompanimentArgument(parts, purpose.end + 1, segmentEnd, input, offset, following, options)
+      : undefined;
+    const from = purpose && (purpose.end === segmentEnd || companion ||
         cadenceNominalEnd(context, purpose.end) === segmentEnd)
       ? partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset) : undefined;
     const object = purpose && from !== undefined && from <= relIndex
       ? argumentFromParts(parts, from, purpose.end, input, undefined, options) : undefined;
     if (purpose && object && from !== undefined && object.role === AdviceArgumentRole.Object) {
       const args: AdviceArgument[] = [c.amount, { ...object, span: rangeFor(parts, from, purpose.end, offset) }];
-      if (purpose.end < segmentEnd) args.push({ role: AdviceArgumentRole.Time,
+      if (companion) args.push(companion);
+      else if (purpose.end < segmentEnd) args.push({ role: AdviceArgumentRole.Time,
         text: sourceFor(parts, purpose.end, segmentEnd, input), span: rangeFor(parts, purpose.end, segmentEnd, offset) });
       return { args, ownsFrameRelation: true, tailRelationIndex: -1 };
     }

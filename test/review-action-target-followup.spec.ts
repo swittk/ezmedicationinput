@@ -3201,3 +3201,47 @@ describe("Named exceptions and alternate weeks on a new dose", () => {
     }
   });
 });
+
+describe("Accompaniment of a measured warning", () => {
+  it.each([[AdviceRelation.With, "ร่วมกับน้ำ"], [AdviceRelation.Without, "โดยไม่มีน้ำ"]])(
+    "preserves %s water on the negative frame", (relation, thai) => {
+      const source = "Do not take 1 tablet for morning use " + relation + " water.";
+      const parsed = parseSig(source);
+      const actions = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Substance, text: "water", relation
+      }));
+      for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+        expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
+      }
+    }
+  );
+
+  it("keeps an explicit second prohibition's bedtime local", () => {
+    const parsed = parseSig("Do not take 1 tablet for morning use or do not take 1 capsule at bedtime.");
+    const actions = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
+    expect(actions.map(a => a.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
+    expect(actions.map(action => action.args.filter(a => a.role === AdviceArgumentRole.Time).map(a => a.text)))
+      .toEqual([[], ["bedtime"]]);
+  });
+});
+
+describe("Alternate weekday list and authored period count", () => {
+  it.each([
+    ["every other Monday and Thursday", ["04", "07", "18", "21"]],
+    ["once every 2 weeks on Monday and Thursday", ["04", "18"]]
+  ] as const)("uses the full typed calendar of %s", (cadence, dates) => {
+    const p = parseSig("Take 1 tablet " + cadence + " at 8 am.");
+    const q = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", durationValue: 28, durationUnit: FhirPeriodUnit.Day, limit: dates.length };
+    const due = dates.map(day => "2027-01-" + day + "T08:00:00+00:00");
+    for (const dosage of [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)]) {
+      expect(nextDueDoses(dosage, q)).toEqual(due);
+      expect(nextDueDosesDetailed(dosage, q).map(item => item.time)).toEqual(due);
+      expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(dates.length);
+    }
+  });
+});

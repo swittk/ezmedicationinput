@@ -555,13 +555,14 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     ? normalizeTokenLower(context.tokens[start + 2]) : undefined;
   const unit = unitSurface && mapIntervalUnit(unitSurface);
   const when = unitSurface ? DAYPART_INTERVAL_TOKENS.get(unitSurface) : undefined;
-  const alternateDay = quantityLower === ALTERNATE_INTERVAL_QUANTITY && unitSurface && dayFromSurface(unitSurface);
-  if (alternateDay) {
+  const alternateDays = quantityLower === ALTERNATE_INTERVAL_QUANTITY && unitSurface && weekdayRangeAt(context, start + 2);
+  if (alternateDays) {
     return {
-      end: start + 3,
-      schedule: { ...buildPeriodScheduleFeature(2, FhirPeriodUnit.Week), dayOfWeek: [alternateDay] },
+      end: alternateDays.end,
+      schedule: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Week, dayOfWeek: [...alternateDays.dayOfWeek] },
+      scheduleDefault: "weekday-recurrence",
       rule: "hpsg.lex.schedule.everyOtherInterval",
-      score: 13
+      score: 16
     };
   }
   if (quantityLower === ALTERNATE_INTERVAL_QUANTITY && unit) {

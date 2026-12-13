@@ -1663,7 +1663,7 @@ function expandSelectedAdjustments(
         if (local.periodUnit === FhirPeriodUnit.Week && local.period! > 1 && local.dayOfWeek?.length &&
             local.frequency === undefined && local.frequencyMax === undefined) {
           const slots = (local.when?.length ?? 0) + (local.timeOfDay?.length ?? 0);
-          if (slots > 1) {
+          if (slots * local.dayOfWeek.length > 1) {
             local.frequency = slots * local.dayOfWeek.length;
             delete local.timingCode;
           }

@@ -658,8 +658,8 @@ export function applyAdministrationDurationSemantics(
  * an independent frequency constituent explicitly specifies that cardinality. */
 function applyCoordinatedWeekdayFrequency(state: ParserState): void {
   const schedule = state.primaryClause.schedule;
-  if (!schedule?.dayOfWeek || schedule.dayOfWeek.length < 2 ||
-      schedule.frequency !== 1 || schedule.period !== 1 ||
+  if (!schedule?.dayOfWeek?.length || schedule.frequency !== 1 ||
+      !schedule.period || !Number.isInteger(schedule.period) || schedule.periodMax !== undefined ||
       schedule.periodUnit !== FhirPeriodUnit.Week || schedule.timingCode !== undefined) return;
   let weekdayRecurrence = false;
   for (const evidence of state.primaryClause.evidence) {
@@ -669,6 +669,12 @@ function applyCoordinatedWeekdayFrequency(state: ParserState): void {
     weekdayRecurrence = true;
   }
   if (weekdayRecurrence) {
+    // The reference will supply its actual positions in each alternative.
+    // An explicit frequency has already taken precedence above.
+    if (schedule.timingReference === "previous" && schedule.period > 1) {
+      delete schedule.frequency;
+      return;
+    }
     // Standalone meal/daypart events are administration slots, just as
     // explicit clocks are. Do not add both lists blindly: "08:00 morning"
     // can describe one clock-qualified dose rather than two doses.
