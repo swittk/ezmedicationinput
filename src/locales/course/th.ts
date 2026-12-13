@@ -130,10 +130,10 @@ export const THAI_COURSE: CourseLanguage = {
   reviewTiming: (source, boundary) => boundary === "end"
     ? "ต้องตรวจสอบเวลาสิ้นสุด" + (source ? ": " + source : "")
     : (source ? "ต้องตรวจสอบช่วงเวลา: " + source : "ต้องตรวจสอบช่วงเวลาการใช้ยา"),
-  dayRange: (first, last) => `วันที่ ${first}–${last}`,
+  dayRange: (first, last) => first === last ? `วันที่ ${first}` : `วันที่ ${first}–${last}`,
   fromDay: (first) => `ตั้งแต่วันที่ ${first} เป็นต้นไป`,
   throughDay: (last) => `ถึงวันที่ ${last}`,
-  noDoseDays: (first, last) => `งดยาในวันที่ ${first}–${last}.`,
+  noDoseDays: (first, last) => first === last ? `งดยาในวันที่ ${first}.` : `งดยาในวันที่ ${first}–${last}.`,
   noDoseWindow: (start, end) => `งดยาตั้งแต่${start}จนถึง${end}.`,
   unresolvedPhaseCount: "ยังไม่ระบุจำนวนครั้งที่ทำซ้ำระยะนี้",
   phaseCount: (count) => `ทำขั้นตอนนี้ทั้งหมด ${count} ครั้ง`,

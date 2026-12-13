@@ -568,6 +568,9 @@ function buildWholeCourseResult(
   // exact source wording when available, while their structured data remains primary.
   // This parser-owned display policy calls the native renderer directly; the
   // public formatter separately defaults independent requests to normalized.
+  // The local row carries the duration but the stage owns the
+  // treatment day. Keep the latter even with a single administration.
+  const localDisplay = results.length === 1 && canonical.stages[0]?.start?.anchor !== "treatment-day-start";
   const displayCourse = results.length > 1 && !prefersSourceInstruction(canonical)
     ? { ...canonical, instruction: undefined } : canonical;
   return {
@@ -577,8 +580,8 @@ function buildWholeCourseResult(
     fhir,
     fhirNext,
     ...(parallel ? { course: courseProjection!.course } : {}),
-    shortText: results.length === 1 ? primary.shortText : formatNativeCourse(displayCourse, "short", options),
-    longText: results.length === 1 ? primary.longText : formatNativeCourse(displayCourse, "long", options),
+    shortText: localDisplay ? primary.shortText : formatNativeCourse(displayCourse, "short", options),
+    longText: localDisplay ? primary.longText : formatNativeCourse(displayCourse, "long", options),
     warnings: [...warnings],
     meta: {
       ...primary.meta,

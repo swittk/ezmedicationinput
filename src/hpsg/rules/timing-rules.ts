@@ -1,4 +1,5 @@
 import { treatmentPeriodLabels } from "../../locale-realization";
+import type { ActionValenceSelection } from "../action-valence";
 import { preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
 import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
@@ -2286,11 +2287,9 @@ const TREATMENT_PERIOD_LEAD_TOKENS = new Set([
  * A competing cadence or a separate administration keeps its own
  * temporal valence. The selected Method and object are checked again
  * when the two daughters combine. */
-function periodProcedureAt(context: HpsgClauseContext, at: number): boolean {
+function periodProcedureAt(context: HpsgClauseContext, at: number, action: ActionValenceSelection): boolean {
   const tokens = context.tokens;
-  if (at >= context.limit) return false;
-  const token = tokens[at], action = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
-  if (!action?.definition?.procedural || action.dose || action.frame.span.start !== token.sourceStart ||
+  if (!action.definition?.procedural || action.dose ||
       action.frame.args.some(arg => arg.role === AdviceArgumentRole.Time) ||
       !action.frame.args.some(arg => !arg.relation && (arg.role === AdviceArgumentRole.Site ||
         arg.role === AdviceArgumentRole.Object && !arg.quantity))) return false;
@@ -2363,12 +2362,19 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
     repeatPurposeAt(tokens, edge) || edge + 1 < tokens.length && isAdviceConditionCue(text(edge)));
   const position = !starts || resolveActionRelationSurface(text(governor), ["temporal"]) === AdviceRelation.In;
   const at = tokenEnd + (LIST_SEPARATORS.has(text(tokenEnd)) ? 1 : 0);
-  const procedure = context && !onward && position && (!start || starts || bound || text(governor) === AdviceRelation.On) &&
-    periodProcedureAt(context, at) ? { nominalEnd: tokenEnd, ordinal } : undefined;
-  const bounded = bound || !!procedure || indicated && !onward && position;
+  // The head must start at the right edge of the whole indexed
+  // nominal. A named cycle, a month or an elapsed onset retains its
+  // own construction instead of inheriting a one-period bound.
+  const token = context && !onward && position && at < context.limit &&
+    (!start || starts || bound || text(governor) === AdviceRelation.On) ? tokens[at] : undefined;
+  const selected = token && context && selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
+  const action = selected?.definition && selected.frame.span.start === token?.sourceStart ? selected : undefined;
+  const procedure = action && context && periodProcedureAt(context, at, action) ? { nominalEnd: tokenEnd, ordinal } : undefined;
+  const window = !starts && action && (action.attachmentClass === "administration" || action.definition?.administrationMethod);
+  const bounded = bound || !!procedure || !!window || indicated && !onward && position;
   const indicatedOnset = indicated && !bounded && (starts || !!onward);
   if (!bounded && !starts && !indicatedOnset) return;
-  return { tokenEnd: procedure ? at : indicatedOnset ? edge : tokenEnd,
+  return { tokenEnd: procedure || window ? at : indicatedOnset ? edge : tokenEnd,
     offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1), unit, bounded, indicatedOnset, procedure };
 }
 

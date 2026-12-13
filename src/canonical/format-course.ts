@@ -1553,6 +1553,21 @@ export function formatCanonicalAdministration(
   );
 }
 
+/** A known common course length also closes a treatment-day
+ * position. Independent component phases cannot supply this bound. */
+function commonCourseDays(step: CanonicalCourse["stages"][number]): number | undefined {
+  let days: number | undefined;
+  for (const component of step.administrations) {
+    const repeat = component.schedule?.recurrence;
+    if (component.phaseStart || component.phaseEnd || component.phaseOrigin || repeat?.calendarWindow ||
+        repeat?.courseLengthRange) return;
+    const duration = exactCourseDays(repeat?.courseLength);
+    if (!duration || days !== undefined && duration !== days) return;
+    days = duration;
+  }
+  return days;
+}
+
 /** Keep a stage's policy and heading together, including member-derived windows. */
 function formatStageScope(
   rendered: string, oneOrCourse: CanonicalCourse, index: number,
@@ -1637,8 +1652,10 @@ function formatStageScope(
       }
     } else if (startAnchor === "treatment-day-start" &&
         (endAnchor === undefined || endAnchor === "treatment-day-start")) {
-      timing = endDays !== undefined && startDays !== undefined
-        ? words.dayRange(startDays + 1, endDays)
+      const length = startDays !== undefined && endDays === undefined && !step.end && step.count === undefined &&
+        !step.countUnresolved ? commonCourseDays(step) : undefined;
+      timing = startDays !== undefined && length !== undefined ? words.dayRange(startDays + 1, startDays + length)
+        : endDays !== undefined && startDays !== undefined ? words.dayRange(startDays + 1, endDays)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : endDays !== undefined ? words.throughDay(endDays) : "";
       openingPoint = closingPoint = timing;

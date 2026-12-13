@@ -124,10 +124,10 @@ export const ENGLISH_COURSE: CourseLanguage = {
   reviewTiming: (source, boundary) => boundary === "end"
     ? "End timing requires review" + (source ? ": " + source : "")
     : (source ? "Timing requires review: " + source : "Stage timing requires review"),
-  dayRange: (first, last) => `Days ${first}–${last}`,
+  dayRange: (first, last) => first === last ? `Day ${first}` : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
   throughDay: (last) => `Through day ${last}`,
-  noDoseDays: (first, last) => `No doses on days ${first}–${last}.`,
+  noDoseDays: (first, last) => first === last ? `No doses on day ${first}.` : `No doses on days ${first}–${last}.`,
   noDoseWindow: (start, end) => `No doses from ${start} until ${end}.`,
   unresolvedPhaseCount: "Phase repetition count is unspecified",
   phaseCount: (count) => `Perform this phase ${count} ${count === 1 ? "time" : "times"}`,
