@@ -1073,3 +1073,26 @@ describe("Meal positions, clock windows and bounded monitoring", () => {
     }
   });
 });
+
+describe("Unmeasured range governors after a complete amount", () => {
+  it.each(["between 9 and 11", "between 9 and 11 on Fridays"])(
+    "retains the numeric phrase %s outside the body site", phrase => {
+      const p = parseSig("Take 1 tablet daily " + phrase);
+      const first = p.meta.canonical.clauses[0];
+      expect(first.site).toBeUndefined();
+      for (const dosage of [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)]) {
+        const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(members[0].target).toBeUndefined();
+        expect(members[0].syntax?.site).toBeUndefined();
+        expect(members[0].schedule?.recurrence?.clockWindow).toBeUndefined();
+        expect(preview(dosage, "en")).toMatch(/between 9 and 11/i);
+      }
+    });
+
+  it("keeps a genuine anatomical complement", () => {
+    const p = parseSig("Apply between the toes daily");
+    expect(p.meta.canonical.clauses[0].site?.text).toMatch(/toe/i);
+  });
+});

@@ -30,6 +30,7 @@ import { localizedInstructionConceptText } from "../instruction-concept-terminol
 import { getDoseQuantityUnit } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
+import { EVENT_PREPOSITIONS, NEXT_DAY_START_LEADS, TEMPORAL_RELATION_LEAD_WORDS } from "../hpsg/lexical-classes";
 import { getQuantityDurationUnit, isDiscreteUnit } from "../unit-lexicon";
 import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
@@ -398,6 +399,36 @@ function calendarBoundaryNote(
   return event ? event + " (" + note + ")" : note;
 }
 
+/** A translated whole boundary has its own wording. A scalar can instead
+ * restate the selected event or an earlier value of its typed offset. */
+function codedEventDescription(
+  boundary: CanonicalBoundary, coding: FhirCoding | undefined, locale: string
+): string | undefined {
+  const translated = getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale);
+  if (translated) return translated;
+  const description = boundary.description?.trim();
+  if (!description) return undefined;
+  const event = (boundary.contextCode?.text?.trim() || coding?.display?.trim())?.toLowerCase();
+  const text = description.toLowerCase();
+  if (!event || !text.endsWith(event)) return description;
+  const lead = text.slice(0, -event.length).trim();
+  if (!lead) return undefined;
+  const parts = lead.split(/\s+/u);
+  if (NEXT_DAY_START_LEADS.has(parts[0]) &&
+      (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return undefined;
+  if (boundary.displacement?.value !== undefined || boundary.displacementRange) {
+    // The source text survives projection. Render a measured position from
+    // current fields even when the incoming scalar still has the old value.
+    if (parts.length >= 3 && Number.isFinite(Number(parts[0])) && getQuantityDurationUnit({ unit: parts[1] }) &&
+        TEMPORAL_RELATION_LEAD_WORDS.has(parts[2])) {
+      if (parts.length === 3) return undefined;
+      // The remaining phrase can identify an occurrence of this event.
+      return description.replace(/^\S+\s+\S+\s+/u, "");
+    }
+  }
+  return description;
+}
+
 /** A whole-boundary translation suppresses a bare code fallback, so a
  * reference can still supply the visible name in a displacement. */
 export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding: FhirCoding | undefined, locale: string) {
@@ -411,12 +442,13 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
   // The whole label can identify a specific occurrence. Keep any typed
   // displacement relative to the event itself, independently of that label.
   const external = boundary.anchor === "resource-reference" || boundary.anchor === "definition" || boundary.anchor === "path";
-  const whole = boundary.anchor === "coded-event" ||
-      external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
-    ? boundaryDescriptionText(boundary, locale)
-    : external
-      ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
-      : undefined;
+  const whole = boundary.anchor === "coded-event"
+    ? codedEventDescription(boundary, selectedCoding, locale)
+    : external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
+      ? boundaryDescriptionText(boundary, locale)
+      : external
+        ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
+        : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }

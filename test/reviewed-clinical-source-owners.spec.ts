@@ -3533,6 +3533,27 @@ describe("independent translated course qualifiers", () => {
       expect(view).toContain("1 tablet");
     }
   });
+  it("keeps the independent occurrence while updating its elapsed time", () => {
+    const text = "2 days after the second dialysis session";
+    const start = { text, contextCode: { text: "Dialysis session" }, offsetDuration: { value: 5, code: "d" } };
+    const wire = fresh({ step: [{ start, component: [tablet] }] });
+    for (const input of [wire, importCanonicalCourse(wire)]) {
+      const view = formatSig(input, "long", english);
+      expect(view).toContain("second dialysis session");
+      expect(view).toContain("5 days");
+      expect(view).not.toContain("2 days");
+    }
+  });
+  it("keeps an independent occurrence when the event has its own translation", () => {
+    const text = "After the second dialysis session";
+    const contextCode = { text: "Dialysis session", _text: translated("การฟอกไต", "th") };
+    const wire = fresh({ step: [{ start: { text, contextCode }, component: [tablet] }] });
+    for (const input of [wire, importCanonicalCourse(wire)]) {
+      const view = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(view).toContain(text);
+      expect(view.split("การฟอกไต")).toHaveLength(2);
+    }
+  });
   it("keeps the dialysis occurrence wording separate from its displacement", () => {
     const text = "After the second dialysis session";
     const contextCode = { text: "Dialysis session", coding: [{ system: "urn:clinic", code: "dialysis" }] };

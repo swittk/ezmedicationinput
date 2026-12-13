@@ -48,6 +48,7 @@ import {
   DURATION_ARGUMENT_LEAD_TOKENS,
   DOSE_COMPARATOR_PREFIXES,
   doseComparatorNumberAt,
+  doseRangeNumberAt,
   EVENT_ARTICLE_TOKENS,
   EXTERNAL_SITE_LOCATIVE_PREFIXES,
   EYE_SITE_ABBREVIATIONS,
@@ -870,6 +871,12 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       !resolved?.siteI18n && !resolved?.spatialRelation
       ? resolveMedicationInstructionConcept(displayText, context.options) : undefined;
     const instructionSiteI18n = instructionSite?.role === AdviceArgumentRole.Site ? instructionSite.i18n : undefined;
+    // The governor alone does not supply anatomy when its complement is
+    // a numerical range. Keep the whole phrase available to its own owner.
+    if (displayTokens.length === 1 && displayTokens[0] === token && RANGE_HEAD_CONNECTORS.has(lower) &&
+        !abbreviationCandidate && !inherited && !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&
+        !resolved?.spatialRelation && instructionSite?.role !== AdviceArgumentRole.Site &&
+        doseRangeNumberAt(context.tokens, start, context.limit)) return signs;
     // A configured label can differ from the registered anatomical lookup key.
     const canonical = inherited ? inherited.lookupKey ?? normalizeBodySiteKey(displayText)
       : resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
