@@ -51,6 +51,8 @@ interface LocalChartDomains {
   provisional?: {
     signs: readonly HpsgSign[];
     fixedRankProducer?: string;
+    rankBasis?: readonly HpsgSign[];
+    scopeEnd?: number;
     supplies?(owner: HpsgSign, start: number, end: number): boolean;
     discard(): void;
   };
@@ -1881,11 +1883,17 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   const projection = sections?.provisional;
   const receipts = stagedRules.size === 1 && projection?.fixedRankProducer &&
     stagedRules.values().next().value!.id === projection.fixedRankProducer ? projection.signs : undefined;
-  let envelope: { features: number; ownedSource: number; memberCount(start: number, end: number): number | undefined } | undefined;
+  let envelope: { features: number; ownedSource: number; memberCount(start: number, end: number): number | undefined; scope?: { bodyEnd: number; complete: number } } | undefined;
   if (receipts) {
+    const basis = projection?.rankBasis;
     const ranges: Array<{ start: number; end: number }> = [];
     let features = 0;
-    for (const sign of receipts) {
+    if (basis) {
+      for (const root of basis) {
+        features = Math.max(features, countSynsemFeatures(root));
+        for (const range of ownedClinicalSourceRanges(root)) ranges.push(range);
+      }
+    } else for (const sign of receipts) {
       features += countSynsemFeatures(sign);
       for (const range of ownedClinicalSourceRanges(sign)) ranges.push(range);
     }
@@ -1898,7 +1906,13 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       ends[span.end] = i + 1;
     }
     ends[limit] = receipts.length;
-    envelope = { features, ownedSource: sourceLength(ranges, context.tokens), memberCount(start, end) {
+    // The restricted production attaches a scope to its existing
+    // selected recipients. Presentation can refine native views,
+    // but its active constituent count remains the actual body count.
+    if (basis && projection?.scopeEnd !== undefined) ends[projection.scopeEnd] = receipts.length;
+    const scope = basis && projection?.scopeEnd !== undefined
+      ? { bodyEnd: receipts[receipts.length - 1].span.end, complete: projection.scopeEnd } : undefined;
+    envelope = { features, ownedSource: sourceLength(ranges, context.tokens), scope, memberCount(start, end) {
       const first = starts[start], last = ends[end];
       return first && last >= first ? last - first + 1 : undefined;
     } };

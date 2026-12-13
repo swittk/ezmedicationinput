@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -1431,10 +1431,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   }
   /** The admitted local origins exhaust the source. No later scope,
    * lexical consumer or coarse feature allowance can create another slot. */
-  function fixedRankDaughters(signs: readonly HpsgSign[]): boolean {
+  function fixedRankDaughters(signs: readonly HpsgSign[], terminalScope = false): boolean {
     if (!lexical || begin || intro || width || phases || partition || competing ||
         signs.length !== members.length || signs.length < 2 ||
-        end < limit && (!starts[end]?.length ||
+        !terminalScope && end < limit && (!starts[end]?.length ||
           !starts[end]!.every(row => row.sign && terminalDelimiter(row.sign) && row.sign.span.end === limit)))
       return false;
     const owners = new Set<AdviceFrame>();
@@ -1462,8 +1462,57 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
     return true;
   }
+  function selectedTerminalModifiers(unify: HpsgPhraseRule<HpsgClauseContext>) {
+    if (!anatomicalDomain || !lexical || begin || intro || width || partition || phases) return [];
+    const scoped: HpsgSign[] = [];
+    for (const entry of starts[end] ?? []) {
+      const boundary = entry.sign;
+      if (!boundary || !terminalDelimiter(boundary)) continue;
+      for (const row of starts[boundary.span.end] ?? []) {
+        const guard = row.sign;
+        if (!guard?.synsem.valence.instructionCondition?.clinicalCondition) continue;
+        // A native antecedent can own a genuine consequent marker.
+        // Evaluate both observed local routes if a registered one exists.
+        const heads = [guard];
+        for (const link of starts[guard.span.end] ?? []) {
+          if (!link.sign || !terminalDelimiter(link.sign)) continue;
+          const signed = unify.combine(context, guard, link.sign);
+          if (signed?.synsem.valence.instructionCondition) heads.push(signed);
+        }
+        for (const pending of heads) for (const choice of starts[pending.span.end] ?? []) {
+          const action = choice.sign;
+          if (!action || !action.synsem.valence.instructionActions?.length ||
+              action.span.end < limit && !starts[action.span.end]?.some(leaf => leaf.sign &&
+                leaf.sign.span.end === limit && terminalDelimiter(leaf.sign))) continue;
+          const closed = unify.combine(context, pending, action);
+          if (!closed) continue;
+          const marked = markedAdjunctRule().combine(context, boundary, closed);
+          const c = marked?.synsem.cont.clinicalAdjunct;
+          if (!marked || !c?.condition) continue;
+          const target = c.conditionTarget;
+          // A real competing completed scope with additional requirements
+          // makes this effect open; leave the unrestricted family intact.
+          if (marked.consumedTokenIndices.length !== marked.span.end - marked.span.start ||
+              !target?.site || target.sourceActionRanges?.length !== 1 ||
+              Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges") ||
+              marked.synsem.cont.scopedAdministrations?.length !== 1 ||
+              marked.synsem.valence.instructionActions?.length !== 1 ||
+              marked.synsem.cont.eventSelections?.length || marked.synsem.valence.prn ||
+              marked.synsem.nonlocal?.scopeRequirements?.length) return [];
+          const selected = marked.synsem.cont.scopedAdministrations[0].condition;
+          if (!selected.predicateDaughter || selected.boundWithholdingActions?.length !== 1) return [];
+          // Only a single closed source predicate and its actual signed selection
+          // can supply this local effect; a distinct candidate remains competing.
+          if (scoped.some(x => !equalStructuredValues(x.synsem, marked.synsem))) return [];
+          if (!scoped.length) scoped.push(marked);
+        }
+      }
+    }
+    return scoped;
+  }
+
   const domain = {
-    provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; supplies: typeof supplies; discard(): void } | undefined,
+    provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
       if (!closed) return;
       let root: HpsgSign | undefined;
@@ -1522,7 +1571,45 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         }
       }
       if (operands) {
-        domain.provisional = { signs: operands, ...(fixedRankDaughters(operands) ? { fixedRankProducer: utterance.id } : {}),
+        const terminal = fixedRankDaughters(operands, true) ? selectedTerminalModifiers(unify) : [];
+        let rankBasis: readonly HpsgSign[] | undefined;
+        if (terminal.length) {
+          const evaluate = (fromRight: boolean): HpsgSign | undefined => {
+            let joined: HpsgSign | undefined = operands[fromRight ? operands.length - 1 : 0];
+            for (let turn = 1; turn < operands.length && joined; turn++) {
+              const i = fromRight ? operands.length - 1 - turn : turn;
+              const marker = members[fromRight ? i + 1 : i].marker!;
+              const pending = utterance.combine(context, marker, fromRight ? joined : operands[i]);
+              joined = pending && utterance.combine(context, fromRight ? operands[i] : joined, pending);
+            }
+            if (!joined) return;
+            const scoped = utterance.combine(context, joined, terminal[0]);
+            if (!scoped || !ownsPartition(scoped)) return;
+            if (scoped.span.end === limit) return scoped;
+            for (const { sign } of starts[scoped.span.end] ?? []) {
+              if (sign?.span.end !== limit || !terminalDelimiter(sign)) continue;
+              const selected = utterance.combine(context, scoped, sign);
+              if (selected && ownsPartition(selected)) return selected;
+            }
+            return;
+          };
+          const a = evaluate(false), b = evaluate(true);
+          const x = a?.synsem.cont.utterance, y = b?.synsem.cont.utterance;
+          // Only the selected local scopes and measured owners contribute
+          // rank: every branch retains its native grouping, but unfixed
+          // qualifier effects or ownership do not get a finite certificate.
+          if (a && b && x?.adjuncts?.length === 1 && y?.adjuncts?.length === 1 &&
+              x.members.length === y.members.length && x.members.every((member, i) => {
+                const other = y.members[i];
+                return !member.daughters && !other.daughters && !member.allowance && !other.allowance &&
+                  member.phase === other.phase && member.authored === other.authored &&
+                  equalStructuredValues(member.sourceRange, other.sourceRange) &&
+                  equalStructuredValues(member.synsem, other.synsem);
+              }) && a.consumedTokenIndices.length === limit && b.consumedTokenIndices.length === limit)
+            rankBasis = [a, b];
+        }
+        domain.provisional = { signs: operands, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end }
+          : fixedRankDaughters(operands) ? { fixedRankProducer: utterance.id } : {}),
           supplies, discard() { domain.provisional = undefined; } };
         return;
       }
