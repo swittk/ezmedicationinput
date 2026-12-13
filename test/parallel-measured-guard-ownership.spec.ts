@@ -436,3 +436,46 @@ it.each(["en", "th"])("binds weekday restrictions to their own measured recipien
     }
   }
 });
+
+it.each(["en", "th"])("keeps distinct clocks and course limits under the selected measurement in %s", locale => {
+  const th = locale === "th";
+  const first = th ? "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด" : "If SBP < 90, take 1 tablet";
+  const second = th ? "3 เม็ด" : "3 tablets";
+  const third = th ? "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด" : "If pulse < 60, take 2 tablets";
+  const am = th ? " เวลา 08:00" : " at 8 am", pm = th ? " เวลา 18:00" : " at 6 pm";
+  const long = th ? " เป็นเวลา 7 วัน" : " for 7 days", short = th ? " เป็นเวลา 3 วัน" : " for 3 days";
+  const and = th ? " และ " : " and ", or = th ? " หรือ " : " or ";
+  for (const [a, link, b, sep, c, lengths, total] of [
+    [am + long, and, pm + short, " ", am + short, [7, 3, 3], 22],
+    [am + long, or, pm + short, ", ", am + short, [7, 3, 3], undefined],
+    [am + long, and, pm, ". ", am + short, [7, undefined, 3], 34],
+    [am, and, pm + short, "; ", am + short, [3, 3, 3], 18],
+    [long, and, short, " ", short, [7, 3, 3], undefined]
+  ] as const) {
+    for (const dosage of views(first + a + link + second + b + sep + third + c, locale)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(r => r.predicate)).toMatchObject([{ name: "sbp" }, { name: "sbp" }, { name: th ? "ชีพจร" : "pulse" }]);
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 3, 2]);
+      expect(rows.map(r => r.schedule?.recurrence?.courseLength?.value)).toEqual(lengths);
+      expect(rows[2].choice).toBeUndefined();
+      const week = { ...query, durationValue: 7, dosage };
+      if (a === long) {
+        expect(() => calculateTotalUnits(week)).toThrow(expect.objectContaining({ code: "timing-required" }));
+        continue;
+      }
+      expect(rows.map(r => r.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["18:00:00"], ["08:00:00"]]);
+      if (link === or) {
+        expect(() => calculateTotalUnits(week)).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
+        for (const i of [0, 1]) {
+          const choice = rows[i].choice!;
+          expect(calculateTotalUnits({ ...week, alternativeChoices: { [choice.groupId]: choice.branchId } }).totalUnits)
+            .toBe(i === 0 ? 13 : 15);
+        }
+      } else {
+        expect(calculateTotalUnits(week).totalUnits).toBe(total);
+        const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" && p.name !== "sbp";
+        expect(calculateTotalUnits({ ...week, evaluateCondition }).totalUnits).toBe(6);
+      }
+    }
+  }
+});
