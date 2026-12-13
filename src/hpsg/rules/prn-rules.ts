@@ -1693,8 +1693,7 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
     : resolveActionRelationSurface(normalizeTokenLower(sign.tokens[0]));
   if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return sign;
   const markerEnd = lead?.start === 0 ? range.start + lead.end : sign.tokens[0].sourceEnd;
-  const selected = prnOperands.get(sign) ?? instructionConditionDaughter(context.state.input, context.tokens,
-    markerEnd, range.end, lexicon, context.options);
+  const selected = prnOperands.get(sign) ?? instructionConditionDaughter(context, markerEnd, range.end, lexicon);
   if (!selected.sign || !selected.predicate || !selected.clinicalCondition) return sign;
   // A selected preceding phase closes the omitted administration of a whole
   // PRN fragment. Its amount and cadence remain with the ordinary phase owner.

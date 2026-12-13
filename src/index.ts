@@ -926,7 +926,7 @@ function transferLookupState(state: ParserState): ParserState | undefined {
       if (nominal.locativeGovernor !== arg.relation || !range || !request ||
           range.start < arg.span.start || range.end !== arg.span.end ||
           request.range?.start !== range.start || request.range.end !== range.end) continue;
-      const destination = new ParserState(state.input, state.tokens, state.customSiteHints);
+      const destination = new ParserState(state.input, state.tokens);
       destination.siteLookupRequest = request;
       return destination;
     }

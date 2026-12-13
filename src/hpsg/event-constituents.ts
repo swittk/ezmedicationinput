@@ -42,7 +42,7 @@ import {
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
 import {
-  lexicalSign, type HpsgDaughterRelation, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance,
+  lexicalSign, type HpsgDaughterJoin, type HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgMotherAcceptance,
   type HpsgSynsem, type HpsgClockDaughter, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -2579,7 +2579,7 @@ function syntacticEventSupply(value: HpsgEventSyntax): number {
   }
 }
 
-function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation {
+function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
   return {
     keys: overlapKeys,
     left: eventDemand,
@@ -2590,8 +2590,9 @@ function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation
 
 /** All alternatives live in the main chart. Head/complement, coordinator/tail,
  * and shared-relation constructions produce actual typed daughter graphs. */
-export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.event.constituents",
+  admission: "join",
   daughterRelation: eventDaughterRelation,
   daughterKeys: [
     { left: ordinaryEventDaughter, right: ordinaryEventDaughter },

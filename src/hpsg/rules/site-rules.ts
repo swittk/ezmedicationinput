@@ -1309,21 +1309,23 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
         maxSpan = Math.max(maxSpan, end - start + 1);
       }
     }
+    // The first inaccessible token or lexical boundary excludes every
+    // longer nominal. Compute that prefix once before longest-first lookup.
+    let width = 0;
+    for (; width < maxSpan; width++) {
+      const token = context.tokens[start + width];
+      if (!token || context.state.consumed.has(token.index)) break;
+      const lower = width ? normalizeTokenLower(token) : firstLower;
+      if (!lower || (width ? siteBoundary(token, context, true) : firstIsBoundary) && !(
+        selectedSiteEnd !== undefined && token.sourceEnd <= selectedSiteEnd &&
+        (isBodySiteNominalModifier(lower) || lower === "," ||
+          coordinationConnectorKind(lower) === "conjunction")
+      )) break;
+    }
     let declaredSite: AdviceArgument | null | undefined;
     let declaredSiteHead: ResolvedBodySitePhrase | undefined;
-    for (let span = maxSpan; span >= 1; span -= 1) {
-      const tokens = tokensAvailable(context, start, span);
-      if (!tokens) {
-        continue;
-      }
-      if (tokens.some(token => {
-        const lower = normalizeTokenLower(token);
-        return !lower || siteBoundary(token, context, true) && !(
-          selectedSiteEnd !== undefined && token.sourceEnd <= selectedSiteEnd &&
-          (isBodySiteNominalModifier(lower) || lower === "," ||
-            coordinationConnectorKind(lower) === "conjunction")
-        );
-      })) continue;
+    for (let span = width; span >= 1; span -= 1) {
+      const tokens = context.tokens.slice(start, start + span);
       const originalText = joinTokenText(tokens);
       const isProbe = originalText.includes("{") || originalText.includes("}");
       const rawRange = rangeFromTokens(tokens);

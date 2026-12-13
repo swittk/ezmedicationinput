@@ -184,6 +184,21 @@ export function dailyClockCountConflict(
     excessDailyClockPositions(repeat, clocks, events, monthDays);
 }
 
+/** A registered exact count can constrain the combined positions.
+ * A daily period by itself can apply once at every position. */
+export function dailyEventCountLimit(
+  repeat: DailyClockCadence, code: string | undefined, events: readonly EventTiming[],
+  clocks?: readonly string[]
+): number | undefined {
+  const count = repeat.frequency;
+  if (!events.length || !count || events.length + (clocks?.length ?? 0) <= count || !code ||
+      repeat.period !== 1 || repeat.periodUnit !== FhirPeriodUnit.Day ||
+      repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
+      repeat.clockWindow || repeat.eventWindow || repeat.activityTiming?.length ||
+      timingCodeForDailyFrequency(count) !== code.toUpperCase()) return;
+  return count;
+}
+
 /** A daily period can apply independently at each named event. Only a
  * separately stated count can disagree with those positions. Count the
  * actual selected daily anchors, never expand a generic meal. */
@@ -191,12 +206,8 @@ export function dailyEventCountConflict(
   repeat: DailyClockCadence, code: string | undefined, events: readonly EventTiming[] | undefined,
   clocks?: readonly string[], resolve?: (event: EventTiming) => string | undefined
 ): boolean {
-  const count = repeat.frequency;
-  if (!events?.length || !count || events.length + (clocks?.length ?? 0) <= count || !code ||
-      repeat.period !== 1 || repeat.periodUnit !== FhirPeriodUnit.Day ||
-      repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
-      repeat.clockWindow || repeat.eventWindow || repeat.activityTiming?.length ||
-      timingCodeForDailyFrequency(count) !== code.toUpperCase()) return false;
+  const count = events && dailyEventCountLimit(repeat, code, events, clocks);
+  if (!events || !count) return false;
   const positions = new Set<EventTiming>();
   for (const event of events) {
     if (!INFERABLE_DAILY_EVENT_TIMINGS.has(event)) continue;

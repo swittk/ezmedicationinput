@@ -21,17 +21,32 @@ function programLink(row: Inventory[number]): HpsgSign | undefined {
   return sign?.type === "connector-sign" && !sign.synsem.cont.coordinationMarker && markers?.length === 1 &&
     markers[0].kind === AdviceRelation.Then ? sign : undefined;
 }
-function independent(sign: HpsgSign): boolean {
+
+/** The Action already selects this terminal argument. A separate
+ * cadence past the end of the Action still requires scope resolution. */
+function localTime(frame: AdviceFrame) {
+  const [object, time] = frame.args;
+  return frame.args.length === 2 && object.role === AdviceArgumentRole.Object && !object.relation &&
+    object.span && time.role === AdviceArgumentRole.Time && time.span && time.span.start >= object.span.end &&
+    time.span.end === frame.span.end ? time : undefined;
+}
+
+function independent(sign: HpsgSign, owner?: AdviceFrame): boolean {
   const { head, valence: v, cont: c, nonlocal } = sign.synsem;
   const frame = v.instructionActions?.[0], method = head.method, route = head.route;
   // A short Method and its direct complement select the same signed
   // occurrence. The support port can refer only to that same head.
+  const time = owner && localTime(owner);
   const projected = !!method && !!frame &&
-    v.instructionActions?.length === 1 && frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Object &&
-    !frame.args[0].relation && frame.args[0].span?.end === frame.span.end && selectedActionOwnsMethod(frame, method) &&
+    v.instructionActions?.length === 1 && (frame.args.length === 1 || !!time) && frame.args[0].role === AdviceArgumentRole.Object &&
+    !frame.args[0].relation && (!!time || frame.args[0].span?.end === frame.span.end) && selectedActionOwnsMethod(frame, method) &&
     !!method.sourceRange && equalStructuredValues(method.sourceRange, intrinsicActionDirective(frame)?.head);
   const implied = method?.procedureHead || projected ? method?.sourceRange : sign.type === "site-sign" ? v.site?.range : undefined;
-  return Boolean(!head.dose && !head.schedule && (!method || method.headClass === "procedure" || method.procedureHead || projected) &&
+  const ranges = head.schedule?.sourceRanges;
+  const local = owner && time && ranges?.length === 1 && ranges[0].start >= owner.args[0].span!.end &&
+    ranges[0].end === owner.span.end && (head.schedule?.timeOfDay?.length === 1 &&
+      v.temporal?.clocks?.length === 1 || head.schedule?.when?.length === 1 && v.temporal?.eventAnchors?.length === 1);
+  return Boolean(!head.dose && (!head.schedule || local) && (!method || method.headClass === "procedure" || method.procedureHead || projected) &&
     !head.method?.doseReference && (!route || route.sourceRange && implied && !route.productFormKey && !route.sourceRanges?.length &&
       route.sourceRange.start === implied.start && route.sourceRange.end === implied.end) &&
     !v.instructionAmounts?.length && (!v.instructionSupports?.length ||
@@ -308,7 +323,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
             v.instructionActions?.some(a => selectedActionOrigin(a) !== origin)) return;
         continue;
       }
-      if (!independent(sign)) return;
+      if (!independent(sign, origin)) return;
       if (i !== start && sign.type === "site-sign" && sign.synsem.head.route) {
         const local = sign.synsem.valence.site;
         if (!local?.range || !origin.args.some(arg => arg.role === AdviceArgumentRole.Site &&
@@ -354,7 +369,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   const domain = new Int32Array(limit), ends = new Uint8Array(limit + 1);
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
-    domain.fill(step.end, timed ? step.start : i ? steps[i - 1].end : 0, step.end);
+    domain.fill(step.end, step.start, step.end);
     ends[step.end] = 1;
     if (step.link) ends[step.link.span.end] = 1;
   }
@@ -367,8 +382,17 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   const independentBoundaries = !!utterance && steps.every(step =>
     !step.link || step.link.synsem.cont.instructionRelationMarkers?.[0]?.implicit === true);
   let separated = true;
+  // Once a projected Time has been chosen, validate that exact source
+  // and owner again on the mother before accepting the product.
+  const projected = steps.some(step => localTime(step.origin));
+  const daughters = projected ? new WeakMap<HpsgSign, { left: HpsgSign; right: HpsgSign }>() : undefined;
+  let selectedSteps: HpsgSign[] | undefined;
   let certifiedCourse: HpsgSign | undefined;
   return {
+    retainDaughters: daughters ? (sign: HpsgSign, left: HpsgSign, right: HpsgSign) => {
+      if (separated && (sign.synsem.head.schedule || sign.synsem.cont.eventSelections?.length))
+        daughters.set(sign, { left, right });
+    } : undefined,
     admitsStaged: timed ? (start: number, end: number) => !separated || end <= domain[start] : undefined,
     completeProduct(inventory: Inventory, unique: (signs: HpsgSign[]) => HpsgSign | undefined) {
       separated = false;
@@ -382,20 +406,80 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       }
       const terminals: HpsgSign[] = [], administered: HpsgSign[] = [];
       let needsNativeCarrier = false;
-      let carrier: HpsgSign | undefined, position = -1, loss = Infinity, extra = Infinity;
+      let carrier: HpsgSign | undefined, position = -1, loss = Infinity, extra = Infinity, routed = false;
       const localView = (sem: HpsgSynsem): HpsgSynsem => ({
         ...sem, valence: { ...sem.valence, site: undefined },
         nonlocal: emptyNonlocal(sem) ? undefined : sem.nonlocal
       });
+      let closedTail = false;
       for (const step of steps) {
         const alternatives: HpsgSign[] = [], carrierViews: HpsgSign[] = [];
         for (const { sign } of inventory[step.start] ?? []) {
-          if (!sign || sign.span.end !== step.end || !independent(sign) ||
+          if (!sign || sign.span.end !== step.end || !independent(sign, step.origin) ||
               sign.consumedTokenIndices.length !== step.end - step.start || !selectedDirectiveClosure(sign).closed ||
               sign.synsem.cont.instructionRelationMarkers?.length || sign.synsem.cont.instructionRelations?.length) continue;
           const frames = sign.synsem.valence.instructionActions;
           if (frames?.length !== 1 || selectedActionOrigin(frames[0]) !== step.origin) continue;
           (sign.synsem.head.method ? carrierViews : alternatives).push(sign);
+        }
+        const time = localTime(step.origin);
+        // The terminal delimiter can be selected on the last marked
+        // constituent even when a combined schedule cannot take it.
+        if (time && trailing && step.end === trailing.span.start) {
+          const link = steps[terminals.length - 1].link!;
+          let winner: HpsgSign | undefined;
+          for (const local of [...carrierViews, ...alternatives]) {
+            const marked = adjacent.combine(context, link, local);
+            const complete = marked && adjacent.combine(context, marked, trailing);
+            if (!complete) continue;
+            if (winner) return;
+            winner = complete;
+          }
+          if (!winner) return;
+          terminals.push(winner);
+          closedTail = true;
+          continue;
+        }
+        if (time) {
+          const selected = unique(carrierViews);
+          const sem = selected?.synsem, clock = sem?.valence.temporal?.clocks?.[0];
+          const events = sem?.cont.eventSelections;
+          if (!selected || !sem || sem.head.method?.headClass !== "procedure" ||
+              !equalStructuredValues(sem.head.method.sourceRange, intrinsicActionDirective(step.origin)?.head)) return;
+          // Clock and Event sources outrank a verbatim instruction
+          // with the same Action. A second reading can still own the
+          // same clock while leaving the Method slot to another head.
+          if (events?.length) {
+            const event = events[0];
+            if (events.length !== 1 || !event.owner || selectedActionOrigin(event.owner) !== step.origin ||
+                event.source.start < step.origin.args[0].span!.end || event.source.end !== step.origin.span.end ||
+                event.representation !== "instruction" || sem.head.schedule || clock) return;
+            terminals.push(selected);
+            continue;
+          }
+          if (clock) {
+            if (!clock.owner || selectedActionOrigin(clock.owner) !== step.origin ||
+                clock.selectedScope !== "procedure" || clock.arguments?.length !== 1 ||
+                !equalStructuredValues(clock.arguments[0], time) ||
+                !equalStructuredValues(sem.head.schedule?.sourceRanges?.[0], clock.sourceRange) ||
+                !equalStructuredValues(sem.head.schedule?.timeOfDay, clock.values) ||
+                sem.head.schedule?.attachmentClass !== "procedure") return;
+            for (const other of alternatives) {
+              if (!equalStructuredValues(other.synsem.valence.instructionActions, sem.valence.instructionActions) ||
+                  other.synsem.head.schedule && !equalStructuredValues(other.synsem.head.schedule, sem.head.schedule)) return;
+            }
+            const scoped = alternatives.filter(t => !!t.synsem.head.schedule);
+            if (!scoped.length) {
+              terminals.push(selected);
+              continue;
+            }
+            alternatives.length = 0;
+            alternatives.push(...scoped);
+          } else {
+            const anchor = sem.valence.temporal?.eventAnchors;
+            if (sem.head.schedule || anchor?.length !== 1 || !anchor[0].owner ||
+                selectedActionOrigin(anchor[0].owner) !== step.origin) return;
+          }
         }
         let witness = unique(alternatives);
         if (!witness) {
@@ -451,27 +535,30 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
             !carrierSite.destination && !carrierSite.restrictions?.length &&
             (!carrierSite.actionOwner || selectedActionOrigin(carrierSite.actionOwner) === step.origin) &&
             selected.args.some(arg => ownsProcedureSite(arg, carrierSite))) administered.push(view);
-        // A series of direct Objects retains every Action and intrinsic
-        // head range. The whole mother has one Method and one Route slot.
-        // Every Method reading costs one instruction, so a routed Method
-        // wins exactly one feature. A second cannot improve coverage or
-        // either slot. Break the remaining ties by the actual score and
-        // evidence deltas. The agenda visits the last Method first.
+        // Every optional Method spends one instruction to fill shared
+        // Method and possibly Route slots. Keep the best single delta
+        // for slots that are still free after all required carriers.
         if (mixedMethods && carrierViews.length) {
-          if (carrierViews.length !== 1 || selected.args.length !== 1 ||
+          if (carrierViews.length !== 1 || !time && selected.args.length !== 1 ||
               selected.args[0].role !== AdviceArgumentRole.Object || selected.args[0].relation) return;
           const option = carrierViews[0], method = option.synsem.head.method!;
           if (method.headClass !== "procedure" || witness.synsem.valence.instructions?.length !== 1 ||
               option.synsem.valence.instructions || option.synsem.valence.site || witness.synsem.valence.site ||
               !method.sourceRange || !equalStructuredValues(method.sourceRange, intrinsicActionDirective(selected)?.head)) return;
           const penalty = witness.score - option.score, delta = option.evidence.length - witness.evidence.length;
-          if (!option.synsem.head.route) {
-            if (penalty <= 0) return;
-          } else if (penalty < loss || penalty === loss && delta <= extra) {
+          const route = !!option.synsem.head.route;
+          // The agenda visits a ready left daughter before a marked
+          // right one. A pending prefix (or a left marker deduction)
+          // is later than the right daughter. Preserve that tie order.
+          const readyLeft = terminals.length === 1 && localTime(steps[0].origin);
+          const preferRight = !readyLeft;
+          const cheaper = penalty < loss || penalty === loss && (delta < extra || delta === extra && preferRight);
+          if ((route || penalty < 0) && (route && !routed || route === routed && cheaper)) {
             carrier = option;
             position = terminals.length;
             loss = penalty;
             extra = delta;
+            routed = route;
           }
         }
         const site = witness.synsem.valence.site;
@@ -484,26 +571,48 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
         terminals.push(witness);
       }
       if (utterance && independentBoundaries && needsNativeCarrier && administered.length === steps.length) {
-        let compound: HpsgSign | undefined = administered[0];
-        for (let i = 1; compound && i < administered.length; i++) {
-          const marked = utterance.combine(context, steps[i - 1].link!, administered[i]);
-          compound = marked && utterance.combine(context, compound, marked);
-        }
-        if (compound) {
-          certifiedCourse = trailing ? utterance.combine(context, compound, trailing) : compound;
-          return certifiedCourse;
-        }
+        const compound = joinIndependentOperands(administered, (left, i, right) => {
+          const marked = utterance.combine(context, steps[i - 1].link!, right);
+          return marked && utterance.combine(context, left, marked);
+        });
+        if (!compound) return;
+        certifiedCourse = trailing ? utterance.combine(context, compound, trailing) : compound;
+        return certifiedCourse;
       }
       // Shadow equality only licenses the proved independent carrier
       // interface. It is not a new merge rule for dependent procedures.
       if (needsNativeCarrier) return;
-      if (carrier) terminals[position] = carrier;
+      if (carrier && !terminals.some(t => routed ? t.synsem.head.route : t.synsem.head.method)) terminals[position] = carrier;
+      if (projected) selectedSteps = terminals.slice();
+      // A selected clock can prevent its left neighbor taking a marker.
+      // Apply that marker to the winning head before its own temporal
+      // daughter. No alternative pairing or lexical search is needed.
+      let ownsTime = false;
+      for (let i = 1; i < terminals.length; i++) {
+        const previous = terminals[i - 1].synsem;
+        if (previous.head.schedule || previous.cont.eventSelections?.length) ownsTime = true;
+        const link = steps[i - 1].link!;
+        if (!ownsTime || closedTail && i + 1 === terminals.length) continue;
+        if (!link.synsem.cont.instructionRelationMarkers?.[0]?.implicit && !(inventory[link.span.start] ?? []).some(d => d.sign?.type === "instruction-sign")) continue;
+        const local = terminals[i], sem = local.synsem;
+        const pair = (sem.head.schedule || sem.cont.eventSelections?.length) && daughters?.get(local);
+        let marked: HpsgSign | undefined;
+        if (pair) {
+          const onset = adjacent.combine(context, link, pair.left);
+          marked = onset && adjacent.combine(context, onset, pair.right);
+        } else marked = adjacent.combine(context, link, local);
+        if (!marked || !equalStructuredValues(marked.synsem.head.schedule, sem.head.schedule) ||
+            !equalStructuredValues(marked.synsem.cont.eventSelections, sem.cont.eventSelections) ||
+            !equalStructuredValues(marked.synsem.valence.instructionActions, sem.valence.instructionActions)) return;
+        terminals[i] = marked;
+      }
       const root = joinIndependentOperands(terminals, (left, i, right) => {
+        if (right.span.start === steps[i - 1].end) return adjacent.combine(context, left, right);
         const marked = adjacent.combine(context, left, steps[i - 1].link!);
         return marked && adjacent.combine(context, marked, right);
       });
       if (!root) return;
-      return trailing ? adjacent.combine(context, root, trailing) : root;
+      return trailing && !closedTail ? adjacent.combine(context, root, trailing) : root;
     },
     admits(start: number, end: number): boolean {
       return end <= domain[start] || !separated && (timed || !start && !!ends[end] || domain[start] === 0);
@@ -540,15 +649,34 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       }
       const a = sign.synsem.valence.instructionActions, edges = sign.synsem.cont.instructionRelations;
       if (a?.length !== steps.length || edges?.length !== steps.length - 1 ||
-          sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.valence.prn) return false;
+          sign.synsem.head.dose || sign.synsem.valence.prn) return false;
+      const schedule = sign.synsem.head.schedule, clocks = sign.synsem.valence.temporal?.clocks;
+      const events = sign.synsem.cont.eventSelections;
+      let at = 0, eventIndex = 0;
       for (let i = 0; i < steps.length; i++) {
         if (selectedActionOrigin(a[i]) !== steps[i].origin || a[i].span.end !== tokens[steps[i].end - 1].sourceEnd) return false;
+        const source = selectedSteps?.[i].synsem;
+        if (source?.head.schedule) {
+          const clock = clocks?.[at], expected = source.valence.temporal?.clocks?.[0];
+          if (!clock?.owner || !expected || selectedActionOrigin(clock.owner) !== steps[i].origin ||
+              clock.selectedScope !== "procedure" || !equalStructuredValues(clock.arguments, expected.arguments) ||
+              !equalStructuredValues(clock.values, expected.values) ||
+              !equalStructuredValues(schedule?.sourceRanges?.[at], expected.sourceRange)) return false;
+          at++;
+        }
+        for (const expected of source?.cont.eventSelections ?? []) {
+          const event = events?.[eventIndex++];
+          if (!event?.owner || selectedActionOrigin(event.owner) !== steps[i].origin ||
+              event.representation !== expected.representation || !equalStructuredValues(event.source, expected.source)) return false;
+        }
         if (!i) continue;
         const edge = edges[i - 1], anchor = steps[i - 1].link!.synsem.cont.instructionRelationMarkers![0];
         if (edge.implicit !== anchor.implicit || edge.kind !== AdviceRelation.Then || edge.sourceRange !== anchor.sourceRange ||
             edge.from.action !== a[i - 1] || edge.to.action !== a[i]) return false;
       }
-      return true;
+      if (selectedSteps && (at !== (clocks?.length ?? 0) || eventIndex !== (events?.length ?? 0))) return false;
+      return at ? at === schedule?.sourceRanges?.length &&
+        schedule.attachmentClass === "procedure" : !schedule;
     }
   };
 }

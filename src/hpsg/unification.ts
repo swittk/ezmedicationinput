@@ -22,7 +22,7 @@ import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sha
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
-import { selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -31,12 +31,15 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
+import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
+import { SNOMED_SYSTEM } from "../snomed";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
-import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, normalizeTokenLower, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
+import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
   HpsgDoseFeature,
+  HpsgDaughterRelation,
   HpsgMotherAcceptance,
   HpsgClinicalQuantityDimension,
   HpsgAdministrationTargetFeature,
@@ -1261,6 +1264,29 @@ function closesInstructionEventCoordination(
     first ??= current;
   }
   return authoredTime;
+}
+
+/** Ordinary unification has one unresolved coordination slot. Two
+ * independent implicit conjunctions cannot coordinate Actions with each
+ * other. A left delimiter, a selected measure, guard, time choice
+ * or negative directive can still discharge its own connector. Keep
+ * those dependencies on the exact daughters through preparation. */
+export function fixedCoordinationSource(sign: HpsgSign, left: boolean): number | undefined {
+  const { head, valence, cont } = sign.synsem;
+  const marker = cont.coordinationMarker, range = marker?.sourceRange;
+  if (!range || !marker.implicit || marker.coordination !== "conjunction" ||
+      !sign.tokens.length || left && range.end >= sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      head.dose || valence.relativeInterval || cont.regimenAdjustment ||
+      valence.prn || valence.instructionCondition || cont.condition || cont.guard ||
+      cont.eventSyntax?.kind === "phrase" ||
+      cont.siteRelativeMarker || cont.sitePredicate || cont.siteRestriction ||
+      sign.type === "site-sign" || sign.type === "restricted-site-phrase" ||
+      valence.opaqueInstruction || valence.instructionCoordinations?.length ||
+      valence.instructionWithholding?.length || valence.temporal?.clocks?.length) return;
+  for (const action of valence.instructionActions ?? [])
+    if (action.polarity === AdvicePolarity.Negate ||
+        action.predicate.semanticClass === "withhold-administration") return;
+  return range.start;
 }
 
 function mergeCoordinationMarker(
@@ -6413,7 +6439,8 @@ function measuredPendingWindow(
     (!calendar || calendar.every(day => day.span &&
       (day.span.start >= window.end || day.span.end <= window.start))) &&
     frame.args.length === 2 + (duration ? 1 : calendar?.length ?? 0) &&
-    frame.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity === target.dose) &&
+    frame.args.some(a => a.quantity === target.dose && (a.role === AdviceArgumentRole.Amount ||
+      a.role === AdviceArgumentRole.Object && a.conceptId === "medication-dose" && !a.relation)) &&
     frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.start === window.start && a.span.end === window.end));
 }
 
@@ -6433,7 +6460,9 @@ function conflictingStandingClock(
 ): { target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>; frame: AdviceFrame } | undefined {
   const selected = warning.valence.instructionWithholding;
   const clinical = warning.cont.clinicalAdjunct;
-  if (!selected || warning.head.dose || warning.valence.instructionCondition ||
+  const held = warning.head.dose, heldBinding = held?.actionBinding;
+  if (!selected || held && !(held.attachmentClass === "procedure" && heldBinding &&
+      signedActionAmount(warning, heldBinding.frame, held)) || warning.valence.instructionCondition ||
       warning.cont.guard || warning.cont.condition || clinical && (!clinical.programBoundary?.implicit ||
         clinical.conditionTarget || clinical.condition || clinical.localRanges.length || clinical.evidence.length) ||
       warning.cont.scopedAdministrations?.length || owner.valence.prn || owner.cont.guard ||
@@ -6442,6 +6471,10 @@ function conflictingStandingClock(
   const administration = binding.administration ?? binding.frame;
   for (const daughter of selected) {
     const { frame, target } = daughter;
+    // A procedure Amount already owned by this exact withholding
+    // window is its target, never another medication head.
+    if (heldBinding && (!target.clockWindow || !target.dose || target.dose !== heldBinding.argument.quantity ||
+        selectedActionOrigin(frame) !== selectedActionOrigin(heldBinding.frame))) continue;
     // A signed measured interval can conflict with an equal standing
     // Amount even if its cadence has no authored point times.
     if (measuredPendingWindow(daughter) && target.dose && !target.condition &&
@@ -6639,7 +6672,8 @@ function unifyClinicalAdjunctsAndCoordination(
           conflict.frame.predicate.semanticClass === "withhold-administration" &&
           owner.args.length === conflict.frame.args.length &&
           owner.args.every((arg, i) => arg === conflict.frame.args[i] && (arg.role === AdviceArgumentRole.Time ||
-            conflict.target.incompleteClockWindow && arg.role === AdviceArgumentRole.Amount &&
+            (conflict.target.incompleteClockWindow || conflict.target.timeOfDay?.length) &&
+            arg.role === AdviceArgumentRole.Amount &&
             arg.quantity && arg.quantity === conflict.target.dose))) {
         conflictFrame = preserveSelectedActionOrigin(owner, { ...owner, predicate: conflict.frame.predicate });
       }
@@ -8667,16 +8701,38 @@ export function selectedDirectiveClosure(
   if (!directives?.length) return NO_SELECTED_DIRECTIVE_HEADS;
   const first = sign.tokens[0]?.sourceStart, last = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   let selected: SelectedDirectiveHead[] | undefined;
+  // Ordered disjoint heads can share one forward token scan. A head
+  // can also reuse a token, be missing, or arrive out of source order.
+  // Once a boundary might be behind the cursor, index both exact sets
+  // for this daughter instead of scanning every prefix again.
+  let cursor = 0;
+  let positions: { starts: Set<number>; ends: Set<number> } | undefined;
   let closed = true;
   for (let index = 0; index < directives.length; index++) {
     const directive = directives[index];
-    let begins = false, ends = false;
-    for (const token of sign.tokens) {
-      if (token.sourceStart === directive.head.start) begins = true;
-      if (token.sourceEnd === directive.head.end) ends = true;
-      if (begins && ends) break;
+    const { start, end } = directive.head;
+    let begins = false, finishes = false;
+    if (!positions) {
+      const from = cursor;
+      while (cursor < sign.tokens.length) {
+        const token = sign.tokens[cursor++];
+        if (token.sourceStart === start) begins = true;
+        if (token.sourceEnd === end) finishes = true;
+        if (begins && finishes) break;
+      }
+      if ((!begins || !finishes) && (from || index + 1 < directives.length)) {
+        positions = { starts: new Set(), ends: new Set() };
+        for (const token of sign.tokens) {
+          positions.starts.add(token.sourceStart);
+          positions.ends.add(token.sourceEnd);
+        }
+      }
     }
-    if (!begins || !ends) {
+    if (positions) {
+      begins = positions.starts.has(start);
+      finishes = positions.ends.has(end);
+    }
+    if (!begins || !finishes) {
       if (!selected) selected = directives.slice(0, index);
       continue;
     }
@@ -9161,24 +9217,27 @@ function checkDirectiveClosureConflict(left: HpsgSign, right: HpsgSign): 0 | 1 |
   if (!leftActualHeads.heads.length) return 0;
   const rightActualHeads = selectedDirectiveClosure(right);
   if (leftActualHeads.closed && rightActualHeads.closed) return 0;
-  let requiresPreparationUse = false;
   const lh = leftActualHeads.heads, rh = rightActualHeads.heads;
-  for (let i = 0; i < lh.length; i++) {
-    const aOrigin = selectedActionOrigin(lh[i].frame);
-    for (let j = 0; j < rh.length; j++) {
-      if (aOrigin !== selectedActionOrigin(rh[j].frame)) {
-        const binding = left.synsem.head.dose?.actionBinding;
-        const use = right.synsem.head.method;
-        if (!leftActualHeads.closed || !binding?.preparation || binding.administration ||
-            !use?.sourceRange || use.headClass === "procedure" &&
-            !right.synsem.cont.eventSelections?.some(event => event.timing && event.owner &&
-              event.owner.predicate.semanticClass === "ingest" && selectedActionOwnsMethod(event.owner, use) &&
-              event.daughters.some(d => d.recurring))) return 1;
-        requiresPreparationUse = true;
-      }
-    }
+  if (!rh.length) return 0;
+  // Every cross-pair has the same origin iff both nonempty sets
+  // have just one shared origin. The preparation exception reads
+  // the selected daughters and is independent of the mismatching pair.
+  const origin = selectedActionOrigin(lh[0].frame);
+  let i = 0;
+  while (i < rh.length && selectedActionOrigin(rh[i].frame) === origin) i++;
+  if (i === rh.length) {
+    let j = 1;
+    while (j < lh.length && selectedActionOrigin(lh[j].frame) === origin) j++;
+    if (j === lh.length) return 0;
   }
-  return requiresPreparationUse ? 2 : 0;
+  const binding = left.synsem.head.dose?.actionBinding;
+  const use = right.synsem.head.method;
+  if (!leftActualHeads.closed || !binding?.preparation || binding.administration ||
+      !use?.sourceRange || use.headClass === "procedure" &&
+      !right.synsem.cont.eventSelections?.some(event => event.timing && event.owner &&
+        event.owner.predicate.semanticClass === "ingest" && selectedActionOwnsMethod(event.owner, use) &&
+        event.daughters.some(d => d.recurring))) return 1;
+  return 2;
 }
 
 function prnConditionalBlockedBySentenceBoundary(prnSign: HpsgSign, targetSign: HpsgSign): boolean {
@@ -9771,6 +9830,46 @@ function unresolvedSourceTokenIndices(left: HpsgSign, right: HpsgSign, range: Te
 type SelectedConstruction = NonNullable<ReturnType<typeof selectHpsgConstruction>>;
 type PreparedRelationView = NonNullable<ReturnType<typeof prepareInstructionRelationView>>;
 
+function measuredCourseEnd(s: HpsgSynsem): number | undefined {
+  const dose = s.head.dose;
+  if (dose && !dose.actionBinding?.preparation)
+    return (dose.actionBinding?.argument.span ?? s.valence.temporal?.doseRanges?.[0])?.end;
+}
+
+function indicatedAdministrationStart(s: HpsgSynsem): number | undefined {
+  if (s.valence.prn?.enabled && s.head.method?.headClass === "administration")
+    return s.head.method.sourceRange?.start;
+}
+
+function overtSequenceBetween(s: HpsgSynsem, start: number, end: number): boolean {
+  for (const edge of s.cont.instructionRelationMarkers ?? [])
+    if (!edge.implicit && edge.kind === AdviceRelation.Then &&
+        start <= edge.sourceRange.start && edge.sourceRange.end <= end) return true;
+  return false;
+}
+
+/** On ordered spans, factor the selected Amount–Then–PRN Method
+ * constraint at the split. Preselection can consume an implicit
+ * delimiter only. Imported or shared positions outside the split
+ * still use the exact two-sided constraint with the original signs. */
+export function measuredIndicationRelation(tokens: HpsgSign["tokens"]): HpsgDaughterRelation {
+  return {
+    left(sign) {
+      if (sign.type === "prn-sign" || sign.type === "medication-guard-phrase") return;
+      const amount = measuredCourseEnd(sign.synsem), last = tokens[sign.span.end - 1];
+      if (amount !== undefined && last && amount <= last.sourceEnd)
+        return overtSequenceBetween(sign.synsem, amount, last.sourceEnd) ? 1 : 0;
+    },
+    right(sign) {
+      const method = indicatedAdministrationStart(sign.synsem), first = tokens[sign.span.start];
+      if (method !== undefined && first && first.sourceStart <= method)
+        return overtSequenceBetween(sign.synsem, first.sourceStart, method) ? 1 : 0;
+    },
+    keys(term, _, emit) { if (term === 0) emit(0); },
+    admits: (left, right) => left === 0 && right === 0
+  };
+}
+
 interface PreselectedCombineDaughters {
   left: HpsgSign;
   right: HpsgSign;
@@ -9886,14 +9985,10 @@ function preselectCombineDaughters(
   // A later PRN administration head after an actual Then cannot turn the
   // earlier measured course into a PRN procedure. Its utterance link selects
   // the omitted Amount while preserving the two authored administration phases.
-  if (right.synsem.valence.prn?.enabled && left.synsem.head.dose &&
-      !left.synsem.head.dose.actionBinding?.preparation && right.synsem.head.method?.headClass === "administration" &&
-      right.synsem.head.method.sourceRange) {
-    const amount = left.synsem.head.dose.actionBinding?.argument.span ?? left.synsem.valence.temporal?.doseRanges?.[0];
-    const head = right.synsem.head.method.sourceRange;
-    if (amount && [left.synsem, right.synsem].some(daughter =>
-        daughter.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then && !marker.implicit &&
-          amount.end <= marker.sourceRange.start && marker.sourceRange.end <= head.start))) return undefined;
+  if (right.synsem.valence.prn && left.synsem.head.dose) {
+    const end = measuredCourseEnd(left.synsem), start = indicatedAdministrationStart(right.synsem);
+    if (end !== undefined && start !== undefined &&
+        (overtSequenceBetween(left.synsem, end, start) || overtSequenceBetween(right.synsem, end, start))) return;
   }
   left = completeWithholdingTargets(left, right);
   right = completeWithholdingTargets(right, left);
@@ -10852,6 +10947,120 @@ function selectAlternativeCourseEnd(
   return { ...s, cont: { ...s.cont, coordinationMarker: undefined, clinicalAdjunct } };
 }
 
+/** A locally authored Route on a prohibited Method is an argument of
+ * that warning. An entailed default by itself has no independent wording. */
+function sharedWarningRoute(
+  value: HpsgSynsem, owner: AdviceFrame, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const { route, method } = value.head, source = context.sourceText!;
+  const actions = value.valence.instructionActions!;
+  if (!route?.sourceRange || route.productFormKey || value.valence.site ||
+      frameActionDefinition(owner, context.options)?.verbRouteHint !== route.code) return value;
+  const ranges = route.sourceRanges;
+  const span = ranges ? ranges.length === 2 && ranges[1] : route.sourceRange;
+  const directive = value.valence.instructionDirectives?.find(d => d.frame === owner);
+  if (!span || !directive || directive.dependent ||
+      ranges && (ranges[0].start !== directive.head.start || ranges[0].end !== directive.head.end)) return value;
+  // The route may precede a Time already selected by this Method.
+  let end = directive.head.end, i = 0;
+  for (; i < owner.args.length; ++i) {
+    const range = owner.args[i].span;
+    if (!range || range.end > span.start) break;
+    end = range.end;
+  }
+  if (end > span.start || i < owner.args.length && (owner.args[i].span?.start ?? -1) < span.end) return value;
+  if (source(end, span.start).trim()) {
+    // The complete governed Route must include its own preposition.
+    const head = context.sourceTokens?.find(t => t.sourceStart >= end);
+    if (head && head.sourceEnd <= span.start && !source(head.sourceEnd, span.start).trim() &&
+        ROUTE_GOVERNORS.has(normalizeTokenLower(head))) return undefined;
+    return value;
+  }
+  const text = source(span.start, span.end);
+  const argument: AdviceArgument = { role: AdviceArgumentRole.Object, span, text,
+    i18n: routeAdjunctLabels(route.code, text),
+    coding: { system: SNOMED_SYSTEM, ...ROUTE_SNOMED[route.code] } };
+  const frame = i === owner.args.length
+    ? selectLocalActionAdjuncts(owner, [argument], span.end, source, undefined)
+    : preserveSelectedActionOrigin(owner, { ...owner,
+      args: [...owner.args.slice(0, i), argument, ...owner.args.slice(i)] });
+  const selected = publishSelectedActionOccurrences(value, method, [...actions.slice(0, -1), frame]);
+  return { ...selected, head: { ...selected.head, route: undefined } };
+}
+
+/** The final shared negative licenses local adjuncts even when its Method,
+ * Event or PRN was first selected on the unsigned right daughter. */
+function sharedWarningAdjuncts(
+  value: HpsgSynsem, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const source = context.sourceText, { method, dose, schedule } = value.head;
+  let actions = value.valence.instructionActions!;
+  let owner = actions[actions.length - 1];
+  if (!source || owner.polaritySource !== "shared" || owner.modality ||
+      method && (method.headClass !== "procedure" || !selectedActionOwnsMethod(owner, method)) ||
+      dose && (dose.attachmentClass !== "procedure" || !signedActionAmount(value, owner, dose))) return value;
+  const link = selectedActionLink(value, actions[actions.length - 2], owner);
+  if (!link || link.implicit) return value;
+  if (value.head.route) {
+    const routed = sharedWarningRoute(value, owner, context);
+    if (!routed) return undefined;
+    value = routed;
+    actions = value.valence.instructionActions!;
+    owner = actions[actions.length - 1];
+  }
+  const { temporal, prn } = value.valence;
+  if (!prn?.enabled || prn.conditional || !prn.sourceRange || prn.instructionArguments?.length !== 1 ||
+      value.cont.scopedAdministrations?.length || value.valence.instructionConditionAntecedents?.length) return value;
+  const manner = prn.instructionArguments[0], span = manner.span;
+  if (manner.role !== AdviceArgumentRole.Manner || !span ||
+      span.start !== prn.sourceRange.start || span.end !== prn.sourceRange.end) return value;
+  const args: AdviceArgument[] = [];
+  let end = owner.span.end;
+  const event = value.cont.eventSelections?.length === 1 ? value.cont.eventSelections[0] : undefined;
+  if (schedule) {
+    const range = schedule.sourceRanges?.length === 1 && schedule.sourceRanges[0];
+    if (!range || range.start < end || temporal?.constraints?.length || temporal?.durations?.length ||
+        temporal?.clocks?.length || schedule.duration || schedule.durationUnit) return value;
+    const anchor = schedule.when?.length === 1 && temporal?.eventAnchors?.length === 1 &&
+      schedule.when[0] === temporal.eventAnchors[0].event ? temporal.eventAnchors[0] : undefined;
+    if (source(end, range.start).trim()) {
+      // A bare nominal cannot strand its recurrence marker between
+      // the directive and the Event. Select the governed Event instead.
+      const head = anchor?.bare && context.sourceTokens?.find(t => t.sourceStart >= end);
+      if (head && head.sourceEnd <= range.start && !source(head.sourceEnd, range.start).trim() &&
+          EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(head))) return undefined;
+      return value;
+    }
+    if (event && anchor && signedEventTime(event) && event.source.start === range.start &&
+        event.source.end === range.end)
+      args.push(recurringInstructionTime(event) ?? event.timing!.arguments[0]);
+    else if (!event && anchor?.bare) {
+      const time = bareEventTime(anchor, source);
+      if (!time) return value;
+      args.push(time);
+    } else if (!event && procedureRecurrence(value, undefined, false, owner))
+      args.push(selectedCadenceTimeArgument(value, range, owner.args, source(range.start, range.end)));
+    else return value;
+    end = range.end;
+  } else if (end === span.end && event?.representation === "instruction" && event.owner &&
+      selectedActionOrigin(event.owner) === selectedActionOrigin(owner) &&
+      event.arguments?.length === 1 && owner.args.indexOf(event.arguments[0]) >= 0 &&
+      !owner.args.some(arg => arg.span && arg.span.end > event.source.end)) {
+    // The original frame can span a provisional PRN. Its actual
+    // selected Time is the left boundary of the remaining Manner.
+    end = event.source.end;
+  }
+  if (end > span.start || source(end, span.start).trim()) return value;
+  args.push(manner);
+  const frame = selectLocalActionAdjuncts(owner, args, span.end, source, prn);
+  const selected = publishSelectedActionOccurrences(value, method, [...actions.slice(0, -1), frame]);
+  const retained = temporal?.doseRanges?.length ? { doseRanges: temporal.doseRanges } : undefined;
+  return { ...selected, head: { ...selected.head, schedule: undefined },
+    cont: event && schedule ? { ...selected.cont, eventSelections: [{ ...event, owner: frame,
+      arguments: [args[0]], representation: "instruction" }] } : selected.cont,
+    valence: { ...selected.valence, prn: undefined, temporal: schedule ? retained : temporal } };
+}
+
 /** A Repeat after prohibitions alone cannot inherit a positive medication.
  * Its own complete, adjacent Time or Manner remains local. This obligation
  * holds when a following independent directive has already combined. */
@@ -11330,6 +11539,30 @@ function finalizeCombinedSynsem(
   // selected coordination. Its recurrence may attach before or after
   // that boundary, but neither order licenses a positive Dose.
   const signed = synsem.valence.instructionActions;
+  if (signed && signed.length > 1 && signed[0].polarity === AdvicePolarity.Negate) {
+    // A PRN on a warning cannot cross a sentence boundary to become
+    // a preposed indication of an independent, affirmative Method.
+    const indication = synsem.valence.prn?.sourceRange;
+    if (indication && !synsem.valence.prn?.conditional) {
+      for (let i = 1; i < signed.length; i++) {
+        const before = signed[i - 1], after = signed[i];
+        if (before.polaritySource === "shared" && before.polarity === AdvicePolarity.Negate &&
+            before.span.end <= indication.start && after.polarity !== AdvicePolarity.Negate &&
+            indication.end <= after.span.start && (sentenceBoundaryBetween(left, indication.end, after.span.start) ||
+              sentenceBoundaryBetween(right, indication.end, after.span.start))) return undefined;
+      }
+    }
+    // A trailing predicate on these warnings cannot take their own
+    // time as an independent medication schedule.
+    const last = signed[signed.length - 1];
+    if (last.polaritySource === "shared" && signed.every(f => f.polarity === AdvicePolarity.Negate) &&
+        synsem.cont.scopedAdministrations?.some(({ condition, head }) =>
+          !head.dose && head.schedule?.sourceRanges?.length === 1 &&
+          condition.targetEnd <= condition.sourceStart && condition.frames.length === signed.length &&
+          condition.frames.every((frame, i) => selectedActionOrigin(frame) === selectedActionOrigin(signed[i])) &&
+          last.span.end <= head.schedule.sourceRanges[0].start && condition.targetEnd === head.schedule.sourceRanges[0].end))
+      return undefined;
+  }
   const signedCadence = signed && signed.length > 1 && selectedRight.valence.temporal?.independentCadence &&
     !selectedLeft.head.schedule && synsem.head.schedule &&
     (!synsem.head.dose || synsem.head.dose.attachmentClass === "procedure") &&
@@ -11385,8 +11618,13 @@ function finalizeCombinedSynsem(
     }
   }
   if (signed && signed.length > 1 && signed[0].polarity === AdvicePolarity.Negate &&
-      (synsem.valence.prn || synsem.head.schedule || synsem.valence.temporal?.constraints)) {
-    synsem = warningRepeatAdjuncts(relationView ? relationView.materialize(synsem) : synsem, context.sourceText);
+      (synsem.valence.prn || synsem.head.route || synsem.head.schedule || synsem.valence.temporal?.constraints)) {
+    const current = relationView ? relationView.materialize(synsem) : synsem;
+    if ((current.valence.prn || current.head.route) && signed.every(frame => frame.polarity === AdvicePolarity.Negate)) {
+      const scoped = sharedWarningAdjuncts(current, context);
+      if (!scoped) return undefined;
+      synsem = scoped;
+    } else synsem = warningRepeatAdjuncts(current, context.sourceText);
     relationView = undefined;
   }
   if (synsem.head.schedule && context.sourceTokens &&

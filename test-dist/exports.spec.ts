@@ -176,10 +176,13 @@ describe("published package entrypoints", () => {
         const naturalRoundTripText = mod.formatSig(parsed.fhirNext, "long", {
           locale: "th", realizationMode: "roundtrip", sitePlacement: "natural"
         });
-        const current = JSON.parse(JSON.stringify(parsed.fhirNext));
-        delete current.renderedInstruction;
-        for (const step of current.step ?? [])
-          for (const component of step.component ?? []) delete component.text;
+        // An independently prescribed ophthalmic order with no stated drop count.
+        const current = { step: [{ component: [{
+          method: { text: "Instill" },
+          route: { coding: [{ system: "http://snomed.info/sct", code: "54485002" }] },
+          site: { concept: { coding: [{ system: "http://snomed.info/sct", code: "1290032005" }] } },
+          timing: { repeat: { frequency: 4, period: 1, periodUnit: "d", when: ["MORN", "NOON", "EVE", "HS"] } }
+        }] }] };
         const currentText = mod.formatSig(current, "long", {
           locale: "th",
           realizationMode: "roundtrip"

@@ -51,3 +51,61 @@ it("retains independent predicates on two positive conjuncts and on repeated dis
   checkConditions("Call your doctor if dizzy or call the clinic if rash occurs.",
     ["call", "call"], [dizzy, rash], []);
 });
+
+it.each([
+  { source: "Take 3 capsules if dizzy take 2 capsules if nauseated take 1 capsule if anxious",
+    amounts: [3, 2, 1], codes: ["404640003", undefined, undefined], symptoms: ["nauseated", "anxious"] },
+  { source: "รับประทาน 1 เม็ด ถ้าเวียนหัว รับประทาน 2 เม็ด ถ้าคลื่นไส้",
+    amounts: [1, 2], codes: ["404640003", "422587007"], symptoms: [] },
+  { source: "Take 2 tablets if qxka take 4 tablets if qxkb take 3 tablets if qxkc take 2 tablets if qxkd",
+    amounts: [2, 4, 3, 2], codes: [undefined, undefined, undefined, undefined],
+    symptoms: ["qxka", "qxkb", "qxkc", "qxkd"] }
+])("keeps each postposed predicate with the measured command in $source", async ({ source, amounts, codes, symptoms }) => {
+  const { formatSig, nextDueDosesDetailed } = await import("../src");
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir), toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = JSON.parse(JSON.stringify(form));
+    const stages = importCanonicalCourse(wire).stages;
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(a => a.amounts?.[0]?.quantity?.value)).toEqual(amounts);
+    expect(rows.every(a => a.asNeeded)).toBe(true);
+    expect(rows.map(a => a.syntax?.prn?.reason?.coding?.code)).toEqual(codes);
+    const label = formatSig(wire, "long", { locale: "en", realizationMode: "normalized" });
+    expect(label.match(/qxk[a-d]|nauseated|anxious/g) ?? []).toEqual(symptoms);
+    expect(nextDueDosesDetailed(wire, { from, orderedAt: from, timeZone: "UTC", limit: 8 })).toEqual([]);
+  }
+});
+
+it.each([
+  { source: "Take 2 capsules daily qtv take 1 capsule if dizzy", residue: undefined },
+  { source: "รับประทาน 2 เม็ด วันละครั้ง qjz รับประทาน 1 เม็ด ถ้าเวียนหัว", residue: undefined },
+  { source: "Take 2 capsules qvk take 1 capsule if dizzy", residue: undefined },
+  { source: "Take 2 tablets qcu take 1 tablet if dizzy take 3 tablets if", residue: "take 3 tablets if" }
+])("keeps the second measured directive's guard after an opaque instruction in $source", ({ source, residue }) => {
+  const parsed = parseSig(source);
+  if (residue) expect(parsed.meta.leftoverText).toBe(residue);
+  else expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir), toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(a => a.amounts?.[0]?.quantity?.value)).toEqual([2, 1]);
+    expect(rows.map(a => !!a.asNeeded)).toEqual([false, true]);
+    expect(rows.map(a => a.syntax?.prn?.reason?.coding?.code)).toEqual([undefined, dizzy]);
+  }
+});
+
+it("keeps a following measured command's bedtime off the first daily amount", () => {
+  const parsed = parseSig("Take 2 capsules daily qwd take 1 capsule at bedtime");
+  for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir), toFhirR5Dosages(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(a => a.amounts?.[0]?.quantity?.value)).toEqual([2, 1]);
+    expect(rows[0].schedule?.recurrence?.frequency).toBe(1);
+    expect(rows[0].schedule?.recurrence?.anchors?.length ?? 0).toBe(0);
+    expect(rows[1].schedule?.recurrence?.anchors).toHaveLength(1);
+  }
+});

@@ -60,7 +60,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
-import { prnPredicateWording, getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { prnPredicateWording, getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
@@ -2087,7 +2087,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   // we actually need to translate a non-Thai/no-source reason into Thai.
   const sourceText = reason.text?.trim() ?? reason.coding?.display?.trim();
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
-  const reasonTranslation = localizedValue(reason.i18n, locale);
+  const reasonTranslation = selectedPrnReasonTranslation(reason, locale);
   const translated = reasonTranslation ?? localizedValue(getPrnReasonTextFallbackI18n(reason, locale), locale);
   let text = sourceIsThai ? sourceText : translated ?? sourceText;
   const coding = reason.coding;

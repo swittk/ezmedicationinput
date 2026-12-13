@@ -1,4 +1,4 @@
-import { isStockRouteWording } from "./locales/route-terms";
+import { isStockRouteWording, ROUTE_TERMS } from "./locales/route-terms";
 import lexicalVocabulary, {
   routeLexicon as fixedLexicalRouteLexicon
 } from "./hpsg/lexical-classes.json";
@@ -153,6 +153,13 @@ function stockRouteLabel(route: RouteCode, text: string): boolean {
   const stock = DEFAULT_ROUTE_SYNONYMS[key];
   return stock?.code === route && stock.text === ROUTE_TEXT[route] ||
     key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase();
+}
+
+/** Preserve a qualified provider phrase. Only a complete lexical
+ * synonym of the selected route can use its stock translations. */
+export function routeAdjunctLabels(route: RouteCode, text: string) {
+  const th = ROUTE_TERMS.th[route]?.routePhrase;
+  if (th && (text === th || stockRouteLabel(route, text))) return { en: ROUTE_TEXT[route], th };
 }
 
 /** A stock route scalar cannot consume a distinct administration technique. */

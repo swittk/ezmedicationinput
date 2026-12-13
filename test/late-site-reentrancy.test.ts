@@ -67,6 +67,7 @@ it("keeps a live independently bound constituent when a declared later rule obse
     lexicalRules: [{ id: "test.inputs", type: "instruction-sign",
       match: (_, i) => i === 0 ? [shared, independent, alphaRenamed] : i === 2 ? [unit] : [] }],
     phraseRules: [{
+      admission: "exhaustive" as const,
       id: "test.bind-sites", left: "procedure-sequence-phrase", right: "instruction-sign",
       combine(_, left, right) {
         visited.push(left.score);

@@ -20,6 +20,7 @@ function sample(mode: "eager" | "partial" | "closed" | "inspect" | "open", earli
   const leaves = mode === "closed" || mode === "open" || mode === "inspect" ? [root, x, y, z] : [x, y, z];
   const calls: string[] = [];
   const join: HpsgPhraseRule<{ tokens: typeof tokens }> = {
+    admission: "exhaustive" as const,
     id: "join",
     outside: () => mode === "eager" ? undefined : (a, b) => a !== x || b !== y,
     combine(_context, a, b) {
@@ -29,7 +30,7 @@ function sample(mode: "eager" | "partial" | "closed" | "inspect" | "open", earli
       if (a === x && b === yz) return second;
     }
   };
-  const other: typeof join = { id: "other", combine(_context, a, b) {
+  const other: typeof join = { admission: "exhaustive" as const, id: "other", combine(_context, a, b) {
     if (a === x && b === yz) return rival;
   } };
   const result = parseHpsgChart({ tokens }, {
@@ -59,7 +60,7 @@ it("discharges deferred work only for a closed root in the selected consumer", (
 it("keeps the actual eye dose after a partially parsed instruction", () => {
   const { fhir, fhirNext } = parseSig("Rinse with clean water after use; Use 1 drop in each eye", { locale: "en" });
   expect(fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "drop" });
-  expect(fhirNext.step[0].component?.[0]?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+  expect(fhirNext.step![0].component?.[0]?.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "drop" });
 });
 
 it("keeps first admission order when a stronger derivation inherits a weaker slot", () => {
@@ -81,6 +82,7 @@ function extension(defer: boolean, wide = false) {
   const weak = make(1, 4, 7, "old"), strong = make(1, 4, 7, "new", 2);
   const prior = make(1, 5, 8, "prior"), later = make(1, 5, 8, "later");
   const join: HpsgPhraseRule<{ tokens: typeof tokens }> = {
+    admission: "exhaustive" as const,
     id: "join",
     outside: () => defer ? (a, b) => a !== x || b !== y : undefined,
     combine(_context, a, b) {
@@ -95,7 +97,7 @@ function extension(defer: boolean, wide = false) {
   const rules = [join];
   if (wide) for (let i = 0; i < 9; i++) {
     const other = make(1, 4, 10 + i, "other-" + i, 1);
-    rules.push({ id: "rule-" + i, combine(_context, a, b) {
+    rules.push({ admission: "exhaustive" as const, id: "rule-" + i, combine(_context, a, b) {
       if (a === x && b === yz) return other;
     } });
   }

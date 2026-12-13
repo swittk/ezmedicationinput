@@ -1,4 +1,5 @@
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
+import { orderedIntervals } from "./closed-native-product";
 import type { EventOffsetQuantity } from "./event-lexicon";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgUtterance } from "./utterance-model";
@@ -48,6 +49,7 @@ export interface SignedMemberDependency {
   readonly owner: AdviceFrame;
   readonly mark?: HpsgSign;
   readonly preparation?: HpsgSign;
+  readonly postposed?: HpsgSign;
   readonly reference?: HpsgSign;
   readonly nominals?: readonly HpsgEventNominal[];
   readonly displacement?: HpsgSign;
@@ -80,6 +82,7 @@ export interface SignedMemberPosition {
 }
 
 export interface SignedMemberFactors {
+  readonly localArguments?: boolean;
   readonly scope?: { key: SignedMemberDependency; admits(start: number, end: number): boolean };
   readonly dependencies: readonly Obligation[];
   suppliedBy(operands: readonly HpsgSign[]): boolean;
@@ -92,6 +95,13 @@ export interface SignedMemberFactors {
 
 function realizes(dep: SignedMemberDependency, actual: HpsgSynsem, timePosition?: number): boolean {
   const { input, course } = dep;
+  if (dep.postposed) {
+    const expected = dep.postposed.synsem.valence.instructionCondition?.prnReading;
+    const target = actual.valence.prn;
+    if (!expected?.sourceRange || !target?.enabled || !target.sourceRange ||
+        expected.sourceRange.start !== target.sourceRange.start || expected.sourceRange.end !== target.sourceRange.end ||
+        expected.lookupRequest !== target.lookupRequest) return false;
+  }
   if (dep.preparation) {
     const binding = dep.preparation.synsem.head.dose!.actionBinding!;
     if (!actual.valence.instructionActions?.some(a => selectedActionOrigin(a) === selectedActionOrigin(binding.frame)) ||
@@ -520,6 +530,58 @@ export function signedMemberFactors(context: HpsgClauseContext,
     prior = add(i, prior.group);
   }
 
+  // Preserve a selected Amount even when the remaining valence is
+  // open. This is a local incidence only. No link, recipient
+  // or assignment of a following condition is implied.
+  const bare = !prefix && !dependencies.length;
+  const heads: SignedMemberDependency[] = [];
+  if (bare) for (let at = 0; at < context.limit; at++) {
+    const row = starts[at];
+    const verb = row?.length === 1 && row[0].sign;
+    if (!verb || verb.type !== "method-sign" || verb.synsem.head.method?.headClass !== "administration" ||
+        verb.synsem.head.method.procedureHead || verb.synsem.valence.instructionActions?.length !== 1) continue;
+    const owner = selectedActionOrigin(verb.synsem.valence.instructionActions[0]);
+    const args = starts[verb.span.end];
+    const amount = args?.length === 1 && args[0].sign;
+    if (!amount || amount.type !== "dose-sign" || amount.span.start !== verb.span.end) continue;
+    const dose = amount.synsem.head.dose;
+    const binding = dose?.actionBinding;
+    if (!binding || binding.preparation || !binding.argument.quantity || !dose?.unit || dose.clinicalQuantity ||
+        dose.unresolvedAmount || selectedActionOrigin(binding.frame) !== owner ||
+        !selectedActionOwnsMethod(owner, verb.synsem.head.method)) continue;
+    const end = amount.span.end;
+    const input: ClinicalMemberInput = { start: at, end, owner, daughters: [verb, amount] };
+    const dep = { start: at, end, owner, input, group: input, kind: undefined };
+    heads.push(dep);
+  }
+
+  const predicates: (SignedMemberDependency | undefined)[] = [];
+  for (let i = 0; i < heads.length; i++) {
+    const head = heads[i], target = heads[i + 1]?.start ?? context.limit;
+    const guard = starts[head.end]?.find(({ sign }) => sign?.type === "medication-guard-phrase" &&
+      sign.span.end === target && sign.synsem.valence.instructionCondition?.prnReading?.sourceRange)?.sign;
+    if (!guard && !after[head.start]) continue;
+    const dep = guard ? { ...head, postposed: guard, end: target } : head;
+    dependencies.push(dep);
+    record(head.input, dep);
+    if (guard) {
+      before[head.start] = predicates[head.end] = after[target] = dep;
+    }
+  }
+  // When neighboring measured heads each have a complete local
+  // predicate, their order is fixed. Only the two actual intervals of
+  // a split need to be posted initially. Failure of any member reopens
+  // all groupings, retaining the unaffected local argument obligations.
+  const cuts: ({ start: number; end: number } | undefined)[] = [];
+  const sequence = bare && dependencies.length > 2 && !dependencies[0].start &&
+    dependencies[dependencies.length - 1].end === context.limit &&
+    dependencies.every((dep, i) => dep.postposed && (!i || dependencies[i - 1].end === dep.start))
+      ? { start: 0, end: context.limit } : undefined;
+  if (sequence) orderedIntervals(dependencies.length, (a, b, c) => {
+    cuts[dependencies[b].start] = { start: dependencies[a].start, end: dependencies[c - 1].end };
+    return true;
+  });
+
   const first = dependencies[0];
   const nested = prefix?.[0]?.lexical ? prefix : undefined;
   const argumentsBefore = nested || prefix?.[0]?.slots || !inputs.length || first?.input === inputs[0] ? prefix : undefined;
@@ -577,7 +639,12 @@ export function signedMemberFactors(context: HpsgClauseContext,
   // accompanies the full alternative group. A positive Site instead
   // starts its own recipient group after the measured transfer.
   const warning = next?.owner?.polarity === AdvicePolarity.Negate ? next : undefined;
-  const common = transfer && (!next || warning || next?.owner?.args.some(a => a.role === AdviceArgumentRole.Substance))
+  // When an intervening Action takes an Event up to the group
+  // marker, its own timing cannot choose the first following branch.
+  // Keep it on the independent prefix and compose the marked group.
+  const event = next && begins[next.end];
+  const common = transfer && (!next || warning || event?.event && event.end === choice?.span.start ||
+      next?.owner?.args.some(a => a.role === AdviceArgumentRole.Substance))
     ? choice : undefined;
   const time = common && independentTime?.(last.end);
   const support = time && time.first === last.end ? time : undefined;
@@ -620,6 +687,22 @@ export function signedMemberFactors(context: HpsgClauseContext,
   }
   function project(s: HpsgSign) {
     const { start, end } = s.span;
+    // A guard immediately between selected Actions may also be read
+    // as a fronted condition. Retain every native alternative with the
+    // local extent. Reopen the other scopes on an unmet predicate.
+    if (bare) {
+      const a = before[start], b = predicates[start], c = predicates[end], d = after[end];
+      const right = b && (end !== b.end || s.type !== "medication-guard-phrase") ? b :
+        a && end < a.end ? a : undefined;
+      const left = b ?? (c && start < c.start ? c : d && start > d.start ? d : undefined);
+      if (left || right) return { left, right };
+      if (sequence) {
+        const low = cuts[end], high = cuts[start];
+        if (low && start !== low.start || high && end !== high.end)
+          return { left: low && start !== low.start ? sequence : undefined,
+            right: high && end !== high.end ? sequence : undefined };
+      }
+    }
     if (start !== consequent?.start && !local[end] && !local[start] && !argumentsAt[start] && !governors[end] && !lexical[start] && !lexical[end] &&
         !interior[start] && !interior[end] && !begins[start] && !begins[end] && !ends[start] && !ends[end] &&
         !inside[start] && !inside[end] && !after[start] && !after[end] && !before[start] && !before[end]) return;
@@ -713,8 +796,13 @@ export function signedMemberFactors(context: HpsgClauseContext,
       if (c?.owner && next?.event && start < c.start) left = c;
       if (d?.owner && begins[d.end]?.event && end < begins[d.end]!.end) right = d;
       if (d?.event && s !== d.event) right = d;
-      if (c?.event && ends[c.start]?.owner &&
-          (start > ends[c.start]!.start || !bears(s.synsem, c))) left = c;
+      if (c?.event && ends[c.start]?.owner) {
+        // The last member owns its Event on a composed prefix, just
+        // as in scan(). An utterance shell has no Event of its own.
+        const members = s.synsem.cont.utterance?.members;
+        const actual = members?.[members.length - 1]?.synsem ?? s.synsem;
+        if (start > ends[c.start]!.start || !bears(actual, c)) left = c;
+      }
     }
     // Only material within a selected slot can compose inside a
     // discontinuous predicate. Its actual Schedule combines through
@@ -808,6 +896,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
     if (extent?.shared && !governors[start] && end < extent.end && governors[end]?.start !== start)
       left = extent.dep;
     const governor = governors[end];
+    if (bare && governor && start === governor.start) right = governor.dep;
     // The neutral Event head selects the signed Day. A homographic
     // connector has no such valence and remains available on demand.
     if (governor && (start !== governor.start || governor.calendar &&
@@ -976,7 +1065,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
         }
         continue;
       }
-      if (!u && dep.input.calendarList && dependencies.length === 1 && realizes(dep, root.synsem)) continue;
+      if (!u && (bare || dep.input.calendarList && dependencies.length === 1) && realizes(dep, root.synsem)) continue;
       const start = context.tokens[dep.start].sourceStart;
       const end = context.tokens[dep.end - 1].sourceEnd;
       // A later condition may extend the selected member's evidence past
@@ -1016,11 +1105,12 @@ export function signedMemberFactors(context: HpsgClauseContext,
       if (!ok) {
         if (!visit) return dep;
         visit(dep);
+        if (sequence) visit(sequence);
         if (scope && dep === first) visit(scope.key);
       }
     }
   }
-  return { lexical, scope, dependencies: dependencies.length ? dependencies : argumentsBefore ?? [],
+  return { lexical, scope, localArguments: bare, dependencies: dependencies.length ? dependencies : argumentsBefore ?? [],
     suppliedBy(operands) {
       if (argumentsBefore?.length || !dependencies.length) return false;
       // A complete independent interval may already be one joined

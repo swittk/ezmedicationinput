@@ -106,7 +106,7 @@ import {
   tokensAvailable,
   startsMedicationGuard
 } from "../rule-context";
-import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
+import { HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
@@ -197,8 +197,22 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
 
 /** Close the omitted head only against its selected affirmative action and Site.
  * The negative marker/target is a separate authored occurrence from that head. */
-export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.instruction-site-ellipsis",
+  admission: "join",
+  daughterRelation() {
+    // Preserve the ordered Site, explicit conjunction, ellipsis sources.
+    return {
+      left(sign) {
+        const { valence, cont } = sign.synsem, marker = cont.coordinationMarker;
+        return valence.site?.range && !valence.instructionSiteEllipsis &&
+          valence.site.attachmentClass !== "procedure" && marker?.coordination === "conjunction" &&
+          marker.sourceRange && valence.site.range.end <= marker.sourceRange.start ? marker.sourceRange.end : -1;
+      },
+      right: sign => sign.synsem.valence.instructionSiteEllipsis?.span.start ?? -1,
+      admits: (end, start) => end !== -1 && (end as number) <= (start as number)
+    };
+  },
   daughterKeys: [{
     left: sign => Boolean(sign.synsem.valence.site?.range && sign.synsem.head.method &&
       sign.synsem.cont.coordinationMarker?.coordination === "conjunction"),
@@ -549,8 +563,42 @@ function withTreatmentPause(
 /** A Duration following a governed nominal is a daughter in its own right.
  * Its lexical supplier may also be a verb inside that nominal. Only an actual
  * selected head can assert a predicate when the phrase closes. */
-export const PROCEDURE_DURATION_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.procedure.elapsed-complement",
+  admission: "join",
+  daughterRelation() {
+    // Intrinsic durations select the actual argument by identity.
+    // A lone procedural Event can instead license a local extension
+    // whose lexical definition is read only by the consuming rule.
+    const extension = {};
+    return {
+      left(sign) {
+        const { head, valence, cont } = sign.synsem;
+        const actions = valence.instructionActions, args: object[] = [];
+        const amount = head.dose?.actionBinding;
+        if (amount) for (const arg of amount.frame.args) args.push(arg);
+        for (const { frame } of valence.instructionDirectives ?? [])
+          if (actions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(frame)))
+            for (const arg of frame.args) args.push(arg);
+        if (!head.dose && !head.schedule && head.method?.headClass === "procedure" &&
+            head.method.procedureHead && actions?.length === 1 && cont.eventSelections?.length === 1 &&
+            cont.eventSelections[0].owner === actions[0]) args.push(extension);
+        return args;
+      },
+      right(sign) {
+        const argument = sign.synsem.valence.nominalArgument;
+        return argument?.quantity && argument.span ? argument : 0;
+      },
+      keys(term, left, emit) {
+        if (left) for (const arg of term as object[]) emit(arg);
+        else if (term) { emit(term); emit(extension); }
+      },
+      admits(terms, argument) {
+        const args = terms as object[];
+        return !!argument && (args.indexOf(argument as object) >= 0 || args.indexOf(extension) >= 0);
+      }
+    };
+  },
   right: "procedure-duration-sign",
   // The selected Duration belongs to an Amount, a directive, or
   // the single procedural Action whose material Event it extends.
@@ -2134,17 +2182,8 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
 }
 
 function routeComplementHasSign(context: HpsgClauseContext, start: number): boolean {
-  const routes = context.clinicalCache.routeLookahead ??= new Map<number, HpsgSign[]>();
-  // A complete registered route owns its internal words as well as its head.
-  // Reuse the existing lexical proof before admitting a suffix as free advice.
-  for (const signs of routes.values())
-    if (signs.some(sign => sign.span.start <= start && start < sign.span.end)) return true;
-  let routeSigns = routes.get(start);
-  if (!routeSigns) {
-    routeSigns = ROUTE_COMPLEMENT_RULE.match(context, start);
-    routes.set(start, routeSigns);
-  }
-  return routeSigns.length > 0;
+  if (context.clinicalCache.routeInterior?.has(start)) return true;
+  return ROUTE_COMPLEMENT_RULE.match(context, start).length > 0;
 }
 
 function implicitInstructionNominalAt(context: HpsgClauseContext, start: number) {

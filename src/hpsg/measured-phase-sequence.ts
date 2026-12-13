@@ -72,6 +72,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
   let replacement: HpsgSign | undefined, reference: HpsgSign | undefined, alternatives: HpsgSign[] | undefined;
   let weekdayChoice: HpsgSign | undefined;
   let indicated: HpsgSign | undefined, exception: HpsgSign | undefined, need: HpsgSign | undefined;
+  let opaqueNeedEnd: number | undefined;
   let amount: HpsgSign | undefined, method: HpsgSign | undefined;
   let amounts: HpsgSign[] | undefined;
   const timings: HpsgSign[] = [], bounds: HpsgSign[] = [], routes: HpsgSign[] = [], sites: HpsgSign[] = [];
@@ -90,8 +91,18 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
     }
     if (need && i > need.span.start && sign.span.end <= need.span.end) continue;
     if (!parallel && amounts && !reference && (valence.prn || valence.instructionCondition)) {
-      const candidate = need?.span.start === i ? need : postposedNeed(starts, i);
-      if (!candidate || candidate.span.end > end || sign.span.end > candidate.span.end ||
+      let candidate = need?.span.start === i ? need : postposedNeed(starts, i);
+      if (!candidate) {
+        // The native proof accepts a longer opaque fallback only when
+        // the shorter signed finding and the written Course exhaust
+        // this local body. An independent terminal delimiter is outside.
+        const contentEnd = last && starts[end - 1]?.some(({ sign: dot }) =>
+          dot?.span.end === end && terminalDelimiter(dot)) ? end - 1 : end;
+        candidate = postposedNeed(starts, i, false, contentEnd);
+        if (candidate && candidate.span.end < contentEnd) opaqueNeedEnd = contentEnd;
+      }
+      if (!candidate || candidate.span.end > end ||
+          sign.span.end > candidate.span.end && sign.span.end !== opaqueNeedEnd ||
           need && candidate !== need) return;
       need = candidate;
       continue;
@@ -530,9 +541,17 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   const dependent = parts.some(p => p.replacement || p.reference);
   if (opening && !dependent) return;
   const multi = parts.some(part => !!part.amounts);
-  if (multi && (parallel || dependent || parts.some(part => part.amounts &&
-      (!part.method || !part.bounds.length || part.indicated || part.exception ||
-        part.weekdayChoice || part.sites.length)))) return;
+  if (multi) {
+    if (parallel || dependent) return;
+    for (const part of parts) if (part.amounts) {
+      if (!part.bounds.length || part.indicated || part.exception || part.weekdayChoice || part.sites.length) return;
+      // A subsequent phase can supply its own Amounts, positions and
+      // Course while inheriting only the governing Method. There is no
+      // argument slot for a second head, indication or choice here.
+      if (!part.method && (!part.start || !parts[0].method || part.amount?.span.start !== part.start ||
+          part.need || part.alternatives || part.amounts.some(amount => amount.synsem.head.dose?.actionBinding))) return;
+    }
+  }
   const localChoice = !dependent && parts.some(part => part.alternatives?.length);
   if (dependent ? parts.some(p => !p.amount || !p.timings.length) :
       parts.some(p => p.alternatives && !p.amounts && !closedPointPhase(p))) return;
@@ -576,11 +595,18 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       }
     }
   }
+  // A Course is obligatory on its own measured administration.
+  // A procedural duration over the very same tokens consumes the
+  // complement without supplying that schedule field. Defer the
+  // competing nominal before it can multiply later phase readings.
+  const courseEnd: number[] = [];
   if (dependent) for (const part of parts) {
     const amount = part.amount!, method = part.method;
     const binding = amount.synsem.head.dose?.actionBinding;
     if (!method || method.span.end !== amount.span.start || !binding ||
         selectedActionOrigin(binding.frame) !== selectedActionOrigin(method.synsem.valence.instructionActions![0])) continue;
+    if (!(opening && part === parts[0]) && method.synsem.head.method?.headClass === "administration" && !binding.preparation)
+      for (const bound of part.bounds) courseEnd[bound.span.start] = bound.span.end;
     until[amount.span.start] = amount.span.end;
     for (const cadence of part.timings) {
       // A counted cadence selects the entire governed weekday list.
@@ -728,7 +754,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   }
 
   function coordinatedPhaseOperand(part: PhaseExtent, terminal: boolean): HpsgSign | undefined {
-    if (!utterance || !adjacent || !part.amounts || !part.method || part.routes.length || part.sites.length) return;
+    if (!utterance || !adjacent || !part.amounts || part.routes.length || part.sites.length) return;
     const amounts = part.amounts;
     const terminates = (sign: HpsgSign) => sign.span.end === part.end || terminal &&
       starts[sign.span.end]?.some(({ sign: dot }) => dot?.span.end === part.end && terminalDelimiter(dot));
@@ -747,7 +773,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     const schedules = new Set(part.timings), selectedTimes: (readonly HpsgSign[])[] = [];
     for (let i = 0; i < amounts.length; i++) {
       const amount = amounts[i], next = amounts[i + 1];
-      const measured = i ? amount : adjacent.combine(context, part.method, amount);
+      const measured = i || !part.method ? amount : adjacent.combine(context, part.method, amount);
       if (!measured) return;
       let selected: HpsgSign | undefined, selectedConnector: HpsgSign | undefined, selectedScope: readonly HpsgSign[] | undefined;
       // The normal temporal production applies to the full local
@@ -767,7 +793,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         // A composite position retains its original timed daughters.
         // Bind the written trailing Course on its selected local edge
         // before combining the positions, so their source remains intact.
-        const localBound = !next && !need && !part.alternatives?.length && (hasCompositePosition || compositeTime(scope));
+        const localBound = !next && !need && !part.alternatives?.length && (!part.method || hasCompositePosition || compositeTime(scope));
         const selectedTime = localBound ? adjacent.combine(context, scope, exit) : scope;
         const localChoice = choices.length ? localTimedChoice(measured, scope, choices, schedules, end) : undefined;
         const joined = choices.length ? localChoice?.sign : selectedTime && adjacent.combine(context, measured, selectedTime);
@@ -790,6 +816,14 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       if (!local) local = selected;
       else {
         if (!connector) return;
+        // An inherited position may be folded into its sibling here.
+        // Close its source before that operation consumes the two edges.
+        if (terminal && !part.method && !next && selected.span.end < part.end) {
+          const dot = starts[selected.span.end]?.find(({ sign }) => sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
+          if (!dot) return;
+          selected = utterance.combine(context, selected, dot);
+          if (!selected) return;
+        }
         const marked = utterance.combine(context, connector, selected);
         local = marked && utterance.combine(context, local, marked);
         if (!local) return;
@@ -981,6 +1015,9 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   let local = !!utterance && !dependent;
   const domain = {
     rankedPartition: !!opening,
+    admitsDaughters: courseEnd.length ? (left: HpsgSign, right: HpsgSign) =>
+      right.type !== "procedure-duration-sign" || courseEnd[right.span.start] !== right.span.end ||
+      !left.synsem.head.dose?.actionBinding : undefined,
     coversArguments: conflict && ((root: HpsgSign) =>
       root.span.start === 0 && root.span.end === conflict.prefix.end && root.consumedTokenIndices.length === root.span.end),
     admits(start: number, end: number): boolean {
@@ -998,7 +1035,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
       // A request can span a gap. Every internal daughter of that
       // request must remain available, including both boundary tokens.
       if (dependent) for (let i = start; i < end; i++) {
-        if (until[i] !== undefined && until[i] < end || from[i + 1] !== undefined && from[i + 1] > start) return false;
+        if (until[i] !== undefined && until[i] < end || from[i + 1] !== undefined && from[i + 1] > start ||
+            i > start && courseEnd[i] !== undefined && courseEnd[i] <= end) return false;
       }
       return true;
     },
@@ -1057,6 +1095,14 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           while (first < course.members.length && course.members[first].phase === i) first++;
           if (first === start || course.members[start].sourceRange.start !== context.tokens[part.start].sourceStart)
             return false;
+          // A local Time may already have folded equal Amounts into
+          // timed daughters. The resulting administration itself must
+          // inherit the exact preceding Method, never a lookalike verb.
+          if (part.amounts && !part.method) {
+            const method = course.members[start - 1]?.synsem.head.method;
+            if (!method) return false;
+            for (let j = start; j < first; j++) if (course.members[j].synsem.head.method !== method) return false;
+          }
           if (part.amounts ? !phasePositionsOwned(part, course.members, start, first, selectedPhaseTimes.get(part))
             : first !== start + 1 || !phaseReading(part, course.members[start].synsem)) return false;
         }

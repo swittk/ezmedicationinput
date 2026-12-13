@@ -84,23 +84,19 @@ export function mergeInstructionDirectives(left: HpsgSynsem["valence"]["instruct
   // a repeat inside the right operand. Keep every original object.
   const a = directiveOrigins.get(left), b = directiveOrigins.get(right);
   if (a && b && a[a.length - 1].span.end <= b[0].span.start) return left.concat(right);
+  if (right.length === 1) {
+    const origin = selectedActionOrigin(right[0].frame);
+    for (const directive of left) if (selectedActionOrigin(directive.frame) === origin) return left;
+    return left.concat(right);
+  }
+  const seen = new Set<AdviceFrame>();
+  for (const directive of left) seen.add(selectedActionOrigin(directive.frame));
   let result: HpsgInstructionDirective[] | undefined;
-  for (let i = 0; i < right.length; i++) {
-    const item = right[i];
-    const itemOrigin = selectedActionOrigin(item.frame);
-    const list = result ?? left;
-    let found = false;
-    for (let j = 0; j < list.length; j++) {
-      const value = list[j];
-      if (value === item || value.frame === item.frame || selectedActionOrigin(value.frame) === itemOrigin) {
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      if (!result) result = left.slice();
-      result.push(item);
-    }
+  for (const directive of right) {
+    const origin = selectedActionOrigin(directive.frame);
+    if (seen.has(origin)) continue;
+    seen.add(origin);
+    (result ??= left.slice()).push(directive);
   }
   return result ?? left;
 }
@@ -109,27 +105,29 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
   right: HpsgSynsem["valence"]["instructionCoordinations"]): HpsgSynsem["valence"]["instructionCoordinations"] {
   if (!left?.length) return right;
   if (!right?.length || left === right) return left;
-  let result: HpsgInstructionCoordination[] | undefined;
-  for (let i = 0; i < right.length; i++) {
-    const item = right[i];
-    const leftOrigin = selectedActionOrigin(item.left);
-    const rightOrigin = selectedActionOrigin(item.right);
-    const list = result ?? left;
-    let found = false;
-    for (let j = 0; j < list.length; j++) {
-      const value = list[j];
-      if (value.coordination === item.coordination &&
-          (value.left === item.left || selectedActionOrigin(value.left) === leftOrigin) &&
-          (value.right === item.right || selectedActionOrigin(value.right) === rightOrigin)) {
-        found = true;
-        break;
-      }
-    }
-    if (!found) {
-      if (!result) result = left.slice();
-      result.push(item);
-    }
+  if (right.length === 1) {
+    const edge = right[0], from = selectedActionOrigin(edge.left), to = selectedActionOrigin(edge.right);
+    for (const prior of left)
+      if (prior.coordination === edge.coordination && selectedActionOrigin(prior.left) === from &&
+          selectedActionOrigin(prior.right) === to) return left;
+    return left.concat(right);
   }
+  // Keep each authored left edge, even when origins coincide. For
+  // each ordered pair, AND and OR are independent selections.
+  const seen = new Map<AdviceFrame, Map<AdviceFrame, number>>();
+  function first(edge: HpsgInstructionCoordination): boolean {
+    const from = selectedActionOrigin(edge.left), to = selectedActionOrigin(edge.right);
+    let targets = seen.get(from);
+    if (!targets) seen.set(from, targets = new Map());
+    const prior = targets.get(to) ?? 0;
+    const role = edge.coordination === "conjunction" ? 1 : 2;
+    if (prior & role) return false;
+    targets.set(to, prior | role);
+    return true;
+  }
+  let result: HpsgInstructionCoordination[] | undefined;
+  for (const edge of left) first(edge);
+  for (const edge of right) if (first(edge)) (result ??= left.slice()).push(edge);
   return result ?? left;
 }
 
@@ -986,7 +984,7 @@ function scopeDirectiveSynsem(
         // cannot fill the medication slots of the receiving administration.
         const { method, route } = synsem.head, range = method.sourceRange;
         localDirectiveHead = actions[i].polaritySource === "shared" && actions[i] !== original![i] &&
-          !!range && !method.sourceRanges && route?.sourceRange === range &&
+          !!range && !method.sourceRanges && route?.sourceRange === range && !route.sourceRanges?.length &&
           !synsem.head.dose && !synsem.head.schedule && !synsem.valence.prn &&
           !synsem.valence.instructionCondition && !synsem.cont.guard && !synsem.cont.condition &&
           !!synsem.valence.instructionDirectives?.some(directive => directive.frame === original![i] &&
@@ -1336,37 +1334,52 @@ export function hasWithoutComplement(directives: readonly HpsgInstructionDirecti
   return false;
 }
 
-/** The two daughters are one ordered head sequence. A stable sort by
- * connector start commutes with rebinding, which keeps the source range.
- * In a gap the next head is the successor. A spanning or nested connector
- * instead selects the first head starting at or after its own end. */
-function orderedDirectiveEdges(
-  left: readonly HpsgInstructionDirective[], right: readonly HpsgInstructionDirective[],
-  coordinations: readonly HpsgInstructionCoordination[]
+/** Disjoint daughters already give both boundary orders. For a merged
+ * row with overlapping or repeated heads, keep the first fact at each
+ * boundary independently. Sorting only those witnesses preserves the
+ * original tie order even on engines without stable Array.sort. */
+function directiveEdges(
+  coordinations: readonly HpsgInstructionCoordination[],
+  left: readonly HpsgInstructionDirective[], right?: readonly HpsgInstructionDirective[]
 ): HpsgInstructionCoordination[] {
   const edges = coordinations.slice();
   if (edges.length > 1) edges.sort((a, b) => a.sourceRange.start - b.sourceRange.start);
-  const split = left.length, count = split + right.length;
-  const at = (i: number) => i < split ? left[i] : right[i - split];
+  if (!edges.length) return edges;
+  const split = left.length;
+  const at = (i: number) => i < split ? left[i] : right?.[i - split];
+  let startAt = at, endAt = at, count = split + (right?.length ?? 0);
+  const ordered = right !== undefined || !!orderedDirectiveOrigins(left);
+  if (!ordered) {
+    const starts = new Map<number, HpsgInstructionDirective>(), ends = new Map<number, HpsgInstructionDirective>();
+    for (const fact of left) {
+      if (!starts.has(fact.head.start)) starts.set(fact.head.start, fact);
+      if (!ends.has(fact.head.end)) ends.set(fact.head.end, fact);
+    }
+    const byEnd = Array.from(ends.values()).sort((a, b) => a.head.end - b.head.end);
+    const byStart = Array.from(starts.values()).sort((a, b) => a.head.start - b.head.start);
+    endAt = i => byEnd[i];
+    startAt = i => byStart[i];
+    count = byStart.length;
+  }
   let index = 0;
   let before: HpsgInstructionDirective | undefined;
-  let next: HpsgInstructionDirective | undefined = at(0);
+  let next = endAt(0);
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i], range = edge.sourceRange;
     while (next && next.head.end <= range.start) {
       before = next;
-      next = ++index < count ? at(index) : undefined;
+      next = endAt(++index);
     }
     if (!before) continue;
     let after = next;
-    if (range.end < range.start || next && next.head.start < range.end) {
+    if (!ordered || range.end < range.start || next && next.head.start < range.end) {
       let lo = 0, hi = count;
       while (lo < hi) {
         const mid = lo + Math.floor((hi - lo) / 2);
-        if (at(mid).head.start < range.end) lo = mid + 1;
+        if (startAt(mid)!.head.start < range.end) lo = mid + 1;
         else hi = mid;
       }
-      after = lo < count ? at(lo) : undefined;
+      after = startAt(lo);
     }
     if (after) edges[i] = Object.assign({}, edge, { left: before.frame, right: after.frame });
   }
@@ -1529,7 +1542,7 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
       !hasWithoutComplement(leftDirectives ?? noDirectiveMembers) && !hasWithoutComplement(rightDirectives ?? noDirectiveMembers) &&
       retainsDirectiveOwners(leftSynsem, leftActions ?? noDirectiveMembers, first ?? noDirectiveMembers, second ?? noDirectiveMembers) &&
       retainsDirectiveOwners(rightSynsem, rightActions ?? noDirectiveMembers, second ?? noDirectiveMembers, first ?? noDirectiveMembers)) {
-    const ordered = orderedDirectiveEdges(leftDirectives ?? noDirectiveMembers, rightDirectives ?? noDirectiveMembers, coordinations);
+    const ordered = directiveEdges(coordinations, leftDirectives ?? noDirectiveMembers, rightDirectives ?? noDirectiveMembers);
     return {
       left: scopeDirectiveSynsem(leftSynsem, true, ordered, undefined, shareActions),
       right: scopeDirectiveSynsem(rightSynsem, false, ordered, undefined, shareActions)
@@ -1555,28 +1568,9 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     }
     actual = present;
   }
-  // Aligned ordered head ports provide the same unique nearest owners
-  // even when their Action acquires shared polarity. Reuse the linear
-  // source-edge scan instead of resweeping every prior directive at each
-  // growing signed prefix. Open/crossing/duplicate heads keep full search.
-  let edges: HpsgInstructionCoordination[];
-  if (aligned && actual.length === directives.length) {
-    edges = orderedDirectiveEdges(leftDirectives!, rightDirectives!, coordinations);
-  } else {
-    edges = new Array<HpsgInstructionCoordination>(coordinations.length);
-    for (let i = 0; i < coordinations.length; i++) {
-      const edge = coordinations[i];
-      let before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective | undefined;
-      const edgeStart = edge.sourceRange.start, edgeEnd = edge.sourceRange.end;
-      for (let j = 0; j < actual.length; j++) {
-        const fact = actual[j];
-        if (fact.head.end <= edgeStart && (!before || before.head.end < fact.head.end)) before = fact;
-        if (edgeEnd <= fact.head.start && (!after || fact.head.start < after.head.start)) after = fact;
-      }
-      edges[i] = before && after ? Object.assign({}, edge, { left: before.frame, right: after.frame }) : edge;
-    }
-    if (edges.length > 1) edges.sort((a, b) => a.sourceRange.start - b.sourceRange.start);
-  }
+  const edges = aligned && actual.length === directives.length
+    ? directiveEdges(coordinations, leftDirectives!, rightDirectives!)
+    : directiveEdges(coordinations, actual);
   coordinations = edges;
   if (!facts) {
     if (hasNegativeReferenceInSynsem(owners, leftSynsem) ||

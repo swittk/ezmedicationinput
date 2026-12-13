@@ -24,6 +24,8 @@ export interface ProcedureSpans {
   tails: Map<number, HpsgSign[]>;
   shareQualifiedEdges?: boolean;
   pending?: [HpsgSign, HpsgSign][];
+  /** A declined proof may have put its new operands on the ordinary agenda. */
+  offered?: WeakMap<HpsgSign, WeakSet<HpsgSign>>;
   runs: Map<HpsgSign, ProcedureRun | null>;
   admitted: Map<number, ProcedureRun[]>;
   recipients?: Map<number, HpsgSign[]>;
@@ -469,12 +471,38 @@ export function resolveProcedurePairs(
   table: ProcedureSpans, limit: number, starts: Boundaries, ends: Boundaries,
   closed: (sign: HpsgSign) => boolean, blockedLeft: (sign: HpsgSign) => boolean,
   open: (sign: HpsgSign) => boolean,
-  offer: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined
+  submit: (left: HpsgSign, right: HpsgSign) => HpsgSign | undefined
 ): boolean {
   const pending = table.pending!;
   table.pending = undefined;
+  // Only a real submission after local deferral ended consumes a pair.
+  // A replacement has a new identity and must receive its own visit.
+  let offered: ProcedureSpans["offered"];
+  function offer(left: HpsgSign, right: HpsgSign) {
+    let row = offered?.get(left);
+    if (!row) (offered ??= new WeakMap()).set(left, row = new WeakSet());
+    if (row.has(right)) return;
+    row.add(right);
+    return submit(left, right);
+  }
   const resume = () => {
-    for (const [left, right] of pending) offer(left, right);
+    // Every pending operand existed before resolution. Index only its
+    // start row, retaining entries so a later retirement is visible too.
+    const rows = new Map<number, Map<HpsgSign, { sign?: HpsgSign }>>();
+    function live(sign: HpsgSign) {
+      const start = sign.span.start;
+      let row = rows.get(start);
+      if (!row) {
+        rows.set(start, row = new Map());
+        for (const entry of starts[start] ?? []) if (entry.sign) row.set(entry.sign, entry);
+      }
+      return row.get(sign)?.sign === sign;
+    }
+    // The chart already issued one pending occurrence per original pair.
+    // Keep that order. A balanced link may also be a later agenda pair.
+    table.offered = offered;
+    for (const [left, right] of pending)
+      if (!offered?.get(left)?.has(right) && live(left) && live(right)) submit(left, right);
     return false;
   };
   const prefix: Operand[] = [];

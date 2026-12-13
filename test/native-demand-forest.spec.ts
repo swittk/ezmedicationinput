@@ -27,6 +27,7 @@ it.each([2, 16, 32])("retains %i cohorts instead of a Cartesian set of undemande
   }
   const calls: string[] = [];
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.hpsg.retained-finite-dependency",
     restricted: {
       nativeConstraintEdges: () => true,
@@ -76,6 +77,7 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
   }
   let enabled = false, evaluations = 0, offers = 0;
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.staged-admission",
     restricted: {
       nativeConstraintEdges: () => true,
@@ -124,6 +126,7 @@ it("rechecks the live role and rank when a new daughter takes an old position", 
     orders.set(leaf, { created: event, first: event });
   }
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.correlated-roles",
     restricted: {
       nativeConstraintEdges: () => true,
@@ -150,4 +153,41 @@ it("rechecks the live role and rank when a new daughter takes an old position", 
   expect(expand([head, modifier])).toEqual([7]);
   expect(expand([blocked, modifier])).toEqual([]);
   expect(expand([blocked, head, modifier])).toEqual([7]);
+});
+
+it("retains a slot's first priority until its replacement meets the bound", () => {
+  const native = [
+    sign(0, 1, 11, 1), sign(0, 1, 22, 1), sign(0, 1, 11, 2),
+    sign(0, 1, 11, 4), sign(0, 1, 33, 4), sign(1, 2, 0, 1)
+  ];
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, value] of native.entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(value, { created: event, first: event });
+  }
+  const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
+    id: "test.hpsg.improving-slot",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0,
+        sharedSources: () => [] },
+      classify: () => ({ key: "word" }),
+      compose: () => ({ key: "group" })
+    },
+    combine(_context, a, b) {
+      return sign(0, 2, a.synsem.head.dose!.value!, a.score + b.score);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    native, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  const earliest: number[] = [];
+  forest.selectComplete(() => {}, ({ first }) => {
+    if (first.kind === "phrase" && first.owner.kind === "lexical") earliest.push(first.owner.index);
+    return false;
+  });
+  // Slot 11 competes at index 0 through its first improvement. At its
+  // maximum score it cedes priority to the still improvable slot 22.
+  expect(earliest).toEqual([0, 0, 0, 0, 1]);
+  expect(forest.output.map(s => [s.synsem.head.dose!.value, s.score])).toEqual([[11, 5], [22, 2], [33, 5]]);
 });

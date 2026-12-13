@@ -28,7 +28,7 @@ import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
-import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
@@ -85,22 +85,28 @@ function closedWithholding(sign: HpsgSign): boolean {
   }
   return true;
 }
-function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
+// None of these open slots can be discharged by selecting the calendar
+// targets or by inheriting a dose owner after local scope composition.
+function closedScope(s: HpsgSynsem): boolean {
   return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
+    !s.valence.opaqueInstruction && !s.valence.instructionCondition && !s.valence.maximumBound &&
+    !s.valence.instructionSiteEllipsis && (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
+}
+const admitClosedScope: HpsgMotherAcceptance = (_type, _start, _end, s) => closedScope(s);
+function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
+  return closedScope(s) &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then &&
       // A selected consequent has already used its own Then marker.
       (link.implicit || measuredIndication(s)?.consequentMarker !== link) &&
       !(link.implicit && pendingConditionalTarget(s) &&
         s.valence.instructionConditionAntecedents?.some(condition =>
           condition.sourceStart <= link.sourceRange.start && link.sourceRange.end <= condition.sourceEnd &&
-          condition.sourceEnd <= condition.targetStart))) && !s.valence.opaqueInstruction &&
-    !s.valence.instructionCondition && !s.valence.maximumBound && !s.valence.instructionSiteEllipsis &&
+          condition.sourceEnd <= condition.targetStart))) &&
     (lateralComplement || !s.valence.site?.lateralComplementRequired) &&
     // An elided dose may discharge against its actual predecessor only
     // while the selected binding and Method both remain identical.
     !hasOpenActionDose(doseOwner && s.head.dose === doseOwner.head.dose && s.head.method === doseOwner.head.method
-      ? doseOwner : s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
-    (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
+      ? doseOwner : s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s);
 }
 function closed(sign: HpsgSign, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
   if (!closedWithholding(sign) || !closedValence(sign.synsem, lateralComplement, doseOwner)) return false;
@@ -1540,36 +1546,62 @@ function adjunctLink(sign: HpsgSign): HpsgUtterance["pending"] {
   return link?.kind === "independent" || link?.kind === "coordination" ? link : undefined;
 }
 
+/** The marker supplies a syntactic slot. Only the implicit conjunction
+ * sharing its source with Then can also introduce an occurrence count.
+ * The concrete left edge still owns punctuation and source evidence. */
+const enum AdjunctSlot {
+  Independent = 1, Implicit = 2, Counted = 4, Conjunction = 8
+}
+
+function adjunctSlot(sign: HpsgSign): AdjunctSlot | 0 {
+  const link = adjunctLink(sign);
+  if (!link) return 0;
+  if (link.kind === "independent") return AdjunctSlot.Independent;
+  if (!link.implicit) return AdjunctSlot.Conjunction;
+  return implicitCoordinationDelimiter(sign) ? AdjunctSlot.Counted : AdjunctSlot.Implicit;
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
-  const connective = adjunctLink(left);
-  if (!connective) return undefined;
-  if (connective.kind === "coordination" && !connective.implicit && !overtAdjunctOperand(right)) return undefined;
+  const slot = adjunctSlot(left);
+  const selected = slot && selectedAdjunctOperand(right, slot, left.span.end === right.span.start);
+  if (!selected) return;
+  const markers = selected.boundary && left.synsem.cont.instructionRelationMarkers;
+  return { type: selected.type, rule: selected.rule,
+    programBoundary: markers && markers.length === 1 ? markers[0] : undefined };
+}
+
+function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): {
+  type: HpsgSign["type"]; rule: string; boundary?: boolean;
+} | undefined {
+  const implicit = slot !== AdjunctSlot.Conjunction;
+  const coordination = slot !== AdjunctSlot.Independent;
+  if (!implicit && !overtAdjunctOperand(right)) return;
   // An alternative marker can first take its punctuation while still
   // waiting for the antecedent. In particular, withholding advice has no
   // administration head with which to build a pending utterance.
   const alternative = right.synsem.valence.instructionCondition;
-  if (connective.implicit && left.span.end === right.span.start && right.type === "connector-sign" &&
+  if (implicit && adjacent && right.type === "connector-sign" &&
       alternative?.alternative && !alternative.predicate)
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
-  if (connective.implicit && mannerFragment(right))
+  if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   const negative = negativeAdjunct(right) && !separateInstructionWarning(right) || measuredProhibition(right);
   // A complete shared prohibition with a bound Time remains an
   // adjunct across an overt conjunction, including after terminal
   // closure. Its own cadence cannot license a medication member.
-  const localSafety = connective.implicit
+  const localSafety = implicit
     ? scopedSafetyInstruction(right) ||
         negative && (sharedProhibition(right) || independentInstructionHead(right, true))
-    : connective.kind === "coordination" && negative && sharedProhibition(right) &&
+    : coordination && negative && sharedProhibition(right) &&
         right.synsem.valence.instructionActions?.some(frame => frame.args.some(isCadenceArgument));
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.
-  const withholding = connective.kind === "independent" && !advice.cont.clinicalAdjunct &&
+  const withholding = !coordination && !advice.cont.clinicalAdjunct &&
     !advice.head.schedule && localWithholdingDirective(right);
   const anatomical = anatomicalCalendarTargets(right);
   const eventCalendar = eventCalendarTargets(right), conditional = pendingConditionalTarget(right.synsem);
@@ -1588,7 +1620,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // A delimited administration can already include its
   // own withholding target. Its measured head cannot be the trailing
   // calendar adjunct of the preceding instruction.
-  if (connective.implicit && calendarTarget) {
+  if (implicit && calendarTarget) {
     const { dose, method } = advice.head;
     const owner = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
     if (owner && !dose?.defaulted && dose?.attachmentClass !== "procedure" &&
@@ -1625,7 +1657,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     ? rows[0].evidence[0].spans[0] : undefined;
   // A complete undosed procedure can select its own preposed Time,
   // including after a dose with an implicit administration verb.
-  const localAction = connective.implicit && connective.kind === "coordination" &&
+  const localAction = implicit && coordination &&
     !schedule && !advice.head.method && !advice.head.dose && !advice.cont.condition &&
     !advice.valence.prn && !advice.cont.guard && actions?.length === 1 ? actions[0] : undefined;
   const directive = localAction && intrinsicActionDirective(localAction);
@@ -1640,10 +1672,10 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
       source && source.start === right.tokens[0]?.sourceStart &&
         source.end === right.tokens[right.tokens.length - 1]?.sourceEnd) &&
     rows?.length && rows.every(item => item.attachment === "administration" && !item.frames?.length);
-  const clock = connective?.kind === "coordination" && connective.implicit === true && clockFragment(right);
+  const clock = coordination && implicit && clockFragment(right);
   // A complete maximum occurrence count owns its local delimiter. The
   // selected constraint and schedule share the actual lexical range.
-  const cap = schedule && implicitCoordinationDelimiter(left) && selectedOccurrenceCount(right);
+  const cap = schedule && slot === AdjunctSlot.Counted && selectedOccurrenceCount(right);
   // A lexical anchor and a phrasal event can both supply a complete
   // schedule dependent. A lexical anchor must cover this very daughter
   // and still be available for attachment to an administration.
@@ -1651,7 +1683,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // Immediate is already complete, with no elided governor. It is a
   // possible delimited Time even though it cannot be a bare list noun.
   const immediate = anchors?.length === 1 && anchors[0].event === EventTiming.Immediate;
-  const temporal = connective.implicit === true && schedule &&
+  const temporal = implicit && schedule &&
     (anchors?.length === 1 && (anchors[0].bare || immediate) &&
       !anchors[0].owner && !anchors[0].onset &&
       anchors[0].sourceRange.start === right.tokens[0].sourceStart &&
@@ -1661,15 +1693,15 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
     // independent delimiter cannot close it as a backward schedule.
     Boolean(right.synsem.cont.eventSelections?.length) && eventFragment(right) &&
       !right.synsem.cont.eventSelections!.some(event => event.initialActivity) ||
-    connective.kind === "coordination" &&
+    coordination &&
       (cap || right.synsem.head.schedule!.duration !== undefined ||
         cadenceFragment(right) && Boolean(right.synsem.valence.temporal?.recurrenceRanges?.length)));
   // A complete authored PRN selects its actual local comma without becoming
   // another administration or reopening the preceding instruction body.
-  const indication = connective.kind === "coordination" && connective.implicit === true &&
+  const indication = coordination && implicit &&
     completeIndication(right);
-  if (!(connective?.kind === "independent" || connective?.kind === "coordination" &&
-        (conditional || localSafety || clock || temporal || indication || limit || (calendarTarget || namedCycle || course || instruction || exclusion || support) && connective.implicit)) ||
+  if (!(!coordination ||
+        (conditional || localSafety || clock || temporal || indication || limit || (calendarTarget || namedCycle || course || instruction || exclusion || support) && implicit)) ||
       !negative && !localSafety && !withholding && !calendarTarget && !conditional && !limit && !calendar && !course && !clock && !temporal && !indication && !instruction && !support || !closed(right)) return undefined;
   // A postposed date list restricts its administration locally. Unlike a
   // shared warning or limit, it does not scope over later course phases.
@@ -1678,9 +1710,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // A delimited onset is also postposed. It still needs the preceding
   // administration and cannot discharge on the next method to its right.
   const type = calendar || course || instruction || support ? "head-marker-phrase" : "utterance-adjunct-phrase";
-  const markers = (anatomical || negative) && left.synsem.cont.instructionRelationMarkers;
-  const boundary = markers && markers.length === 1 ? markers[0] : undefined;
-  return { type, programBoundary: boundary, rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
+  return { type, boundary: Boolean(anatomical || negative), rule: anatomical ? "hpsg.cx.utterance.anatomical-withholding-adjunct"
         : eventCalendar ? "hpsg.cx.utterance.event-withholding-adjunct"
         : withholding ? "hpsg.cx.utterance.withholding-advice-adjunct"
         : localSafety ? "hpsg.cx.utterance.scoped-safety-instruction"
@@ -1693,6 +1723,30 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
         : instruction ? "hpsg.cx.utterance.administration-instruction-adjunct"
         : support ? "hpsg.cx.utterance.support-condition-adjunct" : "hpsg.cx.utterance.trailing-shared-limit" };
 }
+/** Project the actual adjunct grammar over its finite connector domain.
+ * Chart and forest admit only adjacent daughters of this rule. Keep the
+ * complete signed operand until the selected connector supplies its source. */
+function markedAdjunctDaughterRelation(): HpsgDaughterJoin {
+  return {
+    keys: overlapKeys,
+    left: adjunctSlot,
+    right(sign) {
+      // The punctuated alternative and a Method with Manner can be open.
+      // Every other reading requires the complete selected operand.
+      if (sign.type !== "connector-sign" && !mannerFragment(sign) && !closed(sign)) return 0;
+      let slots = 0;
+      if (selectedAdjunctOperand(sign, AdjunctSlot.Independent, true)) slots |= AdjunctSlot.Independent;
+      if (selectedAdjunctOperand(sign, AdjunctSlot.Implicit, true))
+        slots |= AdjunctSlot.Implicit | AdjunctSlot.Counted;
+      else if (sign.synsem.head.schedule && selectedOccurrenceCount(sign) &&
+          selectedAdjunctOperand(sign, AdjunctSlot.Counted, true)) slots |= AdjunctSlot.Counted;
+      if (selectedAdjunctOperand(sign, AdjunctSlot.Conjunction, true)) slots |= AdjunctSlot.Conjunction;
+      return slots;
+    },
+    admits(left, right) { return !!((left as number) & (right as number)); }
+  };
+}
+
 /** Implicit punctuation can introduce a full, independently governed
  * Time. At least one edge must supply a displacement. The measured
  * recipient still needs distinct offsets to license the shared head. */
@@ -1725,8 +1779,9 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
   }
   return !displacedPosition(context, left, right);
 }
-export function markedAdjunctRule(): HpsgPhraseRule<HpsgClauseContext> { return {
+export function markedAdjunctRule(): HpsgNativePhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.marked-adjunct",
+  admission: "join",
   left: "connector-sign",
   daughterKeys: [
     { left: sign => !!adjunctLink(sign)?.implicit },
@@ -1735,6 +1790,7 @@ export function markedAdjunctRule(): HpsgPhraseRule<HpsgClauseContext> { return 
       return link?.kind === "coordination" && !link.implicit;
     }, right: overtAdjunctOperand }
   ],
+  daughterRelation: markedAdjunctDaughterRelation,
   combine: (context, left, right, accept) => markedClauseAdjunct(left, right, accept, context)
 }; }
 function markedClauseAdjunct(
@@ -6093,6 +6149,22 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
     owns: additive ? (root: HpsgSign) => coordinatedPreparation(root) > 0 : recipientScope };
 }
 
+function terminalAdministrationInstruction(sign: HpsgSign, after = 0): boolean {
+  return !!sign.synsem.valence.instructions?.some(row => row.attachment === "administration" && !row.frames?.length &&
+    row.evidence?.some(e => e.spans.some(span => after <= span.start && span.end === sourceRange(sign).end)));
+}
+
+/** A selected administration owns its postposed instruction up to the
+ * next measured command. Its neighbor's Time or predicate belongs to
+ * the neighbor, even when the first Amount has no schedule of its own. */
+function distinctMeasuredCommands(first: HpsgSign, from: TextRange, second: HpsgSign, guarded: boolean): boolean {
+  const prior = measuredAdministrationOwner(first.synsem), next = measuredAdministrationOwner(second.synsem);
+  if (!prior || !next || prior === next || prior.modality || next.modality ||
+      first.synsem.head.dose?.actionBinding?.preparation || second.synsem.head.dose?.actionBinding?.preparation) return false;
+  return guarded && independentlyScheduledRecipient(first.synsem) ||
+    terminalAdministrationInstruction(first, from.end) && (guarded || independentlyScheduledRecipient(second.synsem));
+}
+
 /** The same lexical licenses admit a possible juxtaposition in
  * the ranked forest and in the ordinary binary production. */
 function juxtapositionOperand(sign: HpsgSign): boolean {
@@ -6102,9 +6174,7 @@ function juxtapositionOperand(sign: HpsgSign): boolean {
       !!sign.synsem.valence.temporal?.clocks?.some(clock => clock.owner?.polarity === AdvicePolarity.Negate) ||
     preparationSource(sign.synsem) || timedSupport(sign.synsem) ||
     qualifiedMeasuredDirective(sign) ||
-    !!sign.synsem.valence.instructions?.some(row => row.attachment === "administration" && !row.frames?.length &&
-      row.evidence?.some(e => e.spans.some(span => span.end === sourceRange(sign).end))) &&
-      !!measuredAdministrationOwner(sign.synsem) ||
+    terminalAdministrationInstruction(sign) && !!measuredAdministrationOwner(sign.synsem) ||
     !!sign.synsem.valence.site &&
       (independentlyTimedRecipient(sign) || proceduralOperand(sign)) ||
     !!sign.synsem.cont.utterance &&
@@ -6294,7 +6364,9 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   // without a comma. Neither predicate is an alternative for the other dose.
   // Each predicate has already closed over its own dose. Its position
   // relative to that dose is independent of the other conjunct.
-  const parallel = measuredGuardOwnsDose(first, from) && measuredGuardOwnsDose(second, to) ||
+  const guarded = measuredGuardOwnsDose(second, to);
+  const parallel = guarded && measuredGuardOwnsDose(first, from) ||
+    distinctMeasuredCommands(first, from, second, guarded) ||
     frontedMeasuredCommand(first, from) && frontedMeasuredCommand(second, to);
   const leftGroup = a && left.synsem.cont.utterance!.adjuncts?.[0]?.to === left.synsem.cont.utterance!.members.length - 1 &&
     frontedMeasuredGroup(left.synsem.cont.utterance!);
@@ -6945,7 +7017,7 @@ function composeAdjunct(
   if (headSide === "left" && conditional && incompatible && second.cont.coordinationMarker) {
     const complement = { ...adjunct, synsem: second };
     return combineSigns(head, complement, context.deps, "hpsg.utterance.selected-scope",
-      undefined, undefined, undefined, requiredHead);
+      requireClosed ? admitClosedScope : undefined, undefined, undefined, requiredHead);
   }
   const list = second.cont.clinicalAdjunct?.programBoundary &&
     guardedWarningCoordination(left, right, first, second, context.deps, context.tokens);
@@ -6958,10 +7030,11 @@ function composeAdjunct(
     unified = composeInstructionRelations(headSide === "left" ? head : selectedAdjunct,
       headSide === "left" ? selectedAdjunct : head, unified, unified.cont);
   }
+  if (requireClosed && unified && !closedScope(unified)) return undefined;
   const selected = targetScope || list
     ? unified && clauseMother(left, right, unified, "hpsg.utterance.selected-scope")
     : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct",
-        undefined, undefined, undefined, requiredHead);
+        requireClosed ? admitClosedScope : undefined, undefined, undefined, requiredHead);
   if (conditional && selected) {
     let executable = false;
     if (eventTargets) {
@@ -10575,26 +10648,42 @@ function scheduledNeedAlternative(value: HpsgUtterance, link: HpsgUtteranceLink)
 
 /** A separate measured administration cannot collect a local
  * recurrence and its indication from before its own delimiter.
- * The Repeat may already own the cadence or still need that daughter. */
-function displacedRepeatIndication(prior: HpsgSynsem, next: HpsgSynsem, context: HpsgClauseContext): boolean {
+ * A Repeat or prohibition may already own the cadence or still need that daughter. */
+function displacedCadenceIndication(prior: HpsgSynsem, next: HpsgSynsem, context: HpsgClauseContext): boolean {
   const prn = next.valence.prn, span = prn?.sourceRange, method = next.head.method?.sourceRange;
   if (!span || !prn.enabled || prn.conditional || !method || span.end >= method.start ||
-      !immediateMeasuredAntecedent(prior) || !measuredAdministrationOwner(next)) return false;
+      !measuredAdministrationOwner(next)) return false;
+  const binding = measuredRepeatBinding(prior);
   const actions = prior.valence.instructionActions, first = next.valence.instructionActions?.[0];
-  // The lexical Repeat may still be the leftmost Action of
+  // The local head may still be the leftmost Action of
   // the second member, before its measured administration.
-  const repeat = first && first.span.end <= span.start ? first : actions?.[actions.length - 1];
-  if (!repeat || repeat.span.end > span.start || !repeatCadenceNominal(repeat) ||
-      !timedNominalRepeat(repeat) && !next.valence.temporal?.recurrenceRanges?.some(range =>
-        repeat.span.end <= range.start && range.end <= span.start)) return false;
+  const owner = first && first.span.end <= span.start ? first : actions?.[actions.length - 1];
+  if (!owner || owner.span.end > span.start) return false;
+  // An overt sequence closes the indication on its own side, even
+  // if the local interval or course follows the indication.
+  const overt = next.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then &&
+    !marker.implicit && span.end <= marker.sourceRange.start && marker.sourceRange.end <= method.start);
+  if (binding) {
+    if (!overt || selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner)) return false;
+  } else if (owner.polarity === AdvicePolarity.Negate) {
+    // A measured prohibition can select the same cadence and indication.
+    // Its temporal arguments cannot cross Then to an independent Method.
+    if (!overt || !prior.valence.instructionDirectives?.some(d => d.explicit &&
+        selectedActionOrigin(d.frame) === selectedActionOrigin(owner)) ||
+        !owner.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity)) return false;
+    if (!owner.args.some(isCadenceArgument) && !next.valence.temporal?.recurrenceRanges?.some(range =>
+        owner.span.end <= range.start && range.end <= span.start)) return false;
+  } else if (!immediateMeasuredAntecedent(prior) || !repeatCadenceNominal(owner) ||
+      !overt && !timedNominalRepeat(owner) && !next.valence.temporal?.recurrenceRanges?.some(range =>
+        owner.span.end <= range.start && range.end <= span.start)) return false;
   for (const token of context.tokens) {
     if (token.sourceStart >= method.start) break;
-    if (token.kind !== LexKind.Separator || token.sourceStart < repeat.span.end) continue;
+    if (token.kind !== LexKind.Separator || token.sourceStart < owner.span.end) continue;
     // A fresh clause can itself open with an indication.
     if (token.sourceEnd <= span.start) return false;
     if (token.sourceStart >= span.end && token.sourceEnd <= method.start) return true;
   }
-  return false;
+  return !!overt;
 }
 
 /** A bare digit plus the actual adjacent unowned meridiem is a Clock
@@ -10696,7 +10785,7 @@ function composeUtteranceDaughters(
           !successor.choice && weekdayClockBoundary(prior.synsem, successor.synsem,
             link.sourceRange, context.tokens) === false) return;
       if (!link.condition && link.implicit && !successor.choice && !prior.choice &&
-          successor.synsem.valence.prn && displacedRepeatIndication(prior.synsem, successor.synsem, context)) return;
+          successor.synsem.valence.prn && displacedCadenceIndication(prior.synsem, successor.synsem, context)) return;
       // An overt Clock that fills a repeated measured head cannot also
       // introduce an elided copy of its preceding dose. A separately
       // anchored second order keeps its own independent reading.
@@ -13475,6 +13564,18 @@ function join(
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  // An Amount selected as a withholding target cannot make the Hold
+  // a second administration. The adjunct relation checks the actual
+  // recipient and keeps nonmatching restrictions as advice.
+  if (connective.kind === "independent" && connective.implicit && !connective.condition &&
+      administered && next.synsem.valence.instructionActions?.length === 1) {
+    const hold = next.synsem.valence.instructionActions[0];
+    if (next.synsem.valence.instructionWithholding?.some(({ frame, target, requiresNegation, adviceOnly }) =>
+          !requiresNegation && !adviceOnly && target.clockWindow && target.dose &&
+          selectedActionOrigin(frame) === selectedActionOrigin(hold) &&
+          hold.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity === target.dose)))
+      return undefined;
+  }
   // Bind a local preparation to its independently measured consumer
   // before a shared adjunct makes the preparation a second recipient.
   if (administered && occurrence && next.synsem.head.method &&
@@ -13747,13 +13848,23 @@ function join(
   // A fronted treatment index licenses a phase boundary across a delimiter.
   // An overt conjunction instead joins administrations: each can have its
   // own onset, including an onset during its sibling's course.
-  const indexedStart = (connective.kind === "independent" ||
+  const indexedBoundary = (connective.kind === "independent" ||
       connective.kind === "coordination" && connective.implicit) && !connective.condition &&
     nextSchedule?.phaseStartReference === "treatment-day-start" &&
     nextSchedule.treatmentStartOffsetDays !== undefined && nextSchedule.treatmentStartOffsetDays > 0 &&
     next.synsem.valence.temporal?.independentPhaseOrigin && !next.synsem.valence.temporal.dayOnset &&
-    !prior.choice && !next.choice && prior.synsem.head.dose && next.synsem.head.dose && amount &&
-    prior.synsem.head.dose.attachmentClass !== "procedure" && next.synsem.head.dose.attachmentClass !== "procedure" &&
+    !prior.choice && !next.choice && prior.synsem.head.dose && prior.synsem.head.dose.attachmentClass !== "procedure";
+  // A fronted origin selects the measured successor across this
+  // delimiter. Its overt Method must take its own outstanding Amount
+  // before the boundary can be discharged as independent.
+  if (indexedBoundary && !next.synsem.head.dose && next.synsem.head.method &&
+      next.synsem.valence.instructionActions && frontedTreatmentIndex(memberSigns.get(next)!)) {
+    const owner = selectedMethodAction(next.synsem.valence.instructionActions, next.synsem.head.method);
+    if (owner?.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.span &&
+        arg.span.start >= next.sourceRange.end)) return;
+  }
+  const indexedStart = indexedBoundary && next.synsem.head.dose && amount &&
+    next.synsem.head.dose.attachmentClass !== "procedure" &&
     nextSchedule.sourceRanges?.some(range => range.start === next.sourceRange.start &&
       connective.sourceRange.end <= range.start && range.end <= amount.start);
   if ((civilPhase || pauseBoundary || followingCourse || adjustmentOrigin || timeReplacement || onsetContinuation || indexedStart) && connective.kind !== "sequence") {
@@ -14276,7 +14387,10 @@ function join(
         daughter.selectedScope === "administration" && daughter.values.indexOf(clock) >= 0));
   // Leave a possible ordinary day open until both daughters have all
   // their adjuncts. A late boundary still closes the Clock at utterance end.
-  if (sequential && separate && !replacement && hasAnchors(successor.synsem.head.schedule) &&
+  // A left-open predecessor can still take a fronted Course. Leave
+  // its cardinality to closeOrderedAdministrationPoints after scope
+  // attachment, or an inferred count can truncate a written duration.
+  if (!left.span.start && sequential && separate && !replacement && hasAnchors(successor.synsem.head.schedule) &&
       !orderedClockAndDaypart(predecessor, successor)) {
     const count = orderedPointCount(predecessor, successor);
     if (count !== undefined)
@@ -16997,27 +17111,26 @@ function openExteriorAfterPort(sign: HpsgSign, context: HpsgClauseContext): bool
  * member-dependent and referenced selections for the actual join.
  * Independent pending members expose Pending to administrations and
  * BeforeIndependent to licensed modifiers, never an open modifier slot. */
-function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation | undefined {
-  if (!isNativeUnificationContext(context.deps)) return;
+function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin {
   return {
     keys: overlapKeys,
     left(sign) {
-      const clock = clockPositionChoice(sign.synsem) ? UtteranceRole.ClockRecipient : 0;
-      if (sign.type === "connector-sign") {
-        const link = utteranceLink(sign);
-        return link && !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
-          !sign.synsem.valence.instructionActions?.length && !sign.synsem.cont.utterance
-          ? markerDomain(link) | UtteranceRole.Link | clock : undefined;
-      }
+      // Link, position and preparation readings are independent slots.
+      // A connector bearing another feature retains both readings.
+      const link = utteranceLink(sign);
+      const ports = (clockPositionChoice(sign.synsem) ? UtteranceRole.ClockRecipient : 0) |
+        (link ? markerDomain(link) | UtteranceRole.Link : 0) |
+        (preparationDayChoice(sign.synsem) ? UtteranceRole.PreparationUse : 0);
+      if (link && !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
+          !sign.synsem.valence.instructionActions?.length && !sign.synsem.cont.utterance) return ports;
       const body = sign.synsem.cont.utterance;
       if (body) {
         const direct = directRecipient(sign, false);
-        return UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
+        return ports | UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
           (direct ? 0 : UtteranceRole.AfterDistant) |
           (!direct || body.members[body.members.length - 1].daughters?.length ? UtteranceRole.AfterOpenExterior : 0) |
           (body.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
       }
-      if (preparationDayChoice(sign.synsem)) return;
       const recipient = administration(sign);
       let roles = recipient ? UtteranceRole.Pending | UtteranceRole.Juxtaposition |
         UtteranceRole.Terminal | UtteranceRole.Following : 0;
@@ -17028,25 +17141,27 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRela
         if (frontedMeasuredWarning(sign)) roles |= UtteranceRole.BeforeIndependent;
         if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
         // An open Method may still select an entire meal pattern.
-        if (!scopeOperand(sign)) return roles | clock;
+        if (!scopeOperand(sign)) return roles | ports;
         if (selectedDirectiveClosure(sign).closed) {
           roles |= requiresDistantRecipient(sign) ? UtteranceRole.BeforeDistant : UtteranceRole.BeforePhrase;
           roles |= frontedSlots(sign, !!sign.synsem.valence.instructionConditionAntecedents?.length);
         } else if (sign.type === "method-sign") roles |= UtteranceRole.BeforePhrase;
       }
-      return roles | clock;
+      return roles | ports;
     },
     right(sign) {
-      if (sign.synsem.cont.eventSyntax?.kind === "positions") return UtteranceRole.Following | UtteranceRole.Terminal;
+      const consumer = markedConsumer(sign) ? UtteranceRole.PreparationUse : 0;
+      if (sign.synsem.cont.eventSyntax?.kind === "positions")
+        return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
       const body = sign.synsem.cont.utterance;
       if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | pendingSlots(body.pending) |
           acceptedUtteranceLinks(sign, false) : 8 |
         UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
           (directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
-      const clock = clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0;
+      const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
-      if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | clock | delimiter;
-      let roles = acceptedUtteranceLinks(sign, false) | clock | delimiter;
+      if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
+      let roles = acceptedUtteranceLinks(sign, false) | recipient | delimiter;
       if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
         roles |= UtteranceRole.Juxtaposition;
       if (context.clinicalCache.explicitConjunction && proceduralOperand(sign)) roles |= UtteranceRole.Juxtaposition;
@@ -18618,8 +18733,9 @@ function sharedEventPositions(
 }
 
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
-export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { return {
+export function utterancePhraseRule(): HpsgNativePhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.utterance",
+  admission: "join",
   // Every branch requires a connector, an existing utterance, or an
   // administration daughter. Full closure, scope and pairing remain below.
   daughterKeys: [

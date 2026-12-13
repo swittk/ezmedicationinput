@@ -15,6 +15,7 @@ it("preserves wildcard, parent conjunction, and declaration order after a gramma
     const calls: string[] = [];
     type Context = { tokens: typeof tokens };
     const rule = (id: string, left?: HpsgType, right?: HpsgType): HpsgPhraseRule<Context> => ({
+      admission: "exhaustive" as const,
       id, left, right,
       combine(_context, first, second) {
         calls.push(id);
@@ -52,6 +53,7 @@ it("activates a declared value only when an actual matching daughter becomes ava
   const fixture = (count: number, lazy: boolean) => {
     const calls: string[] = [];
     const phraseRules: HpsgPhraseRule<Context>[] = [{
+      admission: "exhaustive" as const,
       id: "late-site", left: "method-sign", right: "event-modifier-sign",
       combine(_context, l, r) {
         calls.push("late-site");
@@ -60,17 +62,20 @@ it("activates a declared value only when an actual matching daughter becomes ava
       }
     }];
     for (let i = 0; i < count; i++) phraseRules.push({
+      admission: "exhaustive" as const,
       id: "inert-coding-" + i, left: "site-sign", right: "connector-sign",
       daughterKeys: [{ leftValue: { read: siteCode, equals: "inert-" + i } }],
       combine() { throw new Error("An incompatible declared feature cannot license this mother"); }
     });
     for (let i = 0; i < count; i++) phraseRules.push({
+      admission: "exhaustive" as const,
       id: "inert-right-" + i, left: "site-sign", right: "connector-sign",
       daughterKeys: [{ leftValue: { read: siteCode, equals: "compatible" },
         rightValue: { read: target, equals: "procedure" } }],
       combine() { throw new Error("Both necessary values must be present"); }
     });
     for (let i = 0; i < 2; i++) phraseRules.push({
+      admission: "exhaustive" as const,
       id: "compatible-" + i, left: "site-sign", right: "connector-sign",
       daughterKeys: [{ leftValue: { read: siteCode, equals: "compatible" },
         ...(i ? { rightValue: { read: target, equals: "administration" } } : {}) }],
@@ -117,6 +122,7 @@ it("opens many late value demands from their reached entries without sweeping th
       left.push(lexicalSign({ type: "site-sign", rule: "distinct-live-values",
         tokens: [tokens[0]], synsem, score: 1 }));
       rules.push({
+        admission: "exhaustive" as const,
         id: "accept-" + value, left: "site-sign", right: "connector-sign",
         daughterKeys: [{ leftValue: { read: actualValue, equals: value } }],
         combine(_ctx, sign) {
@@ -165,6 +171,7 @@ it("refines actual daughters before joining and preserves the order of surviving
     };
     const side = (s: ReturnType<typeof lexicalSign>) => coordinates.get(s)! % 2;
     const rule: HpsgPhraseRule<Context> = {
+      admission: "exhaustive" as const,
       id: "region-compatible", left: "site-sign", right: "site-sign", daughterKeys: [{}, {}],
       combine(_ctx, l, r) {
         offers++;
@@ -187,6 +194,7 @@ it("refines actual daughters before joining and preserves the order of surviving
     parseHpsgChart({ tokens }, {
       lexicalRules: [{ id: "region", type: "sign", match: (_ctx, i) => members[i] }],
       phraseRules: [rule, {
+        admission: "exhaustive" as const,
         id: "next-rule", left: "site-sign", right: "site-sign",
         combine(_ctx, l, r) {
           calls.push("next-" + coordinates.get(l) + "-" + coordinates.get(r));
@@ -222,6 +230,7 @@ it("joins the two sides of an unparsed interval through the actual binding", () 
         });
       } }],
       phraseRules: [{
+        admission: "exhaustive" as const,
         id: "across", acrossUnparsed: true,
         daughterRelation(_, gaps) {
           expect(gaps?.get(1)).toBe(2);
@@ -257,9 +266,11 @@ it("delivers one correlated posting for overlapping alternatives of the same rul
     lexicalRules: [{ id: "operand", type: "sign", match: (ctx, at) =>
       [lexicalSign({ type: "sign", rule: "operand", tokens: [ctx.tokens[at]], synsem: emptySynsem() })] }],
     phraseRules: [{
+      admission: "exhaustive" as const,
       id: "union", daughterKeys: Array.from({ length: 80 }, () => ({ ...shared })),
       combine() { calls.push("union"); return undefined; }
     }, {
+      admission: "exhaustive" as const,
       id: "disjoint", daughterKeys: [{ left: shared.left, right: shared.left }, { left: shared.right, right: shared.right }],
       combine() { calls.push("disjoint"); return undefined; }
     }]
@@ -286,6 +297,7 @@ it("requires both observed values to belong to the same alternative", () => {
         return lexicalSign({ type: "site-sign", tokens: [ctx.tokens[at]], rule: "region", synsem });
       }) }],
     phraseRules: [{
+      admission: "exhaustive" as const,
       id: "binding", left: "site-sign", right: "site-sign", daughterKeys: keys,
       combine(_, left, right) { calls.push(left.synsem.valence.site!.text + "/" + right.synsem.valence.site!.text); return undefined; }
     }]
@@ -304,6 +316,7 @@ it("resolves exact valence requests by owner in either agenda direction", () => 
     let comparisons = 0;
     const id = (s: ReturnType<typeof lexicalSign>) => Number(s.synsem.valence.site!.text);
     const select = (label: string): HpsgPhraseRule<Context> => ({
+      admission: "exhaustive" as const,
       id: label, left: "site-sign", right: "site-sign",
       selectedDaughters(_, s) {
         const start = 2 - owner;
@@ -334,5 +347,36 @@ it("resolves exact valence requests by owner in either agenda direction", () => 
     for (const i of entries) if (i % 2 === 0) expected.push("first" + i + "/" + i, "second" + i + "/" + i);
     expect(calls).toEqual(expected);
     expect(comparisons).toBeLessThanOrEqual(4 * n);
+  }
+});
+
+it("projects each adjacent or separated boundary once and admits a later phrase at that boundary", () => {
+  for (const gap of [false, true]) {
+    const tokens = tokenize(gap ? "alpha gap beta gamma" : "alpha beta gamma");
+    const calls: string[] = [];
+    const middle = gap ? 2 : 1;
+    let comparisons = 0;
+    const rule = (acrossUnparsed: boolean): HpsgPhraseRule<{ tokens: typeof tokens }> => ({
+      admission: "exhaustive" as const,
+      id: acrossUnparsed ? "gap" : "adjacent", left: "site-sign", right: "site-sign", acrossUnparsed: acrossUnparsed || undefined,
+      daughterRelation: () => ({
+        left: sign => sign.span.end, right: sign => sign.span.start,
+        admits(a, b) { comparisons++; return Number(a) + Number(acrossUnparsed) === b; }
+      }),
+      combine(_, left, right) {
+        calls.push(left.span.start + "-" + right.span.end);
+        if (left.span.start === middle)
+          return lexicalSign({ type: "site-sign", tokens: [...left.tokens, ...right.tokens],
+            rule: "combined", synsem: emptySynsem() });
+      }
+    });
+    parseHpsgChart({ tokens }, {
+      lexicalRules: [{ id: "atom", type: "site-sign", match: (ctx, at) =>
+        gap && at === 1 ? [] : [lexicalSign({ type: "site-sign", tokens: [ctx.tokens[at]],
+          rule: "atom", synsem: emptySynsem() })] }],
+      phraseRules: [rule(false), rule(true)]
+    });
+    expect(calls).toEqual(["0-" + (middle + 1), middle + "-" + tokens.length, "0-" + tokens.length]);
+    expect(comparisons).toBe(calls.length);
   }
 });

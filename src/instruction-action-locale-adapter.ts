@@ -940,11 +940,12 @@ export function qualifiedConditionTime(
     qualifier: localeRealizationProfile(locale).tokenSeparator ? qualifier.trim() : qualifier };
 }
 
-/** An undefined remainder requires the whole Time. An empty remainder means
- * the guard already covers it. Otherwise only the independent qualifier is missing. */
-export function conditionTimeRemainder(
+/** Locate the selected Time suffix so a predicate can realize its own
+ * aspect first. An absent match needs the whole Time, a matched suffix
+ * can still need a separate qualifier. */
+export function conditionTimeSuffix(
   wording: string, selected: AdviceArgument, locale: string, whole = false, sourceLocale = locale
-): string | undefined {
+): { start: number; remainder: string } | undefined {
   const context = suppliedTimeContext(wording, locale);
   const { tokens, limit } = context;
   for (let i = 0; i < limit && (!whole || i === 0); i++) {
@@ -953,8 +954,9 @@ export function conditionTimeRemainder(
     const point = qualifiedConditionTime(selected, sourceLocale, locale);
     const retained = point ?? selectedTimeQualifier(selected, locale) ?? coveredClockPrefix(selected, locale);
     const qualifier = typeof retained === "string" ? retained : retained?.qualifier;
-    if (end === limit) return qualifier ?? "";
-    if (qualifier && wording.slice(tokens[end].sourceStart, tokens[limit - 1].sourceEnd) === (point ? qualifier.trim() : qualifier)) return "";
+    if (end === limit) return { start: tokens[i].sourceStart, remainder: qualifier ?? "" };
+    if (qualifier && wording.slice(tokens[end].sourceStart, tokens[limit - 1].sourceEnd) === (point ? qualifier.trim() : qualifier))
+      return { start: tokens[i].sourceStart, remainder: "" };
   }
   return undefined;
 }

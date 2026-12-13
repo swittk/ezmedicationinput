@@ -7,7 +7,7 @@ import {
 } from "./quantity-lexicon";
 export {
   quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
-  compoundDoseUnitAt, directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount
+  compoundDoseUnitAt, compoundDoseUnitsForHead, directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
 import { hasRegisteredConceptRolePrefix, listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -128,6 +128,9 @@ export interface HpsgClauseContext {
     prnNominalLookahead?: Map<number, HpsgSign[]>;
     /** Route ownership is shared by chart admission and adjacent lexical consumers. */
     routeLookahead?: Map<number, HpsgSign[]>;
+    /** Non-head positions of routes already observed, including compound aliases. */
+    routeInterior?: Set<number>;
+    dateByStart?: Map<number, MedicationDateListMatch>;
     /** Prefix inventory of this parse's caller-registered route aliases. */
     customRoutePrefixes?: Readonly<Record<string, true>>;
     /** Product signs requested early by a competing instruction head. */
@@ -226,6 +229,8 @@ export interface HpsgClauseContext {
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;
+    /** Nearest preceding temporal governor at each visited token boundary. */
+    conditionGovernors?: ({ index: number; relation: AdviceRelation } | undefined)[];
     /** Tokens owned by a complete medication range, dimensional quantity or cumulative limit.
      * Numeric, site and advice fallbacks must not detach its daughters. */
     quantityTokenIndices?: Set<number>;
@@ -262,6 +267,18 @@ export function isMedicationGuardMarker(context: HpsgClauseContext, start: numbe
 
 export function startsMedicationGuard(context: HpsgClauseContext, start: number): boolean {
   return clinicalConditionMarkerOwners(context, start)[0] === start;
+}
+
+/** The lexical and exclusion rules select the first reading at this
+ * source position. Other dates at the same position remain in dateSpans. */
+export function contextDateAt(context: HpsgClauseContext, start: number): MedicationDateListMatch | undefined {
+  if (!context.dateSpans.length) return;
+  let dates = context.clinicalCache.dateByStart;
+  if (!dates) {
+    dates = context.clinicalCache.dateByStart = new Map();
+    for (const date of context.dateSpans) if (!dates.has(date.start)) dates.set(date.start, date);
+  }
+  return dates.get(start);
 }
 
 export function sourceRangeOverlapsContextDate(

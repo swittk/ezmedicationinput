@@ -38,6 +38,7 @@ import { clockChoicesCoverWording, realizeMedicationMeasurement, retainedMedicat
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
+import { localizedValue } from "../localization";
 import { resolveCompletePrnWording, resolveWholePrnSymptom } from "../prn";
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
@@ -349,6 +350,20 @@ function sameStateDetail(
   a: Extract<MedicationCondition, { kind: "state" }>, b: typeof a,
   state: ComparisonState | undefined, path: string
 ): boolean {
+  // A shared state label can omit the count, its medication and a
+  // qualifier such as "consecutive". These determine when the state holds.
+  if (a.wording?.quantity || b.wording?.quantity) {
+    if (!a.wording?.quantity || !b.wording?.quantity || a.wording.conceptId !== b.wording.conceptId ||
+        !sameArgumentQuantity(a.wording.quantity, b.wording.quantity, state,
+          comparisonPath(state, path, "wording.quantity"))) return false;
+    const qualifiers = (wording: AdviceArgument) => {
+      const values: string[] = [];
+      for (const part of wording.components ?? []) if (part.role === "qualifier")
+        values.push(part.coding?.code ? codedIdentity(part.coding) : part.text);
+      return values;
+    };
+    if (!sameSet(qualifiers(a.wording), qualifiers(b.wording))) return false;
+  }
   if ((a.wording?.measurement || b.wording?.measurement) &&
       !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
         comparisonPath(state, path, "wording.measurement"))) return false;
@@ -369,6 +384,18 @@ function sameStateDetail(
         first.site?.nominalModifiers?.length || second.site?.nominalModifiers?.length ||
         first.site?.restrictions?.length || second.site?.restrictions?.length)
       return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+  }
+  // Check selected labels even when the shared observation text is
+  // identical. A regional label can supply the base locale and vice versa.
+  const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
+  if (firstLabels && secondLabels && state?.policy.unknownContent !== "ignore") {
+    for (const locale of new Set([...Object.keys(firstLabels), ...Object.keys(secondLabels)])) {
+      const label = localizedValue(firstLabels, locale), translated = localizedValue(secondLabels, locale);
+      if (!label || !translated || translated === label) continue;
+      const known = resolveWholePrnSymptom(label);
+      if (!known?.text || known.text !== resolveWholePrnSymptom(translated)?.text)
+        return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+    }
   }
   if (state?.policy.unknownContent !== "indeterminate" || a.text === b.text) return true;
   const names = (x: typeof a, value: string | undefined) => {

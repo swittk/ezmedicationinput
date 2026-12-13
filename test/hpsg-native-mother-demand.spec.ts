@@ -13,6 +13,7 @@ function selected(mode: "eager" | "qualified" | "reopen") {
   const low = make(0, 2, 3, "ordinary", 1), high = make(0, 2, 4, "owned", 4);
   const offered: string[] = [], materialized: string[] = [];
   const join = (value: typeof low): HpsgPhraseRule<Context> => ({
+    admission: "exhaustive" as const,
     id: value.evidence[0].rule,
     combine(_context, left, right, accept) {
       if (left !== a || right !== b) return;

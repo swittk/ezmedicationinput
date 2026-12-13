@@ -105,6 +105,12 @@ for (const definition of COMPOUND_DOSE_UNITS) {
   compoundDoseUnitsByHead.set(definition.head, definitions);
 }
 
+/** Bare contextual readings and explicit compounds draw from the same
+ * head inventory in declaration order. */
+export function compoundDoseUnitsForHead(head: string) {
+  return compoundDoseUnitsByHead.get(head);
+}
+
 /** Explicit compound medication units share one declared lexical span. Context-
  * licensed bare units remain the responsibility of their admitting construction.
  * A selecting construction may expose the final word before its attached complement. */
@@ -117,7 +123,7 @@ export function compoundDoseUnitAt(
     const declared = declaredDoseUnitAt(context, start, false);
     if (declared) return declared;
   }
-  const definitions = compoundDoseUnitsByHead.get(normalizeTokenLower(context.tokens[start]));
+  const definitions = compoundDoseUnitsForHead(normalizeTokenLower(context.tokens[start]));
   if (!definitions) return undefined;
   for (const definition of definitions) {
     // A unit homograph can close a method's numeric argument. Its verb

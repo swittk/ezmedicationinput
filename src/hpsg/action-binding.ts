@@ -1,5 +1,5 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
-import { localAsNeededLabels } from "../locale-realization";
+import { localAsNeededLabels, recurringEventLabels } from "../locale-realization";
 import { defaultSymptomForWording } from "../symptom-terminology";
 import { repeatAccompaniment, repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
@@ -704,7 +704,7 @@ export function selectedActionAdjunctDaughters(
     // A Repeat can retain a lexical PRN even under negation. This
     // selects its local adjunct without authorizing a medication dose.
     const localNeed = references?.length || owner.predicate.semanticClass === "repeat" ||
-      owner.polarity !== AdvicePolarity.Negate && !owner.modality;
+      (owner.polarity !== AdvicePolarity.Negate || owner.polaritySource === "shared") && !owner.modality;
     // A medication occurrence ceiling after a completed Repeat limits
     // the administered dose. It cannot be a second Time on the procedure.
     const localCalendar = cadences?.length && prn?.enabled;
@@ -3944,6 +3944,17 @@ function measuredComplementDose(
   }) ? dose : undefined;
 }
 
+/** The recurring marker and its nominal are a single Time on an
+ * instruction. Neither component alone conveys the recurrence. */
+export function recurringInstructionTime(event: HpsgEventSelection): AdviceArgument | undefined {
+  const part = event.daughters.length === 1 && event.daughters[0];
+  if (!part || !part.recurring || part.relation || part.quantity || part.unresolved ||
+      !part.nominal.event) return;
+  const code = part.nominal.event.timing;
+  return { role: AdviceArgumentRole.Time, text: event.sourceText, span: event.source,
+    normalized: code, authoredPhrase: true, i18n: recurringEventLabels(code) };
+}
+
 /** The selected action and event nominal may name the same Time with its
  * declared event value or concept label. Preserve that actual action reading
  * when both daughters identify the exact same nominal occurrence. */
@@ -4014,6 +4025,10 @@ function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): 
       if (recurring) {
         if (recurring !== argument) changed = true;
         return recurring;
+      }
+      if (frame.polarity === AdvicePolarity.Negate) {
+        const time = recurringInstructionTime(event);
+        if (time) { changed = true; return time; }
       }
     }
     const existing = frame.args.find(value => value.role === AdviceArgumentRole.Time && value.span &&

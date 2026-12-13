@@ -58,7 +58,6 @@ import {
   BODY_SITE_PARTITIVE_HEADS,
   CLOCK_LEAD_TOKENS,
   EVENT_PREPOSITIONS,
-  COMPOUND_DOSE_UNITS,
   COMPACT_LIST_SEPARATORS,
   INSTRUCTION_LEADING_SEPARATORS,
   HARD_SEGMENT_BOUNDARY_TOKENS,
@@ -129,7 +128,7 @@ import {
   lexicalRule,
   maximumConstituentAt,
   medicationAmountAt, directDoseUnitAfter,
-  compoundDoseUnitAt,
+  compoundDoseUnitAt, compoundDoseUnitsForHead,
   normalizeTokenLower,
   parseClockToken,
   plainClinicalNumberAt,
@@ -862,7 +861,16 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
     }
     // Preserve longest-first order for chart seeding and adjacent callers.
     if (signs.length > 1) signs.reverse();
-    if (exactEnd === undefined) (context.clinicalCache.routeLookahead ??= new Map()).set(start, signs);
+    if (exactEnd === undefined) {
+      (context.clinicalCache.routeLookahead ??= new Map()).set(start, signs);
+      // Readings are prefixes of the same token sequence, longest first.
+      // Only an observed complete route can own internal positions.
+      const span = signs[0]?.span;
+      if (span && span.end > span.start + 1) {
+        const interior = context.clinicalCache.routeInterior ??= new Set<number>();
+        for (let i = span.start + 1; i < span.end; i++) interior.add(i);
+      }
+    }
     return signs;
   });
 }
@@ -1174,6 +1182,8 @@ function matchCompoundDoseUnit(
 ): UnitMatch | undefined {
   const explicit = compoundDoseUnitAt(context, start);
   if (explicit) return { unit: explicit.unit, tokens: context.tokens.slice(start, explicit.end) };
+  const candidates = compoundDoseUnitsForHead(lower);
+  if (!candidates) return undefined;
   const MAX_SITE_CONTEXT_TOKENS = 3;
   const hasSiteMeaning = (lowerValue: string | undefined): boolean => Boolean(
     lowerValue &&
@@ -1264,10 +1274,7 @@ function matchCompoundDoseUnit(
     }
     return false;
   };
-  for (const compound of COMPOUND_DOSE_UNITS) {
-    if (compound.head !== lower) {
-      continue;
-    }
+  for (const compound of candidates) {
     if (
       (compound.requiresSiteContext && matchesSiteContext()) ||
       (compound.requiresProductContext && matchesProductContext())

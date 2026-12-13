@@ -144,6 +144,7 @@ import {
   isClockLikeLower,
   isPunctuation,
   lexicalRule,
+  contextDateAt,
   normalizeTokenLower,
   precedingMethodDurationAt,
   rangeFromTokens,
@@ -1096,6 +1097,11 @@ export function closedCadenceNominalEnd(context: QuantityLexicalContext, start: 
   return nominal && !nominal.unresolved && nominal.eventStart === undefined ? nominal.end : undefined;
 }
 
+/** Both readings supply the postposed frequency of a conditional dose. */
+export function hasCadenceOrOccurrenceLimit(context: QuantityLexicalContext, start: number): boolean {
+  return closedCadenceNominalEnd(context, start) !== undefined || !!maximumOccurrenceAt(context, start);
+}
+
 function unresolvedEventCadenceHead(
   context: HpsgClauseContext, start: number, eventStart: number, rule: string
 ): HpsgSign {
@@ -1261,7 +1267,7 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     // A full quantity noun disambiguates a numeric range from a date.
     if (!first || context.clinicalCache.maximumRangeTokenIndices?.has(first.index)) return [];
-    const match = context.dateSpans.find((span) => span.start === first.sourceStart);
+    const match = contextDateAt(context, first.sourceStart);
     if (!match || match.unresolved && !match.explicitLead) return [];
 
     const members: Token[] = [];

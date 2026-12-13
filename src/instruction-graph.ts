@@ -30,7 +30,7 @@ import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { scanSurfaceTokens } from "./lexer/surface";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
-import { PRODUCT_FORM_HINTS } from "./maps";
+import { PRODUCT_FORM_HINTS, routeCodeFromCodings } from "./maps";
 import { conditionFindingSelection } from "./prn";
 import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedValue, type CourseLanguage } from "./localization";
@@ -57,7 +57,7 @@ import {
   instructionFrameMaterialRelation,
   instructionActionDefinitionForRealization,
   hasRelativeActivityRealization,
-  conditionTimeRemainder,
+  conditionTimeSuffix,
   qualifiedConditionTime,
   realizeTimeArgument, typedClockWordingCovered, retainedTimeNeedsSpace,
   realizeArgumentRelationAlternatives,
@@ -1800,7 +1800,12 @@ const DEFAULT_ACTION_REALIZER = (
 
   const mannerFollowsTime = c.selectedTime?.quantity && c.selectedTime.span && c.selectedManner?.span &&
     c.selectedManner.span.start >= c.selectedTime.span.end;
-  let text = appendLocale(c.label, object);
+  // A coded Route qualifies the administration. Keep its Amount and
+  // cadence together and leave a direct product in the nominal slot.
+  const route = amount && object && !container && objectArg?.role === AdviceArgumentRole.Object &&
+    !objectArg.relation && objectArg.coding && c.definition?.verbRouteHint &&
+    routeCodeFromCodings([objectArg.coding]) === c.definition.verbRouteHint;
+  let text = route ? c.label : appendLocale(c.label, object);
   if (recipient && c.theme)
     text = appendLocale(text, joinLocalizedTokens(c.locale, [localizeAdviceRelation(recipient, c.locale) ?? recipient, c.theme]));
   text = appendQuantity(text, amount);
@@ -1826,6 +1831,7 @@ const DEFAULT_ACTION_REALIZER = (
   const realizedTime = realizeTimeArgument(c);
   text = c.selectedTime?.quantity && isAuthoredMeasuredTime(c.selectedTime)
     ? appendQuantity(text, realizedTime) : appendLocale(text, realizedTime);
+  if (route) text = appendLocale(text, object);
   if (mannerFollowsTime) text = appendQuantity(text, c.manner);
   text = appendLocale(text, defaultActionAccompaniment(c, relationTargetArg));
   if (selected.additionalAccompaniments) for (const arg of selected.additionalAccompaniments)
@@ -2953,7 +2959,7 @@ function selectedConditionCoversRelationSource(
     const boundary = selected.span.end - span.start;
     const predicate = conditionRelationBody(text.slice(0, boundary), relation.kind);
     return Boolean(predicate && selectedConditionCoversBody(selected, predicate, sourceLocale) &&
-      conditionTimeRemainder(text.slice(boundary), timing, sourceLocale, true) === "");
+      conditionTimeSuffix(text.slice(boundary), timing, sourceLocale, true)?.remainder === "");
   }
   if (!timing?.text || !timing.span || !span || selected.span.end > timing.span.start ||
       timing.span.end > span.end || span.end - span.start !== text.length ||
@@ -3448,7 +3454,7 @@ function guardTimeRemainder(
   if (!timing || !wording) return undefined;
   if (timing.span && relation.span && wording === relation.text &&
       timing.span.start >= relation.span.start && timing.span.end <= relation.span.end) return "";
-  return conditionTimeRemainder(wording, timing, locale, false, sourceLocale);
+  return conditionTimeSuffix(wording, timing, locale, false, sourceLocale)?.remainder;
 }
 
 // A relation can carry a different language from the graph default.
@@ -3528,7 +3534,7 @@ function localizeConditionRelationText(
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
   if (predicate) {
-    const missingTime = timing && (conditionTimeRemainder(predicate, timing, targetLocale, false, sourceLocale) ??
+    const missingTime = timing && (conditionTimeSuffix(predicate, timing, targetLocale, false, sourceLocale)?.remainder ??
       realizeConditionTiming(timing, sourceLocale, targetLocale));
     const body = missingTime ? joinLocalizedTokens(targetLocale, [predicate, missingTime]) : predicate;
     const lead = relation.restrictive && relation.kind === AdviceRelation.If
@@ -3896,11 +3902,20 @@ function selectedInlineConditionBody(
         // Preserve any qualifier already attached to the inline label,
         // otherwise use the wording supplied on the selected condition.
         const leaf = condition && !("operator" in condition) ? condition : undefined;
-        if (leaf?.aspect === "worsens" && !leaf.measurement) {
+        if (leaf?.aspect && !leaf.measurement) {
           const adapter = getInstructionActionLocaleAdapter(targetLocale);
-          if (adapter.parseConditionWorsening?.(selected)) return selected;
-          const qualified = adapter.renderConditionWorsening?.(selected);
-          if (qualified) return qualified;
+          // The localized label can already include both the aspect and
+          // the selected Time. Test the finding independently of its suffix.
+          const timing = relation.conditionTiming;
+          const suffix = timing && conditionTimeSuffix(selected, timing, targetLocale, false, sourceLocale);
+          const body = suffix?.start ? selected.slice(0, suffix.start).trim() : selected;
+          const persists = leaf.aspect === "persists";
+          if (persists ? adapter.parseConditionPersistence(body).persists : adapter.parseConditionWorsening?.(body))
+            return selected;
+          const qualified = persists ? adapter.renderConditionBody(body, undefined, true)
+            : adapter.renderConditionWorsening?.(body);
+          if (qualified) return suffix?.start
+            ? joinLocalizedTokens(targetLocale, [qualified, selected.slice(suffix.start)]) : qualified;
           // Preserve the selected qualification even if only the source
           // language can express the deterioration.
           const source = conditionRelationBody(relation.text ?? "", relation.kind) ??
@@ -4417,10 +4432,11 @@ function collectGraphInstructionOwnership(
     // A repeated literal has no unique substring match. The graph already
     // owns its exact spans. Account for each verbatim row at most once;
     // unmatched or translated rows still supply their own wording.
+    // A registered renderer may still join distinct nodes. Registering
+    // one does not turn a verbatim row into a new authored occurrence.
     const text = instruction.text;
     if (!binding.range && !actionIndices.length && !instruction.frames?.length &&
-        !instruction.coding && text && graph.opaqueSpans?.length && !localizedValue(instruction.i18n, locale) &&
-        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks()) {
+        !instruction.coding && text && graph.opaqueSpans?.length && !localizedValue(instruction.i18n, locale)) {
       if (!opaqueRows) {
         opaqueRows = new Map();
         for (const span of graph.opaqueSpans) {
@@ -5597,8 +5613,7 @@ function realizeInstructionGraphInternal(
       // Only a complete source occurrence in the agreed course can
       // be shared. A local fragment or a supplied row remains independent.
       const opaqueOccurrence = options?.displayedWarnings?.authoredSource === graph.sourceText &&
-        graph.sourceText.slice(opaque.start, opaque.end) === opaque.text &&
-        !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks()
+        graph.sourceText.slice(opaque.start, opaque.end) === opaque.text
         ? "opaque:" + opaque.start + ":" + opaque.end : undefined;
       if (!directRanges?.length) {
         const text = opaque.text.trim();

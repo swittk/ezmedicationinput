@@ -39,10 +39,10 @@ import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { doseAllocationForTargets } from "../body-site-target";
-import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgPhraseRule, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
+import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure } from "./unification";
-import { generalEventOperandClosed } from "./constructions";
+import { procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
+import { constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
   cycleScheduleRule,
@@ -407,7 +407,11 @@ function markNativeLexicalFamily(lexicalRules: HpsgGrammar<HpsgClauseContext>["l
   if (!nativeLexicalFamilies.has(lexicalRules)) nativeLexicalFamilies.set(lexicalRules, lexicalRules.slice());
 }
 
-function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
+interface ClauseGrammar extends HpsgGrammar<HpsgClauseContext> {
+  phraseRules: HpsgNativePhraseRule<HpsgClauseContext>[];
+}
+
+function buildGrammar(context: HpsgClauseContext): ClauseGrammar {
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
   const source = context.state.input;
@@ -512,8 +516,9 @@ function tokenSpanForSource(
   return context.tokens[low]?.sourceEnd === source.end ? { start, end: low + 1 } : undefined;
 }
 
-const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.selected-amount-daughter",
+  admission: "selected",
   daughterRelation() {
     // One owner requests the interval. Only an open Amount selected
     // by that same Action can fill it, including transfers.
@@ -597,8 +602,28 @@ function selectedScheduleOperand(daughter: HpsgSign) {
   return true;
 }
 
-const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.selected-schedule-daughter",
+  admission: "selected",
+  daughterRelation() {
+    // Nominations select exact interior token intervals. Several
+    // omissions can start at the same token but have different owners.
+    type Slots = NonNullable<HpsgSign["selectedScheduleDaughters"]>;
+    return {
+      left: owner => owner.selectedScheduleDaughters ?? [],
+      right: daughter => daughter.span,
+      keys(term, left, emit) {
+        if (left) {
+          for (const slot of term as Slots) if (slot.role === "administration-schedule") emit(slot.span.start);
+        } else emit((term as HpsgSign["span"]).start);
+      },
+      admits(owner, target) {
+        const span = target as HpsgSign["span"];
+        return (owner as Slots).some(slot => slot.role === "administration-schedule" &&
+          slot.span.start === span.start && slot.span.end === span.end);
+      }
+    };
+  },
   daughterKeys: [{ right: selectedScheduleOperand }],
   selectedDaughters(_context, owner) {
     // This construction fills a hole inside the current owner. A
@@ -637,8 +662,20 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
 
 /** A complete authored fragment can retain an unfinished condition as opaque
  * source. The actual terminal delimiter closes an utterance, not a dose guard. */
-const CONDITION_FRAGMENT_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+const CONDITION_FRAGMENT_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.condition-fragment",
+  admission: "join",
+  daughterRelation(context) {
+    // Only the actual terminal delimiter closes the initial predicate.
+    return {
+      left: sign => !sign.span.start && sign.synsem.valence.instructionCondition?.predicate &&
+        !sign.synsem.valence.instructionCondition.alternative ? sign.span.end : -1,
+      right: sign => sign.span.end === context.limit && sign.tokens.length === 1 &&
+        /^[,;:.!?]$/u.test(sign.tokens[0].original) ? sign.span.start : -1,
+      keys(split, _, emit) { if (split !== -1) emit(split); },
+      admits: (left, right) => left !== -1 && left === right
+    };
+  },
   right: "connector-sign",
   daughterKeys: [{ left: sign => Boolean(sign.synsem.valence.instructionCondition?.predicate) }],
   combine(context, condition, boundary) {
@@ -700,14 +737,15 @@ function fragmentRole(sign: HpsgSign): FragmentRole {
   return isClosedDiscourseAdjunct(sign) ? FragmentRole.ClosedScope : FragmentRole.Ordinary;
 }
 
-const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+const PARTIAL_CLAUSE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.partial-clause",
+  admission: "join",
   acrossUnparsed: true,
   daughterRelation(context, gaps) {
     const blocked = new Set<number>();
     if (gaps) for (const [start, end] of gaps)
       if (!permitsPartialClause(context, start, end)) blocked.add(start);
-    const fragments: HpsgDaughterRelation = {
+    const fragments = {
       left(sign) {
         const role = fragmentRole(sign);
         return role === FragmentRole.Ordinary && blocked.has(sign.span.end) ? FragmentRole.RequiresScope : role;
@@ -717,9 +755,9 @@ const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
         return left !== FragmentRole.Unavailable && right !== FragmentRole.Unavailable &&
           (left !== FragmentRole.RequiresScope || right === FragmentRole.ClosedScope);
       }
-    };
+    } satisfies HpsgDaughterRelation;
     const directive = directiveDaughterRelation(context);
-    return directive ? [fragments, directive, amountDaughterRelation()] : fragments;
+    return directive ? [fragments, directive, amountDaughterRelation()] as const : fragments;
   },
   combine(context, left, right, acceptMother) {
     // Gap membership and closure are certified on the actual typed posting.
@@ -736,8 +774,25 @@ const PARTIAL_CLAUSE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
  * Retain the unresolved bound without turning its quantity into an administration
  * dose, its duration into a course, or either daughter into an inferred rate.
  */
-const MAXIMUM_BOUND_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+const MAXIMUM_BOUND_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.maximum-bound",
+  admission: "join",
+  daughterRelation() {
+    // A maximum selects a single measured quantity with an optional
+    // trailing duration. The lexical limit and unit remain on their signs.
+    return {
+      left: sign => sign.synsem.valence.maximumBound ? sign.span.end : -1,
+      right(sign) {
+        const { head, valence } = sign.synsem, temporal = valence.temporal;
+        return head.dose?.unit && !head.method && !head.route && !valence.site && !valence.prn &&
+          !valence.instructions?.length && !valence.instructionActions?.length &&
+          temporal?.doseRanges?.length === 1 && (temporal.durations?.length ?? 0) <= 1 &&
+          temporal.doseRanges[0].start === sign.tokens[0]?.sourceStart ? sign.span.start : -1;
+      },
+      keys(split, _, emit) { if (split !== -1) emit(split); },
+      admits: (left, right) => left !== -1 && left === right
+    };
+  },
   daughterKeys: [{ left: sign => Boolean(sign.synsem.valence.maximumBound),
     right: sign => Boolean(sign.synsem.head.dose?.unit) }],
   combine(context, left, right) {
@@ -8570,11 +8625,40 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (anchor && token.sourceEnd === anchor.end) boundaries[i + 1] = 1;
       body[i] = part;
     }
+    const prior = new WeakMap<HpsgSign, HpsgSign[]>();
     const owns = lexicalClosure.completedNativeRoot?.(context);
     return {
       compareRoots: membership.scope && owns ? (left: HpsgSign, right: HpsgSign) => Number(owns(left)) - Number(owns(right)) : undefined,
       admitsDaughters(left: HpsgSign, right: HpsgSign) {
         if (membership.shadowed?.has(left) || membership.shadowed?.has(right)) return false;
+        if (membership.directiveBody) {
+          const marker = left.synsem.cont.coordinationMarker;
+          if (marker && !marker.implicit && marker.sourceRange) {
+            // These are unmeasured Actions, with neither a clock nor a
+            // preparation to discharge a second independent connector.
+            const incoming = right.synsem.cont.coordinationMarker;
+            if (incoming?.sourceRange && !incoming.implicit && marker.sourceRange.end <= incoming.sourceRange.start &&
+                !left.synsem.head.schedule && !right.synsem.head.schedule &&
+                !left.synsem.head.dose && !right.synsem.head.dose &&
+                !left.synsem.valence.temporal && !right.synsem.valence.temporal) return false;
+            // A whole local Action need not reattach the prefix's linker.
+            // Partial Method + Site derivations can select a different
+            // argument under it, so their original markers stay live.
+            if (left.type === "connector-sign") {
+              const i = body[right.span.start], actions = right.synsem.valence.instructionActions;
+              if (i > 0 && right.span.end === memberEnd[i] && actions?.length === 1 &&
+                  membership.separators[i - 1].sourceRange?.start === marker.sourceRange.start &&
+                  membership.separators[i - 1].sourceRange?.end === marker.sourceRange.end &&
+                  right.tokens[0].sourceStart === membership.members[i].span.start &&
+                  !right.synsem.head.schedule && !right.synsem.head.dose && !incoming &&
+                  selectedActionOrigin(actions[0]) === membership.members[i] &&
+                  selectedDirectiveClosure(right).closed) return false;
+            }
+          }
+        }
+        if (!membership.scope && !membership.directiveBody && !context.clinicalCache.procedureSpans &&
+            !left.span.start && left.synsem.valence.site &&
+            right.type === "connector-sign" && retainedSitePrefix(left, right, membership, prior)) return false;
         const scope = membership.scope, predicate = left.synsem.valence.instructionCondition;
         if (!scope || !predicate || left.span.start ||
             predicate.sourceStart !== scope.sourceStart || predicate.sourceEnd < scope.sourceEnd ||
@@ -8587,13 +8671,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           right.tokens[right.tokens.length - 1].sourceEnd === membership.members[membership.members.length - 1].span.end;
       },
       admits(start, end) {
-        if (!start || start === membership.entry) return body[end - 1] < 1 || !!boundaries[end];
+        if (!start || start === membership.entry || membership.directiveBody &&
+            membership.directiveBody.span.start === context.tokens[start].sourceStart)
+          return body[end - 1] < 1 || !!boundaries[end];
         const a = body[start], b = body[end - 1];
-        // The prefix already transports each mandatory separator.
-        // In a closed unscoped list a noninitial daughter contributes
-        // its own Action or its linker, not a second copy of both.
-        if (!membership.scope) return a === b && (end <= memberEnd[a] || start >= memberEnd[a]);
-        if (a === b) return true;
+        if (a === b) return !!membership.scope || end <= memberEnd[a] || start >= memberEnd[a];
+        // Only the closed prefix needs to transport a marker unless
+        // another scope can still select a whole coordinated complement.
+        if (!membership.scope && !membership.directiveBody) return false;
         // A pure separator at a boundary may join either side. A span that
         // contains authored Action content on both sides is composed by
         // the native prefix. For this closed uniform list there is no
@@ -8642,23 +8727,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!cut || !edges || edges.length !== cut.cuts[context.limit] || actions?.length !== edges.length + 1 ||
         root.synsem.head.dose || root.synsem.head.schedule || v.instructionReferences?.length)
       return false;
-    for (let i = 0; i < edges.length; i++) {
-      const edge = edges[i], left = actions[i], right = actions[i + 1];
-      const anchor = cut.membership!.separators[i], frame = cut.membership!.members[i];
-      const next = cut.membership!.members[i + 1];
-      if (edge.implicit || edge.coordination !== anchor.coordination ||
-          edge.sourceRange.start !== anchor.sourceRange!.start || edge.sourceRange.end !== anchor.sourceRange!.end ||
-          selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
-          selectedActionOrigin(right) !== selectedActionOrigin(next) ||
-          left.span.start !== frame.span.start || left.span.end !== frame.span.end ||
-          right.span.start !== next.span.start || right.span.end !== next.span.end ||
-          selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
-          selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
-          left.polarity !== cut.membership!.polarity || right.polarity !== cut.membership!.polarity ||
-          left.span.end > edge.sourceRange.start || edge.sourceRange.end > right.span.start ||
-          !left.args.length || !right.args.length) return false;
-    }
-    return true;
+    return ownsSignedMembers(actions, edges, cut.membership);
     };
   },
   closedEnding(entries) {
@@ -8699,7 +8768,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   resolve(context, starts, ends, offer) {
     const table = context.clinicalCache.procedureSpans;
-    if (!table?.pending?.length) return false;
+    if (!table?.pending?.length) return;
     return resolveProcedurePairs(table, context.limit, starts, ends,
       sign => closedProcedure(context, sign),
       sign => !unifyAdjacentDaughter(sign) || leftDependentProcedure(context, sign),
@@ -11320,6 +11389,9 @@ interface ClosedActionMembership {
   entry: number;
   scope?: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>;
   shadowed?: ReadonlyMap<HpsgSign, number>;
+  /** A negative head can select the coordinated complement as a
+   * whole. This is its first unmarked Action, at the actual source. */
+  directiveBody?: AdviceFrame;
   separators: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>[];
 }
 function closedActionCoordinationMembership(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -11462,19 +11534,20 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
     const membership = graph && closedActionCoordinationMembership(context, starts, graph);
     if (!graph || !membership) return;
     if (shadowed) {
-      if (!coversWorkflowText(context, membership, shadowed)) return;
+      if (!coversWorkflowText(context, membership, shadowed, graph.prefix)) return;
       membership.shadowed = shadowed;
     }
     const targets = conditionalCutTargets(context, starts, graph.prefix, graph.suffix);
     return { cuts: graph.cuts, targets, membership };
   }
-  // A complete typed witness determines the active membership. Only
-  // an unproved text reading needs a graph that includes its crossings.
-  return (opaque && resolve(opaque)) ?? resolve();
+  // An indivisible head can leave more than one rank-bearing scope.
+  // Prefer the ordinary complete lexical proof whenever it is available.
+  const typed = opaque && resolve(opaque);
+  return typed && !typed.membership.directiveBody ? typed : resolve() ?? typed;
 }
 
 function coversWorkflowText(context: HpsgClauseContext, membership: ClosedActionMembership,
-  opaque: ReadonlyMap<HpsgSign, number>): boolean {
+  opaque: ReadonlyMap<HpsgSign, number>, prefix: Uint8Array): boolean {
   const opens = new Set<number>(), closes = new Set<number>();
   for (const frame of membership.members) {
     opens.add(frame.span.start);
@@ -11482,6 +11555,14 @@ function coversWorkflowText(context: HpsgClauseContext, membership: ClosedAction
   }
   const last = membership.members[membership.members.length - 1].span.end;
   for (const [sign, start] of opaque) {
+    // The first competing text daughter must have a lexical prefix
+    // independent of the deferred text. A paraphrase starting inside
+    // an indivisible directive cannot be that first competitor.
+    if (!prefix[sign.span.start] && !membership.scope && membership.polarity &&
+        context.tokens[sign.span.start].sourceStart < membership.members[0].span.end) {
+      membership.directiveBody = membership.members[1];
+      continue;
+    }
     const first = context.tokens[start].sourceStart, end = context.tokens[sign.span.end - 1].sourceEnd;
     if (!opens.has(first) || !closes.has(end) && !(sign.span.end === context.limit &&
         context.tokens[context.limit - 1].sourceStart >= last) || first >= end) return false;
@@ -11612,6 +11693,101 @@ function closedActionProgramHead(value: HpsgSynsem, proof: ClosedActionMembershi
   return { ...observed, head: observedHead };
 }
 
+function ownsSignedMembers(actions: readonly AdviceFrame[],
+  edges: NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>, proof: ClosedActionMembership): boolean {
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i], left = actions[i], right = actions[i + 1];
+    const anchor = proof.separators[i], frame = proof.members[i];
+    const next = proof.members[i + 1];
+    if (edge.implicit || edge.coordination !== anchor.coordination ||
+        edge.sourceRange.start !== anchor.sourceRange!.start || edge.sourceRange.end !== anchor.sourceRange!.end ||
+        selectedActionOrigin(left) !== selectedActionOrigin(frame) ||
+        selectedActionOrigin(right) !== selectedActionOrigin(next) ||
+        left.span.start !== frame.span.start || left.span.end !== frame.span.end ||
+        right.span.start !== next.span.start || right.span.end !== next.span.end ||
+        selectedActionOrigin(edge.left) !== selectedActionOrigin(left) ||
+        selectedActionOrigin(edge.right) !== selectedActionOrigin(right) ||
+        left.polarity !== proof.polarity || right.polarity !== proof.polarity ||
+        left.span.end > edge.sourceRange.start || edge.sourceRange.end > right.span.start ||
+        !left.args.length || !right.args.length) return false;
+  }
+  return true;
+}
+
+/** A closed list can spell the same procedure and coded Site more
+ * than once. Each occurrence is already selected inside its own Action.
+ * At the very same overt linker a subsequent Action can observe the
+ * active Site role, Method, Route and their binding to each other.
+ * Keep the first actual daughter of equal native rank and interface,
+ * including its evidence and token positions, without rewriting it. */
+function retainedSitePrefix(sign: HpsgSign, next: HpsgSign, proof: ClosedActionMembership,
+  ranks: WeakMap<HpsgSign, HpsgSign[]>): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const site = valence.site!, actions = valence.instructionActions;
+  const owner = site.actionOwner && selectedActionOrigin(site.actionOwner);
+  const { route, method } = head;
+  if (sign.type !== "coordination-phrase" || sign.prohibitedAlternative || sign.ownedScheduleDaughterStart !== undefined ||
+      !owner || !site.range || !site.coding?.code || site.source !== "text" || site.attachmentClass !== "procedure" ||
+      site.administrationOwner || site.preparationHeads?.length || site.coordination || site.destination ||
+      site.restrictions?.length || site.treatmentLocus || site.spatialRelation || site.locativeGovernor ||
+      site.nominalRange || site.distributive || site.lateralComplement || site.lateralComplementRequired ||
+      site.locationOnly || site.administrationTargetCount || sign.warnings?.length ||
+      sign.selectedScheduleDaughters?.length || nonlocal?.scopeRequirements?.length || head.dose || head.schedule ||
+      valence.temporal || valence.opaqueInstruction || valence.prn || valence.instructionAmounts?.length ||
+      valence.instructionReferences?.length || valence.instructionConditionAntecedents?.length ||
+      valence.instructionCondition || valence.instructionWithholding?.length || cont.eventSelections?.length ||
+      cont.clinicalAdjunct || cont.scopedAdministrations?.length || !actions || actions.length < 2 ||
+      actions.length >= proof.members.length || valence.instructionCoordinations?.length !== actions.length - 1 ||
+      sign.consumedTokenIndices.length !== sign.span.end || method && (!method.procedureHead ||
+        method.sourceRanges || method.actionOwner || !selectedActionOwnsMethod(site.actionOwner!, method)) ||
+      route && (route.code !== site.routeHint || !route.sourceRange || route.productFormKey || route.sourceRanges)) return false;
+  const marker = next.synsem.cont.coordinationMarker, separator = proof.separators[actions.length - 1];
+  if (!marker?.sourceRange || marker.implicit || !separator?.sourceRange ||
+      marker.sourceRange.start !== separator.sourceRange.start || marker.sourceRange.end !== separator.sourceRange.end ||
+      marker.coordination !== separator.coordination || next.synsem.valence.instructionActions?.length ||
+      sign.synsem.cont.coordinationMarker) return false;
+  const range = site.range;
+  if (!owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span?.start === range.start &&
+      arg.span.end === range.end && equalStructuredValues(arg.coding, site.coding))) return false;
+  if (!ownsSignedMembers(actions, valence.instructionCoordinations, proof) ||
+      !actions.some(frame => selectedActionOrigin(frame) === owner)) return false;
+  const via = route?.sourceRange;
+  const priorSite = via && via.end <= range.start;
+  if (via && (priorSite ? !actions.some(action => action.args.some(arg =>
+      arg.role === AdviceArgumentRole.Site && arg.span?.start === via.start && arg.span.end === via.end &&
+      equalStructuredValues(arg.coding, site.coding))) : via.start !== range.start || via.end !== range.end)) return false;
+  // Every projected Site token must belong to one of these selected
+  // arguments. A separate source position keeps the full derivation.
+  if (!sign.siteTokenIndices?.length) return false;
+  for (const index of sign.siteTokenIndices) {
+    const token = sign.tokens[index];
+    if (!token || token.index !== index ||
+        !(token.sourceStart >= range.start && token.sourceEnd <= range.end) &&
+        !(via && token.sourceStart >= via.start && token.sourceEnd <= via.end)) return false;
+  }
+  const row = ranks.get(next);
+  if (!row) { ranks.set(next, [sign]); return false; }
+  const width = (source?: TextRange) => source && source.end - source.start;
+  const observed = (s: HpsgSynsem) => {
+    const { head: h, valence: { site: target, ...v }, ...rest } = s;
+    const {actionOwner, range, lookupRequest, ...position} = target!;
+    return { rest, position, range: width(range), predicate: selectedActionOrigin(actionOwner!).predicate,
+      lookup: lookupRequest && { ...lookupRequest, range: width(lookupRequest.range) }, valence: v,
+      head: { ...h, method: h.method && { ...h.method, sourceRange: width(h.method.sourceRange) },
+        route: h.route && { ...h.route, sourceRange: width(h.route.sourceRange) } }};
+  };
+  for (const other of row) {
+    if (other === sign) return false;
+    if (sign.score !== other.score || sign.evidence.length !== other.evidence.length ||
+        sign.siteTokenIndices.length !== other.siteTokenIndices!.length) continue;
+    const target = other.synsem.valence.site!, source = other.synsem.head.route?.sourceRange;
+    if (target.coding?.code === site.coding.code && (source && source.end <= target.range!.start) === priorSite &&
+        equalStructuredValues(observed(other.synsem), observed(sign.synsem))) return true;
+  }
+  row.push(sign);
+  return false;
+}
+
 function redundantSignedRightTransport(left: HpsgSign, right: HpsgSign, proof: ClosedActionMembership): boolean {
   const l = left.synsem, r = right.synsem, leftActions = l.valence.instructionActions;
   const rightActions = r.valence.instructionActions;
@@ -11721,17 +11897,24 @@ function positionDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelat
   };
 }
 
-const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
+const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   daughterRelation(context) {
+    const position = positionDaughterRelation(context);
+    const relations: [HpsgDaughterJoin, ...HpsgDaughterRelation[]] = [constructionDaughterJoin(position ? context.tokens : undefined)];
     const directive = directiveDaughterRelation(context);
     const schedule = scheduleDaughterRelation(context);
-    if (!directive || !schedule) return directive ?? schedule;
-    const relations = [directive, schedule, amountDaughterRelation()];
-    const position = positionDaughterRelation(context);
-    if (position) relations.push(position, eventPositionRelation(context));
+    if (directive) relations.push(directive);
+    if (schedule) relations.push(schedule);
+    if (directive && schedule) relations.push(amountDaughterRelation(), {
+      left: sign => fixedCoordinationSource(sign, true), right: sign => fixedCoordinationSource(sign, false),
+      keys(source, _, emit) { emit(source); },
+      admits: (left, right) => left === right
+    });
+    if (position) relations.push(position, eventPositionRelation(context), measuredIndicationRelation(context.tokens));
     return relations;
   },
   id: "hpsg.phrase.unify-adjacent",
+  admission: "join",
   outside(context, byStart) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps)) return;
     const { ends, separateHeads } = requiredArgumentEnds(byStart, context.limit);
@@ -11866,7 +12049,10 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     }
     if (context.clinicalCache.crossesSelectedTime?.(left, right) ||
         context.clinicalCache.hasPendingCalendar && crossesPendingCalendar(left, right)) return;
-    const cutPlan = closedCoordinations.get(context);
+    // A live negative selector licenses two native scopes. Do not
+    // normalize its Method away or require only the left marker path.
+    const proof = closedCoordinations.get(context);
+    const cutPlan = proof?.membership.directiveBody ? undefined : proof;
     if (cutPlan && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) && redundantSignedRightTransport(left, right, cutPlan.membership))
       return undefined;
     if (cutPlan && left.span.start && cutPlan.targets[left.span.start] < right.span.end &&
@@ -11947,7 +12133,8 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         selected = context.clinicalCache.selectedProcedureRuns = undefined;
       else if (admittedSelectedProcedure(selected, left, right)) return undefined;
     }
-    if (table?.pending && deferProcedurePair(table, left, right)) return undefined;
+    if (table?.offered?.get(left)?.has(right) ||
+        table?.pending && deferProcedurePair(table, left, right)) return undefined;
     const spans = table?.admitted.get(key);
     if (table && spans) {
       const a = procedureRun(table, left);
@@ -11984,18 +12171,18 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 const UTTERANCE_RULE = { ...utterancePhraseRule(), outside: outsideBindings };
-const PHRASE_RULES: HpsgPhraseRule<HpsgClauseContext>[] = [markedAdjunctRule(), UTTERANCE_RULE, UNIFY_ADJACENT,
+const PHRASE_RULES: ClauseGrammar["phraseRules"] = [markedAdjunctRule(), UTTERANCE_RULE, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
   CONDITION_FRAGMENT_RULE, PARTIAL_CLAUSE_RULE];
-const BASE_GRAMMAR: HpsgGrammar<HpsgClauseContext> = {
+const BASE_GRAMMAR: ClauseGrammar = {
   lexicalRules: [CONDITION_RULE, ...BOUND_LEXICAL_RULES],
   phraseRules: PHRASE_RULES
 };
 
 // The Duration nominal requires its actual signed head on either reading.
 // Keep the existing Event and Site restrictions of the ordinary grammar.
-function durationGrammar(admit: (sign: HpsgSign) => boolean): HpsgGrammar<HpsgClauseContext> {
+function durationGrammar(admit: (sign: HpsgSign) => boolean): ClauseGrammar {
   const general = (sign: HpsgSign) => sign.type !== "procedure-duration-sign" && admit(sign);
   return {
     lexicalRules: BASE_GRAMMAR.lexicalRules,

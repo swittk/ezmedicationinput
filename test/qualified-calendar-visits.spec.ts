@@ -26,7 +26,7 @@ function visit(recurrence: CanonicalRecurrence = {}, dates = [visitDay]): Canoni
   return dose(2, { anchors: [EventTiming.Breakfast], ...recurrence }, dates);
 }
 
-function check(stages: CanonicalStage[], due: string[], units: number, from = start) {
+function check(stages: CanonicalStage[], due: string[], units: number | "timing-required", from = start) {
   const course: CanonicalCourse = { kind: "course", stages };
   const saved = structuredClone(course);
   const projected = projectCanonicalCourse(course);
@@ -37,8 +37,9 @@ function check(stages: CanonicalStage[], due: string[], units: number, from = st
     expect(nextDueDoses(input, query)).toEqual(due);
     const detail = nextDueDosesDetailed(input, query);
     expect(detail.map(entry => entry.time)).toEqual(due);
-    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 168, durationUnit: "h" }).totalUnits)
-      .toBe(units);
+    const supply = () => calculateTotalUnits({ ...query, dosage: input, durationValue: 168, durationUnit: FhirPeriodUnit.Hour });
+    if (units === "timing-required") expect(supply).toThrowError(expect.objectContaining({ code: units }));
+    else expect(supply().totalUnits).toBe(units);
     expect(input).toStrictEqual(before);
   }
 }
@@ -122,7 +123,7 @@ it("supplies the breakfast date and independent timestamp in the same visit sche
       { time: breakfast, origins: [{ kind: "date", value: visitDay }, { kind: "anchor", code: "CM" }] },
       { time: visitAtNine, origins: [{ kind: "date", value: datedAtNine }] }
     ]);
-    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 48, durationUnit: "h" }).totalUnits).toBe(4);
+    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 48, durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(4);
     expect(input).toStrictEqual(saved);
   }
 });
@@ -146,6 +147,12 @@ it("does not treat the last known visit as the completion of an unfinished three
     [breakfast, visitAtNine], 4);
 });
 
-it("requires a clock for each date that supplies the independent opening", () => {
-  check([beginning(), { administrations: [dose(2, {}, [visitDay, datedAtNine])] }, nextDay()], [], 0);
+it("keeps the exact visit without completing a phase that still has an unclocked date", () => {
+  const stages = [beginning(), { administrations: [dose(2, {}, [visitDay, datedAtNine])] }, nextDay()];
+  check(stages, [visitAtNine], "timing-required");
+  check(stages, [visitAtNine], 2, "2027-01-05T00:00:00Z");
+});
+
+it("requires a resolved first visit before assigning a shared one-visit allowance", () => {
+  check([beginning(), { administrations: [dose(2, { count: 1 }, [visitDay, datedAtNine])] }, nextDay()], [], 0);
 });

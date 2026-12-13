@@ -1,0 +1,103 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
+  parseSig, type ParseOptions, RouteCode, toFhirR5Dosages
+} from "../src";
+
+const from = "2027-01-01T00:00:00Z";
+const query = { from, orderedAt: from, timeZone: "UTC", limit: 4, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+const prefix = "Do not measure 5 mL with syringe and take ";
+const thai = "ห้ามตวง 5 มล. ด้วยกระบอกฉีดยา และกินทางปาก";
+
+function views(text: string, options?: ParseOptions) {
+  const p = parseSig(text, options);
+  expect(p.meta.leftoverText).toBeFalsy();
+  return [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)]
+    .map(input => {
+      const { stages } = importCanonicalCourse(input);
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const row = stages[0].administrations[0];
+      return { input, row, actions: row.syntax!.instructionGraph!.actions,
+        label: (locale: string) => formatSig(input, "long", { locale, realizationMode: "normalized" }) };
+    });
+}
+
+function warnings(text: string, options?: ParseOptions) {
+  const results = views(text, options);
+  for (const { input, row, actions, label } of results) {
+    expect(actions.map(a => a.polarity)).toEqual(["negate", "negate"]);
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.amounts?.length ?? 0).toBe(0);
+    expect(label("en")).toMatch(/^Do not /);
+    expect(nextDueDoses(input, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...query, dosage: input }))
+      .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+  return results;
+}
+
+it.each([
+  "Do not crush or chew PRN pain", "Do not crush or chew at bedtime PRN pain",
+  "Do not crush or chew in the morning PRN pain", "Do not crush or chew every morning PRN pain",
+  "Do not chew 2 tablets and take 1 tablet every morning PRN pain",
+  "Do not take 1 tablet or take 2 tablets every morning PRN pain",
+  prefix + "by mouth every morning PRN pain"
+])("keeps the actual indication on the prohibited action in %s", text => {
+  for (const { actions, label } of warnings(text)) {
+    const args = actions[1].args;
+    expect(args.find(a => a.role === "manner")).toMatchObject({
+      text: "PRN pain", components: [{ coding: { code: "22253000" } }]
+    });
+    expect(label("th")).toContain("เมื่อปวด");
+    if (text.includes("every morning")) {
+      expect(args.find(a => a.role === "time")).toMatchObject({ text: "every morning" });
+      expect(label("th")).toContain("ทุกเช้า");
+    }
+  }
+});
+
+it.each(["", " PRN pain", " PRN unfamiliar symptom"])("retains the authored route and reason%s", tail => {
+  for (const { actions, label } of warnings(prefix + "by mouth" + tail)) {
+    expect(actions[1].args[0]).toMatchObject({ text: "by mouth", coding: { code: "26643006" } });
+    expect(label("en")).toContain("Do not take by mouth" + tail);
+    expect(label("th")).toContain("ห้ามรับประทานทางปาก");
+  }
+});
+
+it("uses the provider's actual route surface and coded indication", () => {
+  const coding = { system: "urn:clinic", code: "rr" };
+  for (const { actions } of warnings(prefix + "via clinic route PRN flare", {
+    routeMap: { "clinic route": RouteCode["Oral route"] }, prnReasonMap: { flare: { text: "flare", coding } }
+  })) {
+    expect(actions[1].args).toMatchObject([
+      { text: "via clinic route", coding: { code: "26643006" } },
+      { role: "manner", components: [{ text: "flare", coding }] }
+    ]);
+  }
+});
+
+it.each(["", "ทุกเช้า"])("keeps the Thai condition across an internal unit period %s", time => {
+  for (const { actions, label } of warnings(thai + time + "เมื่อคลื่นไส้")) {
+    expect(actions[0].args[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+    expect(label("th")).toContain("ห้ามรับประทานทางปาก" + time + "เมื่อคลื่นไส้");
+    expect(label("en")).toContain("do not take by mouth");
+  }
+});
+
+it.each([prefix + "by mouth", "Do not crush or chew"])("closes the warning before a separate dose after %s", lead => {
+  for (const { input, row, actions } of views(lead + " PRN pain. Take 2 mL every morning")) {
+    expect(actions[1].args.some(a => a.role === "manner" && a.text === "PRN pain")).toBe(true);
+    expect(row.asNeeded).toBeFalsy();
+    expect(nextDueDoses(input, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});
+
+it("retains an affirmative Then with its own measured dose and indication", () => {
+  for (const { input, row } of views("Do not measure 5 mL with syringe, then take 2 mL every morning PRN pain")) {
+    expect(row.asNeeded).toBe(true);
+    expect(row.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(nextDueDoses(input, query)).toHaveLength(4);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(2);
+  }
+});

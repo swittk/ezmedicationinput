@@ -38,7 +38,7 @@ import {
   activityEventNominalAt,
   timedActivityNominalAt,
   medicationAmountAt,
-  compoundDoseUnitAt,
+  compoundDoseUnitAt, compoundDoseUnitsForHead,
   doseNumberValue,
   doseUnitIndexAfter,
   parseClockToken,
@@ -80,7 +80,6 @@ import {
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_PARTITIVE_CONNECTORS,
   AS_NEEDED_LEAD_PHRASES,
-  COMPOUND_DOSE_UNITS,
   CONNECTORS,
   COURSE_DURATION_UNITS,
   DOSE_NUMBER_WORDS,
@@ -1630,9 +1629,10 @@ function instructionQuantityUnitAt(
     const unit = normalizeUnit(attachedHyphen ? surface.slice(1) : surface, options);
     if (unit) return { unit, endExclusive: start + span };
   }
-  const head = key(parts[start]);
-  for (const compound of COMPOUND_DOSE_UNITS) {
-    if (compound.head !== head || !compound.requiresProductContext || compound.tails.length) continue;
+  const candidates = compoundDoseUnitsForHead(key(parts[start]));
+  if (!candidates) return undefined;
+  for (const compound of candidates) {
+    if (!compound.requiresProductContext || compound.tails.length) continue;
     const hasProductContext = instructionQuantityHasProductContext(parts, start + 1, endExclusive);
     const hasRequiredSiteContext = !compound.requiresSiteContext ||
       instructionQuantityHasResolvedSiteContext(parts, endExclusive, options);
@@ -4236,7 +4236,13 @@ function boundedClockDoseNominal(
   }
   // A complete measured medication nominal may take its own interval.
   // The measurement and bounded Time are distinct immediate complements.
-  const measured = medicationAmountAt({ tokens: parts, options, limit }, start);
+  const nominalStart = INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[start])) ? first : start;
+  // A registered noun may govern its own measurement. Keep that noun
+  // as the Object even when its quantity is postposed.
+  const governor = nominalStart + 3 < limit && isInstructionQuantityNominalConnector(key(parts[nominalStart + 1]))
+    ? resolveMedicationInstructionConcept(key(parts[nominalStart]), options) : undefined;
+  const measureStart = governor?.role === AdviceArgumentRole.Object ? nominalStart + 2 : nominalStart;
+  const measured = medicationAmountAt({ tokens: parts, options, limit }, measureStart);
   const window = measured?.unit && !measured.range ? framedClockRangeAt(parts, measured.end, limit) : undefined;
   const unresolved = !window && measured?.unit && !measured.range
     ? incompleteClockRangeAt({ tokens: parts, limit, options }, measured.end) : undefined;
@@ -4255,8 +4261,8 @@ function boundedClockDoseNominal(
     const end = measuredEnd;
     if (tail !== undefined && options?.instructionConceptMap &&
         resolveMedicationInstructionConcept(sourceFor(parts, start, limit, input), options)) return;
-    const amount = parseQuantityArgument(parts, start, measured.end, input, offset, options);
-    if (!amount?.quantity?.unit || amount.span?.start !== parts[start].sourceStart + offset ||
+    const amount = parseQuantityArgument(parts, measureStart, measured.end, input, offset, options);
+    if (!amount?.quantity?.unit || amount.span?.start !== parts[measureStart].sourceStart + offset ||
         amount.span.end !== parts[measured.end - 1].sourceEnd + offset) return;
     if (options?.instructionConceptMap &&
         (resolveMedicationInstructionConcept(sourceFor(parts, start, end, input), options) ||
@@ -4264,8 +4270,11 @@ function boundedClockDoseNominal(
     // A measured tablet/capsule has both unit morphology and a lexical
     // dosage-form head. A physical unit or a provider nominal is not one.
     const form = resolveMedicationInstructionConcept(parts[measured.end - 1].lower, options);
-    const object = form?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(form.code)
-      ? { ...amount, conceptId: form.code } : amount;
+    const object = governor?.role === AdviceArgumentRole.Object
+      ? { ...argumentFromConceptDefinition(governor, sourceFor(parts, start, measured.end, input)),
+        quantity: amount.quantity, span: rangeFor(parts, start, measured.end, offset) }
+      : form?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(form.code)
+        ? { ...amount, conceptId: form.code } : amount;
     return { end, object, time: window ? clockArgument(window, measured.end)
       : authoredClockArgument(parts, measured.end, end, input, offset),
       ...(postposedWeekday ? { postposedWeekday: true as const } : {}) };
@@ -4324,16 +4333,23 @@ function boundedClockDoseNominal(
       break;
     }
     if (!position) {
-      if (parts[first].kind !== LexKind.Word || actionArgumentRelation(key(parts[first]))) return;
-      for (let at = first + 1; at + 2 < limit; at++) {
-        const interval = framedClockRangeAt(parts, at, limit) ?? clockRangeAt(parts, at, limit);
+      // A measured Object has the same nominal boundary as a bare one.
+      // Keep the measurement on its noun and the interval on the Action.
+      const noun = measured?.unit && !measured.range
+        ? instructionQuantityNominalStart(parts, measured.end, limit) : first;
+      if (noun >= limit || parts[noun].kind !== LexKind.Word || actionArgumentRelation(key(parts[noun]))) return;
+      for (let at = noun + 1; at + 2 < limit; at++) {
+        const interval = timeAt(at);
         if (interval) {
           if (options?.instructionConceptMap &&
               resolveMedicationInstructionConcept(sourceFor(parts, start, interval.end, input), options)) return;
-          const nominal = argumentFromParts(parts, start, at, input, AdviceArgumentRole.Object, options);
+          const exact = options?.instructionConceptMap &&
+            resolveMedicationInstructionConcept(sourceFor(parts, start, at, input), options);
+          const nominal = noun !== first && !exact
+            ? quantifiedEntityArgument(parts, start, at, input, offset, AdviceArgumentRole.Object, options)
+            : argumentFromParts(parts, start, at, input, AdviceArgumentRole.Object, options);
           if (nominal && (nominal.role === AdviceArgumentRole.Object || nominal.role === AdviceArgumentRole.Theme))
-            return { end: interval.end, object: { ...nominal, span: rangeFor(parts, start, at, offset) },
-              time: clockArgument(interval, at) };
+            return { ...interval, object: { ...nominal, span: rangeFor(parts, start, at, offset) } };
           return;
         }
         const word = key(parts[at]);
@@ -8426,6 +8442,15 @@ export function instructionActionLexicalCandidates(
         if (definitionCanRepresentPrimaryAdministration(definition) && !heads[end + 1] &&
             (cadenceBoundaryNominalAt({ tokens: parts, options }, end + 1) ||
               routeEndAt?.(end + 1, false, definition.verbRouteHint) !== undefined)) { end++; break; }
+        // An explicit PRN may follow an abbreviated Amount. Keep the
+        // sentence boundary if the predicate can select its own Action.
+        if (definitionCanRepresentPrimaryAdministration(definition) &&
+            isExplicitPrnClauseLead(parts, end + 1)) {
+          const stop = stops[end + 1];
+          let next = end + 1;
+          while (next < stop && !heads[next]) next++;
+          if (next === stop) { end++; break; }
+        }
         // An abbreviated quantity can end a longer direct nominal.
         // The Repeat still licenses its own measured interval across
         // that period, up to the next independent instruction.

@@ -37,6 +37,7 @@ describe("HPSG structural equality hygiene", () => {
           { id: "test.amount", type: "dose-sign", match: (_, start) => start ? [] : [low] }
         ],
         phraseRules: [{
+          admission: "exhaustive" as const,
           id: "test.restricted-amount",
           daughterRelation() {
             factories++;

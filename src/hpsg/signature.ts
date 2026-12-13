@@ -1072,39 +1072,65 @@ export interface HpsgPhraseDaughterKeys {
   right?(sign: HpsgSign): boolean;
 }
 
-/** A necessary relation between stable, interned projections of native
- * daughters. An absent projection leaves the pair unrestricted. A rejected
- * binding cannot produce a mother or any observable provider effect.
- * Projections are pure and must remain valid through chart widening. */
+/** A refinement of a native join. A missing value omits only this
+ * equation. It cannot supply the positive witness of the construction.
+ * All compatible observed pairs share a key if keys are declared. */
 export interface HpsgDaughterRelation {
-  /** Both projections of every compatible pair share at least one key.
-   * The relation still tests candidates. Missing projections stay open. */
   keys?(term: object | number, left: boolean, emit: (key: object | number) => void): void;
   left(sign: HpsgSign): object | number | undefined;
   right(sign: HpsgSign): object | number | undefined;
   admits(left: object | number, right: object | number): boolean;
 }
 
-export interface HpsgPhraseRule<TContext> {
+/** The primary equation is total on both typed operands. The same
+ * interned terms drive posting lookup and verification of a bound pair.
+ * Open dependencies require their own terms until the consumer can
+ * inspect them. Equal terms permit shared lookup, never sign replacement.
+ * Source, phase, branch, evidence, rank and provider-visible values stay
+ * on the actual sign unless explicitly read by this equation. */
+export interface HpsgDaughterJoin extends HpsgDaughterRelation {
+  left(sign: HpsgSign): object | number;
+  right(sign: HpsgSign): object | number;
+}
+
+type DaughterEquations = HpsgDaughterJoin | readonly [HpsgDaughterJoin, ...HpsgDaughterRelation[]];
+type Nominations = readonly { start: number; end: number }[];
+
+interface PhraseBody<TContext> {
   id: string;
   left?: HpsgType;
   right?: HpsgType;
   restricted?: HpsgRestrictedProduction<TContext>;
-  /** Local necessary keys; undeclared rules retain unrestricted retrieval. */
+  /** Local postings restrict the inputs of the shared equation. */
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
-  /** Independent conjuncts can share a projection across key alternatives. */
-  daughterRelation?(context: TContext, gaps?: ReadonlyMap<number, number>):
-    HpsgDaughterRelation | readonly HpsgDaughterRelation[] | undefined;
   /** Necessary outside constraints on this rule for a closed root.
    * Partial parses still see the complete set of actual operands. */
   outside?(context: TContext, byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]):
     ((left: HpsgSign, right: HpsgSign) => boolean) | undefined;
-  /** Exact valence daughters nominated by the selected lexical owner. */
-  selectedDaughters?(context: TContext, owner: HpsgSign): readonly { start: number; end: number }[];
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */
   acrossUnparsed?: true;
   combine(context: TContext, left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;
 }
+
+/** A direct construction already has both actual operands. It is
+ * intentionally not a chart rule and cannot retrieve a posting. */
+export type HpsgNominatedRule<TContext> = Pick<PhraseBody<TContext>, "id" | "combine"> & {
+  admission: "nominated";
+};
+
+export type HpsgNativePhraseRule<TContext> = PhraseBody<TContext> & {
+  daughterRelation(context: TContext, gaps?: ReadonlyMap<number, number>): DaughterEquations;
+} & ({ admission: "join"; selectedDaughters?: never } |
+     { admission: "selected"; selectedDaughters(context: TContext, owner: HpsgSign): Nominations });
+
+/** Synthetic grammars can explicitly request enumeration of their own
+ * output. Native grammar builders accept only HpsgNativePhraseRule. */
+export type HpsgPhraseRule<TContext> = HpsgNativePhraseRule<TContext> | (PhraseBody<TContext> & {
+  admission: "exhaustive";
+  selectedDaughters?(context: TContext, owner: HpsgSign): Nominations;
+  daughterRelation?(context: TContext, gaps?: ReadonlyMap<number, number>):
+    HpsgDaughterRelation | readonly HpsgDaughterRelation[] | undefined;
+});
 
 export interface HpsgGrammar<TContext> {
   lexicalRules: HpsgLexicalRule<TContext>[];

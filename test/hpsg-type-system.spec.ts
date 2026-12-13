@@ -10,7 +10,7 @@ import * as chartParser from "../src/hpsg/chart";
 import * as unification from "../src/hpsg/unification";
 import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
-import { RouteCode } from "../src/types";
+import { FhirPeriodUnit, RouteCode } from "../src/types";
 import { parseSig } from "./helpers/r5-parser";
 import {
   HPSG_TYPE_SYSTEM,
@@ -624,7 +624,7 @@ function expectCoordinatedEyeDoses(parsed: ReturnType<typeof parsePublicSig>) {
   expect(clauses.map(clause => clause.site?.text)).toEqual(["left eye", "right eye"]);
   for (const clause of clauses)
     expect(clause.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-  const administrations = parsed.meta.canonical.course.stages.flatMap(stage => stage.administrations);
+  const administrations = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
   expect(administrations).toHaveLength(2);
   expect(administrations.map(administration => administration.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
   expect(administrations.map(administration => administration.target?.text)).toEqual(["left eye", "right eye"]);
@@ -649,7 +649,7 @@ describe("typed lexical provenance independent of production names", () => {
       type: "schedule-sign", rule: "custom.schedule.alias", tokens: tokenize("BID"),
       synsem: {
         head: { schedule: {
-          frequency: 2, period: 1, periodUnit: "d", timingCode: undefined,
+          frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timingCode: undefined,
           boundsStart: undefined
         } }, valence: {}, cont: {}
       }
@@ -724,6 +724,7 @@ describe("HPSG structural equality hygiene", () => {
         { id: "test.amount", type: "dose-sign", match: (_, start) => start ? [] : [low] }
       ],
       phraseRules: [{
+        admission: "exhaustive" as const,
         id: "test.root",
         restricted: {
           ranking: {
@@ -786,7 +787,7 @@ describe("HPSG structural equality hygiene", () => {
     const result = parseHpsgChart({ tokens }, {
       lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
         start === 0 ? [provisional, first] : start === 1 ? [second] : [third] }],
-      phraseRules: [{ id: "test.join", combine: (_context, left, right) => {
+      phraseRules: [{ admission: "exhaustive" as const, id: "test.join", combine: (_context, left, right) => {
         visited.push(left.evidence[0].rule + "+" + right.evidence[0].rule);
         if (left === first && right === second) return packed;
         if (left === second && right === third) return later;
@@ -820,7 +821,7 @@ describe("HPSG structural equality hygiene", () => {
     const result = parseHpsgChart({ tokens }, {
       lexicalRules: [{ id: "test.readings", type: "dose-sign", match: (_context, start) =>
         start === 0 ? readings : [unit] }],
-      phraseRules: [{ id: "test.selected-reading", combine: (_context, left, right) => {
+      phraseRules: [{ admission: "exhaustive" as const, id: "test.selected-reading", combine: (_context, left, right) => {
         if (right !== unit) return undefined;
         visited.push(left.synsem.head.dose!.value!);
         return left === last ? complete : undefined;
@@ -855,7 +856,7 @@ describe("HPSG structural equality hygiene", () => {
       result = parseHpsgChart({ tokens }, {
         lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
           start === 0 ? [...incumbents, first] : [second] }],
-        phraseRules: proposals.map(proposal => ({ id: "test.proposal", combine: (_context, left, right, acceptMother) => {
+        phraseRules: proposals.map(proposal => ({ admission: "exhaustive" as const, id: "test.proposal", combine: (_context, left, right, acceptMother) => {
           if (left !== first || right !== second) return undefined;
           const synsem = proposal.value <= incumbents.length ? incumbents[proposal.value - 1].synsem
             : { ...incumbents[0].synsem, head: { dose: { value: proposal.value, unit: "tab" } } };
@@ -885,7 +886,7 @@ describe("HPSG structural equality hygiene", () => {
       consumedTokenIndices: [0, 1, 2],
       synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } });
     const right = lexicalSign({ type: "schedule-sign", rule: "test.daily", tokens: context.tokens.slice(2),
-      synsem: { head: { schedule: { frequency: 1, period: 1, periodUnit: "d" } }, valence: {}, cont: {} } });
+      synsem: { head: { schedule: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } }, valence: {}, cont: {} } });
     expect(left.span.end).toBe(right.span.start);
     const ordinary = combineSigns(left, right, context.deps, "test.join");
     expect(ordinary).toBeDefined();
@@ -895,7 +896,7 @@ describe("HPSG structural equality hygiene", () => {
     const result = parseHpsgChart(context, {
       lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
         start === 0 ? [incumbent, left] : start === 2 ? [right] : [] }],
-      phraseRules: [{ id: "test.join", combine: (ctx, first, second, acceptMother) => {
+      phraseRules: [{ admission: "exhaustive" as const, id: "test.join", combine: (ctx, first, second, acceptMother) => {
         if (first !== left || second !== right) return undefined;
         return combineSigns(first, second, ctx.deps, "test.join",
           (type, start, end, synsem, consumedCount, score, evidenceCount) => {
@@ -1092,7 +1093,7 @@ describe("review691 repeated exception guards and Thai weekday exclusions", () =
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-05T00:00:00Z",
-        from: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 7, durationUnit: "d" }))
+        from: "2026-01-05T00:00:00Z", timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 7 - days.length, unit: "tab" });
       expect(course.instruction).toBe(source);
     }
@@ -1192,7 +1193,7 @@ it("does not reopen closed scope competition for unreachable registered producti
   const combine = vi.fn(() => undefined);
   const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
     (context, grammar, options, closure, ranks) => original(context, { ...grammar,
-      phraseRules: [...grammar.phraseRules, { id: "test.unreachable.scope.rule", left: unused, right: "word-sign", combine }]
+      phraseRules: [...grammar.phraseRules, { admission: "exhaustive" as const, id: "test.unreachable.scope.rule", left: unused, right: "word-sign", combine }]
     }, options, closure, ranks));
   try {
     expect(parsePublicSig(source, { locale: "en" })).toEqual(expected);
@@ -1209,7 +1210,7 @@ it("still supplies adjacent native daughters to a reachable registered productio
   const combine = vi.fn(() => undefined);
   const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
     (context, grammar, options, closure, ranks) => original(context, { ...grammar,
-      phraseRules: [...grammar.phraseRules, { id: "test.reachable.scope.rule", left: "dose-sign", right: "site-sign", combine }]
+      phraseRules: [...grammar.phraseRules, { admission: "exhaustive" as const, id: "test.reachable.scope.rule", left: "dose-sign", right: "site-sign", combine }]
     }, options, closure, ranks));
   try {
     expect(parsePublicSig(source, { locale: "en" }).fhir.length).toBeGreaterThan(0);
@@ -1257,7 +1258,17 @@ it("keeps an authored successor cadence free of an earlier daily source", () => 
 it("keeps NEXT onset and local OD readings free of preceding cadence sources", () => {
   const source = "2 drops OD at 20:00 daily for 3 days then 3 drops OD at 06:00 the next morning";
   const targetStart = source.indexOf("3 drops"), odStart = source.indexOf("OD", targetStart);
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  // The selected chart need not enumerate the competing cadence reading.
+  const selected = parseClauseSign(source)!.synsem.cont.utterance!.members;
+  expect(selected).toHaveLength(2);
+  expect(selected[1].synsem.head.route?.code).toBe("54485002");
+  expect(selected[1].synsem.head.schedule?.count).toBe(1);
+  const original = chartParser.parseHpsgChart;
+  const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
+    (context, grammar, options, closure, ranks) => {
+      const exhaustive = { ...options, bestOnly: false };
+      return original(context, grammar, exhaustive, closure, ranks);
+    });
   try {
     parseClauseSign(source);
     const limit = tokenize(source).length;

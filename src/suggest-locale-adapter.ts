@@ -348,9 +348,15 @@ function completeThaiOrEnglishPrn(
   // the noun or complete predicate at each possible start separately.
   let nominal: string[] | undefined, conditional: string[] | undefined;
   const predicates = () => conditional ??= reasons("th", true);
-  const thaiVocabulary = (index: number) => index >= 0 && input.startsWith("เมื่อมีอาการ", index)
-    ? nominal ??= [...reasons("th"), ...predicates().filter(label => label.startsWith("มีอาการ"))]
-    : predicates();
+  const thaiVocabulary = (index: number) => {
+    if (index < 0 || !input.startsWith("เมื่อมีอาการ", index)) return predicates();
+    if (nominal) return nominal;
+    // The conditional vocabulary already ranks each caller's predicate
+    // and noun before stock terms. Keep that order when filling a noun slot.
+    const nouns = new Set(reasons("th"));
+    return nominal = predicates().filter(label => label.startsWith("มีอาการ") ||
+      (nouns.has(label) && !(label.startsWith("มี") && nouns.has(label.slice("มี".length)))));
+  };
   if (english) {
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
     const vocabulary = locale === "th" ? thaiVocabulary(markerIndex) : reasons(locale);

@@ -227,6 +227,32 @@ export function getPrnReasonTextFallbackI18n(
   return { ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text };
 }
 
+/** A supplied regional name can qualify a stock symptom. Prefer a
+ * complete requested translation. When only the stock noun is available,
+ * keep the authored qualifier without rewriting the source or its Coding. */
+export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, locale: string): string | undefined {
+  const selected = localizedValue(reason.i18n, locale);
+  if (!reason.i18n || !reason.text) return selected;
+  const finding = resolveWholePrnSymptom(reason.text, readDefaultSymptomDefinition);
+  if (!finding?.i18n || reason.coding?.code && !wholeSymptomMatchesStockCoding(reason.coding, finding))
+    return selected;
+  const same = (name: string) => resolveWholePrnSymptom(name, readDefaultSymptomDefinition)?.i18n === finding.i18n;
+  if (selected && !same(selected)) return selected;
+  for (const key in reason.i18n) {
+    const name = reason.i18n[key];
+    if (!name || name === selected || same(name)) continue;
+    const phrase = normalizeSymptomKey(name);
+    // The scalar can supply the stock name even when its translation
+    // map contains only other languages. Compare whole words.
+    if (phrase.endsWith(" " + normalizeSymptomKey(reason.text))) return name;
+    for (const language in finding.i18n) {
+      const noun = normalizeSymptomKey(finding.i18n[language]);
+      if (noun && phrase.endsWith(" " + noun)) return name;
+    }
+  }
+  return selected;
+}
+
 export function getLocalizedCanonicalPrnReasonText(
   reason: CanonicalPrnReasonExpr | undefined,
   reasons: CanonicalPrnReasonExpr[] | undefined,
@@ -237,7 +263,7 @@ export function getLocalizedCanonicalPrnReasonText(
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
-    const translated = prnPredicateWording(item, locale) ?? localizedValue(item.i18n, locale) ??
+    const translated = prnPredicateWording(item, locale) ?? selectedPrnReasonTranslation(item, locale) ??
       localizedValue(getPrnReasonTextFallbackI18n(item, locale), locale);
     if (translated) return translated;
     const text = item.text?.trim();

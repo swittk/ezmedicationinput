@@ -2,7 +2,7 @@ import { ObligationAgenda, ObligationBucket, ObligationCoverage, type Obligation
 import type { ClinicalMemberInput } from "./clinical-daughter-domains";
 import type { HpsgUnpackBound } from "./constraint-forest";
 import { DaughterDemand, type DaughterFactors } from "./daughter-demand";
-import { daughterAlternatives, DaughterRelationIndex } from "./daughter-relation";
+import { compileDaughterPlan, daughterAlternatives, DaughterRelationIndex } from "./daughter-relation";
 import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions } from "./constraint-forest";
 import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -82,6 +82,9 @@ interface LocalChartDomains {
   /** End of the independent member owning each token. Adjacent
    * daughters must fit one member until the first product decision. */
   memberEnds?: Int32Array;
+  /** A product may need the ordered native daughters of a winning
+   * sign. Index only this pass, by the actual realized mother. */
+  retainDaughters?(sign: HpsgSign, left: HpsgSign, right: HpsgSign): void;
   completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
     uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined;
   admits(start: number, end: number): boolean;
@@ -135,6 +138,8 @@ interface ObservedGoal<TContext> {
 export interface HpsgLexicalClosure<TContext> {
   daughterFactors?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
     partition?: readonly ClinicalMemberInput[]): undefined | DaughterFactors & {
+      /** Local argument support leaves independent recipient and rank domains live. */
+      readonly localArguments?: boolean;
     readonly dependencies: readonly object[];
     suppliedBy?(operands: readonly HpsgSign[]): boolean;
     unmet(root: HpsgSign, visit: (key: object) => void): void;
@@ -201,10 +206,11 @@ export interface HpsgLexicalClosure<TContext> {
   closedCoverage?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
     coverage: Uint8Array): void;
   /** Resolve deferred joins after the local agenda is saturated. Resume
-   * this same agenda for every new mother if its domain remains open. */
+   * this same agenda for every new mother if its domain remains open.
+   * With no deferred work, return undefined to retain the live selection. */
   resolve?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
     ends: readonly (readonly LiveDaughter[] | undefined)[],
-    offer: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): boolean;
+    offer: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => HpsgSign | undefined): boolean | undefined;
   pending?(context: TContext): boolean;
   apply(modifiers: readonly LiveDaughter[], lexicalEnd: number,
     starting: (start: number) => readonly LiveDaughter[] | undefined,
@@ -1597,8 +1603,8 @@ interface ChartEntry {
 }
 
 interface DaughterRetrieval<TContext> {
-  relation?: DaughterRelationIndex<ChartEntry>;
-  rule: HpsgPhraseRule<TContext>;
+  readonly rule: HpsgPhraseRule<TContext>;
+  advanced?: WeakMap<HpsgSign, Set<HpsgSign>>;
   ordinal: number;
   alternatives?: ReturnType<typeof daughterAlternatives>;
   readonly leftValue?: HpsgDaughterValueKey;
@@ -1758,7 +1764,7 @@ function applyChartLexicalClosure<TContext extends HpsgChartContext>(
   agenda: ChartEntry[],
   byStart: (ChartEntry[] | undefined)[],
   byEnd: (ChartEntry[] | undefined)[],
-  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
+  offer: (item: DaughterRetrieval<TContext>, left: HpsgSign, right: HpsgSign) => void
 ): void {
   const rule = lexicalClosure.rule;
   const retrieval = daughterRetrievals.find(item => item.rule === rule);
@@ -1770,19 +1776,12 @@ function applyChartLexicalClosure<TContext extends HpsgChartContext>(
     if (partners) partners.add(right);
     else (visited ??= new WeakMap()).set(left, new Set([right]));
     const prior = agenda.length;
-    combineRule(rule, left, right);
+    offer(retrieval, left, right);
     return agenda.length > prior ? agenda[prior].sign : undefined;
   }, context);
-  const advancedPairs = visited;
-  if (advancedPairs) {
-    // Only this parse's registered Event retrieval advances these pairs.
-    // A replacement is a new daughter and receives its normal visit.
-    const advanced: HpsgPhraseRule<TContext> = { ...rule, combine(ctx, left, right, accept) {
-      if (!advancedPairs.get(left)?.has(right)) return rule.combine(ctx, left, right, accept);
-      return undefined;
-    } };
-    retrieval.rule = advanced;
-  }
+  // The registered rule also owns the compiled plan and any pending
+  // deductions. Only these actual visits can be skipped on its agenda.
+  retrieval.advanced = visited;
 }
 
 function addToIndex(index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry): void {
@@ -1806,8 +1805,7 @@ function mergeDaughterPostings<TContext extends HpsgChartContext>(
   current: ChartEntry,
   currentSign: HpsgSign,
   neighborsOnLeft: boolean,
-  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void,
-  displaced?: (entry: ChartEntry) => HpsgSign | undefined
+  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
 ): void {
   const currentAgenda = current.agendaIndex;
   // The postings are already in agenda order. Merge only their live
@@ -1842,7 +1840,7 @@ function mergeDaughterPostings<TContext extends HpsgChartContext>(
       prior = entry;
       neighbor = entry.agendaIndex > currentAgenda ||
         (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) <= currentAgenda
-        ? entry.slot >= 0 ? entry.sign : displaced?.(entry) : undefined;
+        ? entry.slot >= 0 ? entry.sign : undefined : undefined;
     }
     if (++cursor.index === cursor.limit) {
       const last = cursors.pop()!;
@@ -1850,8 +1848,9 @@ function mergeDaughterPostings<TContext extends HpsgChartContext>(
     }
     if (cursors.length > 1) sink(0);
     if (!neighbor) continue;
-    if (neighborsOnLeft) combineRule(retrieval.rule, neighbor, currentSign);
-    else combineRule(retrieval.rule, currentSign, neighbor);
+    const left = neighborsOnLeft ? neighbor : currentSign;
+    const right = neighborsOnLeft ? currentSign : neighbor;
+    if (!retrieval.advanced?.get(left)?.has(right)) combineRule(retrieval.rule, left, right);
   }
 }
 
@@ -1881,7 +1880,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   signedScope?: LocalChartDomains["admitsStaged"],
   fragmentDomain?: () => (sign: HpsgSign) => boolean,
   nativeRoots?: readonly number[],
-  retain?: (winner: HpsgSign, extend: () => boolean, through: () => number) => void
+  retain?: (winner: HpsgSign | undefined, extend: () => boolean, through: () => number) => void
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   let visited: HpsgSign[] = [];
@@ -2045,7 +2044,10 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   // selectComplete can stop early only with a witness for a closed root.
   // When this checkpoint consumes only complete roots, a negative result
   // is final for this inventory. Fragment competition waits for its caller.
-  if (requireComplete && !visited.some(sign => closedRoot(sign, limit))) return { signs };
+  if (requireComplete && !visited.some(sign => closedRoot(sign, limit))) {
+    if (retain && complete && forest.extendClosed) retain(undefined, forest.extendClosed, () => forest.closedThrough);
+    return { signs };
+  }
   // Packing can change a semantic slot's first ordinal while a later
   // domain is demanded. Restore that order before deciding on fragments.
   function fold(readings: HpsgSign[]) {
@@ -2209,11 +2211,11 @@ function daughterPostings<TContext extends HpsgChartContext>(
     };
   }
   const daughterRetrievals = postedRules.map(retrievalFor);
-  const broadRules: DaughterRetrieval<TContext>[] = [], typedRules: DaughterRetrieval<TContext>[] = [];
+  const initialRules: DaughterRetrieval<TContext>[] = [], typedRules: DaughterRetrieval<TContext>[] = [];
   for (const item of daughterRetrievals)
-    (projectRootRanks && item.rule.left && item.rule.right ? typedRules : broadRules).push(item);
-  const leftPostings = new DaughterTypePostings(broadRules, "left");
-  const rightPostings = new DaughterTypePostings(broadRules, "right");
+    (projectRootRanks && item.rule.left && item.rule.right ? typedRules : initialRules).push(item);
+  const leftPostings = new DaughterTypePostings(initialRules, "left");
+  const rightPostings = new DaughterTypePostings(initialRules, "right");
   const actualKeys = new WeakMap<HpsgSign, { left: DaughterRetrieval<TContext>[]; right: DaughterRetrieval<TContext>[] }>();
   const typeOnly: DaughterRetrieval<TContext>[] = [];
   type ValueDemand = { item: DaughterRetrieval<TContext>; side: 1 | 2 };
@@ -2247,7 +2249,7 @@ function daughterPostings<TContext extends HpsgChartContext>(
     });
   }
   const pendingTypes = new DaughterTypePostings(typeOnly, "either");
-  const typeOnlyPublication = demandByType.size === 0 ? new DaughterTypePostings(broadRules, "either") : undefined;
+  const typeOnlyPublication = demandByType.size === 0 ? new DaughterTypePostings(initialRules, "either") : undefined;
   const reached = new Set<string>(), observedTypes = new Set<HpsgType>();
   const activated = new Set<DaughterRetrieval<TContext>>();
   const dormant = new Set<DaughterRetrieval<TContext>>();
@@ -2422,7 +2424,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // without changing the slot or its original position in the rank fold.
   const fullSlots = projectRootRanks ? new Set<number>() : undefined;
   let orderedFull: number[] | undefined, openFull = 0;
-  let closed: { best: HpsgSign; extend: () => boolean; through: () => number } | undefined;
+  let closed: { best?: HpsgSign; extend: () => boolean; through: () => number } | undefined;
   const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
   const rulePositions = new Map<HpsgPhraseRule<TContext>, number>();
   const stagedRules = new Set<HpsgPhraseRule<TContext>>();
@@ -2487,11 +2489,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let domains: ReturnType<NonNullable<HpsgLexicalClosure<TContext>["directiveDomains"]>>;
   let verifiedDomains: typeof domains;
   let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
-  // Hold only deductions blocked by a local obligation. Use the two
-  // actual operands as the relation, never a cross product of their cells.
+  // Only projections selected by the native join can reach an interval.
+  // The prefix is immutable even though its backing posting can grow.
   type Rule = HpsgPhraseRule<TContext>;
-  type Partners = Map<HpsgSign, Set<HpsgSign>>;
-  type Interval = ObligationLink<Interval> & { start: number; end: number; rules: Map<Rule, Partners> };
+  type Window = { fixed: ChartEntry; onLeft: boolean; entries: ChartEntry[]; limit: number; first: number };
+  type Nomination = { left: HpsgSign; right: HpsgSign };
+  type RequestRow = Window | Nomination;
+  type Interval = ObligationLink<Interval> & { start: number; end: number; rules: Map<Retrieval, RequestRow[]> };
   const held = new Map<number, Interval>();
   let requestedInterval: Interval | undefined, delayedMother = false;
   // A delayed join belongs to its actual daughters. Packing a preferred
@@ -2539,25 +2543,172 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (byInterval.first === request) refreshDemand(interval);
   }
 
-  // Preserve the original agenda order of suspended posting prefixes and
-  // individual rejected joins. Only an unproved product needs the intervals.
-  type PostingSplit = { through: number; local: ChartEntry[]; crossing: ChartEntry[] };
-  let partition: { ends: Int32Array; left: WeakMap<ChartEntry[], PostingSplit>;
-    right: WeakMap<ChartEntry[], PostingSplit>; pending: (() => void)[];
-    displaced: WeakMap<ChartEntry, { sign: HpsgSign; through: number }> } | undefined;
-  function openPartition(): void {
-    const saved = partition;
-    partition = undefined;
-    if (saved) for (const resume of saved.pending) resume();
+  // The active member partition and the ordinary span constraints use
+  // the same endpoint index. Each append is classified once per signed
+  // posting and direction, never once per inquiring daughter.
+  type Endpoint = { entries: ChartEntry[]; positions: number[]; first: number };
+  type Posting = { through: number; endpoints: Map<number, Endpoint> };
+  const startGroups = new WeakMap<ChartEntry[], Posting>(), endGroups = new WeakMap<ChartEntry[], Posting>();
+  let memberEnds: Int32Array | undefined;
+  // A complete member can consume no exterior argument until its
+  // owning product is challenged. Keep one request on the unsplit
+  // rule posting, before projecting its (possibly many) bindings.
+  type Border = { through: number; local: ChartEntry[]; exterior: ChartEntry[] };
+  type Cut = { fixed: ChartEntry; onLeft: boolean; entries: ChartEntry[]; limit: number; retrieval: Retrieval };
+  const borders = new WeakMap<ChartEntry[], Border>();
+  let cuts: Cut[] | undefined;
+  // A nonlocal sign has no local adjacency on either side. Its original
+  // two visit frontiers are sufficient. Index the start only once, even
+  // when many lexical alternatives cross the same member.
+  let exteriorStarts: Set<number> | undefined;
+  let displaced: WeakMap<ChartEntry, { order: number; original: HpsgSign }> | undefined;
+  function memberPosting(current: ChartEntry, sign: HpsgSign, onLeft: boolean,
+    retrieval: Retrieval, entries: ChartEntry[]): ChartEntry[] | undefined {
+    const ends = memberEnds!, { start, end } = sign.span;
+    let allowed: ChartEntry[] | undefined;
+    if (end <= ends[start] && (onLeft ? start > 0 && ends[start - 1] > start : end < ends[start])) {
+      let border = borders.get(entries);
+      if (!border) borders.set(entries, border = { through: 0, local: [], exterior: [] });
+      while (border.through < entries.length) {
+        const entry = entries[border.through++], part = entry.sign?.span;
+        if (!part) continue;
+        (part.end <= ends[part.start] ? border.local : border.exterior).push(entry);
+      }
+      allowed = border.local;
+      entries = border.exterior;
+    }
+    if (entries.length) (cuts ??= []).push({ fixed: current, onLeft, entries, limit: entries.length, retrieval });
+    return allowed;
   }
 
-  function postpone(rule: Rule, left: HpsgSign, right: HpsgSign): void {
-    if (partition) {
-      partition.pending.push(() => postpone(rule, left, right));
+  // Resolve a challenged boundary through the same compiled relation
+  // and signed demand as local joins. A displaced entry can preserve
+  // its original ordinal but cannot supply a live daughter.
+  function demandExterior(): void {
+    if (exteriorStarts) {
+      for (const start of exteriorStarts) for (const fixed of byStart[start] ?? []) {
+        const sign = fixed.sign ?? displaced?.get(fixed)?.original;
+        if (!sign || sign.span.end <= memberEnds![start]) continue;
+        for (const onLeft of [true, false]) {
+          const before = onLeft ? fixed.leftVisitedUntil : fixed.rightVisitedUntil;
+          if (!before) continue;
+          for (const retrieval of matchingDaughterRules(sign, onLeft ? "right" : "left")) {
+            const rule = retrieval.rule;
+            if (rule.acrossUnparsed || !typeMatches(sign.type, onLeft ? rule.right : rule.left) ||
+                (onLeft ? retrieval.right : retrieval.left)?.(sign) === false) continue;
+            const entries = onLeft ? retrieval.byEnd[start] : retrieval.byStart[sign.span.end];
+            if (!entries?.length) continue;
+            let size = 0, high = entries.length;
+            while (size < high) {
+              const mid = (size + high) >>> 1;
+              if (entries[mid].agendaIndex < before) size = mid + 1;
+              else high = mid;
+            }
+            if (size) (cuts ??= []).push({ fixed, onLeft, entries, limit: size, retrieval });
+          }
+        }
+      }
+      cuts?.sort((a, b) => a.fixed.agendaIndex - b.fixed.agendaIndex ||
+        Number(b.onLeft) - Number(a.onLeft) || a.retrieval.ordinal - b.retrieval.ordinal);
+      exteriorStarts = undefined;
+    }
+    if (cuts) {
+      const prefixes = new WeakMap<ChartEntry[], { through: number; entries: ChartEntry[] }>();
+      const live: DaughterCursor<TContext>[] = [];
+      for (let order = 0; order < cuts.length; ++order) {
+        const { fixed, onLeft, entries, limit, retrieval } = cuts[order];
+        const sign = fixed.sign ?? displaced?.get(fixed)?.original;
+        if (!sign) continue;
+        let prefix = prefixes.get(entries);
+        if (!prefix) prefixes.set(entries, prefix = { through: 0, entries: [] });
+        while (prefix.through < limit) {
+          const entry = entries[prefix.through++];
+          if (entry.sign) prefix.entries.push(entry);
+          else {
+            const prior = displaced?.get(entry);
+            if (prior && fixed.agendaIndex < prior.order) prefix.entries.push({ ...entry, sign: prior.original });
+          }
+        }
+        if (prefix.entries.length) {
+          collect(live, retrieval, fixed, sign, onLeft, prefix.entries);
+          if (live.length && fixed.sign) {
+            processing = fixed.sign;
+            mergeDaughterPostings(live, fixed, fixed.sign, onLeft, combineRule);
+          }
+        }
+      }
+    }
+    cuts = undefined;
+    displaced = undefined;
+    memberEnds = undefined;
+  }
+
+  function projectWindow(cursors: DaughterCursor<TContext>[], fixed: ChartEntry, sign: HpsgSign, onLeft: boolean,
+    retrieval: Retrieval, entries: ChartEntry[], through: number): void {
+    if (!through) return;
+    if (retrieval.rule.selectedDaughters || !domains && !paths && !memberEnds) {
+      cursors.push({ retrieval, entries, index: 0, limit: through });
       return;
     }
-    const start = Math.min(left.span.start, right.span.start);
-    const end = Math.max(left.span.end, right.span.end);
+    const index = onLeft ? startGroups : endGroups;
+    let posting = index.get(entries);
+    if (!posting) index.set(entries, posting = { through: 0, endpoints: new Map() });
+    while (posting.through < through) {
+      const entry = entries[posting.through++], span = entry.sign?.span;
+      if (!span) continue;
+      const outer = onLeft ? span.start : span.end;
+      let endpoint = posting.endpoints.get(outer);
+      if (!endpoint) posting.endpoints.set(outer, endpoint = { entries: [], positions: [], first: 0 });
+      endpoint.entries.push(entry);
+      endpoint.positions.push(posting.through);
+    }
+    for (const [outer, row] of posting.endpoints) {
+      if (row.positions[0] > through) break;
+      const group = row.entries;
+      // Released argument demand can refer to a previous prefix.
+      let size = group.length;
+      if (row.positions[size - 1] > through) {
+        let lo = 0;
+        while (lo < size) {
+          const mid = (lo + size) >>> 1;
+          if (row.positions[mid] <= through) lo = mid + 1;
+          else size = mid;
+        }
+      }
+      while (row.first < size && !group[row.first].sign) row.first++;
+      if (row.first >= size) continue;
+      const first = group[row.first], current = fixed.agendaIndex;
+      if (group[size - 1].agendaIndex < current &&
+          (onLeft ? first.rightVisitedUntil : first.leftVisitedUntil) > current) continue;
+      const start = onLeft ? outer : sign.span.start, end = onLeft ? sign.span.end : outer;
+      if (memberEnds && end > memberEnds[start] ||
+          domains && !retrieval.rule.acrossUnparsed && !domains.admits(start, end) ||
+          paths && (!paths.prefix[start] || !paths.suffix[end])) {
+        let at = row.first;
+        if (first.agendaIndex < current && (onLeft ? first.rightVisitedUntil : first.leftVisitedUntil) > current) {
+          // All previously visited entries have seen this owner.
+          let high = size;
+          while (at < high) {
+            const mid = (at + high) >>> 1;
+            if (group[mid].agendaIndex < current) at = mid + 1;
+            else high = mid;
+          }
+          while (at < size && !group[at].sign) at++;
+          if (at === size) continue;
+        }
+        suspend(start, end, retrieval, { fixed, onLeft, entries: group, limit: size, first: group[at].agendaIndex });
+      } else cursors.push({ retrieval, entries: group, index: row.first, limit: size });
+    }
+  }
+
+  // Restrictions on an actual selected binding or its already unified
+  // mother nominate just that binding. They never reopen its parent cell.
+  function postpone(rule: Rule, left: HpsgSign, right: HpsgSign): void {
+    const item = (rule.selectedDaughters ? selectedRules : daughterRetrievals).find(entry => entry.rule === rule)!;
+    suspend(Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), item, { left, right });
+  }
+
+  function suspend(start: number, end: number, retrieval: Retrieval, request: RequestRow): void {
     const key = start * spanStride + end;
     let interval = held.get(key);
     if (!interval) {
@@ -2571,11 +2722,96 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       layer.add(interval);
       refreshDemand(key);
     }
-    let relation = interval.rules.get(rule);
-    if (!relation) interval.rules.set(rule, relation = new Map());
-    let partners = relation.get(left);
-    if (!partners) relation.set(left, partners = new Set());
-    partners.add(right);
+    let row = interval.rules.get(retrieval);
+    if (!row) interval.rules.set(retrieval, row = []);
+    const prior = row[0];
+    if (prior && "fixed" in prior && "fixed" in request && prior.fixed === request.fixed &&
+        prior.onLeft === request.onLeft && request.first < prior.first) prior.first = request.first;
+    row.push(request);
+  }
+
+  // A right-hand visit can nominate a prefix of left owners. Transpose
+  // prefixes into aligned blocks only when this interval is demanded.
+  // One ticket appears in at most log(width)+1 blocks. Each point reads
+  // just its covering blocks. No table of owner/partner pairs is built.
+  function resume(retrieval: Retrieval, rows: RequestRow[]): void {
+    type Ticket = { order: number; row: RequestRow };
+    type Owner = { left: HpsgSign; order: number; position: number; direct: Ticket[];
+      inverse?: { entry: ChartEntry; tickets: Ticket[] }[] };
+    const owners = new Map<HpsgSign, Owner>();
+    const blocks = new Map<ChartEntry[], Map<number, Ticket[]>>();
+    function owner(left: HpsgSign, order: number, position: number): Owner {
+      let current = owners.get(left);
+      if (!current) owners.set(left, current = { left, order, position, direct: [] });
+      else if (order < current.order) { current.order = order; current.position = position; }
+      return current;
+    }
+    for (let order = 0; order < rows.length; ++order) {
+      const row = rows[order], ticket = { order, row };
+      if ("left" in row) owner(row.left, order, 0).direct.push(ticket);
+      else if (!row.onLeft) {
+        const left = row.fixed.sign;
+        if (left) owner(left, order, 0).direct.push(ticket);
+      } else {
+        let index = blocks.get(row.entries);
+        if (!index) blocks.set(row.entries, index = new Map());
+        for (let end = row.limit; end > 0; end -= end & -end) {
+          const bucket = index.get(end);
+          if (bucket) bucket.push(ticket);
+          else index.set(end, [ticket]);
+        }
+      }
+    }
+    const newVisit = (ticket: Ticket, entry: ChartEntry) => {
+      const at = (ticket.row as Window).fixed.agendaIndex;
+      return entry.agendaIndex > at || entry.rightVisitedUntil <= at;
+    };
+    for (const [entries, index] of blocks) for (const [end, tickets] of index) {
+      for (let i = end - (end & -end); i < end; ++i) {
+        const entry = entries[i], left = entry.sign;
+        if (!left) continue;
+        const first = tickets.find(ticket => newVisit(ticket, entry));
+        if (!first) continue;
+        (owner(left, first.order, entry.agendaIndex).inverse ??= []).push({ entry, tickets });
+      }
+    }
+    // Earlier support determines the owner's FIFO place even when its
+    // original partner was displaced. Consider only live partners, in
+    // offer order, and stop as soon as this owner itself is replaced.
+    const ordered = Array.from(owners.values()).sort((a, b) => a.order - b.order || a.position - b.position);
+    for (const { left, direct, inverse } of ordered) {
+      if (retired?.has(left)) continue;
+      processing = left;
+      if (inverse) {
+        for (const { entry, tickets } of inverse) for (const ticket of tickets)
+          if (newVisit(ticket, entry) && (ticket.row as Window).fixed.sign) direct.push(ticket);
+        direct.sort((a, b) => a.order - b.order);
+      }
+      const seen = new Set<HpsgSign>();
+      const issue = (right: HpsgSign) => {
+        if (!retired?.has(left) && !retired?.has(right) && !seen.has(right) && !retrieval.advanced?.get(left)?.has(right)) {
+          seen.add(right);
+          offer(retrieval, left, right);
+        }
+      };
+      for (let i = 0; i < direct.length && !retired?.has(left); i++) {
+        const row = direct[i].row;
+        if ("right" in row) issue(row.right);
+        else if (row.onLeft) {
+          if (row.fixed.sign) issue(row.fixed.sign);
+        } else {
+          const cursors: DaughterCursor<TContext>[] = [];
+          for (;;) {
+            const part = direct[i].row;
+            if (!("fixed" in part) || part.onLeft || part.fixed !== row.fixed) break;
+            cursors.push({ retrieval, entries: part.entries, index: 0, limit: part.limit });
+            if (++i === direct.length) break;
+          }
+          i--;
+          mergeDaughterPostings(cursors, row.fixed, left, false, (_rule, _left, right) => issue(right));
+        }
+      }
+    }
   }
 
   // A selected daughter has an explicit consumer. Resolve that request
@@ -2611,13 +2847,17 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       widths.delete(width);
     }
     requestedInterval = next;
-    for (const [rule, relation] of next.rules) for (const [left, partners] of relation) {
-      processing = left;
-      for (const right of partners) {
-        if (retired?.has(left)) break;
-        if (!retired?.has(right)) combineRule(rule, left, right);
-      }
-    }
+    // Production order at one visit is determined first by its earliest
+    // eligible partner, then by declaration. The first partner can have
+    // been replaced since this prefix was issued.
+    const rows = Array.from(next.rules);
+    if (rows.length > 1) rows.sort(([a, x], [b, y]) => {
+      const left = x[0], right = y[0];
+      if (!("fixed" in left) || !("fixed" in right) ||
+          left.fixed !== right.fixed || left.onLeft !== right.onLeft) return 0;
+      return left.first - right.first || a.ordinal - b.ordinal;
+    });
+    for (const [retrieval, requests] of rows) resume(retrieval, requests);
     requestedInterval = undefined;
   }
 
@@ -2680,11 +2920,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // structure and complete derivation have actually been materialized.
     if (replacement >= 0) {
       const existing = bucket![replacement];
-      // A displaced partner still fixes the interval's original FIFO
-      // position. Its replacement owns only its own later postings.
-      if (partition?.pending.length)
-        partition.displaced.set(existing, { sign: signs[slot], through: partition.pending.length });
-      if (held.size || partition?.pending.length) (retired ??= new WeakSet()).add(signs[slot]);
+      if (cuts || exteriorStarts) (displaced ??= new WeakMap()).set(existing, { order: agendaCursor, original: signs[slot] });
+      if (held.size || cuts || exteriorStarts) (retired ??= new WeakSet()).add(signs[slot]);
       const requests = requestsByOwner.get(existing);
       if (requests) for (const request of requests) retiredRequests.push(request);
       existing.slot = -1;
@@ -2822,21 +3059,25 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   const demand = !supplied && factors?.dependencies.length
     ? new DaughterDemand<ChartEntry, DaughterRetrieval<TContext>>(factors) : undefined;
-  const localMembers = !demand && prepared && !("span" in prepared) ? prepared : undefined;
+  // An independent product gates intervals within its own operands.
+  // Signed arguments still decide which daughter projections are live.
+  const localProduct = prepared && "completeProduct" in prepared && prepared.completeProduct && !prepared.provisional;
+  const scopedDemand = demand && !factors?.localArguments && !localProduct;
+  const localMembers = !scopedDemand && prepared && !("span" in prepared) ? prepared : undefined;
   const independent = localMembers && !("observed" in localMembers) ? localMembers : undefined;
   const observer = localMembers && "observed" in localMembers ? localMembers.observed : undefined;
-  const stagedScope = !demand && !observer && contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)
+  const stagedScope = !scopedDemand && !observer && contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)
     ? lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
   // When the grammar already requires a local Action and its selected
   // complement, let the ordinary agenda validate both before widening.
   // A staged consumer with its own constraints keeps control of its forest.
-  const nativeDomains = !demand && contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
+  const nativeDomains = !scopedDemand && contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
   const stagedArguments = nativeDomains && recordingOrder && !independent && !stagedScope;
   let incident = stagedArguments ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
   // The signed postings take over daughter admission. A complete rank
   // witness still belongs to the staged producer, even when that producer
   // no longer controls the chart. Keep its actual recipient check only.
-  const evidence = demand && prepared && "provisional" in prepared && prepared.provisional?.fixedRankProducer
+  const evidence = scopedDemand && prepared && "provisional" in prepared && prepared.provisional?.fixedRankProducer
     ? { provisional: prepared.provisional, owns: (root: HpsgSign) => prepared.owns(root) } : undefined;
   const projection = (independent ?? evidence)?.provisional;
   const fixedProducer = projection?.fixedRankProducer;
@@ -2859,7 +3100,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     recordingOrder = false;
   }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
-  const lexicalDomains: LocalChartDomains | undefined = independent ?? (!demand && contiguousSource
+  const lexicalDomains: LocalChartDomains | undefined = independent ?? (!scopedDemand && contiguousSource
     ? resolve ? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart) : stagedScope
     : undefined);
   const nativeScope = nativeDomains && resolve && !lexicalDomains?.provisional &&
@@ -2872,7 +3113,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // occur on a complete lexical path. Keep the partial rules and their
   // original gap indices. Only a fully consumed, owned root can close
   // the observed agenda without reopening those deductions.
-  const observed = observer ?? (!demand && !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
+  const observed = observer ?? (!scopedDemand && !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
     !recordingOrder && lexicalClosure?.resolve && (resolve || completeSpanPaths(limit, byStart, byEnd, ({ sign }) =>
       sign && sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? sign.span : undefined
     ).prefix[limit])
@@ -2899,6 +3140,23 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     for (const entry of agenda) if (entry.sign) postings.publish(entry.sign, entry);
   }
   const { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules } = postings;
+  // Compile after lexical coverage has fixed the gap relation. Selected
+  // requests, local nominations and ordinary neighbors share one binding.
+  const joins = new Map<Retrieval, DaughterRelationIndex<ChartEntry>>();
+  let forestRelations: ForestDaughterRelations<TContext> | undefined;
+  function indexFor(item: Retrieval): DaughterRelationIndex<ChartEntry> {
+    const existing = joins.get(item);
+    if (existing) return existing;
+    const rule = item.rule;
+    const plan = compileDaughterPlan(rule, context, rule.acrossUnparsed ? nextAfterUnparsed : undefined, item.alternatives);
+    if (stagedRules.has(rule)) (forestRelations ??= new Map()).set(rule, plan);
+    const index = new DaughterRelationIndex<ChartEntry>(plan);
+    joins.set(item, index);
+    return index;
+  }
+  // A forest may have its first actual pair before any ordinary neighbor.
+  if (stagedRules.size) for (const item of daughterRetrievals.concat(selectedRules))
+    if (stagedRules.has(item.rule)) indexFor(item);
   const makeAcceptance = (): HpsgMotherAcceptance => {
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
@@ -2926,6 +3184,21 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       resolvesLocalJoins: resolve ? true as const : undefined });
   };
   const acceptMother = makeAcceptance();
+  // An exhaustive caller observes insertion order, including an earlier
+  // weak occupant of a slot later won by a stronger derivation. An
+  // exterior check can leave a hole in that order. Settle the preceding
+  // interval before publishing the next productive deduction. If the
+  // chart changed, only this in-flight admission needs a new comparison.
+  // Native selection has no such observation and keeps its demand order.
+  function settleEarlier(): boolean {
+    const before = agenda.length, owner = processing;
+    for (const interval of held.values()) {
+      supportInterval(interval);
+      if (agenda.length !== before) break;
+    }
+    processing = owner;
+    return agenda.length !== before;
+  }
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
     if (!requestedInterval && (issuing && !issuing.admits(rule, left, right) ||
@@ -2954,6 +3227,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (delayedMother && !combined) postpone(rule, left, right);
     const admission = pendingAdmission;
     pendingAdmission = undefined;
+    if (combined && !requestedInterval && held.size && !options.bestOnly && rule.admission === "exhaustive" &&
+        outside && !domains && !paths && !closedRoot(combined, limit) && !hasClosedRoot(byStart[0], limit) &&
+        settleEarlier()) {
+      if (retired?.has(left) || retired?.has(right)) return;
+      const item = (rule.selectedDaughters ? selectedRules : daughterRetrievals).find(entry => entry.rule === rule)!;
+      return offer(item, left, right);
+    }
     if (owned >= 0) {
       // Commit the bound only after feature unification and admission.
       if (combined && admission && closedRoot(combined, limit)) {
@@ -2964,6 +3244,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       owned = -1;
     }
     if (combined) {
+      domains?.retainDaughters?.(combined, left, right);
       if (recordingOrder) {
         const owner = processing!, partner = owner === left ? right : left;
         enqueue(combined, admission, { kind: "phrase", owner: releasedAfter ?? orders.get(owner)!.created,
@@ -2977,23 +3258,28 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   function collect(cursors: DaughterCursor<TContext>[], retrieval: Retrieval, current: ChartEntry,
     currentSign: HpsgSign, neighborsOnLeft: boolean, entries: ChartEntry[]) {
     const admit = (group: ChartEntry[]) => {
-      cursors.push({ retrieval, entries: group, index: 0, limit: group.length });
+      projectWindow(cursors, current, currentSign, neighborsOnLeft, retrieval, group, group.length);
     };
     // Adjacency obligations concern neighboring daughters. An exact
     // valence request already identifies its own demanded interval.
     const select = demand && !retrieval.rule.selectedDaughters ? (group: ChartEntry[]) =>
       demand.select(current, currentSign, retrieval, neighborsOnLeft, group, admit) : admit;
-    if (retrieval.relation) retrieval.relation.select(currentSign, neighborsOnLeft, entries, select);
-    else select(entries);
+    indexFor(retrieval).select(currentSign, neighborsOnLeft, entries, select);
   }
 
   const combinePosted = (
     current: ChartEntry, currentSign: HpsgSign, neighborsOnLeft: boolean, across?: number
   ) => {
-    const cursors: DaughterCursor<TContext>[] = [];
-    // Snapshot each eligible boundary bucket before constructing a mother,
-    // exactly as the original neighbor traversal snapshots its length.
     const boundary = across ?? (neighborsOnLeft ? currentSign.span.start : currentSign.span.end);
+    const row = neighborsOnLeft ? byEnd[boundary] : byStart[boundary];
+    if (!row?.length) return;
+    // FIFO visits of live entries see nondecreasing agenda lengths.
+    // If even the oldest visit saw this daughter and the newest entry
+    // precedes it, no rule at this boundary has a remaining pair. A
+    // deferred demand still needs its original support ordering.
+    if (!demand && row[row.length - 1].agendaIndex < current.agendaIndex &&
+        (neighborsOnLeft ? row[0].rightVisitedUntil : row[0].leftVisitedUntil) > current.agendaIndex) return;
+    const cursors: DaughterCursor<TContext>[] = [];
     const relevant = matchingDaughterRules(currentSign, neighborsOnLeft ? "right" : "left");
     for (let i = 0; i < relevant.length; i++) {
       const retrieval = relevant[i];
@@ -3003,57 +3289,20 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
       const entries = neighborsOnLeft ? retrieval.byEnd[boundary] : retrieval.byStart[boundary];
       if (!entries?.length) continue;
-      collect(cursors, retrieval, current, currentSign, neighborsOnLeft, entries);
-    }
-    if (partition && cursors.length) {
-      const { ends, left, right, pending } = partition;
-      const { start, end } = currentSign.span;
-      const index = neighborsOnLeft ? left : right;
-      const whole = end > ends[start] || !neighborsOnLeft && end === ends[start];
-      const heldRows: DaughterCursor<TContext>[] = [];
-      let count = 0;
-      for (const cursor of cursors) {
-        const { retrieval, entries } = cursor;
-        if (whole) {
-          heldRows.push(cursor);
-          continue;
-        }
-        // At a fixed boundary all local partners must be inside the
-        // same member. Classify each append once, in original order.
-        let split = index.get(entries);
-        if (!split) index.set(entries, split = { through: 0, local: [], crossing: [] });
-        while (split.through < cursor.limit) {
-          const entry = entries[split.through++], span = entry.sign?.span;
-          if (!span) continue;
-          const inside = neighborsOnLeft ? ends[span.start] > boundary : span.end <= ends[span.start];
-          (inside ? split.local : split.crossing).push(entry);
-        }
-        if (split.crossing.length) heldRows.push({ retrieval, entries: split.crossing,
-          index: 0, limit: split.crossing.length });
-        if (split.local.length) {
-          cursor.entries = split.local;
-          cursor.limit = split.local.length;
-          cursors[count++] = cursor;
-        }
-      }
-      cursors.length = count;
-      // For this fixed daughter, different partner endpoints give
-      // different widths. The suspended and live rows share no width.
-      if (heldRows.length) {
-        const { displaced } = partition, order = pending.length;
-        pending.push(() => mergeDaughterPostings(heldRows, current, currentSign, neighborsOnLeft,
-          (rule, l, r) => { if (canCombine(rule, l, r)) postpone(rule, l, r); },
-          entry => {
-            const prior = displaced.get(entry);
-            return prior && order < prior.through ? prior.sign : undefined;
-          }));
-      }
+      const available = memberEnds ? memberPosting(current, currentSign, neighborsOnLeft, retrieval, entries) : entries;
+      if (available?.length) collect(cursors, retrieval, current, currentSign, neighborsOnLeft, available);
     }
     if (cursors.length) mergeDaughterPostings(cursors, current, currentSign, neighborsOnLeft, combineRule);
   };
 
+  function offer(item: Retrieval, left: HpsgSign, right: HpsgSign): HpsgSign | undefined {
+    const rule = item.rule;
+    if (!typeMatches(left.type, rule.left) || !typeMatches(right.type, rule.right) ||
+        item.left && !item.left(left) || item.right && !item.right(right) || !indexFor(item).admits(left, right)) return;
+    return combineRule(rule, left, right);
+  }
   if (!recordingOrder && lexicalClosure && (modifiers || lexicalClosure.pending?.(context))) {
-    applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, combineRule);
+    applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd, offer);
   }
 
   // A deferred rank must be verified against its own argument scope.
@@ -3111,34 +3360,19 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // connected independent-member chart must also validate its signed root.
   const contiguous = projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
   const exterior = contiguous && (!lexicalClosure?.closedEnding || lexicalClosure.closedEnding(byEnd[limit] ?? []));
-  let forestRelations: ForestDaughterRelations<TContext> | undefined;
-  // Every production has one ordered posting. Staged daughters satisfy
-  // the same alternative as those consumed on the ordinary agenda.
-  for (const item of daughterRetrievals.concat(selectedRules)) {
-    const rule = item.rule.selectedDaughters ? item.rule : postedRules[item.ordinal];
-    if (rule.acrossUnparsed && !nextAfterUnparsed.size) continue;
-    const declared = rule.daughterRelation?.(context, rule.acrossUnparsed ? nextAfterUnparsed : undefined);
-    const union = item.alternatives;
-    const relation = !union ? declared : !declared ? union :
-      "admits" in declared ? [union, declared] : [union, ...declared];
-    if (!relation) continue;
-    if (stagedRules.has(rule)) (forestRelations ??= new Map()).set(rule, relation);
-    item.relation = new DaughterRelationIndex<ChartEntry>(relation);
-  }
-
   if ((recordingOrder || independent) && contiguous &&
       lexicalClosure?.adjacentSpans?.(context, grammar) && signs.every(sign =>
         !sign.selectedScheduleDaughters?.length && Number.isInteger(sign.span.start) &&
         Number.isInteger(sign.span.end) && sign.span.start >= 0 && sign.span.start < sign.span.end &&
         sign.span.end <= limit && sign.consumedTokenIndices.length <= sign.span.end - sign.span.start)) {
-    if (!demand && !domains?.coversArguments && (domains || exterior)) {
+    if (!scopedDemand && !domains?.coversArguments && (domains || exterior)) {
       const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
       if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
     }
   }
 
   // Non-staged local resolution can also use the grammar's argument proof.
-  if (!demand && resolve && exterior) for (const rule of postedRules) {
+  if (!scopedDemand && resolve && exterior) for (const rule of postedRules) {
     const accepts = rule.outside?.(context, byStart);
     if (accepts) (outside ??= new Map()).set(rule, accepts);
   }
@@ -3149,16 +3383,19 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
   let deductions: ForestDeductions<TContext> | undefined;
-  function releaseDaughters(root: HpsgSign | undefined): boolean {
+  function releaseDaughters(root: HpsgSign | undefined, onMissing?: () => void): boolean {
     if (!root || !demand) return false;
-    factors!.unmet(root, key => demand.support(key, key));
+    factors!.unmet(root, key => {
+      onMissing?.();
+      demand.support(key, key);
+    });
     type Cursor = DaughterCursor<TContext>;
     const groups = new Map<ChartEntry, [Cursor[], Cursor[]]>();
     const admittedLeaf = demand.drain((fixed, retrieval, onLeft, entries, limit) => {
       if (!fixed.sign || fixed.slot < 0) return;
       let group = groups.get(fixed);
       if (!group) groups.set(fixed, group = [[], []]);
-      group[onLeft ? 0 : 1].push({ retrieval, entries, index: 0, limit });
+      projectWindow(group[onLeft ? 0 : 1], fixed, fixed.sign, onLeft, retrieval, entries, limit);
     });
     const before = agenda.length;
     // The outstanding demand became satisfiable at the end of this
@@ -3178,8 +3415,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     releasedAfter = undefined;
     return admittedLeaf || before < agenda.length;
   }
-  if (resolve && !demand && !validating && domains?.memberEnds && domains.completeProduct) {
-    partition = { ends: domains.memberEnds, left: new WeakMap(), right: new WeakMap(), pending: [], displaced: new WeakMap() };
+  if (resolve && !scopedDemand && !validating && domains?.memberEnds && domains.completeProduct) {
+    memberEnds = domains.memberEnds;
   }
   let resolving = resolve, releasedProduct = false, broadened = false;
   for (;;) {
@@ -3207,7 +3444,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         for (const key of affectedRequestIntervals) refreshDemand(key);
         retiredRequests.length = 0;
       }
-      if (partition && requestedDaughters.size) openPartition();
+      if (memberEnds && requestedDaughters.size) demandExterior();
       let pending = held.size > 0 || validating;
       const staged = paths, sections = domains;
       // A selected rule can bridge a lexical gap. If both daughters
@@ -3286,9 +3523,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       }
       const product = !releasedProduct && sections?.completeProduct && !external &&
         sections.completeProduct(byStart, uniqueIndependentMaximum);
-      if (product && closedRoot(product, limit) && sections.owns(product)) return { best: product };
-      if (partition) {
-        openPartition();
+      if (product && closedRoot(product, limit) && sections.owns(product)) {
+        // The local product may omit a live signed argument. Its native
+        // consumer must discharge that obligation before early return.
+        let complete = true;
+        if (releaseDaughters(product, () => { complete = false; })) continue;
+        if (complete) return { best: product };
+      }
+      if (memberEnds) {
+        demandExterior();
         pending = held.size > 0 || validating;
       }
       const selection = sections && pending && !external ? stagedSelection ?? selectBest(sections, requireComplete()) : undefined;
@@ -3372,24 +3615,28 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       widths.clear();
       demanded.clear();
       validating = false;
-      // With no resolver there can be no further agenda insertions. The
-      // closed, owned selection above already ranked the whole live chart,
-      // including any staged production. Do not unpack that forest twice.
-      if (selection && !resolving) {
-        if (releaseDaughters(selection.best)) continue;
-        return selection;
+      // A pending selection reaches here only after the same domain has
+      // proved ownership. A resolver with no deferred pair leaves the
+      // ranked selection intact, including any staged production.
+      let result = selection;
+      if (resolving) {
+        if (selection) verifiedDomains = sections;
+        outside = undefined;
+        paths = undefined;
+        domains = undefined;
+        const complete = resolving(context, byStart, byEnd, (rule, left, right) => {
+          // Duration grammars narrow the same construction's local keys.
+          // Resolve with the declaration actually installed in this chart.
+          const item = daughterRetrievals.find(candidate => candidate.rule === rule) ??
+            daughterRetrievals.find(candidate => candidate.rule.id === rule.id && candidate.rule.combine === rule.combine);
+          return item && offer(item, left, right);
+        });
+        resolving = undefined;
+        if (complete === false) continue;
+        if (complete) result = selectBest(verifiedDomains);
+        else if (agendaCursor !== agenda.length) continue;
       }
-      if (sections && winner && sections.owns(winner)) verifiedDomains = sections;
-      if (!resolving) continue;
-      outside = undefined;
-      paths = undefined;
-      domains = undefined;
-      const complete = resolving(context, byStart, byEnd, combineRule);
-      resolving = undefined;
-      if (complete) {
-        const result = selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
-        if (!releaseDaughters(result.best)) return result;
-      }
+      if (result && !releaseDaughters(result.best)) return result;
       continue;
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;
@@ -3427,6 +3674,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // Both directions see pairs. Keep the first visit, including its order.
     // Earlier entries could only visit neighbors already queued when their
     // direction began. New or replacement derivations still get their turn.
+    if (memberEnds && currentSign.span.end > memberEnds[currentSign.span.start]) {
+      (exteriorStarts ??= new Set()).add(currentSign.span.start);
+      current.leftVisitedUntil = current.rightVisitedUntil = agenda.length;
+      continue;
+    }
     processingPhase = 2;
     current.leftVisitedUntil = agenda.length;
     combinePosted(current, currentSign, true);
@@ -3506,7 +3758,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       !sections && !evidence && stagedRules.size === 1;
     // Only the complete competition is reusable. The caller still
     // validates ownership and every outstanding obligation on each visit.
-    if (incremental && closed && closed.extend()) return { signs, best: closed.best };
+    // A negative complete query cannot answer a fragment request.
+    if (incremental && closed && (closed.best || requireComplete) && closed.extend())
+      return closed.best ? { signs, best: closed.best } : { signs };
     closed = undefined;
     return selectStagedBest(context, grammar, stagedRules, signs, limit, orders,
       ownedSource, projectRootRanks, prefer, sections ?? evidence, forestRelations, options.bestOnly === true, deductions,

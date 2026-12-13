@@ -23,7 +23,7 @@ import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
-import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { prnReasonCodingCoversText, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
@@ -442,8 +442,12 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
 function untranslatedPrnReason(
   reason: CanonicalPrnReasonExpr, raw: Wording | undefined, locale: string, sourceLocale?: string
 ): boolean {
-  const i18n = localizedValue(reason.i18n, locale) !== undefined
-    ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
+  const requested = localizedValue(reason.i18n, locale);
+  const selected = selectedPrnReasonTranslation(reason, locale);
+  // A retained qualification from another locale takes precedence over a
+  // stock noun. Only the selected whole label can cover that wording.
+  if (selected && selected !== requested) return true;
+  const i18n = requested !== undefined ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
   if (!reason.text?.trim() && !reason.coding?.display?.trim() &&
       !localizedValue(i18n, locale) && missingCompanionWording(raw?._text, locale)) return true;
   if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,

@@ -29,7 +29,6 @@ export {
 } from "./site-coding";
 import {
   AdviceFrame,
-  BodySiteDefinition,
   CanonicalScheduleSemanticField,
   CanonicalSigClause,
   EventTiming,
@@ -76,37 +75,6 @@ const ROUTE_REFINEMENTS = new Map<RouteCode, ReadonlySet<RouteCode>>([
 
 export function tokenize(input: string, options?: ParseOptions): Token[] {
   return annotateLexTokens(lexInput(input, options));
-}
-
-export function buildCustomSiteHints(
-  map: Record<string, BodySiteDefinition> | undefined
-): Set<string> | undefined {
-  if (!map) {
-    return undefined;
-  }
-  const hints = new Set<string>();
-  const push = (phrase: string | undefined) => {
-    const normalized = normalizeBodySiteKey(phrase ?? "");
-    if (!normalized) {
-      return;
-    }
-    for (const part of normalized.split(" ")) {
-      if (part) {
-        hints.add(part);
-      }
-    }
-  };
-  for (const key in map) {
-    const definition = map[key];
-    if (!definition) {
-      continue;
-    }
-    push(key);
-    definition.aliases?.forEach(push);
-    push(definition.text);
-    push(definition.coding?.display);
-  }
-  return hints.size ? hints : undefined;
 }
 
 function markToken(state: ParserState, token: Token): void {
@@ -407,7 +375,7 @@ function parseTypedClauseSign(
 /** Raw typed analysis for grammar/treebank tests; no canonical or FHIR projection. */
 export function parseClauseSign(input: string, options?: ParseOptions) {
   const rawTokens = lexInput(input, options);
-  const state = new ParserState(input, annotateLexTokens(rawTokens), buildCustomSiteHints(options?.siteCodeMap));
+  const state = new ParserState(input, annotateLexTokens(rawTokens));
   return parseTypedClauseSign(state, rawTokens, options, false);
 }
 
@@ -447,7 +415,7 @@ export function projectInstructionActions(sign: HpsgSign, input: string, baseOff
 export function projectSelectedClauseSign(
   input: string, tokens: Token[], sign: HpsgSign, options?: ParseOptions, sourceRange?: TextRange, sourceTokens?: Token[]
 ): ParserState {
-  const state = new ParserState(input, tokens, buildCustomSiteHints(options?.siteCodeMap));
+  const state = new ParserState(input, tokens);
   state.selectedHpsgSign = sign;
   projectHpsgSignToState(sign, state, tokens, clauseProjectionDependencies(state, options));
   // Evidence uses the original token coordinates; only authored local tokens
@@ -468,13 +436,12 @@ export function projectSelectedClauseSign(
 export function parseClauseState(
   input: string,
   options?: ParseOptions,
-  customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
   rawTokens = lexInput(input, options),
   inheritedAdministration?: true | Readonly<CanonicalSigClause>,
   inheritedSite?: CanonicalSiteExpr
 ): ParserState {
   const tokens = annotateLexTokens(rawTokens);
-  const state = new ParserState(input, tokens, customSiteHints);
+  const state = new ParserState(input, tokens);
 
   const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration, inheritedSite);
   state.selectedHpsgSign = sign;

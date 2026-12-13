@@ -8,7 +8,7 @@ import { completeIndication, dailyEventDomain } from "./utterance";
 import { calendarPositions } from "./calendar-position-domains";
 import { isCalendarGovernor } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgInstructionFeature, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -1255,7 +1255,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   const { tokens } = context, prefix = limit < context.limit;
   const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[];
     link?: HpsgSign; choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign;
-    cadence?: HpsgSign; indication?: HpsgSign }[] = [];
+    cadence?: HpsgSign; indication?: HpsgSign;
+    following?: HpsgInstructionFeature[]; through?: number }[] = [];
   let conjunction: HpsgSign | undefined;
   let terminal = false, explicit = false;
   let calendar: ReturnType<typeof directivePositions>;
@@ -1315,6 +1316,30 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       origin, choice, conjunction, cadence, indication });
     conjunction = undefined;
     if (end === limit) break;
+    // A source-complete instruction is a dependent of its own
+    // administration. Keep both its free and marked lexical readings.
+    // The full root must realize each actual row on that same head.
+    const member = selected[selected.length - 1];
+    while (end < limit) {
+      const row = starts[end]?.find(({ sign }) => sign?.type === "instruction-sign" &&
+        sign.synsem.valence.instructions?.length === 1 && !sign.synsem.valence.instructionActions?.length)?.sign;
+      if (!row) break;
+      const part = row.synsem.valence.instructions![0];
+      if (part.attachment !== "administration" || part.frames?.length || !part.evidence?.length) break;
+      for (let i = end; i < row.span.end; i++) for (const { sign } of starts[i] ?? []) {
+        if (!sign) continue;
+        const { cont, valence } = sign.synsem;
+        if (sign.type === "connector-sign" && i === end && !cont.coordinationMarker &&
+            cont.instructionRelationMarkers?.length === 1 && cont.instructionRelationMarkers[0].implicit &&
+            sign.span.end < row.span.end) continue;
+        if (sign.type !== "instruction-sign" || sign.span.end !== row.span.end ||
+            valence.instructions?.length !== 1 || !equalStructuredValues(part, valence.instructions[0]) ||
+            valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      }
+      (member.following ??= []).push(part);
+      member.through = end = row.span.end;
+    }
+    if (end === limit) break;
     // Adjacent overt heads need no punctuation. The normal chart
     // still has to discharge their Amount and Site dependencies.
     if (localProcedure && directiveOrigin(starts[end], tokens[end].sourceStart, false)) {
@@ -1323,11 +1348,18 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       continue;
     }
     let next = 0;
+    let linked: AdviceFrame | undefined;
     explicit = true;
     for (const { sign } of starts[end] ?? []) {
       if (!sign || sign.type === "event-coordinator-sign") continue;
       const links = sign.synsem.cont.instructionRelationMarkers;
       const marker = sign.synsem.cont.coordinationMarker;
+      if (sign.type === "instruction-sign" && sign.synsem.valence.instructionActions?.length === 1) {
+        const owner = selectedActionOrigin(sign.synsem.valence.instructionActions[0]);
+        if (linked && linked !== owner) return;
+        linked = owner;
+        continue;
+      }
       // A measured preparation can also be explicitly coordinated with
       // its consumer. The nominal reading inside the preparation is not
       // enough. Require the selected Amount and both Action endpoints.
@@ -1350,7 +1382,12 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       }
     }
     if (!next) return;
+    // A coextensive lexical view beginning at the explicit marker
+    // is still a candidate only for the very same next Action.
+    if (linked && (!explicit || conjunction || next >= limit ||
+        linked !== directiveOrigin(starts[next], tokens[next].sourceStart, true, undefined, true))) return;
     for (let i = end; i < next; i++) for (const { sign } of starts[i] ?? []) {
+      if (linked && i === end && sign?.type === "instruction-sign" && tokens[sign.span.end - 1].sourceEnd === linked.span.end) continue;
       if (sign && (sign.span.end > next ||
           sign.type !== "connector-sign" && sign.type !== "event-coordinator-sign")) return;
     }
@@ -1385,6 +1422,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     }
     lo.fill(start, start + 1, required);
     hi.fill(end, start + 1, end);
+    if (member.through) hi.fill(member.through, end, member.through);
     member.timed = selectedTimeIntervals(context, starts, member, lo, hi, markers);
     const event = member.choice;
     if (event) {
@@ -1575,7 +1613,17 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
           const origin = selectedActionOrigin(action);
           const j = indices.get(origin);
           if (j === undefined || j <= prior || j > cursor || action.span.start !== origin.span.start) return false;
-          const { cadence, indication } = selected[j];
+          const { cadence, indication, following } = selected[j];
+          if (following) {
+            const rows = s.valence.instructions;
+            if (!rows) return false;
+            let at = 0;
+            for (const row of following) {
+              while (at < rows.length && rows[at] !== row && !equalStructuredValues(rows[at], row)) at++;
+              if (at === rows.length) return false;
+              at++;
+            }
+          }
           // Either a complete procedure projects its own recurrence,
           // or an embedded action retains both exact source arguments.
           if (indication && cadence) {

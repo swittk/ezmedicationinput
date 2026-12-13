@@ -92,3 +92,35 @@ describe("Signed bounded times on measured medication orders", () => {
     }
   });
 });
+
+it.each([
+  ["Take 1 tablet at 8 am and 9 pm. Do not take 1 tablet from 8 pm to 10 pm on Tuesday and Friday.", ["05", "08"], 12],
+  ["รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. ห้ามรับประทาน 1 เม็ด ตั้งแต่ 20:00 ถึง 22:00 ในวันศุกร์.", ["08"], 13]
+] as const)("omits only the conflicting evening doses in %s", (source, days, totalUnits) => {
+  for (const order of orders(source)) {
+    const due = nextDueDoses(order, query);
+    for (const day of days) {
+      expect(due).toContain(`2027-01-${day}T08:00:00+00:00`);
+      expect(due).not.toContain(`2027-01-${day}T21:00:00+00:00`);
+    }
+    expect(due).toContain("2027-01-09T21:00:00+00:00");
+    expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits, unit: "tab" });
+  }
+});
+
+it("keeps a calendar restriction on its recipient before another independent order", () => {
+  for (const order of orders("Take 1 tablet at 8 am and 9 pm. Do not take 1 tablet on Friday. Take 2 tablets on Monday.")) {
+    const due = nextDueDoses(order, query);
+    expect(due.some(time => time.startsWith("2027-01-08"))).toBe(false);
+    expect(due).toContain("2027-01-09T21:00:00+00:00");
+    expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 14, unit: "tab" });
+  }
+});
+
+it("keeps a standalone signed calendar instruction non-executable", () => {
+  for (const order of orders("Do not take 1 tablet from 8 pm to 10 pm on Friday.")) {
+    expect(nextDueDoses(order, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(
+      expect.objectContaining({ code: "missing-dose" }));
+  }
+});

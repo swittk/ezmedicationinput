@@ -1,4 +1,5 @@
 import { displacedTime } from "./calendar-position-domains";
+import { orderedRightOperands } from "./selected-operands";
 import { joinIndependentOperands } from "./closed-native-product";
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
@@ -320,13 +321,14 @@ function modifiedTime(context: HpsgClauseContext, starts: Daughters, time: HpsgS
  * head or nominal selections stay on the agenda. */
 function measuredActivity(context: HpsgClauseContext, starts: Daughters, measure: HpsgSign) {
   const rule = EVENT_CONSTITUENT_PHRASE_RULE;
+  const right = orderedRightOperands(rule, context);
   let result: HpsgSign | undefined;
-  for (const { sign } of starts[measure.span.end] ?? []) {
-    if (!sign || sign.type !== "event-head-sign") continue;
+  for (const { sign } of right(measure, starts[measure.span.end])) {
+    if (sign.type !== "event-head-sign") continue;
     const head = rule.combine(context, measure, sign);
     if (!head) continue;
-    for (const { sign: noun } of starts[head.span.end] ?? []) {
-      if (!noun || noun.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+    for (const { sign: noun } of right(head, starts[head.span.end])) {
+      if (noun.synsem.cont.eventSyntax?.kind !== "nominal") continue;
       const phrase = rule.combine(context, head, noun);
       if (!phrase) continue;
       if (result || !phrase.synsem.head.schedule?.activityTiming) return;
@@ -519,10 +521,17 @@ function prohibitedMember(context: HpsgClauseContext, starts: Daughters, marker:
           a.span.end <= slot.sourceRange.end)) return;
       last = slot.span.end;
     }
+    // A selected Time can itself carry coordinated qualifiers. Its
+    // lexical slot starts the list, the signed arguments give its extent.
+    const selectedTime = last > end;
     if (owner.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === owner.span.end))
       while (last < context.limit && context.tokens[last].sourceStart < owner.span.end) last++;
+    // Leave scope open across a following instruction. Its recipient can
+    // change which administration the negative Action modifies.
     if (context.tokens[last - 1].sourceEnd === owner.span.end &&
-        starts[last]?.some(d => d.sign?.synsem.valence.instructionCondition))
+        (starts[last]?.some(d => d.sign?.synsem.valence.instructionCondition) ||
+         selectedTime && (last === context.limit || starts[last]?.some(({ sign: tail }) =>
+           tail?.span.end === context.limit && terminalDelimiter(tail)))))
       return { start, end: last, marker, link: marker && memberBoundary(marker), owner, daughters: [sign],
         prohibition: Array(last - start).fill(last) };
   }
@@ -601,7 +610,8 @@ export function clinicalMemberInputs(context: HpsgClauseContext, starts: Daughte
         const syntax = sign?.synsem.cont.eventSyntax;
         if (sign && syntax?.kind === "head" && syntax.heads.some(h => h.relation === "before" || h.relation === "after"))
           (eventHeads ??= new Map()).set(sign.span.end, sign);
-        if (sign?.type === "instruction-sign" && (incoming[at] || at === 0 && sign.prohibitedAlternative ||
+        if (sign?.type === "instruction-sign" && (incoming[at] || at === 0 &&
+            (sign.prohibitedAlternative || sign.selectedScheduleDaughters?.length) ||
             // The preceding member itself supplies the left boundary
             // of an adjacent explicit negative directive.
             incoming[at] === undefined && !sign.prohibitedAlternative && inputs[inputs.length - 1]?.end === at)) {
@@ -2478,6 +2488,53 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const completes = (at: number): boolean => at === limit || !!continuationAt(at) ||
       nextCondition(at) || !!starts[at]?.some(leaf => leaf.sign &&
       leaf.sign.span.end === limit && terminalDelimiter(leaf.sign));
+    const right = orderedRightOperands(unify, context);
+    type Consequent = { sign: HpsgSign; open: boolean };
+    const byStart = new Map<number, Consequent[]>();
+    function admit(boundary: HpsgSign | undefined, pending: HpsgSign, candidates: Consequent[]): boolean {
+      for (const { sign: consequent, ordinal } of right(pending, candidates)) {
+        const closed = unify.combine(context, pending, consequent);
+        if (!closed) continue;
+        const marked = boundary ? markedAdjunctRule().combine(context, boundary, closed) : closed;
+        const c = marked?.synsem.cont.clinicalAdjunct;
+        if (!marked) continue;
+        if (candidates[ordinal].open && !retainedAdviceOnly(marked)) return false;
+        if (local) {
+          const scope = marked.synsem.cont.scopedAdministrations?.[0]?.condition;
+          const state = scope?.predicateDaughter?.clinicalCondition;
+          if (!scope?.safety || !retainedAdviceOnly(marked) || state?.kind !== "state" || !state.finding ||
+              scope.sourceEnd > scope.targetStart || !atClauseEnd(starts, marked.span.end, limit) ||
+              marked.consumedTokenIndices.length !== marked.span.end - marked.span.start) return false;
+          if (!scoped.some(x => x.score === marked.score && equalStructuredValues(x.evidence, marked.evidence) &&
+              equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
+          continue;
+        }
+        if (boundary && retainedAdviceOnly(marked) && marked.consumedTokenIndices.length === marked.span.end - marked.span.start) {
+          if (scoped.length && scoped[0].span.end !== marked.span.end) return false;
+          if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
+          continue;
+        }
+        if (!c?.condition) continue;
+        const target = c.conditionTarget;
+        if (target?.site ? !anatomicalSelector : !target?.timeOfDay?.length) continue;
+        // A real competing completed scope with additional requirements
+        // makes this effect open; leave the unrestricted family intact.
+        if (marked.consumedTokenIndices.length !== marked.span.end - marked.span.start ||
+            !target || target.sourceActionRanges?.length !== 1 ||
+            (target.members ? !sharedSiteClocks(target) :
+              Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges" && key !== "timeOfDay")) ||
+            target.timeOfDay && !target.timeOfDay.length ||
+            !marked.synsem.cont.scopedAdministrations?.length ||
+            marked.synsem.valence.instructionActions?.length !== 1 ||
+            marked.synsem.cont.eventSelections?.length || marked.synsem.valence.prn ||
+            marked.synsem.nonlocal?.scopeRequirements?.length) return false;
+        const selected = marked.synsem.cont.scopedAdministrations[0].condition;
+        if (!selected.predicateDaughter || selected.boundWithholdingActions?.length !== 1) return false;
+        if (scoped.length && scoped[0].span.end !== marked.span.end) return false;
+        if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
+      }
+      return true;
+    }
     const boundaries: Array<HpsgSign | undefined> = [undefined];
     if (!local) for (const { sign } of starts[from] ?? []) if (sign && terminalDelimiter(sign)) boundaries.push(sign);
     for (const boundary of boundaries) {
@@ -2487,9 +2544,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         // A native antecedent can own a genuine consequent marker.
         // Evaluate both observed local routes if a registered one exists.
         const heads = [guard];
-        for (const link of starts[guard.span.end] ?? []) {
-          const connector = link.sign;
-          if (!connector) continue;
+        for (const { sign: connector } of right(guard, starts[guard.span.end])) {
           const ports = connector.synsem.cont.instructionRelationMarkers;
           // An explicit consequent port is local only through the actual
           // native signed predicate and consequent, never an outer cut.
@@ -2499,104 +2554,78 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           const signed = unify.combine(context, guard, connector);
           if (signed?.synsem.valence.instructionCondition) heads.push(signed);
         }
-        for (const pending of heads) for (const choice of starts[pending.span.end] ?? []) {
-          const action = choice.sign;
-          if (!action || !action.synsem.valence.instructionActions?.length) continue;
-          const completed: HpsgSign[] = [];
-          const openRelations = new WeakSet<HpsgSign>();
-          if (completes(action.span.end)) completed.push(action);
-          else {
-            const original = action.synsem.valence.instructionActions;
-            if (original.length !== 1) return [];
-            const owner = selectedActionOrigin(original[0]);
-            const frontier = [action];
-            const seen = new Map<number, HpsgSign[]>([[action.span.end, frontier.slice()]]);
-            for (let i = 0; i < frontier.length; i++) {
-              const current = frontier[i];
-              for (const { sign } of starts[current.span.end] ?? []) {
-                if (!sign || sign.span.end <= current.span.end || terminalDelimiter(sign)) continue;
-                const next = unify.combine(context, current, sign);
-                if (!next || next.span.end !== sign.span.end) continue;
-                const actions = next.synsem.valence.instructionActions;
-                if (actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner) return [];
-                const schedule = sign.synsem.head.schedule;
-                const condition = sign.synsem.valence.instructionCondition;
-                const links = sign.synsem.cont.instructionRelationMarkers;
-                const direction = sign.type === "connector-sign" && links?.length === 1 &&
-                  (links[0].kind === AdviceRelation.Before || links[0].kind === AdviceRelation.After);
-                // An interval can wait for its own actual following Clock.
-                // This admission proves only an advisory Action, never the
-                // executable meaning of that open relative interval.
-                if (direction || openRelations.has(current)) openRelations.add(next);
-                // This local effect is closed only while the selected
-                // Action keeps its source, and the witnesses are typed
-                // arguments of that same Action. Any other licensed result
-                // remains an open competitor for the ordinary chart.
-                // A complete object may also have a measured prefix,
-                // a semantically empty link and a nominal complement.
-                // Only admit daughters within the same selected argument.
-                const internal = local && (sign.synsem.head.dose || sign.synsem.valence.instructions?.length ||
-                    sign.type === "connector-sign" && !links?.length && !Object.keys(sign.synsem.cont).length) &&
-                  original[0].args.some(arg => arg.role === AdviceArgumentRole.Object && arg.span &&
-                    arg.span.start <= tokens[sign.span.start].sourceStart && arg.span.end >= tokens[sign.span.end - 1].sourceEnd);
-                if (!internal && !direction && !condition?.clinicalCondition &&
-                    (!schedule?.timeOfDay?.length || Object.keys(schedule).some(key =>
-                      key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass"))) return [];
-                if (completes(next.span.end)) {
-                  if (!completed.some(other => openRelations.has(other) === openRelations.has(next) &&
-                      equalStructuredValues(other.synsem, next.synsem))) completed.push(next);
-                } else {
-                  const prior = seen.get(next.span.end);
-                  if (prior?.some(other => openRelations.has(other) === openRelations.has(next) &&
-                      equalStructuredValues(other.synsem, next.synsem))) continue;
-                  if (prior) prior.push(next);
-                  else seen.set(next.span.end, [next]);
-                  frontier.push(next);
+        for (const pending of heads) {
+          // Complete each Action with its own arguments, independently of
+          // the antecedent. Only the completed sign can answer its demand.
+          const known = byStart.get(pending.span.end);
+          if (known) {
+            if (!admit(boundary, pending, known)) return [];
+            continue;
+          }
+          const candidates: Consequent[] = [];
+          for (const choice of starts[pending.span.end] ?? []) {
+            const action = choice.sign;
+            if (!action || !action.synsem.valence.instructionActions?.length) continue;
+            const completed: HpsgSign[] = [];
+            const openRelations = new WeakSet<HpsgSign>();
+            if (completes(action.span.end)) completed.push(action);
+            else {
+              const original = action.synsem.valence.instructionActions;
+              if (original.length !== 1) return [];
+              const owner = selectedActionOrigin(original[0]);
+              const frontier = [action];
+              const seen = new Map<number, HpsgSign[]>([[action.span.end, frontier.slice()]]);
+              for (let i = 0; i < frontier.length; i++) {
+                const current = frontier[i];
+                for (const { sign } of right(current, starts[current.span.end])) {
+                  if (sign.span.end <= current.span.end || terminalDelimiter(sign)) continue;
+                  const next = unify.combine(context, current, sign);
+                  if (!next || next.span.end !== sign.span.end) continue;
+                  const actions = next.synsem.valence.instructionActions;
+                  if (actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner) return [];
+                  const schedule = sign.synsem.head.schedule;
+                  const condition = sign.synsem.valence.instructionCondition;
+                  const links = sign.synsem.cont.instructionRelationMarkers;
+                  const direction = sign.type === "connector-sign" && links?.length === 1 &&
+                    (links[0].kind === AdviceRelation.Before || links[0].kind === AdviceRelation.After);
+                  // An interval can wait for its own actual following Clock.
+                  // This admission proves only an advisory Action, never the
+                  // executable meaning of that open relative interval.
+                  if (direction || openRelations.has(current)) openRelations.add(next);
+                  // This local effect is closed only while the selected
+                  // Action keeps its source, and the witnesses are typed
+                  // arguments of that same Action. Any other licensed result
+                  // remains an open competitor for the ordinary chart.
+                  // A complete object may also have a measured prefix,
+                  // a semantically empty link and a nominal complement.
+                  // Only admit daughters within the same selected argument.
+                  const internal = local && (sign.synsem.head.dose || sign.synsem.valence.instructions?.length ||
+                      sign.type === "connector-sign" && !links?.length && !Object.keys(sign.synsem.cont).length) &&
+                    original[0].args.some(arg => arg.role === AdviceArgumentRole.Object && arg.span &&
+                      arg.span.start <= tokens[sign.span.start].sourceStart && arg.span.end >= tokens[sign.span.end - 1].sourceEnd);
+                  if (!internal && !direction && !condition?.clinicalCondition &&
+                      (!schedule?.timeOfDay?.length || Object.keys(schedule).some(key =>
+                        key !== "timeOfDay" && key !== "sourceRanges" && key !== "attachmentClass"))) return [];
+                  if (completes(next.span.end)) {
+                    if (!completed.some(other => openRelations.has(other) === openRelations.has(next) &&
+                        equalStructuredValues(other.synsem, next.synsem))) completed.push(next);
+                  } else {
+                    const prior = seen.get(next.span.end);
+                    if (prior?.some(other => openRelations.has(other) === openRelations.has(next) &&
+                        equalStructuredValues(other.synsem, next.synsem))) continue;
+                    if (prior) prior.push(next);
+                    else seen.set(next.span.end, [next]);
+                    frontier.push(next);
+                  }
                 }
               }
             }
+            const batch = completed.map(sign => ({ sign, open: openRelations.has(sign) }));
+            // Preserve the first walk's action order and early refusal.
+            if (!admit(boundary, pending, batch)) return [];
+            for (const entry of batch) candidates.push(entry);
           }
-          for (const consequent of completed) {
-            const closed = unify.combine(context, pending, consequent);
-            if (!closed) continue;
-            const marked = boundary ? markedAdjunctRule().combine(context, boundary, closed) : closed;
-            const c = marked?.synsem.cont.clinicalAdjunct;
-            if (!marked) continue;
-            if (openRelations.has(consequent) && !retainedAdviceOnly(marked)) return [];
-            if (local) {
-              const scope = marked.synsem.cont.scopedAdministrations?.[0]?.condition;
-              const state = scope?.predicateDaughter?.clinicalCondition;
-              if (!scope?.safety || !retainedAdviceOnly(marked) || state?.kind !== "state" || !state.finding ||
-                  scope.sourceEnd > scope.targetStart || !atClauseEnd(starts, marked.span.end, limit) ||
-                  marked.consumedTokenIndices.length !== marked.span.end - marked.span.start) return [];
-              if (!scoped.some(x => x.score === marked.score && equalStructuredValues(x.evidence, marked.evidence) &&
-                  equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
-              continue;
-            }
-            if (boundary && retainedAdviceOnly(marked) && marked.consumedTokenIndices.length === marked.span.end - marked.span.start) {
-              if (scoped.length && scoped[0].span.end !== marked.span.end) return [];
-              if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
-              continue;
-            }
-            if (!c?.condition) continue;
-            const target = c.conditionTarget;
-            if (target?.site ? !anatomicalSelector : !target?.timeOfDay?.length) continue;
-            // A real competing completed scope with additional requirements
-            // makes this effect open; leave the unrestricted family intact.
-            if (marked.consumedTokenIndices.length !== marked.span.end - marked.span.start ||
-                !target || target.sourceActionRanges?.length !== 1 ||
-                (target.members ? !sharedSiteClocks(target) :
-                  Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges" && key !== "timeOfDay")) ||
-                target.timeOfDay && !target.timeOfDay.length ||
-                !marked.synsem.cont.scopedAdministrations?.length ||
-                marked.synsem.valence.instructionActions?.length !== 1 ||
-                marked.synsem.cont.eventSelections?.length || marked.synsem.valence.prn ||
-                marked.synsem.nonlocal?.scopeRequirements?.length) return [];
-            const selected = marked.synsem.cont.scopedAdministrations[0].condition;
-            if (!selected.predicateDaughter || selected.boundWithholdingActions?.length !== 1) return [];
-            if (scoped.length && scoped[0].span.end !== marked.span.end) return [];
-            if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
-          }
+          byStart.set(pending.span.end, candidates);
         }
       }
     }

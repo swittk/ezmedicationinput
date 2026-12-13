@@ -47,6 +47,7 @@ import {
   HpsgClauseContext,
   isMedicationGuardMarker,
   lexicalRule,
+  contextDateAt,
   tokensAvailable,
   rangeFromTokens,
   normalizeTokenLower,
@@ -291,7 +292,7 @@ function calendarPrefixBeforeTime(
   // prefix. A connector before another temporal head is not a list member.
   let end = nominal?.pendingMember ? nominal.end : -1;
   if (end < 0 && first >= 0) {
-    const date = context.dateSpans.find(item => item.start === context.tokens[first].sourceStart);
+    const date = contextDateAt(context, context.tokens[first].sourceStart);
     if (!date || date.unresolved || !date.events.length) return undefined;
     end = first;
     while (end < context.limit && context.tokens[end].sourceStart < date.end) end++;
@@ -565,6 +566,19 @@ function selectMedicationWithholdingFrame(
   const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
     action, frame.args, Boolean(prohibitedAdministration));
   if (typedTarget !== undefined) return typedTarget ? frame : undefined;
+  // A measured target followed by a complete clock window licenses
+  // the medication reading. A physical location, duration or extra
+  // material requires its own interpretation.
+  if (frame.args.length === 2 && !frame.modality) {
+    const [amount, time] = frame.args;
+    if (amount.role === AdviceArgumentRole.Amount && amount.quantity?.unit && amount.quantity.value &&
+        !amount.quantity.comparator && !amount.relation && time.role === AdviceArgumentRole.Time &&
+        time.span && !time.quantity && !time.relation) {
+      const tokens = argumentTokens(context.tokens, time.span);
+      const window = framedClockRangeAt(tokens, 0, tokens.length) ?? clockRangeAt(tokens, 0, tokens.length);
+      if (window?.end === tokens.length) return frame;
+    }
+  }
   // Only a selected conditional/calendar constituent licenses an omitted
   // medication target. An unguarded physical HOLD duration keeps its sense.
   if (!frame.args.length || frame.args.every(argument =>
@@ -761,7 +775,13 @@ function withholdingDoseTarget(
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
           (argument.conceptId === "medication-dose" || argument.conceptId === "product"))) {
       target.dose = argument.quantity;
-      if (argument.role === AdviceArgumentRole.Amount) continue;
+      // A quantified medication noun and its separately selected Time
+      // name one target. Reading that measure again as a bare slot would
+      // also restrict administrations outside the selected interval.
+      if (argument.role === AdviceArgumentRole.Amount ||
+          argument.conceptId === "medication-dose" && !argument.relation && argument.quantity.unit &&
+          frame.args.some(a => a.role === AdviceArgumentRole.Time && a.authoredPhrase &&
+            a.span && argument.span && a.span.start >= argument.span.end)) continue;
     }
     if (!argument.coding?.code && (argument.role === AdviceArgumentRole.Site ||
         relationHasSemanticClass(argument.relation, "locative"))) siteArguments.push(argument);
@@ -1168,9 +1188,14 @@ export function weekdayComplementReferenceLexicalRule(): HpsgLexicalRule<HpsgCla
 /** A complete dose nominal owns its clock or event even when that
  * modifier can also introduce a positive cadence. */
 function excludedDoseNominal(
-  context: HpsgClauseContext, start: number, afterCue: number, end: number
+  context: HpsgClauseContext, start: number, afterCue: number, end: number, beforeCourse: boolean
 ): HpsgSign | undefined {
   const nominal = overlappingAvailableTokens(context, afterCue, end);
+  // A verified course duration closes the preceding dose nominal.
+  // Its separating punctuation does not request another dose member.
+  const last = nominal[nominal.length - 1];
+  const separator = beforeCourse && last && (last.kind === LexKind.Punctuation || last.kind === LexKind.Separator) &&
+    LIST_SEPARATORS.has(normalizeTokenLower(last)) ? nominal.pop() : undefined;
   if (!nominal.length || nominal[0].sourceStart < afterCue) return;
   // A following distinct phase cannot qualify the preceding nominal.
   for (let i = 1; i < nominal.length; i++) {
@@ -1190,7 +1215,8 @@ function excludedDoseNominal(
       "timeOfDay" | "when" | "clock">): HpsgSign => {
     const range = { start, end: nominal[count - 1].sourceEnd };
     const rule = "hpsg.lex.clinical.excluded-dose";
-    return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
+    const through = separator && count === nominal.length ? separator.sourceEnd : range.end;
+    return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, through), {
       excludedPosition: { range, text: context.state.input.slice(range.start, range.end), ...position },
       localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
     });
@@ -1249,7 +1275,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       const member = context.tokens[next];
       if (!member || member.index >= context.limit) return true;
       if (hasDayOfWeekMeaning(member) ||
-          context.dateSpans.some(span => span.start === member.sourceStart)) return false;
+          contextDateAt(context, member.sourceStart)) return false;
       // The exclusion already licenses yearless dates. Its punctuation boundary
       // must use the same date reader as the payload, without widening SIG scans.
       const date = parseMedicationDateListAt(context.state.input, member.sourceStart, context.options, true);
@@ -1282,7 +1308,8 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       if (prefix) { scopeEnd = prefixEnd; exclusion = prefix; }
     }
     if (!exclusion) {
-      const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd, durationBoundary ?? clauseEnd);
+      const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd,
+        durationBoundary ?? clauseEnd, durationBoundary !== undefined);
       if (slot) return [slot];
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before

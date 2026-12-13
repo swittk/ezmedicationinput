@@ -66,7 +66,6 @@ export class ParserState {
   /** Original lexical requests available to an unresolved transfer argument. */
   locativeDaughters?: import("./hpsg/signature").HpsgSiteFeature[];
   siteLookups: SiteLookupDetail[];
-  customSiteHints?: Set<string>;
   prnReasonPredicates?: Map<PrnReasonLookupRequest, NonNullable<CanonicalPrnReasonExpr["predicate"]>>;
   prnReasonLookupRequest?: PrnReasonLookupRequest;
   prnReasonLookupRequests?: PrnReasonLookupRequest[];
@@ -93,7 +92,7 @@ export class ParserState {
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;
 
-  constructor(input: string, tokens: Token[], customSiteHints?: Set<string>) {
+  constructor(input: string, tokens: Token[]) {
     const dayOfWeek: FhirDayOfWeek[] = [];
     const when: EventTiming[] = [];
     this.clause = {
@@ -118,7 +117,6 @@ export class ParserState {
     this.warnings = [];
     this.siteTokenIndices = new Set<number>();
     this.siteLookups = [];
-    this.customSiteHints = customSiteHints;
     this.prnReasonLookups = [];
     this.clauses = [this.clause];
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig } from "../src/index";
+import { formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, registerInstructionActionLocaleAdapter } from "../src/index";
 import { rememberDisplayedWarning } from "../src/instruction-occurrence";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { shiftCanonicalSigClauses } from "../src/ir";
@@ -9,6 +9,31 @@ const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const occurrences = (text: string, wording: string): number => text.toLowerCase().split(wording).length - 1;
 
 describe("authored instruction occurrence ownership", () => {
+  it("keeps an opaque occurrence separate from the same words in a later indication with a registered adapter", () => {
+    const original = getInstructionActionLocaleAdapter("en");
+    const source = "Take 1 tablet daily. Qzxva. Take 2 tablets if qzxva";
+    try {
+      registerInstructionActionLocaleAdapter({
+        ...original,
+        continuationText(text, understood) { return original.continuationText(text, understood); }
+      });
+      const parsed = parseSig(source, { locale: "en" });
+      expect(parsed.items).toHaveLength(2);
+      for (const row of parsed.items) expect(occurrences(row.longText, "qzxva")).toBe(1);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(occurrences(text, "qzxva")).toBe(2);
+      }
+      for (const count of [1, 2]) {
+        const repeated = parseSig("Apply to arm and leg." + " Do not ingest.".repeat(count));
+        const text = formatSig(fresh(repeated.fhirNext), "long", { locale: "en", realizationMode: "normalized" });
+        expect(occurrences(text, "do not ingest")).toBe(count);
+      }
+    } finally {
+      registerInstructionActionLocaleAdapter(original);
+    }
+  });
+
   it.each([
     ["Rinse with clean water before use; rinse with clean water after use", "before", "after"],
     ["Rinse with clean water after use; rinse with clean water before use", "after", "before"],

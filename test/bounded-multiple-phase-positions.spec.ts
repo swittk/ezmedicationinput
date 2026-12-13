@@ -180,3 +180,26 @@ it.each([
   }
   expect(parsed.fhir.map(row => row.asNeededFor?.[0]?.coding?.[0]?.code)).toEqual(Array.from({ length: 18 }, () => "clinic-pain"));
 });
+
+
+it("preserves a signed finding and the separate written course before each measured phase boundary", () => {
+  const source = Array.from({length: 4}, (_, i) =>
+    "Take 1 tablet at 7 am or at noon and 2 tablets at 8 pm if pain for " + (i + 2) + " days"
+  ).join("; then ") + ".";
+  const parsed = parseSig(source, {locale: "en"});
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const phases = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages;
+    expect(phases).toHaveLength(4);
+    for (let i = 0; i < phases.length; i++) {
+      const {administrations: members} = phases[i];
+      expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, 1, 2]);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.groupId).toBeDefined();
+      expect(members[2].choice).toBeUndefined();
+      for (const m of members) {
+        expect(m.asNeeded).toBe(true);
+        expect(m.schedule?.recurrence?.courseLength?.value).toBe(i + 2);
+      }
+    }
+  }
+});

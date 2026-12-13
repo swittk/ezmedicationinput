@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { DaughterRelationIndex, overlapKeys } from "../src/hpsg/daughter-relation";
+import { orderedRightOperands } from "../src/hpsg/selected-operands";
 import type { HpsgDaughterRelation, HpsgSign } from "../src/hpsg/signature";
 
 function sign(at: number) {
@@ -98,4 +99,132 @@ it("uses a selective binding even after a broad or unobserved conjunct", () => {
     }
     expect(checks).toBeLessThanOrEqual(4 * n);
   }
+});
+
+it("filters repeated exact values before enumerating unrelated origin bindings", () => {
+  for (const left of [true, false]) for (const n of [8, 16, 32, 64, 128]) {
+    const value = (s: HpsgSign) => s.span.start;
+    const state = (s: HpsgSign) => value(s) === 2 ? undefined : value(s) === 3 ? 1 : 0;
+    const entries = Array.from({ length: n }, (_, i) => ({ sign: sign(i) }));
+    let checks = 0;
+    const index = new DaughterRelationIndex<typeof entries[number]>([{
+      left: value, right: value,
+      keys(k, _left, emit) { emit(0); emit(k); },
+      admits(a, b) { checks++; return a !== b; }
+    }, {
+      left: state, right: state,
+      admits(a, b) { checks++; return Number(a) < Number(b); }
+    }]);
+    for (let i = 0; i < n; i++) {
+      if (i === n / 2) entries.push({ sign: sign(2) });
+      const hits: number[] = [];
+      index.select(sign(n + i), left, entries, rows => {
+        for (const row of rows) hits.push(value(row.sign));
+      });
+      expect(hits).toEqual([2, ...(i >= n / 2 ? [2] : []), ...(left ? [] : [3])]);
+    }
+    expect(checks).toBeLessThanOrEqual(8 * n);
+  }
+});
+
+it("reuses only the shared projection and observes the first later value in a previously empty column", () => {
+  const split = 128;
+  const side = (s: HpsgSign) => s.span.start;
+  const scope = (s: HpsgSign) => side(s) < split ? undefined : (side(s) - split) % split;
+  const history = (s: HpsgSign) => side(s) < split ? side(s) : undefined;
+  for (const left of [true, false]) {
+    let checks = 0;
+    const code = (s: HpsgSign) => Number(side(s) >= split);
+    const same = (a: object | number, b: object | number) => a === b;
+    const index = new DaughterRelationIndex<{ sign: HpsgSign }>([
+      { left: history, right: history, admits: same },
+      { left: scope, right: scope, admits: same },
+      { left: code, right: code, keys(_value, _left, emit) { emit(0); },
+        admits(a, b) { checks++; return a === b; } }
+    ]);
+    const entries = Array.from({ length: split }, (_, i) => ({ sign: sign(i) }));
+    function hits(i: number) {
+      const result: number[] = [];
+      index.select(sign(split + i), left, entries, rows => {
+        for (const row of rows) result.push(side(row.sign));
+      });
+      return result;
+    }
+    for (let i = 0; i < split; i++) expect(hits(i)).toEqual([]);
+    expect(checks).toBeLessThanOrEqual(2 * split);
+    entries.push({ sign: sign(split + 8) });
+    expect(hits(8)).toEqual([split + 8]);
+    expect(hits(1)).toEqual([]);
+    entries.push({ sign: sign(split + 1) });
+    expect(hits(1)).toEqual([split + 1]);
+    expect(hits(8)).toEqual([split + 8]);
+    // After the first two real observations, changing the scope
+    // cannot reopen every unrelated history in the old row.
+    const before = checks;
+    for (let i = 0; i < split; i++)
+      expect(hits(i)).toEqual(i === 1 || i === 8 ? [split + i] : []);
+    expect(checks - before).toBeLessThanOrEqual(3 * split);
+    entries.push({ sign: sign(2 * split + 8) });
+    expect(hits(8)).toEqual([split + 8, 2 * split + 8]);
+    expect(hits(1)).toEqual([split + 1]);
+  }
+});
+
+it("retains independent failed equations when no one column excludes the product", () => {
+  const n = 128, code = (s: HpsgSign) => s.span.start;
+  const first = (s: HpsgSign) => code(s) < n ? code(s) % 2 : 0;
+  const second = (s: HpsgSign) => code(s) < n && code(s) > 2 ? 1 - code(s) % 2 : 0;
+  for (const left of [false, true]) {
+    let checks = 0;
+    const same = (a: object | number, b: object | number) => { checks++; return a === b; };
+    const index = new DaughterRelationIndex<{ sign: HpsgSign }>([
+      { left: code, right: code, keys(k, _, emit) { emit(0); emit(k); },
+        admits(a, b) { checks++; return a !== b; } },
+      { left: first, right: first, admits: same },
+      { left: second, right: second, admits: same }
+    ]);
+    const entries = Array.from({ length: n }, (_, i) => ({ sign: sign(i) }));
+    function select(at: number) {
+      const hits: number[] = [];
+      index.select(sign(at), left, entries, rows => {
+        for (const row of rows) hits.push(code(row.sign));
+      });
+      return hits;
+    }
+    for (let i = 0; i < n; i++) expect(select(i + n)).toEqual([0, 2]);
+    expect(checks).toBeLessThan(10 * n);
+    // Reopen both rejection sets, including the newly appended group.
+    entries.push({ sign: sign(n + 1) });
+    expect(select(1)).toEqual(Array.from({ length: n / 2 - 1 }, (_, i) => 2 * i + 3));
+    expect(select(2)).toEqual([0, n + 1]);
+    expect(select(n + 1)).toEqual([0, 2]);
+    expect(select(4)).toEqual(Array.from({ length: n / 2 - 3 }, (_, i) => 2 * i + 6));
+  }
+});
+
+it("retains distinct and repeated direct daughters in source order across role bindings", () => {
+  const right = orderedRightOperands({
+    id: "test.local-ordered-roles",
+    admission: "join",
+    daughterKeys: [{ right: item => item.span.start !== 6 }],
+    daughterRelation: () => ({
+      left: item => item.span.start,
+      right: item => item.span.start,
+      keys: overlapKeys,
+      admits: (a, b) => !!(Number(a) & Number(b))
+    }),
+    combine: () => undefined
+  }, undefined);
+  const a = sign(1), b = sign(2), c = sign(1), d = sign(4);
+  const entries = [{ sign: a }, {}, { sign: b }, { sign: d }, { sign: c }, { sign: a }, { sign: sign(6) }];
+  const hits = right(sign(3), entries);
+  expect(hits.map(row => row.ordinal)).toEqual([0, 2, 4, 5]);
+  expect(hits[0].sign).toBe(a);
+  expect(hits[1].sign).toBe(b);
+  expect(hits[2].sign).toBe(c);
+  expect(hits[3].sign).toBe(a);
+  expect(right(sign(4), entries).map(row => row.ordinal)).toEqual([3]);
+  expect(right(sign(7), entries).map(row => row.ordinal)).toEqual([0, 2, 3, 4, 5]);
+  expect(right(sign(1), [{ sign: b }])).toEqual([]);
+  expect(right(sign(3), [{ sign: sign(6) }])).toEqual([]);
 });

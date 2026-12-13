@@ -4,7 +4,7 @@ import { countFrequencyNominalAt } from "./timing-rules";
 import { equalStructuredValues } from "../../stable-structure";
 import { selectedActionValenceAt } from "../procedural-context";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem } from "../signature";
+import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem } from "../signature";
 import type { HpsgClauseContext } from "../rule-context";
 import { connectorLexicalRule, doseLexicalRule } from "./core-rules";
 import { combineSigns } from "../unification";
@@ -125,8 +125,33 @@ export function measuredActionNominalRule(): HpsgLexicalRule<HpsgClauseContext> 
 /** A measured product nominal keeps its selected locative Site daughter.
  * The Action licenses the complete nominal; actual Amount, product and Site
  * daughters own its source instead of treating that whole tail as an opaque noun. */
-export const MEASURED_PRODUCT_SITE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
+export const MEASURED_PRODUCT_SITE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.action.measured-product-site",
+  admission: "join",
+  daughterRelation() {
+    // Nominal and Site must end at the same authored position. Preserve
+    // competing arguments at that position for quantity and owner checks.
+    return {
+      left(sign) {
+        const binding = sign.synsem.head.dose?.actionBinding, ends: number[] = [];
+        if (binding && !binding.nominal && !binding.preparation && binding.argument.span &&
+            binding.argument.quantity && sign.synsem.head.route?.productFormKey) {
+          for (const arg of binding.frame.args) if (arg.quantity && !arg.relation &&
+              arg.span?.start === binding.argument.span.start) ends.push(arg.span.end);
+        }
+        return ends;
+      },
+      right(sign) {
+        const site = sign.synsem.valence.site;
+        return site?.range && (site.locativeGovernor || site.spatialRelation) ? site.range.end : -1;
+      },
+      keys(value, left, emit) {
+        if (left) for (const end of value as number[]) emit(end);
+        else if (value !== -1) emit(value);
+      },
+      admits: (ends, end) => (ends as number[]).indexOf(end as number) >= 0
+    };
+  },
   right: "site-sign",
   daughterKeys: [{ left: sign => !!sign.synsem.head.route?.productFormKey && !!sign.synsem.head.dose?.actionBinding }],
   combine(context, left, right) {

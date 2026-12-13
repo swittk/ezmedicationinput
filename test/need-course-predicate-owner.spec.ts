@@ -63,3 +63,25 @@ it.each(["needed for 3 days", "needed 3 days"])("keeps the complete selected rea
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  [prohibition + " then take 1 tablet daily", 1],
+  [prohibition + " then take 2 tablets daily", 2],
+  [lead + "do not take 2 tablets daily if needed for 3 days then take 1 tablet at 9 am", 1],
+  ["กิน 1 เม็ดทันที ห้ามกินเกิน 2 เม็ดทุกวันเมื่อจำเป็น 3 วัน แล้วกิน 1 เม็ดทุกวัน", 1]
+] as const)("keeps the measured prohibition's indication and bounds before the explicit successor in %s", (source, amount) => {
+  for (const dosage of views(source)) {
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(2);
+    const [first, second] = stages.map(s => s.administrations[0]);
+    expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(first.asNeeded).toBeFalsy();
+    expect(first.syntax?.instructionGraph?.actions[0].polarity).toBe("negate");
+    expect(second.amounts?.[0].quantity?.value).toBe(amount);
+    expect(second.asNeeded).toBeFalsy();
+    expect(nextDueDoses(dosage, query)[4]).toBe("2027-01-04T09:00:00+00:00");
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({
+      totalUnits: 1 + 4 * amount, quantityKind: "scheduled"
+    });
+  }
+});

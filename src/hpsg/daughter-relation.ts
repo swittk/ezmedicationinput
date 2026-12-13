@@ -1,6 +1,32 @@
-import type { HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
+import type { HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
 
 type Term = object | number;
+
+/** Only an explicitly enumerating grammar observes every pair. */
+const exhaustive: HpsgDaughterRelation = {
+  left: () => 0, right: () => 0, admits: () => true
+};
+
+/** Compile once per rule and lexical context. Both execution orders use
+ * the same conjuncts, including alternative membership on staged inputs. */
+export function compileDaughterPlan<TContext>(
+  rule: HpsgPhraseRule<TContext>, context: TContext, gaps?: ReadonlyMap<number, number>,
+  alternatives?: ReturnType<typeof daughterAlternatives>
+): readonly HpsgDaughterRelation[] {
+  const declared = rule.daughterRelation?.(context, gaps);
+  const keys = rule.daughterKeys;
+  const union = alternatives ?? (keys && keys.length !== 1 ? daughterAlternatives(keys) : undefined);
+  if (rule.admission === "exhaustive") {
+    if (!declared) return [union ?? exhaustive];
+  } else if (rule.admission !== "join" && rule.admission !== "selected" ||
+      !declared || !("admits" in declared) && !declared.length ||
+      (rule.admission === "selected") !== !!rule.selectedDaughters) {
+    throw new TypeError("Incomplete daughter admission for " + rule.id);
+  }
+  const equations = "admits" in declared ? [declared] : declared;
+  return union ? [...equations, union] : equations;
+}
+
 type Binding = (Term | null)[];
 
 export function overlapKeys(term: Term, _left: boolean, emit: (key: Term) => void): void {
@@ -26,12 +52,16 @@ interface Posting<T> {
   demand: Binding;
   matches: Group<T>[];
   columns?: Column<T>[];
+  rejected: Group<T>[][];
+  filter?: number;
   generation: number;
 }
 
-function sameBinding(a: Binding, b: Binding) {
-  if (a === b) return true;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+// A changed argument that no group reads cannot affect a match.
+function sameBinding<T>(posting: Posting<T>, demand: Binding): boolean {
+  const prior = posting.demand;
+  if (prior !== demand) for (let i = 0; i < prior.length; i++)
+    if (prior[i] !== demand[i] && posting.columns?.[i].get(null)?.length !== posting.groups.length) return false;
   return true;
 }
 
@@ -59,13 +89,12 @@ function indexGroup<T>(columns: Column<T>[], relations: readonly HpsgDaughterRel
   group: Group<T>) {
   for (let i = 0; i < relations.length; i++) {
     const relation = relations[i], column = columns[i], term = group.terms[i];
-    if (!relation.keys) continue;
     const insert = (key: Term | null) => {
       const rows = column.get(key);
       if (!rows) column.set(key, [group]);
       else if (rows[rows.length - 1] !== group) rows.push(group);
     };
-    if (term === null) insert(null);
+    if (term === null || !relation.keys) insert(term);
     else relation.keys(term, left, insert);
   }
 }
@@ -96,30 +125,35 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     return terms;
   }
 
-  private compatible(left: Binding, right: Binding): boolean {
+  private rejection(left: Binding, right: Binding): number {
     for (let i = 0; i < this.relations.length; i++) {
       const a = left[i], b = right[i];
-      if (a !== null && b !== null && !this.relations[i].admits(a, b)) return false;
+      if (a !== null && b !== null && !this.relations[i].admits(a, b)) return i;
     }
-    return true;
+    return -1;
   }
 
   admits(left: HpsgSign, right: HpsgSign): boolean {
-    return this.compatible(this.project(left, true), this.project(right, false));
+    return this.rejection(this.project(left, true), this.project(right, false)) < 0;
+  }
+
+  private classify(posting: Posting<T>, group: Group<T>, onLeft: boolean, terms: Binding) {
+    const axis = onLeft ? this.rejection(group.terms, terms) : this.rejection(terms, group.terms);
+    if (axis < 0) posting.matches.push(group);
+    else (posting.rejected[axis] ??= []).push(group);
   }
 
   private reselect(posting: Posting<T>, onLeft: boolean, terms: Binding) {
     const { groups, matches } = posting;
-    matches.length = 0;
-    posting.demand = terms;
     const generation = ++posting.generation;
     const collect = (group: Group<T>) => {
       if (group.seen === generation) return;
       group.seen = generation;
-      const left = onLeft ? group.terms : terms, right = onLeft ? terms : group.terms;
-      if (this.compatible(left, right)) matches.push(group);
+      this.classify(posting, group, onLeft, terms);
     };
-    if (groups.length <= 1) {
+    if (groups.length < 2) {
+      matches.length = 0;
+      posting.rejected = [];
       if (groups.length) collect(groups[0]);
       return;
     }
@@ -127,9 +161,17 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       posting.columns = this.relations.map(() => new Map());
       for (const group of groups) indexGroup(posting.columns, this.relations, onLeft, group);
     }
-    // Read only incidence lengths until a complete conjunct is chosen.
-    // A missing value has no filtering power on that axis alone.
-    let best: Group<T>[][] | undefined, width = groups.length;
+    let best: Group<T>[][] | undefined, width = groups.length, filter: number | undefined;
+    // A rejected tuple stays rejected while its blocking argument is
+    // unchanged. Groups outside a selected posting are blocked by that
+    // posting's own column, without storing those groups a second time.
+    const prior = posting.demand, previous = posting.filter;
+    const retained = previous === undefined || terms[previous] === prior[previous];
+    if (retained) {
+      width = matches.length;
+      for (let i = 0; i < terms.length; i++) if (terms[i] !== prior[i])
+        width += posting.rejected[i]?.length ?? 0;
+    }
     for (let i = 0; i < terms.length && width; i++) {
       const term = terms[i], relation = this.relations[i], column = posting.columns[i];
       if (term === null || !relation.keys) continue;
@@ -141,11 +183,40 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       };
       consider(null);
       relation.keys(term, !onLeft, consider);
-      if (size < width) { best = lists; width = size; }
+      if (size < width) { best = lists; width = size; filter = i; }
     }
-    if (!best) {
-      for (const group of groups) collect(group);
-      return;
+    // An exact relation without overlap keys can still have very few
+    // observed values. Test those values once, before crossing each
+    // with every unrelated component of its binding. A narrower key
+    // posting always bounds this search. Missing projections stay live.
+    for (let i = 0; i < terms.length && width; i++) {
+      const term = terms[i], relation = this.relations[i], column = posting.columns[i];
+      if (term === null || relation.keys || column.size >= width) continue;
+      const lists: Group<T>[][] = [];
+      let size = 0;
+      for (const [other, list] of column) {
+        if (other !== null && !(onLeft ? relation.admits(other, term) : relation.admits(term, other))) continue;
+        lists.push(list);
+        size += list.length;
+        if (size >= width) break;
+      }
+      if (size < width) { best = lists; width = size; filter = i; }
+    }
+    if (best || !retained) {
+      posting.filter = filter;
+      posting.rejected = [];
+      matches.length = 0;
+      if (!best) {
+        for (const group of groups) collect(group);
+        return;
+      }
+    } else {
+      best = [matches.slice()];
+      matches.length = 0;
+      for (let i = 0; i < terms.length; i++) if (terms[i] !== prior[i] && posting.rejected[i]?.length) {
+        best.push(posting.rejected[i]);
+        posting.rejected[i] = [];
+      }
     }
     for (const list of best) for (const group of list) collect(group);
     if (best.length > 1 && matches.length > 1) matches.sort((a, b) => a.order - b.order);
@@ -160,15 +231,18 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       return;
     }
     const terms = this.project(sign, !neighborsOnLeft);
-    if (terms.every(term => term === null)) { deliver(entries); return; }
     const postings = neighborsOnLeft ? this.ends : this.starts;
     let posting = postings.get(entries);
     if (!posting) {
-      posting = { through: 0, groups: [], root: new Map(), demand: terms, matches: [], generation: 0 };
+      posting = { through: 0, groups: [], root: new Map(), demand: terms, matches: [], rejected: [], generation: 0 };
       postings.set(entries, posting);
-    } else if (!sameBinding(posting.demand, terms)) {
+    } else if (!sameBinding(posting, terms)) {
       this.reselect(posting, neighborsOnLeft, terms);
     }
+    // Appends observe the full current demand, including components
+    // previously immaterial to the old row. The first real value
+    // makes its column observable for every subsequent selection.
+    posting.demand = terms;
     while (posting.through < entries.length) {
       const entry = entries[posting.through++], neighbor = entry.sign;
       if (!neighbor) continue;
@@ -176,10 +250,11 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       const group = append(posting, binding, entry);
       if (!group) continue;
       if (posting.columns) indexGroup(posting.columns, this.relations, neighborsOnLeft, group);
-      if (neighborsOnLeft ? this.compatible(binding, terms) : this.compatible(terms, binding))
-        posting.matches.push(group);
+      this.classify(posting, group, neighborsOnLeft, terms);
     }
     if (!posting.matches.length) return;
+    // Preserve insertion order across interleaved groups only after
+    // every distinct tuple has passed the construction's equations.
     if (posting.matches.length === posting.groups.length) deliver(entries);
     else for (const group of posting.matches) deliver(group.entries);
   }

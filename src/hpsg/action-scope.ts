@@ -1,4 +1,5 @@
-import { closedCadenceNominalEnd } from "./rules/timing-rules";
+import { dottedDoseUnitAt } from "./quantity-lexicon";
+import { closedCadenceNominalEnd, hasCadenceOrOccurrenceLimit } from "./rules/timing-rules";
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -2394,14 +2395,18 @@ export function selectedInstructionCondition(
         actions[0].span.start !== targetSign.tokens[0]?.sourceStart ||
         actions[0].span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd) return undefined;
   }
-  // A period in a selected temporal nominal belongs to the argument
-  // both inside the month name and at its right boundary. A sentence
-  // delimiter outside the lexical span still separates the clauses.
-  const timePeriod = (token: HpsgSign["tokens"][number]) => {
+  // Periods inside selected clock, calendar and quantity arguments
+  // do not separate the clauses. A terminal stop remains a boundary.
+  const argumentPeriod = (token: HpsgSign["tokens"][number]) => {
     if (token.original !== ".") return false;
     // Nominal trimming can leave the final stop outside the displayed
     // argument. Require its actual clock unit and the same selected Hold.
-    const unit = targetSign.tokens[targetSign.tokens.indexOf(token) - 1];
+    const index = targetSign.tokens.indexOf(token) - 1, unit = targetSign.tokens[index];
+    const abbreviation = dottedDoseUnitAt(targetSign.tokens, index);
+    if (abbreviation && targetSign.synsem.valence.instructionActions?.some(frame =>
+        frame.span.end > token.sourceEnd && frame.args.some(arg =>
+          arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit === abbreviation &&
+          arg.span?.end === token.sourceEnd && arg.span.start < unit.sourceStart))) return true;
     if (unit?.clockSuffixLength === 2 && targetSign.synsem.valence.instructionWithholding?.some(member =>
         member.target.timeOfDay?.length === 1 && member.frame.span.end > token.sourceEnd &&
         member.frame.args.some(argument =>
@@ -2434,7 +2439,17 @@ export function selectedInstructionCondition(
       clock.sourceRange.end === endToken.sourceEnd && targetSign.tokens.some((unit, i) =>
         unit.clockSuffixLength && i + unit.clockSuffixLength === targetSign.tokens.length &&
         clock.sourceRange.start < unit.sourceStart));
-  const first = members[0], last = clockPeriod || terminalPeriod && timePeriod(endToken)
+  // The administered Amount can own a registered unit period immediately
+  // before a postfix PRN and its cadence or occurrence limit.
+  const binding = targetSign.synsem.head.dose?.actionBinding;
+  const amount = binding?.argument;
+  const boundary = conditionSign.span.end;
+  const quantityPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
+    daughter.prnReading?.conditional && binding && !binding.preparation && amount?.quantity?.unit &&
+    amount.span?.end === endToken.sourceEnd &&
+    dottedDoseUnitAt(targetSign.tokens, targetSign.tokens.length - 2) === amount.quantity.unit &&
+    (terminalPeriod || sourceTokens && hasCadenceOrOccurrenceLimit({ tokens: sourceTokens, options }, boundary));
+  const first = members[0], last = quantityPeriod || clockPeriod || terminalPeriod && argumentPeriod(endToken)
     ? endToken : members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
   // An alternative marker introduces its following consequent. Its selected
@@ -2505,7 +2520,7 @@ export function selectedInstructionCondition(
         clock.sourceRange.start <= token.sourceStart && token.sourceEnd <= clock.sourceRange.end) &&
       !targetSign.synsem.valence.temporal?.doseRanges?.some(range =>
         range.start <= token.sourceStart && token.sourceEnd <= range.end) &&
-      !timePeriod(token))) return undefined;
+      !argumentPeriod(token))) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
   const coordinations = targetSign.synsem.valence.instructionCoordinations;
   const directives = targetSign.synsem.valence.instructionDirectives;
@@ -2647,7 +2662,6 @@ export function selectedInstructionCondition(
     if (members.some(token => !owned.some(range =>
         range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
   }
-  const binding = targetSign.synsem.head.dose?.actionBinding;
   // A positive administration can already have closed a governed WITHOUT
   // Activity into a negative warning. It stays on the selected target sign,
   // but it is not another recipient of the preposed medication guard.

@@ -19,10 +19,11 @@ function sign(start: number, end: number, amount: number, score: number): HpsgSi
 // A missing lexical span disconnects the first pair of components.
 // With continuous lexical coverage it is the actual production that
 // excludes the cross-boundary combination.
-it.each([false, true])("demands the longest supported fragment first (gap %s)", gap => {
+it.each([{ gap: false, width: 4 }, ...[1, 2, 4, 8, 16, 32].map(width => ({ gap: true, width }))])(
+  "demands the longest supported fragment first (gap $gap, width $width)", ({ gap, width }) => {
   const left = gap ? 4 : 3, limit = left + 2;
   const leaves = [sign(0, 1, 1, 1), sign(1, 2, 2, 1), sign(2, 3, 3, 1)];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < width; i++) {
     leaves.push(sign(left, left + 1, 100 * (i + 1), 1), sign(left + 1, limit, i + 1, 1));
   }
   const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
@@ -31,13 +32,16 @@ it.each([false, true])("demands the longest supported fragment first (gap %s)", 
     orders.set(leaves[index], { created: event, first: event });
   }
   const pairs: string[] = [];
+  let shortJoins = 0;
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.hpsg.fragment-order",
     restricted: {
       nativeConstraintEdges: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }),
       compose: (_context, _left, _right, start, split, end) => {
+        if (start === left && end === limit) shortJoins++;
         if (start === left && end === limit || start === 0 && split === end - 1 && end <= 3)
           return { key: "group" };
       }
@@ -56,11 +60,48 @@ it.each([false, true])("demands the longest supported fragment first (gap %s)", 
     selected = Math.max(selected, values[i].consumedTokenIndices.length);
   });
   expect(selected).toBe(3);
+  if (gap) expect(shortJoins).toBe(0);
   expect(pairs).toEqual(["0/2/3", "0/3/6"]);
   expect(forest.stats.skippedFragmentKeys).toBeGreaterThan(0);
+  if (width <= 4) {
+    forest.all();
+    expect(shortJoins).toBe(width * width);
+    expect(pairs).toHaveLength(2 + width * width);
+    expect(new Set(pairs).size).toBe(2 + width * width);
+  }
+});
+
+it("preserves discovery order of tied short mothers after both wider components", () => {
+  // Parents can only add a lexical right daughter. The last two leaves
+  // in each component also support a shorter, independently demanded pair.
+  const leaves = [0, 1, 2, 5, 6, 7, 8].map(i => sign(i, i + 1, i, 1));
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, value] of leaves.entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(value, { created: event, first: event });
+  }
+  const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
+    id: "test.hpsg.fragment-ties",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "leaf" }),
+      compose: (_, _left, right, start) => {
+        if (right.key === "leaf" && (start === 0 || start === 5 || start === 1 || start === 7))
+          return { key: "group" };
+      }
+    },
+    combine(_, left, right) {
+      return sign(left.span.start, right.span.end, 1, left.score + right.score);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    leaves, 9, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  forest.selectFragments(upper => upper < 4);
+  expect(forest.output.map(s => s.span.start)).toEqual([5, 5, 5]);
   forest.all();
-  expect(pairs).toHaveLength(18);
-  expect(new Set(pairs).size).toBe(18);
+  expect(forest.output.map(s => s.span.start)).toEqual([5, 5, 5, 0, 0, 1, 7]);
 });
 
 it.each(["declined", "absent", "continuation"])("reuses immutable daughters after %s", mode => {
@@ -72,6 +113,7 @@ it.each(["declined", "absent", "continuation"])("reuses immutable daughters afte
   }
   let calls = 0, witnesses = 0;
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.hpsg.immutable-rank",
     restricted: {
       nativeConstraintEdges: () => true,
@@ -138,6 +180,7 @@ it.each([1, 2, 4, 8, 16, 32])("queues only demanded live pairing heads at width 
     orders.set(value, { created: event, first: event });
   }
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.hpsg.ordered-pairing",
     restricted: {
       nativeConstraintEdges: () => true,
@@ -177,6 +220,7 @@ it("extends active support without admitting unrelated lexical fragments", () =>
     orders.set(value, { created: event, first: event });
   }
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.hpsg.partial-support",
     restricted: {
       nativeConstraintEdges: () => true,
@@ -208,6 +252,7 @@ function joinRoleLeaves(leaves: HpsgSign[], hold = false) {
     orders.set(value, { created: event, first: event });
   }
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.hpsg.multi-role",
     restricted: {
       nativeConstraintEdges: () => true,
@@ -292,6 +337,7 @@ it.each([1, 2, 4, 8, 16, 32])("reads unranked live postings at width %i in nativ
   }
   let joined = 0;
   const rule: HpsgPhraseRule<object> = {
+    admission: "exhaustive" as const,
     id: "test.hpsg.live-roles",
     restricted: {
       nativeConstraintEdges: () => true,

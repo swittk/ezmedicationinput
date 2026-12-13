@@ -98,7 +98,7 @@ import {
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
-  dailyClockCountConflict, dailyEventCountConflict, matchesDailyCodeCadence,
+  dailyClockCountConflict, dailyEventCountConflict, dailyEventCountLimit, matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
   canQualifyDailyClock, singleDailyEventClock, isSpecificMealTimingEvent,
@@ -1916,6 +1916,34 @@ function licensedDailyRangeRecurrence(
     period: hours ?? (daily >= 1 ? 1 : 1 / daily), periodMax: undefined,
     periodUnit: hours ? DurationUnit.Hour : DurationUnit.Day };
 }
+function positionCadence(repeat: CanonicalRecurrence, coding: TimingCoding, asNeeded?: boolean) {
+  if (!coding.code || !isStandardTimingCoding(coding) && coding.system !== SIG_TIMING_SHORTHAND_SYSTEM) return;
+  // A standard code can state a count on its own. A PRN allowance
+  // limits use, not the number of opportunities the patient is offered.
+  // A compatible one-day period also leaves the code's count in
+  // force. Do not replace an explicit unknown with a daily default.
+  const compatiblePeriod = !repeat.frequencyUnresolved &&
+    (repeat.period === undefined || repeat.period === 1) &&
+    (repeat.periodUnit === undefined || repeat.periodUnit === DurationUnit.Day);
+  const supplied = !asNeeded && repeat.frequency === undefined &&
+    (repeat.period === undefined && repeat.periodUnit === undefined || compatiblePeriod)
+    ? positiveInteger(standardTimingCodeFrequency(coding)) : undefined;
+  return supplied ? { ...repeat, frequency: supplied, period: 1, periodUnit: DurationUnit.Day } : repeat;
+}
+
+/** A measured event and an independent clock may coincide on only some
+ * source dates. Only an explicit daily count limits the resolved positions. */
+function measuredClockCount(dosage: CanonicalAdministration): number | undefined {
+  const timing = dosage.schedule, repeat = timing?.recurrence;
+  if (dosage.asNeeded || !timing?.code?.coding || timing.explicitEvents?.length ||
+      !repeat?.anchors?.length || !repeat.clocks?.length || repeat.clockQualifier ||
+      resolvedEventOffsetMinutes(repeat) == null || !namedDailyEventCount(repeat.anchors)) return;
+  for (const coding of timing.code.coding) {
+    const cadence = positionCadence(repeat, coding);
+    const count = cadence && dailyEventCountLimit(cadence, coding.code, repeat.anchors, repeat.clocks);
+    if (count) return count;
+  }
+}
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
 function requireConsistentTimingCode(
@@ -1943,18 +1971,8 @@ function requireConsistentTimingCode(
   // An elapsed interval alone cannot establish a daily position count.
   if (repeat && (repeat.clocks || repeat.anchors && repeat.anchors.length > 1) && !timing?.explicitEvents?.length) {
     for (const coding of codings) {
-      if (!coding.code || !isStandardTimingCoding(coding) && coding.system !== SIG_TIMING_SHORTHAND_SYSTEM) continue;
-      // A standard code can state a count on its own. A PRN allowance
-      // limits use, not the number of opportunities the patient is offered.
-      // A compatible one-day period also leaves the code's count in
-      // force. Do not replace an explicit unknown with a daily default.
-      const compatiblePeriod = !repeat.frequencyUnresolved &&
-        (repeat.period === undefined || repeat.period === 1) &&
-        (repeat.periodUnit === undefined || repeat.periodUnit === DurationUnit.Day);
-      const supplied = !asNeeded && repeat.frequency === undefined &&
-        (repeat.period === undefined && repeat.periodUnit === undefined || compatiblePeriod)
-        ? positiveInteger(standardTimingCodeFrequency(coding)) : undefined;
-      const cadence = supplied ? { ...repeat, frequency: supplied, period: 1, periodUnit: DurationUnit.Day } : repeat;
+      const cadence = positionCadence(repeat, coding, asNeeded);
+      if (!cadence) continue;
       if (repeat.clocks && dailyClockCountConflict(cadence, coding.code, repeat.clocks, repeat.anchors, repeat.monthDays))
         throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
           "The explicit clock times exceed the stated daily dose count. Resolve the conflicting schedule before scheduling or calculating supply.");
@@ -7835,7 +7853,7 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
         }, emit
       );
     }
-    visitClockOccurrences(repeat, openingClock, calendarAnchor,
+    visitClockOccurrences(undefined, repeat, openingClock, calendarAnchor,
       from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, at => {
         // The visitor can omit quota state when every opportunity fits. Both
         // admission paths still require the exact closing endpoint to exist.
@@ -8600,7 +8618,7 @@ function nextDueDosesSingle(
       }
       // IMMEDIATE owns an order-time opportunity outside this clock visitor.
       const admission = includesImmediate ? undefined : clockAdmission;
-      visitClockOccurrences(repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,
+      visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,
         timeZone, effectiveLimit, dayFilter, enforceDayFilter, calendarDays, (zoned, origins) =>
           collectClockCandidate(zoned, timeZone, seen, results, effectiveLimit, admission, origins),
         structuralOpening, clockOrigin, calendarEligibility,
@@ -8841,7 +8859,7 @@ function derivePriorCountFromHistory(
           ).length
         );
       }
-      visitClockOccurrences(repeat, expanded, cadenceAnchor, orderedAt, orderedAt, from,
+      visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, orderedAt, orderedAt, from,
         timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return normalizedCount !== undefined && seen.size >= normalizedCount;
@@ -9454,7 +9472,7 @@ function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
-  visitClockOccurrences(repeat, [{ time: defaultClock ?? "08:00:00", dayShift: 0 }],
+  visitClockOccurrences(undefined, repeat, [{ time: defaultClock ?? "08:00:00", dayShift: 0 }],
     anchorDay, from, orderedAt ?? null, to, timeZone, limit, dayFilter,
     dayFilter.size > 0, calendarDays, at =>
       collectClockCandidate(at, timeZone, seen, results, limit, clockAdmission),
@@ -9524,6 +9542,7 @@ function firstClockAnchorDay(
 /** Walk the selected clock opportunities once. The consumer owns representation
  * and deduplication, and stops only after its accepted result limit is reached. */
 function visitClockOccurrences(
+  dosage: CanonicalAdministration | undefined,
   repeat: CanonicalRecurrence, expanded: readonly ClockEntry[], cadenceAnchor: Date,
   from: Date, orderedAt: Date | null, courseEnd: Date | null | undefined,
   timeZone: string, effectiveLimit: number, dayFilter: Set<string>, enforceDayFilter: boolean,
@@ -9540,6 +9559,7 @@ function visitClockOccurrences(
   const eligibleTime = eligibleFrom?.getTime();
   const endTime = courseEnd?.getTime();
   const elapsedRange = clockOffsetRange(expanded);
+  const dailyLimit = dosage && expanded.length > 1 ? measuredClockCount(dosage) : undefined;
   let currentDay = firstClockAnchorDay(from, expanded, timeZone, clockOrigin ?? orderedAt, elapsedRange);
   const firstShift = expanded[0].dayShift;
   // The existing weekday-series allowance also owns explicit clocks: frequency
@@ -9728,8 +9748,8 @@ function visitClockOccurrences(
       // A resolved event offset can cross a gap/fold and change its order
       // relative to another clock. Spend the existing allowance in actual order.
       let resolved: Date[] | undefined;
-      const selectedOrigins = capture && elapsedRange?.differingOffsets ? new Map<Date, DueDoseOrigin[]>() : undefined;
-      if (elapsedRange?.differingOffsets) {
+      const selectedOrigins = capture && (elapsedRange?.differingOffsets || dailyLimit) ? new Map<Date, DueDoseOrigin[]>() : undefined;
+      if (elapsedRange?.differingOffsets || dailyLimit) {
         resolved = [];
         for (const entry of expanded) {
           const date = resolveExpandedTime(currentDay, entry, timeZone);
@@ -9739,6 +9759,17 @@ function visitClockOccurrences(
           }
         }
         resolved.sort((a, b) => a.getTime() - b.getTime());
+        // The queue can inspect a later source day to order shifted events.
+        // Validate whole contributing days before admitting their first dose.
+        if (dailyLimit && resolved.some(at => at >= from && (!orderedAt || at >= orderedAt) &&
+            (!eligibleFrom || at >= eligibleFrom) && (!courseEnd || at < courseEnd))) {
+          let distinct = 0;
+          for (let i = 0; i < resolved.length; i++)
+            if (!i || resolved[i].getTime() !== resolved[i - 1].getTime()) distinct++;
+          if (distinct > dailyLimit || resolved.length !== expanded.length)
+            throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
+              "The measured event and clock times exceed the daily count. Confirm their timing before execution.");
+        }
       }
       for (let index = 0; index < (resolved?.length ?? expanded.length); index++) {
         const zoned = resolved ? resolved[index] : resolveExpandedTime(currentDay, expanded[index], timeZone);
@@ -9912,7 +9943,7 @@ function countScheduleEvents(
         );
       }
       if (count >= countLimit) return count;
-      visitClockOccurrences(repeat, expanded, cadenceAnchor, from, orderedAt, to,
+      visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, orderedAt, to,
         timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return count >= countLimit;
@@ -12803,7 +12834,7 @@ function successorIntervalStart(
           !hasDistributedClockFrequency(repeat, expanded, enforceDayFilter)) {
         const from = new Date(nominalPredecessor.getTime() + 1);
         let first: Date | undefined;
-        visitClockOccurrences(repeat, expanded, cadenceAnchor, from, nominalPredecessor, nominalCalendarEnd,
+        visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, nominalPredecessor, nominalCalendarEnd,
           zone, 1, dayFilter, enforceDayFilter, resolveCalendarDaySelection(repeat, cadenceAnchor, zone), at => {
             first = at;
             return true;

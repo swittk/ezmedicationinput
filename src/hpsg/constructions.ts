@@ -9,7 +9,7 @@ import {
   medicationGuardClauseBoundary, medicationConditionLexicalFeatures, normalizeMedicationConditionStateText, namedCycleTreatmentMaxima,
   type MedicationConditionLexicalFeatures, type MedicationGuardLeadLexeme
 } from "../medication-condition";
-import { lexInput } from "../lexer/lex";
+import { lexInput, tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
 import { resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
@@ -26,11 +26,12 @@ import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type Ma
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
 import { closedCadenceNominalEnd, durationNominalAt, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
 import { hasSymptomOnsetPrnAt } from "./rules/prn-rules";
-import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
+import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgNominatedRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import type {
   HpsgConstruction,
+  HpsgDaughterJoin,
   HpsgInstructionConditionDaughter,
   HpsgConstructionKind,
   HpsgConstructionOperation,
@@ -86,10 +87,11 @@ interface ConstructionSchema {
 }
 
 
-function signTraits(sign: HpsgSign): number {
-  const s = sign.synsem, head = s.head, valence = s.valence, cont = s.cont;
+function signTraits(sign: HpsgSign, selectedCondition = false): number {
+  const s = sign.synsem, head: HpsgSynsem["head"] = selectedCondition ? {} : s.head;
+  const valence = s.valence, cont = s.cont;
   let traits = SIGN_TRAIT_BITS.any;
-  if (valence.instructionCondition || cont.condition && !cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
+  if (selectedCondition || valence.instructionCondition || cont.condition && !cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
   // Punctuation closes neither the alternative's antecedent nor its target.
   // It retains the same marker role until a selected predicate binds it.
   if (sign.type === "connector-sign" || sign.type === "head-marker-phrase" &&
@@ -589,8 +591,14 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
   // An adjustment head selects its following amount. A prior selected dose
   // is an independent administration, not a left-hand argument of that head.
   if (right.synsem.cont.regimenAdjustment && left.synsem.head.dose) return undefined;
-  const leftTraits = signTraits(left);
-  const rightTraits = signTraits(right);
+  return selectSchema(signTraits(left), signTraits(right), left, right);
+}
+
+/** Admission sees the same ordered schemas and head ambiguity as
+ * construction. Only the actual signs can witness a scope or Action
+ * link, so those obligations remain on the surviving pair. */
+function selectSchema(leftTraits: number, rightTraits: number,
+  left?: HpsgSign, right?: HpsgSign): HpsgConstructionSelection | undefined {
   let ambiguousHeadedMatch = false;
   const leftSchemas = schemasForTraits(leftTraits), rightSchemas = schemasForTraits(rightTraits);
   for (let word = 0; word < SCHEMA_WORD_COUNT; word++) {
@@ -603,8 +611,8 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
       const entry = INDEXED_CONSTRUCTION_SCHEMAS[(word << 5) + 31 - Math.clz32(bit)];
       const schema = entry.schema;
       const match = (direct & bit ? 1 : 0) | (swapped & bit ? 2 : 0);
-      if (schema.operation === "scope" && !scopeRequirementSatisfied(left, right)) continue;
-      if (schema.operation === "coordinate-actions" && !actionCoordinationSatisfied(left, right)) continue;
+      if (schema.operation === "scope" && left && right && !scopeRequirementSatisfied(left, right)) continue;
+      if (schema.operation === "coordinate-actions" && left && right && !actionCoordinationSatisfied(left, right)) continue;
 
       const headed = Boolean(schema.headFrom && schema.headFrom !== "none");
       const headSide = schemaTraitHeadSide(entry, match, leftTraits, rightTraits);
@@ -620,6 +628,84 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
     }
   }
   return undefined;
+}
+
+/** A postfix Condition cannot license a bare Time. With a bound
+ * administration Amount, every selected Action must have that same
+ * owner. Unlike a preposed guard, postfix selection cannot set aside
+ * a WITHOUT complement. Clipping a lexical argument does not change
+ * its selected origin. Preparation, references and shared prohibitions
+ * keep their full target equation in selectedInstructionCondition. */
+function excludesPostfixTarget(sign: HpsgSign, traits: number): boolean {
+  const { valence, head, cont } = sign.synsem;
+  if (hasTrait(traits, "marker") || valence.instructionCondition || cont.condition ||
+      cont.eventSyntax?.kind === "phrase") return false;
+  const actions = valence.instructionActions, dose = head.dose;
+  if (!actions?.length) return !dose;
+  const binding = dose?.actionBinding;
+  if (!binding || actions.length < 2 || binding.preparation || dose?.attachmentClass === "procedure" ||
+      valence.instructionReferences?.length) return false;
+  const owner = selectedActionOrigin(binding.administration ?? binding.frame);
+  for (const action of actions) if (selectedActionOrigin(action) !== owner) return true;
+  return false;
+}
+
+interface ConstructionOperand {
+  readonly traits: number;
+  readonly condition: number;
+  readonly indication: boolean;
+  readonly marked: boolean;
+  readonly adjustment: boolean;
+  readonly postfix: boolean;
+  readonly excludesPostfix: boolean;
+}
+
+/** The rule consumes only construction and head roles here. Preselection
+ * can select a Condition in place of an ordinary head, or discharge a
+ * coordination marker. The former has its own schema domain. Discharge
+ * can only remove the marked-action license, never add a schema.
+ * Branch, target, origin, rank and provider data stay on the original
+ * signs for the exact construction. A posting is not a sign equivalence. */
+export function constructionDaughterJoin(ordered?: HpsgSign["tokens"]): HpsgDaughterJoin {
+  const domains = new Map<number, Map<number, ConstructionOperand>>();
+  function project(sign: HpsgSign): ConstructionOperand {
+    const { valence, cont } = sign.synsem;
+    const traits = signTraits(sign);
+    const condition = (valence.instructionCondition && !valence.instructionCondition.alternative ||
+      cont.eventSyntax?.kind === "phrase") ? signTraits(sign, true) : traits;
+    const indication = sign.type === "prn-sign" || sign.type === "medication-guard-phrase";
+    const marked = sign.type === "head-marker-phrase";
+    const adjustment = !!cont.regimenAdjustment;
+    const predicate = valence.instructionCondition;
+    const postfix = !!(ordered && predicate?.predicate && !predicate.alternative && !cont.condition &&
+      !cont.eventSyntax && !(traits & ~(SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.condition | SIGN_TRAIT_BITS.marked)) &&
+      ordered[sign.span.start]?.sourceStart <= predicate.sourceStart && predicate.sourceStart < predicate.sourceEnd);
+    const excludesPostfix = !!(ordered && sign.tokens.length &&
+      sign.tokens[sign.tokens.length - 1].sourceEnd <= ordered[sign.span.end - 1]?.sourceEnd &&
+      excludesPostfixTarget(sign, traits));
+    const role = (traits << 5) | (indication ? 1 : 0) | (marked ? 2 : 0) | (adjustment ? 4 : 0) |
+      (postfix ? 8 : 0) | (excludesPostfix ? 16 : 0);
+    let variants = domains.get(role);
+    if (!variants) domains.set(role, variants = new Map());
+    let operand = variants.get(condition);
+    if (!operand) variants.set(condition, operand = { traits, condition, indication, marked, adjustment, postfix, excludesPostfix });
+    return operand;
+  }
+  return {
+    left: project, right: project,
+    admits(a, b) {
+      const left = a as ConstructionOperand, right = b as ConstructionOperand;
+      // The rule can first coordinate a marked indication. At most
+      // one daughter is selected as a Condition by preselection.
+      if (left.indication && right.marked) return true;
+      if (right.postfix && left.excludesPostfix) return false;
+      if (!right.adjustment || !hasTrait(left.traits, "dose")) {
+        if (selectSchema(left.traits, right.traits) ||
+            right.condition !== right.traits && selectSchema(left.traits, right.condition)) return true;
+      }
+      return left.condition !== left.traits && !!selectSchema(left.condition, right.traits);
+    }
+  };
 }
 
 /**
@@ -694,6 +780,15 @@ interface GuardConstituentContext {
   /** Licensed by a registered withholding action with a medication-dose object. */
   withholdingConsequent?: true;
   proceduralList?: true;
+}
+
+/** Each operand is fixed by the lexical head, prefix complement or
+ * operator stack. Preserve those exact daughters, including source
+ * scope and selected terminology. This path never accepts a posting. */
+function nominatedGuard(rule: HpsgNominatedRule<GuardConstituentContext>, context: GuardConstituentContext,
+  left: HpsgSign, right: HpsgSign): HpsgSign | undefined {
+  if (rule.admission !== "nominated") throw new TypeError("Expected a bound guard construction: " + rule.id);
+  return rule.combine(context, left, right);
 }
 
 /** A coordinate can share only the last explicitly typed measurement head. */
@@ -847,8 +942,9 @@ function guardMother(
 }
 
 /** A Boolean coordinator selects a predicate complement, never a dosage. */
-const GUARD_COORDINATOR_COMPLEMENT: HpsgPhraseRule<GuardConstituentContext> = {
+const GUARD_COORDINATOR_COMPLEMENT: HpsgNominatedRule<GuardConstituentContext> = {
   id: "hpsg.cx.guard.coordinator-complement",
+  admission: "nominated",
   combine(_context, left, right) {
     const operator = left.synsem.cont.guard?.operator;
     const predicate = right.synsem.cont.guard;
@@ -860,8 +956,9 @@ const GUARD_COORDINATOR_COMPLEMENT: HpsgPhraseRule<GuardConstituentContext> = {
 };
 
 /** A lexical negator selects exactly one predicate daughter. */
-const GUARD_NEGATED_PREDICATE: HpsgPhraseRule<GuardConstituentContext> = {
+const GUARD_NEGATED_PREDICATE: HpsgNominatedRule<GuardConstituentContext> = {
   id: "hpsg.cx.guard.negated-predicate",
+  admission: "nominated",
   combine(_context, left, right) {
     const predicate = right.synsem.cont.guard;
     if (left.synsem.cont.guard?.operator !== "not" || !predicate?.expression) return undefined;
@@ -940,8 +1037,9 @@ function coordinateGuardPredicates(left: HpsgSign, right: HpsgSign,
 }
 
 /** Boolean coordination and measurement-head ellipsis share this construction. */
-const GUARD_PREDICATE_COORDINATION: HpsgPhraseRule<GuardConstituentContext> = {
+const GUARD_PREDICATE_COORDINATION: HpsgNominatedRule<GuardConstituentContext> = {
   id: "hpsg.cx.guard.predicate-coordination",
+  admission: "nominated",
   combine(_context, left, right) {
     const operator = right.synsem.cont.guard?.operator;
     return operator === "all" || operator === "any"
@@ -950,8 +1048,9 @@ const GUARD_PREDICATE_COORDINATION: HpsgPhraseRule<GuardConstituentContext> = {
 };
 
 /** IF/UNLESS selects a complete predicate; bare symptom IF remains PRN syntax. */
-const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
+const MEDICATION_GUARD_HEAD: HpsgNominatedRule<GuardConstituentContext> = {
   id: "hpsg.cx.guard.head-predicate",
+  admission: "nominated",
   combine(context, left, right) {
     const marker = left.synsem.cont.guard?.marker, predicate = right.synsem.cont.guard;
     if (!marker || !predicate?.expression || predicate.nominalComplements?.length) return undefined;
@@ -1092,7 +1191,10 @@ function guardPredicateConstituent(
   while (start < end && /\s/u.test(context.source[start])) start++;
   while (end > start && /[\s.!?;,]/u.test(context.source[end - 1])) end--;
   if (start >= end) return undefined;
-  const tokenRange = (from: number, to: number) => tokens.filter(token => token.sourceStart < to && from < token.sourceEnd);
+  const tokenRange = (from: number, to: number) => {
+    const first = tokenBoundaryAtOrAfter(tokens, "sourceEnd", from + 1);
+    return tokens.slice(first, tokenBoundaryAtOrAfter(tokens, "sourceStart", to, first));
+  };
   let markedPredicates: Set<HpsgGuardExpression> | undefined;
   let whole: HpsgGuardFeature | undefined;
   const atom = (from: number, to: number, coordinated = false,
@@ -1126,7 +1228,7 @@ function guardPredicateConstituent(
       if (negatorTokens.length && complement) {
         const negator = lexicalSign({ type: "guard-operator-sign", rule: "hpsg.lex.guard.predicate-negation",
           tokens: negatorTokens, synsem: { head: {}, valence: {}, cont: { guard: { operator: "not" } } }, score: 1 });
-        return GUARD_NEGATED_PREDICATE.combine(context, negator, complement);
+        return nominatedGuard(GUARD_NEGATED_PREDICATE, context, negator, complement);
       }
     }
     // The list analysis already recognized this exact extent. Pass that
@@ -1361,8 +1463,8 @@ function guardPredicateConstituent(
   const reduce = (values = nodes, joins = operators): boolean => {
     const operator = joins.pop(), right = values.pop(), left = values.pop();
     if (!operator || !right || !left) return false;
-    const tail = GUARD_COORDINATOR_COMPLEMENT.combine(context, operator, right);
-    const mother = tail && GUARD_PREDICATE_COORDINATION.combine(context, left, tail);
+    const tail = nominatedGuard(GUARD_COORDINATOR_COMPLEMENT, context, operator, right);
+    const mother = tail && nominatedGuard(GUARD_PREDICATE_COORDINATION, context, left, tail);
     if (!mother) return false;
     values.push(mother); return true;
   };
@@ -1657,22 +1759,31 @@ export function selectedGuardInstructionPredicate(
 /** The same predicate constituent is also the daughter of a procedural
  * advice conditional. It need not license a medication administration guard. */
 export function instructionConditionDaughter(
-  source: string, tokens: Token[], start: number, end: number,
-  lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions, marker?: HpsgSign
+  clause: HpsgClauseContext, start: number, end: number,
+  lexicon: MedicationConditionLexicalFeatures, marker?: HpsgSign
 ): Pick<HpsgInstructionConditionDaughter, "predicate" | "predicateTiming" | "needCourseCandidate"> & { sign?: HpsgSign; clinicalCondition?: MedicationCondition; calendarDayCondition?: MedicationCondition; clinicalGuard?: true } {
   // A terminal, explicitly governed registered activity is the event
   // adjunct of the entire closed predicate. Reuse the action valence's
   // exact lexical resolver; do not infer a time from an unknown phrase.
   let predicateEnd = end;
   let predicateTiming: AdviceArgument | undefined;
-  let last = tokens.length;
-  while (last > 0 && (tokens[last - 1].sourceEnd > end ||
-      /^[,.;!?]$/u.test(tokens[last - 1].original))) last--;
-  for (let index = last - 2; index >= 0 && tokens[index].sourceStart > start; index--) {
+  const { tokens, state: { input: source }, options } = clause;
+  let last = tokenBoundaryAtOrAfter(tokens, "sourceEnd", end + 1);
+  while (last > 0 && /^[,.;!?]$/u.test(tokens[last - 1].original)) last--;
+  // The lexical relation is independent of the selected extent. Walk its
+  // predecessors in source order from the right. The activity still has
+  // to match the exact suffix for this particular predicate.
+  const governors = clause.clinicalCache.conditionGovernors ??= [];
+  while (governors.length < last - 1) {
+    const index = governors.length;
     const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[index]));
-    if (!relationHasSemanticClass(relation, "temporal") ||
-        !relationHasGrammarFeature(relation, "conditionScope") ||
-        !relationHasGrammarFeature(relation, "activityFallback")) continue;
+    governors.push(relation && relationHasSemanticClass(relation, "temporal") &&
+      relationHasGrammarFeature(relation, "conditionScope") &&
+      relationHasGrammarFeature(relation, "activityFallback") ? { index, relation } : governors[index - 1]);
+  }
+  for (let head = governors[last - 2]; head && tokens[head.index].sourceStart > start;
+      head = governors[head.index - 1]) {
+    const { index, relation } = head;
     const activity = knownTemporalActivity(tokens, index + 1, last, source, options);
     if (!activity?.conceptId) continue;
     predicateEnd = tokens[index].sourceStart;
@@ -1720,9 +1831,18 @@ export function conditionTokens(
   startSource: number,
   endSource: number
 ) {
-  return context.tokens.filter((token) =>
-    token.sourceStart >= startSource && token.sourceEnd <= endSource && !context.state.consumed.has(token.index)
-  );
+  const first = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", startSource);
+  const limit = tokenBoundaryAtOrAfter(context.tokens, "sourceEnd", endSource + 1, first);
+  return availableConditionTokens(context, first, limit);
+}
+
+function availableConditionTokens(context: HpsgClauseContext, first: number, limit: number): Token[] {
+  const tokens: Token[] = [];
+  for (let i = first; i < limit; i++) {
+    const token = context.tokens[i];
+    if (!context.state.consumed.has(token.index)) tokens.push(token);
+  }
+  return tokens;
 }
 
 /** The registered alternative cue is an unbound marker daughter. Its target
@@ -1769,8 +1889,9 @@ function intrinsicConditionSign(
   // Retain the original lexical token even when its terminal delimiter lies
   // just beyond this candidate's predicate extent. Never rebuild that extent
   // from whole-token bounds: the actual predicate daughter owns it.
-  const tokens = context.tokens.filter(token => token.sourceStart >= first.sourceStart &&
-    token.sourceStart < end && !context.state.consumed.has(token.index));
+  const onset = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", first.sourceStart);
+  const tokens = availableConditionTokens(context, onset,
+    tokenBoundaryAtOrAfter(context.tokens, "sourceStart", end, onset));
   while (tokens.length && /^[,.;!?]$/u.test(tokens[tokens.length - 1].original)) tokens.pop();
   if (!tokens.length || end <= markerEnd) return undefined;
   // The separator before the selected Maximum is not part of the
@@ -1789,8 +1910,7 @@ function intrinsicConditionSign(
       } } } });
   }
   const marker = head.sign;
-  const selected = instructionConditionDaughter(context.state.input, context.tokens, markerEnd, sourceEnd,
-    lexicon, context.options, marker);
+  const selected = instructionConditionDaughter(context, markerEnd, sourceEnd, lexicon, marker);
   if (!selected.sign || !selected.predicate) return undefined;
   const expression = selected.sign.synsem.cont.guard?.expression;
   // Reuse the actual Maximum and preceding predicate daughters selected by
@@ -1821,7 +1941,7 @@ function intrinsicConditionSign(
   }
   // The registered marker composes with this exact predicate daughter through
   // the existing guard head, retaining UNLESS polarity and interval meaning.
-  const guard = MEDICATION_GUARD_HEAD.combine({ source: context.state.input, lexicon, options: context.options,
+  const guard = nominatedGuard(MEDICATION_GUARD_HEAD, { source: context.state.input, lexicon, options: context.options,
     range: { start: first.sourceStart, end: sourceEnd } }, marker, selected.sign);
   // Generic UNLESS can own an opaque terminal predicate, but does not prove
   // that its shorter prefix is complete before an ambiguous alternative cue.
@@ -2301,7 +2421,7 @@ function parseMedicationGuardAt(
             ? { withholdingConsequent: true as const } : {}) };
         const predicate = alternativePredicate?.end === end ? alternativePredicate.sign
           : guardPredicateConstituent(context, tokens, lead.end, end);
-        scopedGuard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+        scopedGuard = predicate && nominatedGuard(MEDICATION_GUARD_HEAD, context, marker, predicate);
         if (scopedGuard) {
           administrationStart = tokens[next].sourceStart;
           consequentWithholdsAdministration = match?.definition.argumentParserConfig?.medicationConditionEffect ? true : undefined;
@@ -2336,7 +2456,7 @@ function parseMedicationGuardAt(
         ...(withholdingConsequent || match.definition.argumentParserConfig?.medicationConditionEffect
           ? { withholdingConsequent: true as const } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, consequentStart);
-      const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+      const guard = predicate && nominatedGuard(MEDICATION_GUARD_HEAD, context, marker, predicate);
       const condition = guard?.synsem.cont.clinicalAdjunct?.condition;
       if (!condition) continue;
       const licensedObservation = predicate?.synsem.cont.guard?.licensesBareIf || guardHasMeasurement(condition);
@@ -2379,7 +2499,7 @@ function parseMedicationGuardAt(
           const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker,
             range: { start: lead.start, end: token.sourceStart } };
           const predicate = guardPredicateConstituent(context, tokens, lead.end, token.sourceStart);
-          const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+          const guard = predicate && nominatedGuard(MEDICATION_GUARD_HEAD, context, marker, predicate);
           const condition = guard?.synsem.cont.clinicalAdjunct?.condition;
           if (condition?.kind === "state" && condition.finding) {
             end = token.sourceStart;
@@ -2403,7 +2523,7 @@ function parseMedicationGuardAt(
       const context: GuardConstituentContext = { source, lexicon, options, marker: lead.marker, range: { start: lead.start, end: boundary },
         ...(withholdingConsequent ? { withholdingConsequent } : {}) };
       const predicate = guardPredicateConstituent(context, tokens, lead.end, boundary);
-      const guard = predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate);
+      const guard = predicate && nominatedGuard(MEDICATION_GUARD_HEAD, context, marker, predicate);
       if (!guard?.synsem.cont.clinicalAdjunct?.condition) continue;
       const expression = predicate?.synsem.cont.guard?.expression;
       const predicateScope = expression ? guardFinalPredicateScope(expression, lexicon, options) : "unresolved";
@@ -2420,7 +2540,7 @@ function parseMedicationGuardAt(
     ...(withholdingConsequent ? { withholdingConsequent } : {}) };
   const predicate = scopedGuard ? undefined : alternativePredicate?.end === end
     ? alternativePredicate.sign : guardPredicateConstituent(context, tokens, lead.end, end);
-  const sign = scopedGuard ?? (predicate && MEDICATION_GUARD_HEAD.combine(context, marker, predicate));
+  const sign = scopedGuard ?? (predicate && nominatedGuard(MEDICATION_GUARD_HEAD, context, marker, predicate));
   const condition = sign?.synsem.cont.clinicalAdjunct?.condition;
   return sign && condition ? { condition, start: lead.start, markerEnd: lead.end, end, text: source.slice(lead.start, end),
     ...(administrationStart !== undefined ? { administrationStart } : {}),

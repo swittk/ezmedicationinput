@@ -1,5 +1,5 @@
 import { bareConditionOperand } from "./constructions";
-import { conditionTargetToken } from "./action-scope";
+import { conditionTargetIsAdministration, conditionTargetToken } from "./action-scope";
 import { EventTiming } from "../types";
 import { DOSE_TARGET_EVENT_MEMBERS } from "./lexical-classes";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
@@ -12,8 +12,10 @@ import { administrationMeasure, calendarDisjunction, BoundaryTiming, implicitSch
 // Independent roles for a selected Dose and a trailing Condition.
 const dosePosition = 8;
 const conditionPosition = 16;
-const fields = 5;
-const mask = BoundaryTiming.Independent | dosePosition | conditionPosition;
+const instructionOnly = 32;
+const predicatePosition = 64;
+const fields = 7;
+const mask = BoundaryTiming.Independent | dosePosition | conditionPosition | instructionOnly | predicatePosition;
 
 // A postposed predicate can only select a coordinated target whose
 // marker ends at its final argument. A free marker can still combine
@@ -25,7 +27,44 @@ function excludesPostposedCondition(sign: HpsgSign): boolean {
   return !marker.sourceRange || !!last && last.sourceEnd !== marker.sourceRange.end && conditionTargetToken(last);
 }
 
-function project(sign: HpsgSign, left: boolean): number | undefined {
+// A bare predicate without a clinical guard or PRN reading has
+// instruction scope only. Marked and selected predicates retain their
+// own alternatives in the full construction.
+function predicateRoles(sign: HpsgSign): number {
+  const c = sign.synsem.valence.instructionCondition;
+  if (!c?.predicate || c.alternative || sign.type !== "medication-guard-phrase" ||
+      !bareConditionOperand(sign) || c.sourceEnd > sign.tokens[sign.tokens.length - 1].sourceEnd) return 0;
+  return predicatePosition | (c.clinicalGuard || c.prnReading ? 0 : instructionOnly);
+}
+
+function excludedPredicates(sign: HpsgSign, left: boolean): number {
+  const { head, valence, cont } = sign.synsem;
+  // A positive Method can carry its prospective withholding target.
+  // It selects no prohibition until a negative directive supplies it.
+  if (!head.dose && (left || sign.type !== "method-sign") ||
+      sign.type === "connector-sign" || sign.type === "head-marker-phrase" ||
+      valence.instructionCondition || valence.instructionWithholding?.some(member => !member.requiresNegation) ||
+      valence.instructionReferences?.length || cont.condition || cont.coordinationMarker || cont.eventSyntax) return 0;
+  const actions = valence.instructionActions;
+  if (!actions?.length) {
+    // An unbound medication Amount is an administration. A bound Amount
+    // still needs its own selected Action to be a condition target at all.
+    const dose = head.dose;
+    if (!dose || dose.attachmentClass === "procedure" || dose.actionBinding?.preparation) return 0;
+    return dose.actionBinding ? predicatePosition : instructionOnly;
+  }
+  if (actions.length !== 1) return 0;
+  const frame = actions[0], last = sign.tokens[sign.tokens.length - 1];
+  // A frame extending past the Method can overlap a following predicate
+  // but a preceding predicate cannot discharge that right-hand complement.
+  if (!left && sign.type === "method-sign" && frame.span.end > last.sourceEnd) return predicatePosition;
+  if (!head.dose || head.dose.attachmentClass === "procedure" || head.dose.actionBinding?.preparation ||
+      head.method?.headClass !== "administration" || frame.span.start < sign.tokens[0].sourceStart ||
+      frame.span.end > last.sourceEnd || !conditionTargetToken(sign.tokens[0]) || !conditionTargetToken(last)) return 0;
+  return conditionTargetIsAdministration(sign.synsem, actions) ? instructionOnly : 0;
+}
+
+function project(sign: HpsgSign, left: boolean, positions?: Uint8Array): number | undefined {
   const value = sign.synsem;
   // Rate and duration arguments may absorb a delimiter when their
   // complementary Amount is selected. Keep those dependent pairs live.
@@ -37,9 +76,12 @@ function project(sign: HpsgSign, left: boolean): number | undefined {
     (pendingConditionalTarget(value, !left) || pendingMedicationCalendarTarget(sign) &&
       !(left && calendarDisjunction(sign)));
   const excludes = edge | (target ? dosePosition : 0) |
-    (left && excludesPostposedCondition(sign) ? conditionPosition : 0);
+    (left && excludesPostposedCondition(sign) ? conditionPosition : 0) |
+    (positions && (positions[left ? sign.span.end : sign.span.start] & (left ? 1 : 2)) ?
+      excludedPredicates(sign, left) : 0);
   const offers = timing | (dose ? dosePosition : 0) |
-    (!left && bareConditionOperand(sign) ? conditionPosition : 0);
+    (!left && bareConditionOperand(sign) ? conditionPosition : 0) |
+    (positions ? predicateRoles(sign) : 0);
   return (excludes << fields | offers) || undefined;
 }
 
@@ -47,9 +89,19 @@ function project(sign: HpsgSign, left: boolean): number | undefined {
  * obligations on typed daughter domains before enumerating members. */
 export function scheduleDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation | undefined {
   if (!isNativeUnificationContext(context.deps)) return;
+  // Restrict the extra role partition to boundaries incident on a
+  // real predicate. Every other position keeps its original posting.
+  let positions: Uint8Array | undefined;
+  if (context.clinicalCache?.conditionLookahead)
+    for (const signs of context.clinicalCache.conditionLookahead.values())
+      for (const sign of signs) if (predicateRoles(sign)) {
+        positions ??= new Uint8Array(context.limit + 1);
+        positions[sign.span.start] |= 1;
+        positions[sign.span.end] |= 2;
+      }
   return {
-    left: sign => project(sign, true),
-    right: sign => project(sign, false),
+    left: sign => project(sign, true, positions),
+    right: sign => project(sign, false, positions),
     admits(left, right) {
       const a = left as number, b = right as number;
       return !((a >> fields & b | b >> fields & a) & mask);
