@@ -1332,6 +1332,59 @@ function selectedActivity(head: HpsgSign | undefined, phrase: HpsgSign | undefin
   return { head, phrase, nominal, event: events[0], codings: nominal.argument.codings };
 }
 
+/** After a temporal governor a bare support Method can license the
+ * same coded Activity as its lexical noun. Keep the Method production
+ * live, including its registered reads. Defer the parallel nominal
+ * products only at a closed edge, subject to a signed witness below. */
+function supportProjections(starts: LexicalBoundaries, limit: number) {
+  let pending: Map<HpsgSign, NonNullable<ReturnType<typeof selectedActivity>>> | undefined;
+  for (let at = 0; at < limit; at++) {
+    const row = starts[at];
+    if (!row || row.length < 2) continue;
+    const head = row.find(entry => entry.sign?.type === "event-head-sign")?.sign;
+    if (!head) continue;
+    for (const { sign } of row) {
+      const selected = selectedActivity(head, sign);
+      if (!selected) continue;
+      const { nominal, phrase, event } = selected, end = phrase.span.end;
+      if (event.owner || !event.timing || nominal.specificity !== 3 || !nominal.temporalActivity ||
+          nominal.siteValence !== "action" || nominal.actionSynsem || nominal.argument?.span ||
+          nominal.locations || nominal.adjuncts || nominal.eventPhase ||
+          end !== limit && !starts[end]?.some(edge => edge.sign?.type === "connector-sign") ||
+          !starts[nominal.start]?.some(edge => edge.sign?.type === "method-sign" &&
+            edge.sign.span.end === end && edge.sign.synsem.head.method?.supportVerb)) continue;
+      (pending ??= new Map()).set(phrase, selected);
+    }
+  }
+  if (!pending) return;
+  return {
+    deferred: pending,
+    witnessed() {
+      // Check the actual live projection, not the existence of a verb
+      // in the lexicon. Keep all other features, including the exact
+      // relation, Activity, Timing, instruction arguments and coding.
+      for (const { head, event, nominal, phrase } of pending!.values()) {
+        const found = starts[phrase.span.start]?.some(({ sign }) => {
+          if (!sign || sign.span.end !== phrase.span.end || sign.score <= phrase.score ||
+              sign.construction?.rightType !== "method-sign") return false;
+          const other = selectedActivity(head, sign);
+          const action = other?.nominal.actionSynsem, range = action?.head.method?.sourceRange;
+          const frame = action?.valence.instructionActions?.[0];
+          if (!other || !action?.head.method?.supportVerb || !range || !frame || frame.args.length ||
+              frame.modality || frame.polarity || action.valence.instructionActions!.length !== 1 ||
+              other.nominal.argument?.span?.start !== range.start || other.nominal.argument.span.end !== range.end)
+            return false;
+          const projected = { ...nominal, actionSynsem: action, siteValence: undefined,
+            specificity: 1, argument: { ...nominal.argument, span: range } };
+          return equalStructuredValues(other.event, { ...event, daughters: [{ ...event.daughters[0], nominal: projected }] });
+        });
+        if (!found) return false;
+      }
+      return true;
+    }
+  };
+}
+
 /** A bare Method selected by a required Event head is still available
  * for the Activity construction. It cannot instead govern the next
  * procedure across an independent sequence boundary. Require the full
@@ -7248,6 +7301,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       return initial === providerRevision ||
         providerRevision - initial === instructionActionLocaleAdapterRevision() - actions;
     }
+    const projections = !withHeads[context.limit] ? supportProjections(starts, context.limit) : undefined;
     const independent = !localProcedureIndicationRanks.has(context) && !terminalQualifierRanks.has(context) &&
       !context.clinicalCache.procedureIndication;
     return {
@@ -7283,7 +7337,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         return context.clinicalCache.explicitConjunction ? coordinatedPreparation({ synsem }, true) : 0;
       },
       admits(rule, left, right) {
-        if (!current() || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
+        if (!current()) return true;
+        // A gap cannot supply a consumed token of a complete root.
+        // With a material governor the original gap consumers still
+        // observe registered wording, even on a losing derivation.
+        if (!withHeads[context.limit] && rule.acrossUnparsed ||
+            projections && (projections.deferred.has(left) || projections.deferred.has(right))) return false;
+        if (rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
         const lo = left.span.start, hi = right.span.end;
         if (terminalSiteEnd !== undefined) {
           // The pending accompaniment observes every utterance prefix
@@ -7321,7 +7381,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             (!a.valence.instructionActions?.length || withHeads[left.span.end] < withHeads[hi]);
       },
       owns(root) {
-        return current() && (phase ?? rank).owns(root) && owners.owns(root) &&
+        return current() && projections?.witnessed() !== false && (phase ?? rank).owns(root) && owners.owns(root) &&
           time?.owns(root) !== false && activities?.owns(root) !== false;
       }
     };
