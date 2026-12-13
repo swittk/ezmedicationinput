@@ -356,3 +356,104 @@ it("keeps both complements after importing a partial source label under a regist
     registerInstructionActionLocaleAdapter(thai);
   }
 });
+
+it.each([
+  ["After 4 days wash the face before use", "en", 4, "d"],
+  ["หลังจาก 4 วัน ล้างใบหน้าก่อนใช้", "th", 4, "d"],
+  ["After 5 minutes, wash the face before use", "en", 5, "min"],
+  ["Pour 2 mL into the palm, mix with water, then after 4 minutes wash the face before use", "en", 4, "min"]
+] as const)("attaches an elapsed interval and Activity to the same procedure in %s", (source, locale, value, unit) => {
+  const parsed = parseSig(source, { locale });
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    let washes = 0;
+    for (const row of stages[0].administrations) {
+      expect(row.schedule?.recurrence?.activityTiming).toBeUndefined();
+      for (const action of row.syntax?.instructionGraph?.actions ?? []) {
+        if (action.predicate.lemma !== "wash") continue;
+        washes++;
+        expect(action.args.find(arg => arg.role === "duration")).toMatchObject({ relation: "after", quantity: { value, unit } });
+        expect(action.args.find(arg => arg.role === "activity")).toMatchObject({ relation: "before" });
+      }
+    }
+    expect(washes).toBe(1);
+    const from = "2027-01-04T00:00:00Z";
+    expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", limit: 4 })).toEqual([]);
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(en.match(/before use/g)).toHaveLength(1);
+    expect(en).toContain("after " + value + (unit === "min" ? " minutes" : " days"));
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ก่อนใช้");
+  }
+});
+
+it("keeps a procedural delay off both recipients and the independent morning schedule", () => {
+  const parsed = parseSig("Pour 2 mL into the palm, mix with water, then after 4 days wash the face before use " +
+    "and apply to the wound and apply to the scalp. Use in the morning.", {
+    locale: "en", siteCodeMap: { wound: site("wound"), scalp: site("scalp"), face: site("face") }
+  });
+  const from = "2027-01-04T00:00:00Z";
+  const q = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00" }, limit: 4 };
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(row => row.target?.text)).toEqual([undefined, undefined, "wound", "scalp", undefined]);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    const wash = rows[1].syntax!.instructionGraph!.actions[0];
+    expect(wash.predicate.lemma).toBe("wash");
+    expect(wash.args.find(arg => arg.role === "duration")).toMatchObject({ relation: "after", quantity: { value: 4, unit: "d" } });
+    expect(wash.args.find(arg => arg.role === "activity")).toMatchObject({ relation: "before", text: "use" });
+    expect(nextDueDoses(input, q)).toEqual([4, 5, 6, 7].map(day => "2027-01-0" + day + "T08:00:00+00:00"));
+    expect(() => calculateTotalUnits({ ...q, dosage: input, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  "After 4 days wash the face before use and apply to the wound",
+  "Mix with water then after 5 minutes rinse the mouth before use and apply to the wound"
+])("retains the verb governing a coded destination after a local Activity in %s", source => {
+  const english = getInstructionActionLocaleAdapter("en");
+  registerInstructionActionLocaleAdapter({ ...english, render(...args) { return english.render(...args); } });
+  try {
+    const parsed = parseSig(source, { locale: "en", siteCodeMap: { wound: site("wound"), face: site("face") } });
+    for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const input = JSON.parse(JSON.stringify(view));
+      const rows = importCanonicalCourse(input).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].method?.text).toBe("Apply");
+      expect(rows[0].target?.text).toBe("wound");
+      const local = rows[0].syntax!.instructionGraph!.actions.find(a => a.args.some(arg => arg.role === "duration"));
+      expect(local?.args.find(arg => arg.role === "activity")).toMatchObject({ relation: "before", text: "use" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("apply the medication to the wound");
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(english);
+  }
+});
+
+it.each([
+  ["Rinse with clean water after use and apply to the wound.", "en", "after"],
+  ["หลังจาก 5 นาที ล้างใบหน้าก่อนใช้และทาที่แผล", "th", "before"]
+] as const)("keeps the Site on the coordinated verbal reading of a second Activity in %s", (source, locale, relation) => {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  registerInstructionActionLocaleAdapter({ ...adapter, render(...args) { return adapter.render(...args); } });
+  try {
+    const parsed = parseSig(source, { locale, siteCodeMap: { wound: site("wound") } });
+    for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const input = JSON.parse(JSON.stringify(view));
+      const row = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(row.method?.coding?.[0]?.code).toBe("738991002");
+      const args = row.syntax!.instructionGraph!.actions[0].args;
+      expect(args.find(arg => arg.role === "activity")).toMatchObject({ relation, conceptId: "use" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
+        .toContain("apply the medication to the wound");
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(adapter);
+  }
+});
