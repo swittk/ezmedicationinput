@@ -2191,7 +2191,10 @@ function argumentTextFallback(arg: AdviceArgument): string {
 
 // During rendering the locale has already been selected. Cover the typed
 // limits, including each measured lead, independently of transport metadata.
-export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
+export function translatedArgument(
+  arg: AdviceArgument, locale: string, timeRelation = arg.relation,
+  instructions?: CanonicalSigClause["additionalInstructions"]
+): string {
   // A summary label does not establish coverage of the selected limits.
   // Retain its wording and state each live window exactly once.
   if (arg.clockAlternatives?.length) {
@@ -2256,7 +2259,7 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
     const localized = localizedTimeArgument(arg.normalized, locale);
     if (localized) {
-      const qualified = qualifiedPointWording(arg, arg.text, timeRelation);
+      const qualified = qualifiedPointWording(arg, arg.text, timeRelation, instructions);
       const supplied = localizedValue(arg.i18n, locale);
       if (qualified) return supplied && supplied !== localized
         ? qualifiedPointSource(arg, supplied, locale) ?? supplied : qualified;
@@ -2588,7 +2591,7 @@ function realizeAction(
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
   const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
-    const text = translatedArgument(arg, locale, relation);
+    const text = translatedArgument(arg, locale, relation, clause?.additionalInstructions);
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // Never discard inherited prohibition or modality: its governing words may

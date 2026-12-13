@@ -776,7 +776,8 @@ export function primaryActionCoveredByCanonicalClause(
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
     // The event label alone cannot cover an independently measured lead.
     timeArgumentCoveredBySchedule(frame, arg, clause) && scheduleCoversTimeLead(arg, clause.schedule) &&
-      !qualifiedPointWording(arg, arg.text, arg.relation ?? inheritedFrameTimeRelation(frame)) ||
+      !qualifiedPointWording(arg, arg.text, arg.relation ?? inheritedFrameTimeRelation(frame),
+        clause.additionalInstructions) ||
     argumentCoveredByCanonicalText(arg, clause) ||
     freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)
   );

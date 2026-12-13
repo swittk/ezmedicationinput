@@ -964,7 +964,8 @@ function pointTimeStart(context: ReturnType<typeof suppliedTimeContext>, relatio
 /** A selected event or clock is only the anchor. An attached restriction
  * still belongs to its wording, even if the schedule covers the point. */
 export function qualifiedPointWording(
-  selected: AdviceArgument, text = selected.text, relation = selected.relation
+  selected: AdviceArgument, text = selected.text, relation = selected.relation,
+  instructions?: readonly CanonicalAdditionalInstructionExpr[]
 ): string | undefined {
   if (selected.role !== AdviceArgumentRole.Time || !text || !selected.normalized ||
       selected.quantity || selected.clockAlternatives?.length || text === selected.normalized) return undefined;
@@ -974,6 +975,28 @@ export function qualifiedPointWording(
   const start = pointTimeStart(context, relation);
   const end = selectedTimeAnchorEnd(context, source, start, selected, locale, false);
   if (end === undefined || end === context.limit) return undefined;
+  // A parsed Time span may extend through the next instruction. That
+  // instruction owns its own wording, including after a source text edit.
+  if (selected.span && instructions?.length) {
+    const tail = source.slice(context.tokens[end].sourceStart).trim();
+    for (const item of instructions) {
+      const wording = item.text?.trim();
+      if (!wording) continue;
+      if (tail === wording) return undefined;
+      const { tokens, limit } = context;
+      if (extendsInstructionWording(tail, wording)) {
+        const boundary = tokens[end].sourceStart! + wording.length;
+        let next = end + 1;
+        while (next < limit && tokens[next].sourceStart! < boundary) next++;
+        if (next < limit && suppliedCadenceQualifier(tokens, next, limit, normalizeTokenLower(tokens[next])))
+          return undefined;
+      }
+      // A frequency connector can introduce a separate free instruction.
+      // Do not take a locative restriction away from its event.
+      if (FREQUENCY_CONNECTOR_WORDS_DATA.has(normalizeTokenLower(tokens[end])) &&
+          tail.endsWith(" " + wording)) return undefined;
+    }
+  }
   // The time realizer already supplies the governor.
   return source.slice(context.tokens[start].sourceStart);
 }
