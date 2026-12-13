@@ -1273,7 +1273,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         }
       }
       return { synsem, target, clinical, predicate: predicates[0], predicates,
-        origin, residual, retainedAdvice: new Set<AdviceFrame>(), covered: 0, unresolved: 0 };
+        origin, action, residual, retainedAdvice: new Set<AdviceFrame>(), covered: 0, unresolved: 0 };
     }
     let lastScopeEnd = 0;
     const allocations: NonNullable<ReturnType<typeof selection>>[] = [];
@@ -1466,6 +1466,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                 !bound.boundWithholdingActions?.length && bound.frames.length) {
               for (const frame of bound.frames) {
                 const current = selectedActionOrigin(frame);
+                // A signed negative Action can remain as local prose advice
+                // without binding an executable hold on this recipient.
+                if (current === origin && witness.action.polarity === AdvicePolarity.Negate &&
+                    equalStructuredValues(frame, witness.action)) continue;
                 if (!witness.residual.has(current)) return false;
                 witness.retainedAdvice.add(current);
               }
@@ -1799,7 +1803,20 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             // Nested predicates are a complete rank witness for this
             // terminal scope, not a proof of one ordinary daughter path
             // through the body of the recipient program.
-            boundsOnly: terminal.some(sign => (sign.synsem.cont.scopedAdministrations?.length ?? 0) > 1) }
+            boundsOnly: terminal.some(sign => {
+              const scopes = sign.synsem.cont.scopedAdministrations;
+              const bound = scopes?.[0]?.condition.boundWithholdingActions?.[0];
+              if ((scopes?.length ?? 0) > 1) return true;
+              if (!bound) return false;
+              // One authored Action can have both an executable
+              // allocation and an advice-only projection. The rank
+              // proof does not authorize replacing native body receipts.
+              const origin = selectedActionOrigin(bound);
+              return rankBasis.some(root => root.synsem.cont.utterance?.members.some(row =>
+                row.synsem.cont.scopedAdministrations?.some(scope =>
+                  !scope.condition.boundWithholdingActions?.length &&
+                  scope.condition.frames.some(frame => selectedActionOrigin(frame) === origin))));
+            }) }
           : fixedRankDaughters(operands) ? { fixedRankProducer: utterance.id } : {}),
           supplies, discard() { domain.provisional = undefined; } };
         return;
