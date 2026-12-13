@@ -10759,6 +10759,25 @@ function finalizeCombinedSynsem(
       }
     }
   }
+  // An unresolved measured restriction can only belong to its actual
+  // dose. An explicit successor cannot receive a preceding warning's
+  // pending position, even if its own Amount happens to be the same.
+  const restriction = synsem.cont.clinicalAdjunct?.conditionTarget;
+  if (restriction?.incompleteClockWindow && restriction.dose && restriction.allocationUnresolved &&
+      synsem.head.dose?.actionBinding && !synsem.head.dose.defaulted) {
+    const dose = synsem.head.dose, binding = synsem.head.dose.actionBinding;
+    const recipient = selectedActionOrigin(binding.administration ?? binding.frame);
+    if (sameScalarTargetDose(restriction.dose, dose) !== true) return undefined;
+    const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+    for (let i = 0; i < count; i++) {
+      const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+      if (!edge || edge.implicit || edge.kind !== AdviceRelation.Then || !edge.from.action ||
+          !edge.to.action || selectedActionOrigin(edge.to.action) !== recipient) continue;
+      const owner = edge.from.action;
+      if (restriction.sourceActionRanges?.some(range =>
+          range.start === owner.span.start && range.end === owner.span.end)) return undefined;
+    }
+  }
   // A Manner that follows a timed Repeat must close on that
   // occurrence before its explicit link to a separate Dose or
   // procedure. The successor need not have its own schedule.

@@ -64,7 +64,15 @@ export function medicationInstructionActionTypedWithholdingTarget(
   // A selected medication Amount without an explicit food, beverage or other
   // nominal is the administered dose. Keep this proof shared with negated
   // administration coordination; unresolved nominals still need HPSG proof.
-  if (prohibitedAdministration && args.some(argument =>
+  // An explicit medication-withholding head selects a measured dose
+  // even when its unit is a classifier rather than a dosage-form noun.
+  // A physical retention head still needs its own medication nominal.
+  const measuredRestriction = definition.semanticClass === "withhold-administration" &&
+    args.every(argument => argument.role === AdviceArgumentRole.Time ||
+      argument.role === AdviceArgumentRole.Duration ||
+      argument.role === AdviceArgumentRole.Amount && !argument.relation &&
+        !!argument.quantity?.value && !!argument.quantity.unit);
+  if ((prohibitedAdministration || measuredRestriction) && args.some(argument =>
       argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
       !args.some(argument => !argument.relation &&
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||

@@ -12781,7 +12781,11 @@ function join(
         scope.to === a.members.length - 1 && scope.sourceRange.end <= link.sourceRange.start &&
         closesMeasuredCalendar(scope, leftMembers, successor, link) &&
         canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
-      const continues = !localGuards && !localCalendar && !scope.boundaryPending && (scope.alternativeGroup
+      const localWindow = !scope.boundaryPending && !scope.alternativeGroup && !link.condition &&
+        link.kind === "sequence" && link.phaseBoundary && !link.implicit && !link.prnAmountEllipsis &&
+        scope.to === a.members.length - 1 && scope.sourceRange.end <= link.sourceRange.start &&
+        closesBoundWindow(scope, leftMembers[scope.to], successor);
+      const continues = !localGuards && !localCalendar && !localWindow && !scope.boundaryPending && (scope.alternativeGroup
         ? connective.kind === "coordination" || connective.kind === "alternative" && !condition
         : connective.kind !== "independent" && !closesAntecedent);
       const end = continues && scope.to === a.members.length - 1
@@ -13541,6 +13545,23 @@ function measuredAdministrationOwner(s: HpsgSynsem): AdviceFrame | undefined {
   return owner.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(owner, method)
     ? selectedActionOrigin(owner) : undefined;
 }
+/** A measured restriction already selected on this member is local to
+ * its own Action. A second explicit Method after Then is a new recipient,
+ * including when both heads have exactly the same scalar Amount. */
+function closesBoundWindow(
+  scope: HpsgUtteranceAdjunct, prior: HpsgUtteranceMember, next: HpsgUtteranceMember
+): boolean {
+  const restriction = prior.synsem.cont.clinicalAdjunct?.conditionTarget;
+  if (!restriction?.incompleteClockWindow || !restriction.allocationUnresolved || !restriction.dose ||
+      !restriction.sourceActionRanges?.length || !distinctMeasuredAdministrations(prior.synsem, next.synsem))
+    return false;
+  return !!scope.synsem.valence.instructionActions?.some(action =>
+    restriction.sourceActionRanges!.some(range =>
+      range.start === action.span.start && range.end === action.span.end) &&
+    prior.synsem.valence.instructionWithholding?.some(member =>
+      selectedActionOrigin(member.frame) === selectedActionOrigin(action)));
+}
+
 /** A postposed weekday Hold already bound to one measured daypart
  * closes before a new explicit Method with its own Amount and cadence. */
 function closesMeasuredCalendar(scope: HpsgUtteranceAdjunct, members: readonly HpsgUtteranceMember[],
