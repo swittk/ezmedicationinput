@@ -2267,21 +2267,37 @@ export function selectedInstructionCondition(
         actions[0].span.start !== targetSign.tokens[0]?.sourceStart ||
         actions[0].span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd) return undefined;
   }
+  // A period in a selected temporal nominal belongs to the argument
+  // both inside the month name and at its right boundary. A sentence
+  // delimiter outside the lexical span still separates the clauses.
+  const timePeriod = (token: HpsgSign["tokens"][number]) => {
+    if (token.original !== ".") return false;
+    const calendar = targetSign.synsem.head.schedule;
+    if ((calendar?.calendarEvents?.length || calendar?.boundsStart || calendar?.boundsEnd) &&
+        calendar.sourceRanges?.some(range => range.start < token.sourceStart && token.sourceEnd <= range.end))
+      return true;
+    return targetSign.synsem.valence.instructionActions?.some(frame =>
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase && arg.span &&
+        arg.span.start < token.sourceStart && token.sourceEnd <= arg.span.end &&
+        selectedActionOrigin(frame).args.indexOf(arg) >= 0));
+  };
   const members = targetSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
   // A withholding action owns the period of its selected clock unit.
   // A complete trailing finding can close that instruction. An opaque
   // tail or a predicate with a following consequent cannot prove this.
   const endToken = targetSign.tokens[targetSign.tokens.length - 1];
   const finding = daughter.predicate;
-  const clockPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
-    finding && !("operator" in finding) && (finding.measurement || hasAdviceArgumentFacts(finding)) &&
-    sourceTokens && (!sourceTokens[conditionSign.span.end] || /^[;.!?]$/u.test(sourceTokens[conditionSign.span.end].original)) &&
+  const terminalPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
+    sourceTokens && (!sourceTokens[conditionSign.span.end] || /^[;.!?]$/u.test(sourceTokens[conditionSign.span.end].original));
+  const clockPeriod = terminalPeriod && finding && !("operator" in finding) &&
+    (finding.measurement || hasAdviceArgumentFacts(finding)) &&
     targetSign.synsem.valence.temporal?.clocks?.some(clock => clock.owner &&
       targetSign.synsem.valence.instructionWithholding?.some(member => member.frame === clock.owner) &&
       clock.sourceRange.end === endToken.sourceEnd && targetSign.tokens.some((unit, i) =>
         unit.clockSuffixLength && i + unit.clockSuffixLength === targetSign.tokens.length &&
         clock.sourceRange.start < unit.sourceStart));
-  const first = members[0], last = clockPeriod ? endToken : members[members.length - 1];
+  const first = members[0], last = clockPeriod || terminalPeriod && timePeriod(endToken)
+    ? endToken : members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
   // An alternative marker introduces its following consequent. Its selected
   // antecedent can precede it; that does not make an earlier dose its target.
@@ -2350,7 +2366,8 @@ export function selectedInstructionCondition(
       !targetSign.synsem.valence.temporal?.clocks?.some(clock =>
         clock.sourceRange.start <= token.sourceStart && token.sourceEnd <= clock.sourceRange.end) &&
       !targetSign.synsem.valence.temporal?.doseRanges?.some(range =>
-        range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
+        range.start <= token.sourceStart && token.sourceEnd <= range.end) &&
+      !timePeriod(token))) return undefined;
   const actions = targetSign.synsem.valence.instructionActions ?? [];
   const coordinations = targetSign.synsem.valence.instructionCoordinations;
   const directives = targetSign.synsem.valence.instructionDirectives;

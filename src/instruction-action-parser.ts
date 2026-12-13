@@ -2264,34 +2264,58 @@ function repeatTimingComplement(
 function repeatDateAt(parts: Lexeme[], start: number, limit: number,
   date: MedicationDateListMatch | undefined, input: string, options?: ParseOptions) {
   if (date) {
-    if (date.unresolved || !date.events.length) return;
     const end = partIndexAfterAbsoluteSourceEnd(parts, date.end, 0, start);
     if (!end || end >= limit) return;
     // The same lead can govern a registered Object. Its complete
     // name takes priority over date morphology inside that name.
     if (date.explicitLead && options?.instructionConceptMap &&
         registeredArgumentEnd(parts, start + 1, limit, input, options, AdviceArgumentRole.Object) >= end) return;
+    const text = sourceFor(parts, start, end, input), span = rangeFor(parts, start, end, 0);
+    // The lead licenses a temporal complement even when no calendar
+    // value can be resolved. Preserve only the authored restriction.
+    if (date.unresolved) {
+      if (!date.explicitLead) return;
+      const arg: AdviceArgument = { role: AdviceArgumentRole.Time, authoredPhrase: true, text, span };
+      return { end, arg };
+    }
     const schedule = calendarDateSchedule(date);
-    return schedule && { end, schedule };
+    return schedule && { end, arg: onsetArgument(schedule, span, text) };
   }
   const period = treatmentRelativePeriodStartAt(parts, start);
-  if (period && period.tokenEnd < limit) return { end: period.tokenEnd,
-    schedule: { phaseStartReference: "treatment-day-start" as const, treatmentStartOffsetDays: period.offsetDays } };
+  if (!period || period.tokenEnd >= limit) return;
+  const end = period.tokenEnd;
+  return { end, arg: onsetArgument({
+    phaseStartReference: "treatment-day-start", treatmentStartOffsetDays: period.offsetDays
+  }, rangeFor(parts, start, end, 0), sourceFor(parts, start, end, input)) };
 }
 
 /** A count or a cadence with a governed complement quantifies the
  * indicated Repeat. A course can precede or follow the event. */
 function indicatedRepeatTiming(
-  parts: Lexeme[], start: number, limit: number, input: string, calendar?: MedicationDateListMatch, options?: ParseOptions
+  parts: Lexeme[], start: number, limit: number, input: string, dates?: ReadonlyMap<number, MedicationDateListMatch>, options?: ParseOptions
 ): { start: number; end: number; args: AdviceArgument[] } | undefined {
-  const date = repeatDateAt(parts, start, limit, calendar, input, options);
+  const date = repeatDateAt(parts, start, limit, dates?.get(parts[start].sourceStart), input, options);
   const at = date?.end ?? start;
   const nominal = cadenceBoundaryNominalAt({ tokens: parts, options, limit }, at, true);
   if (!date && !nominal || nominal && (nominal.end >= limit || nominal.unresolved || nominal.eventStart !== undefined ||
       nominal.schedule.when?.length)) return;
   const stop = nominal?.end ?? at, value = nominal?.schedule.count;
   let end = stop, course: AdviceArgument | undefined, adjuncts: AdviceArgument[] | undefined;
+  let calendar = date?.arg;
   while (end < limit) {
+    // A recognized but unresolved calendar after a cadence has no
+    // schedule daughter. Its restriction must still bind the same
+    // indicated action, never an unqualified planned administration.
+    if (!calendar && dates) {
+      const candidate = dates.get(parts[end].sourceStart);
+      if (candidate?.unresolved && candidate.explicitLead) {
+        const retained = repeatDateAt(parts, end, limit, candidate, input, options);
+        if (!retained) return;
+        calendar = retained.arg;
+        end = retained.end;
+        continue;
+      }
+    }
     const duration = !course && durationNominalAt(parts, end, limit);
     if (duration) {
       const next = duration.span.end;
@@ -2310,7 +2334,7 @@ function indicatedRepeatTiming(
     end = complement.end;
   }
   // A cadence alone remains available for independent composition.
-  if (end >= limit || !value && !adjuncts && !date ||
+  if (end >= limit || !value && !adjuncts && !calendar ||
       registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
   const args: AdviceArgument[] = [];
   if (nominal) {
@@ -2325,7 +2349,7 @@ function indicatedRepeatTiming(
       args.push(cadence);
     }
   }
-  if (date) args.push(onsetArgument(date.schedule, rangeFor(parts, start, at, 0), sourceFor(parts, start, at, input)));
+  if (calendar) args.push(calendar);
   // The course bounds the whole event. Keep its source position even
   // when the governor follows the duration in the authored instruction.
   if (adjuncts) args.push(...adjuncts);
@@ -7939,11 +7963,11 @@ export function instructionActionLexicalCandidates(
     }
     let end = argumentStart;
     while (end < parts.length && !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) {
-      // A resolved date owns its internal punctuation, including
+      // A recognized date owns its internal punctuation, including
       // the periods of a dotted month abbreviation.
       if (dates && definition.semanticClass === "repeat") {
         const date = dates.get(parts[end].sourceStart);
-        if (date && !date.unresolved && date.events.length) {
+        if (date && (date.explicitLead || date.events.length)) {
           while (end < parts.length && parts[end].sourceStart < date.end) end++;
           continue;
         }
@@ -8094,8 +8118,7 @@ export function instructionActionLexicalCandidates(
         const lower = key(parts[index]);
         const bare = index === argumentStart;
         if ((bare || dependentRepeat) && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
-          const adjunct = indicatedRepeatTiming(parts, index, end, sourceText,
-            dates?.get(parts[index].sourceStart), options);
+          const adjunct = indicatedRepeatTiming(parts, index, end, sourceText, dates, options);
           if (adjunct) {
             const selected = buildActionFrame(parts, start, adjunct.end, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, adjunct, elapsed, match, routeEndAt);

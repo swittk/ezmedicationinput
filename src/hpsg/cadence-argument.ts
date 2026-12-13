@@ -114,7 +114,11 @@ export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
   if (arg.role !== AdviceArgumentRole.Time) return false;
   if (arg.relation) return !isCadenceArgument(arg) ||
     arg.relation === AdviceRelation.On && !!arg.authoredPhrase && !arg.quantity && !!arg.normalized;
-  if (!arg.authoredPhrase || !arg.normalized) return false;
+  if (!arg.authoredPhrase) return false;
+  // A selected temporal phrase can restrict an indicated action
+  // even when no calendar value or recurrence code resolves. Its
+  // source remains local without licensing any execution timing.
+  if (!arg.normalized) return !!arg.span && !arg.quantity && !arg.coding && !arg.components;
   if (arg.quantity) return arg.normalized === "treatment-day-start" &&
     arg.quantity.value !== undefined && arg.quantity.unit === "d";
   if (eventTimings.has(arg.normalized)) return true;

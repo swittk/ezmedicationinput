@@ -92,12 +92,20 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   // Only a calendar governor or a licensed date context can supply
   // a missing year. Leave a bare dose followed by a month word alone.
   const YEARFUL_TEXTUAL_DATE_SOURCE = String.raw`(?:${TEXTUAL_DMY_DATE_SOURCE}|${TEXTUAL_MDY_DATE_SOURCE})`;
-  const YEARLESS_TEXTUAL_DATE_SOURCE = String.raw`(?:\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}|${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2})(?=$|[\s,.;:()])(?!(?:,\s*|\s+)\d{2,}(?![\d:]))`;
+  const YEARLESS_SUFFIX = String.raw`(?=$|[\s,.;:()])(?!(?:,\s*|\s+)\d{2,}(?![\d:]))`;
+  const YEARLESS_DMY = String.raw`\d{1,2}\s+${NAMED_MONTH_NAME_SOURCE}`;
+  const YEARLESS_TEXTUAL_DATE_SOURCE = String.raw`(?:${YEARLESS_DMY}|${NAMED_MONTH_NAME_SOURCE}\s+\d{1,2})${YEARLESS_SUFFIX}`;
   const TEXTUAL_DATE_SOURCE = String.raw`(?:${YEARFUL_TEXTUAL_DATE_SOURCE}|${YEARLESS_TEXTUAL_DATE_SOURCE})`;
   const CALENDAR_DATE_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${NUMERIC_DATE_SOURCE}|${TEXTUAL_DATE_SOURCE})`;
   const DATE_LIST_SEPARATOR_SOURCE = `(?:${dateLexicon.listSeparator})`;
   const DATE_LIST_PART_SOURCE = String.raw`(?:${CALENDAR_DATE_SOURCE}|\d{1,2})`;
-  const DATE_LIST_SOURCE = String.raw`${CALENDAR_DATE_SOURCE}(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
+  const DATE_LIST_TAIL = `(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
+  const DATE_LIST_SOURCE = CALENDAR_DATE_SOURCE + DATE_LIST_TAIL;
+  // A calendar lead can govern coordinated days sharing the last
+  // member's named month. Never look for bare numbers in a free scan
+  // where they could be quantities, clock components or fractions.
+  const SHARED_MONTH = String.raw`(?:\d{1,2}(?!\d)${DATE_LIST_SEPARATOR_SOURCE})+(?:${TEXTUAL_DMY_DATE_SOURCE}|${YEARLESS_DMY}${YEARLESS_SUFFIX})`;
+  const LED_DATE_LIST = `(?:${CALENDAR_DATE_SOURCE}|${SHARED_MONTH})${DATE_LIST_TAIL}`;
   const UNANCHORED_YEARFUL_DATE_LIST_SOURCE = String.raw`(?:${ISO_DATE_SOURCE}|${YEARFUL_SLASH_DATE_SOURCE}|${YEARFUL_TEXTUAL_DATE_SOURCE})(?:${DATE_LIST_SEPARATOR_SOURCE}${DATE_LIST_PART_SOURCE})*`;
   const DATE_EVENT_LEAD_SOURCE = dateLexicon.eventLead;
   const DATE_START_INCLUSIVE_LEAD_SOURCE = relations.startInclusive;
@@ -168,12 +176,12 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
     list: DATE_LIST_SOURCE,
     yearfulList: UNANCHORED_YEARFUL_DATE_LIST_SOURCE,
     listScans: [
-      new RegExp(`(${DATE_RELATION_LEAD_SOURCE})(${DATE_LIST_SOURCE})`, "giu"),
+      new RegExp(`(${DATE_RELATION_LEAD_SOURCE})(${LED_DATE_LIST})`, "giu"),
       new RegExp(`(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "giu")
     ],
     licensedListScan: new RegExp(`(${DATE_LIST_SOURCE})`, "giu"),
     leadPrefix: new RegExp(`^${DATE_LEAD_REQUIRED_SOURCE}`, "iu"),
-    leadListAnchored: new RegExp(`^(${DATE_RELATION_LEAD_SOURCE})(${DATE_LIST_SOURCE})`, "iu"),
+    leadListAnchored: new RegExp(`^(${DATE_RELATION_LEAD_SOURCE})(${LED_DATE_LIST})`, "iu"),
     listAnchored: new RegExp(`^(${DATE_LIST_SOURCE})`, "iu"),
     yearfulListAnchored: new RegExp(`^(${UNANCHORED_YEARFUL_DATE_LIST_SOURCE})`, "iu"),
     leads: selectedLeads
@@ -450,48 +458,19 @@ function parseStructuralParts(listText: string, lexicon: MedicationDateLexicalFe
   }
   if (!parts.length) return { parts, effectiveEnd: 0 };
 
-  // A bare day is only compressed date syntax when a later date supplies
-  // its month. This avoids stealing `, 1 tablet` as a date.
-  for (let index = 0; index < parts.length; index += 1) {
-    if (parts[index].month !== undefined) continue;
-    let followingDate = false;
-    for (let cursor = index + 1; cursor < parts.length; cursor += 1) {
-      if (parts[cursor].month !== undefined) {
-        followingDate = true;
-        break;
-      }
-    }
-    if (!followingDate) {
-      const keep = parts.slice(0, index);
-      return {
-        parts: keep,
-        effectiveEnd: keep.length ? keep[keep.length - 1].end : 0
-      };
-    }
-  }
+  // Only an earlier bare day can borrow a following month. Discard
+  // all trailing numbers so a following dose stays outside the list.
+  while (parts.length && parts[parts.length - 1].month === undefined) parts.pop();
+  if (!parts.length) return { parts, effectiveEnd: 0 };
 
-  // Explicit years within a date list are shared by yearless d/m members.
-  for (let index = 0; index < parts.length; index += 1) {
-    // A bare day takes both month and year from its selected month donor.
-    if (parts[index].year !== undefined || parts[index].month === undefined) continue;
-    let inheritedYear: NumericDatePart | undefined;
-    for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-      if (parts[cursor].year !== undefined) {
-        inheritedYear = parts[cursor];
-        break;
-      }
-    }
-    if (!inheritedYear) {
-      for (let cursor = index + 1; cursor < parts.length; cursor += 1) {
-        if (parts[cursor].year !== undefined) {
-          inheritedYear = parts[cursor];
-          break;
-        }
-      }
-    }
-    if (inheritedYear) {
-      parts[index].year = inheritedYear.year;
-      parts[index].yearDigits = inheritedYear.yearDigits;
+  // Prefer the previous explicit year, or the first one ahead when
+  // no year precedes this date. Bare days inherit after resolution.
+  let year = parts.find(part => part.year !== undefined);
+  for (const part of parts) {
+    if (part.year !== undefined) year = part;
+    else if (part.month !== undefined && year) {
+      part.year = year.year;
+      part.yearDigits = year.yearDigits;
     }
   }
   return { parts, effectiveEnd: parts[parts.length - 1].end };
@@ -643,18 +622,15 @@ function parseMatchedDateList(
   const events: CanonicalCalendarEventExpr[] = [];
   const resolved = structural.parts.map(part => part.month === undefined
     ? undefined : resolveDatePart(part, undefined, locale, options));
-  for (let index = 0; index < structural.parts.length; index += 1) {
+  // Resolve each coordinated group against its own following month
+  // in one pass. An invalid donor also invalidates its bare days.
+  let donor: CanonicalCalendarEventExpr | undefined;
+  for (let index = structural.parts.length - 1; index >= 0; index--) {
     const part = structural.parts[index];
-    let inherited: CanonicalCalendarEventExpr | undefined;
-    if (part.month === undefined) {
-      for (let cursor = index + 1; cursor < structural.parts.length; cursor += 1) {
-        if (structural.parts[cursor].month !== undefined) {
-          inherited = resolved[cursor];
-          break;
-        }
-      }
-    }
-    const event = part.month === undefined ? resolveDatePart(part, inherited, locale, options) : resolved[index];
+    if (part.month !== undefined) donor = resolved[index];
+    else resolved[index] = resolveDatePart(part, donor, locale, options);
+  }
+  for (const event of resolved) {
     if (!event) {
       return {
         start,
