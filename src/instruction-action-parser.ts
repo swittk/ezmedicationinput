@@ -5,7 +5,7 @@ import type { HpsgInstructionDirective } from "./hpsg/signature";
 import { governedActionComplement, isClockTimeArgument } from "./hpsg/action-complements";
 import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
-import { parseMedicationDateListAt } from "./date-interpretation";
+import type { MedicationDateListMatch } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, negatesConditionLead } from "./medication-condition";
 import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
@@ -26,8 +26,8 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
-import { cadenceTimeArgument, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
-import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { onsetArgument, cadenceTimeArgument, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
+import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
@@ -2251,15 +2251,37 @@ function repeatTimingComplement(
     return { end, args: [material] };
 }
 
+/** A selected date can qualify an indicated Repeat without supplying
+ * a cadence. Keep the complete declared range, including its lead. */
+function repeatDateAt(parts: Lexeme[], start: number, limit: number,
+  date: MedicationDateListMatch | undefined, input: string, options?: ParseOptions) {
+  if (date) {
+    if (date.unresolved || !date.events.length) return;
+    const end = partIndexAfterAbsoluteSourceEnd(parts, date.end, 0, start);
+    if (!end || end >= limit) return;
+    // The same lead can govern a registered Object. Its complete
+    // name takes priority over date morphology inside that name.
+    if (date.explicitLead && options?.instructionConceptMap &&
+        registeredArgumentEnd(parts, start + 1, limit, input, options, AdviceArgumentRole.Object) >= end) return;
+    const schedule = calendarDateSchedule(date);
+    return schedule && { end, schedule };
+  }
+  const period = treatmentRelativePeriodStartAt(parts, start);
+  if (period && period.tokenEnd < limit) return { end: period.tokenEnd,
+    schedule: { phaseStartReference: "treatment-day-start" as const, treatmentStartOffsetDays: period.offsetDays } };
+}
+
 /** A count or a cadence with a governed complement quantifies the
  * indicated Repeat. A course can precede or follow the event. */
 function indicatedRepeatTiming(
-  parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions
+  parts: Lexeme[], start: number, limit: number, input: string, calendar?: MedicationDateListMatch, options?: ParseOptions
 ): { start: number; end: number; args: AdviceArgument[] } | undefined {
-  const nominal = cadenceBoundaryNominalAt({ tokens: parts, options, limit }, start, true);
-  if (!nominal || nominal.end >= limit || nominal.unresolved || nominal.eventStart !== undefined ||
-      nominal.schedule.when?.length) return;
-  const stop = nominal.end, value = nominal.schedule.count;
+  const date = repeatDateAt(parts, start, limit, calendar, input, options);
+  const at = date?.end ?? start;
+  const nominal = cadenceBoundaryNominalAt({ tokens: parts, options, limit }, at, true);
+  if (!date && !nominal || nominal && (nominal.end >= limit || nominal.unresolved || nominal.eventStart !== undefined ||
+      nominal.schedule.when?.length)) return;
+  const stop = nominal?.end ?? at, value = nominal?.schedule.count;
   let end = stop, course: AdviceArgument | undefined, adjuncts: AdviceArgument[] | undefined;
   while (end < limit) {
     const duration = !course && durationNominalAt(parts, end, limit);
@@ -2280,19 +2302,22 @@ function indicatedRepeatTiming(
     end = complement.end;
   }
   // A cadence alone remains available for independent composition.
-  if (end >= limit || !value && !adjuncts ||
+  if (end >= limit || !value && !adjuncts && !date ||
       registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
-  const text = sourceFor(parts, start, stop, input), span = rangeFor(parts, start, stop, 0);
   const args: AdviceArgument[] = [];
-  if (value) {
-    const i18n = occurrenceCountLabels(value);
-    args.push({ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
-      text, span, quantity: { value } });
-  } else {
-    const cadence = cadenceTimeArgument(nominal.schedule, span, text);
-    if (!isCadenceArgument(cadence)) return;
-    args.push(cadence);
+  if (nominal) {
+    const text = sourceFor(parts, at, stop, input), span = rangeFor(parts, at, stop, 0);
+    if (value) {
+      const i18n = occurrenceCountLabels(value);
+      args.push({ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
+        text, span, quantity: { value } });
+    } else {
+      const cadence = cadenceTimeArgument(nominal.schedule, span, text);
+      if (!isCadenceArgument(cadence)) return;
+      args.push(cadence);
+    }
   }
+  if (date) args.push(onsetArgument(date.schedule, rangeFor(parts, start, at, 0), sourceFor(parts, start, at, input)));
   // The course bounds the whole event. Keep its source position even
   // when the governor follows the duration in the authored instruction.
   if (adjuncts) args.push(...adjuncts);
@@ -6205,14 +6230,16 @@ function buildActionFrame(
     span = trimActionRange(input, { start: earliestArgumentStart, end: span.end }, offset);
   }
   // Keep the complete selected argument inside its governor. A unit
-  // abbreviation can own its period, and a delimited nominal can own
-  // its matching close. An exterior clause delimiter belongs outside.
+  // or month abbreviation can own its period, and a delimited nominal
+  // can own its matching close. Keep exterior clause delimiters outside.
   if (span.end < lexicalSpan.end) {
     const close = input[lexicalSpan.end - offset - 1];
     const open = close === "}" ? "{" : close === "]" ? "[" : close === ")" ? "(" : undefined;
     for (const arg of args) {
       if (arg.span?.end !== lexicalSpan.end) continue;
-      if (arg.quantity || open && input[arg.span.start - offset] === open) {
+      if (arg.quantity || close === "." && typeof bound === "object" &&
+          arg.role === AdviceArgumentRole.Time && bound.args.indexOf(arg) >= 0 ||
+          open && input[arg.span.start - offset] === open) {
         span.end = lexicalSpan.end;
         break;
       }
@@ -7862,7 +7889,7 @@ function preparedOffsetAt(
  * hides or completes another head. The chart owns those decisions. */
 export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
-  routeEndAt?: RouteEndAt
+  routeEndAt?: RouteEndAt, dateSpans?: readonly MedicationDateListMatch[]
 ): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals" | "widerResults"> {
   const heads = parts.map((part, start) => {
     const prefix = prefixedActionAt(parts, start, options);
@@ -7876,12 +7903,26 @@ export function instructionActionLexicalCandidates(
   let interleavedCadences: InstructionActionProgram["interleavedCadences"];
   let governedElapsedNominals: InstructionActionProgram["governedElapsedNominals"];
   let widerResults: InstructionActionProgram["widerResults"];
+  let dates: Map<number, MedicationDateListMatch> | undefined;
   for (const head of heads) {
     if (!head) continue;
     const { start, actionStart, argumentStart, prefix, match } = head;
     const definition = match.definition;
+    if (!dates && dateSpans?.length && definition.semanticClass === "repeat") {
+      dates = new Map();
+      for (const date of dateSpans) if (!dates.has(date.start)) dates.set(date.start, date);
+    }
     let end = argumentStart;
     while (end < parts.length && !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) {
+      // A resolved date owns its internal punctuation, including
+      // the periods of a dotted month abbreviation.
+      if (dates && definition.semanticClass === "repeat") {
+        const date = dates.get(parts[end].sourceStart);
+        if (date && !date.unresolved && date.events.length) {
+          while (end < parts.length && parts[end].sourceStart < date.end) end++;
+          continue;
+        }
+      }
       if (/^[;.!?]$/u.test(parts[end].lower)) {
         if (parts[end].lower !== "." || !dottedDoseUnitAt(parts, end - 1)) break;
         // A measured Material can continue into its nominal complement.
@@ -8028,7 +8069,8 @@ export function instructionActionLexicalCandidates(
         const lower = key(parts[index]);
         const bare = index === argumentStart;
         if ((bare || dependentRepeat) && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
-          const adjunct = indicatedRepeatTiming(parts, index, end, sourceText, options);
+          const adjunct = indicatedRepeatTiming(parts, index, end, sourceText,
+            dates?.get(parts[index].sourceStart), options);
           if (adjunct) {
             const selected = buildActionFrame(parts, start, adjunct.end, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, adjunct, elapsed, match, routeEndAt);

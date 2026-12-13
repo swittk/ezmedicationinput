@@ -52,7 +52,7 @@ export function getInstructionActionCandidates(
   if (cached) return cached;
   const candidates = instructionActionLexicalCandidates(
     context.state.input, context.options, context.rawTokens,
-    (start, compound) => explicitRouteEnd(context, start, compound)
+    (start, compound) => explicitRouteEnd(context, start, compound), context.dateSpans
   );
   INSTRUCTION_CANDIDATE_CACHE.set(context.state, candidates);
   return candidates;

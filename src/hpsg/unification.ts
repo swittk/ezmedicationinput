@@ -5,7 +5,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -2599,18 +2599,6 @@ function repeatWindow(target: HpsgSynsem, frame: AdviceFrame) {
   if (times && times.length > index && !(times.length === index + 1 && schedule.calendarEvents?.length &&
       times[index].start === onset.start && times[index].end === onset.end)) return;
   return { cadence, onset, duration, local, clocks, header, edge };
-}
-
-function onsetArgument(schedule: HpsgScheduleFeature, span: TextRange, text: string): AdviceArgument {
-  const events = schedule.calendarEvents;
-  if (events?.length)
-    return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, relation: AdviceRelation.On,
-      normalized: events.length === 1 ? events[0].isoDate : text };
-  if (schedule.boundsStart || schedule.boundsEnd)
-    return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true,
-      normalized: (schedule.boundsStart ?? "..") + "/" + (schedule.boundsEnd ?? "..") };
-  return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, normalized: schedule.phaseStartReference,
-    quantity: { value: schedule.treatmentStartOffsetDays, unit: "d" } };
 }
 
 /** The selected interval between Repeat and its predicate belongs to
@@ -11331,20 +11319,25 @@ function finalizeCombinedSynsem(
       synsem.cont.eventSelections?.some(event => event.owner === owner && measuredRepeatActivity(owner, event)));
     const nominalCadence = timedNominalRepeat(owner);
     const nominalTime = nominalCadence || temporal?.recurrenceRanges?.length && ownsObjectCadence(owner, left, right, context);
-    // A recurrence between the selected nominal or indication and
-    // its own Event cannot also schedule an earlier medication.
-    if (temporal?.recurrenceRanges?.length) {
-      // A cadence selected lexically inside a Repeat has no second
-      // occurrence on the enclosing administration. Check the actual
-      // selected argument, including a bare head with a companion.
-      if (owner.predicate.semanticClass === "repeat" && owner.args.some(repeatCadenceAdjunct)) {
+    // A cadence or date selected lexically inside a Repeat has no
+    // second occurrence on the enclosing administration. A date has
+    // its own source range even when it has no recurrence period.
+    if (owner.predicate.semanticClass === "repeat" && owner.args.some(repeatCadenceAdjunct)) {
+      const schedule = synsem.head.schedule;
+      const ranges = schedule.calendarEvents?.length || schedule.boundsStart || schedule.boundsEnd ||
+        schedule.phaseStartReference === "treatment-day-start" ? schedule.sourceRanges : temporal?.recurrenceRanges;
+      if (ranges?.length) {
         const origin = selectedActionOrigin(owner);
         for (const arg of owner.args) {
           if (!arg.span || !isCadenceArgument(arg) || origin.args.indexOf(arg) < 0) continue;
-          for (const range of temporal.recurrenceRanges)
+          for (const range of ranges)
             if (arg.span.start <= range.start && range.end <= arg.span.end) return undefined;
         }
       }
+    }
+    // A recurrence between the selected nominal or indication and
+    // its own Event cannot also schedule an earlier medication.
+    if (temporal?.recurrenceRanges?.length) {
       // A measured nominal or medication reference can already have
       // selected a predicate before the Event. Its intervening cadence
       // belongs to that occurrence, just like a direct Object's.

@@ -95,6 +95,19 @@ export function cadenceTimeArgument(
 
 const eventTimings = new Set<string>(objectValues(EventTiming));
 
+/** Preserve a calendar or treatment origin as a Time of the selected action. */
+export function onsetArgument(schedule: HpsgScheduleFeature, span: TextRange, text: string): AdviceArgument {
+  const events = schedule.calendarEvents;
+  if (events?.length)
+    return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, relation: AdviceRelation.On,
+      normalized: events.length === 1 ? events[0].isoDate : text };
+  if (schedule.boundsStart || schedule.boundsEnd)
+    return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true,
+      normalized: (schedule.boundsStart ?? "..") + "/" + (schedule.boundsEnd ?? "..") };
+  return { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, normalized: schedule.phaseStartReference,
+    quantity: { value: schedule.treatmentStartOffsetDays, unit: "d" } };
+}
+
 /** A governed point restricts a recurrence. A quantified Event also
  * supplies its recurrence, but remains a single local Time on Repeat. */
 export function isLocalRepeatEvent(arg: AdviceArgument): boolean {

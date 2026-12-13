@@ -1206,6 +1206,31 @@ function shiftCalendarIsoDate(value: string, days: number): string | undefined {
   return `${year}-${month}-${day}`;
 }
 
+/** The same resolved dates and inclusive bounds serve schedule and action Time. */
+export function calendarDateSchedule(match: MedicationDateListMatch): HpsgScheduleFeature | undefined {
+  let schedule: HpsgScheduleFeature | undefined;
+  if (match.relation === "event") {
+    schedule = { calendarEvents: match.events };
+  } else {
+    const event = match.events.length === 1 ? match.events[0] : undefined;
+    if (!event) return;
+    if (match.relation === "start-inclusive") {
+      schedule = { boundsStart: event.isoDate };
+    } else if (match.relation === "start-exclusive") {
+      const start = shiftCalendarIsoDate(event.isoDate, 1);
+      if (!start) return;
+      schedule = { boundsStart: start };
+    } else if (match.relation === "end-inclusive") {
+      schedule = { boundsEnd: event.isoDate };
+    } else if (match.relation === "end-exclusive") {
+      const end = shiftCalendarIsoDate(event.isoDate, -1);
+      if (!end) return;
+      schedule = { boundsEnd: end };
+    }
+  }
+  return schedule;
+}
+
 export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.calendarDateList", (context, start) => {
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1223,26 +1248,7 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (!members.length || members[members.length - 1].sourceEnd > match.end) return [];
 
-    let schedule: HpsgScheduleFeature | undefined;
-    if (match.relation === "event") {
-      schedule = { calendarEvents: match.events };
-    } else {
-      const event = match.events.length === 1 ? match.events[0] : undefined;
-      if (!event) return [];
-      if (match.relation === "start-inclusive") {
-        schedule = { boundsStart: event.isoDate };
-      } else if (match.relation === "start-exclusive") {
-        const start = shiftCalendarIsoDate(event.isoDate, 1);
-        if (!start) return [];
-        schedule = { boundsStart: start };
-      } else if (match.relation === "end-inclusive") {
-        schedule = { boundsEnd: event.isoDate };
-      } else if (match.relation === "end-exclusive") {
-        const end = shiftCalendarIsoDate(event.isoDate, -1);
-        if (!end) return [];
-        schedule = { boundsEnd: end };
-      }
-    }
+    const schedule = calendarDateSchedule(match);
     if (!schedule) return [];
     // Calendar constituent itself owns the exact typed source span. Generic
     // HPSG projection can retain this provenance without a rule-name switch.
