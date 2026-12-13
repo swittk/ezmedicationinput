@@ -6711,6 +6711,7 @@ describe("Independent roles and editable instructions", () => {
         dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday], timeOfDay: ["08:00:00"] } } };
       expect(fmt(row, "th")).toMatch(frequency === 2
         ? /วันจันทร์\s*และ\s*วันพฤหัสบดี/u : /วันจันทร์\s*หรือ\s*วันพฤหัสบดี/u);
+      expect(fmt(row, "en")).toContain(frequency === 2 ? "Monday and Thursday" : "Monday or Thursday");
     }
   });
 
@@ -7119,8 +7120,8 @@ describe("Guard translations, route codings and clock annotations", () => {
 
   it("checks the rendered unit on each independent or conjunctive clock lead", () => {
     for (const position of ["primary", "conjunction", "alternative", "translated", "bare"]) {
-      const earlier = { relation: AdviceRelation.After, time: "07:00:00" };
-      const later = { relation: AdviceRelation.Before, time: "09:00:00",
+      const earlier = { relation: AdviceRelation.After as const, time: "07:00:00" };
+      const later = { relation: AdviceRelation.Before as const, time: "09:00:00",
         quantity: position === "bare" ? undefined : { value: 30, unit: position === "translated" ? "min" : "นาที" } };
       const graph: CanonicalInstructionGraph = { sourceText: "", actions: [{
         predicate: { lemma: "reinsert", display: "Reinsert" }, force: AdviceForce.Instruction,
@@ -7309,6 +7310,12 @@ describe("Independent clinical wording in course interchange", () => {
       ]);
     }
     expect(hasUntranslatedText(order("Twice daily"), "th")).toBe(false);
+    expect(hasUntranslatedText(order("Clinic twice daily"), "th")).toBe(false);
+    for (const qualified of ["At the clinic twice daily", "Clinic twice daily while awake", "If dizzy, twice daily"]) {
+      const input = order(qualified);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(qualified);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
   });
 
   it("adds the independent rinse warning alongside unrelated advice only once", () => {

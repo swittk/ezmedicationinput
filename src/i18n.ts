@@ -1,5 +1,5 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
-import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
+import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, stockClinicFrequencyDisplay, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -1391,11 +1391,18 @@ export function stockFrequencyLabel(code: string, text: string): boolean | undef
 
 /** Only a complete stock label belongs to the cadence. A scalar display
  * can qualify the interval even without a separate concept text. */
-export function stockTimingLabel(coding: { system?: string; code?: string }, text: string): boolean | undefined {
+export function stockTimingLabel(
+  coding: { system?: string; code?: string }, text: string, alternate?: { system?: string; code?: string }
+): boolean | undefined {
   const code = coding.code?.toUpperCase();
   if (!code) return undefined;
   const frequency = stockFrequencyLabel(code, text);
-  if (frequency !== undefined) return frequency;
+  if (frequency !== undefined) {
+    // Only a distinct local Coding can supply a vocabulary name alongside
+    // the authoritative cadence. Never discard a primary or uncoded label.
+    return frequency || !!(alternate?.code && alternate.system && alternate.system !== coding.system &&
+      stockClinicFrequencyDisplay(code, text));
+  }
   if (text.trim().toUpperCase() === code) return true;
   if (isCompactIntervalTimingCode(code)) {
     const interval = intervalTimingPreviewDescriptor(code);

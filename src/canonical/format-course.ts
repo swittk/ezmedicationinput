@@ -1365,7 +1365,7 @@ export function independentTimingDisplay(
     if (wording && independent(wording)) return { text: wording };
     // The cadence comes from the preferred code. A second equivalent
     // Coding can own the only qualification and its language annotation.
-    if (!scalar && !source && other.display?.trim() && stockTimingLabel(coding, other.display) === false)
+    if (!scalar && !source && other.display?.trim() && stockTimingLabel(coding, other.display, other) === false)
       scalar = other;
     source ??= firstTranslationContent(other._display, independent);
   }

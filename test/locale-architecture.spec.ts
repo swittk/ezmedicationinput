@@ -1874,7 +1874,7 @@ describe("FULL621954 retained duration primitive metadata", () => {
         // Check the label actually selected for each reader. The source
         // language uses the original units, the target uses the whole translation.
         expect(formatSig(input, "short", { locale: sourceLocale })).toContain("30" + unit + "-60" + unit);
-        expect(formatSig(input, "short", { locale: targetLocale })).toContain("30" + translation + "-60" + translation);
+        expect(formatSig(input, "short", { locale: targetLocale })).toContain("30 " + translation + "-60 " + translation);
         expect(hasUntranslatedText(input, targetLocale)).toBe(false);
         expect(hasUntranslatedText(input, sourceLocale)).toBe(false);
         const course = importCanonicalCourse(input);

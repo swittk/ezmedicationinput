@@ -2739,7 +2739,7 @@ describe("FULL6292439675 selected clinical wording", () => {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 500, unit: "mL" });
         expect(member.schedule?.recurrence?.occurrenceDurationRange).toMatchObject(valueRange);
         expect(formatSig(input, "short", { ...th, locale: "th-TH" }))
-          .toContain("1" + (lowThai ? "ชั่วโมง" : unit) + "-2" + (highThai ? "ชั่วโมง" : unit));
+          .toContain("1" + (lowThai ? " ชั่วโมง" : unit) + "-2" + (highThai ? " ชั่วโมง" : unit));
         expect(hasUntranslatedText(input, "th-TH")).toBe(missing);
       });
     }

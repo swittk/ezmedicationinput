@@ -384,6 +384,13 @@ export const EN_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
   QOD: "every other day", WK: "once weekly", MO: "once monthly"
 };
 
+/** A local vocabulary may name the clinic cadence itself. Match the
+ * complete name only. A site phrase or any extra restriction is distinct. */
+export function stockClinicFrequencyDisplay(code: string, text: string): boolean {
+  const cadence = EN_FREQUENCY_CODE_TEXT[code];
+  return !!cadence && text.trim().toLowerCase() === "clinic " + cadence;
+}
+
 export function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
   const display = frequencyDisplay(schedule, true);
   if (!display) return undefined;
@@ -1060,7 +1067,13 @@ function describeDayOfWeek(
     const period = dayOfMonthUsesSingleMonth(schedule) ? " of each month" : "";
     return `on the ${names[schedule.weekdayOrdinal]} ${joinWithAnd(days)}${period}`;
   }
-  if (defaultWeeklyDayChoice(schedule)) return "on " + joinLocalizedList(days, "or");
+  if (defaultWeeklyDayChoice(schedule)) {
+    // Keep a prescribed list of weekdays intact in the native directions.
+    // One administration is due across the list, never one on each day.
+    if (schedule.frequency === 1 && schedule.evidence?.some(entry => entry.scheduleFields?.some(field => field === "dayOfWeek")))
+      return "on one of these days (" + joinWithAnd(days) + ")";
+    return "on " + joinLocalizedList(days, "or");
+  }
   return days.length ? `on ${joinWithAnd(days)}` : undefined;
 }
 
