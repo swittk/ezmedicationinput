@@ -267,23 +267,26 @@ export function methodOwnerPosition(
   return -1;
 }
 
-/** The complete clause has selected both the Method's lexical Amount
- * and its numeric daughter. A registered unit period may belong only to
- * the latter. Consult the actual owner after sentence scope has closed. */
-export function selectedClauseDose(sign: HpsgSign): HpsgDoseFeature | undefined {
+/** A selected Method or preparation and its numeric daughter can
+ * differ only in whether the registered unit owns its period. The
+ * selected owner must still contain the very same Amount argument. */
+export function selectedClauseDose(
+  sign: HpsgSign, role: "administration" | "preparation" = "administration"
+): HpsgDoseFeature | undefined {
   const { head: { dose, method }, valence } = sign.synsem;
   if (!dose?.unit || dose.actionBinding || dose.defaulted || dose.attachmentClass === "procedure" ||
-      dose.clinicalQuantity || dose.divisionCount !== undefined || method?.headClass !== "administration" ||
-      !method.sourceRange || !valence.instructionActions?.length) return dose;
+      dose.clinicalQuantity || dose.divisionCount !== undefined || !valence.instructionActions?.length ||
+      (role === "preparation" ? !!method : method?.headClass !== "administration" || !method.sourceRange)) return dose;
   const ranges = valence.temporal?.doseRanges;
   if (ranges?.length !== 1) return dose;
   for (const frame of valence.instructionActions) {
-    if (!selectedActionOwnsMethod(frame, method)) continue;
+    if (method && !selectedActionOwnsMethod(frame, method)) continue;
     const lexical = actionLexicalValences.get(selectedActionOrigin(frame))?.dose;
     const binding = lexical?.actionBinding, arg = binding?.argument;
     if (frame.polarity !== AdvicePolarity.Negate && frame.force !== AdviceForce.Warning &&
         frame.force !== AdviceForce.Caution && lexical && lexical.attachmentClass !== "procedure" &&
-        binding && !binding.preparation && arg?.role === AdviceArgumentRole.Amount &&
+        binding && (role === "preparation" ? binding.preparation && !binding.administration : !binding.preparation) &&
+        arg?.role === AdviceArgumentRole.Amount &&
         arg.span?.start === ranges[0].start && frame.args.indexOf(arg) >= 0 &&
         selectedUnitPeriod(sign, dose.unit, arg.span.end, ranges[0].end) &&
         lexical.unit === dose.unit && lexical.value === dose.value &&
@@ -5141,4 +5144,31 @@ export function clockAlternativeOwner(operand: HpsgSynsem): AdviceFrame | undefi
       !clocks.some(clock => clock.sourceRange.end <= range.start) ||
       !clocks.some(clock => range.end <= clock.sourceRange.start)) return;
   return ownsClockAlternative(owner, range, clocks) ? owner : undefined;
+}
+
+/** An overt count can coincide with the end of a registered noun.
+ * Prefer the whole nominal only when the same governing Action also
+ * closes exactly the same recurrence after the nominated complement. */
+export function ownsDeclaredAccompaniment(s: HpsgSynsem, other: HpsgSynsem): boolean {
+  const a = s.cont.eventSelections, b = other.cont.eventSelections;
+  if (a?.length !== 1 || b?.length !== 1 || a[0] === b[0] ||
+      a[0].kind !== "complement" || b[0].kind !== "complement" ||
+      a[0].representation !== "instruction" || b[0].representation !== "instruction" ||
+      a[0].start !== b[0].start || a[0].end <= b[0].end ||
+      a[0].daughters.length !== 1 || b[0].daughters.length !== 1) return false;
+  const complete = a[0].daughters[0], shorter = b[0].daughters[0];
+  const noun = complete.nominal, term = noun.argument;
+  if (noun.specificity !== 4 || !term || complete.relation !== shorter.relation ||
+      noun.start !== shorter.nominal.start || noun.end <= shorter.nominal.end ||
+      term.role !== AdviceArgumentRole.Material && term.role !== AdviceArgumentRole.Substance &&
+      term.role !== AdviceArgumentRole.Object) return false;
+  const left = a[0].owner, right = b[0].owner;
+  if (!left || !right || selectedActionOrigin(left) !== selectedActionOrigin(right) ||
+      !s.valence.temporal?.independentCadence || !other.valence.temporal?.independentCadence) return false;
+  const x = s.head.schedule, y = other.head.schedule;
+  if (!x?.frequency || !x.period || !x.periodUnit || y?.frequency !== x.frequency ||
+      x.period !== y.period || x.periodUnit !== y.periodUnit) return false;
+  const after = x.sourceRanges, before = y.sourceRanges;
+  return after?.length === 1 && before?.length === 1 && before[0].end === after[0].end &&
+    before[0].start >= b[0].source.end && before[0].start < a[0].source.end && a[0].source.end <= after[0].start;
 }

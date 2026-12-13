@@ -39,7 +39,7 @@ import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { doseAllocationForTargets } from "../body-site-target";
-import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgPhraseRule, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner } from "./signature";
+import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgPhraseRule, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure } from "./unification";
 import { generalEventOperandClosed } from "./constructions";
@@ -514,6 +514,20 @@ function tokenSpanForSource(
 
 const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.selected-amount-daughter",
+  daughterRelation() {
+    // One owner requests the interval. Only an open Amount selected
+    // by that same Action can fill it, including transfers.
+    return {
+      left: s => selectedActionOrigin(s.synsem.valence.instructionActions![0]),
+      right(s) {
+        const binding = s.synsem.head.dose?.actionBinding;
+        return binding && binding.argument.span && hasOpenActionDose(s.synsem)
+          ? selectedActionOrigin(binding.administration ?? binding.frame) : 0;
+      },
+      keys(term, _, emit) { if (term) emit(term); },
+      admits: (owner, governor) => owner === governor
+    };
+  },
   left: "method-sign",
   selectedDaughters(context, owner) {
     const method = owner.synsem.head.method, head = method?.sourceRange;
@@ -566,8 +580,26 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   }
 };
 
+function selectedScheduleOperand(daughter: HpsgSign) {
+  const { head, valence, cont, nonlocal } = daughter.synsem;
+  const unscopedCalendar = valence.temporal?.constraints?.length &&
+    valence.temporal.constraints.every(value => !value.owner && value.value.dayOfWeek?.length);
+  if (!head.schedule || head.schedule.attachmentClass === "procedure" && !unscopedCalendar ||
+      head.method || head.route || head.dose || valence.site || valence.prn ||
+      valence.instructions?.length || valence.instructionActions?.length || valence.patientInstruction ||
+      valence.temporal?.doseRanges?.length ||
+      valence.temporal?.durations?.some(duration => !duration.selectedScope) ||
+      hasOpenConstituentValence(daughter) ||
+      cont.condition || cont.clinicalAdjunct || cont.guard || cont.regimenAdjustment ||
+      cont.scopeClosed || cont.scopedAdministrations?.length || cont.coordinationMarker ||
+      cont.siteRelativeMarker || cont.sitePredicate || cont.siteRestriction ||
+      nonlocal?.scopeRequirements?.length) return false;
+  return true;
+}
+
 const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.selected-schedule-daughter",
+  daughterKeys: [{ right: selectedScheduleOperand }],
   selectedDaughters(_context, owner) {
     // This construction fills a hole inside the current owner. A
     // projected slot beyond either edge cannot combine yet. A larger
@@ -583,19 +615,6 @@ const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
         daughter.span.end > owner.span.end ||
         daughter.consumedTokenIndices.some(index => owner.consumedTokenIndices.indexOf(index) >= 0))
       return undefined;
-    const { head, valence, cont, nonlocal } = daughter.synsem;
-    const unscopedCalendar = valence.temporal?.constraints?.length &&
-      valence.temporal.constraints.every(value => !value.owner && value.value.dayOfWeek?.length);
-    if (!head.schedule || head.schedule.attachmentClass === "procedure" && !unscopedCalendar ||
-        head.method || head.route || head.dose || valence.site || valence.prn ||
-        valence.instructions?.length || valence.instructionActions?.length || valence.patientInstruction ||
-        valence.temporal?.doseRanges?.length ||
-        valence.temporal?.durations?.some(duration => !duration.selectedScope) ||
-        hasOpenConstituentValence(daughter) ||
-        cont.condition || cont.clinicalAdjunct || cont.guard || cont.regimenAdjustment ||
-        cont.scopeClosed || cont.scopedAdministrations?.length || cont.coordinationMarker ||
-        cont.siteRelativeMarker || cont.sitePredicate || cont.siteRestriction ||
-        nonlocal?.scopeRequirements?.length) return undefined;
     // The producer declared the complete omitted cadence or meal daughter.
     // Neither arbitrary interval containment nor token disjointness licenses it.
     const selected = slots.some(slot => slot.role === "administration-schedule" &&
@@ -4536,14 +4555,27 @@ function scheduledProcedurePeer(context: HpsgClauseContext, starts: LexicalBound
 function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundaries, support: HpsgSign) {
   const { tokens, limit } = context;
   const frame = support.synsem.valence.instructionActions![0], origin = selectedActionOrigin(frame);
+  // Bare times select an Event anchor directly. Preserve the exact
+  // anchor along with its source and owner, never just a matching label.
+  let direct: NonNullable<HpsgTemporalValence["eventAnchors"]>[number] | undefined;
   let stop = support.span.end;
   for (const argument of frame.args) {
     if (argument.role !== AdviceArgumentRole.Time || !argument.span) return;
     let next = 0;
     for (const { sign } of starts[stop] ?? []) {
       const events = sign?.synsem.cont.eventSelections;
-      if (!sign || !sign.synsem.head.schedule || events?.length !== 1 || events[0].owner ||
-          events[0].representation !== "schedule" || events[0].source.end !== argument.span.end) continue;
+      if (!sign || !sign.synsem.head.schedule) continue;
+      if (events?.length !== 1 || events[0].owner ||
+          events[0].representation !== "schedule" || events[0].source.end !== argument.span.end) {
+        const points = sign.synsem.valence.temporal?.eventAnchors;
+        const point = points?.[0];
+        if (events?.length || frame.args.length !== 1 || !point?.bare || points!.length !== 1 ||
+            point.owner || point.administration || sign.synsem.head.schedule.when?.length !== 1 ||
+            sign.synsem.head.schedule.when[0] !== point.event || point.sourceRange.start !== argument.span.start ||
+            point.sourceRange.end !== argument.span.end) continue;
+        if (next) return;
+        direct = point;
+      } else if (direct) return;
       if (next && next !== sign.span.end) return;
       next = sign.span.end;
     }
@@ -4568,6 +4600,13 @@ function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundari
   function ownsSupport(b: HpsgSynsem): boolean {
     if (warning && !b.valence.instructionActions?.some(a => selectedActionOrigin(a) === warning &&
           a.polarity === AdvicePolarity.Negate && a.force === AdviceForce.Warning)) return false;
+    if (direct) {
+      const points = b.valence.temporal?.eventAnchors, point = points?.[0];
+      return !!point?.owner && points!.length === 1 && selectedActionOrigin(point.owner) === origin &&
+        point.event === direct.event && point.sourceRange.start === direct.sourceRange.start &&
+        point.sourceRange.end === direct.sourceRange.end && b.head.schedule?.when?.length === 1 &&
+        b.head.schedule.when[0] === direct.event;
+    }
     const events = b.cont.eventSelections;
     if (!events) return false;
     let i = 0;
@@ -8036,6 +8075,7 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
       const binding = other?.synsem.head.dose?.actionBinding;
       if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return;
     }
+    const support = goal.additive && independentSupportTime(context, starts, following);
     return {
       crossesTime: fronted ? (low: number, high: number) =>
         (low === end || low === following) && high <= fronted.start : undefined,
@@ -8047,11 +8087,14 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
         selectedActionOrigin(sign.synsem.head.dose.actionBinding.frame) === steps[0],
       // Either side can license the transition marker. Keep both
       // bracketings up to that edge, including the chosen proof.
-      admits: (low: number, high: number) => fronted
-        ? low >= end || high <= end || low === start && high >= fronted.end
-        : low <= start || low >= end || high <= following,
+      admits(low: number, high: number) {
+        if (support && low < support.first && high > support.first && (low || high < context.limit)) return false;
+        return fronted
+          ? low >= end || high <= end || low === start && high >= fronted.end
+          : low <= start || low >= end || high <= following;
+      },
       owns(root: HpsgSign) {
-        if (!goal.owns(root)) return false;
+        if (!goal.owns(root) || support && !support.owns(root)) return false;
         const u = root.synsem.cont.utterance!;
         const preparation = u.members[0].synsem;
         const binding = preparation.head.dose?.actionBinding;
@@ -8098,7 +8141,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         (inputs[0].end === context.limit || starts[inputs[0].end]?.some(d =>
           d.sign?.span.end === context.limit && terminalDelimiter(d.sign))) ? procedureArguments(context, starts, inputs[0].marker.span.start) :
       !inputs.length ? coordinatedActivities(context, starts) ?? procedureArguments(context, starts, context.limit) :
-        undefined);
+        undefined, at => independentSupportTime(context, starts, at));
   },
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);

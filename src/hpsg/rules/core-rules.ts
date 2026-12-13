@@ -2351,6 +2351,13 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (sign.type !== "dose-sign" || !dose?.unit || dose.actionBinding ||
           sign.tokens[sign.tokens.length - 1]?.original !== "." ||
           dottedDoseUnitAt(context.tokens, sign.span.end - 2) !== dose.unit) continue;
+      // A Route selected immediately after a complete dotted Amount
+      // continues that Method. The unit period cannot also separate
+      // this same Method from its Route.
+      const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+      const bound = selectedDoseArgumentBinding(context, dose, sign.tokens[0].sourceStart, end, start)?.actionBinding;
+      if (bound && !bound.preparation && bound.argument.span?.end === end &&
+          explicitRouteEnd(context, sign.span.end, false) !== undefined) continue;
       // A registered unit can end before its following period. Preserve both
       // intrinsic readings; the actual Time or independent clause daughter
       // determines whether the period belongs to the abbreviation or the link.

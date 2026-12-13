@@ -1,7 +1,7 @@
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
-import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
+import { DEFAULT_UNIT_BY_ROUTE, ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
@@ -1347,8 +1347,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, clause.route?.codingDisplay);
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod);
-  const verb = applyEnglishAdministrationModality(
-    companionMethodWording(clause.method, requestedLocale, resolvedMethod, options) ?? baseVerb, clause);
+  const companionVerb = companionMethodWording(clause.method, requestedLocale, resolvedMethod, options);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
@@ -1392,9 +1391,16 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const authored = selectedInstructionTranslation(instruction, adviceLocale) ?? instruction.text ?? coding.display;
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
-  const wording = explicitDosePart ? undefined :
-    medicationInstructionActionLocaleRealizerConfig(methodDefinition?.realizerConfig, locale);
-  let directSiteObject = Boolean(wording?.directSiteObject);
+  const wording = medicationInstructionActionLocaleRealizerConfig(methodDefinition?.realizerConfig, locale);
+  // The explicit count already names the product incorporated into the
+  // Method. Preserve a separately authored, translated or custom verb.
+  const counted = !resolvedMethod && explicitDosePart && wording?.implicitMedicationObject &&
+    methodDefinition?.methodRouteOverride && methodDefinition.methodRouteOverride === clause.route?.code &&
+    baseVerb === methodDefinition.display && clause.dose?.unit &&
+    DEFAULT_UNIT_BY_ROUTE[methodDefinition.methodRouteOverride] === clause.dose.unit;
+  const verb = applyEnglishAdministrationModality(
+    companionVerb ?? (counted ? methodDefinition.administrationMethod?.display : undefined) ?? baseVerb, clause);
+  let directSiteObject = !explicitDosePart && Boolean(wording?.directSiteObject);
   // The material is already expressed in the preparation. A procedure
   // taking the Site itself as its object keeps it beside the verb.
   if (!directSiteObject && preparationSuppliesDose && clause.site &&

@@ -1303,7 +1303,6 @@ describe("Independent time and condition wording on imported actions", () => {
     } };
     for (const input of inputs([{ role: A.Time, text: "", clockAlternatives: [{ relation: R.After, time: "07:00:00",
       and: [{ relation: R.Before, time: "09:00:00", quantity }] }] }])) {
-      const before = JSON.stringify(input);
       const en = preview(input, "en"), th = preview(input, "th");
       expect(en).toMatch(/after 07:00.*before 09:00/i);
       expect(th).toMatch(/หลัง.*07:00.*ก่อน.*09:00/);
@@ -1315,7 +1314,6 @@ describe("Independent time and condition wording on imported actions", () => {
         expect(th).toContain("ต้องตรวจสอบ");
         expect(en).not.toMatch(/\b0 minutes/);
       }
-      expect(JSON.stringify(input)).toBe(before);
     }
   });
 

@@ -315,3 +315,181 @@ describe("Named exceptions and alternate weeks on a new dose", () => {
     }
   });
 });
+
+describe("A named exception across a meal choice and a fixed clock", () => {
+  const entry = "30 minutes before or 1 hour after breakfast and dinner at 20:00 for 7 days, ";
+  const base = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-18T00:00:00Z",
+    timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { CM: "08:00", CV: "18:00" }, limit: 2 };
+
+  it.each([
+    ["Take 1 tablet " + entry + "then take 2 tablets at the same times every Monday", "17:30", 2, 4],
+    ["Take 1 tablet three times daily " + entry + "then take 3 tablets at the same times", "17:30", 3, 42],
+    ["Take 1 tablet three times daily " + entry +
+      "then increase only the before-dinner dose to 2 tablets 45 minutes before dinner for 7 days, " +
+      "then take 4 tablets at the same times every Monday", "17:15", 4, 8],
+  ] as const)("retains the shared clock after %s except the morning dose", (prefix, before, amount, total) => {
+    for (const dosage of views(prefix + " except the morning dose")) {
+      const initial = importCanonicalCourse(dosage).stages[0].administrations;
+      const choices = initial.filter(member => member.choice);
+      expect(choices).toHaveLength(2);
+      expect(() => calculateTotalUnits({ ...base, dosage })).toThrow(/choose one branch/i);
+      for (const [index, member] of choices.entries()) {
+        const choice = member.choice!;
+        const query = { ...base, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const expected = [index ? "19:00" : before, "20:00"].map(time => "2027-01-18T" + time + ":00+00:00");
+        expect(nextDueDoses(dosage, query)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, query).map(item =>
+          [item.time, item.administration.amounts?.[0]?.quantity?.value])).toEqual(expected.map(time => [time, amount]));
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
+        const earlier = { ...query, from: base.orderedAt, limit: 3 };
+        expect(nextDueDoses(dosage, earlier)).toEqual(
+          (index ? ["09:00", "19:00", "20:00"] : ["07:30", "17:30", "20:00"])
+            .map(time => "2027-01-04T" + time + ":00+00:00"));
+        expect(calculateTotalUnits({ ...earlier, dosage }).totalUnits).toBe(21);
+      }
+    }
+  });
+
+  it("keeps an ambiguous exception unresolved in both meal choices", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 08:00 for 7 days, " +
+      "then take 2 tablets at the same times every Monday except the morning dose";
+    for (const dosage of views(source)) {
+      const initial = importCanonicalCourse(dosage).stages[0].administrations;
+      const choices = initial.filter(member => member.choice);
+      expect(choices).toHaveLength(2);
+      for (const member of choices) {
+        const choice = member.choice!;
+        const query = { ...base, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(/no executable frequency or dosing time/);
+      }
+    }
+  });
+});
+
+describe("Excluding the exact clock of a dose", () => {
+  const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-18T00:00:00Z", limit: 5,
+    timeZone: "UTC", durationValue: 21, durationUnit: FhirPeriodUnit.Day, eventClock: { CM: "08:00", CV: "18:00" } };
+
+  it.each(["20:30", "8:30 pm"])("keeps both chosen meals and excludes only the %s dose", clock => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 20:30 for 7 days, " +
+      "then take 2 tablets at the same times for 7 days, " +
+      "then take 3 tablets at the same times every Monday except the " + clock + " dose for 14 days";
+    for (const dosage of views(source)) {
+      const initial = importCanonicalCourse(dosage).stages[0].administrations.filter(m => m.choice);
+      expect(initial).toHaveLength(2);
+      for (const [i, member] of initial.entries()) {
+        const choice = member.choice!;
+        const query = { ...options, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const times = i ? ["09:00", "19:00"] : ["07:30", "17:30"];
+        const expected = ["18", "25"].flatMap(day => times.map(time => "2027-01-" + day + "T" + time + ":00+00:00"));
+        expect(nextDueDoses(dosage, query)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, query).map(dose => dose.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(12);
+        expect(nextDueDoses(dosage, { ...query, from: "2027-01-11T00:00:00Z", limit: 3 })).toEqual(
+          [...times, "20:30"].map(time => "2027-01-11T" + time + ":00+00:00"));
+      }
+    }
+  });
+
+  it("leaves an unmatched clock unresolved even if the hour agrees", () => {
+    for (const dosage of views("Take 1 tablet at 08:30 and 20:30 every Monday except the 8 pm dose")) {
+      expect(nextDueDoses(dosage, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...options, dosage })).toThrow(/no executable frequency or dosing time/);
+    }
+  });
+});
+
+describe("The schedule after a bounded dose exception", () => {
+  const query = { orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
+    eventClock: { CM: "08:00", CV: "18:00" }, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+
+  it.each(["", "three times daily "])("keeps the dinner choice and clock after %sa morning exclusion", cadence => {
+    const source = "Take 1 tablet " + cadence + "30 minutes before or 1 hour after breakfast and dinner at 20:30 for 7 days, " +
+      "then take 2 tablets at the same times except the morning dose for 7 days, then take 3 tablets at the same times";
+    for (const dosage of views(source)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages).toHaveLength(3);
+      const alternatives = stages[0].administrations.filter(m => m.choice);
+      expect(alternatives).toHaveLength(2);
+      for (const [i, member] of alternatives.entries()) {
+        const choice = member.choice!;
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(calculateTotalUnits({ ...selected, from: query.orderedAt, dosage }).totalUnits).toBe(21);
+        for (const [day, amount] of [["11", 2], ["18", 3]] as const) {
+          const date = "2027-01-" + day + "T";
+          const current = { ...selected, from: date + "00:00:00Z" };
+          expect(nextDueDosesDetailed(dosage, current).map(dose =>
+            [dose.time, dose.administration.amounts?.[0]?.quantity?.value])).toEqual(
+            [i ? "19:00" : "17:30", "20:30"].map(time => [date + time + ":00+00:00", amount]));
+          expect(calculateTotalUnits({ ...current, dosage }).totalUnits).toBe(14 * amount);
+        }
+      }
+    }
+  });
+
+  it("honors a newly specified clock after the exclusion", () => {
+    const source = "Take 1 tablet at 08:00 and 20:00 for 7 days, " +
+      "then take 2 tablets at the same times except the morning dose for 7 days, then take 3 tablets at 15:00";
+    for (const dosage of views(source)) {
+      expect(nextDueDoses(dosage, { ...query, from: "2027-01-11T00:00:00Z", limit: 1 }))
+        .toEqual(["2027-01-11T20:00:00+00:00"]);
+      expect(nextDueDoses(dosage, { ...query, from: "2027-01-18T00:00:00Z", limit: 1 }))
+        .toEqual(["2027-01-18T15:00:00+00:00"]);
+    }
+  });
+
+  it("leaves the following reference unresolved when a named exclusion cannot be located", () => {
+    const source = "Take 1 tablet at 08:00 and 20:00 for 7 days, " +
+      "then take 2 tablets at the same times except the 20:30 dose for 7 days, then take 3 tablets at the same times";
+    for (const dosage of views(source)) {
+      const next = { ...query, from: "2027-01-18T00:00:00Z" };
+      expect(nextDueDoses(dosage, next)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...next, dosage })).toThrow(/no executable frequency or dosing time/);
+    }
+  });
+});
+
+describe("A dose exception before a guarded course ending", () => {
+  const query = { orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
+    eventClock: { CM: "08:00", CV: "18:00" }, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+
+  it("keeps dizziness and its maximum in the middle phase only", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 20:30 for 7 days, " +
+      "then take 2 tablets at the same times except the morning dose for 7 days if dizzy, " +
+      "then take 3 tablets at the same times";
+    for (const dosage of views(source)) {
+      const { stages } = importCanonicalCourse(dosage);
+      expect(stages).toHaveLength(3);
+      expect(stages.map(stage => stage.administrations.map(m => !!m.asNeeded))).toEqual([
+        [false, false, false], [true, true, true], [false, false, false]
+      ]);
+      const choices = stages[0].administrations.filter(m => m.choice);
+      expect(choices).toHaveLength(2);
+      for (const [i, member] of choices.entries()) {
+        const choice = member.choice!;
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        for (const [day, total, kind] of [["04", 21, "scheduled"], ["11", 28, "maximum"], ["18", 42, "scheduled"]] as const) {
+          const date = "2027-01-" + day + "T";
+          const current = { ...selected, from: date + "00:00:00Z" };
+          expect(calculateTotalUnits({ ...current, dosage })).toMatchObject({ totalUnits: total, quantityKind: kind });
+          if (day !== "04") expect(nextDueDoses(dosage, current)).toEqual(
+            [i ? "19:00" : "17:30", "20:30"].map(time => date + time + ":00+00:00"));
+        }
+      }
+      for (const [locale, reason] of [["en", "dizziness"], ["th", "เวียนศีรษะ"]] as const)
+        expect(formatSig(dosage, "long", { locale, realizationMode: "normalized" })).toContain(reason);
+    }
+  });
+
+  it.each(["as needed", "when needed"])("honors the retained clock %s", need => {
+    const source = "Take 1 tablet at 08:30 and 20:30 for 7 days, " +
+      "then take 2 tablets at the same times except the 20:30 dose for 7 days " + need;
+    for (const dosage of views(source)) {
+      const current = { ...query, from: "2027-01-11T00:00:00Z" };
+      expect(nextDueDoses(dosage, current)).toEqual(["2027-01-11T08:30:00+00:00", "2027-01-12T08:30:00+00:00"]);
+      expect(calculateTotalUnits({ ...current, dosage })).toMatchObject({ totalUnits: 14, quantityKind: "maximum" });
+    }
+  });
+});

@@ -294,3 +294,45 @@ it("requires both observed values to belong to the same alternative", () => {
   expect(calls).toEqual(["126/1", "1/126"]);
   expect(reads).toBeLessThanOrEqual(12);
 });
+
+it("resolves exact valence requests by owner in either agenda direction", () => {
+  const tokens = tokenize("left gap right");
+  type Context = { tokens: typeof tokens };
+  for (const owner of [0, 2]) for (const n of [1, 2, 4, 8, 16, 32, 64]) {
+    const entries = Array.from({ length: n }, (_, i) => i);
+    const calls: string[] = [];
+    let comparisons = 0;
+    const id = (s: ReturnType<typeof lexicalSign>) => Number(s.synsem.valence.site!.text);
+    const select = (label: string): HpsgPhraseRule<Context> => ({
+      id: label, left: "site-sign", right: "site-sign",
+      selectedDaughters(_, s) {
+        const start = 2 - owner;
+        return s.span.start === owner ? [{ start, end: start + 1 }] : [];
+      },
+      daughterKeys: [{ right: s => id(s) % 2 === 0 }],
+      daughterRelation() {
+        return {
+          left: id, right: id,
+          keys(key, _, emit) { emit(key); },
+          admits(a, b) { comparisons++; return a === b; }
+        };
+      },
+      combine(_, left, right) {
+        calls.push(label + id(left) + "/" + id(right));
+        return undefined;
+      }
+    });
+    parseHpsgChart({ tokens }, {
+      lexicalRules: [{ id: "site", type: "site-sign", match: (ctx, at) => at === 1 ? [] : entries.map(i => {
+        const synsem = emptySynsem();
+        synsem.valence.site = { text: String(i), source: "text" };
+        return lexicalSign({ type: "site-sign", rule: "site", tokens: [ctx.tokens[at]], synsem });
+      }) }],
+      phraseRules: [select("first"), select("second")]
+    }, {}, undefined, true);
+    const expected: string[] = [];
+    for (const i of entries) if (i % 2 === 0) expected.push("first" + i + "/" + i, "second" + i + "/" + i);
+    expect(calls).toEqual(expected);
+    expect(comparisons).toBeLessThanOrEqual(4 * n);
+  }
+});

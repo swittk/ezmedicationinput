@@ -11,7 +11,7 @@ import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstruct
 import { hasAdviceArgumentFacts } from "../advice";
 import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
-import { hasOpenActionDose, independentApplicationChoice, provisionalAmountObject, selectedSpatialApplication } from "./action-binding";
+import { hasOpenActionDose, ownsDeclaredAccompaniment, independentApplicationChoice, provisionalAmountObject, selectedSpatialApplication } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
 import { equalEventComplement, equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
@@ -1447,6 +1447,29 @@ function isBetterSign(
     if (preservesWholeActionProgram(candidate, best)) return true;
     if (preservesWholeActionProgram(best, candidate)) return false;
   }
+  // A selected Event belongs to its own member after coordination. A
+  // wider registered complement must retain the same local cadence.
+  const members = candidate.synsem.cont.utterance?.members, prior = best.synsem.cont.utterance?.members;
+  if (members && prior && members.length === prior.length) {
+    let preference: boolean | undefined;
+    for (let i = 0; i < members.length; i++) {
+      const a = members[i], b = prior[i];
+      if (a === b) continue;
+      if (a.phase !== b.phase || a.sourceRange.start !== b.sourceRange.start || a.sourceRange.end !== b.sourceRange.end) {
+        preference = undefined;
+        break;
+      }
+      if (a.synsem === b.synsem || !a.synsem.cont.eventSelections || !b.synsem.cont.eventSelections) continue;
+      const wider = ownsDeclaredAccompaniment(a.synsem, b.synsem);
+      if (!wider && !ownsDeclaredAccompaniment(b.synsem, a.synsem)) continue;
+      if (preference !== undefined && preference !== wider) {
+        preference = undefined;
+        break;
+      }
+      preference = wider;
+    }
+    if (preference !== undefined) return preference;
+  }
   // Nominal/event specificity distinguishes competing event readings. An
   // unrelated complete clinical daughter, such as a relative interval, has no
   // event nominal and must not be ranked as an incomplete event interpretation.
@@ -1759,47 +1782,6 @@ function applyChartLexicalClosure<TContext extends HpsgChartContext>(
   }
 }
 
-function fulfillSelectedDaughterRequests<
-  TContext extends HpsgChartContext,
-  TRequest extends { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; next?: TRequest }
->(
-  current: ChartEntry,
-  currentSign: HpsgSign,
-  request: TRequest | undefined,
-  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
-): void {
-  for (; request; request = request.next) {
-    if (request.owner.sign && request.owner.slot >= 0 && request.owner.agendaIndex < current.agendaIndex)
-      combineRule(request.rule, request.owner.sign, currentSign);
-  }
-}
-
-function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
-  context: TContext,
-  current: ChartEntry,
-  currentSign: HpsgSign,
-  selectedRules: readonly HpsgPhraseRule<TContext>[],
-  requestDaughter: (start: number, end: number, owner: ChartEntry, ownerSign: HpsgSign, rule: HpsgPhraseRule<TContext>) => void,
-  previousDaughters: (start: number, end: number) => readonly ChartEntry[] | undefined,
-  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
-): void {
-  for (let r = 0; r < selectedRules.length; r++) {
-    const rule = selectedRules[r];
-    if (!typeMatches(currentSign.type, rule.left)) continue;
-    const spans = rule.selectedDaughters!(context, currentSign);
-    for (let s = 0; s < spans.length; s++) {
-      const span = spans[s];
-      const earlier = previousDaughters(span.start, span.end);
-      if (earlier) for (let d = 0; d < earlier.length; d++) {
-        const daughter = earlier[d];
-        if (daughter.sign && daughter.slot >= 0 && daughter.agendaIndex < current.agendaIndex)
-          combineRule(rule, currentSign, daughter.sign);
-      }
-      requestDaughter(span.start, span.end, current, currentSign, rule);
-    }
-  }
-}
-
 function addToIndex(index: Map<number, ChartEntry[]>, key: number, entry: ChartEntry): void {
   const bucket = index.get(key);
   if (bucket) bucket.push(entry);
@@ -1812,8 +1794,12 @@ function addToSpanIndex(index: (ChartEntry[] | undefined)[], pos: number, entry:
   else index[pos] = [entry];
 }
 
-function mergeAdjacentPostings<TContext extends HpsgChartContext>(
-  cursors: { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number }[],
+type DaughterCursor<TContext> = {
+  retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number;
+};
+
+function mergeDaughterPostings<TContext extends HpsgChartContext>(
+  cursors: DaughterCursor<TContext>[],
   current: ChartEntry,
   currentSign: HpsgSign,
   neighborsOnLeft: boolean,
@@ -1844,7 +1830,11 @@ function mergeAdjacentPostings<TContext extends HpsgChartContext>(
     const entry = cursor.entries[cursor.index];
     // The first deduction at an agenda position may retire its source.
     // All rules for that same position still see the original operand.
-    if (prior !== entry) {
+    if (retrieval.rule.selectedDaughters) {
+      // An exact request visits the already processed agenda only.
+      // Retirement cancels later requests on that same owner.
+      neighbor = entry.agendaIndex < currentAgenda && entry.slot >= 0 ? entry.sign : undefined;
+    } else if (prior !== entry) {
       prior = entry;
       neighbor = entry.slot >= 0 && (entry.agendaIndex > currentAgenda ||
         (neighborsOnLeft ? entry.rightVisitedUntil : entry.leftVisitedUntil) <= currentAgenda) ? entry.sign : undefined;
@@ -1885,7 +1875,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   deferred = sections?.deferred, requireComplete = false,
   signedScope?: LocalChartDomains["admitsStaged"],
   fragmentDomain?: () => (sign: HpsgSign) => boolean,
-  nativeRoots?: readonly number[]
+  nativeRoots?: readonly number[],
+  retain?: (winner: HpsgSign, extend: () => boolean) => void
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   let visited: HpsgSign[] = [];
@@ -2090,6 +2081,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     best = acceptedFragment(best, limit, live, prefer, accepts);
     if (selectNativeOnly) return { signs: live, best };
   }
+  if (retain && complete && best && forest.extendClosed) retain(best, forest.extendClosed);
   if (selectNativeOnly) return { signs, best };
   return {
     // Only an explicit exhaustive chart request can force this list.
@@ -2193,55 +2185,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   return runChartAgenda(context, grammar, options, lexicalClosure, projectRootRanks, inventory);
 }
 
-function runChartAgenda<TContext extends HpsgChartContext>(
-  context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly?: boolean },
-  lexicalClosure: HpsgLexicalClosure<TContext> | undefined, projectRootRanks: boolean,
-  inventory: ReturnType<typeof nativeLexicon<TContext>> | undefined
-): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
-  const observe = grammar.observedFeatureStructure;
-  let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
-  if (observe) {
-    // The declared projection is only available on a materialized sign.
-    // Do not run native-only early closure or restricted-forest ranking.
-    lexicalClosure = undefined;
-    projectRootRanks = false;
-    const projections = new WeakMap<HpsgSign, HpsgFeatureValue | undefined>();
-    projectedFeatures = sign => {
-      const cached = projections.get(sign);
-      if (cached !== undefined || projections.has(sign)) return cached;
-      const projected = observe(sign);
-      projections.set(sign, projected);
-      return projected;
-    };
-  }
-  const limit = options.limit ?? context.tokens.length;
-  const signs: HpsgSign[] = [];
-  // Index the slots, not derivations. A replacement can change coverage
-  // without changing the slot or its original position in the rank fold.
-  const fullSlots = projectRootRanks ? new Set<number>() : undefined;
-  let orderedFull: number[] | undefined, openFull = 0;
-  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
-  const rulePositions = new Map<HpsgPhraseRule<TContext>, number>();
-  const stagedRules = new Set<HpsgPhraseRule<TContext>>();
-  let recordingOrder = true;
-  let lexicalOrder = 0, processing: HpsgSign | undefined, processingPhase = 0, processingSerial = 0;
-  let lastOrder: AgendaOrder | undefined, releasedAfter: AgendaOrder | undefined;
-  const spanStride = limit + 1;
-  const flatPhraseCells: (ChartCell | undefined)[] | undefined =
-    limit <= 256 ? new Array<ChartCell | undefined>(spanStride * spanStride) : undefined;
-  const phraseCellsMap = flatPhraseCells ? undefined : new Map<number, ChartCell>();
-  const cells = new Map<string, ChartCell>();
-  // Selected typed daughters are immutable; their hashes live only for this parse.
-  const meaningHashes = new NativeRelationAdmissionHash();
-  const agenda: ChartEntry[] = [];
-  let agendaCursor = 0;
-  let modifiers: ChartEntry[] | undefined;
-  let argumentsToBind: ChartEntry[] | undefined;
-  const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
-  const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
+function daughterPostings<TContext extends HpsgChartContext>(
+  grammar: HpsgGrammar<TContext>, byStart: (ChartEntry[] | undefined)[],
+  byEnd: (ChartEntry[] | undefined)[], projectRootRanks: boolean
+) {
   const postedRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters);
-  const daughterRetrievals: DaughterRetrieval<TContext>[] = [];
-  for (const rule of postedRules) {
+  function retrievalFor(rule: HpsgPhraseRule<TContext>, ordinal: number): DaughterRetrieval<TContext> {
     const keys = rule.daughterKeys;
     const alternatives = keys && keys.length !== 1 ? daughterAlternatives(keys) : undefined;
     const key = alternatives ? undefined : keys?.[0], l = key?.leftValue, r = key?.rightValue;
@@ -2249,14 +2198,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       l ? (sign: HpsgSign) => l.read(sign) === l.equals && (!key?.left || key.left(sign)) : key?.left;
     const right = alternatives ? (sign: HpsgSign) => !!alternatives.right(sign).length :
       r ? (sign: HpsgSign) => r.read(sign) === r.equals && (!key?.right || key.right(sign)) : key?.right;
-    daughterRetrievals.push({
-      rule, ordinal: daughterRetrievals.length, alternatives, leftValue: l, rightValue: r, left, right,
+    return {
+      rule, ordinal, alternatives, leftValue: l, rightValue: r, left, right,
       byStart: rule.right || right ? [] : byStart, byEnd: rule.left || left ? [] : byEnd
-    });
+    };
   }
+  const daughterRetrievals = postedRules.map(retrievalFor);
   const broadRules: DaughterRetrieval<TContext>[] = [], typedRules: DaughterRetrieval<TContext>[] = [];
   for (const item of daughterRetrievals)
-    (projectRootRanks && item.rule.left && item.rule.right && !item.rule.selectedDaughters ? typedRules : broadRules).push(item);
+    (projectRootRanks && item.rule.left && item.rule.right ? typedRules : broadRules).push(item);
   const leftPostings = new DaughterTypePostings(broadRules, "left");
   const rightPostings = new DaughterTypePostings(broadRules, "right");
   const actualKeys = new WeakMap<HpsgSign, { left: DaughterRetrieval<TContext>[]; right: DaughterRetrieval<TContext>[] }>();
@@ -2317,7 +2267,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         addToSpanIndex(item.byStart, sign.span.start, entry);
     }
   }
-  function appendHistory(history: ChartEntry[], entry: ChartEntry): void { history.push(entry); }
   function reach(type: HpsgType): void {
     if (reached.has(type)) return;
     reached.add(type);
@@ -2348,7 +2297,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       historiesForType.set(type, histories);
     }
     if (!demandByType.size) {
-      for (const history of histories) appendHistory(history, entry);
+      for (const history of histories) history.push(entry);
       return;
     }
     let buckets = demandForType.get(type);
@@ -2387,8 +2336,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         dormant.add(item);
       }
     }
-    for (const history of histories) appendHistory(history, entry);
-    if (matched) for (const history of matched) appendHistory(history, entry);
+    for (const history of histories) history.push(entry);
+    if (matched) for (const history of matched) history.push(entry);
     if (known) {
       known.left.sort((a, b) => a.ordinal - b.ordinal);
       known.right.sort((a, b) => a.ordinal - b.ordinal);
@@ -2415,31 +2364,114 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     return result;
   }
-  const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
-  const lexicalCoverage = postedRules.some(rule => rule.acrossUnparsed) ? new Uint8Array(limit) : undefined;
+  const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters).map(retrievalFor);
+  function publish(sign: HpsgSign, entry: ChartEntry): void {
+    publishDaughter(sign, entry);
+    // These lists index actual live daughter references, not constructed
+    // meanings or semantic decisions. Replacements leave the same tombstones
+    // as the ordinary boundary index. A side without a local predicate
+    // reuses that index directly, including when a relation projects it.
+    if (typeOnlyPublication) {
+      for (const retrieval of typeOnlyPublication.matching(sign.type)) {
+        if (retrieval.byEnd !== byEnd && typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
+          addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
+        if (retrieval.byStart !== byStart && typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
+          addToSpanIndex(retrieval.byStart, sign.span.start, entry);
+      }
+    } else {
+      for (const retrieval of matchingDaughterRules(sign, "left"))
+        if (retrieval.byEnd !== byEnd && typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
+          addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
+      for (const retrieval of matchingDaughterRules(sign, "right"))
+        if (retrieval.byStart !== byStart && typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
+          addToSpanIndex(retrieval.byStart, sign.span.start, entry);
+    }
+  }
+  return { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules, publish };
+}
+
+function runChartAgenda<TContext extends HpsgChartContext>(
+  context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly?: boolean },
+  lexicalClosure: HpsgLexicalClosure<TContext> | undefined, projectRootRanks: boolean,
+  inventory: ReturnType<typeof nativeLexicon<TContext>> | undefined
+): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
+  const observe = grammar.observedFeatureStructure;
+  let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
+  if (observe) {
+    // The declared projection is only available on a materialized sign.
+    // Do not run native-only early closure or restricted-forest ranking.
+    lexicalClosure = undefined;
+    projectRootRanks = false;
+    const projections = new WeakMap<HpsgSign, HpsgFeatureValue | undefined>();
+    projectedFeatures = sign => {
+      const cached = projections.get(sign);
+      if (cached !== undefined || projections.has(sign)) return cached;
+      const projected = observe(sign);
+      projections.set(sign, projected);
+      return projected;
+    };
+  }
+  const limit = options.limit ?? context.tokens.length;
+  const signs: HpsgSign[] = [];
+  // Index the slots, not derivations. A replacement can change coverage
+  // without changing the slot or its original position in the rank fold.
+  const fullSlots = projectRootRanks ? new Set<number>() : undefined;
+  let orderedFull: number[] | undefined, openFull = 0;
+  let closed: { best: HpsgSign; extend: () => boolean; through: number } | undefined;
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  const rulePositions = new Map<HpsgPhraseRule<TContext>, number>();
+  const stagedRules = new Set<HpsgPhraseRule<TContext>>();
+  let recordingOrder = true;
+  let lexicalOrder = 0, processing: HpsgSign | undefined, processingPhase = 0, processingSerial = 0;
+  let lastOrder: AgendaOrder | undefined, releasedAfter: AgendaOrder | undefined;
+  const spanStride = limit + 1;
+  const flatPhraseCells: (ChartCell | undefined)[] | undefined =
+    limit <= 256 ? new Array<ChartCell | undefined>(spanStride * spanStride) : undefined;
+  const phraseCellsMap = flatPhraseCells ? undefined : new Map<number, ChartCell>();
+  const cells = new Map<string, ChartCell>();
+  // Selected typed daughters are immutable; their hashes live only for this parse.
+  const meaningHashes = new NativeRelationAdmissionHash();
+  const agenda: ChartEntry[] = [];
+  let agendaCursor = 0;
+  let modifiers: ChartEntry[] | undefined;
+  let argumentsToBind: ChartEntry[] | undefined;
+  const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
+  const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
+  // Lexical packing, selected arguments and local proofs only read
+  // the span inventory. Allocate rule postings when a chart consumer
+  // actually needs them. Observed grammars retain publication order.
+  let postings = inventory ? undefined : daughterPostings(grammar, byStart, byEnd, projectRootRanks);
+  const lexicalCoverage = grammar.phraseRules.some(rule => !rule.selectedDaughters && rule.acrossUnparsed) ? new Uint8Array(limit) : undefined;
   const nextAfterUnparsed = new Map<number, number>();
   const beforeUnparsed = new Map<number, number>();
   type Request = ObligationLink<Request> & {
-    start: number; end: number; owner: ChartEntry; rule: HpsgPhraseRule<TContext>;
+    start: number; end: number; owner: ChartEntry;
     startOrder: number; order: number; lo: number; hi: number; interval?: number;
   };
-  // Open exact postings only at boundaries reached by a selected daughter.
-  // Other starts need no second index. Later publication appends once.
-  const selectedPostings = new Map<number, Map<number, ChartEntry[]>>();
-  function previousDaughters(start: number, end: number): readonly ChartEntry[] | undefined {
-    let postings = selectedPostings.get(start);
-    if (!postings) {
-      selectedPostings.set(start, postings = new Map());
-      const already = byStart[start];
-      if (already) for (let i = 0; i < already.length; i++) {
-        const entry = already[i];
-        if (entry.sign) addToIndex(postings, entry.sign.span.end, entry);
-      }
+  // Read a start boundary only when requested. Subsequent requests
+  // consume only its new entries, preserving exact span and rule type.
+  type Retrieval = DaughterRetrieval<TContext>;
+  type Selection = { through: number; ends: Map<number, ChartEntry[]> };
+  const selectedPostings = new Map<Retrieval, Map<number, Selection>>();
+  function earlierDaughters(item: Retrieval, start: number, end: number, before: number) {
+    const entries = byStart[start];
+    if (!entries?.length) return;
+    let starts = selectedPostings.get(item);
+    if (!starts) selectedPostings.set(item, starts = new Map());
+    let row = starts.get(start);
+    if (!row) starts.set(start, row = { through: 0, ends: new Map() });
+    while (row.through < entries.length && entries[row.through].agendaIndex < before) {
+      const entry = entries[row.through++], sign = entry.sign;
+      if (sign && typeMatches(sign.type, item.rule.right) && (!item.right || item.right(sign)))
+        addToIndex(row.ends, sign.span.end, entry);
     }
-    return postings.get(end);
+    return row.ends.get(end);
   }
   const requestedDaughters = new Map<number, { order: number; entries: Set<Request> }>();
-  const requestsByInterval = new Map<number, ObligationBucket<Request>>();
+  class SelectedInterval extends ObligationBucket<Request> {
+    readonly owners = new Map<Retrieval, ChartEntry[]>();
+  }
+  const requestsByInterval = new Map<number, SelectedInterval>();
   const requestsByOwner = new WeakMap<ChartEntry, Request[]>();
   const retiredRequests: Request[] = [];
   let nextRequest = 0;
@@ -2478,13 +2510,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     demanded.delete(key);
   }
 
-  function requestDaughter(start: number, end: number, owner: ChartEntry, ownerSign: HpsgSign, rule: Rule): void {
+  function requestDaughter(start: number, end: number, owner: ChartEntry, ownerSign: HpsgSign, item: Retrieval): void {
     let siblings = requestedDaughters.get(start);
     const order = nextRequest++;
     const startOrder = siblings?.order ?? order;
     const lo = Math.max(0, Math.min(start, ownerSign.span.start)), hi = Math.max(end, ownerSign.span.end);
     const interval = start >= 0 && start < end && end <= limit ? start * spanStride + end : undefined;
-    const request = { start, end, owner, rule, startOrder, order, lo, hi, interval };
+    const request = { start, end, owner, startOrder, order, lo, hi, interval };
     coverage?.request(lo, request, hi);
     if (!siblings) requestedDaughters.set(start, siblings = { order, entries: new Set() });
     siblings.entries.add(request);
@@ -2494,7 +2526,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     else requestsByOwner.set(owner, [request]);
     if (interval === undefined) return;
     let byInterval = requestsByInterval.get(interval);
-    if (!byInterval) requestsByInterval.set(interval, byInterval = new ObligationBucket());
+    if (!byInterval) requestsByInterval.set(interval, byInterval = new SelectedInterval());
+    const owners = byInterval.owners.get(item);
+    if (owners) owners.push(owner);
+    else byInterval.owners.set(item, [owner]);
     byInterval.add(request);
     if (byInterval.first === request) refreshDemand(interval);
   }
@@ -2634,6 +2669,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       sign, slot, agendaIndex: agenda.length, leftVisitedUntil: 0, rightVisitedUntil: 0
     };
     if (fullSlots) {
+      // A replacement is observable only if the prior inventory
+      // reached that slot. Later appends compete on their last value.
+      if (closed && slot < closed.through) closed = undefined;
       const before = replacement >= 0 && signs[slot].consumedTokenIndices.length >= limit;
       const after = sign.consumedTokenIndices.length >= limit;
       if (before && !closedRoot(signs[slot], limit)) openFull--;
@@ -2664,33 +2702,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         indexed.set(hash, groupMeanings(bucket, meaningHashes, true));
       }
     }
-    publishDaughter(sign, entry);
+    postings?.publish(sign, entry);
     agenda.push(entry);
     addToSpanIndex(byStart, sign.span.start, entry);
     addToSpanIndex(byEnd, sign.span.end, entry);
-    if (selectedRules.length) {
-      const postings = selectedPostings.get(sign.span.start);
-      if (postings) addToIndex(postings, sign.span.end, entry);
-    }
-    // These lists index actual live daughter references, not constructed
-    // meanings or semantic decisions. Replacements leave the same tombstones
-    // as the ordinary boundary index. A side without a local predicate
-    // reuses that index directly, including when a relation projects it.
-    if (typeOnlyPublication) {
-      for (const retrieval of typeOnlyPublication.matching(sign.type)) {
-        if (retrieval.byEnd !== byEnd && typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
-          addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
-        if (retrieval.byStart !== byStart && typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
-          addToSpanIndex(retrieval.byStart, sign.span.start, entry);
-      }
-    } else {
-      for (const retrieval of matchingDaughterRules(sign, "left"))
-        if (retrieval.byEnd !== byEnd && typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
-          addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
-      for (const retrieval of matchingDaughterRules(sign, "right"))
-        if (retrieval.byStart !== byStart && typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
-          addToSpanIndex(retrieval.byStart, sign.span.start, entry);
-    }
   };
 
   const admitLexeme = (sign: HpsgSign): void => {
@@ -2853,6 +2868,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let validating = !!lexicalDomains?.provisional && !retainOrdinaryDaughters;
   if (!retainOrdinaryDaughters && lexicalDomains?.provisional)
     for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
+  if (!postings) {
+    postings = daughterPostings(grammar, byStart, byEnd, projectRootRanks);
+    // A replacement retired during packing has no remaining incidence.
+    for (const entry of agenda) if (entry.sign) postings.publish(entry.sign, entry);
+  }
+  const { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules } = postings;
   const makeAcceptance = (): HpsgMotherAcceptance => {
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
@@ -2928,10 +2949,23 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     processingSerial++;
     return combined;
   };
+  function collect(cursors: DaughterCursor<TContext>[], retrieval: Retrieval, current: ChartEntry,
+    currentSign: HpsgSign, neighborsOnLeft: boolean, entries: ChartEntry[]) {
+    const admit = (group: ChartEntry[]) => {
+      cursors.push({ retrieval, entries: group, index: 0, limit: group.length });
+    };
+    // Adjacency obligations concern neighboring daughters. An exact
+    // valence request already identifies its own demanded interval.
+    const select = demand && !retrieval.rule.selectedDaughters ? (group: ChartEntry[]) =>
+      demand.select(current, currentSign, retrieval, neighborsOnLeft, group, admit) : admit;
+    if (retrieval.relation) retrieval.relation.select(currentSign, neighborsOnLeft, entries, select);
+    else select(entries);
+  }
+
   const combinePosted = (
     current: ChartEntry, currentSign: HpsgSign, neighborsOnLeft: boolean, across?: number
   ) => {
-    const cursors: { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number }[] = [];
+    const cursors: DaughterCursor<TContext>[] = [];
     // Snapshot each eligible boundary bucket before constructing a mother,
     // exactly as the original neighbor traversal snapshots its length.
     const boundary = across ?? (neighborsOnLeft ? currentSign.span.start : currentSign.span.end);
@@ -2944,15 +2978,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
       const entries = neighborsOnLeft ? retrieval.byEnd[boundary] : retrieval.byStart[boundary];
       if (!entries?.length) continue;
-      const admit = (group: ChartEntry[]) => {
-        cursors.push({ retrieval, entries: group, index: 0, limit: group.length });
-      };
-      const select = demand ? (group: ChartEntry[]) =>
-        demand.select(current, currentSign, retrieval, neighborsOnLeft, group, admit) : admit;
-      if (retrieval.relation) retrieval.relation.select(currentSign, neighborsOnLeft, entries, select);
-      else select(entries);
+      collect(cursors, retrieval, current, currentSign, neighborsOnLeft, entries);
     }
-    if (cursors.length) mergeAdjacentPostings(cursors, current, currentSign, neighborsOnLeft, combineRule);
+    if (cursors.length) mergeDaughterPostings(cursors, current, currentSign, neighborsOnLeft, combineRule);
   };
 
   if (!recordingOrder && lexicalClosure && (modifiers || lexicalClosure.pending?.(context))) {
@@ -3017,8 +3045,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let forestRelations: ForestDaughterRelations<TContext> | undefined;
   // Every production has one ordered posting. Staged daughters satisfy
   // the same alternative as those consumed on the ordinary agenda.
-  for (const item of daughterRetrievals) {
-    const rule = postedRules[item.ordinal];
+  for (const item of daughterRetrievals.concat(selectedRules)) {
+    const rule = item.rule.selectedDaughters ? item.rule : postedRules[item.ordinal];
     if (rule.acrossUnparsed && !nextAfterUnparsed.size) continue;
     const declared = rule.daughterRelation?.(context, rule.acrossUnparsed ? nextAfterUnparsed : undefined);
     const union = item.alternatives;
@@ -3055,7 +3083,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   function releaseDaughters(root: HpsgSign | undefined): boolean {
     if (!root || !demand) return false;
     factors!.unmet(root, key => demand.support(key, key));
-    type Cursor = { retrieval: DaughterRetrieval<TContext>; entries: ChartEntry[]; index: number; limit: number };
+    type Cursor = DaughterCursor<TContext>;
     const groups = new Map<ChartEntry, [Cursor[], Cursor[]]>();
     const admittedLeaf = demand.drain((fixed, retrieval, onLeft, entries, limit) => {
       if (!fixed.sign || fixed.slot < 0) return;
@@ -3075,7 +3103,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         const cursors = group[side];
         if (!fixed.sign || !cursors.length) continue;
         processing = fixed.sign;
-        mergeAdjacentPostings(cursors, fixed, fixed.sign, side === 0, combineRule);
+        mergeDaughterPostings(cursors, fixed, fixed.sign, side === 0, combineRule);
       }
     }
     releasedAfter = undefined;
@@ -3114,12 +3142,17 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // retains every way to construct either one, including its inside.
       // Starting from a full root, adjacency propagates the exterior
       // endpoints and these four tests re-establish them at each gap.
+      // During validation a signed operand can already supply the
+      // selected daughter of its exact governor. Keep the request live
+      // so widening or withdrawal exposes its original posting again.
+      const supplies = validating && supplied && sections?.provisional?.supplies;
       let requestsConnected = !requestedDaughters.size;
       if (!requestsConnected && staged && (!sections || sections.unrestricted)) {
         requestsConnected = true;
         requests: for (const [start, bucket] of requestedDaughters) {
           for (const entry of bucket.entries) {
             const head = entry.owner.sign;
+            if (supplies && head && supplies(head, start, entry.end)) continue;
             if (!head || !staged.prefix[head.span.start] || !staged.suffix[head.span.end] ||
                 !staged.prefix[start] || !staged.suffix[entry.end] ||
                 sections && !sections.unrestricted!(Math.min(head.span.start, start), Math.max(head.span.end, entry.end))) {
@@ -3135,7 +3168,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       const requireComplete = held.size > 0 && !validating && !issuing?.reopen && !incident && !ranked &&
         !sections?.coversArguments && sections?.fragmentEnd === undefined && (!sections?.broaden || broadened);
       let stagedSelection: HpsgChartParseResult | undefined;
-      if (staged && (!sections || recordingOrder) && requestsConnected) {
+      // A local factorization can exclude the entire span from staged
+      // deduction until its operands have been tried. With no native full
+      // slot either, a preflight rank could only return a fragment. If
+      // the product declines, rank the newly opened domain below.
+      const localProduct = !releasedProduct && sections?.completeProduct &&
+        fullSlots?.size === 0 && sections.admitsStaged?.(0, limit) === false;
+      if (staged && (!sections || recordingOrder) && requestsConnected && !localProduct) {
         // A full closed root outranks every disconnected partial before
         // pair-dependent rank comparisons. It may require staged joins.
         const certified = sections?.admitsStaged || sections?.provisional?.boundsOnly && sections.provisional.rankBasis;
@@ -3152,7 +3191,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           external = false;
           boundaries: for (const bucket of requestedDaughters.values()) {
             for (const request of bucket.entries) {
-              if (!sections.unrestricted(Math.min(request.start, request.owner.sign!.span.start), request.hi)) { external = true; break boundaries; }
+              const head = request.owner.sign!;
+              if (supplies && supplies(head, request.start, request.end)) continue;
+              if (!sections.unrestricted(Math.min(request.start, head.span.start), request.hi)) { external = true; break boundaries; }
             }
           }
         } else if (!sections && excludedEnd) {
@@ -3282,12 +3323,28 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // satisfy the indexed request; earlier daughters are already in the chart.
     // All licensed mothers re-enter this same agenda and compete normally.
     if (requestedDaughters.size) {
-      const requests = requestsByInterval.get(currentSign.span.start * spanStride + currentSign.span.end)?.first;
-      if (requests) fulfillSelectedDaughterRequests(current, currentSign, requests, combineRule);
+      const requests = requestsByInterval.get(currentSign.span.start * spanStride + currentSign.span.end);
+      if (requests) {
+        const cursors: DaughterCursor<TContext>[] = [];
+        for (const [item, owners] of requests.owners) {
+          if (typeMatches(currentSign.type, item.rule.right) && (!item.right || item.right(currentSign)))
+            collect(cursors, item, current, currentSign, true, owners);
+        }
+        if (cursors.length) mergeDaughterPostings(cursors, current, currentSign, true, combineRule);
+      }
     }
     processingPhase = 1;
-    if (hasSelectedRules) {
-      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestDaughter, previousDaughters, combineRule);
+    if (hasSelectedRules) for (const item of selectedRules) {
+      if (!typeMatches(currentSign.type, item.rule.left) || item.left && !item.left(currentSign)) continue;
+      for (const { start, end } of item.rule.selectedDaughters!(context, currentSign)) {
+        const earlier = earlierDaughters(item, start, end, current.agendaIndex);
+        if (earlier?.length) {
+          const cursors: DaughterCursor<TContext>[] = [];
+          collect(cursors, item, current, currentSign, false, earlier);
+          if (cursors.length) mergeDaughterPostings(cursors, current, currentSign, false, combineRule);
+        }
+        requestDaughter(start, end, current, currentSign, item);
+      }
     }
 
     // Both directions see pairs. Keep the first visit, including its order.
@@ -3367,9 +3424,20 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
     if (!deductions && (demand || held.size)) deductions = new Map();
+    const deferred = demand?.defer(signs, sections?.deferred), scope = demand?.stagedScope();
+    const incremental = options.bestOnly && roots && !compare && !deferred && !scope &&
+      !sections && !evidence && stagedRules.size === 1;
+    // Only the complete competition is reusable. The caller still
+    // validates ownership and every outstanding obligation on each visit.
+    if (incremental && closed && closed.extend()) {
+      closed.through = signs.length;
+      return { signs, best: closed.best };
+    }
+    closed = undefined;
     return selectStagedBest(context, grammar, stagedRules, signs, limit, orders,
       ownedSource, projectRootRanks, prefer, sections ?? evidence, forestRelations, options.bestOnly === true, deductions,
-      demand?.defer(signs, sections?.deferred), requireComplete, demand?.stagedScope(),
-      fragmentDomain && (() => fragmentDomain(context, byStart)), roots);
+      deferred, requireComplete, scope,
+      fragmentDomain && (() => fragmentDomain(context, byStart)), roots,
+      incremental && requireComplete ? (best, extend) => { closed = { best, extend, through: signs.length }; } : undefined);
   }
 }

@@ -425,8 +425,11 @@ export function remainingDosePositions(
   source: HpsgSynsem, positions: readonly { synsem: HpsgSynsem; choice?: object }[]
 ): (HpsgSynsem | undefined)[] | undefined {
   const slot = source.cont.clinicalAdjunct?.excludedPosition;
-  if (!slot || positions.some(({ synsem }) => !synsem.head.schedule ||
-      synsem.head.schedule.attachmentClass === "procedure" || synsem.head.schedule.eventAlternatives?.length ||
+  if (!slot || !positions.length || positions.some(({ synsem, choice }) => !synsem.head.schedule ||
+      synsem.head.schedule.attachmentClass === "procedure" ||
+      synsem.head.schedule.eventAlternatives?.length && (choice || positions.length !== 1 ||
+        !synsem.cont.eventSelections?.some(event => event.representation === "schedule" &&
+          event.inheritedAdministration && event.timing?.schedule.eventAlternatives === synsem.head.schedule?.eventAlternatives)) ||
       synsem.valence.temporal?.independentFrequency)) return;
   const counts = new Map<object | undefined, { removed: number; retained: number }>();
   const result = positions.map(({ synsem, choice }) => {
@@ -434,27 +437,65 @@ export function remainingDosePositions(
     const count = counts.get(choice) ?? { removed: 0, retained: 0 };
     counts.set(choice, count);
     const when = schedule.when?.filter(event => slot.when.indexOf(event) < 0);
-    const clocks = schedule.timeOfDay?.filter(clock => !slot.clock ||
-      !clockHourInRange(Number(clock.slice(0, 2)), slot.clock));
+    const clocks = schedule.timeOfDay?.filter(clock => clock !== slot.timeOfDay &&
+      (!slot.clock || !clockHourInRange(Number(clock.slice(0, 2)), slot.clock)));
     const size = (when?.length ?? 0) + (clocks?.length ?? 0);
     count.removed += (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0) - size;
     count.retained += size;
-    if (!size) return;
-    const selected = { ...schedule, when: when?.length ? when : undefined, timeOfDay: clocks?.length ? clocks : undefined };
+    const options = schedule.eventAlternatives?.map(option => {
+      const events = option.when?.filter(event => slot.when.indexOf(event) < 0);
+      const retained = events?.length ?? 0;
+      counts.set(option, { removed: (option.when?.length ?? 0) - retained, retained });
+      return { ...option, when: retained ? events : undefined };
+    });
+    const eventAlternatives = options?.some(option => option.when) ? options : undefined;
+    if (!size && !eventAlternatives) return;
+    const selected = { ...schedule, when: when?.length ? when : undefined, timeOfDay: clocks?.length ? clocks : undefined,
+      ...(options ? { eventAlternatives } : {}) };
+    // A count supplied by the previous Time must account for all positions
+    // in each choice before a single position can be removed.
+    if (positions.length === 1 && schedule.periodUnit === FhirPeriodUnit.Day &&
+        (schedule.frequency !== undefined || schedule.frequencyMax !== undefined)) {
+      const fixed = (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0);
+      if (schedule.period !== 1 || !schedule.frequency || schedule.periodMax !== undefined ||
+          schedule.frequencyMax !== undefined || schedule.frequencyWithinDay ||
+          (schedule.eventAlternatives?.length
+            ? schedule.eventAlternatives.some(option => fixed + (option.when?.length ?? 0) !== schedule.frequency)
+            : fixed !== schedule.frequency)) return;
+      selected.frequency = schedule.frequency - 1;
+      selected.timingCode = undefined;
+    }
     const clinicalAdjunct = { ...synsem.cont.clinicalAdjunct!, excludedPosition: undefined };
     const temporal = synsem.valence.temporal;
     const anchors = temporal?.eventAnchors?.filter(anchor =>
-      anchor.selectedScope === "procedure" || (when?.indexOf(anchor.event) ?? -1) >= 0);
+      anchor.selectedScope === "procedure" || (when?.indexOf(anchor.event) ?? -1) >= 0 ||
+      eventAlternatives?.some(option => (option.when?.indexOf(anchor.event) ?? -1) >= 0));
     const retained = temporal?.clocks?.map(row => row.selectedScope === "procedure" ? row : {
       ...row, values: row.values.filter(value => (clocks?.indexOf(value) ?? -1) >= 0),
       arguments: row.arguments?.filter(argument => argument.normalized &&
         (clocks?.indexOf(argument.normalized) ?? -1) >= 0)
     }).filter(row => row.values.length);
-    return { ...synsem, head: { ...synsem.head, schedule: selected }, cont: { ...synsem.cont, clinicalAdjunct },
+    // Preserve the shared lexical daughters. The selected Time and its
+    // event projection must refer to the very same remaining positions.
+    const eventSelections = schedule.eventAlternatives?.length ? synsem.cont.eventSelections?.map(event =>
+      event.representation === "schedule" && event.timing?.schedule.eventAlternatives === schedule.eventAlternatives
+        ? { ...event, timing: { ...event.timing!, schedule: { ...event.timing!.schedule, eventAlternatives } } }
+        : event) : undefined;
+    return { ...synsem, head: { ...synsem.head, schedule: selected }, cont: { ...synsem.cont, clinicalAdjunct,
+      ...(eventSelections ? { eventSelections } : {}) },
       valence: temporal ? { ...synsem.valence, temporal: { ...temporal, eventAnchors: anchors, clocks: retained } }
         : synsem.valence };
   });
-  for (const count of counts.values()) if (count.removed !== 1 || !count.retained) return;
+  if (positions.length === 1 && !result[0]) return;
+  const common = counts.get(undefined);
+  counts.delete(undefined);
+  if (!counts.size && (common?.removed !== 1 || !common.retained)) return;
+  let includesChoice: boolean | undefined;
+  for (const count of counts.values()) {
+    if (count.removed + (common?.removed ?? 0) !== 1 || !count.retained && !common?.retained) return;
+    if (includesChoice !== undefined && includesChoice !== !!count.retained) return;
+    includesChoice = !!count.retained;
+  }
   return result;
 }
 

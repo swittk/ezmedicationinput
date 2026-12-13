@@ -1835,7 +1835,7 @@ describe("HPSG weekly cadence and exact weekday alternatives", () => {
     expect(result.items[0].fhir.timing?.repeat)
       .toMatchObject({ frequency: 1, period: 1, periodUnit: "wk", dayOfWeek: ["mon", "thu"] });
     expect(result.items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
-    expect(result.items[0].fhir.text).toContain("Monday and Thursday");
+    expect(result.items[0].fhir.text).toBe("Take 1 tablet orally once weekly at 9:00 am on Monday or Thursday.");
     expect(nextDueDoses(result.fhir, {
       from: "2026-10-22T08:00:00+07:00",
       orderedAt: "2026-10-22T08:00:00+07:00",

@@ -200,3 +200,77 @@ it("extends active support without admitting unrelated lexical fragments", () =>
   expect(forest.stats.releasedLeaves).toBe(1);
   expect(forest.output.map(s => s.synsem.head.dose!.value)).toEqual([15]);
 });
+
+function joinRoleLeaves(leaves: HpsgSign[], hold = false) {
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, value] of leaves.entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(value, { created: event, first: event });
+  }
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.hpsg.multi-role",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      stableDaughters: () => true,
+      prepareContinuation: () => hold ? () => false : undefined,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: (_context, leaf) => ({ key: leaf.span.start ? "right" :
+        leaf.synsem.head.dose!.value! < 100 ? "shared" : "other" }),
+      daughterRoles: node => node.key === "right" ? { left: 0, right: 6 } :
+        { left: node.key === "shared" ? 6 : 1, right: 0 },
+      compose: () => ({ key: "mother" })
+    },
+    combine(_context, left, right) {
+      return sign(0, 2, left.synsem.head.dose!.value! + right.synsem.head.dose!.value!, 2);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    leaves, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  if (!hold) forest.all();
+  return forest;
+}
+
+it.each([1, 2, 4, 8, 16, 32])("intersects role masks before examining %i incompatible neighbours", width => {
+  const leaves: HpsgSign[] = [];
+  for (let i = 0; i < width; i++) leaves.push(sign(0, 1, 100 + i, 1));
+  // Matches both roles on the right. Multiple shared bits still give
+  // just one correlated pairing per right daughter.
+  leaves.push(sign(0, 1, 9, 1));
+  for (let i = 0; i < width; i++) leaves.push(sign(1, 2, i, 1));
+  const forest = joinRoleLeaves(leaves);
+  expect(forest.output.map(s => s.synsem.head.dose!.value)).toEqual(Array.from({ length: width }, (_, i) => 9 + i));
+  expect(forest.stats.roleMatches).toBe(width);
+  expect(forest.stats.roleProbes).toBe(2);
+  expect(forest.stats.roleEntries).toBe(3);
+  expect(forest.stats.constructivePairs).toBe(width);
+});
+
+it("reads appended partners after both sides have already requested the split", () => {
+  const left = (n: number) => sign(0, 1, n, 1);
+  const right = (n: number) => sign(1, 2, n, 1);
+  const forest = joinRoleLeaves([
+    left(1), right(10), left(2), right(20), left(101), left(3), right(30)
+  ]);
+  const doses = forest.output.map(s => s.synsem.head.dose!.value!);
+  expect(doses.sort((a, b) => a - b)).toEqual([11, 12, 13, 21, 22, 23, 31, 32, 33]);
+  expect(forest.stats.roleMatches).toBe(9);
+  expect(forest.stats.constructivePairs).toBe(9);
+});
+
+it.each([1, 2, 4, 8, 16, 32, 96])("resumes a single head from %i pending continuations", width => {
+  const leaves = [sign(0, 1, 9, 1)];
+  for (let i = 0; i < width; i++) leaves.push(sign(1, 2, i, 1));
+  const forest = joinRoleLeaves(leaves, true);
+  forest.selectComplete(() => { throw new Error("Unclosed continuation"); }, () => false);
+  expect(forest.stats.continuationDeferrals).toBe(width);
+  const scheduled = forest.stats.queuedConstructions;
+  const taken: HpsgSign[] = [];
+  forest.selectFragments(() => taken.length > 0, (values, i) => taken.push(values[i]));
+  expect(taken.map(s => s.synsem.head.dose!.value)).toEqual([9]);
+  expect(forest.stats.releasedContinuations).toBe(1);
+  expect(forest.stats.queuedConstructions).toBe(scheduled);
+  forest.all();
+  expect(forest.output.map(s => s.synsem.head.dose!.value)).toEqual(Array.from({ length: width }, (_, i) => 9 + i));
+  expect(forest.stats.releasedContinuations).toBe(width);
+  expect(forest.stats.constructivePairs).toBe(width);
+});

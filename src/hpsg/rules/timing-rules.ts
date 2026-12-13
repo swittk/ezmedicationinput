@@ -23,7 +23,6 @@ import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt } from "../le
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
-import { argumentFromConceptDefinition } from "../../instruction-concept-terminology";
 import { lexInput } from "../../lexer/lex";
 import {
   DAY_OF_WEEK_TOKENS,
@@ -161,7 +160,10 @@ import {
 import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
 import { acceptsElidedRepeatDose, listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
-import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import {
+  argumentFromConceptDefinition, medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit,
+  registeredConceptSurfaceState, resolveMedicationInstructionConcept
+} from "../../instruction-concept-terminology";
 import { getDoseUnitKind, normalizeUnit } from "../../unit-lexicon";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../../relation-terminology";
 import lexicalClasses, {
@@ -1302,6 +1304,38 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** Return the complete two-word recurrence shared by its count and adverb. */
+function countedAdverbAt(context: HpsgClauseContext, start: number): HpsgScheduleFeature | undefined {
+  const countToken = context.tokens[start], adverb = context.tokens[start + 1];
+  if (!countToken || !adverb || adverb.countedFrequency ||
+      context.clinicalCache.maximumRangeTokenIndices?.has(countToken.index)) return;
+  const count = FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(countToken)];
+  const period = count !== undefined && mapFrequencyAdverb(normalizeTokenLower(adverb));
+  if (!period) return;
+  const pair = independentCountFrequencyAt(context, start);
+  if (pair?.end === start + 2 && pair.schedule.frequency === count &&
+      pair.schedule.period === 1 && pair.schedule.periodUnit === period &&
+      !pair.schedule.when?.length && !pair.unresolved) return pair.schedule;
+}
+
+/** A multiword caller lexeme can end on a homographic count. In
+ * that reading the next adverb still supplies an independent cadence. */
+function declaredNominalEndsAt(context: HpsgClauseContext, end: number): boolean {
+  if (!context.options?.instructionConceptMap) return false;
+  const tail = context.tokens[end - 1];
+  let canonical = normalizeTokenLower(tail);
+  const limit = end - medicationInstructionConceptSpanLimit(canonical, context.options, "end");
+  for (let start = end - 2; start >= 0 && start >= limit; start--) {
+    const token = context.tokens[start];
+    if (token.kind === LexKind.Separator || !quantityTokenAvailable(context, start)) break;
+    canonical = normalizeTokenLower(token) + " " + canonical;
+    const raw = context.state.input.slice(token.sourceStart, tail.sourceEnd);
+    if (registeredConceptSurfaceState(raw, context.options) === 2 ||
+        raw !== canonical && registeredConceptSurfaceState(canonical, context.options) === 2) return true;
+  }
+  return false;
+}
+
 export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timing", (context, start) => {
     const monthlyOrdinal = monthlyOrdinalWeekdaySign(context, start);
@@ -1384,6 +1418,16 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       followingTimes &&
       FREQUENCY_TIMES_WORDS.has(normalizeTokenLower(followingTimes))
     );
+    // Both timing abbreviations and frequency words can realize an
+    // adverb. A registered nominal ending on the count may take that
+    // adverb independently only if the full explicit cadence survives.
+    const wordFrequency = WORD_FREQUENCIES[lower];
+    if (wordFrequency || descriptor && countCadenceUnit) {
+      const pair = countedAdverbAt(context, countCadenceUnit ? start - 1 : start);
+      const adverb = descriptor ?? wordFrequency;
+      if (pair && (!countCadenceUnit || adverb.frequency !== pair.frequency ||
+          adverb.periodUnit !== pair.periodUnit || !declaredNominalEndsAt(context, start))) return [];
+    }
     if (descriptor && !beginsCadenceFirstFrequency) {
       return [
         lexicalSign({
@@ -1440,7 +1484,6 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         })
       ];
     }
-    const wordFrequency = WORD_FREQUENCIES[lower];
     if (wordFrequency) {
       // A fused occurrence selected as the Repeat's own Time has
       // no period. It cannot also supply a daily frequency to a dose.
@@ -1448,23 +1491,6 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         const frame = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd)?.frame;
         if (frame?.predicate.semanticClass === "repeat" && frame.args.some(arg =>
             isRepeatOccurrence(arg) && arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd)) return [];
-      }
-      // A count and its adjacent frequency adverb supply one
-      // recurrence. Neither the count's implicit daily reading nor
-      // the adverb's default once can split that overt constituent.
-      // Preserve independent words when the pair has no full license.
-      const countStart = countCadenceUnit ? start - 1 : start;
-      const countToken = context.tokens[countStart], periodToken = context.tokens[countStart + 1];
-      if (countToken && periodToken && !periodToken.countedFrequency &&
-          !context.clinicalCache.maximumRangeTokenIndices?.has(countToken.index)) {
-        const count = FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(countToken)];
-        const period = count !== undefined && mapFrequencyAdverb(normalizeTokenLower(periodToken));
-        if (period) {
-          const pair = independentCountFrequencyAt(context, countStart);
-          if (pair?.end === countStart + 2 && pair.schedule.frequency === count &&
-              pair.schedule.period === 1 && pair.schedule.periodUnit === period &&
-              !pair.schedule.when?.length && !pair.unresolved) return [];
-        }
       }
       // A complete counted Event supplies the period. The same
       // count cannot also introduce an implicit daily schedule.
@@ -2136,6 +2162,11 @@ export function maximumBoundHeadRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       return [authoredMaximumConstraint(context, matched, false, ranged.bound)];
     }
+    // A complete medication occurrence limit has its own signed count.
+    // The unresolved quantity head is for a still-open complement.
+    const bound = maximumConstituentAt(context, start, maximum);
+    if (bound?.kind === "occurrence" && bound.occurrenceScope === "medication" &&
+        !bound.period && start + bound.tokens.length === context.limit) return [];
     const tokens = context.tokens.slice(start, maximumCountValueIndex(context, maximum));
     return [lexicalSign({
       type: "instruction-sign", rule: "hpsg.lex.maximum-bound-head", tokens,

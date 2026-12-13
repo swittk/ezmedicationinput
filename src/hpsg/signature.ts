@@ -624,6 +624,8 @@ export interface HpsgClinicalAdjunctFeature {
     range: TextRange;
     text: string;
     when: readonly EventTiming[];
+    /** A complete named clock selects that exact authored position. */
+    timeOfDay?: string;
     clock?: { startHour: number; endHour: number };
   };
   excludedDates?: string[];

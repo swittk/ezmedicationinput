@@ -64,3 +64,21 @@ it("keeps a registered term in the second coordinated position even when it ends
   expect(result.fhir[0].additionalInstruction?.[0].text).toBe("Apply with gauze or cotton once");
   expect(result.fhir[0].timing?.repeat?.frequency).toBe(1);
 });
+
+it.each([["daily", "d"], ["weekly", "wk"], ["monthly", "mo"]] as const)(
+  "retains the explicit count when the independent adverb %s cannot supply it",
+  (adverb, periodUnit) => {
+    const result = parseSig(`Apply to the wound with gauze twice ${adverb}.`, {
+      locale: "en",
+      instructionConceptMap: {
+        gauze: { role: AdviceArgumentRole.Material, code: "base", display: "Gauze" },
+        "gauze twice": { role: AdviceArgumentRole.Material, code: "wrap", display: "Gauze Twice" }
+      }
+    });
+    const dose = result.fhir[0];
+    expect(dose.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit });
+    const graph = parseInstructionGraphExtension(dose.additionalInstruction?.[0].extension)!;
+    expect(graph.actions[0].args[0]).toMatchObject({ conceptId: "base", text: "gauze" });
+    expect(result.meta.leftoverText).toBeUndefined();
+  }
+);

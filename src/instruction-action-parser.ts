@@ -2728,6 +2728,16 @@ function recurringEventAt(
   return { end: extent, args: clocks ? [time, ...clocks.args] : [time] };
 }
 
+/** A complete recurring Event can close the nominal slot before an
+ * indication. An unaccounted suffix can still belong to the nominal. */
+function indicatedAdministrationEvent(
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+): boolean {
+  if (start >= end || !EVERY_INTERVAL_TOKENS.has(key(parts[start]))) return false;
+  const event = recurringEventAt(parts, start, end, input, 0, options, true);
+  return !!event && event.end < end && isExplicitPrnClauseLead(parts, event.end);
+}
+
 /** Reuse the full quantified complement when deciding whether a
  * dose-defining Repeat still has an unresolved nominal. An overt
  * Manner after that Time is a typed adjunct in its own right. */
@@ -5010,6 +5020,14 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const object = objectEnd > c.argumentStart
     ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
     : undefined;
+  // A compound application head can select a locative followed by its
+  // own Time. Only a resolved Site displaces the opaque Object reading.
+  if (c.definition.applicationVerb && !c.amount && time && object && unresolvedObjectArgument(object) &&
+      c.relIndex === c.argumentStart && relationHasSemanticClass(c.relation, "locative")) {
+    const application = DEFAULT_ACTION_ARGUMENT_PARSER(c);
+    if (application.args.some(a => a.role === AdviceArgumentRole.Site && (a.conceptId || a.coding?.code)))
+      return application;
+  }
   if (clockStart !== undefined && object)
     return { args: [object], semanticEnd: objectEnd, ownsFrameRelation: true, tailRelationIndex: -1 };
   // The selected Amount owns this whole nominal. Keep complete registered
@@ -8406,7 +8424,8 @@ export function instructionActionLexicalCandidates(
         // A following cadence is a separate daughter. The abbreviated
         // administered quantity can finish at its own registered punctuation.
         if (definitionCanRepresentPrimaryAdministration(definition) && !heads[end + 1] &&
-            cadenceBoundaryNominalAt({ tokens: parts, options }, end + 1)) { end++; break; }
+            (cadenceBoundaryNominalAt({ tokens: parts, options }, end + 1) ||
+              routeEndAt?.(end + 1, false, definition.verbRouteHint) !== undefined)) { end++; break; }
         // An abbreviated quantity can end a longer direct nominal.
         // The Repeat still licenses its own measured interval across
         // that period, up to the next independent instruction.
@@ -8956,6 +8975,25 @@ export function instructionActionLexicalCandidates(
             end = index;
             break;
           }
+        }
+      }
+      // A timed application with a Site or a self-contained routed Method
+      // is complete before the next conjunct selects its own Amount.
+      if (undosed && definition.applicationVerb && index > argumentStart + 1 &&
+          coordinationConnectorKind(key(parts[index])) === "conjunction" &&
+          medicationAmountAt({ tokens: parts, options, limit: end }, index + 1)?.unit) {
+        const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+          options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+        const args = completed?.frame.args;
+        const timedSite = args?.some(a => a.role === AdviceArgumentRole.Site && (a.conceptId || a.coding?.code)) &&
+          args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === parts[index - 1].sourceEnd);
+        const timedProduct = definition.methodRouteOverride && args?.length &&
+          args.every(a => a.role === AdviceArgumentRole.Time) &&
+          completed?.frame.span.end === parts[index - 1].sourceEnd;
+        if (timedProduct || timedSite && !args?.some(a => a.role === AdviceArgumentRole.Amount)) {
+          completedValence = completed;
+          end = index;
+          break;
         }
       }
       // A complete procedural Site closes before an independently measured
@@ -9532,6 +9570,7 @@ export function instructionActionLexicalCandidates(
         if (routeEnd !== undefined && routeEnd <= end &&
             (routeEnd === end || isExplicitPrnClauseLead(parts, routeEnd) ||
               cadenceBoundaryNominalAt({ tokens: parts, options, limit: end }, routeEnd) ||
+              indicatedAdministrationEvent(parts, routeEnd, end, sourceText, options) ||
               relationHasGrammarFeature(actionArgumentRelation(key(parts[routeEnd])), "accompanimentComplement")) &&
             !resolveMedicationInstructionConcept(canonicalTokenRange(parts, index, routeEnd), options)) {
           if (!nominalBeforeRoute) {
@@ -9548,6 +9587,12 @@ export function instructionActionLexicalCandidates(
             break;
           }
         }
+      }
+      if ((directRoute || primaryAmount?.unit && primaryAmount.end === index) &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          indicatedAdministrationEvent(parts, index, end, sourceText, options)) {
+        end = index;
+        break;
       }
       // An independent indication or point may follow a measured noun.
       // Do not include it in the product, or split a whole registered one.

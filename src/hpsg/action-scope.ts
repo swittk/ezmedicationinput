@@ -181,6 +181,16 @@ export function implicitCoordinationDelimiter(sign: HpsgSign | undefined): boole
     marker.sourceRange.start === links[0].sourceRange.start && marker.sourceRange.end === links[0].sourceRange.end);
 }
 
+/** An administration followed by its indication has closed its direct
+ * Amount slot. A later unbound comparative occurrence count limits that
+ * administration. A preposed indication leaves the slot available. */
+export function indicationBeforeOccurrenceLimit(
+  method: HpsgMethodFeature | undefined, prn: HpsgSynsem["valence"]["prn"], limit: TextRange
+): boolean {
+  return !!(method?.headClass === "administration" && method.sourceRange && prn?.enabled && prn.sourceRange &&
+    method.sourceRange.end <= prn.sourceRange.start && prn.sourceRange.end <= limit.start);
+}
+
 /** A postposed indication cannot use an earlier Amount when Repeat
  * supplies its own dose and a selected cadence, clock or event.
  * A ceiling alone and a relative delay supply no such schedule. */
