@@ -957,4 +957,87 @@ describe("Direct clock intervals and independent amounts", () => {
     }
   });
 
+  it.each([
+    "Take 1 tablet at 8 pm. Do not take 1 tablet on Friday or take 2 tablets daily if dizzy.",
+    "Take 1 tablet at 8 pm. Do not take 1 tablet on Friday or take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet on Friday or take 2 tablets daily if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet on Friday or take 2 tablets if dizzy.",
+    "Take 1 tablet at 8 pm. Do not take 1 tablet on Friday or take 2 tablets on Tuesday if dizzy.",
+    "Take 1 tablet at 8 pm. Do not take 1 tablet on Friday or take 2 tablets at noon if dizzy.",
+    "รับประทาน 1 เม็ด เวลา 20:00 ห้ามรับประทาน 1 เม็ด วันศุกร์ หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ",
+    "รับประทาน 1 เม็ด เวลา 20:00 ห้ามรับประทาน 1 เม็ด วันศุกร์ หรือรับประทาน 2 เม็ด วันละครั้ง ถ้าเวียนศีรษะ",
+    "Take 1 tablet at 20:30 daily. Do not take 1 tablet on Fridays or take 2 tablets on Tuesdays if dizzy.",
+    "Do not take 1 tablet on Fridays or take 2 tablets on Tuesdays if dizzy. Take 1 tablet at 20:30 daily.",
+    "รับประทาน 1 เม็ด เวลา 20:30 ห้ามรับประทาน 1 เม็ด วันศุกร์ หรือรับประทาน 2 เม็ด วันอังคาร ถ้าเวียนศีรษะ",
+    "รับประทาน 1 เม็ด เวลา 20:30 ห้ามรับประทาน 1 เม็ด วันศุกร์ หรือรับประทาน 2 เม็ด วันละครั้ง ถ้าเวียนศีรษะ"
+  ])("keeps the weekday and guard on the negative list in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.asNeeded).toBeUndefined();
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const graph = row.syntax!.instructionGraph!;
+      expect(graph.actions).toMatchObject([{ polarity: "negate" }, { polarity: "negate" }]);
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      expect(graph.actions[0].args.some(arg => arg.role === "time" && arg.normalized === "fri")).toBe(true);
+      expect(graph.actions[1].args.some(arg => arg.role === "amount" && arg.quantity && "value" in arg.quantity && arg.quantity.value === 2)).toBe(true);
+      const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { dizzy: false, "เวียนศีรษะ": false }) };
+      expect(calculateTotalUnits({ ...options, dosage: order }).totalUnits).toBe(7);
+    }
+  });
+
+  it.each([
+    "Do not take 1 tablet on Friday or take 2 tablets daily if dizzy.",
+    "Do not take 1 tablet on Friday or take 2 tablets if dizzy.",
+    "Do not take 1 tablet on Friday or take 2 tablets daily.",
+    "Do not take 1 tablet on Fridays or take 2 tablets daily if dizzy.",
+    "Do not take 1 tablet on Fridays or take 2 tablets on Tuesdays if dizzy.",
+    "Do not take 1 tablet on Fridays or take 2 tablets at noon if dizzy."
+  ])("keeps the prohibition free of treatment alternatives in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule).toBeUndefined();
+      expect(rows[0].amounts).toBeUndefined();
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.actions).toMatchObject([{ polarity: "negate" }, { polarity: "negate" }]);
+      expect(nextDueDoses(order, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 8 pm. Do not take 1 tablet on Friday or take 2 tablets daily.",
+    "Take 1 tablet at 8 pm. Do not take 1 tablet on Friday or take 2 tablets.",
+    "Take 1 tablet at 20:30 daily. Do not take 1 tablet on Fridays or take 2 tablets.",
+    "Take 1 tablet at 20:30 daily. Do not take 1 tablet on Fridays or take 2 tablets daily.",
+    "Take 1 tablet at 20:30 daily. Do not take 1 tablet on Fridays or take 2 tablets on Tuesdays.",
+    "Do not take 1 tablet on Fridays or take 2 tablets. Take 1 tablet at 20:30 daily.",
+    "Do not take 1 tablet on Fridays or take 2 tablets daily. Take 1 tablet at 20:30 daily.",
+    "Do not take 1 tablet on Fridays or take 2 tablets on Tuesdays. Take 1 tablet at 20:30 daily.",
+    "รับประทาน 1 เม็ด เวลา 20:30 ห้ามรับประทาน 1 เม็ด วันศุกร์ หรือรับประทาน 2 เม็ด"
+  ])("applies the first weekday only to its matching dose in %s", source => {
+    for (const order of orders(source)) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].syntax!.instructionGraph!.actions).toMatchObject([
+        { polarity: "negate" }, { polarity: "negate" }
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(6);
+      expect(nextDueDoses(order, query).some(time => time.startsWith("2027-01-08T"))).toBe(false);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 20:30 daily. Do not take 1 tablet on Fridays and take 2 tablets daily.",
+    "Take 1 tablet at 20:30 daily. Do not take 1 tablet on Fridays. Take 2 tablets daily."
+  ])("keeps an independently commanded daily dose in %s", source => {
+    for (const order of orders(source)) {
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(20);
+    }
+  });
+
 });
