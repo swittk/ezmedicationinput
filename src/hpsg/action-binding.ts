@@ -2983,6 +2983,15 @@ export function selectCoordinatedAdministrationComplements(
         locativeGovernor, left, connective, right, ownAmount, rightSite)) {
       discharged.push(argument); continue;
     }
+    // A local weekday can start the provisional Object before a
+    // separately measured Event. Retain it on the first recipient.
+    if (nominal && day && events[0].source.end <= day.start && !nextDay && argument.relation === AdviceRelation.On && !argument.quantity &&
+        span.start === day.start && day.end <= link.start && span.end === rightEvents[0].source.end &&
+        span.end === owner.span.end && unannotatedCoordinatedArgument(argument) &&
+        coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, ranges.concat(day))) {
+      discharged.push(argument);
+      continue;
+    }
     if (nominal && day && weekdayTime && argument.relation === weekdayTime.relation && !argument.quantity &&
         span.start === day.start && span.end > link.end && coordinatedTokensCovered(
           left.tokens, connective.tokens, right.tokens, span, ranges.concat(day))) {
@@ -3041,7 +3050,8 @@ export function selectCoordinatedAdministrationComplements(
     }
     const refined = selectActionArguments(owner, toDrop);
     const args = refined.args.slice();
-    const weekday = weekdayTime && discharged.indexOf(weekdayTime) >= 0 ? day : undefined;
+    const weekday = day && day.end <= link.start && events[0].source.end <= day.start &&
+      (!nextDay || weekdayTime && discharged.indexOf(weekdayTime) >= 0) ? day : undefined;
     for (const argument of actualTime) {
       if (weekday && events.some(e => e.timing!.arguments.indexOf(argument) >= 0 &&
           args.some(a => a.role === AdviceArgumentRole.Time && a.span?.start === e.source.start &&
