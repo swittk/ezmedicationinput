@@ -495,3 +495,37 @@ it.each(["en", "th"])("keeps an earlier weekday local when the next measured dos
     expect(calculateTotalUnits(week).totalUnits).toBe(24);
   }
 });
+
+it.each(["en", "th"])("binds each measured site and cadence to its own condition in %s", locale => {
+  const th = locale === "th";
+  const first = th ? "ถ้าความดันตัวบนต่ำกว่า 90 ให้หยอดตาขวา 1 หยด" :
+    "If SBP < 90, instill 1 drop in the right eye";
+  const second = th ? "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้หยอดตาซ้าย 2 หยด" :
+    "If pulse < 60, instill 2 drops in the left eye";
+  const morning = th ? "ทุกเช้า" : " every morning", evening = th ? "ทุกเย็น" : " every evening";
+  const twice = th ? "วันละ 2 ครั้ง" : " twice daily", once = th ? "วันละครั้ง" : " once daily";
+  const long = th ? " เป็นเวลา 7 วัน" : " for 7 days", short = th ? " เป็นเวลา 3 วัน" : " for 3 days";
+  for (const [a, sep, b, right, left] of [
+    [twice, " ", once, 14, 14],
+    [twice + long, ", ", once + short, 14, 6],
+    [morning + long, "; ", evening + short, 7, 6],
+    ["", " ", "", 0, 0]
+  ] as const) {
+    for (const dosage of views(first + a + sep + second + b, locale)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(r => r.predicate)).toMatchObject([{ name: "sbp" }, { name: th ? "ชีพจร" : "pulse" }]);
+      expect(rows.map(r => r.target?.coding?.[0]?.code)).toEqual(["1290032005", "1290031003"]);
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      const week = { ...query, durationValue: 7, dosage };
+      if (!a) {
+        expect(() => calculateTotalUnits(week)).toThrow(expect.objectContaining({ code: "timing-required" }));
+        continue;
+      }
+      for (const [mask, total] of [0, right, left, right + left].entries()) {
+        const evaluateCondition = (p: MedicationCondition) =>
+          p.kind === "measurement" && Boolean(mask & (p.name === "sbp" ? 1 : 2));
+        expect(calculateTotalUnits({ ...week, evaluateCondition }).totalUnits).toBe(total);
+      }
+    }
+  }
+});

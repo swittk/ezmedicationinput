@@ -46,3 +46,20 @@ it.each([1, 2])("stops before any further resolver call on failure at site %i", 
   await expect(result).rejects.toBe(failure);
   expect(seen).toEqual(["แผล", "แขน"].slice(0, index));
 });
+
+it.each(["sync", "async"])("resolves both guarded sites without a supplied cadence using %s lookup", async kind => {
+  const text = "ถ้าความดันตัวบนต่ำกว่า 90 ให้หยอดตาขวา 1 หยด ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้หยอดตาซ้าย 2 หยด";
+  const seen: string[] = [];
+  const lookup = (request: { text: string, range?: { start: number, end: number } }) => {
+    seen.push(text.slice(request.range!.start, request.range!.end));
+    return { text: request.text, coding: { system: "urn:local:site", code: "site-" + seen.length } };
+  };
+  const p = kind === "sync" ? parseSig(text, { siteCodeResolvers: lookup }) :
+    await parseSigAsync(text, { siteCodeResolvers: async request => lookup(request) });
+  expect(seen).toEqual(["ตาขวา", "ตาซ้าย"]);
+  for (const d of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(d))).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(a => a.target?.coding?.[0]?.code)).toEqual(["site-1", "site-2"]);
+    expect(rows.map(a => a.predicate)).toMatchObject([{ name: "sbp" }, { name: "ชีพจร" }]);
+  }
+});
