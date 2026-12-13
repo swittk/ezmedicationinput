@@ -109,3 +109,34 @@ it("keeps the pulse guard on the last dose after a coded course end and a period
     registerInstructionActionLocaleAdapter(original);
   }
 });
+
+it("keeps the registered lexical requests and each measured group before a relative time", async () => {
+  const original = getInstructionActionLocaleAdapter("th");
+  const source = "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้าและ 2 เม็ดทุกเย็น " +
+    "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 3 เม็ดก่อนนอน " +
+    "ถ้าความดันตัวล่างต่ำกว่า 60 ให้กิน 4 เม็ดตอนเที่ยง";
+  const requests: string[] = [];
+  try {
+    registerInstructionActionLocaleAdapter({
+      ...original,
+      materialQualifier: { ...original.materialQualifier!, compose() { throw new Error("unexpected material"); } },
+      parseConditionPersistence(body) {
+        requests.push(body);
+        return original.parseConditionPersistence(body);
+      }
+    });
+    const result = parseSig(source, { locale: "th" });
+    const order = requests.splice(0);
+    expect(order.length).toBeGreaterThan(0);
+    expect(await parseSigAsync(source, { locale: "th" })).toEqual(result);
+    expect(requests).toEqual(order);
+    for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.predicate)).toMatchObject(
+        ["sbp", "sbp", "ชีพจร", "ความดันตัวล่าง"].map(name => ({ kind: "measurement", name })));
+      expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"], ["HS"], ["NOON"]]);
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+});
