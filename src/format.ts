@@ -1,3 +1,4 @@
+import { extendsInstructionWording } from "./instruction-action-locale-adapter";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { CanonicalMeasure } from "./canonical/course";
 import type { FhirR6PrimitiveElement } from "./types";
@@ -74,7 +75,10 @@ export function methodTextWording(
     const qualified = (label: string) => resolveMedicationInstructionAction(label)?.code !== action.code;
     const selected = getPrimitiveTranslation(method._text, locale, qualified);
     if (selected) return { text: selected };
-    const source = firstTranslationContent(method._text, qualified);
+    // A different language's bare verb is not a qualification. Only
+    // retain a phrase that extends this method's current action head.
+    const source = firstTranslationContent(method._text, label =>
+      extendsInstructionWording(label, method.text!.trim()) && qualified(label));
     if (source) return { text: source, retained: true };
   }
   const text = getPrimitiveTranslation(method._text, locale);
