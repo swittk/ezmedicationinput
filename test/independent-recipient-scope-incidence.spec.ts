@@ -62,13 +62,15 @@ describe("independent closed Site and Time dependencies", () => {
     }
   });
   it.each([
-    { named: "10:00", executes: true },
-    { named: "23:59", executes: false }
-  ])("resolves only the actual signed clock $named in a refactored guarded coordination", ({ named, executes }) => {
+    { boundary: ";", named: "10:00", executes: true },
+    { boundary: ";", named: "23:59", executes: false },
+    { boundary: "", named: "10:00", executes: true },
+    { boundary: "", named: "23:59", executes: false }
+  ])("resolves signed clock $named after optional boundary $boundary", ({ boundary, named, executes }) => {
     const clocks = ["06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00"];
     const body = clocks.map((clock, i) => (i ? i % 2 ? " or " : " and " : "") +
       "instill " + (i % 4 + 1) + (i % 4 ? " drops" : " drop") + " in both eyes at " + clock).join("");
-    const parsed = parseSig(body + "; if eye pain, omit the right eye at " + named + ".", { locale: "en" });
+    const parsed = parseSig(body + boundary + " if eye pain, omit the right eye at " + named + ".", { locale: "en" });
     expect(parsed.meta.leftoverText).toBeFalsy();
     expect(parsed.warnings.some(warning => warning.includes("Unresolved medication-condition target"))).toBe(!executes);
     for (const course of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
