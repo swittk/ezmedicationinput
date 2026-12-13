@@ -140,3 +140,28 @@ it("keeps the registered lexical requests and each measured group before a relat
     registerInstructionActionLocaleAdapter(original);
   }
 });
+
+it.each(["and", "or"])("keeps signed weekdays under a registered condition provider with %s", async word => {
+  const original = getInstructionActionLocaleAdapter("en");
+  const text = "If SBP < 90, take 1 tablet every morning on Wednesdays " + word +
+    " 3 tablets every evening on Saturdays, If pulse < 60, take 2 tablets every morning on Wednesdays";
+  const expected = parseSig(text, { locale: "en" });
+  const requests: string[] = [];
+  try {
+    registerInstructionActionLocaleAdapter({
+      ...original,
+      parseConditionPersistence(body) {
+        requests.push(body);
+        return original.parseConditionPersistence(body);
+      }
+    });
+    const result = parseSig(text, { locale: "en" });
+    const order = requests.splice(0);
+    expect(order.length).toBeGreaterThan(0);
+    expect(result).toEqual(expected);
+    expect(await parseSigAsync(text, { locale: "en" })).toEqual(expected);
+    expect(requests).toEqual(order);
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+});
