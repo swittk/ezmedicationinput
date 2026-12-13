@@ -375,3 +375,22 @@ it("keeps a direct procedure's day index separate from dose quantity under an ov
       .toThrowError(expect.objectContaining({ code: "missing-dose" }));
   }
 });
+
+it.each([
+  ["Day 4 onwards, take 1 tablet daily", "en", 4, 10],
+  ["On day 4 and onward take 1 tablet daily", "en", 4, 10],
+  ["From week 2 onward take 1 tablet daily", "en", 8, 10],
+  ["วันที่ 4 เป็นต้นไป รับประทานครั้งละ 1 เม็ด วันละครั้ง", "th", 4, 10],
+  ["Day 4 onward take 1 tablet daily for 3 days", "en", 4, 3],
+  ["On day 4 take 1 tablet daily", "en", 4, 1]
+] as const)("keeps an indexed onset distinct from its duration in %s", (source, locale, first, count) => {
+  const parsed = parseSig(source, { locale });
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const q = { ...query, durationValue: first + 9, limit: 12 };
+    const due = nextDueDosesDetailed(dosage, q);
+    expect(Number(due[0].time.slice(8, 10))).toBe(first);
+    expect(due).toHaveLength(count === 10 ? 12 : count);
+    expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(count);
+  }
+});
