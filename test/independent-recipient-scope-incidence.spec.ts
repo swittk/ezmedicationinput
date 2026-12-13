@@ -6,6 +6,32 @@ describe("independent closed Site and Time dependencies", () => {
     "and instill 3 drops in both eyes at 10:00 or instill 4 drops in both eyes at 12:00";
   const right = "if eye pain, omit the right eye at 08:00";
   const left = "if irritation, omit the left eye at 12:00";
+  it("retains the exact authored times, amounts and nested alternatives in a long measured coordination", () => {
+    const times = Array.from({ length: 12 }, (_, i) => String(i + 6).padStart(2, "0") + ":00");
+    const commands = times.map((clock, index) => {
+      const amount = index % 4 + 1;
+      return (index ? index % 2 ? " or " : " and " : "") +
+        "instill " + amount + (amount === 1 ? " drop" : " drops") + " in both eyes at " + clock;
+    });
+    const parsed = parseSig(commands.join("") + ".", { locale: "en" });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const canonical = parsed.meta.canonical.course!;
+    const rows = canonical.stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts[0].quantity.value)).toEqual(times.map((_, i) => i % 4 + 1));
+    expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual(times.map(clock => [clock + ":00"]));
+    expect(rows.some(row => row.choice?.nested)).toBe(true);
+    const membership = (plan: typeof canonical) => plan.stages.flatMap(stage => stage.administrations.map(row => {
+      const path = [];
+      for (let choice = row.choice; choice; choice = choice.nested)
+        path.push([choice.groupId, choice.branchId, choice.selectionBehavior ?? "exactly-one"]);
+      return [row.schedule?.recurrence?.clocks, row.amounts[0].quantity.value, path];
+    }));
+    for (const roundTrip of [importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      expect(membership(roundTrip)).toEqual(membership(canonical));
+    }
+  });
   it.each([[right, left], [left, right]])("keeps both actual restrictions without redistributing them", (first, second) => {
     const parsed = parseSig(body + "; " + first + "; " + second + ".", { locale: "en" });
     expect(parsed.warnings).toEqual([]);
