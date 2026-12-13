@@ -105,24 +105,52 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const nodes: ConstraintNode[] = [];
     const byStart: (ConstraintNode[] | undefined)[] = new Array<ConstraintNode[] | undefined>(spanStride);
     const byEnd: (ConstraintNode[] | undefined)[] = new Array<ConstraintNode[] | undefined>(spanStride);
-    const cellsBySpan: (Map<string, ConstraintNode> | undefined)[] | undefined =
-      limit <= 256 ? new Array<Map<string, ConstraintNode> | undefined>(spanStride * spanStride) : undefined;
-    const cellsBySpanMap = cellsBySpan ? undefined : new Map<number, Map<string, ConstraintNode>>();
+    // Adaptive cell storage: use array for small constraint sets (≤10 entries),
+    // convert to Map for larger sets to avoid Map allocation/lookup overhead.
+    const CELL_ARRAY_THRESHOLD = 10;
+    type CellEntry = { key: string; node: ConstraintNode };
+    type CellStore = CellEntry[] | Map<string, ConstraintNode>;
+    const cellsBySpan: (CellStore | undefined)[] | undefined =
+      limit <= 256 ? new Array<CellStore | undefined>(spanStride * spanStride) : undefined;
+    const cellsBySpanMap = cellsBySpan ? undefined : new Map<number, CellStore>();
     const leaves: ConstraintNode[] = [];
     const getCell = (start: number, end: number, activeKey: string): ConstraintNode | undefined => {
       const span = start * spanStride + end;
-      const map = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
-      return map?.get(activeKey);
+      const store = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
+      if (!store) return undefined;
+      if (Array.isArray(store)) {
+        for (const entry of store) if (entry.key === activeKey) return entry.node;
+        return undefined;
+      }
+      return store.get(activeKey);
     };
     const setCell = (start: number, end: number, activeKey: string, node: ConstraintNode): void => {
       const span = start * spanStride + end;
-      let map = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
-      if (!map) {
-        map = new Map<string, ConstraintNode>();
-        if (cellsBySpan) cellsBySpan[span] = map;
-        else cellsBySpanMap!.set(span, map);
+      let store = cellsBySpan ? cellsBySpan[span] : cellsBySpanMap!.get(span);
+      if (!store) {
+        store = [];
+        if (cellsBySpan) cellsBySpan[span] = store;
+        else cellsBySpanMap!.set(span, store);
       }
-      map.set(activeKey, node);
+      if (Array.isArray(store)) {
+        // Check if key already exists (update)
+        for (const entry of store) {
+          if (entry.key === activeKey) {
+            entry.node = node;
+            return;
+          }
+        }
+        store.push({ key: activeKey, node });
+        // Convert to Map if threshold exceeded
+        if (store.length > CELL_ARRAY_THRESHOLD) {
+          const map = new Map<string, ConstraintNode>();
+          for (const entry of store) map.set(entry.key, entry.node);
+          if (cellsBySpan) cellsBySpan[span] = map;
+          else cellsBySpanMap!.set(span, map);
+        }
+      } else {
+        store.set(activeKey, node);
+      }
     };
     const index = (node: ConstraintNode) => {
       nodes.push(node); (byStart[node.start] ??= []).push(node); (byEnd[node.end] ??= []).push(node);

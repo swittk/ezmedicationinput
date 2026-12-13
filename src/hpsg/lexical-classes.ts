@@ -731,12 +731,17 @@ export const DURATION_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeatur
 /** Temporal quantity governors bound their own nominal, independently of course admission. */
 export const DURATION_ARGUMENT_LEAD_TOKENS = getAdviceRelationCanonicalSetByGrammarFeature("includeDuration");
 
+// Pre-compiled regex patterns to avoid allocation on each call
+const COMPACT_FREQUENCY_RE = /^([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?x\/([^\s/]+)$/iu;
+const COMPACT_INTERVAL_RE = /^q([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?([a-z]+)$/iu;
+const COMPACT_DURATION_RE = /^([a-z]+)([0-9]+(?:\.[0-9]+)?)([a-z]+)$/u;
+
 /** Compact count-per-period notation, distinct from a compound dose unit.
  * Canonical lexer aliases and the schedule rule use this same lexical fact. */
 export function compactFrequencyParts(surface: string): {
   frequency: number; frequencyMax?: number; unitSurface: string;
 } | undefined {
-  const match = /^([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?x\/([^\s/]+)$/iu.exec(surface);
+  const match = COMPACT_FREQUENCY_RE.exec(surface);
   const unitSurface = match?.[3].toLowerCase();
   return match && unitSurface && INTERVAL_UNIT_TOKENS_DATA.has(unitSurface) ? {
     frequency: Number(match[1]),
@@ -751,7 +756,7 @@ export function compactIntervalParts(surface: string): {
   periodMax?: number;
   unitSurface: string;
 } | undefined {
-  const match = /^q([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?([a-z]+)$/iu.exec(surface);
+  const match = COMPACT_INTERVAL_RE.exec(surface);
   return match ? {
     period: Number(match[1]),
     ...(match[2] === undefined ? {} : { periodMax: Number(match[2]) }),
@@ -766,7 +771,7 @@ export function compactDurationParts(surface: string): {
   value: number;
   unitSurface: string;
 } | undefined {
-  const match = surface.toLowerCase().match(/^([a-z]+)([0-9]+(?:\.[0-9]+)?)([a-z]+)$/u);
+  const match = surface.toLowerCase().match(COMPACT_DURATION_RE);
   if (!match || !DURATION_LEAD_TOKENS.has(match[1])) return undefined;
   const value = Number(match[2]);
   return Number.isFinite(value) && value > 0
