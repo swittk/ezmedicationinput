@@ -236,3 +236,29 @@ it.each([
     }
   }
 }, 30000);
+
+it.each([
+  ["If SBP < 90, take 1 tablet every morning and 2 tablets every evening",
+    "If pulse < 60, take 3 tablets at noon and 4 tablets at bedtime", "sbp", "pulse", false],
+  ["If pulse < 60, take 1 tablet every morning or take 2 tablets every evening",
+    "If SBP < 90, take 3 tablets at noon and take 4 tablets at bedtime", "pulse", "sbp", true]
+] as const)("closes all positions under their own measurement in %s", (first, second, a, b, alternative) => {
+  for (const delimiter of [" ", ", ", ". ", "; "]) for (const dosage of views(first + delimiter + second, "en")) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(r => r.predicate)).toMatchObject([a, a, b, b].map(name => ({ kind: "measurement", name })));
+    expect(rows.map(r => r.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"], ["NOON"], ["HS"]]);
+    expect(rows.map(r => !!r.choice)).toEqual([alternative, alternative, false, false]);
+    for (const index of alternative ? [0, 1] : [0]) {
+      const choice = rows[index].choice;
+      const alternativeChoices = choice ? { [choice.groupId]: choice.branchId } : undefined;
+      for (const active of [a, b, "both", "neither"]) {
+        const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" &&
+          (active === "both" || active === p.name);
+        const total = (active === a || active === "both" ? (alternative ? index + 1 : 3) : 0) +
+          (active === b || active === "both" ? 7 : 0);
+        expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, alternativeChoices,
+          eventClock: { ...query.eventClock, NOON: "12:00", HS: "22:00" } }).totalUnits).toBe(total);
+      }
+    }
+  }
+});
