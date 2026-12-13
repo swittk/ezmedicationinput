@@ -131,6 +131,24 @@ current reader accepts both that encoding and the older package comparator
 child. Older package readers may not recover `~` from a new export; this is not
 a guarantee that an older reader can interpret every newer extension encoding.
 
+A saved withholding target for a measured dose at a weekday clock or
+relative to a clock uses the existing unresolved-allocation modifier.
+The modifier carries `allocationUnresolved` and `incompleteClockWindow`
+set to true. Its `clockRestriction` child has `version` code `1` and a
+single `target` child containing the complete selector, including the
+dose, clock, any weekday or condition, and any other affected members.
+An exact time selects that scheduled time. Before and after exclude
+the boundary. A measured displacement selects only the displaced time.
+
+The current reader also accepts the earlier direct target fields.
+It leaves an unsupported version or an incomplete selector unresolved.
+Readers that honor the unresolved-window flag but lack the versioned
+selector refuse scheduling and supply for the new encoding. Enable
+execution only on readers that support the restrictions in the saved
+record. Earlier readers can miss a restriction in the older direct
+encoding. If a record has already lost the clock or governor, recover
+the original directions and parse them with a current reader.
+
 A phase beginning on the day after the preceding phase uses an application-owned
 `step.start.contextCode`: system
 `urn:ezmedicationinput:CodeSystem:course-phase-event`, code
