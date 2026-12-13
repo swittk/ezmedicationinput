@@ -14812,10 +14812,15 @@ function extendCore(
     // complement after attachment, while genuinely shared Times remain open.
     if (index === edge && edge > 0 && distribute && event?.timing?.schedule.activityTiming?.length &&
         event.representation === "instruction" && selected.synsem.head.schedule?.attachmentClass === "procedure") {
-      const local = selected.synsem.cont.eventSelections?.[0];
-      if (local?.owner && local.representation === "instruction" && local.timing === event.timing &&
-          local.daughters === event.daughters && local.arguments?.[0]?.role === AdviceArgumentRole.Activity &&
-          nestedProcedureTiming(selected.synsem, local.owner)) {
+      // Earlier procedural complements can precede this Activity in
+      // the same member. Follow the actual event, then its local owner.
+      const local = selected.synsem.cont.eventSelections?.find(value =>
+        value.timing === event.timing && value.daughters === event.daughters);
+      if (local?.owner && local.representation === "instruction" &&
+          local.arguments?.[0]?.role === AdviceArgumentRole.Activity &&
+          (nestedProcedureTiming(selected.synsem, local.owner) ||
+            selected.synsem.valence.temporal?.constraints?.some(c =>
+              c.selectedScope === "procedure" && c.owner === local.owner))) {
         for (let prior = 0; prior < edge; prior++) {
           if (members[prior] === value.members[prior]) continue;
           for (const inherited of members[prior].synsem.cont.eventSelections ?? [])

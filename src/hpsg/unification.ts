@@ -4349,11 +4349,19 @@ function selectedActionCalendarDaughters(
 ): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
   const bind = (targetSign: HpsgSign, calendarSign: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem) => {
     let constraints = calendar.valence.temporal?.constraints;
-    // A leading indexed period selects the adjacent procedure. Its
-    // single Time cannot also bound the preceding preparation.
-    const period = constraints?.length === 1 && constraints[0].value.treatmentStartOffsetDays !== undefined &&
+    // A leading position or interval selects the adjacent procedure.
+    // Its single Time cannot also bound the preceding preparation.
+    const period = constraints?.length === 1 && (constraints[0].value.treatmentStartOffsetDays !== undefined ||
+      constraints[0].value.relativeAdministrationInterval) &&
       !constraints[0].owner && calendar.head.schedule?.attachmentClass === "procedure" ? constraints[0] : undefined;
     if (period) {
+      // A leftward Event can still combine with its own lexical head
+      // before the right-hand duration argument is discharged. Keep
+      // the interval pending through both orders of that attachment.
+      if (period.value.relativeAdministrationInterval && targetSign.span.end === calendarSign.span.start &&
+          (target.cont.eventSelections?.length && !target.valence.instructionActions?.length ||
+           calendar.cont.eventSelections?.length && target.valence.instructionActions?.length))
+        return undefined;
       const source = context.sourceText, action = target.valence.instructionActions?.[0], arg = period.argument;
       if (!source || !arg || !action || target.valence.instructionActions?.length !== 1 || target.head.dose ||
           !(target.head.method?.procedureHead && target.valence.site?.actionOwner === action ||

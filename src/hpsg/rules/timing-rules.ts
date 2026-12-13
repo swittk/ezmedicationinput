@@ -2228,8 +2228,36 @@ function relativeAdministrationIntervalSign(
   const minutes = fixedIntervalMinutes(duration.value, duration.unit);
   const civilMonth = duration.unit === FhirPeriodUnit.Month && Number.isInteger(duration.value) && duration.value > 0;
   if (minutes === undefined && !civilMonth) return undefined;
+  const measure = { value: duration.value, unit: duration.unit };
+  if (!treatmentOrigin && relation === AdviceRelation.After && duration.end < context.limit) {
+    // The elapsed phrase can be the local argument of an adjacent
+    // procedure. The whole phrase, including its governor, belongs
+    // to that action. Only its measure belongs to the Duration.
+    const next = context.tokens[duration.end];
+    const comma = LIST_SEPARATORS.has(normalizeTokenLower(next));
+    const at = duration.end + (comma ? 1 : 0);
+    const token = at < context.limit && context.tokens[at];
+    const action = token && selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
+    const members = comma ? tokensAvailable(context, start, at - start) : tokens;
+    if (token && action && members && action.definition?.administrationMethod &&
+        action.frame.span.start === token.sourceStart && action.frame.args.every(a => !a.relation) &&
+        periodProcedureAt(context, at, action)) {
+      const sourceRange = { start: tokens[0].sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+      const span = { start: context.tokens[durationStart].sourceStart, end: sourceRange.end };
+      const argument: AdviceArgument = { role: AdviceArgumentRole.Duration, relation, span,
+        text: context.state.input.slice(span.start, span.end), quantity: measure,
+        normalized: String(measure.value) + " " + measure.unit };
+      const value = { relativeAdministrationInterval: measure, sourceRanges: [sourceRange] };
+      return lexicalSign({
+        type: "schedule-sign", rule: "hpsg.lex.schedule.procedureInterval", tokens: members,
+        synsem: { head: { schedule: { sourceRanges: [sourceRange], attachmentClass: "procedure" } },
+          valence: { temporal: { constraints: [{ value, sourceRange, argument }] } },
+          cont: { clauseKind: "administration" } }, score: 52 + members.length
+      });
+    }
+  }
   const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
-    relativeAdministrationInterval: { value: duration.value, unit: duration.unit },
+    relativeAdministrationInterval: measure,
     ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };
   return lexicalSign({
     type: "schedule-sign",

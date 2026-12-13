@@ -1333,6 +1333,28 @@ function completesRecipientTime(s: HpsgSynsem, other: HpsgSynsem): boolean {
     source.start === range.start && source.end === range.end)) && equalStructuredValues(shared, partial);
 }
 
+/** A final verbal daughter of a coordinated Activity can also head its
+ * own selected Site. Keep both analyses available for event composition.
+ * At equal coverage, prefer the Method which actually owns that Site. */
+function ownsActivitySite(sign: HpsgSynsem, other: HpsgSynsem): boolean {
+  const site = sign.valence.site, orphan = other.valence.site;
+  if (!site?.actionOwner || !orphan?.range || orphan.actionOwner || orphan.administrationOwner ||
+      !site.locativeGovernor || site.locativeGovernor !== orphan.locativeGovernor ||
+      site.range?.start !== orphan.range.start || site.range.end !== orphan.range.end ||
+      site.text !== orphan.text || !other.cont.eventSelections) return false;
+  const method = sign.head.method, range = method?.sourceRange;
+  if (!method || !range || !selectedActionOwnsMethod(site.actionOwner, method) ||
+      site.actionOwner.span.start !== range.start || site.actionOwner.span.end < site.range.end) return false;
+  for (const event of other.cont.eventSelections) {
+    if (event.kind !== "coordination" || event.source.end !== range.end) continue;
+    const last = event.daughters[event.daughters.length - 1];
+    if (last?.bare && last.nominal.siteValence === "action" && last.nominal.specificity !== 4 &&
+        last.nominal.end === event.end && (last.relation === AdviceRelation.Before ||
+          last.relation === AdviceRelation.After)) return true;
+  }
+  return false;
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
   preferWholeActionProgram = false
@@ -1355,6 +1377,8 @@ function isBetterSign(
   if (candidateSpan !== bestSpan) {
     return candidateSpan > bestSpan;
   }
+  if (ownsActivitySite(candidate.synsem, best.synsem)) return true;
+  if (ownsActivitySite(best.synsem, candidate.synsem)) return false;
   if (ownsFrontedCalendar(candidate.synsem, best.synsem)) return true;
   if (ownsFrontedCalendar(best.synsem, candidate.synsem)) return false;
   if (selectsPreparationActivity(candidate, best.synsem)) return true;
