@@ -66,7 +66,7 @@ import {
   durationNominalAt,
   timingLexicalRule
 } from "./rules/timing-rules";
-import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
+import { coordinatedIndication, prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
 import {
   instructionLexicalRule,
   negativeSiteEllipsisLexicalRule,
@@ -10940,6 +10940,10 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
+    if (right.type === "head-marker-phrase" && (left.type === "prn-sign" || left.type === "medication-guard-phrase")) {
+      const indication = coordinatedIndication(context, left, right);
+      if (indication) return indication;
+    }
     if (right.synsem.valence.instructionCondition && left.synsem.valence.instructionActions?.length &&
         crossesGuardedAction(context, left, right)) return undefined;
     // A declared compound route owns its complete lexical span in every

@@ -15,7 +15,7 @@ import {
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { instructionConditionDaughter, intrinsicConditionCandidatesAt, selectedNeedOperand } from "../constructions";
+import { instructionConditionDaughter, intrinsicConditionCandidatesAt, selectedNeedOperand, indicationMother } from "../constructions";
 import { combineSignFeatureStructures } from "../feature-structure";
 import {
   normalizeSymptomKey,
@@ -1537,4 +1537,41 @@ export function prnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     return daughters;
   });
+}
+
+/** A repeated PRN head owns a separate nominal. A conjunction requires
+ * both findings, while a disjunction licenses either one. The ordinary
+ * disjunction rule already handles unconditional alternatives. */
+export function coordinatedIndication(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign) {
+  const edge = right.synsem.cont.coordinationMarker, end = right.span.end;
+  if (!edge?.sourceRange || edge.implicit || !left.span.start || left.span.end !== right.span.start ||
+      right.construction?.leftType !== "connector-sign" || right.construction.rightType !== left.type ||
+      left.warnings?.length || right.warnings?.length || left.synsem.nonlocal?.scopeRequirements?.length ||
+      right.synsem.nonlocal?.scopeRequirements?.length || right.tokens.length < 2 ||
+      edge.sourceRange.start !== right.tokens[0].sourceStart || edge.sourceRange.end !== right.tokens[0].sourceEnd) return;
+  // A subsequent command could select this second condition itself.
+  if (end !== context.limit && !(end + 1 === context.limit && isPunctuation(normalizeTokenLower(context.tokens[end])))) return;
+  const first = left.synsem.valence, last = right.synsem.valence;
+  const a = first.instructionCondition?.prnReading ?? first.prn, b = last.instructionCondition?.prnReading ?? last.prn;
+  const all = edge.coordination === "conjunction";
+  if (!a?.reasonText || !b?.reasonText || !a.lookupRequest?.range || !b.lookupRequest?.range ||
+      a.reasons?.length !== 1 || b.reasons?.length !== 1 || a.conditional !== b.conditional || !a.conditional && !all ||
+      a.reasons[0].conjuncts || b.reasons[0].conjuncts || a.triggerPhase || b.triggerPhase ||
+      a.observedFrequency || b.observedFrequency || a.lookupRequest.isProbe || b.lookupRequest.isProbe ||
+      a.sourceRange?.start !== left.tokens[0].sourceStart || a.sourceRange.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
+      b.sourceRange?.start !== right.tokens[1].sourceStart || b.sourceRange.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
+      a.lookupRequest.range.end !== a.sourceRange.end || b.lookupRequest.range.end !== b.sourceRange.end ||
+      coordinationConnectorKind(normalizeTokenLower(context.tokens[left.span.start - 1])) !== "unknown" ||
+      !isKnownPrnReasonText(context, a.reasonText) || !isKnownPrnReasonText(context, b.reasonText)) return;
+  const from = a.lookupRequest.range.start, to = b.lookupRequest.range.end;
+  const text = context.state.input.slice(from, to);
+  const tokens = left.tokens.filter(t => t.sourceStart >= from).concat(right.tokens);
+  const joint = createPrnReasonRequest(context, text, tokens).request;
+  return indicationMother(left, right, {
+    enabled: true, sourceRange: { start: a.sourceRange.start, end: to }, conditional: a.conditional, reasonText: text,
+    reasons: all ? [{ text, lookupRequest: joint, conjuncts: [a.lookupRequest, b.lookupRequest] }] : [a.reasons[0], b.reasons[0]],
+    lookupRequest: joint, lookupRequests: all ? [joint] : [a.lookupRequest, b.lookupRequest],
+    instructionArguments: a.instructionArguments && b.instructionArguments
+      ? [...a.instructionArguments, ...b.instructionArguments] : undefined
+  }, all ? "all" : "any");
 }

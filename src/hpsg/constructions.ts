@@ -805,7 +805,7 @@ function guardMother(
   return { type, synsem, fs, tokens,
     span: { start: Math.min(left.span.start, right.span.start), end: Math.max(left.span.end, right.span.end) },
     construction: { kind: type === "head-adjunct-phrase" ? "head-adjunct" :
-        type === "guard-predicate-phrase" ? "coordination" :
+        type === "guard-predicate-phrase" || type === "coordination-phrase" ? "coordination" :
         type === "guard-coordination-tail" || type === "guard-negation-phrase" ? "head-complement" : "head-marker",
       operation: "unify", headSide, leftType: left.type, rightType: right.type },
     consumedTokenIndices,
@@ -841,6 +841,30 @@ const GUARD_NEGATED_PREDICATE: HpsgPhraseRule<GuardConstituentContext> = {
     }, this.id, "left");
   }
 };
+
+/** A marked second indication contributes its own selected lexical
+ * predicate and scope. The administration still needs to select the pair. */
+export function indicationMother(left: HpsgSign, right: HpsgSign,
+  prn: NonNullable<HpsgSynsem["valence"]["prn"]>, operator: "all" | "any") {
+  const a = left.synsem.valence.instructionCondition, b = right.synsem.valence.instructionCondition;
+  if (!a && !b && !prn.conditional) return guardMother(left, right, "coordination-phrase",
+    { head: {}, valence: { prn }, cont: { clauseKind: "administration" } }, "hpsg.cx.prn.coordination");
+  if (!prn.conditional || !prn.lookupRequest?.range || !a?.predicate || !b?.predicate || a.clinicalGuard || b.clinicalGuard ||
+      a.restrictive || b.restrictive || a.alternative || b.alternative || a.predicateTiming || b.predicateTiming ||
+      a.relation !== b.relation || a.relation === AdviceRelation.Unless || !a.prnExpression || !b.prnExpression ||
+      a.clinicalCondition?.kind !== "state" || !a.clinicalCondition.expected || !a.clinicalCondition.finding ||
+      b.clinicalCondition?.kind !== "state" || !b.clinicalCondition.expected || !b.clinicalCondition.finding) return;
+  const instructionCondition: HpsgInstructionConditionDaughter = {
+    relation: a.relation, text: prn.lookupRequest.inputText.slice(a.sourceStart, b.sourceEnd),
+    sourceStart: a.sourceStart, sourceEnd: b.sourceEnd,
+    predicate: { operator, operands: [a.predicate, b.predicate], text: prn.reasonText, span: prn.lookupRequest.range },
+    clinicalCondition: { kind: operator, conditions: [a.clinicalCondition, b.clinicalCondition] },
+    prnExpression: { kind: "coordination", operator, parts: [a.prnExpression, b.prnExpression] },
+    prnReading: prn
+  };
+  return guardMother(left, right, "coordination-phrase",
+    { head: {}, valence: { instructionCondition }, cont: {} }, "hpsg.cx.prn.coordination");
+}
 
 // A selected condition can also be the final need of an earlier
 // administration. Retain its actual constituent for that reading.
