@@ -4217,20 +4217,27 @@ function recurringAmount(synsem: HpsgSynsem, amount: TextRange, end: number): bo
 /** A lexical treatment index starts its own constituent. An onset relative
  * to another occurrence (NEXT) has a different, still open origin. */
 function frontedTreatmentIndex(sign: HpsgSign): TextRange | undefined {
+  return treatmentIndexAtEdge(sign, "start");
+}
+function treatmentIndexAtEdge(sign: HpsgSign, edge: "start" | "end"): TextRange | undefined {
   const temporal = sign.synsem.valence.temporal, schedule = sign.synsem.head.schedule;
   if (!temporal?.independentPhaseOrigin || temporal.dayOnset ||
       schedule?.phaseStartReference !== "treatment-day-start" ||
       !schedule.treatmentStartOffsetDays || schedule.treatmentStartOffsetDays < 0) return undefined;
   // Compound schedules pool their Course and Clock ranges. Only the
-  // actual phase-origin proof can place this index at the left edge.
-  const first = sign.tokens[0];
+  // actual phase-origin proof can place this index at either edge.
+  const front = edge === "start";
+  const outer = sign.tokens[front ? 0 : sign.tokens.length - 1];
   for (const evidence of sign.evidence) {
-    if (evidence.tokenIndices[0] !== first.index ||
-        (evidence.scheduleFields?.indexOf("phaseStartReference") ?? -1) < 0) continue;
-    const end = evidence.tokenIndices[evidence.tokenIndices.length - 1];
-    for (const token of sign.tokens) if (token.index === end)
+    const indices = evidence.tokenIndices;
+    if (indices[front ? 0 : indices.length - 1] !== outer.index ||
+        (evidence.scheduleFields?.indexOf("phaseStartReference") ?? -1) < 0 ||
+        !front && (evidence.scheduleFields?.indexOf("duration") ?? -1) >= 0) continue;
+    const inner = indices[front ? indices.length - 1 : 0];
+    for (const token of sign.tokens) if (token.index === inner)
       for (const range of schedule.sourceRanges ?? [])
-        if (range.start === first.sourceStart && range.end === token.sourceEnd) return range;
+        if (range.start === (front ? outer : token).sourceStart &&
+            range.end === (front ? token : outer).sourceEnd) return range;
   }
   return undefined;
 }
@@ -5112,6 +5119,15 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   const group = second.tokens[0].parenthesis;
   if (group && group.previousEnd === sourceRange(first).end && group.start === to.start &&
       qualifiedRestatement(first, second, to, group.end)) return false;
+  // An onset between two independently timed, measured commands
+  // opens the second phase. A bound with its own duration can still
+  // close the preceding course. Only the unmarked join is at issue.
+  if (first.synsem.valence.temporal?.independentPhaseOrigin && independentlyTimed(first) && independentlyTimed(second) &&
+      measuredAdministrationOwner(first.synsem) && measuredAdministrationOwner(second.synsem) &&
+      second.synsem.head.method?.sourceRange?.start === sourceRange(second).start) {
+    const origin = treatmentIndexAtEdge(first, "end");
+    if (origin && from.end <= origin.start) return false;
+  }
   // Do not split an open civil AFTER from the recurring Amount it fronts.
   // The first administration already has its own cadence. A bound offset
   // inside its Action, or an elapsed single point, has no such open edge.
