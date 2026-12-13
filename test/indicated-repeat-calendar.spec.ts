@@ -252,3 +252,59 @@ it.each([[false, false], [true, false], [true, true]])(
     }
   }
 );
+
+it.each([
+  ["2 blood tests", "from week 2", "if vomiting"],
+  ["2 blood tests", "from day 2", "if needed"],
+  ["2 blood tests", "from 2 January 2027", "if vomiting"],
+  ["the dose", "from day 2", "if vomiting"]
+])("keeps the course on repeat %s twice daily %s for 3 days %s", (object, origin, predicate) => {
+  const source = lead + "repeat " + object + " twice daily " + origin + " for 3 days " + predicate;
+  for (const dosage of views(source)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(stage => stage.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0], graph = row.syntax!.instructionGraph!;
+    expect(row.amounts?.[0].quantity?.value).toBe(1);
+    expect(row.asNeeded).toBeFalsy();
+    expect(graph.actions[0].args).toMatchObject([
+      { role: "object", text: object }, { role: "time", coding: { code: "BID" } },
+      { role: "time", text: origin }, { role: "duration", quantity: { value: 3, unit: "d" } }
+    ]);
+    expect(graph.relations?.find(r => r.kind === "if")?.toActionIndex).toBe(0);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain(predicate);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (object === "the dose") expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it.each([false, true])("keeps the guarded calendar on a registered procedure accepting amounts %s", acceptsAmount => {
+  const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+    realizer: "relation-duration" as const, acceptsAmount, definesDose: false };
+  const source = lead + "retake 2 tablets twice daily from day 2 for 3 days if vomiting";
+  for (const dosage of views(source, { instructionActionMap: { retake } })) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions[0].args).toMatchObject([
+      { role: acceptsAmount ? "amount" : "object" }, { role: "time", text: "twice daily" },
+      { role: "time", text: "from day 2" }, { role: "duration", text: "for 3 days" }
+    ]);
+    expect(graph.relations?.find(r => r.kind === "if")?.toActionIndex).toBe(0);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (acceptsAmount) expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it("preserves the separately planned dose and its course in the absence of a guard", () => {
+  for (const dosage of views(enRepeat + "from day 2 for 3 days")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[1].amounts?.[0].quantity?.value).toBe(2);
+    expect(rows[1].asNeeded).toBeFalsy();
+    expect(rows[1].schedule?.recurrence?.frequency).toBe(2);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(13);
+  }
+});
