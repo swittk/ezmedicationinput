@@ -1336,9 +1336,9 @@ function selectedActivity(head: HpsgSign | undefined, phrase: HpsgSign | undefin
  * same coded Activity as its lexical noun. Keep the Method production
  * live, including its registered reads. Defer the parallel nominal
  * products only at a closed edge, subject to a signed witness below. */
-function supportProjections(starts: LexicalBoundaries, limit: number) {
+function supportProjections(starts: LexicalBoundaries, from: number, limit: number) {
   let pending: Map<HpsgSign, NonNullable<ReturnType<typeof selectedActivity>>> | undefined;
-  for (let at = 0; at < limit; at++) {
+  for (let at = from; at < limit; at++) {
     const row = starts[at];
     if (!row || row.length < 2) continue;
     const head = row.find(entry => entry.sign?.type === "event-head-sign")?.sign;
@@ -7303,7 +7303,32 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       return initial === providerRevision ||
         providerRevision - initial === instructionActionLocaleAdapterRevision() - actions;
     }
-    const projections = !withHeads[context.limit] ? supportProjections(starts, context.limit) : undefined;
+    // An earlier accompaniment can still observe every partial prefix,
+    // including a reading across an unconsumed token. Once the first
+    // independent recipient starts, only a complete path can carry that
+    // prefix forward. A later With leaves its original consumers live.
+    const first = "firstSite" in owners ? owners.firstSite?.start : undefined;
+    const material = first && withHeads[first] && withHeads[first] === withHeads[context.limit] ? first : undefined;
+    // A temporal head after With may still coordinate the next Method
+    // as a second Activity. That list can expose both Event projections
+    // to the earlier governor. Require the material itself to abut the
+    // signed link before closing its readers at the independent Action.
+    const from = !withHeads[context.limit] ? 0 : material && withHeads[material] === 1 &&
+      ends[material]?.some(({ sign }) => sign?.type === "connector-sign" &&
+        ends[sign.span.start]?.some(({ sign: phrase }) => {
+          const events = phrase?.synsem.cont.eventSelections;
+          if (phrase?.type !== "event-complement-phrase" || events?.length !== 1 ||
+              events[0].owner || events[0].daughters.length !== 1) return false;
+          const part = events[0].daughters[0];
+          return part.relation === AdviceRelation.With &&
+            (part.nominal.kind === "substance" || part.nominal.kind === "material");
+        })) ? material : undefined;
+    const projections = from === undefined ? undefined : supportProjections(starts, from, context.limit);
+    function continues(left: HpsgSign, right: HpsgSign) {
+      return left.consumedTokenIndices.length === left.span.end - left.span.start &&
+        right.consumedTokenIndices.length === right.span.end - right.span.start &&
+        !projections?.deferred.has(left) && !projections?.deferred.has(right);
+    }
     const independent = !localProcedureIndicationRanks.has(context) && !terminalQualifierRanks.has(context) &&
       !context.clinicalCache.procedureIndication;
     return {
@@ -7311,20 +7336,21 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       // Reopen all of them in agenda order. The later recipients
       // retain their own typed arguments, pending links and rank.
       reopen(root) {
-        const at = "firstSite" in owners ? owners.firstSite?.start : undefined;
-        if (!current() || phase || !at || !withHeads[at] || withHeads[at] !== withHeads[context.limit] ||
+        if (!current() || phase || !material ||
             owners.owns(root) || !rank.owns(root) || !owners.owns(root, true) ||
             activities?.owns(root) === false || time?.owns(root) === false) return;
         return {
           admits: () => true,
           admitsDaughters(left, right) {
-            if (!current() || right.span.end <= at) return true;
-            return rank.supports(left) && rank.supports(right) && owners.admitsDaughters(left, right) &&
+            if (!current() || right.span.end <= material) return true;
+            return (from === undefined || continues(left, right)) && rank.supports(left) && rank.supports(right) &&
+              owners.admitsDaughters(left, right) &&
               (owners.admits(left.span.start, right.span.end) || rank.opensChoice(left, right)) &&
               (!(left.synsem.cont.utterance || right.synsem.cont.utterance) || rank.joins(left, right));
           },
           owns(result) {
-            return current() && rank.owns(result) && owners.owns(result, true) && activities?.owns(result) !== false &&
+            return current() && projections?.witnessed() !== false && rank.owns(result) &&
+              owners.owns(result, true) && activities?.owns(result) !== false &&
               time?.owns(result) !== false;
           }
         };
@@ -7340,11 +7366,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       },
       admits(rule, left, right) {
         if (!current()) return true;
-        // A gap cannot supply a consumed token of a complete root.
-        // With a material governor the original gap consumers still
-        // observe registered wording, even on a losing derivation.
-        if (!withHeads[context.limit] && rule.acrossUnparsed ||
-            projections && (projections.deferred.has(left) || projections.deferred.has(right))) return false;
+        if (from !== undefined && right.span.end > from && (rule.acrossUnparsed || !continues(left, right)))
+          return false;
         if (rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
         const lo = left.span.start, hi = right.span.end;
         if (terminalSiteEnd !== undefined) {
