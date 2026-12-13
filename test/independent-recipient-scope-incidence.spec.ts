@@ -122,6 +122,22 @@ describe("independent closed Site and Time dependencies", () => {
       expect(rows[0].choice?.groupId).not.toEqual(rows[2].choice?.groupId);
     }
   });
+  it("keeps a signed negative instruction executable only for the matching recipient", () => {
+    const input = "instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 07:00 and " +
+      "instill 3 drops in both eyes at 08:00 or instill 4 drops in both eyes at 09:00; " +
+      "if eye pain, do not use in the right eye at 08:00.";
+    const sig = parseSig(input, { locale: "en" });
+    for (const course of [sig.meta.canonical.course!,
+      importCanonicalCourse(toFhirR5Dosages(sig.fhir, sig.course)), importCanonicalCourse(sig.fhirNext)]) {
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(8);
+      const held = rows.filter(a => a.predicate);
+      expect(held).toHaveLength(1);
+      expect(held[0].target?.coding?.[0].code).toBe("1290032005");
+      expect(held[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(held[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
+    }
+  });
   it.each([[right, left], [left, right]])("keeps both actual restrictions without redistributing them", (first, second) => {
     const parsed = parseSig(body + "; " + first + "; " + second + ".", { locale: "en" });
     expect(parsed.warnings).toEqual([]);
