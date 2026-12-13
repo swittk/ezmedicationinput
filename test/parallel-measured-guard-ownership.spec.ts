@@ -400,3 +400,39 @@ it.each(["en", "th"])("distinguishes untimed amounts and independently bounded c
     }
   }
 });
+
+it.each(["en", "th"])("binds weekday restrictions to their own measured recipients in %s", locale => {
+  const th = locale === "th";
+  const a = th ? "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้าวันพุธ" :
+    "If SBP < 90, take 1 tablet every morning on Wednesdays";
+  const b = th ? "3 เม็ดทุกเย็นวันเสาร์" : "3 tablets every evening on Saturdays";
+  const c = th ? "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเช้าวันพุธ" :
+    "If pulse < 60, take 2 tablets every morning on Wednesdays";
+  for (const alternative of [false, true]) {
+    const link = alternative ? th ? " หรือ " : " or " : th ? " และ " : " and ";
+    for (const dosage of views(a + link + b + " " + c, locale)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(r => r.predicate)).toMatchObject([{ name: "sbp" }, { name: "sbp" }, { name: th ? "ชีพจร" : "pulse" }]);
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 3, 2]);
+      expect(rows.map(r => r.schedule?.recurrence)).toMatchObject([
+        { anchors: ["MORN"], dayOfWeek: ["wed"] }, { anchors: ["EVE"], dayOfWeek: ["sat"] },
+        { anchors: ["MORN"], dayOfWeek: ["wed"] }
+      ]);
+      const week = { ...query, durationValue: 7, dosage };
+      expect(rows[2].choice).toBeUndefined();
+      if (!alternative) {
+        expect(calculateTotalUnits(week).totalUnits).toBe(6);
+        const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" && p.name === "sbp";
+        expect(calculateTotalUnits({ ...week, evaluateCondition }).totalUnits).toBe(4);
+      } else {
+        expect(() => calculateTotalUnits(week)).toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
+        expect(rows[0].choice!.groupId).toBe(rows[1].choice!.groupId);
+        for (const i of [0, 1]) {
+          const choice = rows[i].choice!;
+          expect(calculateTotalUnits({ ...week, alternativeChoices: { [choice.groupId]: choice.branchId } }).totalUnits)
+            .toBe(i === 0 ? 3 : 5);
+        }
+      }
+    }
+  }
+});
