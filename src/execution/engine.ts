@@ -1194,14 +1194,14 @@ function unresolvedExplicitEventSupply(): never {
   throw new MedicationQuantityCalculationError("timing-required",
     "The remaining explicit events have only year or month precision or an unresolved event offset; supply calculation requires a resolved administration date.");
 }
-function dailyPrnAllowance(repeat?: CanonicalRecurrence): number | undefined {
+function exactDailyFrequency(repeat?: CanonicalRecurrence): number | undefined {
   return repeat?.period === 1 && repeat.periodUnit === DurationUnit.Day &&
     (repeat.periodMax === undefined || repeat.periodMax === repeat.period) &&
     (repeat.frequencyMax === undefined || repeat.frequencyMax === repeat.frequency)
     ? positiveInteger(repeat.frequency) : undefined;
 }
 function exactTimingEventOccurrences(
-  timing: CanonicalTiming,
+  dosage: CanonicalAdministration,
   repeat: CanonicalRecurrence | undefined,
   config: NextDueDoseConfig,
   from: Date,
@@ -1219,12 +1219,25 @@ function exactTimingEventOccurrences(
   prn?: Pick<PhaseCountOptions, "countedActualTimes" | "calendarEligibility" | "eligibleFrom">,
   admission?: GuardedClockAdmission
 ): Occurrence[] | undefined {
-  if (!timing.explicitEvents?.length) return undefined;
+  const timing = dosage.schedule;
+  if (!timing?.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
   const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
-  const expanded = repeat ? expandRecurrenceClocks(repeat, config, !repeat.clocks?.length, capture) : [];
+  // A date selects a calendar day. A separately authored exact
+  // daily frequency supplies the positions on that day. Exact instants
+  // still enter the list once, independently of the day expansion.
+  let derived: ClockOrigins | undefined;
+  if (repeat && !whenCodes.length && !repeat.clocks?.length && !repeat.activityTiming?.length &&
+      !isWakingHoursInterval(repeat) && exactDailyFrequency(timing.recurrence) &&
+      timing.explicitEvents.some(value => /^\d{4}-\d\d-\d\d$/u.test(value))) {
+    const cadence = resolveFrequencyCadence(dosage, timing, repeat, config, executionTimingCoding(timing), capture);
+    if (cadence.clocks.length !== repeat.frequency) incompleteDailyPositions();
+    repeat = { ...repeat, clocks: cadence.clocks };
+    derived = cadence.origins;
+  }
+  const expanded = repeat ? expandRecurrenceClocks(repeat, config, !repeat.clocks?.length, capture, derived) : [];
   if (eventStatus?.requireClock && !expanded.length && !unresolvedOffset) return [];
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
@@ -1681,9 +1694,7 @@ function resolveFrequencyCadence(
   // Clinic clocks locate the supplied daily opportunities. A lookup key
   // cannot change their count. Compare distinct normalized positions so
   // equivalent clock spellings cannot collapse an exact repeat.
-  const exactDaily = liveDailyFrequency !== undefined && positiveInteger(liveDailyFrequency) &&
-    (repeat.frequencyMax === undefined || repeat.frequencyMax === liveDailyFrequency) &&
-    (repeat.periodMax === undefined || repeat.periodMax === repeat.period) ? liveDailyFrequency : undefined;
+  const exactDaily = exactDailyFrequency(repeat);
   if (codeClocks) {
     for (const clock of codeClocks) collected.add(normalizeClock(clock));
     if (codeClocks.length && codeClocks === configuredCodeClocks) {
@@ -3720,7 +3731,7 @@ function independentAppointmentOpening(
       return events.some(event => event.length > 10) ? visitFloor : null;
     const status: ExplicitEventStatus = { possible: false, requireClock: true };
     const config = resolveExecutionConfig(options ?? {}, zone);
-    const visit = exactTimingEventOccurrences(member.schedule!, repeat, config, isolated,
+    const visit = exactTimingEventOccurrences(member, repeat, config, isolated,
       null, null, zone, 1, 0, false, false, status)?.[0];
     if (status.possible && scope === "visit" && visitFloor) return visitFloor;
     if (!visit) return null;
@@ -3730,7 +3741,7 @@ function independentAppointmentOpening(
       // contribute by that instant. Keep the same eligibility and offset.
       status.possible = false;
       status.end = new Date(opening.getTime() + 1);
-      exactTimingEventOccurrences(member.schedule!, repeat, config, isolated,
+      exactTimingEventOccurrences(member, repeat, config, isolated,
         null, null, zone, 1, 0, false, false, status);
       if (status.possible) return null;
     }
@@ -4633,7 +4644,7 @@ function repeatedPrnLimit(
 ): number | undefined {
   if (!member.asNeeded || !cycle) return undefined;
   const repeat = member.schedule?.recurrence;
-  const limit = dailyPrnAllowance(repeat);
+  const limit = exactDailyFrequency(repeat);
   if (!limit || !repeat || !repeat.clocks?.length && !repeat.anchors?.length &&
       !member.schedule?.explicitEvents?.length) return undefined;
   const length = repeat.courseLength;
@@ -8082,9 +8093,11 @@ function nextDueDosesSingle(
   if (!timeZone) {
     throw new Error("Configuration with a valid timeZone is required");
   }
-  // Resolving a range for execution does not make it an authored daily cap.
+  // A range resolved for execution supplies neither an authored cap
+  // nor exact daily clocks to a date. Keep its original selection.
+  const datedSource = dosage;
   const datedDaily = dosage.asNeeded && dosage.schedule?.explicitEvents?.length
-    ? dailyPrnAllowance(dosage.schedule.recurrence) : undefined;
+    ? exactDailyFrequency(dosage.schedule.recurrence) : undefined;
   dosage = prepareBestEffortTiming(dosage);
   const capContext = (options as Partial<CanonicalSupplyOptions>).context;
   const requireExactPeriod = !(options as PhaseCountOptions).quantityEstimation;
@@ -8246,7 +8259,7 @@ function nextDueDosesSingle(
   );
   if (timing) {
     const exactEvents = exactTimingEventOccurrences(
-      timing,
+      datedSource,
       repeat,
       config,
       from,
@@ -9374,7 +9387,7 @@ function visitClockOccurrences(
   // An exact daily PRN frequency limits the admitted doses on a
   // source day. One anchor can expand to several clinic clocks. Use
   // the resolved opportunities and history in this same period ledger.
-  const daily = asNeeded ? dailyPrnAllowance(repeat) : undefined;
+  const daily = asNeeded ? exactDailyFrequency(repeat) : undefined;
   const frequency = (repeat.periodUnit === DurationUnit.Week || wholeWeeks !== undefined || frequencyPeriodMonths !== undefined) &&
     calendarAllowanceApplies
     ? positiveInteger(repeat.frequency ?? (defaultForPeriod ? 1 : undefined)) : undefined;
@@ -11035,7 +11048,7 @@ function calculateTotalUnitsSingle(
         value => coerceDate(value, "priorDoseTimes").getTime())) : undefined);
     const exactEvents = dosage.schedule
       ? exactTimingEventOccurrences(
-          dosage.schedule,
+          dosage,
           repeat,
           config,
           countFrom,
@@ -11046,7 +11059,7 @@ function calculateTotalUnitsSingle(
           suppliedPriorCount,
           derivePriorCount,
           true, undefined, undefined, false,
-          dosage.asNeeded ? dailyPrnAllowance(sourceDosage.schedule?.recurrence) : undefined,
+          dosage.asNeeded ? exactDailyFrequency(sourceDosage.schedule?.recurrence) : undefined,
           { countedActualTimes, eligibleFrom: (options as PhaseCountOptions).eligibleFrom }
         )
       : undefined;
