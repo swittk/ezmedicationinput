@@ -745,3 +745,53 @@ it("tests the clock limit of a recurring weekday against each configured positio
     }
   }
 });
+
+it("keeps a postfix finding attached across a selected clock unit in either weekday order", () => {
+  const prefix = "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ";
+  for (const when of [
+    "ทุกวันจันทร์ เวลา 08:00 น.",
+    "เวลา 08:00 น. ทุกวันจันทร์",
+    "วันจันทร์ เวลา 8 น.",
+    "วันจันทร์ เวลา 08:00"
+  ]) {
+    for (const input of views(parseSig(prefix + when + " หากเวียนศีรษะ"))) {
+      const [dose] = importCanonicalCourse(input).stages[0].administrations;
+      expect(dose.conditionTarget).toMatchObject({
+        timeOfDay: ["08:00:00"], excludedWeekdays: ["mon"], condition: expect.anything()
+      });
+      for (const permitted of [true, false]) {
+        const options = { ...query, evaluateCondition: () => permitted };
+        expect(nextDueDoses(input, options)[0]).toBe(permitted ? daily[0] : daily[1]);
+        expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(permitted ? 7 : 6);
+      }
+    }
+  }
+});
+
+it("evaluates the signed finding at a matching relative clock with a dotted unit", () => {
+  const prefix = "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ ";
+  for (const [word, matching] of [["ก่อน", "07:59"], ["หลัง", "08:01"]]) {
+    for (const input of views(parseSig(prefix + word + "เวลา 08:00 น. หากเวียนศีรษะ"))) {
+      for (const clock of ["07:59", "08:00", "08:01"]) {
+        const options = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+        for (const permitted of [true, false]) {
+          const total = calculateTotalUnits({ dosage: input, ...options, ...week, evaluateCondition: () => permitted });
+          expect(total.totalUnits).toBe(!permitted && matching === clock ? 6 : 7);
+        }
+      }
+    }
+  }
+});
+
+it("keeps separate stops and a following conditional Call outside the clock restriction", () => {
+  const prefix = "Take 1 tablet daily. Do not take 1 tablet daily on Mondays at ";
+  for (const when of ["08:00.", "08:00 น.", "8 am."]) {
+    for (const input of views(parseSig(prefix + when + " If dizzy, call your doctor."))) {
+      const [dose] = importCanonicalCourse(input).stages[0].administrations;
+      expect(dose.conditionTarget?.condition).toBeUndefined();
+      expect(nextDueDoses(input, query)[0]).toBe(daily[1]);
+      expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(6);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/if dizz\w*, call your doctor/i);
+    }
+  }
+});
