@@ -2019,6 +2019,21 @@ describe("FULL6280349120 exact measurement text and independent stage boundaries
         ] }]
       }] }]
     }] }] });
+    const posture = (text: string) => {
+      const wire = source("SBP < 90 mmHg");
+      const c = wire.step![0].component![0].condition![0];
+      delete c.text;
+      c.details = { text };
+      return wire;
+    };
+    for (const [left, right] of [["standing blood pressure", "seated blood pressure"],
+      ["seated blood pressure", "standing blood pressure"]]) {
+      const input = posture(left);
+      expect(review628034.compareDosages(input, posture(right), clinical).status).toBe("indeterminate");
+      expect(review628034.compareDosages(input, posture(right), exact).status).toBe("different");
+      expect(review628034.compareDosages(input, posture(left), clinical).status).toBe("equivalent");
+    }
+
     const standing = "SBP < 90 mmHg while standing", seated = "SBP < 90 mmHg while seated";
     for (const [text, other] of [[standing, seated], [seated, standing]]) {
       const left = source(text), right = source(other), changed = source(text, 85);
@@ -2372,6 +2387,7 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
       }] }, (_, render) => {
         const text = render("en");
         expect(text).toContain(body);
+        expect(text).toMatch(/\bif dizziness while standing or nausea after breakfast(?:[.;]|$)/iu);
         expect(text.match(/after breakfast/gu)).toHaveLength(1);
       });
     }
@@ -3517,6 +3533,34 @@ describe("independent translated course qualifiers", () => {
       expect(view).toContain("1 tablet");
     }
   });
+  it("keeps the dialysis occurrence wording separate from its displacement", () => {
+    const text = "After the second dialysis session";
+    const contextCode = { text: "Dialysis session", coding: [{ system: "urn:clinic", code: "dialysis" }] };
+    for (const offsetDuration of [undefined, { value: 2, unit: "h", code: "h" }]) {
+      const wire = fresh({ step: [{ end: { contextCode, text, offsetDuration }, component: [tablet] }] });
+      for (const input of [wire, importCanonicalCourse(wire)]) {
+        const view = formatSig(input, "long", english);
+        expect(view).toContain(text);
+        if (offsetDuration) expect(view).toMatch(/2 (?:h|hours) after Dialysis session/i);
+      }
+    }
+  });
+  it("shows and audits a localized treatment start without changing the typed anchor", () => {
+    const label = "เริ่มการรักษาที่คลินิก";
+    const coding = [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }];
+    for (const supplied of [false, true]) {
+      const contextCode = supplied ? { coding, _text: translated(label, "th") } : { coding };
+      const wire = { step: [{ start: { contextCode }, component: [tablet] }] };
+      const native = importCanonicalCourse(wire);
+      expect(native.stages[0].start?.anchor).toBe("treatment-start");
+      for (const input of [wire, native]) {
+        expect(Full627159Root.hasUntranslatedText(input, "en")).toBe(supplied);
+        expect(Full627159Root.hasUntranslatedText(input, "th")).toBe(false);
+        if (supplied) expect(formatSig(input, "long", { locale: "th" })).toContain(label);
+      }
+    }
+  });
+
   it.each([2, -2])("keeps the regional time unit on a signed dialysis offset of %s hours", value => {
     const end = { contextReference: { reference: "Appointment/dialysis", display: "Dialysis session" },
       offsetDuration: { value, unit: "h", code: "h", system: "http://unitsofmeasure.org",
@@ -3556,6 +3600,35 @@ describe("supplied clock alternatives on a procedure", () => {
       .toBe("equivalent");
     expect(api.compareDosages(dialysis, fresh(dialysis)).status).toBe("equivalent");
   });
+  it("keeps a missing clock limit distinct from an open-ended after instruction", () => {
+    const missing = { url: "beforeClockOption", _valueTime: {
+      extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }]
+    } };
+    const lower = { relation: AdviceRelation.After as const, time: "06:00:00" };
+    for (const supplied of [false, true]) {
+      const source = wire("", [supplied ? { ...lower, windowId: "first", windowExtensions: [missing] } : lower]);
+      for (const input of [source, importCanonicalCourse(source), fresh(api.toDosageDetails(source))]) {
+        const view = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(view).toMatch(/after 0?6:00/i);
+        expect(/timing requires review/i.test(view)).toBe(supplied);
+        expect(/ตรวจสอบ/.test(formatSig(input, "long", { locale: "th" }))).toBe(supplied);
+        expect(JSON.stringify(toFhirR5Dosages(importCanonicalCourse(input))).includes("data-absent-reason")).toBe(supplied);
+      }
+    }
+  });
+  it("ignores transport IDs only when all measured leads and limits agree with the supplied wording", () => {
+    const label = "15 minutes before 08:00 or after 17:00";
+    for (const value of [15, 30]) {
+      const lead = { value, unit: "min", id: "clinical-lead" };
+      const source = wire(label, [{ ...first, quantity: lead }, last]);
+      const native = importCanonicalCourse(source);
+      const view = formatSig(native, "long", { locale: "en", realizationMode: "normalized" });
+      expect(view.split("17:00")).toHaveLength(value === 15 ? 2 : 3);
+      if (value !== 15) expect(view).toContain("30");
+      expect(JSON.stringify(toFhirR5Dosages(native))).toContain("clinical-lead");
+    }
+  });
+
   it("compares the supplied clock token exactly only under the retained-content policy", () => {
     const input = (time: string) => fresh(daily("before 08:00 or after 17:00", [{ ...first, time }, last]));
     const a = input("08:00:00.0"), b = input("08:00:00.00");
@@ -3640,4 +3713,19 @@ describe("independent route, site and conditional vocabulary", () => {
       Full627159Root.registerInstructionActionLocaleAdapter(stock);
     }
   });
+});
+
+import { shiftCanonicalSigClauses as shiftTargets } from "../src/ir";
+it("rebases every branch of a nested withholding target once", () => {
+  const clause = structuredClone(parseSig("Take 1 tablet").meta.canonical.clauses![0]);
+  const shared = { start: 1, end: 5 };
+  const separate = { start: 8, end: 12 };
+  const target = {
+    sourceActionRanges: [shared], members: [{ sourceActionRanges: [shared] },
+      { members: [{ sourceActionRanges: [separate] }] }]
+  };
+  clause.clinicalAdjuncts = { ...clause.clinicalAdjuncts, conditionTarget: target };
+  shiftTargets([clause], 17);
+  expect(shared).toEqual({ start: 18, end: 22 });
+  expect(separate).toEqual({ start: 25, end: 29 });
 });

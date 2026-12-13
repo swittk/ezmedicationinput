@@ -1793,7 +1793,7 @@ function hasAdministrationAllowance(schedule: CanonicalScheduleExpr): boolean {
 
 /** Timing daughters retain one original administration's finite allowance and
  * ceilings. Anatomical administrations still own separate allowance identities. */
-function sharePartitionedAdministrationAllowance(
+export function sharePartitionedAdministrationAllowance(
   owner: CanonicalScheduleExpr, daughter: CanonicalScheduleExpr,
   sourceId: string, targetIndex?: number
 ): void {

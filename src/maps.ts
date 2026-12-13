@@ -184,13 +184,13 @@ export function routeDisplayForFormat(
     if (!route.text || stockRouteLabel(labelCode, route.text)) return translated;
   }
   if (code) {
+    // The whole route can specify an additional site or technique even
+    // when its scalar is generic and its Coding names a broader method.
+    const specific = routePrimitiveQualification(route.text, route._text, code);
+    if (specific) return { codingDisplay: specific };
     const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.text };
     if (route.text && !stockRouteLabel(code, route.text)) return route.text;
-    // A generic route may be localized by its code. A companion can be
-    // the sole surviving instruction for a more specific technique.
-    const specific = routePrimitiveQualification(route.text, route._text, code);
-    if (specific) return { codingDisplay: specific };
     if (translated !== undefined) return translated;
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);
@@ -208,7 +208,7 @@ export function routeDisplayForFormat(
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;
-  return text?.trim() ? text : firstTranslationContent(route._text);
+  return text?.trim() ? text : firstTranslationContent(route._text) ?? firstTranslationContent(coding?._display);
 }
 
 export interface RouteSynonym {

@@ -66,7 +66,7 @@ export function frameActionDefinition(
   return named?.code === frame.predicate.lemma ? named : definition;
 }
 
-export function sameArgumentQuantity(left: AdviceArgument, right: AdviceArgument): boolean {
+export function sameArgumentQuantity(left: Pick<AdviceArgument, "quantity">, right: Pick<AdviceArgument, "quantity">): boolean {
   return left.quantity?.value === right.quantity?.value &&
     left.quantity?.unit === right.quantity?.unit &&
     left.quantity?.comparator === right.quantity?.comparator &&
@@ -1123,6 +1123,13 @@ export function isInstructionGraphDisplayWarning(frame: AdviceFrame): boolean {
   return frame.polarity === AdvicePolarity.Negate || frame.force === AdviceForce.Warning;
 }
 
+/** A missing value on a retained Before/After primitive makes this
+ * window incomplete. It does not turn it into an open interval. */
+export function completeClockWindow(option: NonNullable<AdviceArgument["clockAlternatives"]>[number]): boolean {
+  return !option.windowExtensions?.some(field =>
+    field.url === "beforeClockOption" || field.url === "afterClockOption");
+}
+
 export function coversClockWindows(
   label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale?: string
 ): boolean {
@@ -1133,12 +1140,12 @@ export function coversClockWindows(
   for (let i = 0; i < supplied.length; i++) {
     const word = supplied[i], option = options[i];
     const count = word.and?.length ?? 0;
-    if (count !== (option.and?.length ?? 0)) return false;
+    if (!completeClockWindow(option) || count !== (option.and?.length ?? 0)) return false;
     for (let j = 0; j <= count; j++) {
       const left = j ? word.and![j - 1] : word;
       const right = j ? option.and![j - 1] : option;
       if (left.time !== right.time || left.relation !== right.relation ||
-          !equalStructuredValues(left.quantity, right.quantity)) return false;
+          !!left.quantity !== !!right.quantity || !sameArgumentQuantity(left, right)) return false;
     }
   }
   return true;

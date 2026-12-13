@@ -385,14 +385,17 @@ function boundaryDescriptionText(boundary: CanonicalBoundary | undefined, locale
 function calendarBoundaryNote(
   boundary: CanonicalBoundary | undefined, point: string | undefined, timing: string, locale?: string
 ): string | undefined {
-  if (!boundary || !point || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
+  if (!boundary || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
       !isPreviousPhaseAnchor(boundary.anchor)) return undefined;
-  const note = boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
-  if (!note) return undefined;
-  const label = note.toLowerCase(), position = point.toLowerCase();
+  const context = (localizedValue(boundary.contextCode?.i18n, locale) ?? boundary.contextCode?.text)?.trim();
+  const event = context && !timing.toLowerCase().includes(context.toLowerCase()) ? context : undefined;
+  const note = point && boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
+  if (!note || note === context) return event;
+  const label = note.toLowerCase(), position = point!.toLowerCase();
   // The window supplies its own prepositions. Only a complete point with
   // that exact surrounding wording can account for the boundary label.
-  return label === position || label.endsWith(position) && timing.toLowerCase().includes(label) ? undefined : note;
+  if (label === position || label.endsWith(position) && timing.toLowerCase().includes(label)) return event;
+  return event ? event + " (" + note + ")" : note;
 }
 
 /** A whole-boundary translation suppresses a bare code fallback, so a
@@ -405,13 +408,13 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
     const display = coding.display?.trim();
     if (display) { context = display; break; }
   }
-  // A coded event already owns its localized name. Its source clause may
-  // describe a superseded position. At a reference, definition or path the
-  // independent description can identify which occurrence the offset uses.
+  // The whole label can identify a specific occurrence. Keep any typed
+  // displacement relative to the event itself, independently of that label.
   const external = boundary.anchor === "resource-reference" || boundary.anchor === "definition" || boundary.anchor === "path";
-  const whole = external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
+  const whole = boundary.anchor === "coded-event" ||
+      external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
     ? boundaryDescriptionText(boundary, locale)
-    : external || boundary.anchor === "coded-event"
+    : external
       ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
       : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
@@ -1405,7 +1408,7 @@ function appendSeparateAmounts(
   ranges: string[], a: CanonicalAdministration, clause: CanonicalSigClause,
   displayClause: CanonicalSigClause, primaryAmount: CanonicalAmount | undefined,
   style: "short" | "long", env: CourseFormatEnvironment,
-  formatDose: ReturnType<typeof resolveSigDoseFormatter>
+  formatDose: ReturnType<typeof resolveSigDoseFormatter>, pairedLabel: boolean
 ): void {
   const words = env.words;
   const labelled = !primaryAmount;
@@ -1431,7 +1434,7 @@ function appendSeparateAmounts(
         : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
       const dose = amount.quantity.value !== undefined
         ? { value: amount.quantity.value, unit, comparator: getQuantityComparator(amount.quantity) } : fallback;
-      ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) +
+      ranges.push((pairedLabel ? words.doseLabel : amountLabel(amount, "dose", words, env.locale, amount === primaryAmount)) +
         (formatDose.call(env.localization, dose, style, scope) ??
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
@@ -1455,11 +1458,16 @@ function appendSeparateAmounts(
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
         const custom = formatDose !== native.dose ? formatDose.call(env.localization, dose, style, scope) : undefined;
-        ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) +
+        ranges.push((pairedLabel ? words.doseLabel : amountLabel(amount, "dose", words, env.locale, amount === primaryAmount)) +
           (custom ?? native.dose(separate ? text : dose, style, scope) ?? text));
       }
     }
   }
+}
+
+function defaultAmountRoleWording(role: NonNullable<CanonicalAmount["role"]>): string | undefined {
+  return role.text ? undefined :
+    getPrimitiveTranslation((role as { _text?: FhirR6PrimitiveElement })._text, resolveSigWordingLocale());
 }
 
 function selectedPatientInstruction(a: CanonicalAdministration, locale?: string): string | undefined {
@@ -1492,7 +1500,8 @@ function formatCanonicalBaseNative(
   deferredDirections?: { text?: string; current?: string; authoredPrimary?: boolean },
   sharedCountAlreadyDisplayed = false,
   sharedInstructions?: { alreadyRendered: boolean; rendered: boolean },
-  primaryRateLabelled = false
+  primaryRateLabelled = false,
+  independentAdvice?: { patient?: string }
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
@@ -1609,16 +1618,14 @@ function formatCanonicalBaseNative(
       ? undefined : suppliedAmountRoleWording(primaryRole, env.locale, words);
     // A translation is not an unlabelled scalar. If the selected language
     // is absent, only the default SIG language can supply the fallback.
-    const roleWording = selectedRoleText ?? (!primaryRateLabelled && !primaryRole.text && primaryRole
-      ? getPrimitiveTranslation((primaryRole as { _text?: FhirR6PrimitiveElement })._text, resolveSigWordingLocale())
-      : undefined);
+    const roleWording = selectedRoleText ?? (!primaryRateLabelled ? defaultAmountRoleWording(primaryRole) : undefined);
     const primaryRoleText = roleOnPair ? undefined : orderedRole
       ? independentAmountRoleText(primaryRole, orderedRole, roleWording, words) : roleWording;
     if (primaryRoleText) ranges = [primaryRoleText];
   }
   if (labelled || primaryAmount?.range)
     appendSeparateAmounts(ranges ??= [], a, clause, displayClause, primaryAmount, style, env,
-      resolveSigDoseFormatter(env.localization));
+      resolveSigDoseFormatter(env.localization), !!independentAdvice);
   let primaryDirections = deferredDirections?.current ? deferredDirections
     : authoredPrimary && hasPrimaryQualifiers ? deferredDirections ?? {} : undefined;
   if (ranges?.length) primaryDirections = {
@@ -1645,6 +1652,13 @@ function formatCanonicalBaseNative(
     const countNote = words.reviewTiming(words.administrations(words.unspecified));
     administrationTimingNote = administrationTimingNote
       ? joinGeneratedClauses([administrationTimingNote, countNote]) : countNote;
+  }
+  // Keep independent patient wording outside the paired amount's scope.
+  // Graph-bound instructions retain their own positional realization.
+  if (independentAdvice && !displayClause.instructionGraph && displayClause.patientInstruction) {
+    independentAdvice.patient = localizedValue(displayClause.patientInstructionI18n, env.locale) ??
+      displayClause.patientInstruction;
+    displayClause = { ...displayClause, patientInstruction: undefined, patientInstructionI18n: undefined };
   }
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed,
@@ -1879,12 +1893,12 @@ function formatStageScope(
   }
   // A successor may replace a window with its opening point. Attach the
   // separate stage instructions only after choosing that final position.
-  if (openingPoint || closingPoint) {
+  if (openingPoint || closingPoint || step.start?.contextCode || step.end?.contextCode) {
     const locale = environment.locale ?? environment.localization?.locale;
     const opening = calendarBoundaryNote(step.start, openingPoint, timing, locale);
     const closing = calendarBoundaryNote(step.end, closingPoint, timing, locale);
-    if (opening) timing += "; " + opening;
-    if (closing && closing !== opening) timing += "; " + closing;
+    if (opening) timing = timing ? timing + "; " + opening : opening;
+    if (closing && closing !== opening) timing = timing ? timing + "; " + closing : closing;
   }
   const stageCount = step.countUnresolved ? words.unresolvedPhaseCount
     : step.count !== undefined ? words.phaseCount(step.count) : "";
@@ -2105,7 +2119,9 @@ function appendRateAndExpressions(
   const words = environment.words;
   const beforeRate = expressions.length;
   // A selected ordered amount's independent wording belongs in primary directions.
-  const roleAlreadyCovered = amountIndex === 0 && primaryAdministrationAmount(component) === amount;
+  const roleAlreadyCovered = amountIndex === 0 && (primaryAdministrationAmount(component) === amount ||
+    component.amounts?.length === 1 && !amount.role?.coding?.length && !!amount.role?.text?.trim() &&
+    !!(amount.quantity || amount.range));
   // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
   // Keep their actual amount visible in source-less R6 suggestions,
   // without introducing invalid R5 dose/rate choices.
@@ -2487,7 +2503,8 @@ function formatCourseStages(
             if (appendRateAndExpressions(expressions, amount, amountIndex, component, environment)) {
               primaryRateLabelled = true;
               if (amount.role && (amount.quantity || amount.range)) {
-                const selected = suppliedAmountRoleWording(amount.role, environment.locale, words);
+                const selected = suppliedAmountRoleWording(amount.role, environment.locale, words) ??
+                  defaultAmountRoleWording(amount.role) ?? amount.role.text?.trim();
                 const ordered = amount.role.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
                 sharedAmountLabel = ordered ? independentAmountRoleText(amount.role, ordered, selected, words) : selected;
               }
@@ -2515,6 +2532,7 @@ function formatCourseStages(
             const { count: _count, countMax: _countMax, ...recurrence } = display.schedule.recurrence;
             display = { ...display, schedule: { ...display.schedule, recurrence } };
           }
+          const independentAdvice: { patient?: string } | undefined = sharedAmountLabel ? {} : undefined;
           const recognized = formatCanonicalBaseNative(
             display,
             style,
@@ -2526,7 +2544,8 @@ function formatCourseStages(
             deferredDirections,
             (sharedLabel !== undefined || sharedCountAlreadyDisplayed) && !customFormatter,
             instructionDisplay,
-            primaryRateLabelled
+            primaryRateLabelled,
+            independentAdvice
           );
           if (deferredDirections?.authoredPrimary) generatedPrimary = false;
           if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
@@ -2534,6 +2553,7 @@ function formatCourseStages(
           if (sharedAmountLabel) body = sharedAmountLabel + " (" + body + ")";
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
+          if (independentAdvice?.patient) body = joinGeneratedClauses([body, independentAdvice.patient]);
           const memberTiming = component.phaseStart || component.phaseEnd || origin || component.phasePredecessors?.length
             ? memberBoundaryWording(component, oneOrCourse, index, environment, cycleStart) : undefined;
           return memberTiming ? memberTiming + ": " + body : body;

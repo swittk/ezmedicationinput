@@ -645,6 +645,7 @@ describe("FULL621621 counted events and complete temporal ownership", () => {
           .split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
         expect.soft(alternatives).toHaveLength(2);
         for (const option of alternatives) {
+          expect.soft(option.trim()).toMatch(locale === "en" ? /^take\s+1\s+tablet\b/iu : /^(?:ปัจจุบัน:\s*)?รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด/u);
           const amounts = option.match(locale === "en" ? /\d+(?:\.\d+)?\s+tablets?\b/giu : /\d+(?:\.\d+)?\s*เม็ด/gu);
           expect.soft(amounts?.map(value => value.replace(/\s+/gu, ""))).toEqual([locale === "en" ? "1tablet" : "1เม็ด"]);
         }
@@ -1008,5 +1009,67 @@ describe("FULL6252731992 Thai selected pain polarity", () => {
       expect(course).toStrictEqual(beforeCourse);
     }
     expect(parsed).toStrictEqual(saved);
+  });
+});
+
+describe("Meal positions, clock windows and bounded monitoring", () => {
+  const events = { ...query, eventClock: { CM: "08:00", CV: "18:00" } };
+  const instructions = (p: ReturnType<typeof parseSig>) =>
+    [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)];
+
+  it.each([
+    ["before breakfast and dinner", ["ACM", "ACV"]],
+    ["after breakfast and immediately after dinner", ["PCM", "PCV"]],
+    ["before breakfast", ["ACM"]]
+  ] as const)("counts daily immediately %s", (phrase, when) => {
+    const p = parseSig("Take 1 tablet daily immediately " + phrase);
+    expect(p.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: when.length, when, offset: 0 });
+    for (const dosage of instructions(p)) {
+      expect(calculateTotalUnits({ dosage, ...events, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(when.length);
+    }
+  });
+
+  it.each([
+    ["9 and 11 pm", "21:00:00", "23:00:00"],
+    ["08:00 and 11 pm", "08:00:00", "23:00:00"],
+    ["08:30 and 11 pm", "08:30:00", "23:00:00"],
+    ["8:30 and 11 pm", "20:30:00", "23:00:00"],
+    ["8:30 am and 11 pm", "08:30:00", "23:00:00"],
+    ["13:00 and 2 pm", "13:00:00", "14:00:00"],
+    ["12:15 and 1 am", "00:15:00", "01:00:00"],
+    ["11:30 and 1 am", "23:30:00", "01:00:00"],
+    ["11 and 1 am", "23:00:00", "01:00:00"],
+    ["9 am and 11 pm", "09:00:00", "23:00:00"]
+  ])("preserves the authored clock interval between %s", (phrase, start, end) => {
+    const p = parseSig("Take 1 tablet daily between " + phrase);
+    const window = { start, end, endInclusive: true };
+    expect(p.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: 1, clockWindow: window });
+    for (const wire of [fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)]) {
+      expect(importCanonicalCourse(wire).stages[0].administrations[0].schedule?.recurrence?.clockWindow).toEqual(window);
+    }
+  });
+
+  it("keeps the end of monitoring with its own observation", () => {
+    const p = parseSig("Take 1 tablet now, then monitor for bleeding every 6 hours for 3 days");
+    for (const dosage of instructions(p)) {
+      expect(preview(dosage, "en")).toContain("bleeding every 6 hours for 3 days");
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+    }
+  });
+
+  it("inherits the adjusted dinner offset separately from breakfast in each meal choice", () => {
+    const p = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, " +
+      "then increase only the before-dinner dose to 2 tablets 45 minutes before dinner for 7 days, " +
+      "then take 3 tablets at the same times");
+    for (const dosage of instructions(p)) for (const after of [false, true]) {
+      const options = { ...events, from: "2027-01-15T00:00:00Z",
+        alternativeChoices: { "event-choice-1": after ? "branch-2" : "branch-1" } };
+      const due = nextDueDosesDetailed(dosage, options);
+      expect(due.map(dose => [dose.time, dose.administration.amounts?.[0].quantity?.value])).toEqual(
+        (after ? ["09:00", "19:00"] : ["07:30", "17:15"]).map(clock => ["2027-01-15T" + clock + ":00+00:00", 3]));
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(6);
+    }
   });
 });

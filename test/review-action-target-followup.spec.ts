@@ -1837,8 +1837,22 @@ describe("631776 independent graph meaning and registered action components", ()
         const member = importCanonicalCourse(input).stages[0].administrations[0];
         expect(member.syntax?.instructionGraph?.relations?.[0]?.conditionTiming).toMatchObject(timing);
         expect(member.schedule).toBeUndefined();
-        expect(formatSig(input, "long", { locale: "en" })).toMatch(/0?8:00/);
+        expect(formatSig(input, "long", { locale: "en" }))
+          .toMatch(/\bif dizziness (?:at )?0?8:00(?::00)?(?: am)?(?:[.;]|$)/iu);
       }
+    }
+  });
+
+  it("retains a coded evening in the dizziness condition without scheduling the action", () => {
+    const timing = { role: A.Time, text: "", normalized: "EVE" };
+    const graph: Graph = { sourceText: "", sourceLocale: "en", actions: [item("", [])],
+      relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "dizziness" },
+        conditionTiming: timing }] };
+    for (const input of inputs(graph)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.relations?.[0]?.conditionTiming).toMatchObject(timing);
+      expect(member.schedule).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en" })).toMatch(/dizz\w*.*evening|evening.*dizz/i);
     }
   });
 

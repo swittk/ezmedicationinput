@@ -1335,8 +1335,22 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   // finding cannot translate a qualification carried only on that primitive.
   const stock = defaultSymptomTextTranslations(system, coding?.code, authoredText);
   const independent = (text: string) => !stock || defaultSymptomTextTranslations(system, coding?.code, text) !== stock;
-  const companion = !authoredText && (firstTranslationContent(concept._text, independent) ??
-    firstTranslationContent(coding?._display, independent));
+  const generic = stock && stock === defaultSymptomTextTranslations(system, coding?.code, undefined);
+  // An ordinary translation of a coding is not a new concept label. With
+  // a stock scalar, replace it only when the concept primitive expands the
+  // named finding itself. Preserve regional synonyms and Coding translations.
+  const expandsFinding = (text: string) => {
+    if (!stock || !independent(text)) return false;
+    const label = normalizeSymptomKey(text);
+    return [authoredText, ...Object.keys(stock).map(locale => stock[locale])].some(name => {
+      if (!name) return false;
+      const head = normalizeSymptomKey(name);
+      return label.length > head.length && label.startsWith(head);
+    });
+  };
+  const companion = !authoredText ? firstTranslationContent(concept._text, independent) ??
+    firstTranslationContent(coding?._display, independent) :
+    generic ? firstTranslationContent(concept._text, expandsFinding) : undefined;
   const i18n = codeableConceptTranslationI18n(concept, coding, companion ? undefined : stock);
   if (companion) {
     // Either primitive may repeat the broad code while the other locale
@@ -1354,7 +1368,7 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   }
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {
-    text: concept.text ?? (companion || undefined),
+    text: companion || concept.text,
     i18n: i18n.text,
     spatialRelation,
     triggerPhase: parsePrnTriggerPhase(concept),

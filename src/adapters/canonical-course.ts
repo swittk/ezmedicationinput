@@ -481,9 +481,12 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
     : b.contextCode
     ? "coded-event"
     : "unresolved";
-  let contextCode: CanonicalBoundary["contextCode"] = b.contextCode && !recognized ? b.contextCode : undefined;
+  // An executable anchor identifies the position. A supplied concept
+  // label can still qualify which treatment or phase occurs there.
+  const i18n = getPrimitiveTranslations(b.contextCode?._text);
+  let contextCode: CanonicalBoundary["contextCode"] = !recognized || b.contextCode?.text?.trim() || i18n
+    ? b.contextCode : undefined;
   if (contextCode) {
-    const i18n = getPrimitiveTranslations(b.contextCode?._text);
     if (i18n) {
       // Retain supplied translation elements beside their selected labels, including
       // primitive types and annotations on ordinary no-edit conversion.

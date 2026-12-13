@@ -1190,6 +1190,18 @@ function unmodeledConditions(source: ReturnType<typeof conditionSources>, other:
       if (extra) (qualifiers ??= [])[index] = extra;
     }
     const details = condition.details;
+    // Observation context can be attached to the concept even when the
+    // enclosing condition has no label and the logic owns the predicate.
+    if (native && details && !details.coding?.length && !qualifiers?.[index] &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
+      const wording = details.text?.trim();
+      const otherDetails = peer?.details;
+      const independent = (label: string) => label !== otherDetails?.text?.trim() &&
+        !firstTranslationContent(otherDetails?._text, otherLabel => otherLabel === label) &&
+        !conditionLogicCoversWording(native, label);
+      const extra = wording && independent(wording) ? wording : firstTranslationContent(details._text, independent);
+      if (extra) (qualifiers ??= [])[index] = extra;
+    }
     if (native?.kind === "text" || condition.modifierExtension?.length) return true;
     if (!details?.coding?.length) return false;
     return native?.kind !== "state" || details.coding.length !== 1 ||

@@ -2741,12 +2741,14 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
     events.push(tailTiming);
     cursor = tailStart + tailEvent.length;
   }
-  return lexicalSign({
+  const sign = lexicalSign({
     type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",
     tokens, synsem: { head: { schedule: { when: events, offset: 0 } },
       valence: {}, cont: { clauseKind: "administration" } },
     score: 42 + tokens.length
   });
+  if (events.length > 1) sign.evidence[0].conjunctivePositionCount = events.length;
+  return sign;
 }
 
 function eventOffsetSchedule(quantity: EventOffsetQuantity, when: EventTiming[]) {
@@ -3989,9 +3991,16 @@ const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame =>
 
 function clockWindowSign(
   context: HpsgClauseContext, start: number, clockStart: number,
-  left: NonNullable<ReturnType<typeof parseClockAt>>, expectedConnector?: string
+  left: ReturnType<typeof parseClockAt>, expectedConnector?: string
 ): HpsgSign | undefined {
-  const seam = clockStart + left.tokens.length;
+  const first = context.tokens[clockStart];
+  if (!first || context.state.consumed.has(first.index)) return;
+  // A headed interval may license one bare hour through its closing meridiem.
+  if (!left && (!expectedConnector || first.kind !== LexKind.Number ||
+      first.value === undefined || first.value < 1 || first.value > 12 ||
+      !/^\p{Nd}{1,2}$/u.test(normalizeTokenLower(first)))) return;
+  const openingLength = left?.tokens.length ?? 1;
+  const seam = clockStart + openingLength;
   const connector = context.tokens[seam];
   if (!connector || seam + 1 >= context.limit || context.state.consumed.has(connector.index)) return;
   const join = normalizeTokenLower(connector);
@@ -4003,10 +4012,12 @@ function clockWindowSign(
   }
   const right = parseClockAt(context.tokens, seam + 1, context.limit, context.state.consumed);
   if (!right || seam + 1 + right.tokens.length > context.limit) return;
-  // Only an unmarked clock may share the final meridiem. Select its
-  // preceding half-day occurrence, including noon and midnight crossings.
-  let opening = left.value;
-  if (right.explicitMeridiem && !left.explicitMeridiem && left.tokens.length === 1) {
+  if (!left && !right.explicitMeridiem) return;
+  // Keep zero-padded 24-hour spellings. A bare hour or a shorter range
+  // spelling may share the final meridiem across noon or midnight.
+  let opening = left?.value ?? (first.value! < 10 ? "0" : "") + first.value + ":00:00";
+  if (right.explicitMeridiem && !left?.explicitMeridiem && openingLength === 1 &&
+      !/^@?0[0-9][:.]/.test(normalizeTokenLower(first))) {
     const hour = Number(opening.slice(0, 2));
     if (hour >= 1 && hour <= 12) {
       const endHour = Number(right.value.slice(0, 2));
@@ -4022,7 +4033,7 @@ function clockWindowSign(
     synsem: {
       head: { schedule: { clockWindow: { start: opening, end: right.value, endInclusive: true } } },
       valence: {}, cont: { clauseKind: "administration" }
-    }, score: 26 + left.tokens.length + right.tokens.length
+    }, score: 26 + openingLength + right.tokens.length
   });
 }
 
@@ -4036,7 +4047,6 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       const clockLead = context.tokens[start + 1];
       const clockStart = start + 1 + (clockLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(clockLead)) ? 1 : 0);
       const left = parseClockAt(context.tokens, clockStart, context.limit, context.state.consumed);
-      if (!left) continue;
       const window = clockWindowSign(context, start, clockStart, left, join);
       if (window) return [window];
     }

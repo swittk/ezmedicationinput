@@ -74,6 +74,7 @@ describe("selected temporal boundaries and independent clock ownership", () => {
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         expect(en.match(/after 06:00/g)).toHaveLength(1);
         expect(en.match(/before 08:00/g)).toHaveLength(1);
+        expect(en).toMatch(/\b(?:after 06:00(?::00)?\s+and\s+before 08:00|before 08:00(?::00)?\s+and\s+after 06:00)\b/iu);
         if (phrase.startsWith("2 hours")) expect(en).toMatch(/(?<![\d.])2 hours after 06:00(?::00)?(?![\d:])/iu);
         if (phrase.endsWith("weeks")) expect(en).toMatch(/reinsert the ring for 3 weeks/i);
         else expect(en).not.toMatch(/weeks?/i);

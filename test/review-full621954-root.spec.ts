@@ -80,6 +80,7 @@ describe("FULL621954 root independent clinical ownership", () => {
         expect(th.split("จากนั้นโทร")[0]).toMatch(/ล้าง[^.;]*(?<![\d.])30 วินาที/u);
         expect(th).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
         if (tail.includes("if")) {
+          expect(en.split(/then call/iu)[0]).not.toMatch(/\bbleeding\b/iu);
           expect(en).toMatch(/[.;]\s*then call your doctor if bleeding continues[.]?$/iu);
           expect(th).toMatch(/จากนั้นโทรติดต่อแพทย์ของคุณถ้าbleeding continues[.]?$/u);
         } else {

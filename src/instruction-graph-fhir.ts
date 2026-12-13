@@ -1,3 +1,4 @@
+import { argumentEventTiming } from "./instruction-graph-ownership";
 import { equalStructuredValues } from "./stable-structure";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityAnnotationExtensions, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
@@ -1391,6 +1392,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       const argument = conditionTiming ? undefined : parseArgumentExtension(field);
       if (argument?.role === AdviceArgumentRole.Activity && argument.relation ||
           argument?.role === AdviceArgumentRole.Time && (argument.relation || argument.clockAlternatives?.length ||
+            argumentEventTiming(argument) ||
             argument.normalized && /^(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?$/.test(argument.normalized)))
         conditionTiming = argument;
       else (sourceExtensions ??= []).push(field);

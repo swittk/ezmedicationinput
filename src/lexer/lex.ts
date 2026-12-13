@@ -1528,7 +1528,7 @@ export function lexInput(
       const previous = output[output.length - 1];
       const enclosed = surfaces[index - 1]?.original === "(";
       const connector = lexicalVocabulary.productStrengthConnectors.indexOf(previous.lower) >= 0;
-      const beforeNoun = !connector && doseNumberValue(previous) !== undefined;
+      const beforeNoun = !connector && (previous.kind === LexKind.NumberRange || doseNumberValue(previous) !== undefined);
       const countEnd = output.length - (connector ? 1 : 0);
       const amount = !beforeNoun && (connector || enclosed) && countEnd >= 2
         ? medicationAmountAt({ tokens: output, options, limit: countEnd }, countEnd - 2) : undefined;

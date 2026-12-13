@@ -12,7 +12,8 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { inheritedFrameTimeRelation } from "../instruction-graph-ownership";
+import { completeClockWindow, inheritedFrameTimeRelation } from "../instruction-graph-ownership";
+export { completeClockWindow } from "../instruction-graph-ownership";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { AdviceArgumentRole, AdviceRelation } from "../types";
@@ -37,13 +38,6 @@ import type {
   EventTiming as TimingEvent,
   FhirDayOfWeek as Weekday,
 } from "../types";
-
-/** A missing value on a retained Before/After primitive makes this
- * window incomplete. It does not turn it into an open interval. */
-export function completeClockWindow(option: NonNullable<AdviceArgument["clockAlternatives"]>[number]): boolean {
-  return !option.windowExtensions?.some(field =>
-    field.url === "beforeClockOption" || field.url === "afterClockOption");
-}
 
 /** Only clocks tied to the primary procedure can restrict its daily rounds.
  * A relative clock on a separate instruction belongs to that instruction. */

@@ -1415,6 +1415,23 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ];
     }
     const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
+    const countEnd = (rangedNumber?.numericIndex ?? start) + 1;
+    const strength = context.tokens[countEnd];
+    if ((rangedNumber || numerator !== undefined) && strength?.productStrength === "attributive" &&
+        tokensAvailable(context, start, countEnd + 1 - start)) {
+      const presentation = unitAfter(context, countEnd + 1);
+      if (presentation) return [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.strengthQualifiedForm",
+        tokens: [...context.tokens.slice(start, countEnd), strength, ...presentation.tokens],
+        synsem: {
+          head: { dose: rangedNumber ? { range: rangedNumber.range, unit: presentation.unit }
+            : { value: numerator, unit: presentation.unit } },
+          valence: { patientInstruction: { text: strength.original } },
+          cont: { clauseKind: "administration" }
+        },
+        score: 10
+      })];
+    }
     if (rangedNumber && tokensAvailable(context, start, rangedNumber.numericIndex + 1 - start)) {
       const unit = unitAfter(context, rangedNumber.numericIndex + 1);
       const following = context.tokens[rangedNumber.numericIndex + 1];
@@ -1517,19 +1534,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const modifier = context.tokens[start + 1];
       const modifierLower = modifier && !context.state.consumed.has(modifier.index)
         ? normalizeTokenLower(modifier) : undefined;
-      if (modifierLower && modifier?.productStrength === "attributive") {
-        const presentation = unitAfter(context, start + 2);
-        if (presentation) return [lexicalSign({
-          type: "dose-sign", rule: "hpsg.lex.dose.strengthQualifiedForm",
-          tokens: [token, modifier, ...presentation.tokens],
-          synsem: {
-            head: { dose: { value: numerator, unit: presentation.unit } },
-            valence: { patientInstruction: { text: modifier.original } },
-            cont: { clauseKind: "administration" }
-          },
-          score: 10
-        })];
-      }
       const modifiedUnit = modifierLower && (
         DEFAULT_ROUTE_SYNONYMS[modifierLower] || getRouteMeaning(modifier!)
       ) ? unitAfter(context, start + 2) : undefined;

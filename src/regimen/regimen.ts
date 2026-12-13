@@ -1,6 +1,6 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
 import { normalizeClock } from "../execution/calendar";
-import { eventAlternativeScheduleProjections } from "./coordination-scope";
+import { eventAlternativeScheduleProjections, sharePartitionedAdministrationAllowance } from "./coordination-scope";
 import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
@@ -38,9 +38,10 @@ export interface RegimenGraph {
   /** Explicit finite number of whole-course repetitions. */
   repeatCount?: number;
 }
-/** Resolutions held until an adjusted phase has all its continuing members. */
+/** Resolve after expansion. Return the actual donor positions only when the
+ * selected reference requires separate rows for different offsets in one option. */
 export type PendingPhaseReferences = Map<ParserState,
-  (states: ParserState[], segments: HpsgSigSegment[], prior: number[], target: number) => void>;
+  (states: ParserState[], segments: HpsgSigSegment[], prior: number[], target: number) => number[] | undefined>;
 
 export interface InheritanceEvidence { rule: string; phase: number; sources: number[]; target: number; fields: string[] }
 
@@ -824,7 +825,7 @@ function inheritSequentialPhases(
         if (states[target].primaryClause.schedule?.timingReference === "previous") {
           pending.set(states[target], (expanded, ranges, previous, index) =>
             inheritMembers(expanded, ranges, edge, previous, [index],
-              previous.map(i => expanded[i].primaryClause.schedule), start));
+              previous.map(i => expanded[i].primaryClause.schedule), start, true));
         } else inheritMembers(states, segments, edge, prior, [target], schedules, start);
       }
     } else inheritMembers(states, segments, edge, prior, next, schedules, start);
@@ -833,8 +834,11 @@ function inheritSequentialPhases(
 
   function inheritMembers(
     states: readonly ParserState[], segments: readonly HpsgSigSegment[], edge: PhaseEdge,
-    prior: number[], next: number[], schedules: CanonicalSigClause["schedule"][], start: string | undefined
-  ): void {
+    prior: number[], next: number[], schedules: CanonicalSigClause["schedule"][], start: string | undefined,
+    canProject = false
+  ): number[] | undefined {
+    let separateOffsets = false;
+    let projectedPositions: number[] | undefined;
     const shared = schedules[0];
     // A selected hold can project one authored choice into sibling states.
     // Reassemble only a complete original set, using each daughter's current
@@ -848,14 +852,19 @@ function inheritSequentialPhases(
           states[member]?.eventAlternativeProjection?.alternativeIndex === projection?.alternativeIndex);
         if (projection?.alternativeIndex !== undefined && first === position) projectedAlternativeCount++;
         const sibling = schedules[first];
+        // The offset belongs to an event position, not to its branch as a whole.
+        // Keep differing positions only where the recipient can project daughters.
+        if (schedule && (schedule.offset !== sibling?.offset || schedule.offsetMin !== sibling?.offsetMin ||
+            schedule.offsetMax !== sibling?.offsetMax)) {
+          if (!canProject || projection?.alternativeIndex === undefined) return false;
+          separateOffsets = true;
+        }
         return projection !== undefined && projection.source === projectedSource.source &&
           projection.alternativeCount === projectedSource.alternativeCount &&
           (projection.alternativeIndex === undefined ||
             projection.alternativeIndex >= 0 && projection.alternativeIndex < projectedSource.alternativeCount) &&
           schedule !== undefined && !schedule.eventAlternatives?.length &&
-          (projection.alternativeIndex === undefined || !schedule.timeOfDay?.length) &&
-          schedule.offset === sibling?.offset && schedule.offsetMin === sibling?.offsetMin &&
-          schedule.offsetMax === sibling?.offsetMax;
+          (projection.alternativeIndex === undefined || !schedule.timeOfDay?.length);
       }) && projectedAlternativeCount === projectedSource.alternativeCount);
     // The unindexed daughters are concurrent positions, not another choice.
     // Keep only their current anchors; the source identity never restores old timing.
@@ -883,21 +892,30 @@ function inheritSequentialPhases(
     const eventDonor = completeProjectedChoice ? independent : shared;
     const eventTiming = recurringAnchors?.length ? { when: recurringAnchors,
       offset: eventDonor?.offset, offsetMin: eventDonor?.offsetMin, offsetMax: eventDonor?.offsetMax } : undefined;
+    let disjointPositions = true;
     const eventAlternatives = completeProjectedChoice
       ? Array.from({ length: projectedSource!.alternativeCount }, (_, alternativeIndex) => {
         const index = prior.find(member =>
           states[member]?.eventAlternativeProjection?.alternativeIndex === alternativeIndex)!;
         const schedule = states[index].primaryClause.schedule!;
         let when = schedule.when;
+        if (separateOffsets && (!when?.length || when.indexOf(SequenceEventTiming.Immediate) >= 0))
+          disjointPositions = false;
         for (const member of prior) {
           if (member === index ||
               states[member]?.eventAlternativeProjection?.alternativeIndex !== alternativeIndex) continue;
           // Allocate a union only for actual concurrent daughters of one option.
           // A single daughter keeps its current anchor reference unchanged.
           if (when === schedule.when) when = schedule.when ? [...schedule.when] : [];
-          for (const event of states[member].primaryClause.schedule?.when ?? [])
+          const anchors = states[member].primaryClause.schedule?.when;
+          if (separateOffsets && !anchors?.length) disjointPositions = false;
+          for (const event of anchors ?? []) {
+            if (separateOffsets && (event === SequenceEventTiming.Immediate || when!.indexOf(event) >= 0))
+              disjointPositions = false;
             if (when!.indexOf(event) < 0) when!.push(event);
+          }
         }
+        if (separateOffsets) return { when };
         return { when, offset: schedule.offset,
           offsetMin: schedule.offsetMin, offsetMax: schedule.offsetMax };
       }) : shared?.eventAlternatives;
@@ -1058,6 +1076,12 @@ function inheritSequentialPhases(
         !clause.prn?.enabled && prior.length === 1 && schedule && !hadRecurrence &&
         (shared?.count !== 1 || cadenceKeys.some(key => cadence[key] !== undefined)) &&
         (hasPhaseRecurrence(shared) || Boolean(shared?.activityTiming?.length));
+      const split = completeProjectedChoice && separateOffsets;
+      // Only an explicit, resolved reference licenses splitting this successor.
+      // A repeated event in the same option cannot be assigned two offsets.
+      if (split && (schedule?.timingReference !== "previous" || !sharedAnchors || !sharedCadence ||
+          !matchesSuccessorCadence || !sameAlternativeAnchorCount || !disjointPositions ||
+          !projectedDaily && successorFrequency === undefined && cadence.frequency !== undefined)) continue;
       const inheritsReference = Boolean(schedule &&
         (schedule.timingReference === "previous" || onsetOnlyContinuation) && sharedAnchors && sharedCadence && shared);
       if (schedule && (inheritsReference ||
@@ -1106,6 +1130,7 @@ function inheritSequentialPhases(
           if (!hasLocalAnchor && schedule.timingReference === "previous" &&
               (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
                schedule.activityTiming?.length || schedule.eventAlternatives?.length)) {
+            if (split) projectedPositions = prior;
             delete schedule.timingReference;
             // Only remove the exact typed reference advice after it is resolved.
             // Without a predecessor the source preference stays readable/editable.
@@ -1174,6 +1199,7 @@ function inheritSequentialPhases(
         fields
       });
     }
+    return projectedPositions;
   }
 }
 
@@ -1589,8 +1615,43 @@ function expandSelectedAdjustments(
         outputStates.push(member); outputSegments.push(segments[index]);
       }
     }
-    if (pending?.size && prior) for (const index of members)
-      pending.get(outputStates[index])?.(outputStates, outputSegments, prior.members, index);
+    if (pending?.size && prior) for (const index of members.slice()) {
+      const current = outputStates[index];
+      const positions = pending.get(current)?.(outputStates, outputSegments, prior.members, index);
+      if (!positions) continue;
+      // Reuse the branch identity and current event anchors only. Dose, duration,
+      // weekdays, finite allowance and all other instructions belong to this phase.
+      const schedule = current.primaryClause.schedule!;
+      let first: CanonicalScheduleExpr | undefined;
+      for (const member of positions) {
+        const donor = outputStates[member], anchor = donor.primaryClause.schedule!;
+        const daughter = cloneProjectedReplacement(current, {
+          ...donor.eventAlternativeProjection!, sourceDays: schedule.dayOfWeek
+        });
+        const local = daughter.primaryClause.schedule!;
+        delete local.eventAlternatives;
+        local.when = anchor.when && [...anchor.when];
+        local.timeOfDay = anchor.timeOfDay && [...anchor.timeOfDay];
+        local.offset = anchor.offset;
+        local.offsetMin = anchor.offsetMin;
+        local.offsetMax = anchor.offsetMax;
+        if (local.frequency !== undefined && local.period === 1 && local.periodUnit === FhirPeriodUnit.Day) {
+          local.frequency = (local.when?.length ?? 0) + (local.timeOfDay?.length ?? 0);
+          if (local.frequencyMax !== undefined) local.frequencyMax = local.frequency;
+          if (local.frequency !== schedule.frequency) delete local.timingCode;
+        }
+        if (!first) {
+          outputStates[index] = daughter;
+          first = local;
+        } else {
+          sharePartitionedAdministrationAllowance(first, local,
+            "event-count:" + (index + 1), selectedAdministrationTargetIndex(current.primaryClause));
+          members.push(outputStates.length);
+          outputStates.push(daughter);
+          outputSegments.push(outputSegments[index]);
+        }
+      }
+    }
     phases.push({ ...phase, members });
   }
   return { states: outputStates, segments: outputSegments, graph: { ...graph, phases } };

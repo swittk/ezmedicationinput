@@ -443,8 +443,12 @@ function defaultPrnReasonsForLocale(locale: string, conditional: boolean): strin
   return result;
 }
 
-function buildPrnReasons(options?: SuggestSigOptions, conditional = false): string[] {
-  const locale = baseLanguageTag(options?.locale) ?? "en";
+function buildPrnReasons(options: SuggestSigOptions | undefined, conditional = false, selectedLocale?: string): string[] {
+  const requested = options?.locale;
+  const locale = baseLanguageTag(selectedLocale ?? requested) ?? "en";
+  // A provider may request another language for a mixed-language lead.
+  // In the original language preserve the caller's regional vocabulary.
+  const wordingLocale = requested && baseLanguageTag(requested) === locale ? requested : selectedLocale ?? locale;
   if (!options?.prnReasons?.length && !options?.prnReasonMap && !options?.symptomMap)
     return defaultPrnReasonsForLocale(locale, conditional);
   const reasons = new Set<string>();
@@ -462,8 +466,8 @@ function buildPrnReasons(options?: SuggestSigOptions, conditional = false): stri
     for (const surface in custom) {
       if (!Object.prototype.hasOwnProperty.call(custom, surface)) continue;
       const definition = custom[surface];
-      if (conditional) add(localizedValue(definition.conditionI18n, locale));
-      add(localizedValue(definition.i18n, locale) ?? definition.text ?? surface);
+      if (conditional) add(localizedValue(definition.conditionI18n, wordingLocale));
+      add(localizedValue(definition.i18n, wordingLocale) ?? definition.text ?? surface);
       add(surface);
       for (const alias of definition.aliases ?? []) add(alias);
     }
@@ -612,7 +616,7 @@ function directLocalePrnReasonSuggestions(
 ): string[] | undefined {
   const normalized = normalizeSpacing(input);
   return completeLocalePrnSuggestions(adapter, locale, normalized, (reasonLocale, conditional) =>
-    buildPrnReasons({ ...options, locale: reasonLocale ?? locale }, conditional), limit);
+    buildPrnReasons(options, conditional, reasonLocale ?? locale), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {
@@ -963,7 +967,7 @@ function defaultDirectionSuggestions(
     pairs,
     limit,
     (canonical, preferred) => localeLexemeByCanonical(locale, canonical, preferred),
-    (conditional = false) => buildPrnReasons({ ...options, locale }, conditional)
+    (conditional = false) => buildPrnReasons(options, conditional, locale)
   );
 }
 
@@ -1152,7 +1156,7 @@ function representativePrnReason(
   locale: string,
   topical: boolean,
 ): string | undefined {
-  const reasons = buildPrnReasons({ ...options, locale });
+  const reasons = buildPrnReasons(options, false, locale);
   for (const wanted of getSuggestLocaleAdapter(locale).preferredPrnReasons(topical)) {
     const match = reasons.find((reason) => normalizeKey(reason) === normalizeKey(wanted));
     if (match) return match;

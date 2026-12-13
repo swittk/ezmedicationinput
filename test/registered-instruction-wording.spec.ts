@@ -196,8 +196,12 @@ describe("FULL623865 complete Release wording and identity", () => {
           expect(release623865.hasUntranslatedText(input, "th")).toBe(expected.thaiAudit);
         } else if (expected.kind === "all-volumes") {
           expect(member.amounts?.[0]?.quantity).toMatchObject({ value: expected.values[0], unit: "mL" });
-          for (const locale of ["en", "th"] as const) for (const style of ["short", "long"] as const)
-            expect(allVolumes(texts[locale][style])).toStrictEqual(expected.values);
+          for (const locale of ["en", "th"] as const) for (const style of ["short", "long"] as const) {
+            const preview = texts[locale][style];
+            expect(allVolumes(preview)).toStrictEqual(expected.values);
+            if (expected.values[0] === 10)
+              expect(preview).toMatch(locale === "en" ? /\b(?:BID|twice daily|twice a day)\b/iu : /วันละ\s*2\s*ครั้ง/u);
+          }
         } else if (expected.kind === "patch") {
           expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "patch" });
           for (const style of ["short", "long"] as const) {

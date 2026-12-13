@@ -2326,9 +2326,10 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (dose) {
     parts.push(dose);
   }
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay,
+    clause.route?.code && ROUTE_SHORT[clause.route.code]);
   if (routeDisplay?.kind) {
-    if (clause.route?.codingDisplay !== undefined && clause.route.code)
+    if (routeDisplay.kind === "qualified" && clause.route?.codingDisplay !== undefined && clause.route.code)
       parts.push(ROUTE_SHORT[clause.route.code] ?? ROUTE_TEXT[clause.route.code]);
     parts.push(routeDisplay.text);
   } else if (clause.route?.code) {

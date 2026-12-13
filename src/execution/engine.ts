@@ -1801,7 +1801,9 @@ function requireConsistentTiming(member: CanonicalAdministration, options?: Next
   const conflict = dailyClockConflict(member, recurrence?.anchors?.length
     ? anchor => {
         config ??= resolveExecutionConfig(options ?? {}, options?.timeZone ?? "UTC");
-        const resolved = expandTiming(anchor, config, recurrence);
+        const resolved = recurrence.clocks?.length
+          ? expandWhenCodes([anchor], config, recurrence, "named-meals")
+          : expandTiming(anchor, config, recurrence);
         // Only an unshifted position on this same source day can cover
         // a clock. Elapsed offsets can cross a daylight-saving change.
         const entry = resolved[0];
@@ -4888,7 +4890,8 @@ function scheduleTreatmentRelativeCourse(
           return;
         }
         requireResolvedSuccessorSupplyWindow(course, index, window, anchor, earliest, last,
-          options, timeZone, eventQueryFrom ?? from, eventQueryEnd, sourceClock, window.capClock, eventCycleEnd);
+          options, timeZone, eventQueryFrom ?? from, eventQueryEnd, sourceClock, window.capClock, eventCycleEnd,
+          undefined, Boolean(clippedSupply && awaitingCompletion));
       };
       if (canComplete) {
         for (const member of window.administrations) {
@@ -7055,7 +7058,9 @@ function prnMemberForExecution(
   member: CanonicalAdministration, canRevisitDay: boolean, detail?: DetailedExecution
 ): CanonicalAdministration {
   if (!member.asNeeded) return member;
-  const repeat = member.schedule?.recurrence;
+  // A code can own both the rounds and their allowance without an
+  // authored repeat. Use the same cadence as the occurrence reader.
+  const repeat = member.schedule?.recurrence ?? prepareTimingCodeCadence(member).schedule?.recurrence;
   // The exact daily allowance is independent of the number of displayed
   // positions. A clinic event can expand to several actual opportunities.
   if (!repeat || repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
@@ -11263,8 +11268,9 @@ function requireResolvedSuccessorSupplyWindow(
   options: NextDueDoseOptions, zone: string, queryStart: Date, queryEnd: Date,
   sourceClock?: TreatmentWallClock, capClock?: TreatmentWallClock, eventCycleEnd?: Date,
   accounting?: { cycleIndex?: number; cycleDefaultEnd?: Date; rollingUsage?: RollingCycleUsage;
-    rangeUsage?: RangeCycleUsage; capacityWindows?: Map<string, UnscheduledWindowPlan> }
-): (() => { capacity?: TreatmentStepWindow; resumeAfter?: Date }) | undefined {
+    rangeUsage?: RangeCycleUsage; capacityWindows?: Map<string, UnscheduledWindowPlan> },
+  trackClippedVisits = false
+): (() => { capacity?: TreatmentStepWindow; resumeAfter?: Date; dependent?: boolean }) | undefined {
   if (earliestCompletion >= queryEnd || index + 1 >= course.stages.length) return undefined;
   // The successor's own offset, calendar and clocks can keep every dose
   // outside this query even after the earliest predecessor completion.
@@ -11272,7 +11278,18 @@ function requireResolvedSuccessorSupplyWindow(
   const unresolved = () => new MedicationQuantityCalculationError("course-duration-unresolved",
     "An administration duration range leaves the next treatment stage's start unresolved within the requested supply window. Resolve that duration before calculating the complete supply; its endpoints and source remain retained.");
   const firstBounds = new Map<number, number>();
-  const visitFloor = independentVisitFloor(window, course.stages[index + 1]);
+  const next = course.stages[index + 1];
+  const visitFloor = independentVisitFloor(window, next);
+  // A separate visit can still contribute to this query. In that case
+  // defer the incomplete-subtotal decision to the clipped supply owner.
+  let dependent = false;
+  const uncertainPosition = () => {
+    if (dependent) return;
+    if (!trackClippedVisits || !visitFloor || !next.administrations.some(row =>
+        independentAppointmentOpening(row, zone, visitFloor, options, treatmentStart, sourceClock)))
+      throw unresolved();
+    dependent = true;
+  };
   const inspectCompletion = (completion: Date, endpoint: boolean) => {
     const successor = treatmentStepWindow(course, index + 1, treatmentStart, completion,
       zone, sourceClock, capClock, options, undefined, false, undefined, undefined, eventCycleEnd);
@@ -11305,13 +11322,13 @@ function requireResolvedSuccessorSupplyWindow(
           // A complete explicit clock set can prove a gap within one
           // civil day without choosing a completion or enumerating phases.
           // All other straddles keep the existing conservative diagnostic.
-          if (!outsideExplicitClocks(current, queryStart, end, zone)) throw unresolved();
+          if (!outsideExplicitClocks(current, queryStart, end, zone)) uncertainPosition();
         }
       }
-      if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
+      if (at >= queryStart.getTime() && at < end.getTime()) uncertainPosition();
       if (at < queryStart.getTime() && end > queryStart) {
         const within = dueTimes(current, { ...query, from: queryStart })[0];
-        if (within && Date.parse(within) < end.getTime()) throw unresolved();
+        if (within && Date.parse(within) < end.getTime()) uncertainPosition();
       }
     }
     return successor;
@@ -11433,7 +11450,7 @@ function requireResolvedSuccessorSupplyWindow(
       !stage.countUnresolved && (stage.count === undefined || stage.count === 1) &&
       earliest.end && latest.end?.getTime() === earliest.end.getTime()
       ? earliest.end : undefined;
-    return { capacity: capacity.length ? { ...earliest, administrations: capacity } : undefined, resumeAfter };
+    return { capacity: capacity.length ? { ...earliest, administrations: capacity } : undefined, resumeAfter, dependent };
   };
 }
 
@@ -11737,7 +11754,7 @@ function calculateCourseTotalUnits(
         proveSuccessor = requireResolvedSuccessorSupplyWindow(
           course, index, window, treatmentStart, earliestCompletion, latestCompletion,
           options, zone, queryStart, queryEnd, sourceClock, window.capClock, eventCycleEnd,
-          { cycleIndex, cycleDefaultEnd, rollingUsage, rangeUsage, capacityWindows });
+          { cycleIndex, cycleDefaultEnd, rollingUsage, rangeUsage, capacityWindows }, !capacityOnly);
       }
     }
     for (let memberIndex=0;memberIndex<window.administrations.length;memberIndex++) {
@@ -11853,6 +11870,7 @@ function calculateCourseTotalUnits(
       if (unresolvedClippedTransition && total.totalUnits > 0) countedIndependentAppointment = true;
     }
     const successor = proveSuccessor?.();
+    if (successor?.dependent) dependentInQuery = unresolvedClippedTransition = true;
     if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter) {
       // Even a zero subtotal has an entry when the query overlaps the earlier
       // window. It proves nothing about a dependent stage beyond the clip.

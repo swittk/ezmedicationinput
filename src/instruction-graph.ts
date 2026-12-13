@@ -116,6 +116,7 @@ import {
 import {
   frameActionDefinition,
   argumentEventTiming,
+  completeClockWindow,
   codingEquivalent,
   sourceBackedTimeExtension,
   selectedAdviceFrameMatchesGraph,
@@ -2182,8 +2183,10 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
         const rendered = realizeTimeArgument({ locale, selectedTime, time, timeRelation: limit.relation });
         if (rendered) bounds.push(rendered);
       }
-      if (bounds.length) choices.push(bounds.length === 1 ? bounds[0] : words
-        ? bounds.join(words.allSeparator) : adapter.joinConditionOperands!("all", bounds));
+      const window = bounds.length <= 1 ? bounds[0] : words
+        ? bounds.join(words.allSeparator) : adapter.joinConditionOperands!("all", bounds);
+      if (!completeClockWindow(option)) choices.push((words ?? resolveCourseLanguage(locale)).reviewTiming(window));
+      else if (window) choices.push(window);
     }
     if (choices.length) {
       const limits = choices.length === 1 ? choices[0] : words
@@ -3273,8 +3276,10 @@ export function sharedConditionDisplay(
 export function conditionDisplayTranslation(
   condition: Extract<CanonicalInstructionCondition, { text: string }>, locale: string
 ): string | undefined {
-  if (!sharedConditionDisplay(condition)) return undefined;
+  if (condition.text.trim() || condition.normalized?.trim()) return undefined;
   const first = condition.coding ?? condition.codings?.[0];
+  if ((first?.display?.trim() || condition.codings?.some(entry => entry.display?.trim())) &&
+      !sharedConditionDisplay(condition)) return undefined;
   const translated = localizedValue(first?.i18n, locale)?.trim();
   if (!translated) return undefined;
   for (const entry of condition.codings ?? [])
@@ -3459,7 +3464,8 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
       : suppliedDisplay || translatedArgumentConcept(condition, locale) ||
         (selectedForm === undefined ? localizedValue(definition?.i18n, locale) ?? definition?.text ?? "" : "");
   const text = adapter.renderConditionBody(base,
-    condition.aspect === "worsens" ? undefined : selectedForm ?? registeredForm, condition.aspect === "persists");
+    condition.aspect === "worsens" ? undefined : selectedForm ?? (suppliedDisplay ? undefined : registeredForm),
+    condition.aspect === "persists");
   return condition.aspect === "worsens"
     ? adapter.renderConditionWorsening?.(text) || (retainSourceWording ? condition.text.trim() : undefined)
     : text;

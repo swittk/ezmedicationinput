@@ -186,12 +186,10 @@ type RouteDisplayMatch = { code?: RouteCode } & (RetainedRouteDisplay | { kind?:
 /** Classify a display label once for both route grammar and authored wording. */
 export function matchRouteDisplay(
   text: string | undefined, suppliedCode: RouteCode | undefined, includeOtic: boolean,
-  codingDisplay?: string
+  codingDisplay?: string, abbreviation?: string
 ): RouteDisplayMatch | undefined {
   const label = (codingDisplay ?? text)?.trim().replace(/\s+/gu, " ");
   if (!label) return undefined;
-  if (codingDisplay !== undefined && suppliedCode)
-    return { code: suppliedCode, text: label, kind: "qualified" };
   const normalized = label.toLowerCase();
   const registered = DEFAULT_ROUTE_SYNONYMS[normalized];
   const head = normalized.startsWith("via ") ? normalized.slice(4) : normalized;
@@ -200,6 +198,13 @@ export function matchRouteDisplay(
   // An excluded exact match can still expose a registered qualified head.
   const admitted = !includeOtic && direct === RouteCode["Otic route"] ? undefined : direct;
   const selected = admitted ?? qualifiedRouteHeadCode(head);
+  if (codingDisplay !== undefined && suppliedCode) {
+    // A registered technique can already start with the actual short
+    // route marker. A spelled-out route does not supply that abbreviation.
+    const ownsMarker = selected === suppliedCode && abbreviation !== undefined &&
+      head.split(/[\s,;:(]/u, 1)[0] === abbreviation.toLowerCase();
+    return { code: suppliedCode, text: label, kind: ownsMarker ? "technique" : "qualified" };
+  }
   const code = !includeOtic && selected === RouteCode["Otic route"] ? undefined : selected;
   if (registered) return registered.text === ROUTE_TEXT[registered.code]
     ? { code } : { code, text: label, kind: "technique" };

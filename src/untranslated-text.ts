@@ -495,10 +495,10 @@ function untranslatedPrnReason(
     ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
   if (!reason.text?.trim() && !reason.coding?.display?.trim() &&
       !localizedValue(i18n, locale) && missingCompanionWording(raw?._text, locale)) return true;
-  // For a companion-only finding the imported labels already exclude
-  // generic translations that do not cover the selected qualification.
+  // A companion can replace a missing or generic scalar. When it does,
+  // only the imported translations cover the selected qualification.
   if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
-      _text: raw?.text || !reason.text ? raw?._text : undefined }, locale, "prn", i18n, sourceLocale)) return true;
+      _text: !reason.text || raw?.text === reason.text ? raw?._text : undefined }, locale, "prn", i18n, sourceLocale)) return true;
   const spatial = reason.spatialRelation;
   if (!spatial) return false;
   const wording = localizedValue(i18n, locale) ?? reason.text ?? reason.coding?.display;

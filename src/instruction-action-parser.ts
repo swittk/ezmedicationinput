@@ -5584,7 +5584,11 @@ function observationEnd(parts: Lexeme[], index: number, options?: ParseOptions):
   if (!OBSERVATION_HEADS.has(key(parts[noun]))) return;
   const before = DURATION_LEAD_TOKENS.has(key(parts[noun + 1])) ? durationNominalAt(parts, noun + 1) : undefined;
   if (before) return cadenceNominalEnd({ tokens: parts, options }, noun + 1 + before.tokens.length);
-  const stop = cadenceNominalEnd({ tokens: parts, options }, noun + 1);
+  return observationCadenceEnd(parts, noun + 1, options);
+}
+
+function observationCadenceEnd(parts: Lexeme[], index: number, options?: ParseOptions): number | undefined {
+  const stop = cadenceNominalEnd({ tokens: parts, options }, index);
   if (stop === undefined) return;
   const duration = DURATION_LEAD_TOKENS.has(key(parts[stop])) ? durationNominalAt(parts, stop) : undefined;
   return stop + (duration?.tokens.length ?? 0);
@@ -6128,7 +6132,7 @@ export function parseInstructionActionProgram(
       if (startingMatch?.definition.semanticClass === "observe" && index > argumentStart + 1 &&
           actionArgumentRelation(key(parts[argumentStart])) === AdviceRelation.For &&
           !durationNominalAt(parts, argumentStart) && !negative && !prefixed) {
-        const stop = cadenceNominalEnd({ tokens: parts, options }, index);
+        const stop = observationCadenceEnd(parts, index, options);
         if (stop !== undefined) {
           end = stop;
           nominalComplementOwned = true;
