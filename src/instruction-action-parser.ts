@@ -2219,29 +2219,73 @@ function indicatedRepeatTimeEnd(parts: Lexeme[], end: number): number | undefine
       isExplicitPrnClauseLead(parts, next) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next]))) return next;
 }
 
+/** One governed complement can restrict a period-free count. Select
+ * the whole temporal or material nominal, preserving its own relation.
+ * A following cadence or another predicate is a separate constituent. */
+function repeatCountComplement(
+  parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions
+): { end: number; args: AdviceArgument[] } | undefined {
+  const relation = actionArgumentRelation(key(parts[start]));
+  if (relation !== AdviceRelation.With && !relationHasGrammarFeature(relation, "timeComplement")) return;
+  const first = start + 1;
+  const registered = registeredArgumentEnd(parts, first, limit, input, options, AdviceArgumentRole.Object);
+  let end = registered;
+  while (end < limit) {
+    const lower = key(parts[end]);
+    if (isExplicitPrnClauseLead(parts, end) || isAdviceConditionCue(lower) ||
+        actionArgumentRelation(lower) || DURATION_LEAD_TOKENS.has(lower)) break;
+    if (ACTION_SEQUENCE_MARKERS.has(lower) || /^[,;:.!?]$/u.test(lower) ||
+        resolveMedicationInstructionAction(lower, options) ||
+        closedCadenceNominalEnd({ tokens: parts, options, limit }, end) !== undefined) return;
+    end++;
+  }
+  if (end === first || end === limit || ACTION_COORDINATION_CONNECTORS.has(key(parts[first])) ||
+      ACTION_COORDINATION_CONNECTORS.has(key(parts[end - 1]))) return;
+  if (registered !== end) {
+    const times = timeArgumentsFromParts(parts, first, end, input, 0, relation, end, options, false, true);
+    if (times?.length && times.every(isIndicatedRepeatEvent)) return { end, args: times };
+  }
+  if (relation !== AdviceRelation.With) return;
+  const material = nominalAccompanimentArgument(parts, first, end, input, 0, relation, options, undefined, true);
+  if (material && repeatAccompaniment(material))
+    return { end, args: [material] };
+}
+
 /** A count without a period quantifies the indicated Repeat, with or
- * without an overt Object. Its course ends before the indication. */
+ * without an overt Object. A course can precede or follow the event. */
 function indicatedRepeatOccurrence(
   parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions
 ): { start: number; end: number; args: AdviceArgument[] } | undefined {
   const occurrence = countFrequencyNominalAt({ tokens: parts, options, limit }, start);
   if (!occurrence?.schedule.count || occurrence.end >= limit) return;
   const stop = occurrence.end;
-  const courseEnd = durationNominalAt(parts, stop, limit)?.span.end ?? stop;
-  const end = indicatedRepeatTimeEnd(parts, stop) ?? (repeatPurposeAt(parts, stop) ? stop :
-    courseEnd < limit && isAdviceConditionCue(key(parts[courseEnd])) ? courseEnd : undefined);
-  if (!end || end >= limit || options?.instructionConceptMap &&
-      registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
+  let end = stop, course: AdviceArgument | undefined, adjuncts: AdviceArgument[] | undefined;
+  while (end < limit) {
+    const duration = !course && durationNominalAt(parts, end, limit);
+    if (duration) {
+      const next = duration.span.end;
+      course = durationArgumentAt(parts, end, next, input, 0);
+      if (!course || course.span?.start !== parts[end].sourceStart || course.span.end !== parts[next - 1].sourceEnd) return;
+      course.relation = actionArgumentRelation(key(parts[end]));
+      if (!repeatCourse(course)) return;
+      end = next;
+      continue;
+    }
+    if (repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) ||
+        isExplicitPrnClauseLead(parts, end) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[end]))) break;
+    const complement = !adjuncts && repeatCountComplement(parts, end, limit, input, options);
+    if (!complement) return;
+    adjuncts = complement.args;
+    end = complement.end;
+  }
+  if (end >= limit || registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
   const value = occurrence.schedule.count, i18n = occurrenceCountLabels(value);
   const args: AdviceArgument[] = [{ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
     text: sourceFor(parts, start, stop, input), span: rangeFor(parts, start, stop, 0), quantity: { value } }];
-  if (stop !== end) {
-    const course = durationArgumentAt(parts, stop, end, input, 0);
-    if (!course || course.span?.start !== parts[stop].sourceStart || course.span.end !== parts[end - 1].sourceEnd) return;
-    course.relation = actionArgumentRelation(key(parts[stop]));
-    if (!repeatCourse(course)) return;
-    args.push(course);
-  }
+  // The course bounds the whole event. Keep its source position even
+  // when the governor follows the duration in the authored instruction.
+  if (adjuncts) args.push(...adjuncts);
+  if (course) args.push(course);
   return { start, end, args };
 }
 
