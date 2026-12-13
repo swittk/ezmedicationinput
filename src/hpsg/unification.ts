@@ -11150,7 +11150,9 @@ function finalizeCombinedSynsem(
           sentenceBoundaryBetween(right, end, range.start)) return false;
       return (first.args.some(isCadenceArgument) || first.args.some(isIndicatedRepeatEvent) ||
         synsem.valence.temporal?.recurrenceRanges?.some(time => end <= time.start && time.end <= range.start)) &&
-        (procedureOperand(synsem, next) && !measuredRepeatBinding(synsem) ||
+        // A separately indicated Repeat also closes this boundary.
+        // Its local Amount need not be an independent Dose.
+        (selectedPrnRepeatTime(next) || procedureOperand(synsem, next) && !measuredRepeatBinding(synsem) ||
           synsem.valence.instructionAmounts?.some(({ dose }) => {
             const binding = dose.actionBinding;
             return binding && !dose.defaulted && dose.attachmentClass !== "procedure" &&

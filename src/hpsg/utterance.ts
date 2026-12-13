@@ -9640,8 +9640,14 @@ function composeUtteranceDaughters(
           prior.choice && successor.choice && action?.predicate.semanticClass === "repeat" &&
           action.polarity !== AdvicePolarity.Negate && immediateMeasuredAntecedent(prior.synsem) &&
           (local.valence.prn?.enabled || local.valence.temporal?.independentCadence || selectedPrnRepeatTime(action));
+        // The Immediate may precede the whole choice or sit inside
+        // its first branch. Neither grouping supplies a new head to
+        // the indicated Repeat's direct nominal.
+        const immediateBranch = successor.choice && !link.condition &&
+          prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+          compatibleSequenceBranch(successor, prior);
         if (prior.synsem.head.dose?.unit && local.valence.instructionActions?.length && !localDose &&
-            (indicatedAlternative || !prior.choice && !successor.choice &&
+            (indicatedAlternative || (immediateBranch || !prior.choice && !successor.choice) &&
               (link.implicit || link.kind === "sequence" || indicatedConjunct))) {
           const first = local.valence.instructionActions[0];
           if (first.predicate.semanticClass === "repeat") {
