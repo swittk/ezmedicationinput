@@ -12435,7 +12435,14 @@ function resolveExplicitClockEntries(
   const dailyBedtime = when.length === 1 && when[0] === TimingEvent["Before Sleep"] &&
     repeat.frequency === 1 && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
     (repeat.frequencyMax ?? 1) === 1 && (repeat.periodMax ?? 1) === 1;
-  const allowFallback = !clocks.length && (dayFiltered || dailyBedtime || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
+  // Named calendar positions keep the same local times with or without
+  // a frequency. An exact clock may instead qualify a single event.
+  const calendarPositions = when.length > 0 && !derived && !repeat.clockQualifier &&
+    (repeat.periodUnit === DurationUnit.Week || repeat.periodUnit === DurationUnit.Month ||
+      repeat.periodUnit === DurationUnit.Year) &&
+    (!clocks.length || repeat.frequency !== undefined && repeat.frequency >= when.length + clocks.length) &&
+    namedDailyEventCount(when) !== undefined;
+  const allowFallback = calendarPositions || !clocks.length && (dayFiltered || dailyBedtime || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
   const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, derived, purpose === "supply");
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
