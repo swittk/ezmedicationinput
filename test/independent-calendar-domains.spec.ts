@@ -58,3 +58,18 @@ it("accepts a list of dates as one calendar when there is only one clock", () =>
   check("Take 1 tablet at 08:00 except 2026-12-05 and 2026-12-06 for 7 days",
     ["07T08:00", "08T08:00", "09T08:00", "10T08:00", "11T08:00"], [["2026-12-05", "2026-12-06"]]);
 });
+
+it("keeps the last weekday on its own measured dose when an exception follows", () => {
+  const parsed = parseSig("Take 1 tablet at 08:00 on Monday or at 09:00 on Tuesday and take 2 tablets at 18:30 on Thursday except Sunday.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  for (const [i, first] of ["07T08:00", "08T09:00"].entries()) {
+    const choice = rows[i].choice!;
+    const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+    expect(nextDueDoses(dosage, options).slice(0, 2)).toEqual(
+      [first, "10T18:30"].map(point => "2026-12-" + point + ":00+07:00"));
+    expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});
