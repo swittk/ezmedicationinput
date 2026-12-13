@@ -2501,8 +2501,7 @@ describe("FULL623589 complete locale and wording owners", () => {
         if (fixture.id === "range-shared")
           expect(long.en).toMatch(/(?<![\d.])1\s*(?:to|[–-])\s*2\s+fingertip units\b/u);
         else {
-          expect(long.en).toContain("1 small fingertip units");
-          expect(long.en).toContain("2 large fingertip units");
+          expect(long.en).toMatch(/(?<![\d.])1 small fingertip units\s*(?:to|[–-])\s*2 large fingertip units\b/u);
         }
       } else if (fixture.finding === "B15") {
         for (const style of ["short", "long"] as const) {
@@ -4083,6 +4082,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           const high = /(?<![\d.])2(?![\d.])\s+large fingertip units\b/u;
           expect(texts.en.long).toMatch(low);
           expect(texts.en.long).toMatch(high);
+          expect(texts.en.long).toMatch(/(?<![\d.])1 small fingertip units\s*(?:to|[–-])\s*2 large fingertip units\b/u);
           expect(low.test("11 small fingertip units")).toBe(false);
           expect(high.test("12 large fingertip units")).toBe(false);
           expect(release624627.hasUntranslatedText(input, "en")).toBe(false);
@@ -4164,9 +4164,16 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
 import * as release625273 from "../src/index";
 function completeDoseCap625273(text: string, label: string): boolean {
   const literal = label.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
-  return new RegExp("(?:maximum per administration|สูงสุดต่อครั้ง):\\s*(?<![\\d.])2(?![\\d.])\\s+" + literal + "(?=\\s*(?:$|[.;!?](?:\\s|$)))", "iu").test(text);
+  return new RegExp("(?:^|[.;!?]\\s*|[(]\\s*)(?:maximum per administration|สูงสุดต่อครั้ง):\\s*(?<![\\d.])2(?![\\d.])\\s+" + literal + "(?=\\s*(?:$|[.;!?](?:\\s|$)))", "iu").test(text);
 }
 describe("FULL625273 selected wording and residual annotations", () => {
+  it("requires an affirmative limit in a separate clause", () => {
+    for (const prefix of ["No ", "Not ", "ไม่มี", "ไม่ใช่"]) {
+      const text = (prefix.startsWith("N") ? "maximum per administration" : "สูงสุดต่อครั้ง") + ": 2 clinic capsules.";
+      expect(completeDoseCap625273(text, "clinic capsules")).toBe(true);
+      expect(completeDoseCap625273(prefix + text, "clinic capsules")).toBe(false);
+    }
+  });
   const fixtures: any[] = [
   {
     "id": "ordered-rate-coding-translation-only",

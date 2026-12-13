@@ -2209,6 +2209,14 @@ export function translatedArgument(
         const selectedTime: AdviceArgument = { role: AdviceArgumentRole.Time, text: limit.time,
           normalized: limit.time, relation: limit.relation, quantity: limit.quantity };
         const time = limit.quantity ? translatedQuantity(limit.quantity, locale) : limit.time;
+        // An extension-only lead is unknown. Keep the typed relation and
+        // clock under review without treating this as a zero-minute offset.
+        if (limit.quantity && !time) {
+          const language = words ?? resolveCourseLanguage(locale);
+          bounds.push(language.reviewTiming(language.relativeEvent(
+            language.unspecified, limit.time, limit.relation === AdviceRelation.Before)));
+          continue;
+        }
         const rendered = realizeTimeArgument({ locale, selectedTime, time, timeRelation: limit.relation });
         if (rendered) bounds.push(rendered);
       }
@@ -2829,9 +2837,16 @@ function realizeAction(
     let preparationPhrases: string[] | undefined;
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
-      const value = adjunct === siteCadence && adjunct.text && !adjunct.coding && !adjunct.conceptId &&
-          !adjunct.i18n && stockProhibitionWording(locale)
-        ? stockCadenceAdjunct(adjunct.text, locale) ?? argumentText(adjunct) : argumentText(adjunct);
+      if (adjunct === siteCadence && adjunct.text && !adjunct.coding && !adjunct.conceptId && !adjunct.i18n) {
+        // A complete cadence is not a point in time. Do not prefix it with
+        // the direct-Time governor a second time.
+        const phrase = stockCadenceAdjunct(adjunct.text, locale);
+        if (phrase) {
+          temporalPhrases.push(phrase);
+          continue;
+        }
+      }
+      const value = argumentText(adjunct);
       const temporalPhrase = (adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
@@ -3336,11 +3351,19 @@ export function conditionDisplayTranslation(
   const first = condition.coding ?? condition.codings?.[0];
   if ((first?.display?.trim() || condition.codings?.some(entry => entry.display?.trim())) &&
       !sharedConditionDisplay(condition)) return undefined;
-  const translated = localizedValue(first?.i18n, locale)?.trim();
-  if (!translated) return undefined;
-  for (const entry of condition.codings ?? [])
-    if (localizedValue(entry.i18n, locale)?.trim() !== translated) return undefined;
-  return translated;
+  if (!first) return undefined;
+  let translated = localizedValue(first.i18n, locale)?.trim();
+  let missing = !translated, sameFinding = Boolean(first.code);
+  for (const entry of condition.codings ?? []) {
+    if (entry === first) continue;
+    if (!codingEquivalent(first, entry) || first.version !== entry.version) sameFinding = false;
+    const wording = localizedValue(entry.i18n, locale)?.trim();
+    if (!wording) missing = true;
+    else if (translated && translated !== wording) return undefined;
+    else translated = wording;
+  }
+  // Only annotations of this very same finding can share a missing display translation.
+  return missing && !sameFinding ? undefined : translated || undefined;
 }
 
 /** Only the same coded finding supplies the realizer's registered finite form. */
@@ -4278,9 +4301,21 @@ function instructionGraphCondition(
       const edge = localizedValue(condition.i18n, targetLocale)?.trim();
       const body = !edge || selected.includes(edge) ? selected : edge.includes(selected) ? edge :
         joinLocalizedTokens(targetLocale, [selected, "(" + edge + ")"]);
-      selectedInlineBody = condition.aspect && !conditionBodyHasAspect(body, condition.aspect, targetLocale)
-        ? realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale)
-        : body;
+      selectedInlineBody = body;
+      if (condition.aspect && !conditionBodyHasAspect(body, condition.aspect, targetLocale)) {
+        const predicate = realizeCodedCondition({
+          ...condition, i18n: { ...condition.i18n, [targetLocale]: body }
+        }, targetLocale);
+        if (predicate) selectedInlineBody = predicate;
+        else {
+          // The edge may own the only wording of a worsening trigger. Keep
+          // that trigger alongside the more specific inline finding.
+          const source = conditionRelationBody(relation.text ?? "", relation.kind) ??
+            realizeCodedCondition(condition, sourceLocale, undefined, true);
+          if (source && !body.includes(source))
+            selectedInlineBody = joinLocalizedTokens(targetLocale, [body, "(" + source + ")"]);
+        }
+      }
     } else selectedInlineBody = selected;
     if (selectedInlineBody !== undefined && relation.conditionTiming) {
       const covered = selectedConditionTimeWording(selectedInlineBody, relation.conditionTiming, targetLocale, true);

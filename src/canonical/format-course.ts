@@ -236,7 +236,7 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
 }
 /** Clinical validity is determined here. The language realizes either a
  * known repetition or an uninterpreted source-qualified interval. */
-function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage): string {
+function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage, locale?: string): string {
   const cycle = course.cycleInterval;
   const unresolved = course.cycleCountUnresolved ? words.unresolvedCycleTiming("") + "." : "";
   if (!cycle) return course.cycleCount !== undefined ? words.repeatCount(course.cycleCount) : unresolved;
@@ -270,7 +270,7 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
     !recurrence?.calendarWindow && !recurrence?.courseLengthRange &&
     !recurrence?.startOffset && !recurrence?.endOffset
     ? formatCourseTimeQuantity({ value: cycleDays - activeDays, unit: "d" }, words) : undefined;
-  const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words),
+  const repetition = words.repeatCycle(formatCourseTimeQuantity(cycle, words, locale),
     exact && !course.cycleCountUnresolved, course.cycleCount, pause);
   return unresolved ? repetition + " " + unresolved : repetition;
 }
@@ -1036,15 +1036,14 @@ export function formatDoseLimits(
 }
 /** Explicit primitive wording belongs to the retained safety action. */
 function safetyActionText(
-  safety: CanonicalSafety | undefined, raw: unknown, locale?: string, limits = safety?.limits
+  safety: CanonicalSafety | undefined, raw: unknown, locale?: string
 ): string | undefined {
   const source = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
   const selected = getPrimitiveTranslation(source?._ifExceeded, locale);
   if (selected) return selected;
   if (safety?.ifExceeded?.trim()) return safety.ifExceeded;
-  // Preserve the only response to an actual limit. A multilingual header
-  // without a limit does not select another locale's optional annotation.
-  return limits?.length ? firstTranslationContent(source?._ifExceeded) : undefined;
+  // An authored response can refer to a limit defined outside the order.
+  return firstTranslationContent(source?._ifExceeded);
 }
 
 function appendDoseLimits(
@@ -1555,7 +1554,7 @@ function formatCanonicalBaseNative(
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;
   const sourceSafety = a.provenance?.data.safety ?? a.provenance?.retained?.safety;
-  const ifExceeded = a.safety || sourceSafety ? safetyActionText(a.safety, sourceSafety, env.locale, a.limits) : undefined;
+  const ifExceeded = a.safety || sourceSafety ? safetyActionText(a.safety, sourceSafety, env.locale) : undefined;
   if (authoredDirectionsOnly && !a.limits?.length && !ifExceeded &&
       !a.additionalInstructions?.length && !patient) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
@@ -1749,7 +1748,7 @@ export function formatCanonicalAdministration(
     a.provenance?.format !== "r6" && a.provenance?.sourceTextVerified !== false &&
     options?.realizationMode !== "normalized" && !a.predicate && !stageSafety &&
     !safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety,
-      resolveSigWordingLocale(options?.locale, options?.i18n), a.limits) && a.text?.trim() &&
+      resolveSigWordingLocale(options?.locale, options?.i18n)) && a.text?.trim() &&
     (a.schedule?.recurrence?.startOffset ||
       a.schedule?.recurrence?.endOffset ||
       a.amounts?.some(
@@ -1996,7 +1995,7 @@ export function formatCanonicalCourse(
       for (const track of tracks) for (const stage of track.stages) delete stage.safety;
     }
     const trackText = tracks.map(track => formatCanonicalCourse(track, style, options, compiled)).join(options?.separator ?? words.allSeparator);
-    const repetition = formatCourseRepetition(oneOrCourse, words);
+    const repetition = formatCourseRepetition(oneOrCourse, words, environment.locale);
     const rendered = [trackText, ...policies, repetition].filter(Boolean).join(" ");
     const current = appendDoseLimits(rendered, oneOrCourse.safety?.limits, style, environment, "course", courseAction, customFormatter);
     const headerDirections = headerInstruction && previewNeedsAuthoredHeader(oneOrCourse, headerInstruction, environment.localization, authored?.displayText, environment.locale)
@@ -2006,7 +2005,7 @@ export function formatCanonicalCourse(
   }
   const cycleStart = oneOrCourse.cycleInterval ? words.cycleStart : undefined;
   if (oneOrCourse.stages.length === 0) {
-    const repetition = formatCourseRepetition(oneOrCourse, words);
+    const repetition = formatCourseRepetition(oneOrCourse, words, environment.locale);
     // With no administrations, source may be the only dose/manner directions,
     // but can also contain an older cap. Label it beside current structured
     // facts using the same source/current distinction as timing-only members.
@@ -2634,7 +2633,7 @@ function formatCourseStages(
       }
     }
   }
-  const repetition = formatCourseRepetition(oneOrCourse, words);
+  const repetition = formatCourseRepetition(oneOrCourse, words, environment.locale);
   if (repetition) stages.push(repetition);
   const heading = choiceCount && options?.separator === undefined
     ? stages.splice(0, choiceCount).join(" ") : "";

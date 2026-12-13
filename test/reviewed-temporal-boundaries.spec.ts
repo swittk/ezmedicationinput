@@ -2711,6 +2711,7 @@ describe("Relative clock limits on an explicitly quantified action", () => {
         .toMatchObject({ value: 30, unit: "s" });
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text).toMatch(/before (?:0?8:00|8 am)/i);
+      if (count === 2) expect(text).toMatch(/before (?:0?8:00(?::00)?|8 am)\s+or\s+(?:before )?(?:20:00(?::00)?|8 pm)\b/i);
       expect(text).not.toMatch(/use 8\b|8 mL|8 tablets/i);
     }
   });

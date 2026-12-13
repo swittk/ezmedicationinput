@@ -33,7 +33,7 @@ import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
-  ACTION_COORDINATION_CONNECTORS, RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
+  ACTION_COORDINATION_CONNECTORS, CLOCK_LEAD_TOKENS, RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
 registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u,
   /^[\u0E01-\u0E3A\u0E40-\u0E4E]$/);
@@ -648,7 +648,8 @@ function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): r
       token.kind === LexKind.Word && !token.canonical && !token.productStrength &&
       /^([0-9๐-๙]*)([^0-9๐-๙]+)([0-9๐-๙]{1,2})$/u.exec(token.original);
     const link = fields && (canonicalLocaleLexeme(fields[2]) ?? fields[2]);
-    if (fields && link && (RANGE_CONNECTORS.has(link) || ACTION_COORDINATION_CONNECTORS.has(link))) {
+    if (fields && link && (RANGE_CONNECTORS.has(link) || ACTION_COORDINATION_CONNECTORS.has(link) ||
+        !fields[1] && CLOCK_LEAD_TOKENS.has(link))) {
       const start = token.sourceStart + fields[1].length, stop = start + fields[2].length;
       result ??= tokens.slice(0, i);
       if (fields[1]) result.push(fragmentToken(token, input, token.sourceStart, start));

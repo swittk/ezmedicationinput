@@ -2328,8 +2328,8 @@ function relatedEventSpanAt(
       }
     }
     if (consumed < 1 || (qualifiedEnd === undefined && (!timing || timings.indexOf(timing) !== -1))) break;
-    for (const token of connectors)
-      if (token.original === "," || coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") conjunctive = true;
+    if (!connectors.length || connectors.some(token => token.original === "," ||
+        coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction")) conjunctive = true;
     members.push(...connectors, ...context.tokens.slice(tailStart, tailStart + consumed));
     if (timing) timings.push(timing);
     hasQualifiedNominal ||= qualifiedEnd !== undefined;

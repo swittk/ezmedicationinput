@@ -1415,17 +1415,32 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ];
     }
     const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
-    const countEnd = (rangedNumber?.numericIndex ?? start) + 1;
+    // A product strength modifies the presentation, leaving the entire
+    // number (including an additive fraction) as the prescribed quantity.
+    const count = !rangedNumber && numerator !== undefined && followingLower &&
+      DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(followingLower)
+      ? plainClinicalNumberAt(context, start, numerator) : undefined;
+    const countEnd = (rangedNumber?.numericIndex ?? count?.numericIndex ?? start) + 1;
     const strength = context.tokens[countEnd];
     if ((rangedNumber || numerator !== undefined) && strength?.productStrength === "attributive" &&
         tokensAvailable(context, start, countEnd + 1 - start)) {
       const presentation = unitAfter(context, countEnd + 1);
+      // A proper fraction may be a dose by itself, but is not a second
+      // complete dose if this same terminal number continues a whole.
+      if (presentation && numerator !== undefined && numerator > 0 && numerator < 1) {
+        const connector = start - (start > 0 && DOSE_FRACTION_ARTICLES.has(
+          normalizeTokenLower(context.tokens[start - 1])) ? 2 : 1);
+        if (connector > 0 && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(normalizeTokenLower(context.tokens[connector]))) {
+          const whole = plainClinicalNumberAt(context, connector - 1);
+          if (whole?.mixed && whole.numericIndex === start) return [];
+        }
+      }
       if (presentation) return [lexicalSign({
         type: "dose-sign", rule: "hpsg.lex.dose.strengthQualifiedForm",
         tokens: [...context.tokens.slice(start, countEnd), strength, ...presentation.tokens],
         synsem: {
           head: { dose: rangedNumber ? { range: rangedNumber.range, unit: presentation.unit }
-            : { value: numerator, unit: presentation.unit } },
+            : { value: count?.value ?? numerator, unit: presentation.unit } },
           valence: { patientInstruction: { text: strength.original } },
           cont: { clauseKind: "administration" }
         },

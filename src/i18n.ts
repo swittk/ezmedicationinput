@@ -28,7 +28,7 @@ import {
   defaultWeeklyDayChoice, frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -1421,17 +1421,31 @@ export function stockTimingLabel(
     label === EN_WHEN_TEXT[event] || label === WHEN_TEXT_THAI[event];
 }
 
-/** Translate only a complete stock cadence on an independent Time.
- * Preserve longer authored restrictions and registered wording. */
+/** Native providers share the stock aliases. An external adapter can supply
+ * its own recognition and wording without extending this vocabulary. */
+function nativeCadenceAdjunct(daily: string, labels: Readonly<Record<string, string>>) {
+  return (text: string): string | undefined => {
+    const label = text.trim().toLowerCase();
+    if (label === "daily" || label === "ทุกวัน") return daily;
+    for (const code of Object.keys(TIMING_CODE_DAILY_FREQUENCIES)) {
+      if (stockFrequencyLabel(code, label)) return labels[code];
+    }
+    return undefined;
+  };
+}
+
+const englishCadence = nativeCadenceAdjunct("daily", EN_FREQUENCY_CODE_TEXT);
+const thaiCadence = nativeCadenceAdjunct("ทุกวัน", TH_FREQUENCY_CODE_TEXT);
+registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("en"), cadenceAdjunct: englishCadence });
+registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("th"), cadenceAdjunct: thaiCadence });
+
 export function stockCadenceAdjunct(text: string, locale: string): string | undefined {
-  const label = text.trim().toLowerCase();
-  const language = getInstructionActionLocaleAdapter(locale).locale;
-  if (language !== "en" && language !== "th") return undefined;
-  if (label === "daily" || label === "ทุกวัน") return language === "th" ? "ทุกวัน" : "daily";
-  for (const code of Object.keys(TIMING_CODE_DAILY_FREQUENCIES)) {
-    if (stockFrequencyLabel(code, label)) return stockActionFrequencyText(code, locale, text);
-  }
-  return undefined;
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  const stock = adapter.cadenceAdjunct === englishCadence || adapter.cadenceAdjunct === thaiCadence;
+  // Preserve an existing direct-Time replacement that inherited the stock
+  // callback. A provider's own decline keeps the original independent label.
+  if (stock && !stockProhibitionWording(locale)) return undefined;
+  return adapter.cadenceAdjunct?.(text, locale) ?? (stock || !adapter.cadenceAdjunct ? undefined : text);
 }
 
 /** A selected daily count owns the Time slot, including a qualified literal. */

@@ -150,7 +150,7 @@ export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean
   return period !== undefined && Number.isInteger(period) && period > 0 && schedule.periodUnit === FhirPeriodUnit.Week &&
     (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
     (schedule.periodMax === undefined || schedule.periodMax === period) && (schedule.dayOfWeek?.length ?? 0) > 1 &&
-    (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1;
+    (schedule.frequency === 1 || (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1);
 }
 
 /** Select clinical display meaning once; each locale retains its wording. */
@@ -176,8 +176,12 @@ export function frequencyDisplay(
     return { mode: "code-period", countPrefix: "none", timingCode,
       codePeriod: { period: hours, periodUnit: FhirPeriodUnit.Hour } };
   const rangedPeriod = periodMax !== undefined && periodMax !== period;
+  // One allowance can cover multiple weekdays and clock positions.
+  // A missing count does not make that allowance explicit.
+  const weeklyChoice = periodUnit === FhirPeriodUnit.Week && frequency === 1 &&
+    (schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0) > 1;
   const countPrefix = frequency !== undefined &&
-    (rangedPeriod || frequency !== 1 || frequencyMax !== undefined && frequencyMax !== frequency)
+    (weeklyChoice || rangedPeriod || frequency !== 1 || frequencyMax !== undefined && frequencyMax !== frequency)
     ? frequencyMax !== undefined && frequencyMax !== frequency ? "range" : "count"
     : frequencyMax !== undefined && frequency === undefined ? "maximum" : "none";
   let mode: FrequencyDisplayMode | undefined;

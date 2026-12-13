@@ -1122,6 +1122,8 @@ describe("FULL6271593562 complete minor clinical owners", () => {
         for (const locale of ["en", "th"] as const) {
           const text = review627159BApi.formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text).toContain(locale === "en" ? "for 0.5 days" : "เป็นเวลา 0.5 วัน");
+          expect(text).toMatch(locale === "en" ? /(?<![\d.])5\s*mL\b/iu : /(?<![\d.])5\s*(?:มล\.?|มิลลิลิตร|mL)/iu);
+          expect(text).toMatch(locale === "en" ? /every 6 hours\b/iu : /ทุก\s*6\s*ชั่วโมง/u);
           expect(text).toMatch(/(?:>(?!=)|\bover\b|\babove\b|\bgreater than\b|มากกว่า|สูงกว่า|เกิน)\s*38\s*°?\s*(?:C\b|องศาเซลเซียส)/iu);
           expect(text).not.toMatch(/(?:\bnot\b|ไม่)\s*(?:>|over|above|greater than|มากกว่า|สูงกว่า|เกิน)\s*38/iu);
         }

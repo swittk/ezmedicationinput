@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { eventAlternativeScheduleProjections } from "../src/regimen/coordination-scope";
 import type { CanonicalScheduleExpr } from "../src/types";
 import {
-  parseSigAsync, lintSig, FhirPeriodUnit, AdviceArgumentRole, getMedicationLexerLocalePack, registerMedicationLexerLocalePack,
+  parseSigAsync, suggestSig, lintSig, FhirPeriodUnit, AdviceArgumentRole, getMedicationLexerLocalePack, registerMedicationLexerLocalePack,
   parseSig, importCanonicalCourse, nextDueDosesDetailed, calculateTotalUnits,
   toFhirR5Dosages, formatSig, projectCanonicalCourse, evaluateMedicationCondition
 } from "../src";
@@ -3134,7 +3134,8 @@ describe("Guarded action choices and bounded treatment courses", () => {
           expect(times.map(arg => [arg.relation, arg.normalized]))
             .toEqual([["before", "08:00:00"], ["after", "20:00:00"]]);
           const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-          expect(text).toMatch(/before 08:00.*after 20:00/i);
+          expect(text).toMatch(/before 08:00\b.*\band\b.*after 20:00\b/i);
+          expect(text).not.toMatch(/before 08:00\b.*\bor\b.*after 20:00\b/i);
         } else {
           expect(times.map(arg => arg.text)).toEqual([limits]);
           expect(times[0].relation).toBeUndefined();
@@ -3404,6 +3405,13 @@ const temporalQuery = {
   from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
   frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
 };
+
+function expectAdministered(text: string, locale: string, value: number, unit: string) {
+  const noun = locale === "th" ? unit === "tab" ? "เม็ด" : unit === "cap" ? "แคปซูล" : "มิลลิลิตร"
+    : unit === "tab" ? "tablets?" : unit === "cap" ? "capsules?" : "mL";
+  const verb = locale === "th" ? "รับประทานครั้งละ" : "Take";
+  expect(text).toMatch(new RegExp(verb + "\\s*" + value + "\\s*" + noun, "iu"));
+}
 
 describe("daily positions, admitted visits and infusion occupancy", () => {
   type Member = CanonicalCourse["stages"][number]["administrations"][number];
@@ -4177,6 +4185,7 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain(strength);
+        expectAdministered(text, locale, value, unit);
       }
       expect(calculateTotalUnits({ ...temporalQuery, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 4 * value, unit });
@@ -4202,6 +4211,7 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         // Normalization can space a slash after a dotted abbreviation.
         expect(text.replace(/\s*\/\s*/gu, "/").split(strength)).toHaveLength(2);
+        expectAdministered(text, locale, value, "tab");
       }
       expect(calculateTotalUnits({ ...temporalQuery, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 4 * value, unit: "tab" });
@@ -4498,5 +4508,63 @@ describe("cycle pauses after accepted administrations", () => {
       expect(text).toContain("No doses on days 2–14");
       expect(text).toContain("No doses on days 3–14");
     }
+  });
+});
+
+describe("Complete lexical arguments at medication boundaries", () => {
+  it.each([
+    ["1 and 1/2", 1.5], ["two and 1/4", 2.25], ["1/2", 0.5], ["1.5", 1.5]
+  ] as const)("separates %s tablets from the strength", (amount, value) => {
+    for (const input of views(parseSig("Take " + amount + " 500 mg tablets daily"))) {
+      const doses = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(doses).toHaveLength(1);
+      expect(doses[0].amounts?.map(a => a.quantity)).toMatchObject([{ value, unit: "tab" }]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("500 mg");
+      expect(calculateTotalUnits({ ...temporalQuery, dosage: input, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4 * value, unit: "tab" });
+    }
+  });
+
+  it("keeps a free-text daypart indication on PRN", () => {
+    const parsed = parseSig("1 tablet PRN morning sickness");
+    expect(parsed.fhir[0].asNeededFor?.[0].text).toBe("morning sickness");
+    for (const input of views(parsed)) {
+      const dose = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(dose.asNeeded).toBe(true);
+      expect(dose.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/as needed for morning sickness/i);
+    }
+    expect(parseSig("1 tablet PRN morning").fhir[0].timing?.repeat?.when).toEqual(["MORN"]);
+  });
+
+  it("counts juxtaposed meal positions under a shared daily governor", () => {
+    for (const input of views(parseSig("Take 1 tablet every day pc breakfast lunch dinner"))) {
+      const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ frequency: 3, anchors: ["PCM", "PCD", "PCV"] });
+      const options = { ...temporalQuery, eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" }, limit: 3 };
+      expect(nextDueDoses(input, options).map(t => t.slice(11, 16))).toEqual(["08:00", "12:00", "18:00"]);
+      expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day })
+        .totalUnits).toBe(3);
+    }
+  });
+
+  it.each(["เวลา๘:๐๐และ๑๒:๐๐และ๒๐:๐๐", "เวลา8:00และ12:00และ20:00"])(
+    "keeps the governor separate from the first clock in %s", clocks => {
+      for (const input of views(parseSig("รับประทาน 1 เม็ด " + clocks))) {
+        const doses = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(doses).toHaveLength(1);
+        expect(doses[0].amounts?.map(a => a.quantity)).toMatchObject([{ value: 1, unit: "tab" }]);
+        expect(doses[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "12:00:00", "20:00:00"]);
+      }
+    });
+
+  it("completes a registered Thai condition across an embedded marker", () => {
+    const prefix = "รับประทาน 1 เม็ด เมื่อ";
+    const symptomMap = { fever: { text: "fever", i18n: { th: "ไข้" },
+      conditionI18n: { th: "มีไข้เมื่อมีอาการหนาวสั่นหลังให้ยา" } } };
+    const options = { locale: "th", symptomMap, limit: 1 };
+    expect(suggestSig(prefix + "มีไข้เมื่อมีอาการหนาว", options)).toEqual([prefix + "มีไข้เมื่อมีอาการหนาวสั่นหลังให้ยา"]);
+    expect(suggestSig(prefix + "มีอาการ", options)).toEqual([prefix + "มีอาการไข้"]);
   });
 });

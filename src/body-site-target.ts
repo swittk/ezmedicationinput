@@ -554,8 +554,7 @@ function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string): str
   const display = qualifiedBodySiteDisplay(coding, anatomy);
   if (!display) return anatomy;
   const target = { code: coding.code, system: codingSystemWithSnomedDefault(coding) };
-  if (!bodySiteSelectionIdentity({ coding: target })?.lateralityCode ||
-      bodySiteWordingIncludesTarget(display, target)) return display;
+  if (bodySiteWordingIncludesTarget(display, target)) return display;
   return anatomy + " (" + display + ")";
 }
 

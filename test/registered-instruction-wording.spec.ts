@@ -121,6 +121,7 @@ describe("FULL623865 complete Release wording and identity", () => {
           expect(member.target?.coding).toEqual(fixture.r5![0].site!.coding);
           for (const style of ["short", "long"] as const) {
             expect(texts.en[style]).toMatch(/(?<![\d.])1\s*(?:to|[–-])\s*2(?![\d.])/u);
+            expect(texts.th[style]).toMatch(/(?<![\d.])1\s*(?:ถึง|[–-])\s*2\s*หยด/u);
             if (typeof expected.display === "string") expect(texts.en[style]).toContain(expected.display);
           }
           if (expected.allocation === "per-target") {
@@ -2406,6 +2407,11 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
             long: release625031.formatSig(input, "long", baseOptions) };
           if (expected.cadence === "weekly") {
             expect(plain.short).toMatch(locale === "en" ? /Mon.*Wed.*Fri/iu : /จันทร์.*พุธ.*ศุกร์/u);
+            expect(member.schedule?.recurrence).toMatchObject({ frequency: 3, period: 1, periodUnit: "wk" });
+            for (const preview of [plain.short, plain.long]) {
+              expect(preview).toMatch(locale === "en" ? /(?<![\d.])3\s*(?:times\s+weekly|x\/1wk)\b/iu
+                : /(?:สัปดาห์ละ\s*3\s*ครั้ง|(?<![\d.])3\s*ครั้ง\s*(?:ต่อ|\/)?สัปดาห์)/u);
+            }
           }
           for (const style of ["short", "long"] as const) for (const mode of ["short", "empty", "sentinel"] as const) {
             let calls = 0;
@@ -6680,6 +6686,11 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     const lower = guard(90, false), higher = guard(95, true);
     compare(lower, higher, "different");
     compare(lower, guard(90, true), "indeterminate");
+    const policy = { mode: "custom", policy: { unknownContent: "ignore" } } as const;
+    const same = guard(90, true);
+    for (const [a, b] of [[lower, same], [same, lower]])
+      expect(release626347.compareDosages(a, b, policy).status).toBe("equivalent");
+    expect(release626347.compareDosages(lower, higher, policy).status).toBe("different");
     for (const [en, th] of [[lower, higher], [higher, lower]]) {
       expect(release626347.combineMultilingualDosages({ en, th }).ok).toBe(false);
     }

@@ -1,3 +1,4 @@
+import { normalizeClock } from "./execution/calendar";
 import { elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { FhirPeriodUnit } from "./types";
@@ -1133,6 +1134,15 @@ export function completeClockWindow(option: NonNullable<AdviceArgument["clockAlt
     field.url === "beforeClockOption" || field.url === "afterClockOption");
 }
 
+/** Compare civil times without changing the precision of the retained wire. */
+function sameClockBound(left: string, right: string): boolean {
+  if (left === right) return true;
+  const valid = /^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u;
+  if (!valid.test(left) || !valid.test(right)) return false;
+  try { return normalizeClock(left) === normalizeClock(right); }
+  catch { return false; }
+}
+
 export function coversClockWindows(
   label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale?: string
 ): boolean {
@@ -1147,7 +1157,7 @@ export function coversClockWindows(
     for (let j = 0; j <= count; j++) {
       const left = j ? word.and![j - 1] : word;
       const right = j ? option.and![j - 1] : option;
-      if (left.time !== right.time || left.relation !== right.relation ||
+      if (!sameClockBound(left.time, right.time) || left.relation !== right.relation ||
           !!left.quantity !== !!right.quantity || !sameArgumentQuantity(left, right)) return false;
     }
   }

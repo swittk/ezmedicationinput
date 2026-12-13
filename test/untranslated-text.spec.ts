@@ -1901,6 +1901,8 @@ describe("FULL6277018727 selected wording audits", () => {
           .toEqual([owner === "member", owner === "stage", owner === "course"]);
         const response = owner === "member" ? first.safety : owner === "stage" ? stage.safety : course.safety;
         expect(response?.ifExceeded).toBeUndefined();
+        expect(audit627701.formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).split(action))
+          .toHaveLength(2);
         expect(audit627701.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).split(action))
           .toHaveLength(2);
         expect(audit627701.nextDueDoses(input, query)).toEqual([
@@ -3139,7 +3141,7 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
         for (const language of [en, th]) {
           const text = formatSig(input, "long", language);
           expect(text.split(name)).toHaveLength(2);
-          expect(text).toMatch(/For the loading dose only \([^)]*100[^)]*25 mL\/h[^)]*\)/);
+          expect(text).toMatch(/For the loading dose only \([^)]*?(?<![\d.])100\s*(?:mL|มล\.?|มิลลิลิตร)[^)]*?(?<![\d.])25 mL\/h\b[^)]*\)/);
           expect(text.split(patientInstruction.slice(0, -1))).toHaveLength(2);
           expect(text.indexOf("Do not drink")).toBeGreaterThan(text.indexOf(")", text.indexOf(name)));
         }
@@ -3765,6 +3767,7 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
       const text = formatSig(input, "long", th);
       expect(text.split(target)).toHaveLength(2);
       expect(text.match(/>\s*38\s*C/gu)).toHaveLength(1);
+      expect(text).toMatch(/(?:^|[.!?]\s*)โทรติดต่อคลินิกถ้าอุณหภูมิที่วัดทางปาก\s*>\s*38\s*C(?:[.!?]|$)/u);
       expect(text).not.toContain("measured orally");
       expect(hasUntranslatedText(input, "th")).toBe(false);
       const projected = projectCanonicalCourse(course);
@@ -4096,7 +4099,8 @@ describe("Qualified labels and counted presentations", () => {
     const parsed = parseSig("Take 1 (500 mg) tablet twice daily");
     expect(parsed.fhir[0].doseAndRate).toMatchObject([{ doseQuantity: { value: 1, unit: "tab" } }]);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).split("500 mg")).toHaveLength(2);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
+        .match(/(?<![\d.])500 mg\b/gu)).toHaveLength(1);
   });
 
   it.each(["1–2", "1-2", "1 to 2"])("keeps both bounds and the tablet unit with %s before the strength", count => {
@@ -4106,7 +4110,7 @@ describe("Qualified labels and counted presentations", () => {
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       for (const locale of ["en", "th"]) {
         const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(label.split("500 mg")).toHaveLength(2);
+        expect(label.match(/(?<![\d.])500 mg\b/gu)).toHaveLength(1);
         expect(label).toContain(locale === "en" ? "1 to 2 tablets" : "1 ถึง 2 เม็ด");
         expect(label).toContain(locale === "en" ? "tablet" : "เม็ด");
       }
@@ -4143,6 +4147,7 @@ describe("Independent label coverage across imported orders", () => {
         const view = formatSig(input, "long", english);
         expect(view.match(/\bleft eye\b/gi)).toHaveLength(1);
         expect(view.match(/near the outer corner/gi)).toHaveLength(1);
+        expect(view).toMatch(/\bleft eye\s*(?:\(\s*(?:eye\s+)?)?near the outer corner\b/i);
       }
     }
   });
@@ -4220,5 +4225,113 @@ describe("Independent label coverage across imported orders", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toContain("Avoid driving");
     expect(view).toContain("Avoid driving");
+  });
+});
+
+describe("Shared timing and selected wording on independent orders", () => {
+  const snomed = "http://snomed.info/sct";
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const wording = (input: Parameters<typeof formatSig>[0], locale = "en") =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+
+  it("shows one explicit weekly allowance across the listed days and clock positions", () => {
+    for (const count of [{ frequency: 1 }, {}]) {
+      const repeat = { ...count, period: 2, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: ["mon", "thu"], timeOfDay: ["08:00:00", "20:00:00"] };
+      const input = [{ ...tablet, timing: { repeat } }];
+      const en = wording(input), th = wording(input, "th");
+      expect(en).toMatch(/2 weeks/i);
+      expect(en).toMatch(/Monday.*Thursday/);
+      expect(en).toMatch(/8:00 am.*8:00 pm/i);
+      expect(th).toMatch(/08:00.*20:00/);
+      if ("frequency" in count) {
+        expect(en).toMatch(/once every 2 weeks/i);
+        expect(en).toMatch(/Monday or Thursday/i);
+        expect(th).toMatch(/1 ครั้ง ทุก 2 สัปดาห์/);
+        expect(th).toMatch(/จันทร์.*หรือ.*พฤหัส/);
+      } else {
+        expect(en).not.toMatch(/once/i);
+        expect(th).not.toContain("1 ครั้ง");
+      }
+    }
+  });
+
+  it("retains a coded knee and a separate placement in the same site", () => {
+    const site = { text: "knee", coding: [{ system: snomed, code: "72696002", display: "over the incision" }] };
+    const clause = fromFhirDosage({ ...tablet, site }, { locale: "en" });
+    expect(clause.meta.canonical.clauses[0].site?.text).toMatch(/knee.*over the incision/i);
+  });
+
+  it("keeps the qualified unit on a coded infusion rate visible to the language audit", () => {
+    const rateQuantity = { value: 100, system: "http://unitsofmeasure.org", code: "mL/h",
+      _unit: withPrimitiveTranslation(undefined, "en", "milliliters per hour at the pump outlet") };
+    const doseAndRate = [{ doseQuantity: { value: 100, unit: "mL" }, rateQuantity }];
+    const input = { step: [{ component: [{ doseAndRate }] }] };
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+    expect(hasUntranslatedText(input, "en")).toBe(false);
+  });
+
+  it("prefers the Thai route technique to a stock regional label and a foreign technique", () => {
+    const th = "ทางปากโดยใช้กระบอกป้อนยา", en = "By mouth using an oral syringe";
+    for (const first of ["en", "th"]) {
+      const initial = withPrimitiveTranslation(undefined, first, first === "th" ? th : en);
+      const both = withPrimitiveTranslation(initial, first === "th" ? "en" : "th", first === "th" ? en : th);
+      const route = { coding: [{ system: snomed, code: "26643006" }], text: "Oral",
+        _text: withPrimitiveTranslation(both, "th-TH", "ทางปาก") };
+      const input = [{ ...tablet, route }];
+      expect(wording(input, "th-TH")).toContain(th);
+      expect(wording(input, "th-TH")).not.toContain(en);
+      expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    }
+  });
+
+  it("selects the qualified repeat unit for the requested wording locale", () => {
+    const input = { repeatCycle: { value: 14, unit: "d", code: "d",
+      _unit: withPrimitiveTranslation(undefined, "en-GB", "elapsed days") },
+      step: [{ component: [tablet] }] };
+    expect(wording(input, "en-GB")).toContain("14 elapsed days");
+  });
+
+  it("keeps a generated phase anchor and the authored phase name together", () => {
+    const member = () => ({ amounts: [{ quantity: { value: 1, unit: "tab" } }] });
+    const projected = projectCanonicalCourse({ stages: [
+      { administrations: [member()] },
+      { start: { anchor: "previous-phase-next-day",
+        contextCode: { text: "Follow-up phase", i18n: { th: "ระยะติดตาม" } } }, administrations: [member()] }
+    ] });
+    for (const wire of [projected.fhir, projected.fhirNext]) {
+      const start = importCanonicalCourse(wire).stages[1].start;
+      expect(start?.anchor).toBe("previous-phase-next-day");
+      expect(JSON.stringify(wire)).toContain("Follow-up phase");
+      expect(JSON.stringify(wire)).toContain("ระยะติดตาม");
+    }
+  });
+
+  it("joins a bedtime qualifier only to a single compatible daily clock", () => {
+    const additionalInstruction = [{ coding: [{ system: snomed, code: "21029003", display: "Bedtime" }] }];
+    const show = (timeOfDay: string[]) => wording([{ ...tablet, additionalInstruction, timing: {
+      repeat: { frequency: timeOfDay.length, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay } } }]);
+    expect(show(["22:00:00"])).toMatch(/bedtime at 10:00 pm/i);
+    expect(show(["12:00:00"])).not.toMatch(/bedtime at 12:00 pm/i);
+    expect(show(["10:00:00", "22:00:00"])).not.toMatch(/bedtime at [0-9]/i);
+  });
+
+  it("removes a prior morning dose within each choice and preserves a common evening clock", () => {
+    const p = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 20:00 for 7 days, " +
+      "then take 3 tablets at the same times every Monday except the morning dose");
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-18T00:00:00Z",
+      timeZone: "UTC", eventClock: { CM: "08:00", CV: "18:00" }, limit: 2 };
+    for (const input of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const course = importCanonicalCourse(input);
+      const choices = course.stages[0].administrations.filter(member => member.choice);
+      expect(choices).toHaveLength(2);
+      for (const [i, member] of choices.entries()) {
+        const choice = member.choice!;
+        const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const due = nextDueDoses(input, options);
+        expect(due).toEqual([i ? "2027-01-18T19:00:00+00:00" : "2027-01-18T17:30:00+00:00",
+          "2027-01-18T20:00:00+00:00"]);
+      }
+    }
   });
 });

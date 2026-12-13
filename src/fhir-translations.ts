@@ -240,7 +240,8 @@ export function firstTranslationContent(
 
 export function getPrimitiveTranslation(
   element: FhirR6PrimitiveElement | undefined,
-  locale: string | undefined
+  locale: string | undefined,
+  include?: (content: string) => boolean
 ): string | undefined {
   if (!element?.extension?.length) return undefined;
   const targetLocale = normalizeLocaleKey(locale);
@@ -256,6 +257,7 @@ export function getPrimitiveTranslation(
     if (!parts.locale || !parts.content) {
       continue;
     }
+    if (include && !include(parts.content)) continue;
     if (parts.locale === targetLocale) {
       return parts.content;
     }

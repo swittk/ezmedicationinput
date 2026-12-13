@@ -28,6 +28,7 @@ import {
 } from "../timing-lexicon";
 import {
   ACTION_DIRECTIVE_PREFIXES,
+  DOSE_TARGET_DAYPART_CLOCK_RANGES,
   AS_NEEDED_LEAD_PHRASES,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
@@ -1050,11 +1051,15 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
             endsPrnReasonAt(context, cursor, false)) break;
         selectedReasonEnd = selectedPrnReasonEnd(context, [candidate], cursor + 1) ?? -1;
         if (selectedReasonEnd <= cursor) {
-          // Use the same nominal lookahead as a coordinated reason. A
-          // daypart alone is timing, but it can qualify a multiword symptom.
-          if (!EVENT_TIMING_TOKENS[normalizeTokenLower(candidate)] ||
-              cursor + 1 >= context.limit || endsPrnReasonAt(context, cursor + 1, true) ||
-              !canStartPrnReasonAtom(context, cursor + 1)) break;
+          // The ordinary PRN noun can be uncoded. A daypart alone is
+          // still a clock, as is a daypart followed by another schedule.
+          const position = EVENT_TIMING_TOKENS[normalizeTokenLower(candidate)];
+          const next = context.tokens[cursor + 1];
+          if (!position || !quantityTokenAvailable(context, cursor + 1) ||
+              endsPrnReasonAt(context, cursor + 1, true) ||
+              !canStartPrnReasonAtom(context, cursor + 1) &&
+              !(DOSE_TARGET_DAYPART_CLOCK_RANGES.has(position) && next.kind === LexKind.Word &&
+                !PRN_REASON_COORDINATORS.has(normalizeTokenLower(next)))) break;
         }
       }
       if (

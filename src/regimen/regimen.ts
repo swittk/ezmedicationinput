@@ -1101,13 +1101,15 @@ function inheritSequentialPhases(
         // per-branch allocation during phase expansion.
         let retained: CanonicalScheduleExpr | undefined;
         if (inheritsReference && !hasLocalAnchor && schedule.timingReference === "previous" &&
-            clause.clinicalAdjuncts?.conditionTarget?.localException && !split && !eventAlternatives?.length &&
+            clause.clinicalAdjuncts?.conditionTarget?.localException && !split &&
             !shared?.clockWindow && !shared?.eventWindow && !shared?.activityTiming?.length &&
-            schedule.frequency === undefined && schedule.frequencyMax === undefined && (eventTiming || donorTimes?.length)) {
+            schedule.frequency === undefined && schedule.frequencyMax === undefined &&
+            (eventTiming || donorTimes?.length || eventAlternatives?.length)) {
           const proposed = { ...clause, clinicalAdjuncts: { ...clause.clinicalAdjuncts },
-            schedule: { ...schedule, ...eventTiming, timeOfDay: donorTimes } };
+            schedule: { ...schedule, ...eventTiming, timeOfDay: donorTimes, eventAlternatives } };
           const remaining = remainingDosePositions(proposed, [{ primaryClause: proposed }])?.[0];
           if (remaining && (matchesSuccessorCadence ||
+              !remaining.eventAlternatives?.length &&
               (remaining.timeOfDay?.length ?? 0) + (remaining.when?.length ?? 0) === 1)) {
             retained = remaining;
             delete clause.clinicalAdjuncts.conditionTarget;

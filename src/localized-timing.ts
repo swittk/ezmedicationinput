@@ -239,7 +239,8 @@ export function appendLocalizedClockAndQualifiers(
       ? timingPreviewDescriptor(schedule.timingCode)?.when : undefined;
     const anchor = when?.length === 1 ? when[0] : bareBedtime && !when?.length ? EventTiming["Before Sleep"] : undefined;
     if (position && (!separate || position === anchor) && (!bareBedtime || position === EventTiming["Before Sleep"]) &&
-        positionQualifiesClock(position, schedule.timeOfDay[0], anchor)) {
+        (positionQualifiesClock(position, schedule.timeOfDay[0], anchor) ||
+         !when?.length && position === EventTiming["Before Sleep"] && isSingleDailyClockAnchor(position, schedule.timeOfDay[0]))) {
       if (separate) events[0] += " " + clock;
       else events.push(phrase + " " + clock);
       return;

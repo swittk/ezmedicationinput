@@ -186,6 +186,12 @@ export function routeDisplayForFormat(
   if (code) {
     // The whole route can specify an additional site or technique even
     // when its scalar is generic and its Coding names a broader method.
+    // An exact stock label cannot displace a regional or language-level
+    // translation of the supplied technique.
+    if (route._text && (!route.text?.trim() || stockRouteLabel(code, route.text))) {
+      const selected = getPrimitiveTranslation(route._text, locale, label => !stockRouteLabel(code, label));
+      if (selected) return selected;
+    }
     const specific = routePrimitiveQualification(route.text, route._text, code);
     if (specific) return { codingDisplay: specific };
     const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);

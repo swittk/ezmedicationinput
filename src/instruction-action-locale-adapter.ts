@@ -126,6 +126,8 @@ export interface InstructionActionLocaleAdapter {
   governedTimeLabel?(text: string, concept: MedicationInstructionConceptDefinition): boolean;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
   directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
+  /** Recognize and render one complete raw site cadence. Decline to keep its supplied wording. */
+  cadenceAdjunct?(text: string, locale: string): string | undefined;
   /** Wording for a typed meal qualification beside an authored clock. */
   mealInstruction?(events: readonly EventTiming[], defaultText: string): string | undefined;
   /** Language-owned completeness decision for an opaque nominal complement.
@@ -664,10 +666,11 @@ function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, li
   // The selected label may qualify the anchor with a registered interval.
   // Consume the entire qualifier so an additional instruction stays intact.
   if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
-  if (start + 3 === limit && normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY &&
-      mapIntervalUnit(normalizeTokenLower(tokens[start + 2]))) return true;
+  const alternate = normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY;
+  if (start + 3 === limit && alternate && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]))) return true;
   if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
-  for (let cursor = start + 1; cursor < limit;) {
+  // The same alternate interval marker also modifies a complete weekday list.
+  for (let cursor = start + (alternate ? 2 : 1); cursor < limit;) {
     const day = tokens[cursor++];
     if (!hasDayOfWeekMeaning(day) && !WEEKDAY_ARGUMENTS.has(normalizeTokenLower(day))) return false;
     if (cursor === limit) return true;
@@ -834,6 +837,13 @@ function completeAuthoredTime(
               normalizeTokenLower(source.tokens[anchorStart + index])) index++;
           if (index === label.limit) return selected.text;
         }
+        // A bare nominal can omit the article of the exact source anchor.
+        // Possessives and restrictive determiners carry independent meaning.
+        const anchor = selected.text.slice(source.tokens[anchorStart].sourceStart).trim();
+        const nominal = getInstructionActionLocaleAdapter(inferMedicationLocale(anchor) ?? locale)
+          .qualifiedObjectNominal?.(anchor, "");
+        if (nominal && (nominal.determiner === "definite" || nominal.determiner === "indefinite") &&
+            nominal.head.trim().toLowerCase() === requested.trim().toLowerCase()) return selected.text;
         // A governed reference can change its determiner without supplying
         // the measured delay. Keep complete labels with a trailing measure.
         if (label.limit > 1 && resolveActionRelationSurface(normalizeTokenLower(label.tokens[0])) === selected.relation) {
@@ -1237,9 +1247,9 @@ export function stockConditionalActionWording(locale: string): boolean {
   const stock = adapter.locale === "th" ? TH_ADAPTER : adapter.locale === "en" ? EN_ADAPTER : undefined;
   if (!stock) return false;
   for (const key of Object.keys(adapter) as (keyof InstructionActionLocaleAdapter)[]) {
-    // Site translation is installed separately by the localization module.
-    // These selected withholding frames have no site argument.
-    if (key !== "bodySiteTranslation" && adapter[key] !== stock[key]) return false;
+    // Localization installs the site and site-cadence hooks separately.
+    // These withholding frames have neither a site nor a cadence adjunct.
+    if (key !== "bodySiteTranslation" && key !== "cadenceAdjunct" && adapter[key] !== stock[key]) return false;
   }
   return true;
 }

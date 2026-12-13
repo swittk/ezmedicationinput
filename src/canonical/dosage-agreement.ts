@@ -457,7 +457,11 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           if (a.finding?.code && after.indexOf(codedIdentity(a.finding)) < 0 ||
               b.finding?.code && before.indexOf(codedIdentity(b.finding)) < 0) return false;
           // Composition has no indeterminate result. Do not discard a different guard.
-          if (!sameSet(before, after)) {
+          // The finding and its measurement have already been checked.
+          // Only the additional wording codes can be ignored here.
+          const ignoreWordingCodes = state?.policy.unknownContent === "ignore" &&
+            !!a.finding?.code && !!b.finding?.code;
+          if (!ignoreWordingCodes && !sameSet(before, after)) {
             // A single distinct Coding can use the registered-label proof
             // below, whether carried on coding or repeated argumentCoding.
             if (a.finding || b.finding || before.length && after.length ||

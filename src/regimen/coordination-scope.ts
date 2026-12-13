@@ -1566,7 +1566,10 @@ function selectedConditionAnchors(
       return clockHourInRange(hour, range);
     });
     // A singular daypart dose must have a unique existing clock antecedent.
-    if (within.length === 1 && times.indexOf(within[0]) < 0) times.push(within[0]);
+    // An exception needs every candidate to detect ambiguity across a
+    // shared clock list and the events of the selected option.
+    if (target.localException || within.length === 1)
+      for (const clock of within) if (times.indexOf(clock) < 0) times.push(clock);
   }
   const concreteOffset = schedule?.offset;
   const sameOffset = !measured || target.offset === concreteOffset &&
@@ -1996,11 +1999,10 @@ export function remainingDosePositions(
 ): (CanonicalScheduleExpr | undefined)[] | undefined {
   const clinical = clause.clinicalAdjuncts, target = clinical?.conditionTarget;
   if (!clinical || !target?.localException) return;
-  if (positions.some(position => !position.primaryClause.schedule)) return;
+  if (!positions.length || positions.some(position => !position.primaryClause.schedule)) return;
   const branches = new Map<number | undefined, { matched: number; kept: number }>();
-  const result = positions.map(position => {
-    const source = position.primaryClause, schedule = source.schedule!;
-    const id = position.eventAlternativeProjection?.alternativeIndex;
+  const subtract = (source: CanonicalSigClause, id?: number) => {
+    const schedule = source.schedule!;
     const branch = branches.get(id) ?? { matched: 0, kept: 0 };
     branches.set(id, branch);
     const { times, events } = selectedConditionAnchors(source, target);
@@ -2008,11 +2010,31 @@ export function remainingDosePositions(
     const clocks = schedule.timeOfDay?.filter(value => times.indexOf(value) < 0);
     branch.matched += times.length + events.length;
     branch.kept += (when?.length ?? 0) + (clocks?.length ?? 0);
-    return when?.length || clocks?.length
-      ? { ...schedule, when: when?.length ? when : undefined, timeOfDay: clocks?.length ? clocks : undefined }
-      : undefined;
+    return { when: when?.length ? when : undefined, timeOfDay: clocks?.length ? clocks : undefined };
+  };
+  const result = positions.map(position => {
+    const source = position.primaryClause, schedule = source.schedule!;
+    const remaining = subtract(source, position.eventAlternativeProjection?.alternativeIndex);
+    if (schedule.eventAlternatives?.length) {
+      const options = schedule.eventAlternatives.map((option, index) =>
+        ({ ...option, when: subtract({ ...source, schedule: option }, index).when }));
+      return { ...schedule, ...remaining, eventAlternatives: options.some(option => option.when) ? options : undefined };
+    }
+    return remaining.when || remaining.timeOfDay ? { ...schedule, ...remaining } : undefined;
   });
-  for (const branch of branches.values()) if (branch.matched !== 1 || !branch.kept) return;
+  // Independent positions participate in every option. Count them once
+  // alongside each option, whether already split or still on one schedule.
+  const common = branches.get(undefined);
+  if (common) branches.delete(undefined);
+  if (!branches.size && (common?.matched !== 1 || !common.kept)) return;
+  let retainsOption: boolean | undefined;
+  for (const branch of branches.values()) {
+    if (branch.matched + (common?.matched ?? 0) !== 1 || !branch.kept && !common?.kept) return;
+    // A common clock can survive the removal of all alternatives. Never
+    // turn a single empty option into a new unscheduled administration.
+    if (retainsOption !== undefined && retainsOption !== !!branch.kept) return;
+    retainsOption = !!branch.kept;
+  }
   delete clinical.conditionTarget;
   return result;
 }

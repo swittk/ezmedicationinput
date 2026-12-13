@@ -17,7 +17,7 @@ import {
 import { LexKind, type LexToken } from '../lexer/token-types';
 import { BODY_SITE_LATERALITIES, EVENT_TIMING_TOKENS } from '../maps';
 import { lateralBodySiteDefinition, uncodedLateralSiteHead } from '../body-site-target';
-import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
+import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, plainClinicalNumberAt, parseClockToken } from '../hpsg/rule-context';
 import { contextualDoseLexicalEnd, explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
 import { unownedDoseLexicalEnd, isPreparedMedicationUse } from '../hpsg/procedural-context';
 import {
@@ -27,8 +27,7 @@ import {
 import { normalizeUnit } from '../unit-lexicon';
 import { FREQUENCY_SIMPLE_WORDS, mapFrequencyAdverb, mapIntervalUnit } from '../hpsg/timing-lexicon';
 import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS, CLAUSE_LEAD_WORDS,
-  DOSE_ADDITIVE_QUANTITY_CONNECTORS, DOSE_FRACTION_ARTICLES, MEAL_RELATION_BY_TOKEN,
-  DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS,
+  DOSE_ADDITIVE_QUANTITY_CONNECTORS, MEAL_RELATION_BY_TOKEN, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS,
   HARD_SEGMENT_BOUNDARY_TOKENS, RANGE_CONNECTORS, isClockListSeparator, sequenceConnectorEnd, parseClockAt,
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
@@ -192,15 +191,7 @@ function isHard(token: Token): boolean {
 function possibleAdditiveDoseSeam(tokens: Token[], site: BoundarySite): boolean {
   if (site.kind !== 'coordination' ||
       !DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(lexeme(tokens[site.tokenIndex]))) return false;
-  const whole = tokens[site.tokenIndex - 1];
-  if (!whole || !(whole.kind === LexKind.Number || DOSE_NUMBER_WORDS.has(lexeme(whole)))) return false;
-  let cursor = site.rightIndex;
-  if (DOSE_FRACTION_ARTICLES.has(lexeme(tokens[cursor]))) cursor += 1;
-  const fraction = tokens[cursor];
-  if (!fraction) return false;
-  if (DOSE_FRACTION_WORDS.has(lexeme(fraction))) return true;
-  const numerator = fraction.kind === LexKind.Number || DOSE_NUMBER_WORDS.has(lexeme(fraction));
-  return numerator && DOSE_FRACTION_DENOMINATOR_WORDS.has(lexeme(tokens[cursor + 1]));
+  return plainClinicalNumberAt({ tokens }, site.tokenIndex - 1)?.mixed === true;
 }
 
 /** Lexical seams are candidates, never decisions. Owned structures can veto every seam kind. */

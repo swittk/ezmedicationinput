@@ -181,9 +181,11 @@ function untranslatedUnit(unit: string | undefined, locale: string,
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
   const text = (measure?.unit ?? measure?.code)?.trim();
   const companion = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
-  if (!text) return Boolean(missingCompanionWording(companion, locale));
   if (suppliedTranslation(locale, companion)) return false;
-  return untranslatedDurationEndpoint(measure, locale);
+  // A unit code identifies the measure but cannot translate a supplied
+  // qualification of the delivery or collection site.
+  if (!measure?.unit?.trim() && missingCompanionWording(companion, locale)) return true;
+  return !!text && untranslatedDurationEndpoint(measure, locale);
 }
 
 function untranslatedDoseEndpoint(measure: CanonicalMeasure | undefined, locale: string): boolean {
