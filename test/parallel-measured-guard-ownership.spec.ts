@@ -479,3 +479,19 @@ it.each(["en", "th"])("keeps distinct clocks and course limits under the selecte
     }
   }
 });
+
+it.each(["en", "th"])("keeps an earlier weekday local when the next measured dose has none in %s", locale => {
+  const text = locale === "th" ?
+    "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้าวันพุธ และ 3 เม็ดทุกเย็น ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเย็นวันเสาร์" :
+    "If SBP < 90, take 1 tablet every morning on Wednesdays and 3 tablets every evening " +
+    "If pulse < 60, take 2 tablets every evening on Saturdays";
+  for (const dosage of views(text, locale)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(r => r.schedule?.recurrence?.dayOfWeek)).toEqual([["wed"], undefined, ["sat"]]);
+    expect(rows.map(r => r.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"], ["EVE"]]);
+    const week = { ...query, durationValue: 7, dosage };
+    const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" && p.name === "sbp";
+    expect(calculateTotalUnits({ ...week, evaluateCondition }).totalUnits).toBe(22);
+    expect(calculateTotalUnits(week).totalUnits).toBe(24);
+  }
+});
