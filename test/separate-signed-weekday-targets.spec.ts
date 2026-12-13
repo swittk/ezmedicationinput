@@ -1,0 +1,41 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
+  nextDueDosesDetailed, parseSig, toFhirR5Dosages
+} from "../src";
+
+const start = "2027-01-04T00:00:00Z";
+const query = {
+  from: start, orderedAt: start, timeZone: "UTC", limit: 1,
+  frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
+  durationValue: 2, durationUnit: FhirPeriodUnit.Day
+};
+const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+it.each([
+  "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ เวลา 08:00 น. ห้ามรับประทาน 2 เม็ด หากเวียนศีรษะ",
+  "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ เวลา 08:00 น. ห้ามรับประทาน 3 เม็ด หากเวียนศีรษะ",
+  "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ เวลา 08:00 น. ห้ามรับประทาน 2 เม็ด ถ้าเวียนศีรษะ",
+  "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง วันจันทร์ เวลา 08:00 น. ห้ามรับประทาน 2 เม็ด หากเวียนศีรษะ"
+])("keeps the Monday restriction independent of the next prohibition in %s", text => {
+  const p = parseSig(text);
+  for (const order of [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))]) {
+    const row = importCanonicalCourse(order).stages[0].administrations[0];
+    const target = row.conditionTarget;
+    expect(target).toBeDefined();
+    // A guard on the second command cannot lift the first command's weekday.
+    expect(target?.condition && target.members?.length).toBeFalsy();
+    if (target?.condition) {
+      // Unallocated warnings must refuse all three queries consistently.
+      const unresolved = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, query)).toThrowError(unresolved);
+      expect(() => nextDueDosesDetailed(order, query)).toThrowError(unresolved);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(unresolved);
+    } else {
+      expect(target).toMatchObject({ excludedWeekdays: ["mon"], timeOfDay: ["08:00:00"], dose: { value: 1 } });
+      expect(nextDueDoses(order, query)).toEqual(["2027-01-05T08:00:00+00:00"]);
+      expect(nextDueDosesDetailed(order, query)[0].time).toBe("2027-01-05T08:00:00+00:00");
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(1);
+    }
+  }
+});
