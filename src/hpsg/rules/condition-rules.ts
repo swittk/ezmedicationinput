@@ -1186,9 +1186,14 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
 /** A complete dose nominal owns the clock or event in the exception,
  * even when the same modifier could begin a positive cadence. */
 function excludedDoseNominal(
-  context: HpsgClauseContext, start: number, afterCue: number, end: number
+  context: HpsgClauseContext, start: number, afterCue: number, end: number, beforeCourse: boolean
 ): HpsgSign | undefined {
   const nominal = overlappingAvailableTokens(context, afterCue, end);
+  // A verified course duration closes the preceding dose nominal.
+  // Its separating punctuation does not request another dose member.
+  const last = nominal[nominal.length - 1];
+  const separator = beforeCourse && last && (last.kind === LexKind.Punctuation || last.kind === LexKind.Separator) &&
+    LIST_SEPARATORS.has(normalizeTokenLower(last)) ? nominal.pop() : undefined;
   if (!nominal.length || nominal[0].sourceStart < afterCue) return;
   const words = nominal.map(token => normalizeTokenLower(token));
   const clockStart = INSTRUCTION_NOMINAL_ARTICLES.has(words[0]) ? 1 : 0;
@@ -1199,7 +1204,8 @@ function excludedDoseNominal(
   const own = (count: number, target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>): HpsgSign => {
     const range = { start, end: nominal[count - 1].sourceEnd };
     const rule = "hpsg.lex.clinical.excluded-dose";
-    return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
+    const through = separator && count === nominal.length ? separator.sourceEnd : range.end;
+    return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, through), {
       conditionTarget: { ...target, localException: true },
       localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
     });
@@ -1277,7 +1283,8 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     if (!exclusion) {
       const targeted = targetedWithholdingCalendarAt(context, start);
       if (targeted) return [targeted];
-      const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd, durationBoundary ?? clauseEnd);
+      const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd,
+        durationBoundary ?? clauseEnd, durationBoundary !== undefined);
       if (slot) return [slot];
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before

@@ -4068,15 +4068,29 @@ function treatmentStepWindow(
   // and accepted opportunities. Copying its count to a different daily
   // position would close late when the order starts between positions.
   if (!end && !allFinite && !dependencies?.pending && administrations.some(member =>
-      (member.administration as SelectedAdministration)[retainedChoice]) &&
-      administrations.every(member => member.completionEnd ||
-        (member.administration as SelectedAdministration)[retainedChoice] ||
-        finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined)) {
-    if (completionPending)
-      throw new MedicationQuantityCalculationError("previous-phase-required",
-        "The retained alternative needs a resolved count boundary before this phase can end.");
-    allFinite = administrations.every(member => member.completionEnd ||
-      (member.administration as SelectedAdministration)[retainedChoice]);
+      (member.administration as SelectedAdministration)[retainedChoice])) {
+    // A longer independent branch can set the end of the whole phase, but
+    // only counts on the retained branch can close this member's cadence.
+    for (const member of administrations) {
+      const path = (member.administration as SelectedAdministration)[retainedChoice];
+      if (!path || member.completionEnd) continue;
+      let boundary: Date | undefined;
+      for (const sibling of administrations) {
+        const counted = (sibling.administration as SelectedAdministration)[countedChoice];
+        if (path === sharedPosition || counted === sharedPosition
+            ? counted !== path : !sameChoicePath(counted, path)) continue;
+        if (sibling.completionPending)
+          throw new MedicationQuantityCalculationError("previous-phase-required",
+            "The retained alternative needs a resolved count boundary before this phase can end.");
+        if (!sibling.completionEnd) { boundary = undefined; break; }
+        if (!boundary || sibling.completionEnd > boundary) boundary = sibling.completionEnd;
+      }
+      if (boundary) {
+        member.endExclusive = earlierDate(member.endExclusive, boundary);
+        member.completionEnd = boundary;
+      }
+    }
+    allFinite = administrations.every(member => member.completionEnd);
   }
   if (!end && allFinite && latest) {
     // Independently bounded members can already be complete when another
@@ -6481,7 +6495,32 @@ function selectedAlternativeMembership(
 // Private execution-only identity. A choice carried into a titration
 // keeps its cadence, while the new count determines the phase boundary.
 const retainedChoice = Symbol("retainedChoice");
-type SelectedAdministration = CanonicalAdministration & { [retainedChoice]?: true };
+const countedChoice = Symbol("countedChoice");
+const sharedPosition = Symbol("sharedPosition");
+type CompletionPath = CanonicalChoice | typeof sharedPosition;
+type SelectedAdministration = CanonicalAdministration & {
+  [retainedChoice]?: CompletionPath;
+  [countedChoice]?: CompletionPath;
+};
+
+// A dose at a standing clock can be common to every alternative. It can
+// define the titration end only when the same unbranched position was
+// present in the preceding stage. A new or independently timed track cannot.
+function commonPositionClock(member: CanonicalAdministration): string | undefined {
+  const repeat = member.schedule?.recurrence;
+  return !member.choice && !member.phaseStart && !member.phaseOrigin && !member.phasePredecessors?.length &&
+    !member.asNeeded && repeat?.clocks?.length === 1 && !repeat.anchors?.length
+    ? normalizeClock(repeat.clocks[0]) : undefined;
+}
+
+function sameChoicePath(a: CanonicalChoice | undefined, b: CanonicalChoice | undefined): boolean {
+  while (a && b) {
+    if (a.groupId !== b.groupId || a.branchId !== b.branchId) return false;
+    a = a.nested;
+    b = b.nested;
+  }
+  return !a && !b;
+}
 
 function selectedAlternativeCourse(
   course: CanonicalCourse, options: NextDueDoseOptions, detail?: DetailedExecution
@@ -6516,20 +6555,28 @@ function selectedAlternativeCourse(
             const selectedPredecessors = predecessors?.filter(id => !discardedMembers.has(id));
             const resolvedChoice = hasAlternativeChoice(component);
             const changedPredecessors = selectedPredecessors?.length !== predecessors?.length;
-            if (!resolvedChoice && !changedPredecessors) return component;
+            const previous = index > 0 && !step.end ? course.stages[index - 1].administrations : undefined;
+            const counted = previous && finiteCompletionCount(component.schedule?.recurrence) !== undefined;
+            const clock = counted ? commonPositionClock(component) : undefined;
+            const shared = clock !== undefined && previous?.some(prior =>
+              selected.has(prior) && commonPositionClock(prior) === clock);
+            if (!resolvedChoice && !changedPredecessors && !shared) return component;
             const resolved: SelectedAdministration = {
               ...component,
               ...(resolvedChoice ? { choice: undefined, choiceIssue: undefined } : {}),
               ...(changedPredecessors ? { phasePredecessors: selectedPredecessors } : {}),
             };
             const choice = component.choice;
-            if (choice && index > 0 && !step.end && !hasDeclaredAdministrationCompletion(component) &&
+            if (shared) resolved[countedChoice] = sharedPosition;
+            else if (choice && counted) resolved[countedChoice] = choice;
+            else if (choice && previous && !hasDeclaredAdministrationCompletion(component) &&
                 !component.phaseStart && !component.phaseOrigin && !component.phasePredecessors?.length &&
-                course.stages[index - 1].administrations.some(previous => selected.has(previous) &&
-                  previous.choice?.groupId === choice.groupId && previous.choice.branchId === choice.branchId) &&
-                step.administrations.some(sibling => selected.has(sibling) &&
-                  finiteCompletionCount(sibling.schedule?.recurrence) !== undefined))
-              resolved[retainedChoice] = true;
+                previous.some(prior => selected.has(prior) && sameChoicePath(prior.choice, choice))) {
+              // A count explicitly attached to this path takes precedence.
+              resolved[retainedChoice] = step.administrations.some(sibling => selected.has(sibling) &&
+                sameChoicePath(sibling.choice, choice) && finiteCompletionCount(sibling.schedule?.recurrence) !== undefined)
+                ? choice : sharedPosition;
+            }
             if (detail) detail.owners.set(resolved, dueOwner(detail, component));
             return resolved;
           }),
@@ -7136,8 +7183,11 @@ function prnMemberForExecution(
   const timing = member.schedule;
   if (!timing) return member;
   const authored = timing.recurrence;
-  const repeat = !authored || timing.code && standardTimingCodeFrequency(executionTimingCoding(timing)) !== undefined
-    ? prepareTimingCodeCadence(member).schedule?.recurrence : authored;
+  // Explicit appointments can have a daily code without a repeat. Keep
+  // their instants authoritative and add only the execution allowance.
+  const repeat: CanonicalRecurrence | undefined = !authored && timing.explicitEvents?.length ? {}
+    : !authored || timing.code && standardTimingCodeFrequency(executionTimingCoding(timing)) !== undefined
+      ? prepareTimingCodeCadence(member).schedule?.recurrence : authored;
   // The exact daily allowance is independent of the number of displayed
   // positions. A clinic event can expand to several actual opportunities.
   if (!repeat || repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
@@ -8099,7 +8149,8 @@ function nextDueDosesSingle(
       timeZone,
       clockOrigin,
       calendarEligibility,
-      requiresCompleteSupplyTiming(options)
+      requiresCompleteSupplyTiming(options),
+      (options as PhaseCountOptions).explicitEventDateEligibility?.eligibleDate
     );
   }
   if (!timing || !repeat) {
@@ -8227,7 +8278,8 @@ function nextDueDosesSingle(
           collectClockCandidate(zoned, timeZone, seen, results, effectiveLimit, admission, origins),
         structuralOpening, clockOrigin, calendarEligibility,
         (options as PhaseCountOptions).deferredCalendarAllowances,
-        (options as PhaseCountOptions).countedActualTimes, !dosage.asNeeded, undefined, admission, !!detail);
+        (options as PhaseCountOptions).countedActualTimes, !dosage.asNeeded, undefined, admission, !!detail,
+        (options as PhaseCountOptions).explicitEventDateEligibility?.eligibleDate);
       return results.slice(0, effectiveLimit);
     }
   }
@@ -8395,7 +8447,8 @@ function derivePriorCountFromHistory(
   timeZone: string,
   clockOrigin?: Date,
   calendarEligibility?: (date: Date) => boolean,
-  completeSupply = true
+  completeSupply = true,
+  eligibleDate?: (date: Date) => boolean
 ): number {
   if (from <= orderedAt) {
     return 0;
@@ -8486,7 +8539,7 @@ function derivePriorCountFromHistory(
         timeZone, normalizedCount ?? 1, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return normalizedCount !== undefined && seen.size >= normalizedCount;
-        }, undefined, clockOrigin, calendarEligibility);
+        }, undefined, clockOrigin, calendarEligibility, undefined, undefined, true, undefined, undefined, false, eligibleDate);
       return count;
     }
   }
@@ -9170,7 +9223,8 @@ function visitClockOccurrences(
   countedActualTimes?: ReadonlySet<number>, inferPast = true,
   defaultFrequency = repeat.period !== undefined,
   clockAdmission?: GuardedClockAdmission,
-  capture = false
+  capture = false,
+  eligibleDate?: (date: Date) => boolean
 ): void {
   const fromTime = from.getTime();
   const orderedTime = orderedAt?.getTime();
@@ -9373,9 +9427,12 @@ function visitClockOccurrences(
         resolved.sort((a, b) => a.getTime() - b.getTime());
         // The scan can look beyond the requested window to account for
         // shifted events. Only a source day contributing an actual instant
-        // needs proof. Check the whole day before emitting its first clock.
+        // needs proof. Test pure date exclusions only, without evaluating
+        // conditions or spending allowances. A contributing day still needs
+        // every position checked, including any earlier than the query.
         if (dailyLimit && resolved.some(at => at >= from && (!orderedAt || at >= orderedAt) &&
-            (!eligibleFrom || at >= eligibleFrom) && (!courseEnd || at < courseEnd))) {
+            (!eligibleFrom || at >= eligibleFrom) && (!courseEnd || at < courseEnd) &&
+            (!eligibleDate || eligibleDate(at)))) {
           let distinct = 0;
           for (let i = 0; i < resolved.length; i++)
             if (!i || resolved[i].getTime() !== resolved[i - 1].getTime()) distinct++;

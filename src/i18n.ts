@@ -6,6 +6,7 @@ import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordin
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { joinLocalizedList } from "./utils/text";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
+import { classifyLexKind } from "./lexer/surface";
 import type { CourseLanguage } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
@@ -25,7 +26,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  defaultWeeklyDayChoice, singleWeeklyAllowance, frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
+  defaultWeeklyDayChoice, alternativeClockTimes, frequencyDisplay, registeredMethodManner, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
 import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -66,6 +67,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
+  EVERY_INTERVAL_TOKENS_DATA, compactIntervalParts, mapIntervalUnit, resolveEventTimingExpression,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS, THAI_ORAL_ROUTE_PHRASE,
 } from "./hpsg/lexical-classes";
 import { realizeCodedCondition,
@@ -1083,7 +1085,7 @@ function resolveThaiMethodVerb(
   // built-in through an empty map does not erase an authored translation.
   if (resolvedMethod && resolvedMethod !== getMedicationInstructionAction(resolvedMethod.code))
     return localizedValue(resolvedMethod.i18n, locale) ?? resolvedMethod.display;
-  const translatedText = getPrimitiveTranslation(clause.method?._text, locale);
+  const translatedText = methodTextWording(clause.method, locale)?.text;
   if (translatedText) {
     return translatedText;
   }
@@ -1435,7 +1437,29 @@ function nativeCadenceAdjunct(daily: string, labels: Readonly<Record<string, str
 }
 
 const englishCadence = nativeCadenceAdjunct("daily", EN_FREQUENCY_CODE_TEXT);
-const thaiCadence = nativeCadenceAdjunct("ทุกวัน", TH_FREQUENCY_CODE_TEXT);
+const thaiDailyCadence = nativeCadenceAdjunct("ทุกวัน", TH_FREQUENCY_CODE_TEXT);
+
+/** A site warning has a selected Time but no executable schedule. Translate
+ * only a complete registered event or interval, never a qualified prefix. */
+function thaiCadence(text: string): string | undefined {
+  const daily = thaiDailyCadence(text);
+  if (daily) return daily;
+  const parts = text.trim().toLowerCase().split(/\s+/u);
+  const compact = parts.length === 1 ? compactIntervalParts(parts[0]) : undefined;
+  if (!compact) {
+    if (!EVERY_INTERVAL_TOKENS_DATA.has(parts[0])) return undefined;
+    const event = resolveEventTimingExpression(parts, 1);
+    if (event && event.length + 1 === parts.length && WHEN_TEXT_THAI[event.timing] &&
+        inferDailyOccurrenceCount({ when: [event.timing] }, { includeTimesPerDaySummary: true }) === 1)
+      return "ทุกวัน " + WHEN_TEXT_THAI[event.timing];
+    if (parts.length !== 3) return undefined;
+  }
+  const unit = mapIntervalUnit(compact?.unitSurface ?? parts[2]);
+  const period = compact ? compact.period : classifyLexKind(parts[1]).value;
+  if (!unit || !period || period <= 0 || !Number.isFinite(period) ||
+      compact?.periodMax !== undefined && (!Number.isFinite(compact.periodMax) || compact.periodMax < period)) return undefined;
+  return describeFrequencyThai({ period, periodMax: compact?.periodMax, periodUnit: unit }, THAI_COURSE);
+}
 registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("en"), cadenceAdjunct: englishCadence });
 registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("th"), cadenceAdjunct: thaiCadence });
 
@@ -2501,7 +2525,7 @@ function thaiIntegratedAdministrationQualifier(
 }
 
 
-function describeLongClocksThai(schedule: CanonicalScheduleExpr): string | undefined {
+function describeLongClocksThai(schedule: CanonicalScheduleExpr, asNeeded?: boolean): string | undefined {
   const times = schedule.timeOfDay;
   if (!times?.length) return undefined;
   const timeStrings: string[] = [];
@@ -2510,7 +2534,7 @@ function describeLongClocksThai(schedule: CanonicalScheduleExpr): string | undef
     if (clock) timeStrings.push(clock);
   }
   if (!timeStrings.length) return undefined;
-  return "เวลา " + (timeStrings.length > 1 && singleWeeklyAllowance(schedule)
+  return "เวลา " + (timeStrings.length > 1 && alternativeClockTimes(schedule, asNeeded)
     ? joinLocalizedList(timeStrings, "หรือ") : timeStrings.join(", "));
 }
 
@@ -2620,7 +2644,7 @@ function formatLongThai(
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   const frequencyPart = frequencyBesideThaiLabel(schedule, cadence, timingText);
   const eventWindowPart = describeEventWindowThai(schedule, words);
-  const clockPart = describeLongClocksThai(schedule);
+  const clockPart = describeLongClocksThai(schedule, clause.prn?.enabled);
   appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
   const weekdays = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : schedule.dayOfWeek;

@@ -1,5 +1,5 @@
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigWordingLocale, selectedProhibitionCadence } from "./i18n";
-import { baseLanguageTag, localizedValue } from "./localization";
+import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
@@ -1287,8 +1287,16 @@ function withTranslationFallback(
 ): Record<string, string> | undefined {
   if (!supplied || !fallback) return supplied ?? fallback;
   const selected = { ...supplied };
-  for (const locale of Object.keys(fallback))
-    if (localizedValue(supplied, locale) === undefined) selected[locale] = fallback[locale];
+  // A regional label can serve its parent, but cannot supply siblings.
+  // A supplied parent, on the other hand, covers every descendant.
+  for (const locale of Object.keys(fallback)) {
+    const target = normalizeLocaleTag(locale);
+    const covered = target && Object.keys(supplied).some(key => {
+      const tag = normalizeLocaleTag(key);
+      return tag && (tag === target || target.startsWith(tag + "-")) && supplied[key]?.trim();
+    });
+    if (!covered) selected[locale] = fallback[locale];
+  }
   return selected;
 }
 

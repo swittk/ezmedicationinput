@@ -655,8 +655,13 @@ describe("inherited event choices retain local finite allowances", () => {
           eventClock: { CM: "08:00" }, limit: 6,
           alternativeChoices: { [choice.groupId]: choice.branchId }
         };
-        expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(
-          days.map(day => "2027-01-" + String(day).padStart(2, "0") + "T" + clock + ":00+00:00"));
+        expect(nextDueDosesDetailed(input, options).map(dose => ({
+          time: dose.time,
+          amounts: dose.administration.amounts?.map(a => [a.quantity?.value, a.quantity?.unit])
+        }))).toEqual(days.map(day => ({
+          time: "2027-01-" + String(day).padStart(2, "0") + "T" + clock + ":00+00:00",
+          amounts: [[day === 2 ? 1 : 2, "tab"]]
+        })));
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: "d" }))
           .toMatchObject({ totalUnits: 7, unit: "tab" });
         // January 6 and 7 contribute only to the daily continuation.
@@ -4198,6 +4203,7 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     ["Take 1 tablet (500 mg) twice daily", 1, "500 mg"],
     ["Take 1 (500 mg) tablet twice daily", 1, "500 mg"],
     ["Take two 250 mg tablets twice daily", 2, "250 mg"],
+    ["Take one and a half 5 mg tablets twice daily", 1.5, "5 mg"],
     ["Take 2 500 mg/125 mg tablets twice daily", 2, "500 mg/125 mg"],
     ["รับประทาน 1 เม็ด (500 มก./125 มก.) วันละ 2 ครั้ง", 1, "500 มก./125 มก."]
   ] as const)("uses only the counted presentation for supply in %s", (source, value, strength) => {
@@ -4616,9 +4622,9 @@ describe("Clock references after a selective adjustment", () => {
       }
     });
 
-  it("retains a bounded evening position with its guard in the middle phase", () => {
+  function checkGuardedEveningDose(excluded: string) {
     const source = "Take 1 tablet at 08:30 and 20:30 for 7 days, then take 2 tablets at the same times " +
-      "except the morning dose for 7 days if dizzy, then take 3 tablets at the same times";
+      "except " + excluded + " for 7 days if dizzy, then take 3 tablets at the same times";
     for (const dosage of views(parseSig(source))) {
       const { stages } = importCanonicalCourse(dosage);
       expect(stages.map(stage => !!stage.administrations[0].asNeeded)).toEqual([false, true, false]);
@@ -4630,6 +4636,14 @@ describe("Clock references after a selective adjustment", () => {
       for (const [locale, reason] of [["en", "dizziness"], ["th", "เวียนศีรษะ"]] as const)
         expect(formatSig(dosage, "long", { locale, realizationMode: "normalized" })).toContain(reason);
     }
+  }
+
+  it("retains a bounded evening position with its guard in the middle phase", () => {
+    checkGuardedEveningDose("the morning dose");
+  });
+
+  it.each(["the morning dose,", "the 08:30 dose,"])("keeps the guarded evening dose after excluding %s", excluded => {
+    checkGuardedEveningDose(excluded);
   });
 
   it.each(["the morning dose if dizzy for 7 days", "the 20:30 dose for 7 days after surgery"])(

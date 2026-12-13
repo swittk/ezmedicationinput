@@ -647,7 +647,11 @@ function timeQualifierStart(tokens: readonly LexToken[], start: number, limit: n
 
 /** The whole remainder must be one recurrence or a distributive weekday list. */
 function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
-  if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(lead);
+  if (start + 1 === limit) {
+    if (FREQUENCY_ADVERB_UNITS_DATA.has(lead)) return true;
+    const interval = compactIntervalParts(lead);
+    return !!interval && !!mapIntervalUnit(interval.unitSurface);
+  }
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) {
     // Only a complete registered frequency phrase can extend this label.
     // Recognition of the label does not construct or select a schedule.
@@ -2083,7 +2087,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const word = determiner === "addressee" ? "your" : determiner === "definite" ? "the" : "a";
     return `${word} ${head}`;
   },
-  selectLexicalRealization(input) {
+  selectLexicalRealization(input: InstructionActionRealizationInput & { perTargetSite?: string }) {
+    if (input.perTargetSite) input = { ...input, site: input.perTargetSite };
     const finiteLabel = input.frame.modality === undefined && input.frame.polarity !== AdvicePolarity.Negate &&
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined
       ? medicationInstructionActionLocaleRealizerConfig(input.realizerConfig, input.locale)?.finiteUnmodalLabel
@@ -2341,7 +2346,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (determiner === "restrictive") return `เฉพาะ${head}`;
     return determiner === "distal" ? `${head}นั้น` : determiner === "addressee" ? `${head}ของคุณ` : head;
   },
-  selectLexicalRealization(input) {
+  selectLexicalRealization(input: InstructionActionRealizationInput & { perTargetSite?: string }) {
+    if (input.perTargetSite) input = { ...input, label: input.label + input.perTargetSite, site: undefined };
     // Whole-unit manner agrees with the already typed dosage form.
     // For solid tablets/capsules, use the registered Thai unit classifier;
     // no English token matching and no new quantity is inferred.

@@ -632,8 +632,10 @@ export function findMedicationDateListSpans(
   // A bare date needs a four-digit year or a slash-delimited year.
   // Only a licensed context or an explicit lead can admit a short date.
   const yearful = /\d{4}|\d\/\d{1,2}\/\d{2}/u.test(input);
-  if (!yearful && !/\d[/-]\d/u.test(input)) return [];
-  if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
+  if (lexicon === DEFAULT_DATE_LEXICON) {
+    if (!yearful && !/\d[/-]\d/u.test(input)) return [];
+    if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
+  }
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
   // A registered bare-date scan owns its own year grammar.

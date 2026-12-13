@@ -187,9 +187,11 @@ export function unevaluatedExpressionText(
   words?: CourseLanguage,
   locale?: string
 ): string {
-  const detail = expression.expression ?? expression.reference ??
-    getPrimitiveTranslation((expression as CanonicalExpression & { _description?: FhirR6PrimitiveElement })._description, locale) ??
-    expression.description ?? expression.name;
+  const formula = expression.expression ?? expression.reference;
+  const primitive = (expression as CanonicalExpression & { _description?: FhirR6PrimitiveElement })._description;
+  const description = getPrimitiveTranslation(primitive, locale) ?? expression.description ?? firstTranslationContent(primitive);
+  const detail = formula && description && formula !== description
+    ? formula + " (" + description + ")" : formula ?? description ?? expression.name;
   return (words ?? resolveCourseLanguage()).expression(kind, detail);
 }
 /** Preserve temporal units exactly. Locale rules own wording; calendar
@@ -2161,7 +2163,8 @@ function appendRateAndExpressions(
   // without introducing invalid R5 dose/rate choices.
   if (amount.rate) {
     const rate = amount.rate;
-    const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
+    const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ??
+      firstTranslationContent((rate as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit) ?? rate.code;
     if (rate.value !== undefined || rate.unit || rate.code || unit) expressions.push(
       amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
         (rate.value === undefined

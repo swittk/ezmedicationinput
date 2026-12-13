@@ -555,11 +555,11 @@ export function qualifiedBodySiteDisplay(
 function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string): string {
   const display = qualifiedBodySiteDisplay(coding, anatomy);
   if (!display) return anatomy;
-  const target = { code: coding.code, system: codingSystemWithSnomedDefault(coding) };
+  const selected = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(anatomy)];
+  const target = { code: selected?.coding?.code ?? coding.code, system: codingSystemWithSnomedDefault(coding) };
   // A single anatomy code can name one site or a pair. Placement
   // replaces the selected label only if it also names the pair.
-  const count = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(anatomy)]?.administrationTargetCount;
-  if (bodySiteWordingIncludesTarget(display, target, undefined, count)) return display;
+  if (bodySiteWordingIncludesTarget(display, target, undefined, selected?.administrationTargetCount)) return display;
   return anatomy + " (" + display + ")";
 }
 
@@ -581,10 +581,14 @@ export function resolveBodySiteTargetText(
   if (text) {
     const compatible = compatibleBodySiteText(text, coding);
     if (compatible !== undefined) {
-      // An unqualified registered text does not cover a separate placement
-      // in the display of that very same anatomy.
-      if (coding?.display && coding.code && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding?.code === coding.code)
-        return placedBodySite(coding, compatible);
+      if (coding?.display && coding.code) {
+        // A compatible refinement can supply the side missing from a
+        // placement display. Stock wording of the broader code adds nothing.
+        const selected = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(compatible)]?.coding?.code;
+        if (selected === coding.code || selected && refinesBodySite(selected, coding.code) &&
+            qualifiedBodySiteDisplay(coding, getBodySiteText(coding as BodySiteCode)))
+          return placedBodySite(coding, compatible);
+      }
       return compatible;
     }
   }

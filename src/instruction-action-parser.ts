@@ -63,6 +63,7 @@ import {
   coordinationConnectorKind,
   parseClockAt,
   isClockListSeparator,
+  LIST_SEPARATORS,
   CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -5313,12 +5314,24 @@ function referenceClocksAt(
       : CLOCK_LEAD_TOKENS.has(lead);
     if (at !== next && !hasLead) break;
     const clockStart = hasLead ? at + 1 : at;
-    const clock = parseClockAt(parts, clockStart);
+    let clock = parseClockAt(parts, clockStart);
+    if (!clock && relativeLimits && args?.length && hasLead && !options?.eventClock?.[EventTiming.Noon]) {
+      // The unshifted noon position is also a civil clock. Only bind
+      // it inside an established relative clock list, never turn an
+      // independent named Event into a clock or choose a clinic time.
+      const limit = eventTimingExpressionAt(parts, clockStart);
+      if (limit?.timing === EventTiming.Noon)
+        clock = { value: "12:00:00", tokens: parts.slice(clockStart, clockStart + limit.length), secondsSpecified: false };
+    }
     if (!clock) break;
     if (args?.length) {
-      const connector = coordinationConnectorKind(key(parts[next - 1]));
+      // An explicit coordinator after punctuation owns the link. A
+      // list separator alone joins bounds within the current window.
+      const link = key(parts[next - 1]);
+      const connector = coordinationConnectorKind(link);
       if (connector === "disjunction") alternative = true;
-      else if (relativeLimits && connector === "conjunction") (conjuncts ??= new Set()).add(args.length);
+      else if (relativeLimits && (connector === "conjunction" || LIST_SEPARATORS.has(link)))
+        (conjuncts ??= new Set()).add(args.length);
     }
     if (hasLead) {
       relation = selectedRelation ?? actionArgumentRelation(lead);
@@ -6502,11 +6515,13 @@ export function parseInstructionActionProgram(
           text: sourceFor(parts, argumentStart, end, sourceText)
         };
       }
-      // A prohibited dose or medication object owns its adjacent cadence.
+      // A prohibited dose, medication object or site-directed administration
+      // owns its adjacent cadence even when no quantity was specified.
       // Otherwise it can stand as a positive schedule or attach to a later
       // independent administration.
       if (end < parts.length && (frame.polarity === AdvicePolarity.Negate
           ? hasMeasuredAmount(frame) || frames.some(hasPositiveAmount) ||
+            frame.predicate.semanticClass === "administration" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) ||
             startingMatch && definitionCanRepresentPrimaryAdministration(startingMatch.definition) &&
             medicationInstructionActionTypedWithholdingTarget(startingMatch.definition, frame.args, true) === true
           : frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||

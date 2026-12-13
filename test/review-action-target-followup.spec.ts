@@ -3243,12 +3243,31 @@ describe("Named exceptions and alternate weeks on a new dose", () => {
       expect(nextDueDoses(dosage, { ...base, limit: 2 })).toEqual([]);
   });
 
-  it("removes the named dose from the local clock pair", () => {
-    for (const dosage of courses("Take 1 tablet at 8 am and 8 pm every Monday except the morning dose")) {
-      expect(nextDueDoses(dosage, { ...base, limit: 2 })).toEqual([
-        "2027-01-18T20:00:00+00:00", "2027-01-25T20:00:00+00:00"
-      ]);
+  it.each(["", "twice daily ", "BID "])("removes the named dose from the local %sclock pair", cadence => {
+    const source = "Take 1 tablet " + cadence + "at 8 am and 8 pm every Monday except the morning dose";
+    const expected = ["2027-01-18T20:00:00+00:00", "2027-01-25T20:00:00+00:00"];
+    for (const dosage of courses(source)) {
+      expect(nextDueDoses(dosage, { ...base, limit: 2 })).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, { ...base, limit: 2 }).map(item => item.time)).toEqual(expected);
       expect(calculateTotalUnits({ ...base, dosage }).totalUnits).toBe(2);
+      const recurrence = importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.clocks).toEqual(["20:00:00"]);
+      if (cadence) expect(recurrence?.frequency).toBe(1);
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/8:00 pm.*Monday/i);
+      expect(en).not.toMatch(/8:00 am|twice daily|BID/i);
+      expect(th).toMatch(/20:00.*จันทร์/u);
+      expect(th).not.toMatch(/08:00|วันละสองครั้ง/u);
+    }
+  });
+
+  it("leaves an incomplete set of counted positions unresolved", () => {
+    const source = "Take 1 tablet three times daily at 8 am and 8 pm every Monday except the morning dose";
+    for (const dosage of courses(source)) {
+      expect(nextDueDoses(dosage, { ...base, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ ...base, dosage }).totalUnits).toThrow(
+        expect.objectContaining({ code: "condition-allocation-unresolved" }));
     }
   });
 
@@ -3367,9 +3386,12 @@ describe("An explicit need before a timed medicine purpose", () => {
   });
 
   it("keeps an exact clinic indication spanning the daypart", () => {
-    for (const text of ["pain in the evening", "the morning dose"]) {
+    for (const text of ["pain in the evening", "the morning dose", "nausea at morning meal"]) {
       const parsed = parseSig("Take 1 tablet as needed for " + text + ".", {
-        prnReasonMap: { [text]: { text, coding: { system: "urn:clinic", code: "P2", display: "Clinic reason" } } }
+        prnReasonMap: {
+          "nausea at morning": { text: "nausea at morning", coding: { system: "urn:clinic", code: "P1" } },
+          [text]: { text, coding: { system: "urn:clinic", code: "P2", display: "Clinic reason" } }
+        }
       });
       expect(parsed.meta.canonical.clauses[0].prn?.reason).toMatchObject({ text, coding: { code: "P2" } });
       expect(parsed.fhir[0].timing).toBeUndefined();
@@ -3530,6 +3552,53 @@ describe("A timed precaution on a separate instruction", () => {
   });
 });
 
+describe("A prohibited administration with a selected site", () => {
+  const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const forms = (parsed: ReturnType<typeof parseSig>) =>
+    [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)];
+
+  it.each([
+    ["Do not instill in both eyes daily.", "daily", "ห้ามหยอดในตาทั้งสองข้างทุกวัน."],
+    ["Do not instill in the left eye twice daily.", "twice daily", "ห้ามหยอดในตาซ้ายวันละ 2 ครั้ง."],
+    ["Do not use in the right eye daily. Do not drive.", "daily", "ห้ามใช้ในตาขวาทุกวัน. ห้ามขับรถ."],
+    ["Do not instill in both ears every 8 hours.", "every 8 hours", "ห้ามหยอดในหูทั้งสองข้างทุก 8 ชั่วโมง."],
+    ["Do not instill in each eye every morning.", "every morning", "ห้ามหยอดในตาทั้งสองข้างทุกวัน ตอนเช้า."],
+    ["Do not instill in both eyes q8h.", "q8h", "ห้ามหยอดในตาทั้งสองข้างทุก 8 ชั่วโมง."],
+    ["ห้ามหยอดในตาทั้งสองข้างทุกวัน", "ทุกวัน", "ห้ามหยอดในตาทั้งสองข้างทุกวัน."]
+  ] as const)("keeps the cadence in the warning for %s", (source, time, thai) => {
+    const parsed = parseSig(source);
+    const action = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+    expect(action.polarity).toBe(AdvicePolarity.Negate);
+    expect(action.args.some(a => a.role === AdviceArgumentRole.Site)).toBe(true);
+    expect(action.args.find(a => a.role === AdviceArgumentRole.Time)?.text).toBe(time);
+    expect(parsed.fhir[0].timing).toBeUndefined();
+    for (const input of forms(parsed)) {
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(time === "ทุกวัน" ? "Do not instill in both eyes daily." : source);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(thai);
+    }
+  });
+
+  it("preserves a real site administration and keeps the warning's daily interval off the following dose", () => {
+    for (const input of forms(parseSig("Instill in both eyes daily.")))
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]);
+    const warning = "Do not instill in both eyes daily. ";
+    for (const dosage of forms(parseSig(warning + "Take 1 tablet twice daily."))) {
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(14);
+    }
+    for (const dosage of forms(parseSig(warning + "Take 1 capsule as needed for pain."))) {
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe(warning + "Take 1 capsule orally as needed for pain.");
+      expect(() => calculateTotalUnits({ ...query, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+});
+
 describe("A measured prohibition owns its local cadence", () => {
   const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
   it.each([
@@ -3551,10 +3620,10 @@ describe("A measured prohibition owns its local cadence", () => {
         const applied = parseSig("Do not instill 1 drop in each eye daily.", options);
         for (const input of [applied.meta.canonical.course!, fresh(applied.fhir), fresh(applied.fhirNext)]) {
           expect(nextDueDoses(input, query)).toEqual([]);
-          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(
-            /^Do not instill 1 drop in (?:each eye|both eyes) daily\.$/i);
-          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(
-            /^ห้ามหยอด\s*1 หยด\s*ในตาทั้งสองข้าง\s*(?:ทุกวัน|วันละครั้ง)\.$/);
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+            .toBe("Do not instill 1 drop in each eye daily.");
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+            .toBe("ห้ามหยอดตาข้างละ 1 หยด ทุกวัน.");
         }
       }
     }
@@ -3563,6 +3632,19 @@ describe("A measured prohibition owns its local cadence", () => {
       expect(nextDueDoses(dosage, query)).toEqual([]);
       expect(formatSig(dosage, "long", { locale, realizationMode: "normalized" })).toBe(
         locale === "th" ? source + "." : source);
+    }
+  });
+
+  it.each([
+    ["Do not instill 2 drops in each eye daily.", "ห้ามหยอดตาข้างละ 2 หยด ทุกวัน."],
+    ["Do not instill 2 drops in each ear twice daily.", "ห้ามหยอดหูข้างละ 2 หยด วันละ 2 ครั้ง."],
+    ["Do not instill 1 drop in the left eye daily.", "ห้ามหยอด 1 หยดในตาซ้ายทุกวัน."]
+  ])("preserves the selected quantity and anatomy in %s", (source, thai) => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(thai);
     }
   });
 

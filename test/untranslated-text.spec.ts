@@ -4326,13 +4326,74 @@ describe("Shared timing and selected wording on independent orders", () => {
     expect(clause.meta.canonical.clauses[0].site?.text).toMatch(/knee.*over the incision/i);
   });
 
+  it("keeps the selected placement on an ordinary instillation method", () => {
+    const instruction = "Instill into the lower conjunctival sac";
+    const full = "หยอดลงในถุงเยื่อบุตาล่าง";
+    const placement = withPrimitiveTranslation(undefined, "en-GB", instruction);
+    for (const selected of [undefined, placement, withPrimitiveTranslation(placement, "th", "หยอด"),
+        withPrimitiveTranslation(placement, "th", full)]) {
+      const order = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+        method: { text: "Instill", _text: selected } };
+      const course = importCanonicalCourse(order);
+      for (const input of [order, course, fresh(projectCanonicalCourse(course).fhirNext)]) {
+        const en = wording(input, "en-GB");
+        expect(en.match(/\bInstill\b/gi)).toHaveLength(1);
+        expect(en).toContain("1 drop");
+        expect(en.includes(instruction)).toBe(!!selected);
+        const translated = getPrimitiveTranslation(selected, "th") === full;
+        expect(wording(input, "th")).toContain(translated ? full : selected ? instruction : "หยอด");
+        expect(hasUntranslatedText(input, "th")).toBe(!!selected && !translated);
+      }
+    }
+  });
+
+  it("retains the selected ear and the placement supplied for the canal", () => {
+    for (const display of ["External auditory canal near the opening", "Entire external auditory canal"]) {
+      const site = { text: "left ear", coding: [{ system: snomed, code: "181178004", display }] };
+      const order = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }], site };
+      const course = importCanonicalCourse(order);
+      for (const input of [order, course, fresh(projectCanonicalCourse(course).fhirNext)]) {
+        const en = wording(input);
+        expect(en.match(/left ear canal/gi)).toHaveLength(1);
+        if (display.includes("near")) {
+          expect(en).toContain(display);
+          expect(wording(input, "th")).toContain(display);
+          expect(hasUntranslatedText(input, "th")).toBe(true);
+        } else expect(en).not.toContain(display);
+      }
+    }
+  });
+
   it("keeps the qualified unit on a coded infusion rate visible to the language audit", () => {
-    const rateQuantity = { value: 100, system: "http://unitsofmeasure.org", code: "mL/h",
-      _unit: withPrimitiveTranslation(undefined, "en", "milliliters per hour at the pump outlet") };
-    const doseAndRate = [{ doseQuantity: { value: 100, unit: "mL" }, rateQuantity }];
-    const input = { step: [{ component: [{ doseAndRate }] }] };
-    expect(hasUntranslatedText(input, "th")).toBe(true);
-    expect(hasUntranslatedText(input, "en")).toBe(false);
+    const en = "milliliters per hour at the pump outlet", th = "มิลลิลิตรต่อชั่วโมงที่ทางออกของปั๊ม";
+    const supplied = withPrimitiveTranslation(undefined, "en", en);
+    for (const _unit of [undefined, supplied, withPrimitiveTranslation(supplied, "th", th)]) {
+      const rateQuantity = { value: 100, system: "http://unitsofmeasure.org", code: "mL/h", _unit };
+      const doseAndRate = [{ doseQuantity: { value: 100, unit: "mL" }, rateQuantity }];
+      const order = { step: [{ component: [{ doseAndRate }] }] };
+      for (const input of [order, importCanonicalCourse(order), fresh(toFhirR5Dosages(order))]) {
+        expect(hasUntranslatedText(input, "th")).toBe(_unit === supplied);
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+        expect(wording(input)).toContain("100 " + (_unit ? en : "mL/h"));
+        expect(wording(input, "th")).toContain("100 " + (!_unit ? "mL/h" : _unit === supplied ? en : th));
+      }
+    }
+  });
+
+  it("retains the unevaluated rate expression beside its selected description", () => {
+    const en = "Use adjusted body weight for the loading infusion";
+    const th = "ใช้น้ำหนักตัวที่ปรับแล้วสำหรับขนาดยาเริ่มต้น";
+    const label = withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en-GB", en), "th", th);
+    const rateExpression = { language: "text/fhirpath", expression: "infusionProtocol", _description: label };
+    const doseAndRate = [{ doseQuantity: { value: 100, unit: "mL" }, rateExpression }];
+    const order = { step: [{ component: [{ doseAndRate }] }] };
+    for (const input of [order, importCanonicalCourse(order), fresh(toFhirR5Dosages(order))]) {
+      for (const [locale, label] of [["en-GB", en], ["th", th]]) {
+        const text = wording(input, locale);
+        expect(text.match(/infusionProtocol/g)).toHaveLength(1);
+        expect(text).toContain(label);
+      }
+    }
   });
 
   it("prefers the Thai route technique to a stock regional label and a foreign technique", () => {
@@ -4354,6 +4415,14 @@ describe("Shared timing and selected wording on independent orders", () => {
       _unit: withPrimitiveTranslation(undefined, "en-GB", "elapsed days") },
       step: [{ component: [tablet] }] };
     expect(wording(input, "en-GB")).toContain("14 elapsed days");
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+    expect(hasUntranslatedText(input, "en-GB")).toBe(false);
+    const plain = { ...input, repeatCycle: { value: 14, unit: "d", code: "d" } };
+    expect(hasUntranslatedText(plain, "th")).toBe(false);
+    const translated = { ...input, repeatCycle: { ...input.repeatCycle,
+      _unit: withPrimitiveTranslation(input.repeatCycle._unit, "th", "วัน (นับตามเวลาจริง)") } };
+    expect(wording(translated, "th")).toContain("14 วัน (นับตามเวลาจริง)");
+    expect(hasUntranslatedText(translated, "th")).toBe(false);
   });
 
   it("keeps a generated phase anchor and the authored phase name together", () => {
@@ -4394,10 +4463,11 @@ describe("Shared timing and selected wording on independent orders", () => {
       const course = importCanonicalCourse(input);
       const choices = course.stages[0].administrations.filter(member => member.choice);
       expect(choices).toHaveLength(2);
-      for (const [i, member] of choices.entries()) {
-        const choice = member.choice!;
+      for (const [anchor, offset, dinner] of [["ACM", 30, "17:30"], ["PCM", 60, "19:00"]] as const) {
+        const member = choices.find(item => item.schedule?.recurrence?.anchors?.some(event => event === anchor));
+        expect(member?.schedule?.recurrence?.offset).toBe(offset);
+        const choice = member!.choice!;
         const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
-        const dinner = i ? "19:00" : "17:30";
         const expected: string[] = [];
         for (const day of ["18", "25"]) for (const time of [dinner, "20:00"])
           expected.push("2027-01-" + day + "T" + time + ":00+00:00");

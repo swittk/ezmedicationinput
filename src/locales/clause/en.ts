@@ -29,7 +29,7 @@ import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordi
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, methodDisplayWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, singleWeeklyAllowance, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, methodDisplayWording, methodTextWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, alternativeClockTimes, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -227,9 +227,10 @@ function resolveRouteGrammar(clause: CanonicalSigClause, textRoute?: RouteCode):
 
 function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar,
   resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en"): string {
+  const translated = methodTextWording(clause.method, locale)?.text;
+  if (translated) return translated;
   const manner = registeredMethodManner(clause.method, resolvedMethod);
-  if (manner?.text) return getPrimitiveTranslation(clause.method?._text, locale) ??
-    localizedValue(clause.method?.coding?.i18n, locale) ??
+  if (manner?.text) return localizedValue(clause.method?.coding?.i18n, locale) ??
     getPrimitiveTranslation(clause.method?.coding?._display, locale) ?? manner.text;
   const methodText = clause.method?.text?.trim();
   if (methodText) {
@@ -1320,7 +1321,7 @@ function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigCl
   return `${prefix}${verb.charAt(0).toLowerCase()}${verb.slice(1)}`;
 }
 
-function describeLongClocksEnglish(schedule: CanonicalScheduleExpr): string | undefined {
+function describeLongClocksEnglish(schedule: CanonicalScheduleExpr, asNeeded?: boolean): string | undefined {
   const times = schedule.timeOfDay;
   if (!times?.length) return undefined;
   const timeStrings: string[] = [];
@@ -1338,7 +1339,7 @@ function describeLongClocksEnglish(schedule: CanonicalScheduleExpr): string | un
     timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
   }
   if (!timeStrings.length) return undefined;
-  return "at " + (timeStrings.length > 1 && singleWeeklyAllowance(schedule)
+  return "at " + (timeStrings.length > 1 && alternativeClockTimes(schedule, asNeeded)
     ? joinLocalizedList(timeStrings, "or") : timeStrings.join(", "));
 }
 
@@ -1459,7 +1460,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
     const frequencyPart = timingText ? frequencyBesideTimingLabel(schedule, cadence, timingText) : cadence;
     const eventWindowPart = schedule.eventWindow ? describeEventWindowEnglish(schedule, words) : undefined;
-    const clockPart = describeLongClocksEnglish(schedule);
+    const clockPart = describeLongClocksEnglish(schedule, clause.prn?.enabled);
     if (clockPart || timingText || temporalQualifiers || independentTemporalInstructions)
       appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
     const timing = eventParts.length ? combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options)

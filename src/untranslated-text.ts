@@ -4,7 +4,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
-import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
+import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
@@ -22,7 +22,7 @@ import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording, codingDisplayCoversWording } from "./instruction-concept-terminology";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
-import { prnReasonCodingCoversText, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
+import { prnReasonCodingCoversText, requestedPrnReasonTranslation, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
@@ -60,6 +60,10 @@ function registeredTranslation(locale: string, i18n?: Record<string, string>): b
 function untranslatedWording(value: Wording | undefined, locale: string, kind: Kind = "concept",
   i18n?: Record<string, string>, sourceLocale?: string, selectedCoding?: FhirCoding): boolean {
   if (!value) return false;
+  if (kind === "method" && value._text) {
+    const selected = methodTextWording(value, locale);
+    if (selected) return !!selected.retained;
+  }
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) {
     if (kind !== "route" || !value._text) return false;
@@ -459,15 +463,20 @@ function untranslatedExpression(expression: CanonicalExpression | undefined, loc
     : Boolean(missingCompanionWording(value?._description, locale));
 }
 
+function untranslatedPeriodQualifier(period: CanonicalMeasure | undefined, locale: string): boolean {
+  const unit = (period as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement } | undefined)?._unit;
+  if (!unit?.extension?.length || measureUnitTranslation(period, locale)) return false;
+  const code = getQuantityDurationUnit(period);
+  return !!code && !!firstTranslationContent(unit, label => getQuantityDurationUnit({ unit: label }) !== code);
+}
+
 function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, locale: string): boolean {
   for (const limit of limits ?? []) {
     const metadata = limit.provenance as { _text?: FhirR6PrimitiveElement } | undefined;
     const periodUnit = limit.period?.value !== undefined && Number.isFinite(limit.period.value)
       ? getQuantityDurationUnit(limit.period) : undefined;
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
-    const unit = (limit.period as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement } | undefined)?._unit;
-    if (temporalWording && unit?.extension?.length && !measureUnitTranslation(limit.period, locale) &&
-        firstTranslationContent(unit, label => getQuantityDurationUnit({ unit: label }) !== periodUnit)) return true;
+    if (temporalWording && untranslatedPeriodQualifier(limit.period, locale)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||
@@ -516,8 +525,8 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
 function untranslatedPrnReason(
   reason: CanonicalPrnReasonExpr, raw: Wording | undefined, locale: string, sourceLocale?: string
 ): boolean {
-  const requested = localizedValue(reason.i18n, locale);
-  const selected = selectedPrnReasonTranslation(reason, locale);
+  const requested = requestedPrnReasonTranslation(reason, locale);
+  const selected = selectedPrnReasonTranslation(reason, locale, requested);
   // A retained qualification from another locale takes precedence over a
   // stock noun. Only the selected whole label can cover that wording.
   if (selected && selected !== requested) return true;
@@ -735,7 +744,7 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalC
     const missing = missingCompanionWording(companion, target);
     if (missing && previewNeedsAuthoredHeader(course, missing, undefined, missing, target)) return true;
   }
-  if (untranslatedCourseUnit(course.cycleInterval, target) ||
+  if (untranslatedCourseUnit(course.cycleInterval, target) || untranslatedPeriodQualifier(course.cycleInterval, target) ||
       untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;

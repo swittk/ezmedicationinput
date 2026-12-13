@@ -124,7 +124,9 @@ export function collectLocalizedWhenPhrases(
   // A complete inline Time owns only the same unshifted typed position.
   let eventSchedule = schedule;
   if (inlineQualifiers?.size && schedule?.when?.length &&
-      schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) {
+      (schedule.offset === undefined || schedule.offset === 0) &&
+      (schedule.offsetMin === undefined && schedule.offsetMax === undefined ||
+        schedule.offsetMin === 0 && schedule.offsetMax === 0)) {
     const covered = new Set<EventTiming>();
     for (const instruction of inlineQualifiers.keys()) {
       const position = temporalInstructionPosition(instruction);

@@ -122,7 +122,8 @@ export function retainedRouteQualification(
       ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
     if (coded && route && coded !== route) continue;
     const display = coding.display?.trim();
-    const selected = routeCodingTranslation(coding, locale);
+    const selected = getPrimitiveTranslation(coding._display, locale, independent) ??
+      localizedValue(coding.i18n, locale);
     const translated = selected !== undefined && independent(selected);
     if (display && independent(display)) {
       if (translated) return { text: selected, translated: true };
@@ -140,7 +141,7 @@ export function retainedRouteQualification(
       // A selected technique can accompany the route when the locale
       // independently realizes that stock route. Otherwise the concept
       // retains priority unless the source also establishes a qualification.
-      const source = routeCodingTranslation(coding, "en");
+      const source = getPrimitiveTranslation(coding._display, "en", independent) ?? localizedValue(coding.i18n, "en");
       if (text !== undefined && (!source || !independent(source)) &&
           (!route || !stockRouteLabel(route, display) || !hasNativeRouteWording(locale, route, text))) continue;
       const label = translated ? { text: selected, translated: true, source: coding._display } : { text: phrase };

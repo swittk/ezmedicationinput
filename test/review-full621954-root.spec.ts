@@ -1435,7 +1435,7 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
     } else if (fixture.family === "clinical") {
       const native = Q901.importCanonicalCourse(fresh([fixture.row!]));
       const projection = Q901.projectCanonicalCourse(native);
-      inputs = [native, fresh(Q901.toFhirR5Dosages(projection.fhirNext)), fresh(projection.fhirNext)];
+      inputs = [native, fresh([fixture.row!]), fresh(Q901.toFhirR5Dosages(projection.fhirNext)), fresh(projection.fhirNext)];
     } else {
       parsed = Q901.parseSig(fixture.source);
       inputs = [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)];
@@ -1478,6 +1478,8 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
       } else if (fixture.family === "clinical") {
         expect.soft(members[0].predicate, fixture.id + index).toMatchObject({ kind: "not", condition: { name: "your throat is numb" } });
         expect.soft(en, fixture.id + index).toMatch(/(?:^|[.!?;]\s*|\band\s+)gargle\b/i);
+        expect.soft(en, fixture.id + index).toMatch(/\bgargle\b[^.!?;]*?(?<![\d.])10\s*mL\b/iu);
+        expect.soft(th, fixture.id + index).toMatch(/กลั้วคอ[^.;]*?(?<![\d.])10\s*(?:มล\.|มิลลิลิตร|mL\b)/iu);
         const gargleGuard = /\bgargle\b[^.!?;]*(?:unless your throat is numb|if your throat is not numb|if not your throat is numb)/i;
         if (fixture.warning === "swallow") {
           expect.soft(en, fixture.id + index).toMatch(gargleGuard);

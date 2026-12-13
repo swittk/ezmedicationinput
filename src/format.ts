@@ -12,7 +12,7 @@ import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClau
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
-import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
+import { getMedicationInstructionAction, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "./medication-condition";
@@ -61,6 +61,24 @@ export function methodDisplayWording(
   if (selected) return { text: selected };
   const source = firstTranslationContent(coding._display);
   return source ? { text: source, retained: true } : undefined;
+}
+
+/** A translated verb alone cannot replace a whole method that also
+ * specifies placement or technique. Share the selection with the audit. */
+export function methodTextWording(
+  method: { text?: string; _text?: FhirR6PrimitiveElement } | undefined, locale: string
+): { text: string; retained?: boolean } | undefined {
+  if (!method?._text?.extension?.length) return;
+  const action = method.text && resolveMedicationInstructionAction(method.text);
+  if (action) {
+    const qualified = (label: string) => resolveMedicationInstructionAction(label)?.code !== action.code;
+    const selected = getPrimitiveTranslation(method._text, locale, qualified);
+    if (selected) return { text: selected };
+    const source = firstTranslationContent(method._text, qualified);
+    if (source) return { text: source, retained: true };
+  }
+  const text = getPrimitiveTranslation(method._text, locale);
+  return text ? { text } : undefined;
 }
 
 /** A method can name a registered manner rather than an action head. */
@@ -151,6 +169,16 @@ export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean 
     (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
     (schedule.periodMax === undefined || schedule.periodMax === period) &&
     (schedule.frequency === 1 || (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1);
+}
+
+/** A daily clock list offers alternatives only for one as-needed dose.
+ * A required schedule can instead have a count conflict. */
+export function alternativeClockTimes(schedule: CanonicalScheduleExpr, asNeeded?: boolean): boolean {
+  return singleWeeklyAllowance(schedule) || !!asNeeded &&
+    (schedule.frequency === 1 && schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
+      schedule.timingCode === "QD" && (schedule.frequency ?? 1) === 1 && (schedule.period ?? 1) === 1 &&
+      (schedule.periodUnit ?? FhirPeriodUnit.Day) === FhirPeriodUnit.Day) &&
+    (schedule.frequencyMax ?? 1) === 1 && (schedule.periodMax ?? 1) === 1;
 }
 
 export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {

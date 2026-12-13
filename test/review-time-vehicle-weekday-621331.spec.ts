@@ -4394,10 +4394,120 @@ it("keeps a pump warning outside a guarded loading rate with an unspecified volu
       expect(text.split(directions)).toHaveLength(2);
       expect(text.split(advice)).toHaveLength(2);
       const end = text.indexOf(")", text.indexOf(label));
-      expect(text.slice(text.indexOf(label), end)).toContain("30 mL/h");
+      expect(text.slice(text.indexOf(label), end)).toMatch(/(?<![\d.,])30 mL\/h\b/u);
       expect(end).toBeGreaterThan(0);
       expect(text.indexOf(advice)).toBeGreaterThan(end);
       if (locale === "en") expect(text.slice(0, end)).toContain("only if fever");
     }
   }
+});
+
+describe("Selected Call and Drive qualifiers across instruction views", () => {
+  const preview = (input: ReturnType<typeof wireViews>[number], locale = "en") =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+
+  function drive(arg: AdviceFrame["args"][number]) {
+    const graph: Q623425Graph = {
+      sourceText: "Do not drive", sourceLocale: "en",
+      actions: [{ force: AdviceForce.Warning, polarity: ClockWarningPolarity.Negate,
+        predicate: { lemma: "drive", display: "Drive", semanticClass: "activity" },
+        span: { start: 0, end: 12 }, sourceText: "Do not drive", args: [arg] }]
+    };
+    return wireViews({ extension: [buildInstructionGraphExtension(graph)!] });
+  }
+
+  it("keeps a measured Call lead exactly once before a compact interval", () => {
+    for (const text of ["08:00 q48h", "15 minutes before 08:00 q48h"])
+      for (const input of wireViews(clockOrEventRow("08:00", text)))
+        expect.soft(preview(input)).toBe("Call the clinic 15 minutes before 08:00 q48h.");
+  });
+
+  it("pairs the comma-separated bounds within each alternative gargle window", () => {
+    const after = AdviceRelation.After, before = AdviceRelation.Before;
+    const prefix = "Gargle 10 mL for 30 seconds twice daily ";
+    for (const [wording, windows] of [
+      ["before 8 am or before 8 pm", [
+        { relation: before, time: "08:00:00" }, { relation: before, time: "20:00:00" }
+      ]],
+      ["after 8 am, before 11 am, or after 8 pm, before 10 pm", [
+        { relation: after, time: "08:00:00", and: [{ relation: before, time: "11:00:00" }] },
+        { relation: after, time: "20:00:00", and: [{ relation: before, time: "22:00:00" }] }
+      ]],
+      ["after 8 am, before noon, or after 8 pm, before 10 pm", [
+        { relation: after, time: "08:00:00", and: [{ relation: before, time: "12:00:00" }] },
+        { relation: after, time: "20:00:00", and: [{ relation: before, time: "22:00:00" }] }
+      ]]
+    ] as const) {
+      for (const input of q623425ParsedViews(parseSig(prefix + wording))) {
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        const action = graph.actions.find(item => item.predicate.lemma === "gargle");
+        expect.soft(action?.args.find(arg => arg.clockAlternatives)?.clockAlternatives, wording).toEqual(windows);
+      }
+    }
+  });
+
+  it("keeps both limits beside the daily Drive restriction without changing a plain cadence", () => {
+    const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" };
+    for (const input of drive({ role: AdviceArgumentRole.Time, text: "", coding }))
+      expect.soft(preview(input)).toBe("Do not drive once daily.");
+    for (const input of drive({ role: AdviceArgumentRole.Time, text: "", coding, clockAlternatives: [
+      { relation: AdviceRelation.Before, time: "08:00" }, { relation: AdviceRelation.After, time: "17:00" }
+    ] })) {
+      const text = preview(input);
+      expect.soft(text).toMatch(/Do not drive once daily.*before 08:00 or after 17:00/u);
+      expect.soft(text.match(/once daily/gu)).toHaveLength(1);
+    }
+  });
+
+  it("composes a window-only label with its code and preserves a complete label once", () => {
+    const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" };
+    const windows = "before 08:00 or after 17:00";
+    for (const label of [windows, "once daily " + windows, windows + " once daily"]) {
+      for (const input of drive({ role: AdviceArgumentRole.Time, text: label, coding, clockAlternatives: [
+        { relation: AdviceRelation.Before, time: "08:00" }, { relation: AdviceRelation.After, time: "17:00" }
+      ] })) {
+        const text = preview(input);
+        expect.soft(text).toContain(label);
+        expect.soft(text.match(/once daily/gu) ?? [], text).toHaveLength(1);
+        expect.soft(text.match(/before 08:00 or after 17:00/gu) ?? [], text).toHaveLength(1);
+      }
+    }
+  });
+
+  it("uses an inline clinic Coding translation only when the Drive trigger has no explicit label", () => {
+    const coding = { system: "urn:clinic:findings", code: "postural" };
+    const condition = { role: AdviceArgumentRole.Condition, relation: AdviceRelation.If, text: "" };
+    const translated = { ...coding, i18n: { en: "dizziness on standing" } };
+    for (const input of drive({ ...condition, coding }))
+      expect.soft(preview(input)).toBe("Do not drive.");
+    for (const input of drive({ ...condition, coding: translated, i18n: { en: "lightheaded when standing" } }))
+      expect.soft(preview(input)).toBe("Do not drive if lightheaded when standing.");
+    for (const input of drive({ ...condition, coding: translated }))
+      expect.soft(preview(input)).toBe("Do not drive if dizziness on standing.");
+  });
+
+  it("retains the clinic Call translation and restores only a missing Thai trigger", () => {
+    const sourceText = "Call the clinic if dizzy", call = "โทรหาคลินิก", trigger = "ถ้าเวียนศีรษะ";
+    const graph: Q623425Graph = { sourceText, sourceLocale: "en", actions: [{
+      force: AdviceForce.Instruction, span: { start: 0, end: 15 }, sourceText: "Call the clinic",
+      predicate: { lemma: "call", display: "Call", semanticClass: "communication", i18n: { th: "โทร" } },
+      args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }]
+    }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if dizzy",
+      span: { start: 16, end: sourceText.length },
+      condition: { role: AdviceArgumentRole.Condition, text: "dizzy", i18n: { th: "เวียนศีรษะ" } }
+    }] };
+    for (const label of [call + trigger, call]) {
+      const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!],
+        additionalInstruction: [{ text: sourceText, _text: { extension: [{
+          url: "http://hl7.org/fhir/StructureDefinition/translation",
+          extension: [{ url: "lang", valueCode: "th" }, { url: "content", valueString: label }]
+        }] } }] };
+      for (const input of wireViews(row)) {
+        const text = preview(input, "th");
+        expect.soft(text, label).toContain(label);
+        expect.soft(text, label).toContain(trigger);
+        expect.soft(text.match(/เวียนศีรษะ/gu)).toHaveLength(1);
+      }
+    }
+  });
 });

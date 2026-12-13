@@ -29,7 +29,7 @@ import {
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
@@ -945,11 +945,28 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
   if ("operator" in left || "operator" in right) {
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
         left.operands.length !== right.operands.length) return false;
-    if (left.text !== right.text) {
+    const compareLabels = left.sourceExtensions?.length && right.sourceExtensions?.length &&
+      state?.policy.unknownContent !== "ignore";
+    if (left.text !== right.text || compareLabels) {
       const a = retainedCompoundWording(left, primaryLocale);
       const b = retainedCompoundWording(right, otherLocale);
       if (a !== b && (!a || !b || compoundWordingTranslation(left, otherLocale || inferMedicationLocale(b)) !== b &&
           compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) return false;
+      // The whole phrase can qualify the operands even when the two source
+      // labels coincide. Compare only translations of the current wording.
+      if (a && b && compareLabels) {
+        const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
+          field.url === "text" && field.valueString === node.text)?._valueString);
+        const first = labels(left), second = labels(right);
+        if (first && second) for (const locale of new Set([...Object.keys(first), ...Object.keys(second)])) {
+          const x = compoundWordingTranslation(left, locale), y = compoundWordingTranslation(right, locale);
+          if (x && y && x !== y) {
+            if (!state || state.policy.unknownContent === "exact") return false;
+            uncertain(state, path, x, y, "uncompared-modifier");
+            break;
+          }
+        }
+      }
     }
     for (let index = 0; index < left.operands.length; index++)
       if (!sameInstructionCondition(left.operands[index], right.operands[index], state,

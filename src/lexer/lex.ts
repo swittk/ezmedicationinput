@@ -1204,6 +1204,18 @@ function tryNumericSlashToken(
 /** A counted presentation or measured volume owns its governed strength
  * nominal. Keep the registered terms together before a slash can split the
  * regimen. Preserve the label without inferring a conversion or ingredient. */
+function completesMixedCount(tokens: LexToken[]): boolean {
+  const end = tokens.length;
+  // Whole, connector, optional article and one or two fractional tokens.
+  for (let start = end - 3; start >= Math.max(0, end - 5); start--) {
+    const whole = doseNumberValue(tokens[start]);
+    if (whole === undefined) continue;
+    const count = additiveDoseContinuationAt(tokens, start + 1, end, whole, false);
+    if (count?.numericIndex === end - 1) return true;
+  }
+  return false;
+}
+
 function productStrengthEnd(
   surfaces: SurfaceToken[], start: number, volume: boolean, options?: ParseOptions
 ): number | undefined {
@@ -1528,7 +1540,12 @@ export function lexInput(
       const previous = output[output.length - 1];
       const enclosed = surfaces[index - 1]?.original === "(";
       const connector = lexicalVocabulary.productStrengthConnectors.indexOf(previous.lower) >= 0;
-      const beforeNoun = !connector && (previous.kind === LexKind.NumberRange || doseNumberValue(previous) !== undefined);
+      // An additive count ends on its fraction, even when the last
+      // token alone is a word or the denominator of a written fraction.
+      const last = previous.canonical ?? previous.lower;
+      const beforeNoun = !connector && (previous.kind === LexKind.NumberRange || doseNumberValue(previous) !== undefined ||
+        (DOSE_FRACTION_WORDS.has(last) || DOSE_FRACTION_DENOMINATOR_WORDS.has(last)) &&
+        completesMixedCount(output));
       const countEnd = output.length - (connector ? 1 : 0);
       const amount = !beforeNoun && (connector || enclosed) && countEnd >= 2
         ? medicationAmountAt({ tokens: output, options, limit: countEnd }, countEnd - 2) : undefined;

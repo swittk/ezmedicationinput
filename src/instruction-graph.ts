@@ -19,12 +19,12 @@ import {
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles } from "./body-site-grammar";
 import { getBodySiteText } from "./body-site-lookup";
-import { normalizeAdministrationTargetCount } from "./body-site-target";
+import { doseUnitUsesTargetScope, normalizeAdministrationTargetCount } from "./body-site-target";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
-import { PRODUCT_FORM_HINTS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
@@ -2189,6 +2189,27 @@ function argumentTextFallback(arg: AdviceArgument): string {
   return arg.normalized || arg.text || arg.coding?.display || "";
 }
 
+/** A selected frequency and its clock limits can share one Time.
+ * A window label proves only its bounds. A complete label may put
+ * the stock cadence on either side of the same measured limits. */
+function stockProhibitionTime(time: AdviceArgument, code: string, locale: string): string {
+  const label = localizedValue(time.i18n, locale) ?? stockActionFrequencyText(code, locale, time.text) ?? time.text;
+  const windows = time.clockAlternatives;
+  if (!windows?.length) return label;
+  const cadence = stockActionFrequencyText(code, locale);
+  if (label && cadence) {
+    if (coversClockWindows(label, windows, locale)) return joinLocalizedTokens(locale, [cadence, label]);
+    const phrase = label.trim(), lower = phrase.toLowerCase();
+    for (const value of [cadence, code]) {
+      const key = value.toLowerCase();
+      if (lower.startsWith(key) && coversClockWindows(phrase.slice(key.length).trim(), windows, locale) ||
+          lower.endsWith(key) && coversClockWindows(phrase.slice(0, -key.length).trim(), windows, locale))
+        return label;
+    }
+  }
+  return translatedArgument({ ...time, text: label }, locale);
+}
+
 // During rendering the locale has already been selected. Cover the typed
 // limits, including each measured lead, independently of transport metadata.
 export function translatedArgument(
@@ -2346,6 +2367,7 @@ function actionLabel(
 }
 
 type ActionRealizationContext = InstructionActionRealizationInput & {
+  perTargetSite?: string;
   stockDailyCadence?: true;
   selectedTime?: AdviceArgument;
   selectedManner?: AdviceArgument;
@@ -2611,12 +2633,15 @@ function realizeAction(
   }
   // A trailing cadence is independent of the Site preposition. Resolve
   // the locative on the remaining arguments before rendering the adjunct.
+  // A site-directed prohibition can own the cadence without an Amount.
   const siteCadence = frame.polarity === AdvicePolarity.Negate && frame.relation &&
     relationHasSemanticClass(frame.relation, "locative") &&
     frame.args.some(arg => arg.role === AdviceArgumentRole.Site)
     ? frame.args.find(arg => arg.role === AdviceArgumentRole.Time && !arg.relation && !arg.normalized &&
-      !arg.quantity && !arg.clockAlternatives?.length && arg.span && frame.args.some(item =>
-        item.role === AdviceArgumentRole.Amount && item.quantity && item.span && item.span.end <= arg.span!.start))
+      !arg.quantity && !arg.clockAlternatives?.length && arg.span &&
+      (frame.predicate.semanticClass === "administration" && !frame.args.some(item => item.role === AdviceArgumentRole.Amount) ||
+       frame.args.some(item => item.role === AdviceArgumentRole.Amount && item.quantity &&
+         item.span && item.span.end <= arg.span!.start)))
     : undefined;
   if (siteCadence) frame = { ...frame, args: frame.args.filter(arg => arg !== siteCadence) };
   const definition = instructionActionDefinitionForRealization(frame);
@@ -2769,7 +2794,7 @@ function realizeAction(
   const cadence = timeArg?.coding?.code && selectedProhibitionCadence(frame);
   const stockCadence = cadence && stockProhibitionWording(locale);
   const time = timeArg && cadence && stockCadence
-    ? localizedValue(timeArg.i18n, locale) ?? stockActionFrequencyText(cadence, locale, timeArg.text) ?? timeArg.text
+    ? stockProhibitionTime(timeArg, cadence, locale)
     : timeArg ? argumentText(timeArg, timeArg.relation ?? inheritedTimeRelation) : undefined;
   const duration = first(AdviceArgumentRole.Duration);
   const material = objectArg?.role === AdviceArgumentRole.Material ? objectText : first(AdviceArgumentRole.Material);
@@ -2790,6 +2815,22 @@ function realizeAction(
   // Only stock wording consumes this evidence. Keep the lexical adapter
   // independent of the timing grammar's module initialization.
   if (stockCadence) input.stockDailyCadence = true;
+  // A measured warning owns its dose and anatomy, even when there is no
+  // executable administration. Only a complete, unqualified stock site can
+  // be replaced with its registered per-target wording.
+  if (frame.polarity === AdvicePolarity.Negate && definition?.definesDose && realizerKey === "default" &&
+      amount && site && !customSite && !theme && doseUnitUsesTargetScope(amountArgument?.quantity?.unit) &&
+      stockProhibitionWording(locale)) {
+    const target = firstArguments[AdviceArgumentRole.Site];
+    if (target?.administrationTargetCount === 2 && target.coding?.code &&
+        codingSystemWithSnomedDefault(target.coding) === SNOMED_SYSTEM) {
+      const paired = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(target.text)];
+      const visible = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(site)];
+      if (paired?.administrationTargetCount === 2 && paired.coding?.code === target.coding.code &&
+          visible?.coding?.code === target.coding.code)
+        input.perTargetSite = localizedValue(paired.perTargetI18n, locale) ?? paired.perTargetText;
+    }
+  }
   const adapter = getInstructionActionLocaleAdapter(locale);
   input = adapter.selectLexicalRealization?.(input) ?? input;
   const negated = frame.polarity === AdvicePolarity.Negate;
@@ -2873,7 +2914,7 @@ function realizeAction(
       const phrase = temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases);
       // A separate measured Time can follow an elapsed Duration even
       // when the locale normally joins adjacent words without a space.
-      complete = input.duration && temporalAdjuncts[0].quantity && phrase && complete
+      complete = (input.perTargetSite || input.duration && temporalAdjuncts[0].quantity) && phrase && complete
         ? complete + localeRealizationProfile(locale).quantitySeparator + phrase
         : joinLocalizedTokens(locale, [complete, phrase]);
     }
@@ -3942,10 +3983,18 @@ function selectedConditionCoversInlineGroup(
 function inlineConditionHasWording(argument: AdviceArgument): boolean {
   return !!(argument.text.trim() ||
     argument.i18n && Object.keys(argument.i18n).some(key => argument.i18n![key]?.trim()) ||
-    sharedConditionDisplay(argument) || codedInstructionConditionDefinition(argument));
+    sharedConditionDisplay(argument) || codedInstructionConditionDefinition(argument) ||
+    [argument.coding, ...(argument.codings ?? [])].some(coding =>
+      coding?.i18n && Object.keys(coding.i18n).some(locale => conditionDisplayTranslation(argument, locale))));
 }
 
 function sourceCoversAction(frame: AdviceFrame, sourceLocale?: string): boolean {
+  // A bare head or a row naming only windows supplies no frequency.
+  if (selectedProhibitionCadence(frame)) {
+    const time = frame.args[0];
+    if (!time.text.trim() || time.clockAlternatives?.length &&
+        coversClockWindows(time.text, time.clockAlternatives, sourceLocale)) return false;
+  }
   // A bare warning head cannot cover an independently named inline trigger.
   // Unknown codes and conflicting displays cannot replace authored wording.
   return sourceTextCoversFrameMeaning(frame, sourceLocale) &&
@@ -5497,9 +5546,14 @@ function realizeInstructionGraphInternal(
     if (directBinding) {
       const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
       const condition = relation.condition;
+      // A translated row may name only the action even if the source
+      // range also contains a complete typed finding.
+      const translatedFinding = condition && !("operator" in condition) &&
+        !condition.aspect && !relation.conditionTiming && (condition.text.trim() || relation.text?.trim()) &&
+        localizedValue(directBinding.instruction.i18n, locale)?.trim();
       const coded = condition && !measured && ("operator" in condition
         ? !instructionConditionHasAspect(condition)
-        : !relation.text?.trim() && !condition.text.trim() &&
+        : translatedFinding || !relation.text?.trim() && !condition.text.trim() &&
           (codedInstructionConditionDefinition(condition) || sharedConditionDisplay(condition) ||
             conditionDisplayTranslation(condition, locale) || localizedValue(condition.i18n, locale)?.trim()));
       // A source span alone cannot prove a comparison, named finding or

@@ -347,7 +347,7 @@ function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: 
  * available administration-site complement. A selected symptom head alone
  * does not choose its attachment. */
 function selectedPrnReasonEnd(
-  context: HpsgClauseContext, reasonTokens: Token[], start: number, nominalEnd?: number
+  context: HpsgClauseContext, reasonTokens: Token[], start: number, nominalEnd?: number, exact = false
 ): number | undefined {
   const options = context.options;
   const selections = options?.prnReasonSelections;
@@ -360,6 +360,9 @@ function selectedPrnReasonEnd(
     if (!token || context.state.consumed.has(token.index) ||
         (nominalEnd === undefined ? endsPrnReasonAt(context, cursor, true) : cursor >= nominalEnd)) break;
     parts.push(token);
+    // A selected event is one nominal extent. Shorter registered heads
+    // cannot decide whether the indication owns the complete event.
+    if (exact && cursor + 1 !== nominalEnd) continue;
     const text = joinTokenText(parts);
     if (isKnownPrnReasonText(context, text)) return cursor + 1;
     if (!selectionList) continue;
@@ -1038,7 +1041,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
           sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure");
         if (event) {
           const end = cursor + event.tokens.length;
-          if (selectedPrnReasonEnd(context, reasonTokens, cursor, end) !== end) break;
+          if (selectedPrnReasonEnd(context, reasonTokens, cursor, end, true) !== end) break;
           selectedReasonEnd = end;
         }
       }

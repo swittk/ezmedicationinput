@@ -266,6 +266,33 @@ describe("complete clinical owners after measured and selected nominals", () => 
     }
   });
 
+  it.each([
+    ["more than 20", true], ["at least 30", true], ["more than 30", false], ["at least 45", false],
+    ["less than 65", true], ["at most 60", true], ["less than 60", false], ["at most 45", false]
+  ] as const)("binds a %s minute hold only when it includes the entire breakfast window", (bound, applies) => {
+    const parsed = parseSig("Take 1 tablet at least 30 minutes before breakfast (no more than 60 minutes before breakfast). " +
+      "If dizzy, hold the dose " + bound + " minutes before breakfast.");
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offsetMin: 30, offsetMax: 60 });
+      if (applies) {
+        expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+        expect(evaluateMedicationCondition(member.predicate!, { dizzy: true })).toBe(false);
+        expect(evaluateMedicationCondition(member.predicate!, { dizzy: false })).toBe(true);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/30[–-]60 minutes before breakfast unless dizziness/i);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toMatch(/ก่อนอาหารเช้า 30[–-]60 นาที เว้นแต่ เวียนศีรษะ/u);
+      } else expect(member.predicate).toBeUndefined();
+      // A successful target match does not resolve an actual clock in the window.
+      expect(() => nextDueDoses(input, query)).toThrow(expect.objectContaining({ code: "timing-required" }));
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
   it("retains an unsupported measured range as complete advice without widening the hold", () => {
     const source = "Take 1 tablet 15 minutes or 45 minutes before breakfast. Hold the dose 30 to 60 minutes before breakfast if dizzy.";
     const parsed = parseSig(source);

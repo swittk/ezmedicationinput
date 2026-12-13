@@ -158,8 +158,28 @@ export function getPrnReasonTextFallbackI18n(
 /** A supplied regional name can qualify a stock symptom. Prefer a
  * complete requested translation. When only the stock noun is available,
  * keep the authored qualifier without rewriting the source or its Coding. */
-export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, locale: string): string | undefined {
+export function requestedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, locale: string): string | undefined {
   const selected = localizedValue(reason.i18n, locale);
+  if (!reason.i18n) return selected;
+  // A compatible regional translation precedes the stock parent.
+  // A request for a sibling still falls back to the parent itself.
+  if (selected && baseLanguageTag(locale) === locale && Object.keys(reason.i18n).some(
+      key => key !== locale && baseLanguageTag(key) === locale)) {
+    const stock = defaultSymptomTextTranslations(codingSystemWithSnomedDefault(reason.coding),
+      reason.coding?.code, reason.text?.trim() || reason.coding?.display?.trim());
+    if (localizedValue(stock, locale) === selected) {
+      for (const key in reason.i18n) {
+        const label = reason.i18n[key]?.trim();
+        if (label && key !== locale && baseLanguageTag(key) === locale &&
+            label !== localizedValue(stock, key)) return label;
+      }
+    }
+  }
+  return selected;
+}
+
+export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, locale: string,
+  selected = requestedPrnReasonTranslation(reason, locale)): string | undefined {
   if (!reason.i18n || !reason.text) return selected;
   const finding = resolveWholePrnSymptom(reason.text, readDefaultSymptomDefinition);
   if (!finding?.i18n || reason.coding?.code && !wholeSymptomMatchesStockCoding(reason.coding, finding))

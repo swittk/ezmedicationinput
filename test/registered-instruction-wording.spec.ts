@@ -18,6 +18,8 @@ import { parseClockAt } from "../src/hpsg/lexical-classes";
 import { activityEventNominalAt, administrationWindowTemplateAt } from "../src/hpsg/rule-context";
 import { realizeInstructionGraph } from "../src/instruction-graph";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
+import { localizedValue } from "../src/localization";
+import { getAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { describe, expect, it } from "vitest";
 import { resolveSigLocalization } from "../src/i18n";
 import { resolveMedicationInstructionActionCandidates } from "../src/instruction-action-terminology";
@@ -165,6 +167,8 @@ describe("FULL623865 complete Release wording and identity", () => {
           expect(selected).toContain(expected.fragment);
           if (expected.label === "breakfast at home")
             expect(selected).toMatch(/\bcall\b[^.;]*\b15 minutes before breakfast at home\b/iu);
+          if (expected.fragment === "15 minutes before 08:00 on dialysis days")
+            expect(selected).toMatch(/\bcall (?:the )?clinic\b[^.;]*\b15 minutes before 08:00 on dialysis days\b/iu);
           expect(literalCount(selected, expected.fragment)).toBe(1);
           expect(Array.from(selected.matchAll(/(?<![\d.])15(?![\d.])/gu))).toHaveLength(1);
           // Existing short formatting owns the primary dose; separate graph Call instructions are long wording.
@@ -6051,7 +6055,14 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
           }
         } else if (expected.kind === "single-position") {
           const projection = release626347.projectCanonicalCourse(course);
-          for (const timing of [projection.fhir[0].timing, projection.fhirNext.step![0].component[0].timing]) {
+          for (const component of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
+            const timing = component.timing;
+            if (expected.instructionCode) {
+              const codes = component.additionalInstruction?.flatMap(item => item.coding ?? []);
+              expect(codes).toContainEqual(expect.objectContaining({
+                system: "http://snomed.info/sct", code: expected.instructionCode
+              }));
+            }
             if (expected.timingCode) {
               expect(timing?.code?.coding).toContainEqual(expect.objectContaining({
                 system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: expected.timingCode
@@ -7096,6 +7107,55 @@ describe("Independent dose roles, starting events and authored clinical wording"
       expect(preview.split(label)).toHaveLength(2);
       expect(preview).toMatch(/(?<![\d.])2 tablets\b/u);
     }
+  });
+
+  it("keeps regional PRN wording and the stock fallback for sibling Thai locales", () => {
+    const label = "พะอืดพะอม";
+    const coding = [{ system: "http://snomed.info/sct", code: "422587007", display: "Nausea" }];
+    const reason = { text: "Nausea", coding, _text: withPrimitiveTranslation(undefined, "th-TH", label) };
+    const row = { ...tablet, asNeeded: true, asNeededFor: [reason] };
+    for (const input of [row, { step: [{ component: [row] }] }]) {
+      const course = importCanonicalCourse(input);
+      const reason = course.stages[0].administrations[0].syntax?.prn?.reason;
+      expect(localizedValue(reason?.i18n, "th-TH")).toBe(label);
+      expect(localizedValue(reason?.i18n, "th-001")).toBe("คลื่นไส้");
+      for (const locale of ["th", "th-TH"]) {
+        expect(formatSig(course, "long", { ...th, locale })).toContain(label);
+      }
+      expect(formatSig(course, "long", { ...th, locale: "th-001" })).not.toContain(label);
+    }
+  });
+
+  it("selects complete route wording before an exact stock translation", () => {
+    const english = "By mouth using an oral syringe", thai = "ทางปากโดยใช้กระบอกป้อนยา";
+    const paired = withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en", english), "th", thai);
+    const coding = [{ system: "http://snomed.info/sct", code: "26643006", display: "Oral",
+      _display: withPrimitiveTranslation(paired, "th-TH", "ทางปาก") }];
+    const row = { ...tablet, method: { text: "Take" }, route: { coding } };
+    for (const input of [row, importCanonicalCourse(row), { step: [{ component: [row] }] }]) {
+      const options = { ...th, locale: "th-TH" };
+      const text = formatSig(input, "long", options);
+      expect(text.split(thai)).toHaveLength(2);
+      expect(text).not.toContain(english);
+      expect(hasUntranslatedText(input, options.locale)).toBe(false);
+    }
+  });
+
+  it("merges an explicit zero offset with the same unshifted morning clock", () => {
+    const morning = { coding: [{ system: "http://snomed.info/sct", code: "73775008", display: "Morning" }] };
+    const row = { ...tablet, method: { text: "Take" }, additionalInstruction: [morning] };
+    const repeat = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [clinical631.EventTiming.Morning], timeOfDay: ["08:00:00"] };
+    const preview = (offset?: number) => formatSig(wire({ ...row, timing: { repeat: { ...repeat, offset } } }), "long", en);
+    expect(preview(0)).toBe(preview());
+    expect(preview(0)).toMatch(/morning/i);
+    expect(preview(0)).toMatch(/8(:00)?( am)?/i);
+    expect(preview(30)).not.toBe(preview());
+  });
+
+  it("inflects the shared aspect of each signed state independently", () => {
+    const aspect = getAdviceLocaleAdapter("en").medicationConditions!.sharedAspectName!;
+    expect(aspect("hallucinations", " persists")).toBe("hallucinations persist");
+    expect(aspect("agitation", " persist")).toBe("agitation persists");
   });
 
   it("retains the severity of a supplied regional PRN reason where Thai has only the stock noun", () => {

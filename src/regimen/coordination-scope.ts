@@ -1580,10 +1580,10 @@ function selectedConditionAnchors(
     (target.offsetMin === undefined || (target.offsetMinExclusive ? concreteOffset > target.offsetMin : concreteOffset >= target.offsetMin)) &&
     (target.offsetMax === undefined || (target.offsetMaxExclusive ? concreteOffset < target.offsetMax : concreteOffset <= target.offsetMax)) ||
     target.offset === undefined && target.offsetMax === undefined && target.offsetMin !== undefined &&
-    concreteOffset === undefined && schedule?.offsetMax === undefined && schedule?.offsetMin !== undefined &&
+    concreteOffset === undefined && schedule?.offsetMin !== undefined &&
     (target.offsetMinExclusive ? schedule.offsetMin > target.offsetMin : schedule.offsetMin >= target.offsetMin) ||
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax !== undefined &&
-    concreteOffset === undefined && schedule?.offsetMin === undefined && schedule?.offsetMax !== undefined &&
+    concreteOffset === undefined && schedule?.offsetMax !== undefined &&
     (target.offsetMaxExclusive ? schedule.offsetMax < target.offsetMax : schedule.offsetMax <= target.offsetMax);
   const events = sameOffset
     ? (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0) : [];
@@ -2065,9 +2065,21 @@ function bindConditionTargets(
     if (target.localException) {
       const schedule = donor.primaryClause.schedule;
       if (schedule && !schedule.timingReference && !schedule.eventAlternatives?.length &&
-          schedule.frequency === undefined && schedule.frequencyMax === undefined) {
+          schedule.frequencyMax === undefined) {
+        // A local daily count can lose one dose only when every original
+        // position is accounted for. Leave partial or ranged counts unresolved.
+        const count = schedule.frequency;
+        if (count !== undefined && (schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+            schedule.periodMax !== undefined || schedule.frequencyWithinDay !== undefined ||
+            count !== (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0))) continue;
         const retained = remainingDosePositions(donor.primaryClause, [donor])?.[0];
-        if (retained) donor.primaryClause.schedule = retained;
+        if (retained) {
+          if (count !== undefined) {
+            retained.frequency = count - 1;
+            delete retained.timingCode;
+          }
+          donor.primaryClause.schedule = retained;
+        }
       }
       continue;
     }

@@ -4144,7 +4144,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
         for (const item of guarded) {
           expect(item.meta.canonical.clauses[0].clinicalAdjuncts!.localRanges!.length).toBeGreaterThan(0);
           expect(item.meta.canonical.clauses[0].sourceProjectionVerified).toBe(false);
-          expect(item.shortText).toMatch(/\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu);
+          expect(item.shortText).toMatch(/\b(?:right eye|OD)\b[^.;]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu);
         }
       }
       if (fixture.provider) {
@@ -6130,6 +6130,25 @@ describe("Timing evidence and registered clinical language", () => {
       expect(times).toHaveLength(1);
       expect(times[0].clockAlternatives?.map(arg => arg.time)).toEqual(["08:00:00", "20:00:00"]);
     }
+  });
+
+  it("allows a registered named month with a short year", () => {
+    const original = getMedicationLexerLocalePack("en")!;
+    const input = "Take 1 tablet 15 Jan 27";
+    const options: ParseOptions = { locale: "en", datePolicy: {
+      calendars: ["gregory"], referenceDate: "2027-01-01", dateOrder: "DMY" } };
+    const features = compileMedicationDateLexicon({});
+    expect(findMedicationDateListSpans(input, options)).toEqual([]);
+    try {
+      registerMedicationLexerLocalePack({ ...original, dateLexicon: undefined, dateLexicalFeatures: {
+        ...features, listScans: [features.listScans[0], /(\b\d{2} Jan \d{2}\b)/gu],
+        components: /\d{2} Jan \d{2}/gu, textualDmy: /^(\d{2}) (Jan) (\d{2})$/u } });
+      expect(findMedicationDateListSpans(input, options)).toMatchObject([{
+        start: input.indexOf("15 Jan"), end: input.length, explicitLead: false,
+        unresolved: false, events: [{ isoDate: "2027-01-15" }]
+      }]);
+    } finally { registerMedicationLexerLocalePack(original); }
+    expect(findMedicationDateListSpans(input, options)).toEqual([]);
   });
 
   it("uses the registered bare two-digit-year date scan without changing stock English", () => {
