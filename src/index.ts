@@ -1,5 +1,6 @@
 import { deserializeCanonicalContext } from "./fhir";
 import { nativeTargetVocabulary } from "./body-site-target";
+import { normalizedPrnReasonText } from "./prn";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
@@ -1965,14 +1966,14 @@ function buildNormalizedMetaFromClause(
     prnReason:
       clause.prn?.reason?.text || clause.prn?.reason?.coding?.code
         ? {
-          text: clause.prn?.reason?.text,
+          text: normalizedPrnReasonText(clause.prn?.reason),
           coding: cloneCoding(clause.prn?.reason?.coding),
           spatialRelation: cloneBodySiteSpatialRelation(clause.prn?.reason?.spatialRelation)
         }
         : undefined,
     prnReasons: clause.prn?.reasons?.length
       ? clause.prn.reasons.map((reason) => ({
-        text: reason.text,
+        text: normalizedPrnReasonText(reason),
         coding: cloneCoding(reason.coding),
         spatialRelation: cloneBodySiteSpatialRelation(reason.spatialRelation)
       }))

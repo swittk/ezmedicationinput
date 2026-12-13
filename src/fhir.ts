@@ -46,7 +46,7 @@ import {
 import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { getPrnReasonTextFallbackI18n, hasPrefixedPrnQualifier, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
+import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
 import { defaultSymptomTextTranslations, normalizeSymptomKey, readDefaultSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
@@ -1359,7 +1359,6 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
     const sameFinding = (label: string) =>
       resolveWholePrnSymptom(label, readDefaultSymptomDefinition)?.i18n === stock;
     if (sameFinding(text)) return false;
-    if (hasPrefixedPrnQualifier(text, authoredText, stock)) return true;
     const label = normalizeSymptomKey(text);
     return [authoredText, ...Object.keys(stock).map(locale => stock[locale])].some(name => {
       if (!name) return false;
