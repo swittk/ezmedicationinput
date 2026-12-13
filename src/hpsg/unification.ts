@@ -4220,13 +4220,36 @@ export function displacedActivitySchedule(s: HpsgSynsem, tokens: HpsgSign["token
       const head = intrinsicActionDirective(selectedActionOrigin(clock.owner))?.head;
       return !!head && sentenceBoundaryBetween({ tokens }, clock.sourceRange.end, head.start);
     })) return true;
-    if (measured && !cadence) return false;
-    if (ranges.some(range => range.start === next.sourceStart))
+    // A separate recurrence can first take a Clock or weekday before
+    // combining with its signed Amount. Keep that same obligation when
+    // the position has an independent preposition daughter.
+    let position = next;
+    if (measured && !cadence) {
+      const period = s.valence.temporal?.recurrenceRanges?.find(range => range.start === next.sourceStart);
+      if (!period || !ranges.some(range => range.start === period.start && range.end === period.end) ||
+          !explicitMeasuredRestriction(s, frame, true)) return false;
+      const following = tokens.find(token => token.sourceStart >= period.end);
+      if (!following || !schedule?.timeOfDay?.length && !schedule?.dayOfWeek?.length) return false;
+      position = following;
+    }
+    // An overt clock marker may occur inside a relative complement.
+    // The point cannot cross its own governor to reach an earlier dose.
+    if (measured && schedule?.timeOfDay?.length) {
+      const relation = resolveAdviceRelationSurface(normalizeTokenLower(position));
+      if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+        const lead = tokens[position.index + 1];
+        if (lead && CLOCK_LEAD_TOKENS.has(lead.canonical ?? lead.lower) &&
+            s.valence.temporal?.clocks?.some(clock => !clock.owner &&
+              (clock.sourceRange.start === lead.sourceStart ||
+               clock.sourceRange.start === tokens[lead.index + 1]?.sourceStart))) return true;
+      }
+    }
+    if (ranges.some(range => range.start === position.sourceStart))
       return !!(schedule?.frequency || schedule?.clockWindow || schedule?.dayOfWeek || schedule?.timeOfDay);
     // A clock or weekday can carry a registered governor separately.
-    return !!(schedule?.dayOfWeek?.length && resolveAdviceRelationSurface(normalizeTokenLower(next)) === AdviceRelation.On ||
-      schedule?.timeOfDay?.length && CLOCK_LEAD_TOKENS.has(next.canonical ?? next.lower)) &&
-      ranges.some(range => range.start === tokens[next.index + 1]?.sourceStart);
+    return !!(schedule?.dayOfWeek?.length && resolveAdviceRelationSurface(normalizeTokenLower(position)) === AdviceRelation.On ||
+      schedule?.timeOfDay?.length && CLOCK_LEAD_TOKENS.has(position.canonical ?? position.lower)) &&
+      ranges.some(range => range.start === tokens[position.index + 1]?.sourceStart);
   });
 }
 
