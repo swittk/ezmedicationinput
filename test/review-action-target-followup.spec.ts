@@ -3503,6 +3503,14 @@ describe("A measured prohibition owns its local cadence", () => {
     expect(warning.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
     expect(warning.args.find(arg => arg.role === AdviceArgumentRole.Time)?.text).toBe(time);
     expect(parsed.fhir[0].timing).toBeUndefined();
+    if (source.includes("each eye")) {
+      const applied = parseSig("Do not instill 1 drop in each eye daily.");
+      for (const input of [applied.meta.canonical.course!, fresh(applied.fhir), fresh(applied.fhirNext)]) {
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(
+          /^Do not instill 1 drop in (?:each eye|both eyes) daily\.$/i);
+      }
+    }
     const locale = time === "วันละ 2 ครั้ง" ? "th" : "en";
     for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       expect(nextDueDoses(dosage, query)).toEqual([]);
@@ -3538,6 +3546,13 @@ describe("A measured prohibition owns its local cadence", () => {
   it("keeps the need qualifier on the action it modifies", () => {
     const warning = parseSig("Do not take 1 tablet daily as needed for pain. Take 1 capsule every morning.");
     const permission = parseSig("Do not take 1 tablet daily. Take 1 capsule as needed for pain.");
+    const sequence = parseSig("Do not take 1 tablet when needed then take 2 capsules each morning.");
+    for (const dosage of [sequence.meta.canonical.course!, fresh(sequence.fhir), fresh(sequence.fhirNext)]) {
+      const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label).toContain("Do not take 1 tablet when needed.");
+      expect(label).toContain("Take 2 capsules");
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(14);
+    }
     expect(warning.fhir[0].asNeeded).toBeUndefined();
     expect(permission.fhir[0].asNeeded).toBe(true);
     expect(permission.fhir[0].timing).toBeUndefined();

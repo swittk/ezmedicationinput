@@ -116,7 +116,17 @@ function attachProhibitedNeed(context: HpsgClauseContext, program: ProceduralPro
         medicationInstructionActionTypedWithholdingTarget(definition, frame.args, true) !== true) continue;
     const [need] = prnAt(context, start);
     if (!need?.synsem.valence.prn?.enabled) continue;
-    const end = need.tokens[need.tokens.length - 1].sourceEnd;
+    // A bare need modifier can reach a sequence marker before another
+    // administration. Its connector belongs to the two actions together.
+    const last = need.tokens[need.tokens.length - 1];
+    let end = last.sourceEnd;
+    if (need.tokens.length > 1 && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(last))) {
+      const following = context.tokens.indexOf(last, start) + 1;
+      const action = following > start && following < context.limit
+        ? actionMatchAt(context.tokens, following, context.options) : undefined;
+      if (action && definitionCanRepresentPrimaryAdministration(action.definition))
+        end = need.tokens[need.tokens.length - 2].sourceEnd;
+    }
     const next = program.frames[index + 1];
     if (next && next.span.start < end) continue;
     const span = { start: frame.span.start, end };

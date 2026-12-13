@@ -2633,7 +2633,15 @@ function realizeAction(
     const temporalResult = arg.role === AdviceArgumentRole.Result &&
       relationHasSemanticClass(arg.relation, "temporal");
     const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
-    const additionalPointTime = additionalTime && !temporalRelation;
+    // A separately attached cadence follows the completed dose and Site.
+    // The Site keeps its own preposition when the cadence has no governor.
+    const siteCadence = arg.role === AdviceArgumentRole.Time && !arg.relation && !arg.normalized &&
+      !arg.quantity && !arg.clockAlternatives?.length && arg.span && frame.polarity === AdvicePolarity.Negate &&
+      frame.relation && relationHasSemanticClass(frame.relation, "locative") &&
+      frame.args.some(item => item.role === AdviceArgumentRole.Site) &&
+      frame.args.some(item => item.role === AdviceArgumentRole.Amount && item.quantity && item.span &&
+        item.span.end <= arg.span!.start);
+    const additionalPointTime = additionalTime && !temporalRelation || siteCadence;
     if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
         arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
         temporalRelation &&
