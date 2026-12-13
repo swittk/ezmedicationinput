@@ -4533,6 +4533,15 @@ function selectedActionCalendarDaughters(
       clock?.arguments?.length === 1 && clock.arguments[0].quantity &&
       clock.arguments[0].span?.start === clock.sourceRange.start &&
       clock.arguments[0].span.end === clock.sourceRange.end;
+    // A lexical weekday can supply its own weekly selector, even
+    // beside a clock. A separate cadence never qualifies as one.
+    const selector = weekdays && temporal?.weeklySelectorFrequency && !temporal.independentFrequency &&
+      !temporal.independentCadence && schedule && constraints!.some(day => day.value.frequency !== undefined &&
+        day.value.frequency === schedule.frequency && day.value.period === schedule.period &&
+        day.value.periodUnit === schedule.periodUnit);
+    const calendarField = (key: string) =>
+      key === "sourceRanges" || key === "attachmentClass" || key === "dayOfWeek" ||
+      selector && (key === "frequency" || key === "period" || key === "periodUnit");
     const anchored = clock && !clock.owner && (!clock.relation || direction) && clock.arguments?.length &&
       clock.arguments.length === clock.values.length && (measuredPoint || equalStructuredValues(schedule?.timeOfDay, clock.values)) &&
       clock.arguments.every((point, i) => point.role === AdviceArgumentRole.Time &&
@@ -4540,8 +4549,8 @@ function selectedActionCalendarDaughters(
         clock.sourceRange.start <= point.span.start && point.span.end <= clock.sourceRange.end) &&
       (measuredPoint || schedule?.sourceRanges?.some(range =>
         range.start === clock.sourceRange.start && range.end === clock.sourceRange.end)) &&
-      (!schedule || Object.keys(schedule).every(key => key === "sourceRanges" || key === "dayOfWeek" ||
-        key === "attachmentClass" || key === "timeOfDay" || key === "calendarEvents" ||
+      (!schedule || Object.keys(schedule).every(key => calendarField(key) ||
+        key === "timeOfDay" || key === "calendarEvents" ||
         key === "boundsStart" || key === "boundsEnd"))
       ? clock : undefined;
     const dated = edge && schedule && !constraints?.length
@@ -4555,16 +4564,7 @@ function selectedActionCalendarDaughters(
     // their actual link and never project it as a pair of scheduled times.
     const join = calendar.cont.coordinationMarker;
     const link = join?.coordination === "disjunction" && !join.implicit && join.sourceRange;
-    // A lexical weekday can supply its own weekly selector. It is
-    // still the same calendar when coordinated with another weekday,
-    // provided no separate cadence has entered the constituent.
-    const selector = weekdays && temporal?.weeklySelectorFrequency && !temporal.independentFrequency &&
-      !temporal.independentCadence && schedule && constraints!.some(day => day.value.frequency !== undefined &&
-        day.value.frequency === schedule.frequency && day.value.period === schedule.period &&
-        day.value.periodUnit === schedule.periodUnit);
-    const daysOnly = weekdays && schedule && Object.keys(schedule).every(key =>
-      key === "sourceRanges" || key === "attachmentClass" || key === "dayOfWeek" ||
-      selector && (key === "frequency" || key === "period" || key === "periodUnit"));
+    const daysOnly = weekdays && schedule && Object.keys(schedule).every(calendarField);
     const operands = edge && link && schedule?.sourceRanges?.length === 2 &&
       (weekdays ? daysOnly : Object.keys(schedule).every(key =>
         key === "sourceRanges" || key === "attachmentClass" || key === "timeOfDay"))
