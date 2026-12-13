@@ -4487,7 +4487,7 @@ function primaryMeasuredAntecedent(s: HpsgSynsem) {
   }
 }
 
-/** A fronted measurement can license an adjacent measured command
+/** A fronted measurement or indication can license an adjacent measured command
  * when the selected predicate owns its entire administration. A free
  * guard after a dose cannot supply this evidence. */
 function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
@@ -4495,22 +4495,30 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
   const s = sign.synsem, { head, valence, cont } = s;
   const guard = primaryMeasuredAntecedent(s), binding = head.dose?.actionBinding;
   const need = valence.prn?.sourceRange;
-  if (valence.prn && (!need || shared || localEnd !== undefined || !localNeed(valence.prn, need) ||
+  const indication = guard?.clinicalCondition?.kind === "state" && guard.clinicalCondition.expected &&
+    measuredIndication(s) === guard;
+  if (indication) {
+    if (!need || shared || localEnd !== undefined || guard.relation !== AdviceRelation.If ||
+        !guard.prnReading?.lookupRequest ||
+        guard.sourceStart !== need.start || need.end > guard.sourceEnd || guard.sourceEnd > guard.targetStart ||
+        guard.prnReading.lookupRequest !== valence.prn?.lookupRequest || !valence.prn?.reasonText ||
+        valence.prn.reasons?.length !== 1 || cont.clinicalAdjunct) return false;
+  } else if (valence.prn && (!need || shared || localEnd !== undefined || !localNeed(valence.prn, need) ||
       need.end !== guard?.targetEnd || need.start < amount.end)) return false;
   if (!guard || guard.frames.length !== 1 ||
-      guard.clinicalCondition?.kind !== "measurement" || !frontedPrimaryCondition(s, guard) ||
+      !indication && (guard.clinicalCondition?.kind !== "measurement" || !frontedPrimaryCondition(s, guard) ||
+        cont.clinicalAdjunct?.condition !== guard.clinicalCondition) ||
       !selectedConditionPredicateSign(guard) ||
       (shared ? guard.predicate !== shared.predicate || guard.sourceStart !== shared.sourceStart ||
         guard.sourceEnd !== shared.sourceEnd || guard.targetStart !== sourceRange(sign).start
         : guard.sourceStart !== sourceRange(sign).start) ||
       guard.targetEnd !== sourceRange(sign).end || !cont.scopeClosed ||
-      cont.clinicalAdjunct?.condition !== guard.clinicalCondition || !binding ||
-      binding.preparation || binding.administration || !binding.argument.quantity ||
+      !binding || binding.preparation || binding.administration || !binding.argument.quantity ||
       valence.instructionActions?.length !== 1 || head.method?.headClass !== "administration") return false;
   const action = valence.instructionActions[0];
   return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
-    guard.targetStart === action.span.start && (need ? action.span.end === amount.end :
+    guard.targetStart === action.span.start && (need && !indication ? action.span.end === amount.end :
       action.span.end === (localEnd ?? guard.targetEnd) ||
       head.route?.sourceRanges?.some(r => r.start >= action.span.end && r.end === guard.targetEnd) ||
       (action.span.end === amount.end || action.span.end === valence.site?.range?.end) &&
@@ -17347,19 +17355,34 @@ function routeBeforeIndependentLink(starts: GuardLexicon, start: number, code?: 
 /** A registered state can introduce either a procedure condition or the
  * indication of a measured administration. Keep both signed predicates
  * until the actual consequent discharges its valence. */
-function guardReadings(starts: GuardLexicon, at: number): HpsgSign[] | undefined {
+function guardReadings(starts: GuardLexicon, at: number, measured = false): HpsgSign[] | undefined {
   const entries = starts[at];
   if (!entries || !entries.length || entries[0].sign?.type !== "medication-guard-phrase") return;
   const readings: HpsgSign[] = [];
   for (const { sign } of entries) {
     const g = sign?.synsem.valence.instructionCondition;
     if (!sign || sign.type !== "medication-guard-phrase" || !g?.clinicalCondition || !g.predicate ||
-        !g.clinicalGuard && (g.clinicalCondition.kind !== "state" || !g.clinicalCondition.finding) ||
         g.alternative || g.antecedent || sign.warnings?.length || sign.selectedScheduleDaughters ||
-        sign.span.start !== at || sign.span.end !== entries[0].sign!.span.end ||
-        sign.consumedTokenIndices.length !== sign.span.end - at ||
+        sign.span.start !== at || sign.consumedTokenIndices.length !== sign.span.end - at ||
         !onlyDefinedFields(sign.synsem.head, []) || !onlyDefinedFields(sign.synsem.valence, ["instructionCondition"]) ||
         !onlyDefinedFields(sign.synsem.cont, []) || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    const end = entries[0].sign!.span.end;
+    if (sign.span.end !== end) {
+      // An untyped state can swallow the Method and its complements.
+      // Only a complete measured derivation can displace that reading.
+      const state = g.clinicalCondition;
+      const parts = state.kind === "all" || state.kind === "any" ? state.conditions : [state];
+      const left = "operands" in g.predicate ? g.predicate.operands[0] : g.predicate;
+      if (!measured || g.clinicalGuard || g.relation !== AdviceRelation.If || sign.span.end < end ||
+          !starts[end]?.some(r => r.sign?.synsem.head.method) ||
+          !onlyDefinedFields(g, ["relation", "sourceStart", "sourceEnd", "predicate", "text", "clinicalCondition"]) ||
+          !left || !onlyDefinedFields(left, ["role", "span", "text"]) ||
+          parts[0]?.kind !== "state" || parts[0].finding ||
+          parts.some(p => p.kind !== "state" || !p.expected)) return;
+      continue;
+    }
+    if (!g.clinicalGuard && (g.clinicalCondition.kind !== "state" ||
+        !g.clinicalCondition.expected || !measured && !g.clinicalCondition.finding)) return;
     readings.push(sign);
   }
   const first = readings[0].synsem.valence.instructionCondition!;
@@ -17372,9 +17395,39 @@ function guardReadings(starts: GuardLexicon, at: number): HpsgSign[] | undefined
         const guard = sign.synsem.valence.instructionCondition!;
         return guard.clinicalGuard || guard.relation !== AdviceRelation.If ||
           guard.sourceStart !== first.sourceStart || guard.sourceEnd !== first.sourceEnd ||
-          guard.clinicalCondition?.kind !== "state" || !guard.clinicalCondition.finding;
+          guard.clinicalCondition?.kind !== "state" || !equalStructuredValues(guard.predicate, first.predicate);
       })) return;
   return readings;
+}
+
+/** Coordination may discharge the provisional Object spanning a Site
+ * and its Amount. Require this exact selection on the original Action,
+ * retaining the predicate, recipient, schedule and every other argument. */
+function retainedCommand(before: HpsgSynsem, after: HpsgSynsem, context: HpsgClauseContext): boolean {
+  if (before === after) return true;
+  const amount = before.head.dose?.actionBinding, selected = after.head.dose?.actionBinding;
+  if (!amount || !selected || selected.argument !== amount.argument ||
+      before.head.method !== after.head.method || before.head.schedule !== after.head.schedule ||
+      before.valence.site !== after.valence.site || before.valence.prn !== after.valence.prn ||
+      before.valence.instructionConditionAntecedents !== after.valence.instructionConditionAntecedents ||
+      before.cont.clinicalAdjunct !== after.cont.clinicalAdjunct) return false;
+  // A selected Event can also add its own nominal Time to the same
+  // frame. Verify every added argument against the original selection.
+  const args = selected.frame.args;
+  let index = 0;
+  for (const arg of amount.frame.args) {
+    if (arg === args[index]) index++;
+    else if (!completeRecipientMeasure(before, arg, context)) return false;
+  }
+  if (index + 1 !== amount.frame.args.length) return false;
+  let frame = selected.frame;
+  for (let i = args.length - 1; i >= index; i--) {
+    const time = args[i], prior = selectedActionPredecessor(frame);
+    if (!prior || time.role !== AdviceArgumentRole.Time || !before.cont.eventSelections?.some(event =>
+        event.owner === amount.frame && event.timing && event.timing.arguments.indexOf(time) >= 0)) return false;
+    frame = prior;
+  }
+  return selectedActionPredecessor(frame) === amount.frame;
 }
 
 /** An independently linked series of obligatory fronted predicates has one
@@ -17393,11 +17446,12 @@ export function guardedCourseRoot(
   let start = 0, link: HpsgSign | undefined;
   let coordinatedBoundary = false, selectedTime = false, scopeCompetitor = false;
   while (start < context.limit) {
-    const guards = guardReadings(starts, start);
+    const guards = guardReadings(starts, start, !!measured);
     if (!guards) return;
     const boundary = guards[0].span.end;
-    const command = (!members.length || members[0].assemble) && guards.length === 1 &&
-      guards[0].synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement"
+    const condition = guards[0].synsem.valence.instructionCondition!;
+    const command = (!members.length || members[0].assemble) &&
+      (!condition.clinicalGuard || condition.clinicalCondition?.kind === "measurement")
       ? measured?.(boundary) : undefined;
     if (command) {
       members.push({ guards, link, ...command });
@@ -17413,7 +17467,8 @@ export function guardedCourseRoot(
       }
       continue;
     }
-    if (members[0]?.assemble) return;
+    if (members[0]?.assemble || !condition.clinicalGuard && (guards.length !== starts[start]?.length ||
+        condition.clinicalCondition?.kind !== "state" || !condition.clinicalCondition.finding)) return;
     let head = soleGuardLeaf(starts, boundary), delimiter: HpsgSign | undefined;
     // A nominal coordinator has no left Event between a complete
     // predicate and its measured Method. Keep the signed delimiter.
@@ -17529,6 +17584,7 @@ export function guardedCourseRoot(
     for (const guard of item.guards) {
       const predicate = item.delimiter ? adjacent.combine(context, guard, item.delimiter) : guard;
       if (item.alternative || target.synsem.cont.utterance) {
+        if (!guard.synsem.valence.instructionCondition!.clinicalGuard) return;
         local = predicate && utteranceRule.combine(context, predicate, target);
         if (item.assemble && (!local?.synsem.cont.utterance || !frontedMeasuredGroup(local.synsem.cont.utterance))) return;
         break;
@@ -17544,14 +17600,12 @@ export function guardedCourseRoot(
       local = candidate;
     }
     if (!local) return;
-    if (commands) {
-      const series = local.synsem.cont.utterance;
-      if (!series) {
-        const amount = doseSource(local);
-        if (!amount || !frontedMeasuredCommand(local, amount)) return;
-      }
-      commands.push(series ? series.members : [member(local)]);
+    const series = local.synsem.cont.utterance;
+    if (!series && (commands || item.assemble && !item.guards[0].synsem.valence.instructionCondition!.clinicalGuard)) {
+      const amount = doseSource(local);
+      if (!amount || !frontedMeasuredCommand(local, amount)) return;
     }
+    if (commands) commands.push(series ? series.members : [member(local)]);
     if (course) {
       const marked = item.link ? utteranceRule.combine(context, item.link, local) : local;
       if (!marked) return;
@@ -17575,7 +17629,7 @@ export function guardedCourseRoot(
         const item = u.members[i], choice = item?.choice;
         if (!choice || choice.nested || choice.groupId !== u.members[0].choice?.groupId ||
             choice.branchId !== branch.branchId || item.phase !== u.members[0].phase ||
-            item.synsem !== command[j].synsem) return;
+            !retainedCommand(command[j].synsem, item.synsem, context)) return;
         if (!i) continue;
         const link = u.links[i - 1];
         if (link.kind !== (j ? "coordination" : "alternative") || link.implicit || link.condition ||
@@ -17901,12 +17955,16 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   const prefix = new Uint8Array(limit + 1);
   const rows: ({ sign: HpsgSign }[] | undefined)[] = [];
   prefix[0] = 1;
+  // Keep the competing state readings until each Action has selected
+  // its own indication. A later predicate must remain available in full.
+  const states = complete && !fragmentEnd &&
+    starts[0]?.[0]?.sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "state";
   let selectedEnd = 0, requiredSite = false, locative = false, need = false;
   for (let at = 0; at < limit; at++) {
     const entries = starts[at];
     if (!entries?.length) continue;
     // Only the full command proof may select the need from this row.
-    const prn = at && prefix[at] && complete && !fragmentEnd && postposedNeed(starts, at);
+    const prn = !states && at && prefix[at] && complete && !fragmentEnd && postposedNeed(starts, at);
     if (prn && prn.span.end <= limit) {
       rows[at] = [{ sign: prn }];
       prefix[prn.span.end] = 1;
@@ -17940,7 +17998,7 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
       if (fragmentEnd && at < fragmentEnd && end > fragmentEnd) return;
       if (!prefix[at]) continue;
       const condition = sign.synsem.valence.instructionCondition;
-      if (condition && !condition.clinicalGuard) {
+      if (condition && !condition.clinicalGuard && !states) {
         if (!guards) {
           guards = [];
           for (const entry of entries) if (entry.sign?.type === "medication-guard-phrase") guards.push(entry.sign);
@@ -17948,22 +18006,21 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
         if (splitsMeasurementUnit(context, sign, guards)) continue;
         return;
       }
-      if (condition && condition.clinicalCondition?.kind !== "measurement") return;
+      if (!states && condition && condition.clinicalCondition?.kind !== "measurement") return;
       if (condition || sign.synsem.head.dose?.actionBinding || sign.synsem.head.dose?.unit) selectedEnd = Math.max(selectedEnd, end);
       (rows[at] ??= []).push({ sign });
       prefix[end] = 1;
     }
   }
-  // Ordinary contiguous native covers have already been offered to the
-  // same rules. Only an intervening Site can close a nonadjacent Amount
-  // here. Leave unproved demands to the unrestricted chart.
-  if (!prefix[limit] || native && !requiredSite) return;
+  // A nonadjacent Site or an indication without a registered finding
+  // can first become available in the complete lexical inventory.
+  if (!prefix[limit] || native && !requiredSite && !states) return;
   // Every lexical callback has already run. A selected Time on a closed
   // administration introduces no new Action or Material request. Preserve
   // the original observed agenda for any unproved continuation.
   const root = !fragmentEnd && complete?.(completeLexicalRows(rows, limit));
   if (root) return root;
-  if (ordinary && !locative && !requiredSite && !need) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
+  if (ordinary && !states && !locative && !requiredSite && !need) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
 /** A new predicate can be introduced by a conjunction or by a

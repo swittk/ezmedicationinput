@@ -673,8 +673,9 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
     const previous = members[members.length - 1], dose = head.dose;
     // A second predicate can end a complete guarded administration
     // even without a Time. Its delimiter need not join two Amounts.
-    if (previous && (previous.time || guarded) && i >= previous.end && !method && sign.synsem.valence.instructionCondition?.clinicalGuard)
-      break argumentsLoop;
+    const guard = sign.synsem.valence.instructionCondition;
+    if (previous && (previous.time || guarded) && i >= previous.end && !method &&
+        (guard?.clinicalGuard || guarded && guard?.prnReading?.conditional)) break argumentsLoop;
     if (dose?.unit) {
       const amount = previous?.daughters[0];
       if (amount && i > amount.span.start && amount.span.end === sign.span.end &&
@@ -986,7 +987,8 @@ export function measuredConsequent(
           sign.span.end !== before?.span.end) return;
     }
   }
-  if (members.length === 1 && members[0].owner && members[0].daughters.length === 1) {
+  if (members.length === 1 && members[0].owner && members[0].daughters.length === 1 &&
+      starts[0]?.[0]?.sign?.synsem.valence.instructionCondition?.clinicalGuard) {
     const prn = postposedNeed(starts, end);
     if (prn) {
       members[0].daughters.push(prn);
