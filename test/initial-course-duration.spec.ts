@@ -478,3 +478,22 @@ it.each([
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
   }
 });
+
+it.each([
+  ["Week 1 take 1 tablet daily for 3 days then week 2 take 2 tablets daily", [1, 2, 3, 8, 9, 10], 3, 3, 5, 17, 17],
+  ["Week 1 take 1 tablet daily for 3 days, week 2 take 2 tablets daily for 2 days", [1, 2, 3, 8, 9], 3, 3, 5, 7, 7],
+  ["Week 1 take 1 tablet daily for 2 days then week 2 take 2 tablets daily", [1, 2, 8, 9, 10, 11], 2, 2, 4, 16, 16],
+  ["สัปดาห์ที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง เป็นเวลา 3 วัน แล้วสัปดาห์ที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง",
+    [1, 2, 3, 8, 9, 10], 3, 3, 5, 17, 17],
+  ["Week 1 take 1 tablet daily for 3 days then week 2 take 2 tablets daily for 3 days then week 3 take 1 tablet daily",
+    [1, 2, 3, 8, 9, 10], 3, 3, 5, 9, 16]
+] as const)("retains the calendar gap between labelled weeks in %s", (source, days, four, seven, eight, fourteen, twentyOne) => {
+  const p = parseSig(source);
+  for (const view of [p.meta.canonical.course, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(nextDueDosesDetailed(dosage, query).map(event => Number(event.time.slice(8, 10)))).toEqual(days);
+    for (const [durationValue, total] of [[4, four], [7, seven], [8, eight], [14, fourteen], [21, twentyOne]]) {
+      expect(calculateTotalUnits({ ...query, dosage, durationValue }).totalUnits).toBe(total);
+    }
+  }
+});
