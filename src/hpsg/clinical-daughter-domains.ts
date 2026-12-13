@@ -257,6 +257,11 @@ function accompaniesTime(first: HpsgSign, next: HpsgSign): boolean {
   return left?.length === 1 && right?.length === 1 && timedAccompaniment(left[0], right[0]);
 }
 
+function atClauseEnd(starts: Daughters, end: number, limit: number): boolean {
+  return end === limit || !!starts[end]?.length &&
+    starts[end]!.every(row => row.sign && terminalDelimiter(row.sign) && row.sign.span.end === limit);
+}
+
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number, unify?: HpsgPhraseRule<HpsgClauseContext>) {
   const { limit } = context;
   const members: Administration[] = [];
@@ -554,12 +559,20 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   if (!relation) return;
   // A single measured head keeps its existing argument competition.
   if (sharedAmount && !members.some((m, i) => i && m.daughters.some(d => d.synsem.head.dose?.unit))) return;
-  if (mixed && members.some(m => m.antecedent) &&
-      members.some(m => m.link === "alternative" && !m.antecedent || m.openSite && !m.antecedent)) return;
+  const elided = mixed && members.some(m => m.antecedent);
+  if (elided && members.some(m => m.openSite && !m.antecedent)) return;
+  const competingChoices = elided && members.some(m => m.link === "alternative" && !m.antecedent);
+  const finalCourse = openCourse?.span.start === at ? openCourse : undefined;
+  // A borrowed Amount and a separately measured alternative can
+  // share the same choice or occupy different levels. A further
+  // predicate can still change which branches a Course governs.
+  if (competingChoices && (!sharedAmount || begin || !atClauseEnd(starts, at, limit) &&
+      !(finalCourse && atClauseEnd(starts, finalCourse.span.end, limit)))) return;
+  const openAttachments = sharedAmount || !!finalCourse;
   // Coordinating a Calendar calls for the actual governing Event on
   // each parallel list, including the ones with just one Day. A free
   // marker is still available to the agenda if the head cannot close.
-  if (groupedCalendar || sharedAmount && unify && !begin) for (const { daughters } of members) {
+  if (groupedCalendar || openAttachments && unify && !begin) for (const { daughters } of members) {
     for (let i = 1; i < daughters.length; i++) {
       const list = daughters[i], intro = daughters[i - 1];
       if (!list.synsem.head.schedule?.dayOfWeek || intro.type !== "connector-sign") continue;
@@ -581,8 +594,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   if (partition && members.some((m, i) => m.antecedent || m.openSite ||
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
       m.link === "coordination" && members[i + 1]?.link === "alternative")) return;
-  const openAttachments = sharedAmount || openCourse?.span.start === at;
-  return { members, relation, mixed, partition, openAttachments, end: at };
+  return { members, relation, mixed, partition, openAttachments, competingChoices, end: at };
 }
 
 /** A signed Site argument identifies its own application even when
@@ -1191,9 +1203,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   // Sharing one Amount does not open every other predicate. A measured
   // command with all its own daughters can supply a local operand. Keep
   // the final command open if a following qualifier can take wider scope.
-  const terminal = !!attachments && !begin && (end === limit || !!starts[end]?.length &&
-    starts[end]!.every(row => row.sign && terminalDelimiter(row.sign) && row.sign.span.end === limit));
+  const terminal = !!attachments && !begin && atClauseEnd(starts, end, limit);
   function independentOperand(m: Administration): boolean {
+    // With competing choices a marker can select a measured core or
+    // a complete group. Preserve their native construction order.
+    if (lexical?.competingChoices && m.marker) return false;
     return !m.openSite && !m.antecedent && (m !== final || terminal);
   }
   const cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
@@ -1568,8 +1582,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   function fixedRankDaughters(signs: readonly HpsgSign[], terminalScope = false): boolean {
     if (!lexical || begin || intro || width || phases || partition || competing ||
         signs.length !== members.length || signs.length < 2 ||
-        !terminalScope && end < limit && (!starts[end]?.length ||
-          !starts[end]!.every(row => row.sign && terminalDelimiter(row.sign) && row.sign.span.end === limit)))
+        !terminalScope && end < limit && !atClauseEnd(starts, end, limit))
       return false;
     const owners = new Set<AdviceFrame>();
     for (let i = 0; i < signs.length; i++) {
