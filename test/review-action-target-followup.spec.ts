@@ -3504,11 +3504,15 @@ describe("A measured prohibition owns its local cadence", () => {
     expect(warning.args.find(arg => arg.role === AdviceArgumentRole.Time)?.text).toBe(time);
     expect(parsed.fhir[0].timing).toBeUndefined();
     if (source.includes("each eye")) {
-      const applied = parseSig("Do not instill 1 drop in each eye daily.");
-      for (const input of [applied.meta.canonical.course!, fresh(applied.fhir), fresh(applied.fhirNext)]) {
-        expect(nextDueDoses(input, query)).toEqual([]);
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(
-          /^Do not instill 1 drop in (?:each eye|both eyes) daily\.$/i);
+      for (const options of [undefined, { locale: "en" }]) {
+        const applied = parseSig("Do not instill 1 drop in each eye daily.", options);
+        for (const input of [applied.meta.canonical.course!, fresh(applied.fhir), fresh(applied.fhirNext)]) {
+          expect(nextDueDoses(input, query)).toEqual([]);
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(
+            /^Do not instill 1 drop in (?:each eye|both eyes) daily\.$/i);
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(
+            /^ห้ามหยอด\s*1 หยด\s*ในตาทั้งสองข้าง\s*(?:ทุกวัน|วันละครั้ง)\.$/);
+        }
       }
     }
     const locale = time === "วันละ 2 ครั้ง" ? "th" : "en";

@@ -1421,6 +1421,19 @@ export function stockTimingLabel(
     label === EN_WHEN_TEXT[event] || label === WHEN_TEXT_THAI[event];
 }
 
+/** Translate only a complete stock cadence on an independent Time.
+ * Preserve longer authored restrictions and registered wording. */
+export function stockCadenceAdjunct(text: string, locale: string): string | undefined {
+  const label = text.trim().toLowerCase();
+  const language = getInstructionActionLocaleAdapter(locale).locale;
+  if (language !== "en" && language !== "th") return undefined;
+  if (label === "daily" || label === "ทุกวัน") return language === "th" ? "ทุกวัน" : "daily";
+  for (const code of Object.keys(TIMING_CODE_DAILY_FREQUENCIES)) {
+    if (stockFrequencyLabel(code, label)) return stockActionFrequencyText(code, locale, text);
+  }
+  return undefined;
+}
+
 /** A selected daily count owns the Time slot, including a qualified literal. */
 export function stockActionFrequencyText(code: string, locale: string, source?: string): string | undefined {
   if (source?.trim() && !stockFrequencyLabel(code, source)) return undefined;

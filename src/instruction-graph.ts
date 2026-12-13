@@ -145,7 +145,7 @@ import {
   primaryInstructionOwnership,
   coversClockWindows, sourceTextCoversFrameMeaning
 } from "./instruction-graph-ownership";
-import { resolveCourseLanguage, selectedProhibitionCadence, stockActionFrequencyText } from "./i18n";
+import { resolveCourseLanguage, selectedProhibitionCadence, stockActionFrequencyText, stockCadenceAdjunct } from "./i18n";
 export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal, parseInstructionActions } from "./instruction-action-parser";
 export {
   frameActionDefinition,
@@ -2601,12 +2601,22 @@ function realizeAction(
       prefersAuthoredAction(frame, locale)) {
     return trimSemanticText(frame.sourceText);
   }
+  // A trailing cadence is independent of the Site preposition. Resolve
+  // the locative on the remaining arguments before rendering the adjunct.
+  const siteCadence = frame.polarity === AdvicePolarity.Negate && frame.relation &&
+    relationHasSemanticClass(frame.relation, "locative") &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Site)
+    ? frame.args.find(arg => arg.role === AdviceArgumentRole.Time && !arg.relation && !arg.normalized &&
+      !arg.quantity && !arg.clockAlternatives?.length && arg.span && frame.args.some(item =>
+        item.role === AdviceArgumentRole.Amount && item.quantity && item.span && item.span.end <= arg.span!.start))
+    : undefined;
+  if (siteCadence) frame = { ...frame, args: frame.args.filter(arg => arg !== siteCadence) };
   const definition = instructionActionDefinitionForRealization(frame);
   const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
   const defaultArguments = realizerKey === "default" || realizerKey === "relation-duration"
     ? defaultActionArguments(frame) : undefined;
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
-  let temporalAdjuncts: AdviceArgument[] | undefined;
+  let temporalAdjuncts: AdviceArgument[] | undefined = siteCadence ? [siteCadence] : undefined;
   let retainedMeasuredSource: string | undefined;
   const independentTemporal = !frame.relation || !relationHasSemanticClass(frame.relation, "temporal");
   // A frame relation can govern its Time only when that registered relation
@@ -2633,15 +2643,7 @@ function realizeAction(
     const temporalResult = arg.role === AdviceArgumentRole.Result &&
       relationHasSemanticClass(arg.relation, "temporal");
     const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
-    // A separately attached cadence follows the completed dose and Site.
-    // The Site keeps its own preposition when the cadence has no governor.
-    const siteCadence = arg.role === AdviceArgumentRole.Time && !arg.relation && !arg.normalized &&
-      !arg.quantity && !arg.clockAlternatives?.length && arg.span && frame.polarity === AdvicePolarity.Negate &&
-      frame.relation && relationHasSemanticClass(frame.relation, "locative") &&
-      frame.args.some(item => item.role === AdviceArgumentRole.Site) &&
-      frame.args.some(item => item.role === AdviceArgumentRole.Amount && item.quantity && item.span &&
-        item.span.end <= arg.span!.start);
-    const additionalPointTime = additionalTime && !temporalRelation || siteCadence;
+    const additionalPointTime = additionalTime && !temporalRelation;
     if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
         arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
         temporalRelation &&
@@ -2827,7 +2829,9 @@ function realizeAction(
     let preparationPhrases: string[] | undefined;
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
-      const value = argumentText(adjunct);
+      const value = adjunct === siteCadence && adjunct.text && !adjunct.coding && !adjunct.conceptId &&
+          !adjunct.i18n && stockProhibitionWording(locale)
+        ? stockCadenceAdjunct(adjunct.text, locale) ?? argumentText(adjunct) : argumentText(adjunct);
       const temporalPhrase = (adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
