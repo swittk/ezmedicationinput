@@ -53,6 +53,7 @@ interface LocalChartDomains {
     fixedRankProducer?: string;
     rankBasis?: readonly HpsgSign[];
     scopeEnd?: number;
+    boundsOnly?: boolean;
     supplies?(owner: HpsgSign, start: number, end: number): boolean;
     discard(): void;
   };
@@ -2562,8 +2563,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const terminalRank = !argumentsBound?.compareRoots && observed?.terminalRank;
   let bestRank = -1, bestOwned = -1, bestFeatures = 0;
   let rank = -1, owned = -1, features = 0;
-  let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
-  if (lexicalDomains?.provisional) for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
+  const retainOrdinaryDaughters = lexicalDomains?.provisional?.boundsOnly === true;
+  let provisionalFloor = lexicalDomains?.provisional && !retainOrdinaryDaughters ? agenda.length : undefined;
+  if (!retainOrdinaryDaughters && lexicalDomains?.provisional)
+    for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
@@ -2878,7 +2881,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (staged && (!sections || recordingOrder) && requestsConnected) {
         // A full closed root outranks every disconnected partial before
         // pair-dependent rank comparisons. It may require staged joins.
-        const result = selectBest(sections?.admitsStaged ? sections : undefined);
+        const result = selectBest(sections?.admitsStaged || retainOrdinaryDaughters && sections?.provisional?.rankBasis ? sections : undefined);
         if (result.best && closedRoot(result.best, limit) && (!sections || sections.owns(result.best))) return result;
       }
       // A non-adjacent request needs every possible derivation of the
@@ -3012,7 +3015,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     processingPhase = 1;
     if (hasSelectedRules) {
-      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule, domains?.provisional);
+      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule, retainOrdinaryDaughters ? undefined : domains?.provisional);
     }
 
     // Both directions see pairs. Keep the first visit, including its order.
@@ -3048,7 +3051,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
   }
 
-  return selectBest(verifiedDomains);
+  return selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
 
   function selectBest(sections?: typeof domains): HpsgChartParseResult {
     let best: HpsgSign | undefined;
