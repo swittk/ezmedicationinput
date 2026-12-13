@@ -1,4 +1,4 @@
-import { quantityTokenAvailable } from "../quantity-lexicon";
+import { quantityTokenAvailable, hasPrecedingMedicationAmount } from "../quantity-lexicon";
 import {
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS,
@@ -55,6 +55,7 @@ import {
   coordinationConnectorKind
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
+import { timedMedicationActivityAt } from "../../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
   HpsgClauseContext,
@@ -74,6 +75,18 @@ import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
 import { isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { routeLexicalRule } from "./core-rules";
+
+/** A medication Activity can carry a time inside a purpose nominal.
+ * Keep the actual dose and independent schedule outside that nominal. */
+export function timedPurposeEnd(context: HpsgClauseContext, start: number): number | undefined {
+  const noun = timedMedicationActivityAt(context, start + 1);
+  if (!noun || !tokensAvailable(context, start, noun.headEnd - start) ||
+      startsDoseComplement(context, noun.headEnd)) return;
+  const reason = context.tokens.slice(start + 1, noun.headEnd);
+  if (isKnownPrnReasonText(context, joinTokenText(reason)) ||
+      selectedPrnReasonEnd(context, [], start + 1) !== undefined) return;
+  return noun.end !== noun.headEnd && startsMedicationGuard(context, noun.headEnd) ? noun.headEnd : noun.end;
+}
 
 function startsDoseComplement(context: HpsgClauseContext, start: number): boolean {
   const amount = context.tokens[start];
@@ -869,6 +882,8 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     } else if (PRN_STANDALONE_REASON_LEADS.has(leadLower)) {
       // A complete declared route owns its lead; its prefix is not an indication.
       if (routeLexicalRule().match(context, start).length) return [];
+      if (leadLower === AdviceRelation.For && hasPrecedingMedicationAmount(context, start) &&
+          timedPurposeEnd(context, start) !== undefined) return [];
       if (
         previousTokensEndNegatedDirectivePrefix(context, start) ||
         conditionalLeadBelongsToSafetyActionBefore(context, start) ||

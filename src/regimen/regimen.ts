@@ -1,6 +1,6 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
 import { normalizeClock } from "../execution/calendar";
-import { eventAlternativeScheduleProjections, sharePartitionedAdministrationAllowance } from "./coordination-scope";
+import { eventAlternativeScheduleProjections, remainingDosePositions, sharePartitionedAdministrationAllowance } from "./coordination-scope";
 import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
@@ -1064,7 +1064,12 @@ function inheritSequentialPhases(
         ? schedule.dayOfWeek?.length || 1 : 1;
       // A weekly frequency counts the selected days; donor clocks count slots
       // within one such day. Leave every existing period/anchor guard intact.
-      const matchesSuccessorCadence = successorFrequency === undefined || sameAlternativeAnchorCount && (
+      // A selected weekday on a multiweek interval constrains the eligible
+      // weeks. It does not assert that the referenced day has only one dose.
+      const selectedWeeks = schedule?.timingReference === "previous" && schedule.periodUnit === "wk" &&
+        Number.isInteger(calendarPeriod) && calendarPeriod > 1 && schedule.periodMax === undefined &&
+        !!schedule.dayOfWeek?.length && schedule.frequency === undefined && schedule.frequencyMax === undefined;
+      const matchesSuccessorCadence = successorFrequency === undefined || selectedWeeks || sameAlternativeAnchorCount && (
         successorFrequency / selectedWeekdays === donorAnchorCount &&
         (singleCalendarAnchor || (schedule?.period === undefined || schedule.period === 1) &&
           (schedule?.periodUnit === undefined || schedule.periodUnit === 'd')) &&
@@ -1229,10 +1234,22 @@ export function expandRegimenAdjustmentPhases(
   states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
   graphOrigins?: Map<ParserState, number>, pending?: PendingPhaseReferences
 ): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
-  if (!states.some(expandsPredecessor)) {
-    return { states, segments, graph };
+  const result = states.some(expandsPredecessor)
+    ? expandSelectedAdjustments(states, segments, graph, graphOrigins, pending)
+    : { states, segments, graph };
+  // A local nominal with no distinct selected position cannot be discharged
+  // by the clinic's ordinary default clock. Retain its evidence for review.
+  for (const state of result.states) {
+    const clause = state.primaryClause, target = clause.clinicalAdjuncts?.conditionTarget;
+    if (!target?.localException) continue;
+    delete target.localException;
+    target.allocationUnresolved = true;
+    clause.provisionalSchedule = clause.schedule;
+    delete clause.schedule;
+    clause.patientInstruction ??= state.input;
+    state.warnings.push('Unresolved medication-condition target: confirm which administration the instruction refers to.');
   }
-  return expandSelectedAdjustments(states, segments, graph, graphOrigins, pending);
+  return result;
 }
 
 function expandSelectedAdjustments(
@@ -1622,9 +1639,12 @@ function expandSelectedAdjustments(
       // Reuse the branch identity and current event anchors only. Dose, duration,
       // weekdays, finite allowance and all other instructions belong to this phase.
       const schedule = current.primaryClause.schedule!;
+      const retained = current.primaryClause.clinicalAdjuncts?.conditionTarget?.localException
+        ? remainingDosePositions(current.primaryClause, positions.map(member => outputStates[member])) : undefined;
       let first: CanonicalScheduleExpr | undefined;
-      for (const member of positions) {
-        const donor = outputStates[member], anchor = donor.primaryClause.schedule!;
+      for (const [ordinal, member] of positions.entries()) {
+        const donor = outputStates[member], anchor = retained ? retained[ordinal] : donor.primaryClause.schedule;
+        if (!anchor) continue;
         const daughter = cloneProjectedReplacement(current, {
           ...donor.eventAlternativeProjection!, sourceDays: schedule.dayOfWeek
         });
@@ -1639,6 +1659,14 @@ function expandSelectedAdjustments(
           local.frequency = (local.when?.length ?? 0) + (local.timeOfDay?.length ?? 0);
           if (local.frequencyMax !== undefined) local.frequencyMax = local.frequency;
           if (local.frequency !== schedule.frequency) delete local.timingCode;
+        }
+        if (local.periodUnit === FhirPeriodUnit.Week && local.period! > 1 && local.dayOfWeek?.length &&
+            local.frequency === undefined && local.frequencyMax === undefined) {
+          const slots = (local.when?.length ?? 0) + (local.timeOfDay?.length ?? 0);
+          if (slots > 1) {
+            local.frequency = slots * local.dayOfWeek.length;
+            delete local.timingCode;
+          }
         }
         if (!first) {
           outputStates[index] = daughter;

@@ -1562,7 +1562,21 @@ export function buildInstructionGraph(
     }
   }
   const actions: AdviceFrame[] = [];
-  const selectedOpaqueSpans = program.opaqueSpans;
+  // A selected opaque instruction owns its complete source, including
+  // any Activity noun whose surface could otherwise recover a command.
+  let selectedOpaqueSpans = program.opaqueSpans;
+  let nominalRanges: TextRange[] | undefined;
+  for (const row of clause.additionalInstructions ?? []) {
+    if (row.coding?.code || row.frames?.length) continue;
+    for (const item of row.evidence ?? []) {
+      if (item.lexicalCategory !== "instruction" || item.clinicalKind !== "unresolved") continue;
+      const span = item.spans[0];
+      if (item.spans.length === 1 && span.text === row.text && span.text === input.slice(span.start, span.end)) {
+        selectedOpaqueSpans = [...selectedOpaqueSpans ?? [], span];
+        (nominalRanges ??= []).push(span);
+      }
+    }
+  }
   // Finalization extends its output list; the cached HPSG selection stays owned
   // by its source program, including when that program contains no frames.
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
@@ -1727,6 +1741,9 @@ export function buildInstructionGraph(
     }
   }
   for (const frame of fullInputFrames) {
+    // A provisional head inside the nominal can extend beyond it by
+    // borrowing a following weekday or accompaniment.
+    if (nominalRanges?.some(span => span.start <= frame.span.start && frame.span.start < span.end)) continue;
     if (semanticOwnershipRanges?.some((range) =>
       range.start <= frame.span.start && frame.span.end <= range.end
     )) continue;

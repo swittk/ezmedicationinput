@@ -3060,3 +3060,144 @@ describe("Meal positions on the successor's own weekday", () => {
       }
     });
 });
+
+describe("Purpose wording that qualifies the measured medicine", () => {
+  const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const week = { durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+
+  it.each(["for evening use", "for 8 pm use", "for 8 pm use only", "labelled for 8 pm use", "labelled for evening use"])(
+    "retains one unscheduled tablet with the whole qualification %s", purpose => {
+      const parsed = parseSig("Take 1 tablet " + purpose + ".");
+      expect(parsed.meta.leftoverText).toBeUndefined();
+      expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+      for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage, ...query, ...week }))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+        const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toMatch(/take 1 tablet/i);
+        expect(text.toLowerCase().split(purpose)).toHaveLength(2);
+      }
+    }
+  );
+
+  it("keeps a real weekday after the nominal clock", () => {
+    const parsed = parseSig("Take 1 tablet for 8 am use on Mondays.");
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(calculateTotalUnits({ dosage, ...query, ...week }).totalUnits).toBe(1);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/for 8 am use/i);
+    }
+  });
+
+  it("keeps an independent cadence outside the product label", () => {
+    const parsed = parseSig("Take 1 tablet labelled for evening use twice daily.");
+    expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(parsed.fhir[0].timing?.repeat?.when).toBeUndefined();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(calculateTotalUnits({ dosage, ...query, ...week }).totalUnits).toBe(14);
+  });
+
+  it("keeps a real indication and a separately measured directive", () => {
+    const parsed = parseSig("Take 1 tablet for pain in the evening. Use 1 drop in each eye daily.");
+    expect(parsed.meta.canonical.clauses[0].prn?.reason?.text).toMatch(/pain/i);
+    expect(parsed.fhir).toHaveLength(2);
+    expect(parsed.fhir[1].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+  });
+});
+
+describe("Signed medication purpose and separate administration", () => {
+  const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+
+  it.each(["for morning use", "for 8 pm use", "labelled for 8 pm use only"])(
+    "keeps one negative action and its measured object %s", purpose => {
+      const source = "Do not take 1 tablet " + purpose + ".";
+      const parsed = parseSig(source);
+      const actions = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: 1, unit: "tab" }) }),
+        expect.objectContaining({ role: AdviceArgumentRole.Object, text: purpose })
+      ]));
+      expect(parsed.fhir[0].timing).toBeUndefined();
+      for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+      }
+    }
+  );
+
+  it("keeps the separate cadence inside the warning", () => {
+    const parsed = parseSig("Do not take 1 tablet for 8 pm use twice daily.");
+    const warning = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
+    expect(warning.polarity).toBe(AdvicePolarity.Negate);
+    expect(warning.args.find(arg => arg.role === AdviceArgumentRole.Time)?.text).toBe("twice daily");
+    expect(parsed.fhir[0].timing).toBeUndefined();
+  });
+
+  it("preserves a later imperative with its own dose and sites", () => {
+    const parsed = parseSig("Do not take 1 tablet for 8 pm use. Use 2 drops in each eye daily.");
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(28);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/use 2 drops/i);
+    }
+  });
+});
+
+describe("Named exceptions and alternate weeks on a new dose", () => {
+  const base = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-18T00:00:00Z",
+    timeZone: "UTC", durationValue: 14, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { CM: "08:00", CV: "18:00" } };
+  function courses(source: string) {
+    const p = parseSig(source);
+    return [p.meta.canonical.course!, fresh(toFhirR5Dosages(p.fhir, p.course)), fresh(p.fhirNext)];
+  }
+
+  it.each([
+    ["every Monday except the morning dose", "dinner"],
+    ["every Monday except the evening dose", "breakfast"],
+    ["every other Monday", "both"],
+    ["every 2 weeks on Monday", "both"]
+  ] as const)("keeps the chosen phase positions %s", (tail, retained) => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner for 7 days, " +
+      "then increase only the before-dinner dose to 2 tablets 45 minutes before dinner for 7 days, " +
+      "then take 3 tablets at the same times " + tail;
+    for (const dosage of courses(source)) {
+      const original = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(original).toHaveLength(2);
+      for (const [i, member] of original.entries()) {
+        const choice = member.choice!;
+        const options = { ...base, limit: 2, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const breakfast = i ? "09:00" : "07:30", dinner = i ? "19:00" : "17:15";
+        const times = retained === "both" ? [breakfast, dinner] : [retained === "dinner" ? dinner : breakfast];
+        const days = retained === "both" ? ["01-18", "02-01"] : ["01-18", "01-25"];
+        const expected = days.flatMap(day => times.map(t => "2027-" + day + "T" + t + ":00+00:00"));
+        const query = { ...options, limit: expected.length };
+        expect(nextDueDoses(dosage, query)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, query).map(item => item.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(6);
+        expect(nextDueDoses(dosage, { ...options, from: "2027-01-11T00:00:00Z" })).toEqual(
+          [breakfast, dinner].map(t => "2027-01-11T" + t + ":00+00:00"));
+      }
+    }
+  });
+
+  it("removes the named dose from the local clock pair", () => {
+    for (const dosage of courses("Take 1 tablet at 8 am and 8 pm every Monday except the morning dose")) {
+      expect(nextDueDoses(dosage, { ...base, limit: 2 })).toEqual([
+        "2027-01-18T20:00:00+00:00", "2027-01-25T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...base, dosage }).totalUnits).toBe(2);
+    }
+  });
+
+  it("keeps a dose exception unallocated when no schedule position is available", () => {
+    const source = "Take 1 tablet daily except the morning dose";
+    for (const dosage of courses(source)) {
+      expect(nextDueDoses(dosage, { ...base, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ ...base, dosage })).toThrow(
+        expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    }
+  });
+});

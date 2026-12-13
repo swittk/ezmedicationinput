@@ -1,6 +1,6 @@
 import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
-import { medicationConditionLexicalFeatures } from "./medication-condition";
+import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "./medication-condition";
 import { eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
@@ -18,7 +18,7 @@ import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning
 import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
-import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
+import { type QuantityLexicalContext, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import {
   additionalOccurrenceAt, markedOccurrenceAt, cadenceNominalEnd, courseStartNominalAt,
   courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt,
@@ -32,6 +32,7 @@ import {
   maximumCountLeadAt,
   clinicalDurationAt,
   immediateTreatmentOriginAt,
+  normalizeTokenLower,
   activityEventNominalAt,
   medicationAmountAt,
   compoundDoseUnitAt,
@@ -42,7 +43,7 @@ import {
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
 import { resolveSymptomDefinition } from "./symptom-terminology";
-import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
+import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
@@ -78,6 +79,7 @@ import {
   COURSE_DURATION_UNITS,
   DOSE_NUMBER_WORDS,
   DOSE_UNIT_CONNECTORS,
+  DOSE_TARGET_NOMINAL_MODIFIERS,
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   POST_QUANTITY_MODIFIERS,
@@ -2031,6 +2033,23 @@ function siteWithTerminalAdjuncts(
   return undefined;
 }
 
+/** In a purpose complement the event modifies the Activity nominal.
+ * Keep an independent action with its own dose available to the caller. */
+export function timedMedicationActivityAt(context: QuantityLexicalContext, start: number) {
+  const { tokens, state } = context;
+  const limit = context.limit ?? tokens.length;
+  const clock = parseClockAt(tokens, start, limit, state?.consumed);
+  const length = clock?.tokens.length ?? eventTimingExpressionAt(tokens, start, state?.consumed)?.length;
+  if (!length || start + length >= limit) return;
+  const noun = activityEventNominalAt(context, start + length);
+  if (!noun?.activity || noun.hasEventPhase ||
+      !isMedicationAdministrationMethod(normalizeTokenLower(tokens[noun.start]), context.options)) return;
+  const next = quantityTokenAvailable(context, noun.end) ? normalizeTokenLower(tokens[noun.end]) : undefined;
+  const modifier = next && DOSE_TARGET_NOMINAL_MODIFIERS.has(next) && !INSTRUCTION_NOMINAL_ARTICLES.has(next) &&
+    (noun.end + 1 === limit || isPunctuation(normalizeTokenLower(tokens[noun.end + 1])));
+  return { start: noun.start, headEnd: noun.end, end: modifier ? noun.end + 1 : noun.end };
+}
+
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relation, relIndex,
     relationTargetEnd, conditionalTail, duration, separableParticleIndex } = c;
@@ -2040,6 +2059,26 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (qualifiedSite) return { args: [qualifiedSite] };
   const measuredTime = measuredFirstDoseTime(c);
   if (measuredTime) return measuredTime;
+  // The time qualifies the purpose of the measured Object. It cannot
+  // supply a distinct Time for the prohibition or an affirmative Action.
+  if (relation === AdviceRelation.For && c.amount?.quantity?.unit && c.amount.span && !duration &&
+      isMedicationWithholdingHeadCandidate(c.definition, c.polarity === AdvicePolarity.Negate) &&
+      c.amount.span.start === offset + parts[argumentStart].sourceStart && relIndex > argumentStart &&
+      c.amount.span.end <= offset + parts[relIndex - 1].sourceEnd) {
+    const context = { tokens: parts, options, limit: segmentEnd };
+    const purpose = timedMedicationActivityAt(context, relIndex + 1);
+    const from = purpose && (purpose.end === segmentEnd ||
+        cadenceNominalEnd(context, purpose.end) === segmentEnd)
+      ? partIndexAfterAbsoluteSourceEnd(parts, c.amount.span.end, offset) : undefined;
+    const object = purpose && from !== undefined && from <= relIndex
+      ? argumentFromParts(parts, from, purpose.end, input, undefined, options) : undefined;
+    if (purpose && object && from !== undefined && object.role === AdviceArgumentRole.Object) {
+      const args: AdviceArgument[] = [c.amount, { ...object, span: rangeFor(parts, from, purpose.end, offset) }];
+      if (purpose.end < segmentEnd) args.push({ role: AdviceArgumentRole.Time,
+        text: sourceFor(parts, purpose.end, segmentEnd, input), span: rangeFor(parts, purpose.end, segmentEnd, offset) });
+      return { args, ownsFrameRelation: true, tailRelationIndex: -1 };
+    }
+  }
   // This valence owns one nominal complement. An unparsed negative tail must
   // remain source-backed rather than inherit the recognized action's coverage.
   const semanticEnd = relationTargetEnd < segmentEnd &&
@@ -5964,6 +6003,25 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
+      if (index > argumentStart && isMedicationWithholdingHeadCandidate(startingMatch?.definition, negative) &&
+          actionArgumentRelation(currentKey) === AdviceRelation.For) {
+        const context = { tokens: parts, options, limit: end };
+        const purpose = timedMedicationActivityAt(context, index + 1);
+        const amount = purpose && medicationAmountAt({ ...context, limit: index }, argumentStart);
+        const competing = purpose && amount?.unit && actionMatchAt(parts, purpose.start, options);
+        if (purpose && amount?.unit && amount.end <= index &&
+            (!competing || purpose.start + competing.length === purpose.headEnd) &&
+            !medicationAmountAt(context, purpose.end)?.unit &&
+            (purpose.end === end || elapsedArgumentEndsAt(parts, purpose.end, options) ||
+              actionArgumentRelation(key(parts[purpose.end])) ||
+              weekdayNominalAt(context, purpose.end) ||
+              cadenceNominalEnd(context, purpose.end) !== undefined ||
+              medicationGuardLeadLexeme(sourceText.slice(parts[purpose.end].sourceStart), false,
+                medicationConditionLexicalFeatures(options?.locale))?.start === 0)) {
+          index = purpose.end - 1;
+          continue;
+        }
+      }
       if (admitsInterleavedElapsed && !interleaved && authoredBoundStart === undefined &&
           DURATION_LEAD_TOKENS.has(currentKey) && !actionHasLocalRelationBefore(parts, actionStart, index)) {
         const match = shortProcedureDurationAt(parts, index, sourceText, baseOffset);

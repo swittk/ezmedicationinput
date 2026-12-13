@@ -1,4 +1,5 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
+import { timedPurposeEnd } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
@@ -1295,6 +1296,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const firstBodyToken = context.tokens[cursor];
     const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
     const bodyRelation = resolveActionRelationSurface(firstBodyLower);
+    const directPurpose = bodyRelation === AdviceRelation.For && hasPrecedingMedicationAmount(context, cursor) &&
+      !ROUTE_COMPLEMENT_RULE.match(context, cursor).length ? timedPurposeEnd(context, cursor) : undefined;
     const boundedTemporalNominal = relationHasGrammarFeature(bodyRelation, "includeDuration") &&
       !relationHasGrammarFeature(bodyRelation, "durationLead") && eventOffsetQuantityAt(context, cursor);
     if (boundedTemporalNominal && isScheduleLead(context, cursor)) return [];
@@ -1310,7 +1313,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // circumstantial governor in the same authored instruction span.
     const unresolvedCircumstance = bodyRelation === AdviceRelation.While &&
       unresolvedAdministrationTailAt(context, cursor + 1);
-    const unresolvedTail = unresolvedCircumstance || !licensedBody && unresolvedAdministrationTailAt(context, cursor);
+    const unresolvedTail = directPurpose !== undefined || unresolvedCircumstance || !licensedBody && unresolvedAdministrationTailAt(context, cursor);
     if (!licensedBody && !unresolvedTail) {
       return [];
     }
@@ -1395,7 +1398,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (bodyRelation && relationHasGrammarFeature(bodyRelation, "timeComplement") &&
         isScheduleLead(context, cursor + 1)) return [];
-    if (!unresolvedCircumstance && CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];
+    if (directPurpose === undefined && !unresolvedCircumstance && CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(firstBodyLower)) return [];
     const firstBodyAction = resolveMedicationInstructionAction(firstBodyLower, context.options);
     if (PRODUCT_METHOD_REALIZATIONS[firstBodyLower] &&
         PRODUCT_COMPLEMENT_RULE.match(context, cursor + 1).some(sign =>
@@ -1497,6 +1500,18 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     for (; cursor < context.limit; cursor += 1) {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
+        break;
+      }
+      const purpose = cursor === bodyStart ? directPurpose :
+        unresolvedSeparatedBody && resolveActionRelationSurface(normalizeTokenLower(token)) === AdviceRelation.For
+          ? timedPurposeEnd(context, cursor) : undefined;
+      if (purpose !== undefined && !startsTypedAdministrationComplement(context, purpose)) {
+        bodyTokens.push(...context.tokens.slice(cursor, purpose));
+        cursor = purpose;
+        const span = rangeFromTokens(bodyTokens)!;
+        const text = context.state.input.slice(span.start, span.end);
+        completeInstructions = [{ text, frames: [], evidence: [{ rule: "hpsg.lex.instruction",
+          lexicalCategory: "instruction", clinicalKind: "unresolved", spans: [{ ...span, text }] }] }];
         break;
       }
       // The selected action already owns a complete argument boundary.

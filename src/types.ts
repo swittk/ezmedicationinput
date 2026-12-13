@@ -2411,6 +2411,9 @@ export interface CanonicalClinicalAdjuncts {
     quantifier?: "all" | "both";
     /** Coordinated targets retain each independently qualified dose and slot. */
     members?: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>[];
+    /** Parse-only exception to the current administration's positions.
+     * It cannot select a connected predecessor as an independent hold can. */
+    localException?: true;
     /** Calendar restrictions owned by this target, pending regimen binding. */
     excludedDates?: string[];
     excludedWeekdays?: FhirDayOfWeek[];

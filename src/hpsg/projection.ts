@@ -361,7 +361,7 @@ function applyClinicalAdjunct(
   );
   if (hasAdministration && adjunct.conditionTarget) {
     clinical.conditionTarget = adjunct.conditionTarget;
-    if (adjunct.conditionTarget.excludedWeekdays?.length || adjunct.conditionTarget.excludedDates?.length ||
+    if (adjunct.conditionTarget.localException || adjunct.conditionTarget.excludedWeekdays?.length || adjunct.conditionTarget.excludedDates?.length ||
         adjunct.conditionTarget.members?.some(target =>
           target.excludedWeekdays?.length || target.excludedDates?.length))
       acceptedKinds.add("calendar-exclusion");

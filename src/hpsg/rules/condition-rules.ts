@@ -27,7 +27,7 @@ import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, so
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
 import { ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
+import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type MedicationDoseSlotEventSelection, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { eventOffsetMinutes, relatedEventTimingExpression, weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
@@ -1165,6 +1165,35 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   return undefined;
 }
 
+/** The event in a complete dose nominal belongs to the exclusion, even
+ * when that event can otherwise begin the next positive cadence. */
+function excludedDoseNominal(
+  context: HpsgClauseContext, start: number, afterCue: number, end: number
+): HpsgSign | undefined {
+  const nominal = overlappingAvailableTokens(context, afterCue, end);
+  if (!nominal.length || nominal[0].sourceStart < afterCue) return;
+  const words = nominal.map(token => normalizeTokenLower(token));
+  const selected: MedicationDoseSlotEventSelection = {};
+  if (medicationDoseSlotNominalEnd(words, context.options, true, selected) !== words.length ||
+      !selected.timing || selected.restrictive) return;
+  const event = selected.timing;
+  const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
+    .find(([relation]) => relation === selected.relation)?.[1].get(event);
+  if (selected.relation && !governed) return;
+  const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
+  const clock = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+  const range = { start, end: nominal[nominal.length - 1].sourceEnd };
+  const rule = "hpsg.lex.clinical.excluded-dose";
+  return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
+    conditionTarget: {
+      when: exact ? [exact] : [...doseTargetEventFamily(event)],
+      ...(clock && { clockRanges: [{ ...clock }] }),
+      localException: true
+    },
+    localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
+  });
+}
+
 export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.clinical.calendar-exclusion", (context, start) => {
     const lead = context.tokens[start];
@@ -1216,6 +1245,10 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     if (!exclusion) {
       const targeted = targetedWithholdingCalendarAt(context, start);
       if (targeted) return [targeted];
+      if (cadenceBoundary !== undefined) {
+        const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd, durationBoundary ?? clauseEnd);
+        if (slot) return [slot];
+      }
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before
       // falling back to source-only unknown-calendar preservation.

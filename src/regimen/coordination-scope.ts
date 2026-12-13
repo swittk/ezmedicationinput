@@ -1987,6 +1987,35 @@ function markCompleteConditionTargetBinding(clause: CanonicalSigClause): void {
   }
 }
 
+/** A local exception subtracts a single named position from each actual
+ * option. Wait for a complete, unique match in every option before changing
+ * any of them. Split offsets do not turn a shared choice into separate doses. */
+export function remainingDosePositions(
+  clause: CanonicalSigClause, positions: readonly ParserState[]
+): (CanonicalScheduleExpr | undefined)[] | undefined {
+  const clinical = clause.clinicalAdjuncts, target = clinical?.conditionTarget;
+  if (!clinical || !target?.localException) return;
+  if (positions.some(position => !position.primaryClause.schedule)) return;
+  const branches = new Map<number | undefined, { matched: number; kept: number }>();
+  const result = positions.map(position => {
+    const source = position.primaryClause, schedule = source.schedule!;
+    const id = position.eventAlternativeProjection?.alternativeIndex;
+    const branch = branches.get(id) ?? { matched: 0, kept: 0 };
+    branches.set(id, branch);
+    const { times, events } = selectedConditionAnchors(source, target);
+    const when = schedule.when?.filter(value => events.indexOf(value) < 0);
+    const clocks = schedule.timeOfDay?.filter(value => times.indexOf(value) < 0);
+    branch.matched += times.length + events.length;
+    branch.kept += (when?.length ?? 0) + (clocks?.length ?? 0);
+    return when?.length || clocks?.length
+      ? { ...schedule, when: when?.length ? when : undefined, timeOfDay: clocks?.length ? clocks : undefined }
+      : undefined;
+  });
+  for (const branch of branches.values()) if (branch.matched !== 1 || !branch.kept) return;
+  delete clinical.conditionTarget;
+  return result;
+}
+
 export function scopeMedicationConditionTargets(
   states: ParserState[],
   plan: BoundaryPlan,
@@ -2010,6 +2039,15 @@ function bindConditionTargets(
     let clinical = donor.primaryClause.clinicalAdjuncts;
     const target = clinical?.conditionTarget;
     if (!target) continue;
+    if (target.localException) {
+      const schedule = donor.primaryClause.schedule;
+      if (schedule && !schedule.timingReference && !schedule.eventAlternatives?.length &&
+          schedule.frequency === undefined && schedule.frequencyMax === undefined) {
+        const retained = remainingDosePositions(donor.primaryClause, [donor])?.[0];
+        if (retained) donor.primaryClause.schedule = retained;
+      }
+      continue;
+    }
     // A frame's own anchors retain aggregate binding/cardinality; its members
     // retain named-slot coverage. An outer action-frame group has no anchors.
     const targets = target.members && !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length

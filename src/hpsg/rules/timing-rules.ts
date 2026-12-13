@@ -555,6 +555,15 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     ? normalizeTokenLower(context.tokens[start + 2]) : undefined;
   const unit = unitSurface && mapIntervalUnit(unitSurface);
   const when = unitSurface ? DAYPART_INTERVAL_TOKENS.get(unitSurface) : undefined;
+  const alternateDay = quantityLower === ALTERNATE_INTERVAL_QUANTITY && unitSurface && dayFromSurface(unitSurface);
+  if (alternateDay) {
+    return {
+      end: start + 3,
+      schedule: { ...buildPeriodScheduleFeature(2, FhirPeriodUnit.Week), dayOfWeek: [alternateDay] },
+      rule: "hpsg.lex.schedule.everyOtherInterval",
+      score: 13
+    };
+  }
   if (quantityLower === ALTERNATE_INTERVAL_QUANTITY && unit) {
     return {
       end: start + 3,
