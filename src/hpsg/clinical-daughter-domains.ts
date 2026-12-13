@@ -8,7 +8,6 @@ import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
-import type { HpsgUtteranceAdjunct } from "./utterance-model";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -1009,14 +1008,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
    * incidences before asking whether the resulting root is complete. */
   function ownsPartition(root: HpsgSign): boolean {
     const course = root.synsem.cont.utterance;
-    if (!course || !closed || !unify || begin || end >= limit || phases || partition || mixed && !!width ||
+    if (!course || !closed || !unify || !begin && end >= limit || phases || partition || mixed && !!width ||
         course.members.length <= members.length || course.links.length !== course.members.length - 1) return false;
     // Every actual independent dependency owns its complete native
     // projection. A second fully selected restriction does not invalidate
     // the first; only overlapping memberships need the unrestricted chart.
-    function selection(scope: HpsgUtteranceAdjunct) {
-      const clinical = scope.synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
-      const scoped = scope.synsem.cont.scopedAdministrations, condition = scoped?.[0]?.condition;
+    function selection(synsem: HpsgSynsem) {
+      const clinical = synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
+      const scoped = synsem.cont.scopedAdministrations, condition = scoped?.[0]?.condition;
       const withholding = condition?.boundWithholdingActions, action = withholding?.[0];
       if (!clinical?.condition || !target?.site || target.members || target.clockWindow ||
           target.quantifier || target.durationBounded || target.hasUnconsumedSource || target.allocationUnresolved ||
@@ -1030,21 +1029,43 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         const selected = selectedActionOrigin(frame);
         if (origin !== selected) residual.add(selected);
       }
-      return { scope, target, clinical, predicate: condition.predicateDaughter,
+      return { synsem, target, clinical, predicate: condition.predicateDaughter,
         origin, residual, retainedAdvice: new Set<AdviceFrame>(), covered: 0, unresolved: 0 };
     }
-    if (!course.adjuncts?.length) return false;
     const allocations: NonNullable<ReturnType<typeof selection>>[] = [];
-    const seen = new Set<object>();
-    let through = tokens[end - 1].sourceEnd;
-    for (const scope of course.adjuncts) {
-      if (scope.from || scope.to !== course.members.length - 1 ||
-          scope.boundaryPending || scope.alternativeGroup || scope.sourceRange.start < through) return false;
-      const witness = selection(scope);
-      if (!witness || seen.has(witness.predicate)) return false;
-      seen.add(witness.predicate);
-      allocations.push(witness);
-      through = scope.sourceRange.end;
+    if (begin) {
+      // A fronted complete conditional is an actual admitted daughter,
+      // not an inferred postposed scope. Its predicate and selected
+      // Action must be retained on the following native recipients.
+      if (course.adjuncts?.length) return false;
+      let prefix: NonNullable<ReturnType<typeof selection>> | undefined;
+      for (const { sign } of starts[0] ?? []) {
+        if (!sign || sign.span.start || sign.span.end !== begin || sign.consumedTokenIndices.length !== begin ||
+            sign.type !== "conditional-instruction-phrase") continue;
+        const witness = selection(sign.synsem);
+        if (!witness || !course.members.some(row => row.synsem.cont.scopedAdministrations?.some(entry =>
+          entry.condition.predicateDaughter === witness.predicate &&
+          entry.condition.boundWithholdingActions?.some(action => selectedActionOrigin(action) === witness.origin))))
+          continue;
+        if (prefix && (witness.predicate !== prefix.predicate || witness.origin !== prefix.origin ||
+            !equalStructuredValues(witness.target, prefix.target))) return false;
+        prefix = witness;
+      }
+      if (!prefix) return false;
+      allocations.push(prefix);
+    } else {
+      if (!course.adjuncts?.length) return false;
+      const seen = new Set<object>();
+      let through = tokens[end - 1].sourceEnd;
+      for (const scope of course.adjuncts) {
+        if (scope.from || scope.to !== course.members.length - 1 ||
+            scope.boundaryPending || scope.alternativeGroup || scope.sourceRange.start < through) return false;
+        const witness = selection(scope.synsem);
+        if (!witness || seen.has(witness.predicate)) return false;
+        seen.add(witness.predicate);
+        allocations.push(witness);
+        through = scope.sourceRange.end;
+      }
     }
     const outgoing = new Map<number, typeof course.links[number]>();
     for (const link of course.links) {
@@ -1107,7 +1128,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             branchId = choice.branchId;
           } else if (choice.branchId !== branchId) return false;
         } else if (choice) return false;
-        if (!actual || !row || !selected || row.phase !== course.members[0].phase || row.sourceRange.start !== first || row.sourceRange.end < last ||
+        if (!actual || !row || !selected || row.phase !== course.members[0].phase || row.sourceRange.start !== (begin ? tokens[0].sourceStart : first) || row.sourceRange.end < last ||
             actual.head.dose?.actionBinding?.argument !== parentDose || !part.coding?.code ||
             !equalStructuredValues(selected.coding, part.coding) || !equalStructuredValues(selected.range, anatomical.range) ||
             !equalStructuredValues(selected.spatialRelation, part.spatialRelation) ||
@@ -1115,8 +1136,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             !original.daughters.every(d => d.synsem.valence.site || realizes(d.synsem, actual, original.owner, true, true)))
           return false;
         for (const witness of allocations) {
-          const { scope, target, clinical, predicate, origin } = witness;
-          const readsSite = eventCalendarTargetMatches(target, row, false, scope.synsem);
+          const { synsem, target, clinical, predicate, origin } = witness;
+          const readsSite = eventCalendarTargetMatches(target, row, false, synsem);
           const projected = actual.cont.scopedAdministrations;
           if (readsSite) {
             const bound = projected?.[0].condition;
