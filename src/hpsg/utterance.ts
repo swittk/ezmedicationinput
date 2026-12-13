@@ -35,7 +35,7 @@ import { prepareInstructionCandidates, widerResultValence } from "./procedural-c
 import { independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
-import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
+import { fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
@@ -10970,11 +10970,7 @@ function closeLabelledPeriods(value: HpsgUtterance, context: HpsgClauseContext):
         schedule && !declared && (schedule.phaseStartReference !== undefined ||
           schedule.treatmentStartOffsetDays !== undefined)) return value;
     if (schedule && hasScheduleKeys(schedule, COURSE)) {
-      if (!own || own.openEnded || own.unit !== FhirPeriodUnit.Week ||
-          schedule.durationUnit !== FhirPeriodUnit.Day || !schedule.duration || !Number.isInteger(schedule.duration) ||
-          schedule.duration < 1 || schedule.duration > 7 || schedule.durationMax !== undefined ||
-          schedule.durationComparator !== undefined || schedule.durationMaxUnit !== undefined ||
-          schedule.boundsStart !== undefined || schedule.boundsEnd !== undefined) return value;
+      if (!own || own.openEnded || own.unit !== FhirPeriodUnit.Week || !fitsNumberedWeek(schedule)) return value;
       explicitCourse = true;
     }
   }
@@ -12923,7 +12919,14 @@ function join(
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
   if (eventEllipsis && !boundRepeat && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
-  const separate = !!intervalRepeat || pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
+  // A new numbered week delimits the scope of its trailing course
+  // before any of the following schedule can be shared backward.
+  const priorWeek = predecessor.synsem.valence.temporal?.periodHeader;
+  const nextWeek = successor.synsem.valence.temporal?.periodHeader;
+  const weekBoundary = connective.implicit && priorWeek?.unit === FhirPeriodUnit.Week &&
+    nextWeek?.unit === priorWeek.unit && !priorWeek.openEnded && nextWeek.ordinal === priorWeek.ordinal + 1 &&
+    nextWeek.sourceRange.start === successor.sourceRange.start;
+  const separate = weekBoundary || !!intervalRepeat || pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
   let rightMembers = new Array<HpsgUtteranceMember>(b.members.length);

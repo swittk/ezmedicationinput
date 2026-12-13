@@ -1,6 +1,7 @@
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
 import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
+import { fitsNumberedWeek } from "../schedule-recurrence";
 import { timingCodeForDailyFrequency } from "../timing-lexicon";
 import { stockLetterClass } from "../../unicode-patterns";
 import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominalWord } from "../event-constituents";
@@ -2523,12 +2524,16 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
           next && arg.role === AdviceArgumentRole.Object && arg.span && arg.span.end > next.start)) return;
     const end = next?.tokenStart ?? context.tokens.length;
     if (independent && !closedPeriodCadence(context, action, stage.tokenEnd, end)) independent = false;
-    // An alternative separates two readings. A stated course competes
-    // with the duration inferred by the period construction.
+    // A stated course may end within its own labelled week. A
+    // duration crossing its boundary still competes with the header.
     for (let at = stage.tokenEnd; at < end; at++) {
       const word = normalizeTokenLower(context.tokens[at]);
-      if (coordinationConnectorKind(word) === "disjunction" ||
-          DURATION_LEAD_TOKENS.has(word) && durationNominalAt(context.tokens, at, end)) return;
+      if (coordinationConnectorKind(word) === "disjunction") return;
+      if (!DURATION_LEAD_TOKENS.has(word)) continue;
+      const bound = durationNominalAt(context.tokens, at, end);
+      if (!bound) continue;
+      if (stage.unit !== FhirPeriodUnit.Week || bound.span.end !== end ||
+          !fitsNumberedWeek(bound.synsem.head.schedule)) return;
     }
   }
   return independent ? "independent" : "measured";
