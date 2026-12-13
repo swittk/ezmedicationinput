@@ -1008,3 +1008,41 @@ it("expresses generic and matching medication prohibitions only once", () => {
     }
   }
 });
+
+it("prevents a weekday warning from becoming an anonymous timed administration", () => {
+  const source = "Take 1 tablet daily. Do not take 1 tablet daily on Thursdays at 07:00. If dizzy, do not take 1 tablet at 10 am.";
+  for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].conditionTarget?.members).toMatchObject([
+      { excludedWeekdays: ["thu"], timeOfDay: ["07:00:00"] },
+      { condition: { kind: "not" }, timeOfDay: ["10:00:00"] }
+    ]);
+    const options = { ...query, evaluateCondition: () => { throw new Error("unrelated clock"); } };
+    expect(nextDueDoses(input, options)).toEqual(daily);
+    expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(7);
+  }
+});
+
+it("checks a second measured warning only at its own clock", () => {
+  const source = "Take 1 tablet daily. Do not take 1 tablet daily on Thursdays at 07:00. If dizzy, do not take 1 tablet at 08:00.";
+  for (const input of views(parseSig(source))) {
+    expect(() => calculateTotalUnits({ dosage: input, ...query, ...week }))
+      .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    const options = { ...query, evaluateCondition: (_: unknown, at: string) => at !== daily[0] };
+    expect(nextDueDoses(input, options)).toEqual([daily[1], "2027-01-06T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(6);
+  }
+});
+
+it("applies a recurring weekday prohibition to its selected explicit daily position", () => {
+  const source = "Take 1 tablet at 7 am. Do not take 1 tablet daily on Thursdays at 07:00. If dizzy, do not take 1 tablet at 10 am.";
+  for (const input of views(parseSig(source))) {
+    const options = { ...timing, limit: 4, evaluateCondition: () => { throw new Error("not at 10 am"); } };
+    expect(nextDueDoses(input, options)).toEqual([
+      "2027-01-04T07:00:00+00:00", "2027-01-05T07:00:00+00:00",
+      "2027-01-06T07:00:00+00:00", "2027-01-08T07:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(6);
+  }
+});
