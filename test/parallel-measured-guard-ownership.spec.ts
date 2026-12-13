@@ -614,3 +614,38 @@ it.each(["en", "th"])("keeps a local need separate from a coordinated measuremen
     }
   }
 });
+
+it.each(["en", "th"])("keeps both daily doses in one guarded branch of a three-way choice in %s", locale => {
+  const th = locale === "th";
+  const commands = th ? [
+    "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด เวลา 08:00 เป็นเวลา 3 วัน",
+    "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด เวลา 08:00 เป็นเวลา 7 วัน และ 3 เม็ด เวลา 18:00 เป็นเวลา 3 วัน",
+    "ถ้าไข้สูงกว่า 38 ให้กิน 3 เม็ด วันละ 2 ครั้ง"
+  ] : [
+    "If pulse < 60, take 2 tablets at 8 am for 3 days",
+    "If SBP < 90, take 1 tablet at 8 am for 7 days and 3 tablets at 6 pm for 3 days",
+    "If temperature > 38, take 3 tablets twice daily"
+  ];
+  const names = th ? ["ชีพจร", "sbp", "sbp", "ไข้"] : ["pulse", "sbp", "sbp", "temperature"];
+  for (const dosage of views(commands.join(th ? " หรือ " : " or "), locale)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([2, 1, 3, 3]);
+    expect(rows.map(row => row.predicate?.kind === "measurement" && row.predicate.name)).toEqual(names);
+    const group = rows[0].choice!.groupId;
+    expect(rows.every(row => row.choice?.groupId === group && !row.choice.nested)).toBe(true);
+    expect(rows[1].choice!.branchId).toBe(rows[2].choice!.branchId);
+    expect(new Set(rows.map(row => row.choice!.branchId)).size).toBe(3);
+    for (const [index, units, count] of [[0, 6, 3], [1, 16, 10], [3, 42, 14]]) {
+      const options = { ...query, limit: 16, durationValue: 7,
+        frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } },
+        alternativeChoices: { [group]: rows[index].choice!.branchId } };
+      for (const active of [true, false]) {
+        const evaluateCondition = (condition: MedicationCondition) => condition.kind === "measurement" &&
+          (condition.name === names[index]) === active;
+        const selected = { ...options, evaluateCondition };
+        expect(calculateTotalUnits({ ...selected, dosage }).totalUnits).toBe(active ? units : 0);
+        expect(nextDueDoses(dosage, selected).filter(date => date < "2027-01-11")).toHaveLength(active ? count : 0);
+      }
+    }
+  }
+});
