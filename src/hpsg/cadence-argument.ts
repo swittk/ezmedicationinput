@@ -101,7 +101,9 @@ export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
   if (arg.role !== AdviceArgumentRole.Time) return false;
   if (arg.relation) return !isCadenceArgument(arg) ||
     arg.relation === AdviceRelation.On && !!arg.authoredPhrase && !arg.quantity && !!arg.normalized;
-  if (!arg.authoredPhrase || !arg.normalized || arg.quantity) return false;
+  if (!arg.authoredPhrase || !arg.normalized) return false;
+  if (arg.quantity) return arg.normalized === "treatment-day-start" &&
+    arg.quantity.value !== undefined && arg.quantity.unit === "d";
   if (eventTimings.has(arg.normalized)) return true;
   const parts = arg.components;
   if (!parts || parts.length < 3 || parts.length % 2 === 0) return false;

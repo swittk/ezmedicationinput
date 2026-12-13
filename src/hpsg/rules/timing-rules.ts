@@ -190,6 +190,16 @@ export interface OrdinalWeekStageHeader {
   openEnded: boolean;
 }
 
+/** An open-ended marker extends the complete ordinal in either a
+ * phase header or a postposed restriction on an indicated course. */
+function onwardEnd(tokens: readonly Token[], start: number): number | undefined {
+  for (const sequence of ORDINAL_WEEK_STAGE_HEADERS.openEndedSequences) {
+    if (start + sequence.length <= tokens.length && sequence.every((word, index) =>
+        normalizeTokenLower(tokens[start + index]).replace(/^[.:]+|[.:]+$/gu, "") === word))
+      return start + sequence.length;
+  }
+}
+
 /**
  * Recognize a bounded ordinal-week regimen header as a typed lexical shape.
  * The caller decides whether several headers form a treatment sequence; this
@@ -217,15 +227,9 @@ export function ordinalWeekStageHeaderAt(
   if (ordinal === undefined || !Number.isInteger(ordinal) || ordinal <= 0) return undefined;
   cursor += 1;
 
-  let openEnded = false;
-  for (const sequence of ORDINAL_WEEK_STAGE_HEADERS.openEndedSequences) {
-    const members = tokens.slice(cursor, cursor + sequence.length);
-    if (members.length !== sequence.length ||
-        !members.every((token, index) => headerLexeme(token) === sequence[index])) continue;
-    cursor += sequence.length;
-    openEnded = true;
-    break;
-  }
+  const onward = onwardEnd(tokens, cursor);
+  const openEnded = onward !== undefined;
+  if (onward) cursor = onward;
   const punctuation = tokens[cursor];
   if (punctuation?.original === ":") cursor += 1;
   const last = tokens[cursor - 1];
@@ -2277,7 +2281,7 @@ const TREATMENT_PERIOD_LEAD_TOKENS = new Set([
   AdviceRelation.On
 ]);
 function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number):
-  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean } | undefined {
+  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean; indicatedOnset?: boolean } | undefined {
   // Cheap gate before creating any per-candidate grammar closures; normal
   // medication doses have no treatment-relative week/day introducer.
   const first = tokens[start];
@@ -2329,13 +2333,16 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   // In postposition a closed ordinal followed by an indication
   // bounds the indicated course. A forward header and an explicit
   // phase onset keep their own independent readings.
-  const bounded = bound || start > 0 && tokenEnd < tokens.length &&
-    (!starts || resolveActionRelationSurface(text(governor), ["temporal"]) === AdviceRelation.In) &&
-    (isExplicitPrnClauseLead(tokens, tokenEnd) || repeatPurposeAt(tokens, tokenEnd) ||
-      tokenEnd + 1 < tokens.length && isAdviceConditionCue(text(tokenEnd)));
-  if (!bounded && !starts) return;
-  return { tokenEnd, offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1),
-    unit, bounded };
+  const onward = start && !bound ? onwardEnd(tokens, tokenEnd) : undefined;
+  const edge = onward ?? tokenEnd;
+  const indicated = start > 0 && edge < tokens.length && (isExplicitPrnClauseLead(tokens, edge) ||
+    repeatPurposeAt(tokens, edge) || edge + 1 < tokens.length && isAdviceConditionCue(text(edge)));
+  const bounded = bound || indicated && !onward &&
+    (!starts || resolveActionRelationSurface(text(governor), ["temporal"]) === AdviceRelation.In);
+  const indicatedOnset = indicated && !bounded && (starts || !!onward);
+  if (!bounded && !starts && !indicatedOnset) return;
+  return { tokenEnd: indicatedOnset ? edge : tokenEnd, offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1),
+    unit, bounded, indicatedOnset };
 }
 
 /** Does a source lead license a new treatment-relative phase onset? No
@@ -2388,7 +2395,7 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
   // Its occurrence can be selected locally just like an initial
   // bound, but the ordinal must travel with the duration.
   // Two independently specified origins cannot form a single bound.
-  const period = header.bounded && !measure &&
+  const period = (header.bounded || header.indicatedOnset) && !measure &&
     !treatmentRelativePeriodStartAt(context.tokens, header.tokenEnd)
     ? { start: members[0].sourceStart, end: members[members.length - 1].sourceEnd } : undefined;
   return lexicalSign({
@@ -2399,7 +2406,7 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
       ...(header.bounded ? { duration: 1, durationUnit: header.unit } : {}),
       ...(period ? { sourceRanges: [period] } :
         measure?.head.schedule?.sourceRanges ? { sourceRanges: measure.head.schedule.sourceRanges } : {})
-    } }, valence: period ? { temporal: { durations: [{
+    } }, valence: period && header.bounded ? { temporal: { durations: [{
       kind: "duration", relation: AdviceRelation.For, treatmentOrigin: true, sourceRange: period
     }] } } : measure?.valence ?? {}, cont: { clauseKind: "administration" } },
     score: 52 + members.length
