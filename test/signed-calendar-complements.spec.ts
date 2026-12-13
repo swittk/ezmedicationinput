@@ -654,3 +654,54 @@ it("keeps the governor of a signed Thai relative clock with a separate time part
     }
   }
 });
+
+it("keeps the measured weekday prohibition local when a separate Call follows", () => {
+  for (const [rate, total, first] of [
+    ["daily", 6, daily[1]],
+    ["twice daily", 13, "2027-01-04T20:00:00+00:00"]
+  ] as const) {
+    const source = "Take 1 tablet " + rate + ". Do not take 1 tablet " + rate + " at 8 am on Mondays. Call your doctor.";
+    for (const input of views(parseSig(source))) {
+      const [dose] = importCanonicalCourse(input).stages[0].administrations;
+      expect(dose.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+      expect(dose.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(dose.conditionTarget).toMatchObject({ timeOfDay: ["08:00:00"], excludedWeekdays: ["mon"] });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/call your doctor/i);
+      expect(nextDueDoses(input, query)[0]).toBe(first);
+      expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(total);
+    }
+  }
+});
+
+it("keeps each prohibition clock with its own weekday across an explicit conjunction", () => {
+  const prefix = "Take 1 tablet daily. Do not take 1 tablet daily at 8 am on Mondays and do not take 1 tablet daily at ";
+  for (const hour of ["8", "9"]) for (const input of views(parseSig(prefix + hour + " am on Tuesdays."))) {
+    const [member] = importCanonicalCourse(input).stages[0].administrations;
+    expect(member.conditionTarget?.members).toMatchObject([
+      { timeOfDay: ["08:00:00"], excludedWeekdays: ["mon"] },
+      { timeOfDay: ["0" + hour + ":00:00"], excludedWeekdays: ["tue"] }
+    ]);
+    for (const clock of ["08:00", "09:00", "10:00"]) {
+      const options = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+      const total = 7 - Number(clock === "08:00") - Number(clock === "0" + hour + ":00");
+      expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(total);
+    }
+  }
+});
+
+it("keeps the Thai clock particle and its relation on the signed instruction without a guard", () => {
+  for (const [word, relation] of [["ก่อน", "before"], ["หลัง", "after"]]) {
+    const source = "รับประทาน 1 เม็ดทุกวัน ห้ามรับประทาน 1 เม็ดทุกวัน" + word + "เวลา 08:00 น. วันจันทร์";
+    for (const input of views(parseSig(source))) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.conditionTarget).toMatchObject({
+        clockLimit: { relation, time: "08:00:00" }, excludedWeekdays: ["mon"]
+      });
+      for (const clock of ["07:59", "08:00", "08:01"]) {
+        const options = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+        const held = relation === "before" ? clock === "07:59" : clock === "08:01";
+        expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(held ? 6 : 7);
+      }
+    }
+  }
+});
