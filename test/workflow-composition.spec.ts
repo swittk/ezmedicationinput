@@ -1164,7 +1164,14 @@ describe("032 selected temporal references and procedure PRN", () => {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect(member.asNeeded).toBeFalsy();
-      expect(formatSig(input, "long", { realizationMode: "normalized" })).toMatch(/if sore throat then,? call your doctor/i);
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["swish", "call"]);
+      expect(graph?.relations).toMatchObject([{
+        kind: AdviceRelation.If, toActionIndex: 1, text: "if sore throat then",
+        condition: { text: "sore throat", coding: { code: "267102003" } }
+      }]);
+      expect(formatSig(input, "long", { realizationMode: "normalized" }))
+        .toBe("Swish 10 mL for 30 seconds twice daily. If sore throat, call your doctor.");
     }
     expect(symptom.meta.canonical.clauses[0].prn?.reason?.text).toBe("pain improves then returns");
   });
