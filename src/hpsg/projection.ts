@@ -810,7 +810,8 @@ export function projectHpsgSignToState(
   const schedule = sign.synsem.head.schedule;
   // Unresolved explicit quantities retain their selected Time and its evidence
   // for review only. Do not publish a schedule to execution or supply.
-  const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" || schedule?.unresolvedClock) &&
+  const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
+      schedule?.unresolvedClock || schedule?.unresolvedCalendar) &&
     schedule && schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);
@@ -865,6 +866,9 @@ export function projectHpsgSignToState(
     ? applyClinicalAdjunct(state, sign.synsem.cont.clinicalAdjunct)
     : [];
 
+  // Leave the unresolved date editable, with its source position
+  // intact, just like any other unresolvable clinical qualification.
+  if (schedule?.unresolvedCalendar) unresolvedClinicalRanges.push(schedule.unresolvedCalendar);
   if (sign.warnings?.length) {
     for (const warning of sign.warnings) {
       if (state.warnings.indexOf(warning) === -1) {
@@ -917,6 +921,8 @@ export function projectHpsgSignToState(
   // Coded executable Timing cannot carry provisional times. Keep each
   // original timing span with its selected evidence in the review text.
   if (provisional) for (const range of schedule?.sourceRanges ?? []) {
+    if (schedule?.unresolvedCalendar && schedule.unresolvedCalendar.start === range.start &&
+        schedule.unresolvedCalendar.end === range.end) continue;
     // The selected earlier Clock remains in provisional evidence. Only
     // the local reference was authored on this unmeasured continuation.
     if (dose?.unresolvedAmount === "missing-unit" && sign.tokens.length &&

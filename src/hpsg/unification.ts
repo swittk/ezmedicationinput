@@ -1949,6 +1949,10 @@ function mergeSchedule(
     if (left.unresolvedClock && right.unresolvedClock || left.timeOfDay?.length || right.timeOfDay?.length) return;
     result.unresolvedClock = left.unresolvedClock ?? right.unresolvedClock;
   }
+  if (left.unresolvedCalendar || right.unresolvedCalendar) {
+    if (left.unresolvedCalendar && right.unresolvedCalendar) return;
+    result.unresolvedCalendar = left.unresolvedCalendar ?? right.unresolvedCalendar;
+  }
   const eventAlternatives = left.eventAlternatives ?? right.eventAlternatives;
   if (eventAlternatives !== undefined) result.eventAlternatives = eventAlternatives;
   const cycleDayConstraint = cycleConstraint;
@@ -11326,6 +11330,12 @@ function finalizeCombinedSynsem(
     const guardedCadence = guardedRepeat && (owner.args.some(isCadenceArgument) ||
       temporal?.durations?.length && owner.args.some(isLocalRepeatEvent) ||
       synsem.cont.eventSelections?.some(event => event.owner === owner && measuredRepeatActivity(owner, event)));
+    // A pending date following a new action cannot invalidate
+    // the immediate administration that precedes that action.
+    const pendingDate = synsem.head.schedule.unresolvedCalendar;
+    if (pendingDate && synsem.head.schedule.when?.[0] === EventTiming.Immediate &&
+        owner.predicate.semanticClass === "repeat" && owner.span.start < pendingDate.start &&
+        synsem.valence.temporal?.doseRanges?.some(amount => amount.end <= owner.span.start)) return undefined;
     const nominalCadence = timedNominalRepeat(owner);
     const nominalTime = nominalCadence || temporal?.recurrenceRanges?.length && ownsObjectCadence(owner, left, right, context);
     // A cadence or date selected lexically inside a Repeat has no
@@ -11333,7 +11343,7 @@ function finalizeCombinedSynsem(
     // its own source range even when it has no recurrence period.
     if (owner.predicate.semanticClass === "repeat" && owner.args.some(repeatCadenceAdjunct)) {
       const schedule = synsem.head.schedule;
-      const ranges = schedule.calendarEvents?.length || schedule.boundsStart || schedule.boundsEnd ||
+      const ranges = schedule.unresolvedCalendar || schedule.calendarEvents?.length || schedule.boundsStart || schedule.boundsEnd ||
         schedule.phaseStartReference === "treatment-day-start" ? schedule.sourceRanges : temporal?.recurrenceRanges;
       if (ranges?.length) {
         const origin = selectedActionOrigin(owner);

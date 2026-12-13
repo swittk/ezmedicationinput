@@ -14540,7 +14540,10 @@ function extendCore(
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
   const adjunctHasCalRestriction = hasCalendarRestriction(adjunct.synsem);
-  const calendarAmount = headSide === "right" && !entirePhrase && !targets &&
+  // A pending date never supplies a shared schedule across two
+  // separately measured administrations. Keep it with its recipient.
+  const pendingDate = adjunct.synsem.head.schedule?.unresolvedCalendar;
+  const calendarAmount = pendingDate || headSide === "right" && !entirePhrase && !targets &&
     !adjunct.synsem.valence.instructionActions?.length && adjunctHasCalRestriction
     ? doseSource(memberSigns.get(value.members[edge])!) : undefined;
   let domainStart = 0, domainEnd = value.members.length - 1;

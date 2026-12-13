@@ -192,7 +192,7 @@ type CompleteDoseActionBindingFields = AssertNoMissingFields<
 >;
 type CompleteScheduleFeatureFields = AssertNoMissingFields<
   Exclude<keyof HpsgScheduleFeature,
-    "eventAlternatives" | "cycleDayConstraint" | "repeatCycle" | "repeatCount" | "unresolvedClock" | "clockWindow" |
+    "eventAlternatives" | "cycleDayConstraint" | "repeatCycle" | "repeatCount" | "unresolvedClock" | "unresolvedCalendar" | "clockWindow" |
     "weekdayOrdinal" | "timingReference" | "treatmentStartOffsetDays" | "phaseStartReference" |
     "attachmentClass" | "sourceRanges" | "timingCode" | "count" | "countMax" | "duration" |
     "durationMax" | "durationUnit" | "durationMaxUnit" | "durationComparator" |
@@ -395,6 +395,7 @@ const K_DIV_COUNT = hashKey("divisionCount"), K_DIV_INST = hashKey("divisionInst
 const K_NOMINAL = hashKey("nominal"), K_PREPARATION = hashKey("preparation");
 const K_EVENT_ALTS = hashKey("eventAlternatives"), K_CYCLE_DAY = hashKey("cycleDayConstraint");
 const K_UNRESOLVED_CLOCK = hashKey("unresolvedClock");
+const K_UNRESOLVED_CALENDAR = hashKey("unresolvedCalendar");
 const K_REPEAT_CYCLE = hashKey("repeatCycle"), K_REPEAT_COUNT = hashKey("repeatCount"), K_CLOCK_WINDOW = hashKey("clockWindow");
 const K_WEEKDAY_ORD = hashKey("weekdayOrdinal"), K_TIMING_REF = hashKey("timingReference");
 const K_TREAT_OFFSET = hashKey("treatmentStartOffsetDays"), K_PHASE_START_REF = hashKey("phaseStartReference");
@@ -696,7 +697,7 @@ function equalScheduleFeature(a: HpsgScheduleFeature | undefined, b: HpsgSchedul
   if (!equalRangeList(a.sourceRanges, b.sourceRanges)) return false;
   if (!equalStringList(a.when, b.when) || !equalStringList(a.dayOfWeek, b.dayOfWeek) ||
       !equalNumberList(a.dayOfMonth, b.dayOfMonth) || !equalStringList(a.timeOfDay, b.timeOfDay)) return false;
-  if (!equalRange(a.unresolvedClock, b.unresolvedClock)) return false;
+  if (!equalRange(a.unresolvedClock, b.unresolvedClock) || !equalRange(a.unresolvedCalendar, b.unresolvedCalendar)) return false;
   if (a.clockWindow !== b.clockWindow) {
     if (!a.clockWindow || !b.clockWindow || a.clockWindow.start !== b.clockWindow.start ||
         a.clockWindow.end !== b.clockWindow.end || a.clockWindow.endInclusive !== b.clockWindow.endInclusive) return false;
@@ -1680,6 +1681,7 @@ export class NativeRelationAdmissionHash {
     if (s.repeatCycle !== undefined) { hash = (hash + Math.imul(K_REPEAT_CYCLE ^ hashStructuredValue(s.repeatCycle, this.values), 0x01000193)) >>> 0; count++; }
     if (s.repeatCount !== undefined) { hash = (hash + Math.imul(K_REPEAT_COUNT ^ hashNumber(s.repeatCount), 0x01000193)) >>> 0; count++; }
     if (s.unresolvedClock !== undefined) { hash = (hash + Math.imul(K_UNRESOLVED_CLOCK ^ hashRange(s.unresolvedClock), 0x01000193)) >>> 0; count++; }
+    if (s.unresolvedCalendar !== undefined) { hash = (hash + Math.imul(K_UNRESOLVED_CALENDAR ^ hashRange(s.unresolvedCalendar), 0x01000193)) >>> 0; count++; }
     if (s.clockWindow !== undefined) {
       const cw = s.clockWindow;
       const cwh = Math.imul(((0x6a09e667 + Math.imul(K_START ^ hashStr(cw.start), 0x01000193) +

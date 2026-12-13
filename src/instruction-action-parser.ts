@@ -2265,7 +2265,7 @@ function repeatDateAt(parts: Lexeme[], start: number, limit: number,
   date: MedicationDateListMatch | undefined, input: string, options?: ParseOptions) {
   if (date) {
     const end = partIndexAfterAbsoluteSourceEnd(parts, date.end, 0, start);
-    if (!end || end >= limit) return;
+    if (!end || end > limit || end === limit && !date.unresolved) return;
     // The same lead can govern a registered Object. Its complete
     // name takes priority over date morphology inside that name.
     if (date.explicitLead && options?.instructionConceptMap &&
@@ -2304,8 +2304,7 @@ function indicatedRepeatTiming(
   let calendar = date?.arg;
   while (end < limit) {
     // A recognized but unresolved calendar after a cadence has no
-    // schedule daughter. Its restriction must still bind the same
-    // indicated action, never an unqualified planned administration.
+    // executable reading. Its restriction binds the same action.
     if (!calendar && dates) {
       const candidate = dates.get(parts[end].sourceStart);
       if (candidate?.unresolved && candidate.explicitLead) {
@@ -2329,12 +2328,17 @@ function indicatedRepeatTiming(
     if (repeatPurposeAt(parts, end) || isAdviceConditionCue(key(parts[end])) ||
         isExplicitPrnClauseLead(parts, end) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[end]))) break;
     const complement = !adjuncts && repeatTimingComplement(parts, end, limit, input, options);
+    // A later unknown modifier cannot release an unresolved date
+    // to the preceding dose. Leave that modifier independently open.
+    if (!complement && calendar && !calendar.normalized) break;
     if (!complement) return;
     adjuncts = complement.args;
     end = complement.end;
   }
   // A cadence alone remains available for independent composition.
-  if (end >= limit || !value && !adjuncts && !calendar ||
+  // A failed date has no independent schedule reading. Its source
+  // stays with the governing Repeat even without a following guard.
+  if (end >= limit && (!calendar || calendar.normalized) || !value && !adjuncts && !calendar ||
       registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
   const args: AdviceArgument[] = [];
   if (nominal) {

@@ -622,6 +622,11 @@ export function selectedReviewOnlyFollowUp(
     if (prior && prior.end <= action.span.start && action.args[0] &&
         repeatMedicationReference(action.args[0]) &&
         (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent))) return true;
+    // A bare Repeat can still select a date that did not resolve.
+    // It refers to the prior dose without authorizing a new one.
+    if (prior && prior.end <= action.span.start && action.args[0]?.role === AdviceArgumentRole.Time &&
+        action.args.some(arg => arg.authoredPhrase && !arg.normalized && isLocalRepeatEvent(arg)) &&
+        action.args.every(arg => arg.role === AdviceArgumentRole.Time || repeatCourse(arg))) return true;
     const nominal = prior && prior.end <= action.span.start && directRepeatNominal(action);
     if (nominal && (embedded || nominal.role === AdviceArgumentRole.Amount) &&
         (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent) ||
@@ -2273,7 +2278,7 @@ export function selectedInstructionCondition(
   const timePeriod = (token: HpsgSign["tokens"][number]) => {
     if (token.original !== ".") return false;
     const calendar = targetSign.synsem.head.schedule;
-    if ((calendar?.calendarEvents?.length || calendar?.boundsStart || calendar?.boundsEnd) &&
+    if ((calendar?.unresolvedCalendar || calendar?.calendarEvents?.length || calendar?.boundsStart || calendar?.boundsEnd) &&
         calendar.sourceRanges?.some(range => range.start < token.sourceStart && token.sourceEnd <= range.end))
       return true;
     return targetSign.synsem.valence.instructionActions?.some(frame =>

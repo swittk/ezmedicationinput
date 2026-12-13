@@ -1243,7 +1243,7 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A full quantity noun disambiguates a numeric range from a date.
     if (!first || context.clinicalCache.maximumRangeTokenIndices?.has(first.index)) return [];
     const match = context.dateSpans.find((span) => span.start === first.sourceStart);
-    if (!match || match.unresolved || !match.events.length) return [];
+    if (!match || match.unresolved && !match.explicitLead) return [];
 
     const members: Token[] = [];
     for (let cursor = start; cursor < context.limit; cursor += 1) {
@@ -1254,7 +1254,16 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (!members.length || members[members.length - 1].sourceEnd > match.end) return [];
 
-    const schedule = calendarDateSchedule(match);
+    // An unresolved event supplies no eligible days. A bound before
+    // a trailing indication must stay on that same recipient too.
+    // Keep the earlier frequency for review without scheduling it.
+    const edge = start + members.length;
+    if (match.unresolved && match.relation !== "event" && !(edge < context.limit &&
+        (isExplicitPrnClauseLead(context.tokens, edge) || repeatPurposeAt(context.tokens, edge) ||
+          isAdviceConditionCue(normalizeTokenLower(context.tokens[edge]))))) return [];
+    const schedule: HpsgScheduleFeature | undefined = match.unresolved
+      ? { unresolvedCalendar: { start: match.start, end: match.end } }
+      : calendarDateSchedule(match);
     if (!schedule) return [];
     // Calendar constituent itself owns the exact typed source span. Generic
     // HPSG projection can retain this provenance without a rule-name switch.
@@ -1264,6 +1273,7 @@ export function calendarDateListRule(): HpsgLexicalRule<HpsgClauseContext> {
       type: "schedule-sign",
       rule: "hpsg.lex.schedule.calendarDateList",
       tokens: members,
+      warnings: match.unresolved ? ["Unresolved calendar restriction. Confirm the dates before scheduling."] : undefined,
       synsem: {
         head: { schedule },
         valence: {},
