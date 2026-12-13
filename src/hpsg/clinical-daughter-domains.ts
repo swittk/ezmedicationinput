@@ -1024,8 +1024,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           !action || target.sourceActionRanges?.length !== 1 ||
           target.sourceActionRanges[0].start !== action.span.start || target.sourceActionRanges[0].end !== action.span.end)
         return;
+      const origin = selectedActionOrigin(action);
+      const residual = new Set<AdviceFrame>();
+      for (const frame of condition.frames) {
+        const selected = selectedActionOrigin(frame);
+        if (origin !== selected) residual.add(selected);
+      }
       return { scope, target, clinical, predicate: condition.predicateDaughter,
-        origin: selectedActionOrigin(action), covered: 0, unresolved: 0 };
+        origin, residual, retainedAdvice: new Set<AdviceFrame>(), covered: 0, unresolved: 0 };
     }
     if (!course.adjuncts?.length) return false;
     const allocations: NonNullable<ReturnType<typeof selection>>[] = [];
@@ -1118,6 +1124,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                 bound.boundWithholdingActions?.length !== 1 ||
                 selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin ||
                 !equalStructuredValues(actual.cont.clinicalAdjunct?.condition, clinical.condition)) return false;
+            for (const frame of bound.frames) {
+              const current = selectedActionOrigin(frame);
+              if (current !== origin && !witness.residual.has(current)) return false;
+              if (current !== origin) witness.retainedAdvice.add(current);
+            }
             witness.covered++;
           } else if (projected?.some(entry => entry.condition.predicateDaughter === predicate)) {
             // Complete native incidence can establish that no actual Clock
@@ -1125,6 +1136,17 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             // as a restriction on an otherwise unrelated administration.
             const retained = actual.cont.clinicalAdjunct, pending = retained?.conditionTarget;
             const bound = projected[0].condition;
+            // An ancillary selected action can retain the same IF on a
+            // different recipient without inheriting the medication hold.
+            if (projected.length === 1 && !pending && !retained?.condition &&
+                !bound.boundWithholdingActions?.length && bound.frames.length) {
+              for (const frame of bound.frames) {
+                const current = selectedActionOrigin(frame);
+                if (!witness.residual.has(current)) return false;
+                witness.retainedAdvice.add(current);
+              }
+              continue;
+            }
             if (!target.timeOfDay?.length || !pending?.allocationUnresolved || retained?.condition ||
                 projected.length !== 1 || bound.boundWithholdingActions?.length !== 1 ||
                 selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin) return false;
@@ -1151,8 +1173,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
     if (originalGroups) for (const group of originalGroups) if (!overtChoices!.has(group)) return false;
     if (at !== course.members.length) return false;
-    for (const { covered, unresolved } of allocations) {
-      if (covered ? unresolved !== 0 : unresolved !== 1) return false;
+    for (const { covered, unresolved, residual, retainedAdvice } of allocations) {
+      if ((covered ? unresolved !== 0 : unresolved !== 1) || residual.size !== retainedAdvice.size) return false;
     }
     return true;
   }
