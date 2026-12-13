@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, scalarCountAt, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -617,7 +617,7 @@ function selectedPatientArguments(context: HpsgClauseContext, starts: Daughters,
  * lexical and phrasal readings. Project only those obligations. The
  * ordinary chart supplies every local derivation, including coordination
  * inside a complement. No syntactic daughter is selected here. */
-function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin: number) {
+function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin: number, guarded = false) {
   const members: Administration[] = [];
   let method: HpsgSign | undefined, marker: HpsgSign | undefined;
   let relation: Boundary | undefined, mixed = false;
@@ -631,9 +631,9 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
     if (sign.type === "connector-sign" && (cont.coordinationMarker || cont.instructionRelationMarkers))
       marker = sign;
     const previous = members[members.length - 1], dose = head.dose;
-    // A predicate after a completed Time may introduce the next
-    // command. Its delimiter cannot be presumed to join two Amounts.
-    if (previous?.time && i >= previous.end && !method && sign.synsem.valence.instructionCondition?.clinicalGuard)
+    // A second predicate can end a complete guarded administration
+    // even without a Time. Its delimiter need not join two Amounts.
+    if (previous && (previous.time || guarded) && i >= previous.end && !method && sign.synsem.valence.instructionCondition?.clinicalGuard)
       break argumentsLoop;
     if (dose?.unit) {
       const amount = previous?.daughters[0];
@@ -719,7 +719,11 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
     }
   }
   const last = members[members.length - 1];
-  if (!last?.time) return;
+  if (!last?.time) {
+    if (guarded && members.length === 1 && last?.owner && !method)
+      return { members, relation, mixed, end: last.end };
+    return;
+  }
   // Beyond the last actual Time a postposed phrase can select the
   // last administration or an entire coordination. Retain both.
   last.end = last.time.span.end;
@@ -737,7 +741,7 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
 /** A selected course length can also license a procedure-duration
  * nominal. The two agree only when the actual owner selected the same
  * quantity over the entire Schedule span. */
-function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, event: HpsgSign, frame: AdviceFrame) {
+function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, event: HpsgSign, frame?: AdviceFrame) {
   const at = event.span.end;
   const rows = starts[at];
   if (!rows?.length) return;
@@ -751,18 +755,23 @@ function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, e
   const limit = schedule.span.end, bounds = schedule.synsem.valence.temporal?.durations;
   if (bounds?.length !== 1 || bounds[0].kind !== "duration" ||
       bounds[0].sourceRange.start !== context.tokens[at].sourceStart ||
-      bounds[0].sourceRange.end !== context.tokens[limit - 1].sourceEnd ||
-      frame.span.end !== bounds[0].sourceRange.end) return;
-  const duration = frame.args.find(a => a.role === AdviceArgumentRole.Duration);
+      bounds[0].sourceRange.end !== context.tokens[limit - 1].sourceEnd) return;
+  // A signed cadence outside the Action may carry its own course
+  // length even when the Method is elided in this conjunct.
+  const cadence = event.synsem.valence.temporal?.independentCadence && event.synsem.head.schedule?.period &&
+    (!frame || frame.span.end <= context.tokens[event.span.start].sourceStart &&
+      frame.args.every(a => a.role === AdviceArgumentRole.Amount));
+  if (!cadence && frame?.span.end !== bounds[0].sourceRange.end) return;
+  const duration = frame?.args.find(a => a.role === AdviceArgumentRole.Duration);
   const value = schedule.synsem.head.schedule!.duration;
   const selection = event.synsem.cont.eventSelections?.[0];
   if (duration) {
     if (duration.span?.start !== bounds[0].sourceRange.start || duration.span.end !== bounds[0].sourceRange.end ||
         duration.quantity?.value !== value || duration.quantity?.unit !== schedule.synsem.head.schedule!.durationUnit) return;
-  } else {
+  } else if (!cadence) {
     // A temporal argument can cover both the Event and the following
     // measure. Keep any licensed displacement in competition below.
-    if (!selection || !event.synsem.head.schedule?.when?.length || !openEventDisplacement(selection) || !frame.args.some(a =>
+    if (!selection || !event.synsem.head.schedule?.when?.length || !openEventDisplacement(selection) || !frame?.args.some(a =>
         a.role === AdviceArgumentRole.Time && a.span?.end === frame.span.end &&
         a.span.start < bounds[0].sourceRange.start && a.normalized === event.synsem.head.schedule?.when?.[0])) return;
   }
@@ -793,17 +802,25 @@ export function measuredConsequent(
   if (delimiter && (delimiter.span.end !== boundary + 1 || delimiter.synsem.cont.coordinationMarker &&
       !delimiter.synsem.cont.coordinationMarker.implicit)) return;
   const begin = delimiter?.span.end ?? boundary;
-  const projection = measuredArguments(context, starts, begin);
+  const projection = measuredArguments(context, starts, begin, true);
   if (!projection || projection.mixed) return;
   const { members } = projection;
   let end = projection.end;
   let bounded = 0;
   for (let index = 0; index < members.length; index++) {
     const member = members[index];
-    const [amount, event] = member.daughters, link = member.marker;
-    if (member.daughters.length !== 2 || !event ||
-        amount.span.end !== event.span.start || !selectedTimeDaughter(starts, event) &&
-        scalarCountAt(context, starts, event.span.start, adjacent) !== event) return;
+    const amount = member.daughters[0], event = member.time, link = member.marker;
+    const method = member.owner ? member : members[0];
+    const routeCode = starts[method.start]?.[0]?.sign?.synsem.head.route?.code;
+    const before = selectedRouteDaughter(starts, amount.span.end, routeCode);
+    const after = event && !before ? selectedRouteDaughter(starts, event.span.end, routeCode) : undefined;
+    const last = after ?? event ?? before ?? amount;
+    if (member.daughters.length !== (event ? 2 : 1)) return;
+    if (event && ((before ?? amount).span.end !== event.span.start || !selectedTimeDaughter(starts, event) &&
+        scalarCountAt(context, starts, event.span.start, adjacent) !== event)) return;
+    if (before) member.daughters.splice(1, 0, before);
+    if (after) member.daughters.push(after);
+    if (index === members.length - 1 && last.span.end > member.end) end = member.end = last.span.end;
     for (let i = member.start; i < amount.span.end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign || sign.span.end > amount.span.end || sign.warnings?.length || sign.selectedScheduleDaughters ||
           sign.synsem.nonlocal?.scopeRequirements?.length) return;
@@ -818,16 +835,15 @@ export function measuredConsequent(
     if (link && (link.span.end !== member.start || !index || link.span.start !== members[index - 1].end ||
         starts[link.span.start]?.some(r => r.sign !== link && r.sign?.type !== "event-coordinator-sign"))) return;
     const frame = head?.synsem.valence.instructionActions?.[0];
-    if (frame && (frame.args.some(a => a.role === AdviceArgumentRole.Duration) ||
-        frame.span.end > context.tokens[event.span.end - 1].sourceEnd &&
+    if (event && last === event && (frame?.args.some(a => a.role === AdviceArgumentRole.Duration) ||
         starts[event.span.end]?.some(row => row.sign?.synsem.head.schedule?.duration))) {
       const duration = selectedCourseDuration(context, starts, event, frame);
       if (!duration || index < members.length - 1 && duration.span.end !== member.end) return;
       member.daughters.push(duration);
       bounded++;
       if (index === members.length - 1) end = duration.span.end;
-    } else if (event.span.end !== member.end) return;
-    if (frame && (frame.polarity || frame.modality || frame.span.end > context.tokens[end - 1].sourceEnd ||
+    } else if (last.span.end !== member.end) return;
+    if (frame && (frame.polarity || frame.modality ||
         head!.synsem.head.method?.doseReference || head!.synsem.head.method?.requiresPreparation)) return;
     if (frame && frame.args.some(a => !a.span || a.span.start < frame.span.start || a.span.end > frame.span.end ||
         a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Amount &&
@@ -842,15 +858,19 @@ export function measuredConsequent(
     if (delimiter && !index) for (const { sign } of starts[boundary] ?? []) {
       if (sign?.warnings?.length || sign?.synsem.valence.instructionCondition) return;
       if (sign === delimiter || sign?.type === "event-coordinator-sign" && sign.span.end === begin) continue;
-      if (sign?.type !== "instruction-sign" || !member.alternateAmounts || sign.span.end !== amount.span.end) return;
+      if (sign?.type !== "instruction-sign" || !member.alternateAmounts || sign.span.end !== amount.span.end &&
+          sign.span.end !== before?.span.end) return;
     }
   }
+  for (const member of members)
+    if (member.owner && member.owner.span.end > context.tokens[end - 1].sourceEnd) return;
   // A trailing duration after an unbounded member can scope over
   // the coordination. Earlier local durations end before their link.
   let shared: HpsgSign | undefined;
-  if (bounded && bounded !== members.length && members[members.length - 1].daughters[2]) {
+  const tail = members[members.length - 1].daughters;
+  if (bounded && bounded !== members.length && tail[tail.length - 1].synsem.head.schedule?.duration) {
     if (bounded !== 1) return;
-    shared = members[members.length - 1].daughters.pop();
+    shared = tail.pop();
   }
   // Build the native daughters only after every independent consequent
   // has supplied all of its arguments. A later open edge still needs
@@ -858,11 +878,11 @@ export function measuredConsequent(
   function assemble() {
     let target: HpsgSign | undefined;
     for (const member of members) {
-      const [amount, event, duration] = member.daughters, link = member.marker;
+      const amount = member.daughters[0], link = member.marker;
       const head = member.owner ? starts[member.start]![0].sign : undefined;
-      const nominal = head ? adjacent.combine(context, head, amount) : amount;
-      let local = nominal && adjacent.combine(context, nominal, event);
-      if (local && duration) local = adjacent.combine(context, local, duration);
+      let local = head ? adjacent.combine(context, head, amount) : amount;
+      for (let i = 1; local && i < member.daughters.length; i++)
+        local = adjacent.combine(context, local, member.daughters[i]);
       if (!local) return;
       if (target && link) {
         const tail = utterance.combine(context, link, local);

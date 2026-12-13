@@ -4444,6 +4444,7 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
   return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
     guard.targetStart === action.span.start && (action.span.end === (localEnd ?? guard.targetEnd) ||
+      head.route?.sourceRanges?.some(r => r.start >= action.span.end && r.end === guard.targetEnd) ||
       action.span.end === amount.end && ownsMeasuredCadence(s, amount, guard.targetEnd) &&
         head.schedule?.sourceRanges?.some(r => r.start >= amount.end && r.end === guard.targetEnd) === true) &&
     guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
@@ -4553,7 +4554,9 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
           guard.targetStart !== amount.start || guard.targetEnd !== item.sourceRange.end ||
           s.valence.instructionConditionAntecedents!.length !== 1 || s.valence.instructionActions?.length ||
           s.valence.prn || !s.head.dose?.unit || s.head.dose.unit !== first.synsem.head.dose?.unit ||
-          !s.head.schedule?.sourceRanges?.some(r => r.start >= amount.end && r.end === guard.targetEnd)) return false;
+          !(s.head.schedule?.sourceRanges?.some(r => r.start >= amount.end && r.end === guard.targetEnd) ||
+            s.head.route?.code === first.synsem.head.route?.code && s.head.route?.sourceRange &&
+            s.head.route.sourceRange.start >= amount.end && s.head.route.sourceRange.end === guard.targetEnd)) return false;
     }
     prior = amount;
   }
@@ -16999,21 +17002,26 @@ function soleGuardLeaf(starts: GuardLexicon, start: number): HpsgSign | undefine
 /** A route spelling may absorb a terminal delimiter. If both entries carry
  * exactly the same code and text, only the shorter one leaves the independently
  * signed link available between two complete guarded administrations. */
-function routeBeforeIndependentLink(starts: GuardLexicon, start: number): HpsgSign | undefined {
+function routeBeforeIndependentLink(starts: GuardLexicon, start: number, code?: string): HpsgSign | undefined {
   const entries = starts[start];
-  if (entries?.length !== 2) return;
-  const a = entries[0].sign, b = entries[1].sign;
+  if (entries?.length !== 2 && !(code && entries?.length === 3)) return;
+  const routes = entries.length === 2 ? entries : entries.filter(e => e.sign?.type === "route-sign");
+  const a = routes[0]?.sign, b = routes[1]?.sign;
   if (!a || !b || a.type !== "route-sign" || b.type !== "route-sign") return;
   const short = a.span.end < b.span.end ? a : b, long = short === a ? b : a;
   const route = short.synsem.head.route, outer = long.synsem.head.route;
-  const link = soleGuardLeaf(starts, short.span.end);
+  if (routes !== entries && (!code || scalarRouteAt(starts, start, code, long) !== short)) return;
+  const links = starts[short.span.end];
+  const link = soleGuardLeaf(starts, short.span.end) ?? (code && guardedConjunction(starts, short.span.end)
+    ? links?.find(e => e.sign?.type === "connector-sign")?.sign : undefined);
   if (!route?.code || !outer || !route.sourceRange || !outer.sourceRange ||
       route.code !== outer.code || route.text !== outer.text ||
       !onlyDefinedFields(route, ["code", "text", "sourceRange"]) || !onlyDefinedFields(outer, ["code", "text", "sourceRange"]) ||
       scalarFields(long) !== ScalarField.Route || route.sourceRange.start !== outer.sourceRange.start ||
       route.sourceRange.end !== short.tokens[short.tokens.length - 1].sourceEnd ||
       outer.sourceRange.end !== long.tokens[long.tokens.length - 1].sourceEnd ||
-      !link || marker(link)?.kind !== "independent" || long.span.end !== link.span.end) return;
+      !link || marker(link)?.kind !== "independent" && !(code && implicitCoordinationDelimiter(link)) ||
+      long.span.end !== link.span.end) return;
   return short;
 }
 
@@ -18446,11 +18454,20 @@ export function scalarCountAt(context: HpsgClauseContext, starts: ScalarLexicon,
       !adjacent.combine(context, first, second)) return full;
 }
 
-/** A measured Method already selects its route. An open modifier without a
- * nominal selector cannot detach a matching anatomical noun, while a second
- * complete lexical route, independent Site head, or wider sign stays live. */
-function scalarRouteAt(starts: ScalarLexicon, start: number, routeCode: string): HpsgSign | undefined {
-  const entries = starts[start]!;
+/** Only a route agreeing with the selected Method can exhaust
+ * an overlapping anatomical nominal. */
+export function selectedRouteDaughter(starts: ScalarLexicon, start: number, code?: string) {
+  if (!code || !starts[start]?.length) return;
+  const route = soleGuardLeaf(starts, start) ?? scalarRouteAt(starts, start, code) ??
+    routeBeforeIndependentLink(starts, start, code);
+  if (route && scalarFields(route) === ScalarField.Route && route.synsem.head.route?.code === code &&
+      route.synsem.head.route.sourceRange && !route.synsem.head.route.attachmentClass) return route;
+}
+
+/** An open modifier without a nominal selector cannot detach a matching
+ * anatomical noun. A complete competing Site or Route stays live. */
+function scalarRouteAt(starts: ScalarLexicon, start: number, routeCode: string, outer?: HpsgSign): HpsgSign | undefined {
+  const entries = outer ? starts[start]!.filter(e => e.sign !== outer) : starts[start]!;
   if (entries.length !== 2) return;
   const a = entries[0].sign, b = entries[1].sign;
   const route = a?.type === "route-sign" ? a : b, other = route === a ? b : a;

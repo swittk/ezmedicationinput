@@ -2742,8 +2742,14 @@ export function selectCoordinatedAdministrationComplements(
     !connective.synsem.cont.coordinationMarker.implicit &&
     second.head.dose?.unit && !second.head.dose.defaulted && !second.valence.instructionActions?.length &&
     second.valence.temporal?.doseRanges?.length === 1 && second.valence.temporal.doseRanges[0].start >= link.end;
-  // Only this same-head path can refine an owner without discharging an argument.
-  if (!sameHead) {
+  // The first Event can have discharged the entire provisional Object
+  // before coordination. In that case the original Action span still
+  // reaches across the second Amount. Require full coverage below.
+  const priorObject = separateDose && owner.args.length === 1 && owner.args[0] === binding.argument &&
+    owner.span.end > link.end && origin.args.some(a => a.role === AdviceArgumentRole.Object &&
+      a.span?.start === binding.argument.span?.start && a.span?.end === owner.span.end &&
+      !a.quantity && unannotatedCoordinatedArgument(a));
+  if (!sameHead && !priorObject) {
     let candidate = false;
     for (const argument of owner.args) {
       if (separateDose && argument.role === AdviceArgumentRole.Time && argument.span && argument.span.start >= link.end ||
@@ -2784,6 +2790,9 @@ export function selectCoordinatedAdministrationComplements(
   const rightRanges: TextRange[] = [];
   if (rightAmount) rightRanges.push(rightAmount);
   else for (const range of second.valence.temporal?.doseRanges ?? []) rightRanges.push(range);
+  const route = second.head.route;
+  const explicitRoute = separateDose && route?.code && route.code === first.head.route?.code &&
+    route.sourceRange && route.sourceRange.start >= link.end ? route.sourceRange : undefined;
   const secondClocks = second.valence.temporal?.clocks;
   if (secondClocks) for (let i = 0; i < secondClocks.length; i++) rightRanges.push(secondClocks[i].sourceRange);
   for (let i = 0; i < rightEvents.length; i++) rightRanges.push(rightEvents[i].source);
@@ -2826,6 +2835,11 @@ export function selectCoordinatedAdministrationComplements(
   const ranges: TextRange[] = [];
   for (let i = 0; i < clocks.length; i++) ranges.push(clocks[i].sourceRange);
   for (let i = 0; i < events.length; i++) ranges.push(events[i].source);
+  if (explicitRoute && ownAmount) {
+    ranges.push(ownAmount, explicitRoute);
+    for (const range of first.head.route?.sourceRanges ?? [])
+      if (range.start >= ownAmount.end && range.end <= link.start) ranges.push(range);
+  }
   ranges.push(link);
   for (let i = 0; i < rightRanges.length; i++) ranges.push(rightRanges[i]);
   if (rightSite && rightSite.start >= link.end) ranges.push(rightSite);
@@ -2859,6 +2873,7 @@ export function selectCoordinatedAdministrationComplements(
           // every field of that very same argument.
           (unannotatedCoordinatedArgument(argument) || equalStructuredValues(time, argument))))) {
       const coverage = rightRanges.slice();
+      if (explicitRoute) coverage.push(explicitRoute);
       for (const manner of second.valence.instructionManners ?? []) {
         if (manner.argument.span && selectedActionOrigin(manner.frame) === origin)
           coverage.push(manner.argument.span);
@@ -2930,14 +2945,17 @@ export function selectCoordinatedAdministrationComplements(
     if ((relationChoice || overlapsTime) && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, ranges))
       discharged.push(argument);
   }
-  if (!discharged.length && owner === originalOwner) return undefined;
+  const covered = priorObject && ownAmount && explicitRoute && events.length && rightEvents.length &&
+    coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
+      { start: ownAmount.start, end: owner.span.end }, ranges);
+  if (!discharged.length && owner === originalOwner && !covered) return undefined;
   let selectedSite: TextRange | undefined;
   for (let i = 0; i < discharged.length; i++) {
     if (coordinatedSiteNominal(discharged[i], Boolean(siteCoordination), ownSite, link, coordinatedAmount,
         locativeGovernor, left, connective, right, ownAmount, rightSite)) { selectedSite = ownSite; break; }
   }
   let frame = owner;
-  if (discharged.length) {
+  if (discharged.length || covered) {
     const toDrop: AdviceArgument[] = [];
     for (let i = 0; i < owner.args.length; i++) {
       const argument = owner.args[i];
