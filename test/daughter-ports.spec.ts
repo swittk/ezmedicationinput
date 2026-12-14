@@ -294,3 +294,27 @@ it("retains full observed states when zero is an emitted primary key", () => {
   expect(index.operands([a, b], false)).toHaveLength(2);
   expect(index.admits(a.sign, b.sign)).toBe(true);
 });
+
+it("does not promote a port witness beyond the licensed original prefix", () => {
+  for (const onLeft of [false, true]) {
+    const index = new DaughterRelationIndex<Proof>(plan());
+    const a = proof("old"), b = proof("later alias");
+    const rank = proof("older independent rank", 2);
+    const wrong = proof("wrong split", 1, false, onLeft ? 2 : 0);
+    const row = [wrong, a, rank, b, wrong];
+    const fixed = proof("fixed", 1, false, onLeft ? 2 : 0);
+    function read(end: number) {
+      const result: string[] = [];
+      index.select(fixed.sign, onLeft, row, (group, count) => {
+        for (let i = 0; i < count; i++) result.push(group[i].name);
+      }, end);
+      return result;
+    }
+    expect(read(row.length)).toEqual(["old", "older independent rank"]);
+    expect(read(2)).toEqual(["old"]);
+    retire(a);
+    expect(read(2)).toEqual([]);
+    expect(read(3)).toEqual(["older independent rank"]);
+    expect(read(4)).toEqual(["older independent rank", "later alias"]);
+  }
+});

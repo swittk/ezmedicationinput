@@ -279,6 +279,10 @@ export function overlapKeys(term: Term, _left: boolean, emit: (key: Term) => voi
 interface Group<T> {
   terms: Binding;
   entries: T[];
+  /** Original source range and its discontinuities. Contiguous groups
+   * need no position array; projected tuples have no source position. */
+  sourceStart?: number;
+  sourceGaps?: { source: number; at: number }[];
   order: number;
   seen: number;
 }
@@ -289,7 +293,7 @@ interface TupleIndex<T> {
   size: number;
   // A support replacement stays in the same relation leaf. The tuple
   // and its accepted or rejected status belong to the exposed port.
-  leaves?: WeakMap<object, T[]>;
+  leaves?: WeakMap<object, Group<T>>;
   root: Prefix<T>;
 }
 interface Boundary<T> extends TupleIndex<T> {
@@ -341,7 +345,8 @@ function sameBinding<T>(posting: Posting<T>, demand: Binding): boolean {
 
 /** Partition once by the observed tuple, independently of the order of
  * demands. Every live occurrence belongs to just one leaf per boundary. */
-function append<T>(posting: TupleIndex<T>, terms: Binding, entry: T, port?: object): Group<T> | undefined {
+function append<T>(posting: TupleIndex<T>, terms: Binding, entry: T,
+  port?: object, position?: number): Group<T> | undefined {
   let prefix = posting.root;
   const last = terms.length - 1;
   for (let i = 0; i < last; i++) {
@@ -352,11 +357,11 @@ function append<T>(posting: TupleIndex<T>, terms: Binding, entry: T, port?: obje
   }
   const key = terms[last];
   const existing = prefix.get(key) as Group<T> | undefined;
-  const entries = existing?.entries ?? [];
-  entries.push(entry);
-  if (port) (posting.leaves ??= new WeakMap()).set(port, entries);
+  const group = existing ?? { terms, entries: [], order: posting.size++, seen: 0 };
+  group.entries.push(entry);
+  if (position !== undefined) recordSourcePosition(group, position);
+  if (port) (posting.leaves ??= new WeakMap()).set(port, group);
   if (existing) return;
-  const group = { terms, entries, order: posting.size++, seen: 0 };
   prefix.set(key, group);
   return group;
 }
@@ -461,10 +466,14 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
   // Retirement publishes a fresh ordered view for subsequent readers.
   // Earlier obligations keep their original immutable prefixes.
   operands(entries: T[], left: boolean): T[] {
+    return this.operandRow(entries, left, entries.length).read();
+  }
+
+  private operandRow(entries: T[], left: boolean, through: number): PortRow<T> {
     const rows = this.rows[left ? 0 : 1];
     let row = rows.get(entries);
     if (!row) rows.set(entries, row = new PortRow<T>());
-    while (row.through < entries.length) {
+    while (row.through < through) {
       const at = row.through++, entry = entries[at];
       if (!active(entry)) continue;
       const state = this.factor(entry, left, row);
@@ -472,7 +481,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       row.order.set(entry, at);
       if (state.current() === entry) row.expose(entry, state);
     }
-    return row.read();
+    return row;
   }
 
   // Port publication needs only the necessary primary incidence. Fill
@@ -737,13 +746,19 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     return result.sort((a, b) => a.order - b.order);
   }
 
-  select(sign: HpsgSign, neighborsOnLeft: boolean, entries: T[], deliver: (group: T[]) => void): void {
+  /** Delivers original posting groups and their licensed prefix lengths.
+   * through is an exclusive index in the original append-only source. */
+  select(sign: HpsgSign, neighborsOnLeft: boolean, entries: T[],
+    deliver: (group: T[], licensedThrough: number) => void, through = entries.length): void {
+    if (through < 0 || through > entries.length || !Number.isInteger(through))
+      throw new RangeError("Invalid daughter source prefix");
+    if (!through) return;
     // A bound pair needs no posting state. This is also the interface
     // used when the forest has already selected both daughters.
     if (entries.length === 1) {
       if (!active(entries[0])) return;
       const other = entries[0].sign;
-      if (other && (neighborsOnLeft ? this.admits(other, sign) : this.admits(sign, other))) deliver(entries);
+      if (other && (neighborsOnLeft ? this.admits(other, sign) : this.admits(sign, other))) deliver(entries, 1);
       return;
     }
     // Key the index by the append-only source boundary. Replacing one
@@ -755,17 +770,18 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       row = { through: 0, size: 0, root: new Map() };
       postings.set(entries, row);
     }
-    while (row.through < entries.length) {
-      const entry = entries[row.through++], neighbor = entry.sign;
+    while (row.through < through) {
+      const position = row.through++, entry = entries[position], neighbor = entry.sign;
       if (!neighbor || !active(entry)) continue;
       const port = this.ports && this.port(neighbor, neighborsOnLeft);
       const leaf = port && row.leaves?.get(port);
       if (leaf) {
-        leaf.push(entry);
+        leaf.entries.push(entry);
+        recordSourcePosition(leaf, position);
         continue;
       }
       const binding = this.project(neighbor, neighborsOnLeft);
-      const group = append(row, binding, entry, port);
+      const group = append(row, binding, entry, port, position);
       if (!group) continue;
       let posting = row.first, shape: string | undefined;
       if (posting && !sameColumns(binding, posting.groups[0].terms)) {
@@ -797,13 +813,51 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     if (!matched.length) return;
     // Preserve insertion order across interleaved groups only after
     // every distinct tuple has passed the construction's equations.
-    const emit = (source: T[]) => {
-      const visible = this.ports ? this.operands(source, neighborsOnLeft) : source;
-      if (visible.length) deliver(visible);
+    const emit = (source: T[], end: number) => {
+      if (!end) return;
+      if (!this.ports) { deliver(source, end); return; }
+      const indexed = this.operandRow(source, neighborsOnLeft, end);
+      const visible = indexed.read();
+      const count = indexed.through === end ? visible.length :
+        postingPrefix(visible, end, entry => indexed.order.get(entry)!);
+      if (count) deliver(visible, count);
     };
-    if (matched.length === row.size) emit(entries);
-    else for (const group of matched) emit(group.entries);
+    if (matched.length === row.size) emit(entries, through);
+    else for (const group of matched) {
+      const end = through === row.through ? group.entries.length : groupPrefix(group, through);
+      if (!end) break;
+      emit(group.entries, end);
+    }
   }
+}
+
+function recordSourcePosition<T>(group: Group<T>, source: number): void {
+  const at = group.entries.length - 1;
+  if (at === 0) { group.sourceStart = source; return; }
+  const gaps = group.sourceGaps, last = gaps?.[gaps.length - 1];
+  const expected = last ? last.source + at - last.at : group.sourceStart! + at;
+  if (source !== expected) (group.sourceGaps ??= []).push({ source, at });
+}
+
+function groupPrefix<T>(group: Group<T>, through: number): number {
+  const start = group.sourceStart!;
+  if (through <= start) return 0;
+  const gaps = group.sourceGaps;
+  if (!gaps) return Math.min(group.entries.length, through - start);
+  const cut = postingPrefix(gaps, through, gap => gap.source);
+  const last = gaps[cut - 1];
+  const end = gaps[cut]?.at ?? group.entries.length;
+  return Math.min(end, last ? last.at + through - last.source : through - start);
+}
+
+function postingPrefix<T>(ordered: readonly T[], through: number, position: (item: T) => number): number {
+  let low = 0, high = ordered.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (position(ordered[mid]) < through) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 interface ChoiceSet {

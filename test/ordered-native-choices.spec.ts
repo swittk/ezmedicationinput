@@ -243,3 +243,118 @@ it("visits only declared source-edge keys across sparse requests, without changi
   const foreign = { ...root.edges[14] };
   expect(() => read([root], [domain(true, foreign)]).take()).toThrow(TypeError);
 });
+
+it("enforces intrinsic paired edge restrictions even when the requested root is unrestricted", () => {
+  const a = leaf([atom(1), atom(1), atom(1)]), b = leaf([atom(2), atom(2), atom(2)]);
+  const root = join(a, b, 0), [first] = root.edges;
+  const second: Edge = { left: a, right: b, ordinal: 0 };
+  const empty: Edge = { left: a, right: b, ordinal: 0 };
+  root.edges.push(second, empty);
+  const restricted = new Map<Edge, readonly Partial<NativeDerivationArm<Node, Edge>>[]>([
+    [first, [
+      { left: choices(a, 2), right: choices(b, 0) },
+      { left: choices(a, 0), right: choices(b, 2) }
+    ]],
+    [second, [{ left: choices(a, 2), right: choices(b, 2) }]],
+    [empty, []]
+  ]);
+  const opened: Array<[Node, number]> = [];
+  const read = nativeDerivationReader<Node, Edge>({
+    ...source,
+    leaf(node) { if (node.orders) throw Error("expanded unrestricted leaf"); return undefined; },
+    originalEdgeDomains: edge => restricted.get(edge),
+    nativeOrder(node, index) {
+      opened.push([node, index]);
+      return node.orders?.[index];
+    }
+  });
+  const actual = collect(read([root]));
+  expect(actual.map(proof => [proof.left?.leafChoice, proof.right?.leafChoice]))
+    .toEqual([[0, 2], [2, 0], [2, 2]]);
+  expect(actual.map(proof => proof.edge)).toEqual([first, first, second]);
+  expect(opened.every(([, index]) => index === 0 || index === 2)).toBe(true);
+  expect(actual.every(proof => proof.node === root && compareAgendaOrder(proof.order, actual[0].order) === 0)).toBe(true);
+});
+
+it("retains the unfiltered side of an original edge, including below an ordinary root", () => {
+  const a = leaf([atom(0), atom(1), atom(2)]), b = leaf([atom(5), atom(6)]);
+  const child = join(a, b, 0), [intrinsicEdge] = child.edges;
+  const tail = leaf([atom(9)]);
+  const root = join(child, tail, 3);
+  const visits: Array<[Node, number]> = [];
+  const read = nativeDerivationReader<Node, Edge>({
+    ...source,
+    originalEdgeDomains: edge => edge === intrinsicEdge ? [{ left: choices(a, 2) }] : undefined,
+    nativeOrder(node, index) {
+      visits.push([node, index]);
+      return node.orders?.[index];
+    }
+  });
+  const proofs = collect(read([root]));
+  expect(proofs.map(proof => [proof.left?.left?.leafChoice, proof.left?.right?.leafChoice])).toEqual([[2, 0], [2, 1]]);
+  expect(visits).toEqual([[a, 2]]);
+  expect(proofs.every(proof => proof.edge === root.edges[0] && proof.left?.edge === intrinsicEdge)).toBe(true);
+});
+
+it("retains native choice identity across distinct overlapping immutable domains", () => {
+  const left = leaf(Array.from({length: 64}, (_, index) => atom(index)));
+  const right = leaf([atom(100), atom(100)]);
+  const target = join(left, right, 7), edge = target.edges[0];
+  const reads = new Map<Node, number>();
+  const reader = nativeDerivationReader<Node, Edge>({
+    ...source,
+    leaf() { throw Error("scanned the whole native source"); },
+    nativeOrder(node, index) {
+      reads.set(node, (reads.get(node) ?? 0) + 1);
+      return node.orders?.[index];
+    },
+    edgePosition: () => 0
+  });
+  let sharedLeft: NativeDerivation<Node, Edge> | undefined;
+  let sharedRight: NativeDerivation<Node, Edge> | undefined;
+  let allSame = true;
+  for (let i = 1; i < 64; i++) {
+    const leftDomain = choices(left, i, 0), rightDomain = choices(right, i % 2, 1 - i % 2);
+    const domain = support(target, new Map([[edge, [{left: leftDomain, right: rightDomain}]]]));
+    const proofs = collect(reader([target], [domain]));
+    expect(proofs.map(p => [p.left!.leafChoice, p.right!.leafChoice])).toEqual([[0,0],[0,1],[i,0],[i,1]]);
+    expect(proofs.every(p => p.edge === edge && p.left!.node === left && p.right!.node === right)).toBe(true);
+    sharedLeft ??= proofs[0].left;
+    sharedRight ??= proofs[0].right;
+    allSame = allSame && proofs[0].left === sharedLeft && proofs[0].right === sharedRight;
+  }
+  expect([reads.get(left), reads.get(right)]).toEqual([64, 2]);
+  expect(allSame).toBe(true);
+  // New reader (source revision) must not keep the old payload reference.
+  const revised = nativeDerivationReader(source);
+  left.orders = [atom(77)];
+  expect(revised([left]).take()?.order).toBe(left.orders[0]);
+});
+
+it("keeps old cuts exact when one canonical query scope gains original support", () => {
+  const a = leaf([atom(1), atom(1)]), b = leaf([atom(3), atom(3)]);
+  const root = join(a, b, 7), [edge] = root.edges;
+  const scope = {}, leftScope = {}, right = choices(b, 1);
+  const leftBefore: Domain = {...choices(a, 0), scope: leftScope};
+  const leftAfter: Domain = {...choices(a, 0, 1), scope: leftScope};
+  let reads = 0;
+  const cut = (left: Domain): Domain => ({
+    node: root, scope, leafChoices: () => [],
+    *daughters(candidate) {
+      reads++;
+      if (candidate === edge) yield {left, right};
+    }
+  });
+  const before = cut(leftBefore), after = cut(leftAfter);
+  const read = nativeDerivationReader<Node, Edge>({
+    ...source, nativeOrder: (node, index) => node.orders?.[index],
+  });
+  const saved = read([root], [before]), first = saved.peek();
+  const updated = collect(read([root], [after]));
+  expect(updated.map(p => [p.left!.leafChoice, p.right!.leafChoice])).toEqual([[0,1],[1,1]]);
+  expect(collect(saved)).toEqual([first]);
+  expect(collect(read([root], [before]))[0]).toBe(first);
+  expect(updated[0].left).toBe(first?.left);
+  expect(updated[0].right).toBe(first?.right);
+  expect(reads).toBe(2);
+});

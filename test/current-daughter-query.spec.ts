@@ -41,7 +41,7 @@ function fixture() {
     for (let proof = read.take(); proof; proof = read.take()) result.push(proof);
     return result;
   }
-  return { leaf, join, proofs };
+  return { leaf, join, proofs, orders };
 }
 function view(parity = false, changed?: Parameters<typeof constraintCurrentQuery>[1]) {
   let transfers = 0;
@@ -179,6 +179,24 @@ it("reopens an empty cross-query intersection on its actual new joint support", 
   const second = view();
   second.query.classify = current => ({ key: String((Number(current.sign!.synsem.head.dose!.value) >> 1) & 1) });
   expect(second.relation.rows(parent).rows.map(row => row.active?.key)).toEqual(["0"]);
+  // One unchanged outer edge depends on the same initially empty inner
+  // conjunction. New support must wake that edge without rescanning its peers.
+  const wrapped = f.join(source, f.leaf(2, [0]));
+  const requiredWrapped = first.relation.rows(wrapped).keys.get("0")!;
+  const outer = f.join(wrapped, f.leaf(3, [0]));
+  outer.edges[0].leftQuery = requiredWrapped;
+  expect(second.relation.rows(outer).rows.map(row => row.active?.key)).toEqual(["0"]);
+  const failedVisits = second.relation.stats.jointEdgeVisits;
+  for (let i = 1; i <= 32; i++) {
+    const disjoint = f.join(f.leaf(0, [4 * i + (i % 2 ? 0 : 3)]), zero).edges[0];
+    disjoint.mother = source; source.edges.push(disjoint);
+    first.relation.sourceEdge(source); second.relation.sourceEdge(source);
+    expect(second.relation.rows(parent).rows.map(row => row.active?.key)).toEqual(["0"]);
+    expect(second.relation.rows(outer).rows.map(row => row.active?.key)).toEqual(["0"]);
+    if ((i & (i - 1)) === 0)
+      expect(second.relation.stats.jointEdgeVisits - failedVisits).toBeLessThanOrEqual(2 * i + 4);
+  }
+  expect(second.relation.stats.jointEdgeVisits - failedVisits).toBeLessThanOrEqual(68);
   const added = f.join(f.leaf(0, [2]), zero).edges[0];
   added.mother = source; source.edges.push(added);
   first.relation.sourceEdge(source);
@@ -191,6 +209,11 @@ it("reopens an empty cross-query intersection on its actual new joint support", 
   expect(selected).toHaveLength(1);
   expect(selected[0].left!.edge).toBe(added);
   expect(second.relation.selected(newRow, selected[0])).toBeDefined();
+  const outerRows = second.relation.rows(outer);
+  expect(outerRows.rows.map(row => row.active?.key).sort()).toEqual(["0", "1"]);
+  const outerSelected = f.proofs(outer).filter(proof => second.relation.accepts(outerRows.keys.get("1")!, proof));
+  expect(outerSelected).toHaveLength(1);
+  expect(outerSelected[0].left!.left!.edge).toBe(added);
 });
 
 
@@ -199,7 +222,7 @@ it("exposes paired child domains rather than independent masks", () => {
   const q = view(true), row = q.relation.rows(parent).keys.get("0")!;
   const domain = q.relation.domain([row]);
   expect(domain.node).toBe(parent);
-  const pairs = domain.daughters(parent.edges[0]);
+  const pairs = Array.from(domain.daughters(parent.edges[0]));
   expect(pairs.map(pair => [pair.left.leafChoices(), pair.right.leafChoices()])).toEqual([
     [[0], [0]], [[1], [1]]
   ]);
@@ -213,17 +236,99 @@ it("revises only affected domain snapshots while an open old snapshot stays exac
   const f = fixture(), a = f.leaf(0, [2]), b = f.leaf(1, [4]);
   const source = f.join(a, b), tail = f.leaf(2, [6]), parent = f.join(source, tail);
   const q = view(), row = q.relation.rows(parent).rows[0];
-  const old = q.relation.domain([row]), oldPair = old.daughters(parent.edges[0])[0];
+  const old = q.relation.domain([row]), oldPair = Array.from(old.daughters(parent.edges[0]))[0];
   expect(q.relation.domain([row])).toBe(old);
   const added = f.join(f.leaf(0, [8]), b).edges[0];
   added.mother = source; source.edges.push(added);
   q.relation.sourceEdge(source);
-  const next = q.relation.domain([row]), nextPair = next.daughters(parent.edges[0])[0];
+  const next = q.relation.domain([row]), nextPair = Array.from(next.daughters(parent.edges[0]))[0];
   expect(next).not.toBe(old);
+  expect(next.scope).toBe(old.scope);
+  expect(nextPair.left.scope).toBe(oldPair.left.scope);
+  expect(nextPair.left.scope).not.toBe(nextPair.right.scope);
   expect(nextPair.left).not.toBe(oldPair.left);
   expect(nextPair.right).toBe(oldPair.right);
-  expect(oldPair.left.daughters(added)).toHaveLength(0);
-  expect(nextPair.left.daughters(added)).toHaveLength(1);
-  expect(nextPair.left.daughters(source.edges[0])[0].right).toBe(oldPair.left.daughters(source.edges[0])[0].right);
+  expect(Array.from(oldPair.left.daughters(added))).toHaveLength(0);
+  expect(Array.from(nextPair.left.daughters(added))).toHaveLength(1);
+  expect(Array.from(nextPair.left.daughters(source.edges[0]))[0].right).toBe(Array.from(oldPair.left.daughters(source.edges[0]))[0].right);
   expect(q.relation.stats.pairs).toBe(2);
+  const priorPairs = q.relation.stats.domainPairs, priorEdges = q.relation.stats.domainEdgeVisits;
+  for (let i = 0; i < 32; i++) {
+    const edge = f.join(f.leaf(0, [20 + i]), b).edges[0];
+    edge.mother = source; source.edges.push(edge);
+    q.relation.sourceEdge(source);
+    const current = q.relation.domain([row]);
+    expect(Array.from(current.daughters(parent.edges[0]))[0].right).toBe(oldPair.right);
+    expect(Array.from(oldPair.left.daughters(edge))).toHaveLength(0);
+    expect(current.scope).toBe(old.scope);
+    if (((i + 1) & i) === 0) {
+      expect(q.relation.stats.domainPairs - priorPairs).toBeLessThanOrEqual(2 * (i + 1));
+      expect(q.relation.stats.domainEdgeVisits - priorEdges).toBeLessThanOrEqual(2 * (i + 1));
+    }
+  }
+  expect(q.relation.stats.domainPairs - priorPairs).toBeLessThanOrEqual(64);
+  expect(q.relation.stats.domainEdgeVisits - priorEdges).toBeLessThanOrEqual(64);
+  expect(Array.from(oldPair.left.originalEdges())).toEqual([source.edges[0]]);
+  expect(q.relation.stats.pairs).toBe(2);
+});
+
+it("adds distinct query arms to one original edge without replaying its pair prefix", () => {
+  const f = fixture();
+  const b = f.leaf(1, [99]), tail = f.leaf(2, [100]);
+  const growing = f.join(f.leaf(0, [0]), b), parent = f.join(growing, tail);
+  const edge = parent.edges[0];
+  edge.active = { key: "collapse" };
+  const query: HpsgCurrentDaughterQuery<Current> = {
+    operation: {},
+    native: sign => ({sign}),
+    classify: current => ({key: String(current.sign!.synsem.head.dose!.value)}),
+    compose: (_source, active, left) => ({key: active.key === "collapse" ? "result" : left.key}),
+    transfer: (_source, _active, left, right) => ({left, right}),
+    project: (_source, _active, current) => current
+  };
+  const q = constraintCurrentQuery({currentQuery: query} as unknown as CompiledDaughterPlan);
+  const row = q.rows(parent).keys.get("result")!;
+  const first = q.domain([row]), original = Array.from(first.daughters(edge))[0], before = q.stats.domainArmVisits;
+  const native = nativeDerivationReader<ConstraintNode, ConstraintEdge>({
+    leaf: node => node.nativeChoices?.map(sign => f.orders.get(sign)!),
+    nativeOrder: (node, index) => {
+      const sign = node.nativeChoices?.[index] ?? node.leaf;
+      return sign && f.orders.get(sign);
+    },
+    daughters: node => node.edges,
+    edgePosition: (node, original) => node.edges.indexOf(original),
+    ruleIndex: () => 0
+  });
+  const oldCursor = native([parent], [first]);
+  const exactFirst = oldCursor.peek();
+  let final = first;
+  const observed: number[] = [];
+  for (let i = 1; i <= 32; i++) {
+    const next = f.join(f.leaf(0, [i]), b).edges[0];
+    next.mother = growing; growing.edges.push(next); q.sourceEdge(growing);
+    const outputBefore = q.stats.domainOutputPairs;
+    const latest = final = q.domain([row]), iterator = latest.daughters(edge);
+    expect(q.stats.domainOutputPairs).toBe(outputBefore);
+    const arms = Array.from(iterator);
+    expect(q.stats.domainOutputPairs - outputBefore).toBe(i + 1);
+    expect(latest.scope).toBe(first.scope);
+    expect(arms.length).toBe(i + 1);
+    expect(arms[0]).toBe(original);
+    expect(Array.from(first.daughters(edge))).toEqual([original]);
+    expect(Array.from(arms[i].left.daughters(next))).toHaveLength(1);
+    if ((i & (i - 1)) === 0) observed.push(q.stats.domainArmVisits - before);
+  }
+  expect(observed).toEqual([2,4,8,16,32,64]);
+  const actual = native([parent], [final]), seen = new Set<ConstraintEdge>();
+  for (let result = actual.take(); result; result = actual.take()) {
+    expect(result.edge).toBe(edge);
+    expect(result.right?.node).toBe(tail);
+    expect(result.left?.edge).toBeDefined();
+    seen.add(result.left!.edge!);
+  }
+  expect(seen.size).toBe(33);
+  expect(Array.from(seen)).toEqual(expect.arrayContaining(growing.edges));
+  expect(oldCursor.take()).toBe(exactFirst);
+  expect(exactFirst?.left?.edge).toBe(growing.edges[0]);
+  expect(oldCursor.take()).toBeUndefined();
 });

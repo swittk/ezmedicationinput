@@ -1,6 +1,6 @@
 import type { AdviceFrame, FhirCoding, TextRange } from "../types";
 import type { HpsgInstructionFeature } from "./signature";
-import { foldPhaseRow, phasePrefixes } from "./source-history";
+import { JoinedVector, foldPhaseRow, phasePrefixes } from "./source-history";
 
 /** A positive lexical span is the sole disjointness witness when
  * either instruction has no selected frames. */
@@ -36,6 +36,7 @@ export function sameInstructionSourceOccurrence(
 // mergeInstructions. Preserve the actual row order and the full extent of
 // each row, including several nested or differently ordered frames.
 const orderedRowSpans = new WeakMap<object, TextRange | false>();
+const joinedRowSources = new WeakMap<HpsgInstructionFeature[], JoinedVector<HpsgInstructionFeature>>();
 
 function appendRowSpan(prior: TextRange | false | undefined, row: HpsgInstructionFeature): TextRange | false {
   if (prior === false || !row.frames?.length) return false;
@@ -62,7 +63,19 @@ export function joinDisjointInstructionSources(
   const rows = left.concat(right);
   orderedRowSpans.set(rows, { start: first.start, end: second.end });
   phasePrefixes.set(rows, left);
+  joinedRowSources.set(rows, new JoinedVector(left, right));
   return rows;
+}
+
+/** The constructor retained every original positive-framed row from this
+ * exact pair. A later unchanged-row consumer need not search them again. */
+export function instructionRowsFromSources(
+  rows: HpsgInstructionFeature[],
+  left: HpsgInstructionFeature[] | undefined,
+  right: HpsgInstructionFeature[] | undefined
+): boolean {
+  const source = joinedRowSources.get(rows);
+  return !!source && source.left === left && source.right === right;
 }
 
 interface InstructionOccurrence {

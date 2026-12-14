@@ -1,3 +1,4 @@
+import { instructionRowsFromSources } from "./instruction-occurrences";
 import { equalStructuredValues } from "../stable-structure";
 import { selectsWithholdingTime } from "./withholding-source";
 import { internalPreparationCadence, isCadenceArgument } from "./cadence-argument";
@@ -1877,6 +1878,8 @@ function completeSelectedDirectiveRows(
   const original = selected.valence.instructions, actions = selected.valence.instructionActions;
   if (!original?.length || !actions?.length) return selected;
   const rows = completedPreparationRows(selected, actions, original, locale);
+  if (rows === original && !changedArguments &&
+      instructionRowsFromSources(rows, left?.valence.instructions, right?.valence.instructions)) return selected;
   let result: CanonicalAdditionalInstructionExpr[] | undefined = rows === original ? undefined : [];
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index], frames = row.frames;

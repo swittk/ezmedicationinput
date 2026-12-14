@@ -168,7 +168,7 @@ export interface ConstraintQueryRow {
   readonly query: NonNullable<CompiledDaughterPlan["currentQuery"]>;
   readonly native: Map<number, object | null>;
   readonly arms: Map<ConstraintEdge, ConstraintQueryArm[]>;
-  supportReaders?: Set<() => void>;
+  supportReaders?: Set<(edge?: ConstraintEdge) => void>;
 }
 export interface ConstraintQueryArm {
   readonly edge: ConstraintEdge;
@@ -179,20 +179,46 @@ export interface ConstraintQueryArm {
  * Each child pair is correlated and retains the original producing edge. */
 export interface ConstraintQueryDomain {
   readonly node: ConstraintNode;
+  /** Existing original-node/query-conjunction slot, stable across snapshots. */
+  readonly scope: object;
   leafChoices(): readonly number[];
   originalEdges(): Iterable<ConstraintEdge>;
-  daughters(edge: ConstraintEdge): readonly {
+  daughters(edge: ConstraintEdge): Iterable<{
     left: ConstraintQueryDomain; right: ConstraintQueryDomain;
-  }[];
+  }>;
+}
+interface QueryDomainPair {
+  readonly left: ConstraintQueryDomain;
+  readonly right: ConstraintQueryDomain;
+}
+interface QueryDomainEntry {
+  readonly left: QueryJointFact;
+  readonly right: QueryJointFact;
+  readonly versions: { revision: number; pair: QueryDomainPair }[];
+  readonly invalidate: () => void;
+  leftSlot?: QueryDomainSlot;
+  rightSlot?: QueryDomainSlot;
+  eligible: boolean;
+}
+interface QueryDomainBucket {
+  readonly through: number[];
+  readonly pending: Set<QueryDomainEntry>;
+  readonly pairs: Map<QueryJointFact, Map<QueryJointFact, QueryDomainEntry>>;
+  readonly entries: QueryDomainEntry[];
+  readonly cuts: { revision: number; length: number }[];
+  eligible: boolean;
 }
 interface QueryDomainSlot {
   readonly fact: QueryJointFact;
   current?: ConstraintQueryDomain;
+  native?: readonly number[];
   dirty: boolean;
-  readonly parents: Set<QueryDomainSlot>;
-  readonly children: Set<QueryDomainSlot>;
-  readonly exclusions: Set<QueryJointFact>;
-  invalidate(): void;
+  revision: number;
+  readonly pending: Set<ConstraintEdge>;
+  readonly buckets: Map<ConstraintEdge, QueryDomainBucket>;
+  readonly eligible: ConstraintEdge[];
+  readonly parents: Set<() => void>;
+  invalidate(edge?: ConstraintEdge): void;
 }
 interface QueryPartition {
   readonly node: ConstraintNode;
@@ -219,14 +245,25 @@ interface QueryPairState {
   readonly right: ConstraintQueryRow;
   delivered: boolean;
 }
+interface QueryJointPair {
+  readonly left: QueryJointFact;
+  readonly right: QueryJointFact;
+  readonly invalidate: () => void;
+}
+interface QueryJointEdge {
+  readonly through: number[];
+  readonly pending: Set<QueryJointPair>;
+  readonly pairs: Map<QueryJointFact, Map<QueryJointFact, QueryJointPair>>;
+}
 interface QueryJointFact {
   readonly rows: readonly ConstraintQueryRow[];
+  readonly compatible: boolean;
   readonly waiters: Set<QueryPairState>;
-  dependencies: ConstraintQueryRow[];
-  prerequisites: Set<QueryJointFact>;
-  readers: Set<QueryJointFact>;
-  snapshots: Set<() => void>;
-  invalidate(): void;
+  readonly pending: Set<ConstraintEdge>;
+  readonly edges: Map<ConstraintEdge, QueryJointEdge>;
+  readonly readers: Set<() => void>;
+  readonly snapshots: Set<() => void>;
+  invalidate(edge?: ConstraintEdge): void;
   valid: boolean;
   value: boolean;
 }
@@ -248,7 +285,8 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   const notifications = new Map<ConstraintQueryRow, "interface" | "support">();
   let draining = false;
   const stats = { native: 0, pairs: 0, rows: 0, arms: 0, sourceEdges: 0, witnesses: 0, transfers: 0,
-    jointFacts: 0, jointRows: 0, jointArms: 0, domainSnapshots: 0, domainPairs: 0 };
+    jointFacts: 0, jointRows: 0, jointArms: 0, jointArmVisits: 0, jointEdgeVisits: 0,
+    domainSnapshots: 0, domainPairs: 0, domainEdgeVisits: 0, domainArmVisits: 0, domainOutputPairs: 0 };
   const jointIds = new WeakMap<ConstraintQueryRow, number>();
   const jointFacts = new Map<string, QueryJointFact>();
   let nextJointId = 0;
@@ -265,23 +303,23 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   function schedule(edge: QueryEdgeState) {
     if (!edge.pending) { edge.pending = true; pending.push(edge); }
   }
-  function invalidate(initial: QueryJointFact) {
-    const affected = [initial];
-    for (let i = 0; i < affected.length; i++) {
-      const fact = affected[i];
-      if (!fact.valid || fact.value) continue;
-      fact.valid = false;
-      for (const notify of fact.snapshots) notify();
-      for (const reader of fact.readers) affected.push(reader);
-      for (const pair of fact.waiters) {
-        if (pair.delivered) continue;
-        pair.state.retry.add(pair); schedule(pair.state);
-      }
+  function invalidate(fact: QueryJointFact, edge?: ConstraintEdge) {
+    // Existence is monotone within this original immutable source epoch.
+    // Failed conjunctions retain progress on every unaffected original edge.
+    if (fact.value || !fact.compatible) return;
+    if (edge) fact.pending.add(edge);
+    if (!fact.valid) return;
+    fact.valid = false;
+    for (const notify of fact.snapshots) notify();
+    for (const notify of fact.readers) notify();
+    for (const pair of fact.waiters) {
+      if (pair.delivered) continue;
+      pair.state.retry.add(pair); schedule(pair.state);
     }
   }
-  function supportChanged(value: ConstraintQueryRow, kind: "interface" | "support") {
+  function supportChanged(value: ConstraintQueryRow, kind: "interface" | "support", edge?: ConstraintEdge) {
     if (!notifications.has(value) || kind === "interface") notifications.set(value, kind);
-    if (value.supportReaders) for (const invalidate of value.supportReaders) invalidate();
+    if (value.supportReaders) for (const invalidate of value.supportReaders) invalidate(edge);
   }
   function row(partition: QueryPartition, value: StructuralTerm | null) {
     let result = value ? partition.keys.get(value.active.key) : partition.unknown;
@@ -354,6 +392,48 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       addEdge(partition, node.edges[partition.through]);
     return partition;
   }
+  /** Each new arm tuple is visited once. The first newly appended axis
+   * separates disjoint delta rectangles; earlier axes use their old extent.
+   * Retrying a changed child conjunction is owned by its exact paired record. */
+  function newArmTuples(through: number[], rows: readonly ConstraintQueryRow[], edge: ConstraintEdge,
+    visit: (left: ConstraintQueryRow[], right: ConstraintQueryRow[]) => boolean): boolean {
+    const arms: ConstraintQueryArm[][] = [], before: number[] = [];
+    let available = true;
+    for (let i = 0; i < rows.length; i++) {
+      const values = rows[i].arms.get(edge) ?? [];
+      arms.push(values); before.push(through[i] ?? 0); through[i] = values.length;
+      if (!values.length) available = false;
+    }
+    if (!available) return false;
+    for (let pivot = 0; pivot < arms.length; pivot++) {
+      if (before[pivot] === arms[pivot].length) continue;
+      const at: number[] = [], limit: number[] = [];
+      let empty = false;
+      for (let i = 0; i < arms.length; i++) {
+        at.push(i === pivot ? before[i] : 0);
+        limit.push(i < pivot ? before[i] : arms[i].length);
+        if (at[i] === limit[i]) empty = true;
+      }
+      if (empty) continue;
+      for (;;) {
+        const left: ConstraintQueryRow[] = [], right: ConstraintQueryRow[] = [];
+        if (edge.leftQuery) left.push(edge.leftQuery);
+        if (edge.rightQuery) right.push(edge.rightQuery);
+        for (let i = 0; i < arms.length; i++) {
+          const arm = arms[i][at[i]]; left.push(arm.left); right.push(arm.right);
+        }
+        if (visit(left, right)) return true;
+        let axis = at.length - 1;
+        for (; axis >= 0; axis--) {
+          at[axis]++;
+          if (at[axis] < limit[axis]) break;
+          at[axis] = axis === pivot ? before[axis] : 0;
+        }
+        if (axis < 0) break;
+      }
+    }
+    return false;
+  }
   function joint(rows: readonly ConstraintQueryRow[]): QueryJointFact {
     const ordered: { id: number; row: ConstraintQueryRow }[] = [];
     for (const value of rows) {
@@ -368,29 +448,31 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     const key = ordered.map(value => value.id).join(",");
     let fact = jointFacts.get(key);
     if (!fact) {
-      fact = { rows: ordered.map(value => value.row), waiters: new Set(), dependencies: [],
-        prerequisites: new Set(), readers: new Set(), snapshots: new Set(), invalidate: () => invalidate(fact!),
+      const values = ordered.map(value => value.row);
+      let compatible = true;
+      for (let i = 0; i < values.length; i++) {
+        if (values[i].node !== values[0].node) compatible = false;
+        for (let j = 0; j < i; j++)
+          if (values[i].query === values[j].query) compatible = false;
+      }
+      fact = { rows: values, compatible, waiters: new Set(), pending: new Set(), edges: new Map(),
+        readers: new Set(), snapshots: new Set(), invalidate: edge => invalidate(fact!, edge),
         valid: false, value: false };
       jointFacts.set(key, fact); stats.jointFacts++;
+      if (compatible) {
+        for (const value of values) {
+          (value.supportReaders ??= new Set()).add(fact.invalidate); stats.jointRows++;
+        }
+        if (values.length > 1)
+          for (const edge of values[0].arms.keys()) fact.pending.add(edge);
+      }
     }
     if (fact.valid) return fact;
-    for (const dependency of fact.dependencies) dependency.supportReaders?.delete(fact.invalidate);
-    for (const prior of fact.prerequisites) prior.readers.delete(fact);
-    fact.dependencies = []; fact.prerequisites.clear();
-    const read = new Set<ConstraintQueryRow>();
-    function depend(value: ConstraintQueryRow) {
-      if (read.has(value)) return;
-      read.add(value); fact!.dependencies.push(value); stats.jointRows++;
-    }
-    function possible(values: readonly ConstraintQueryRow[]): boolean {
+    const values = fact.rows;
+    function possible(): boolean {
+      if (!fact!.compatible) return false;
       if (!values.length) return true;
       const source = values[0].node;
-      for (let i = 0; i < values.length; i++) {
-        if (values[i].node !== source) return false;
-        for (let j = 0; j < i; j++)
-          if (values[i] !== values[j] && values[i].query === values[j].query) return false;
-      }
-      for (const value of values) depend(value);
       // A published row has an actual native support or a previously checked
       // original joint arm. Its own nonemptiness is already inductive.
       if (values.length === 1) return values[0].native.size > 0 || values[0].arms.size > 0;
@@ -402,142 +484,162 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         }
         return false;
       }
-      // Every conjunction uses the SAME original producing edge and exact
-      // child assignments. Independent left/right membership masks lose this.
-      for (const [edge, alternatives] of values[0].arms) {
-        const choices: ConstraintQueryArm[][] = [alternatives];
-        let found = true;
-        for (let i = 1; i < values.length; i++) {
-          const arms = values[i].arms.get(edge);
-          if (!arms) { found = false; break; }
-          choices.push(arms);
+      // Original-edge and exact child-pair progress survive every false
+      // result. A new arm does not revisit the previous arm-product prefix.
+      for (const edge of fact!.pending) {
+        fact!.pending.delete(edge); stats.jointEdgeVisits++;
+        let state = fact!.edges.get(edge);
+        if (!state) {
+          state = { through: [], pending: new Set(), pairs: new Map() };
+          fact!.edges.set(edge, state);
         }
-        if (!found) continue;
-        const selected: ConstraintQueryArm[] = [];
-        function choose(at: number): boolean {
-          if (at < choices.length) {
-            for (const arm of choices[at]) {
-              selected[at] = arm;
-              if (choose(at + 1)) return true;
-            }
-            return false;
-          }
-          stats.jointArms++;
-          const left: ConstraintQueryRow[] = [], right: ConstraintQueryRow[] = [];
-          if (edge.leftQuery) left.push(edge.leftQuery);
-          if (edge.rightQuery) right.push(edge.rightQuery);
-          for (const arm of selected) { left.push(arm.left); right.push(arm.right); }
-          const leftFact = joint(left);
-          if (!leftFact.value) { fact!.prerequisites.add(leftFact); return false; }
-          const rightFact = joint(right);
-          if (!rightFact.value) { fact!.prerequisites.add(rightFact); return false; }
-          return true;
+        function possiblePair(pair: QueryJointPair): boolean {
+          pair.left.readers.delete(pair.invalidate); pair.right.readers.delete(pair.invalidate);
+          const a = joint(pair.left.rows), b = joint(pair.right.rows);
+          if (!a.value) a.readers.add(pair.invalidate);
+          if (!b.value) b.readers.add(pair.invalidate);
+          return a.value && b.value;
         }
-        if (choose(0)) return true;
+        for (const pair of state.pending) {
+          state.pending.delete(pair); stats.jointArms++;
+          if (possiblePair(pair)) return true;
+        }
+        if (newArmTuples(state.through, values, edge, (left, right) => {
+          stats.jointArms++; stats.jointArmVisits += values.length;
+          const a = joint(left), b = joint(right);
+          let rights = state!.pairs.get(a);
+          if (!rights) state!.pairs.set(a, rights = new Map());
+          let pair = rights.get(b);
+          if (pair) return false;
+          pair = { left: a, right: b, invalidate: () => {
+            state!.pending.add(pair!); fact!.invalidate(edge);
+          } };
+          rights.set(b, pair);
+          return possiblePair(pair);
+        })) return true;
       }
       return false;
     }
-    fact.value = possible(fact.rows);
+    fact.value = possible();
     fact.valid = true;
-    if (!fact.value) {
-      for (const value of fact.dependencies)
-        (value.supportReaders ??= new Set()).add(fact.invalidate);
-      for (const prior of fact.prerequisites) prior.readers.add(fact);
-    }
+    if (fact.value) fact.pending.clear();
     return fact;
   }
-  function dirtyDomain(initial: QueryDomainSlot) {
-    const affected = [initial];
-    for (let i = 0; i < affected.length; i++) {
-      const slot = affected[i];
-      if (slot.dirty) continue;
-      slot.dirty = true;
-      for (const parent of slot.parents) affected.push(parent);
-    }
+  function dirtyDomain(slot: QueryDomainSlot, edge?: ConstraintEdge) {
+    if (edge) slot.pending.add(edge);
+    if (slot.dirty) return;
+    slot.dirty = true;
+    for (const notify of slot.parents) notify();
   }
   function domainSlot(rows: readonly ConstraintQueryRow[]): QueryDomainSlot {
     const fact = joint(rows);
     let slot = domains.get(fact);
     if (!slot) {
-      slot = { fact, dirty: true, parents: new Set(), children: new Set(), exclusions: new Set(),
-        invalidate: () => dirtyDomain(slot!) };
+      slot = { fact, dirty: true, revision: 0, pending: new Set(), buckets: new Map(),
+        eligible: [], parents: new Set(), invalidate: edge => dirtyDomain(slot!, edge) };
       domains.set(fact, slot);
-      fact.snapshots.add(slot.invalidate);
-      for (const value of fact.rows) (value.supportReaders ??= new Set()).add(slot.invalidate);
+      if (fact.compatible) {
+        for (const value of fact.rows) (value.supportReaders ??= new Set()).add(slot.invalidate);
+        for (const edge of fact.rows[0].arms.keys()) slot.pending.add(edge);
+      }
     }
     return slot;
   }
   function readDomain(slot: QueryDomainSlot): ConstraintQueryDomain {
     if (!slot.dirty) return slot.current!;
-    for (const child of slot.children) child.parents.delete(slot);
-    for (const fact of slot.exclusions) fact.snapshots.delete(slot.invalidate);
-    slot.children.clear(); slot.exclusions.clear();
-    const fact = joint(slot.fact.rows), rows = fact.rows, node = rows[0].node;
-    const choices: number[] = [];
-    const pairs = new Map<ConstraintEdge, readonly { left: ConstraintQueryDomain; right: ConstraintQueryDomain }[]>();
-    if (fact.value && (node.nativeChoices || node.leaf)) {
-      for (const index of rows[0].native.keys()) {
-        let found = true;
-        for (let i = 1; i < rows.length; i++) if (!rows[i].native.has(index)) { found = false; break; }
-        if (found) choices.push(index);
+    const rows = slot.fact.rows, node = rows[0].node;
+    const revision = slot.revision + 1;
+    let changed = !slot.current;
+    if (!slot.native) {
+      const choices: number[] = [];
+      // Native bags are immutable. Their original positions are selected once.
+      if (slot.fact.compatible && (node.nativeChoices || node.leaf)) {
+        for (const index of rows[0].native.keys()) {
+          let found = true;
+          for (let i = 1; i < rows.length; i++) if (!rows[i].native.has(index)) { found = false; break; }
+          if (found) choices.push(index);
+        }
+        choices.sort((a, b) => a - b);
       }
-      // The retained identifiers are original positions, never dense aliases.
-      choices.sort((a, b) => a - b);
-    } else if (fact.value) {
-      for (const [edge, first] of rows[0].arms) {
-        const arms: ConstraintQueryArm[][] = [first];
-        let available = true;
-        for (let i = 1; i < rows.length; i++) {
-          const next = rows[i].arms.get(edge);
-          if (!next) { available = false; break; }
-          arms.push(next);
+      slot.native = Object.freeze(choices);
+    }
+    for (const edge of slot.pending) {
+      slot.pending.delete(edge); stats.domainEdgeVisits++;
+      let bucket = slot.buckets.get(edge);
+      if (!bucket) {
+        bucket = { through: [], pending: new Set(), pairs: new Map(), entries: [], cuts: [], eligible: false };
+        slot.buckets.set(edge, bucket);
+      }
+      let revised = false;
+      function revise(entry: QueryDomainEntry) {
+        const a = joint(entry.left.rows), b = joint(entry.right.rows);
+        if (!a.value || !b.value) {
+          if (!a.value) a.snapshots.add(entry.invalidate);
+          if (!b.value) b.snapshots.add(entry.invalidate);
+          return;
         }
-        if (!available) continue;
-        const at = new Array<number>(arms.length).fill(0);
-        const output: { left: ConstraintQueryDomain; right: ConstraintQueryDomain }[] = [];
-        const seen = new Map<ConstraintQueryDomain, Set<ConstraintQueryDomain>>();
-        for (;;) {
-          const left: ConstraintQueryRow[] = [], right: ConstraintQueryRow[] = [];
-          if (edge.leftQuery) left.push(edge.leftQuery);
-          if (edge.rightQuery) right.push(edge.rightQuery);
-          for (let i = 0; i < arms.length; i++) {
-            const arm = arms[i][at[i]]; left.push(arm.left); right.push(arm.right);
-          }
-          const a = joint(left), b = joint(right);
-          if (a.value && b.value) {
-            const leftSlot = domainSlot(left), rightSlot = domainSlot(right);
-            const l = readDomain(leftSlot), r = readDomain(rightSlot);
-            slot.children.add(leftSlot); slot.children.add(rightSlot);
-            leftSlot.parents.add(slot); rightSlot.parents.add(slot);
-            let rights = seen.get(l);
-            if (!rights) seen.set(l, rights = new Set());
-            if (!rights.has(r)) {
-              rights.add(r); output.push(Object.freeze({ left: l, right: r })); stats.domainPairs++;
-            }
-          } else {
-            if (!a.value) { slot.exclusions.add(a); a.snapshots.add(slot.invalidate); }
-            if (!b.value) { slot.exclusions.add(b); b.snapshots.add(slot.invalidate); }
-          }
-          let axis = at.length - 1;
-          for (; axis >= 0; axis--) {
-            at[axis]++;
-            if (at[axis] < arms[axis].length) break;
-            at[axis] = 0;
-          }
-          if (axis < 0) break;
-        }
-        if (output.length) pairs.set(edge, Object.freeze(output));
+        a.snapshots.delete(entry.invalidate); b.snapshots.delete(entry.invalidate);
+        const leftSlot = entry.leftSlot ??= domainSlot(a.rows), rightSlot = entry.rightSlot ??= domainSlot(b.rows);
+        const l = readDomain(leftSlot), r = readDomain(rightSlot);
+        leftSlot.parents.add(entry.invalidate); rightSlot.parents.add(entry.invalidate);
+        const versions = entry.versions, previous = versions.length ? versions[versions.length - 1].pair : undefined;
+        if (previous?.left === l && previous.right === r) return;
+        versions.push({ revision, pair: Object.freeze({ left: l, right: r }) });
+        stats.domainPairs++; revised = true;
+        if (!entry.eligible) { entry.eligible = true; bucket!.entries.push(entry); }
+      }
+      for (const entry of bucket.pending) {
+        bucket.pending.delete(entry); stats.domainArmVisits++; revise(entry);
+      }
+      newArmTuples(bucket.through, rows, edge, (left, right) => {
+        stats.domainArmVisits++;
+        const a = joint(left), b = joint(right);
+        let rights = bucket!.pairs.get(a);
+        if (!rights) bucket!.pairs.set(a, rights = new Map());
+        let entry = rights.get(b);
+        if (entry) return false;
+        entry = { left: a, right: b, versions: [], eligible: false, invalidate: () => {
+          bucket!.pending.add(entry!); slot.invalidate(edge);
+        } };
+        rights.set(b, entry); revise(entry);
+        return false;
+      });
+      if (revised) {
+        bucket.cuts.push({ revision, length: bucket.entries.length }); changed = true;
+        if (!bucket.eligible) { bucket.eligible = true; slot.eligible.push(edge); }
       }
     }
-    const native = Object.freeze(choices);
-    const empty: readonly { left: ConstraintQueryDomain; right: ConstraintQueryDomain }[] = Object.freeze([]);
-    // Only restriction metadata is captured. Original nodes, edges, native
-    // indexes and unchanged child snapshots retain their exact identities.
+    slot.dirty = false;
+    if (!changed) return slot.current!;
+    slot.revision = revision;
+    const native = slot.native, length = slot.eligible.length;
+    function atCut<T extends { revision: number }>(versions: readonly T[]): T | undefined {
+      let low = 0, high = versions.length;
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        if (versions[mid].revision <= revision) low = mid + 1;
+        else high = mid;
+      }
+      return low ? versions[low - 1] : undefined;
+    }
+    // Maintenance stores only changed entries and local cuts. The same
+    // ordered reader consumes exact pairs lazily; count requested entries
+    // separately from support maintenance. No pair-prefix array is copied.
     slot.current = Object.freeze({
-      node, leafChoices: () => native, originalEdges: () => pairs.keys(),
-      daughters: (edge: ConstraintEdge) => pairs.get(edge) ?? empty
+      node, scope: slot, leafChoices: () => native,
+      originalEdges: function* () {
+        for (let i = 0; i < length; i++) yield slot.eligible[i];
+      },
+      daughters: function* (edge: ConstraintEdge) {
+        const bucket = slot.buckets.get(edge), cut = bucket && atCut(bucket.cuts);
+        if (!bucket || !cut) return;
+        for (let i = 0; i < cut.length; i++) {
+          const value = atCut(bucket.entries[i].versions);
+          if (value) { stats.domainOutputPairs++; yield value.pair; }
+        }
+      }
     });
-    slot.dirty = false; stats.domainSnapshots++;
+    stats.domainSnapshots++;
     return slot.current;
   }
   function pair(state: QueryEdgeState, left: ConstraintQueryRow, right: ConstraintQueryRow,
@@ -556,7 +658,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     let arms = target.arms.get(state.edge);
     if (!arms) target.arms.set(state.edge, arms = []);
     arms.push({ edge: state.edge, left, right }); stats.arms++;
-    supportChanged(target, "support");
+    supportChanged(target, "support", state.edge);
   }
   function drain() {
     if (draining) return;
