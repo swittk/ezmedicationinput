@@ -134,3 +134,82 @@ it.each(["start","end"] as const)("renews a lexical negative after the first %s 
  expect(calls).toEqual(["read","write","read"]);
  expect(actual.best).toBe(result);
 });
+
+
+it.each(["append", "retirement"] as const)(
+  "renews an explicit native slot observation after its actual %s publication",
+  kind => {
+    const tokens = tokenize("one two three four");
+    type Context = { tokens: typeof tokens };
+    type Rule = HpsgPhraseRule<Context>;
+    const make = (type: HpsgSign["type"], start: number, end: number, score = 1) =>
+      lexicalSign({ type, tokens: tokens.slice(start, end), rule: "native-keyed-source", score,
+        synsem: { head: { dose: { value: start + 1 } }, valence: {}, cont: {} } });
+    const left = make("site-sign", 0, 2), right = make("connector-sign", 2, 4);
+    const first = make(left.type, 0, 2, 2), second = make(right.type, 2, 4, 2);
+    const rows = [[left, make("dose-sign", 0, 1)], [make("method-sign", 1, 2)],
+      [right, make("event-modifier-sign", 2, 3)], [make("instruction-sign", 3, 4)]];
+    const marker = make("clause-sign", 0, 4, 10);
+    const success = make("clause-sign", 0, 4, 100);
+    const prior = make("clause-sign", 0, 4, 5);
+    marker.synsem.head.dose!.value = prior.synsem.head.dose!.value = 19;
+    success.synsem.head.dose!.value = 99;
+    if (kind === "retirement") rows[0].push(prior);
+    let actualRow: readonly { readonly sign?: HpsgSign }[] | undefined;
+    let actualSlot: { readonly sign?: HpsgSign } | undefined;
+    const calls: string[] = [], pairs: HpsgSign[][] = [];
+    const a = {}, b = {}, p = {}, q = {};
+    const read: Rule = {
+      id: "native-keyed-reader", admission: "join", left: left.type, right: right.type,
+      daughterPorts: () => ({ left: () => a, right: () => b }),
+      daughterRelation: () => ({ left: () => 1, right: () => 1, admits: () => true }),
+      combine(_context, l, r, accept) {
+        if (!actualRow || kind === "retirement" && !actualSlot) throw new Error("Missing actual chart slot");
+        const visible = kind === "retirement" ? () => !actualSlot!.sign :
+          () => actualRow!.some(entry => entry.sign === marker);
+        accept?.observeLive?.(visible, kind === "retirement" ? actualSlot! : actualRow,
+          kind === "retirement" ? "sign" : "length");
+        const ready = visible();
+        calls.push(ready ? "present" : "missing");
+        pairs.push([l, r]);
+        return ready ? success : undefined;
+      }
+    };
+    const write: Rule = {
+      id: "native-keyed-writer", admission: "join", left: left.type, right: right.type,
+      daughterPorts: () => ({ left: () => a, right: () => b }),
+      daughterRelation: () => ({ left: () => 1, right: () => 1, admits: () => true }),
+      combine() { calls.push("publish"); return marker; }
+    };
+    const replacement = (index: number, result: HpsgSign): Rule => ({
+      id: "native-keyed-replacement-" + index, admission: "exhaustive",
+      left: rows[index][1].type, right: rows[index + 1][0].type,
+      combine: () => result
+    });
+    const closure: HpsgLexicalClosure<Context> = {
+      rule: read, apply() {}, resolve: () => undefined,
+      prepare(_context, _lexicalEnd, starting) {
+        // This existing native callback receives the actual chart entries.
+        // No proxy property read supplies an unrelated subscription.
+        actualRow = starting(0);
+        actualSlot = actualRow?.find(entry => entry.sign === prior);
+      },
+      daughterFactors() {
+        return { dependencies: [p, q],
+          project: sign => sign.type === left.type ? { left: p } :
+            sign.type === right.type ? { right: q } : undefined,
+          unmet(_root, visit) { visit(p); visit(q); } };
+      }
+    };
+    const actual = parseHpsgChart({ tokens }, {
+      lexicalRules: [{ id: "native-keyed-seed", type: "sign", match: (_context, i) => rows[i] }],
+      phraseRules: [read, write, replacement(0, first), replacement(2, second)]
+    }, { bestOnly: true }, closure, true);
+    expect(actual.best).toBe(success);
+    expect(calls).toEqual(["missing", "publish", "present"]);
+    for (const [l, r] of pairs) {
+      expect(l).toBe(first);
+      expect(r).toBe(second);
+    }
+  }
+);

@@ -949,6 +949,56 @@ it("does not demand a full original source endpoint root's inherited current int
   expect(forest.completeInterfaces).toBe(true);
 });
 
+it("stops an ordinary observer when its original head retires before source execution", () => {
+  const f = ordinarySourceFixture(4);
+  let live = true;
+  const request = f.request(0, () => live), values: HpsgSign[] = [];
+  const requests = [request];
+  const reader = f.forest.ordinary(requests, (_request, value) => values.push(value));
+  expect(reader.peek()).toBeDefined();
+  expect(f.made).toEqual([]);
+  live = false;
+  expect(reader.take()).toBe(false);
+  expect(values).toEqual([]);
+  expect(f.made).toEqual([]);
+  requests.push(f.request(1));
+  while (reader.take()) { /* a new original head retains the same outer observer */ }
+  expect(values.map(value => value.synsem.head.dose!.value)).toEqual([7]);
+  expect(f.made).toContain(values[0]);
+  reader.close();
+});
+
+it("retires only its dead ordinary head while an original sibling source continues", () => {
+  const f = ordinarySourceFixture(4);
+  let live = true;
+  const first = f.request(0, () => live), second = f.request(1);
+  const built = new Map<ForestOrdinaryRequest<object>, HpsgSign[]>();
+  const builder = f.forest.ordinary([first, second], (request, value) => {
+    let values = built.get(request);
+    if (!values) built.set(request, values = []);
+    values.push(value);
+  });
+  while (builder.take()) { /* original grammar and actual producing Work */ }
+  builder.close();
+  expect(built.get(first)).toHaveLength(2);
+  expect(built.get(second)).toHaveLength(1);
+  const requests: ForestOrdinaryRequest<object>[] = [];
+  const retired: HpsgSign[] = [], sibling: HpsgSign[] = [];
+  const reader = f.forest.ordinary(requests, (request, value) => {
+    if (request === first) { retired.push(value); live = false; }
+    else { expect(request).toBe(second); sibling.push(value); }
+  });
+  requests.push(first, second);
+  const before = f.forest.stats.sourceReceiverAttempts;
+  expect(reader.peek()).toBeUndefined();
+  expect(retired).toEqual([built.get(first)![0]]);
+  expect(retired[0]).toBe(built.get(first)![0]);
+  expect(sibling).toEqual(built.get(second));
+  expect(sibling[0]).toBe(built.get(second)![0]);
+  expect(f.forest.stats.sourceReceiverAttempts - before).toBe(2);
+  reader.close();
+});
+
 
 function endpointGoalFixture(step: number, unused = false, missing = false) {
   const native = Array.from({ length: 4 }, (_, i) => {

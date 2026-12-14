@@ -65,6 +65,8 @@ export type ForestDaughterRelations<TContext> = Map<HpsgPhraseRule<TContext>,
 export interface ConstraintWorkObservation {
   current(): boolean;
   run<T>(compute: () => T, accept: HpsgMotherAcceptance): T;
+  /** Actual successful mother acceptance precedes its own index publication. */
+  accepted(): boolean;
   close(): void;
 }
 
@@ -4572,9 +4574,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if ((nextRelations?.get(rule) ?? plan) !== plan ||
             Boolean(production.nativeConstraintEdges?.(context)) !== direct) return false;
         const ranking = production.ranking;
-        // Eligibility gates retain every original inventory member, including
-        // blocked members. No rank input changed in this source batch.
-        if (!ranking || publications && publications.length === 0) return true;
+        if (!ranking) return true;
+        // A gate retains the inventory, but the original proof must still
+        // observe any scalar premise on which its rank conclusion depends.
+        if (publications && publications.length === 0) {
+          if (!unchangedRank || !unchangedRank(rankThrough))
+            throw new TypeError("Changed native rank premise requires its original provider delta for " + rule.id);
+          return true;
+        }
         const changes = publications ?? nativePublications;
         if (input !== rankInventory || !unchangedRank || sharedSources && changes.length)
           throw new TypeError("Missing original native rank-delta proof for " + rule.id);
@@ -5098,7 +5105,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       };
       // An opaque formal projection is available only on the actual mother.
       // Its native proposal cannot discard a distinct later-observed binding.
-      const accept: HpsgMotherAcceptance = projectedFeatures ? () => true : prepareAccept;
+      let producingObservation: ConstraintWorkObservation | undefined;
+      const accept: HpsgMotherAcceptance = (...args: Parameters<HpsgMotherAcceptance>) => {
+        const admitted = projectedFeatures ? true : prepareAccept(...args);
+        return admitted && (producingObservation?.accepted() ?? true);
+      };
       Object.assign(accept, {
         sharedDaughterDemand: true as const,
         native(payload: NativeUnificationSource): boolean {
@@ -5107,8 +5118,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           // An explicitly supplied opaque grammar projection is itself a real
           // ordinary consumer; the original packing still observes D directly.
           const observed = projectedFeatures?.(payloadSign(payload, operation));
-          return prepareAccept(payload.type, payload.span.start, payload.span.end, payload,
+          const admitted = prepareAccept(payload.type, payload.span.start, payload.span.end, payload,
             payload.coverage.length, payload.score, payload.history.proof.length, undefined, payload, payload, observed);
+          return admitted && (producingObservation?.accepted() ?? true);
         }
       });
       Object.defineProperty(accept, "deferMother", {
@@ -5774,7 +5786,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           work.observation = currentPair?.observe?.(rule, work, () => renewWork(work));
           if (!work.observation && (currentPair || liveAdmits)) opaqueAdmissionWork.add(work);
         }
-        const realize = () => source.realize(left, right, accept, pendingAccept, work.order);
+        const realize = () => {
+          const priorObservation = producingObservation;
+          producingObservation = work.observation;
+          try { return source.realize(left, right, accept, pendingAccept, work.order); }
+          finally { producingObservation = priorObservation; }
+        };
         const result = work.observation ? work.observation.run(realize, accept) : realize();
         if (!result || work.observation && !work.observation.current()) {
           stats.rejected++;
@@ -6484,29 +6501,56 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       readonly scope: Scope;
       readonly handle: ConstraintSourceHandle;
       readonly ready: () => void;
+      stop?: () => void;
       cut?: ConstraintQueryDomain;
       request?: ConstraintRequest;
     }
-    const starting = new Map<number, Scope[]>(), ending = new Map<number, Scope[]>();
-    const pending = new Set<Source>(), unsubscribe: (() => void)[] = [];
+    const starting = new Map<number, Set<Scope>>(), ending = new Map<number, Set<Scope>>();
+    const pending = new Set<Source>(), unsubscribe = new Set<() => void>();
     type SourceReader = ReturnType<typeof requestSources>;
-    const readers = new Set<SourceReader>();
-    let currentReader: SourceReader | undefined;
+    const readers = new Set<Scope>();
+    let currentScope: Scope | undefined;
     const observed = new Set<OrdinaryQuery>();
     let active = true, flushing = false, requestThrough = 0;
 
+    function closeScope(scope: Scope) {
+      scope.reader?.close();
+      readers.delete(scope);
+      if (currentScope === scope) currentScope = readers.values().next().value;
+      const index = scope.request.neighborsOnLeft ? ending : starting;
+      const at = index.get(scope.request.boundary);
+      at?.delete(scope);
+      if (at && !at.size) index.delete(scope.request.boundary);
+      for (const source of scope.sources.values()) {
+        pending.delete(source);
+        if (source.stop) { unsubscribe.delete(source.stop); source.stop(); }
+      }
+      scope.sources.clear();
+    }
+    function liveReader(): SourceReader | undefined {
+      while (currentScope && !currentScope.request.live()) closeScope(currentScope);
+      return currentScope?.reader;
+    }
     function addRow(scope: Scope, row: ConstraintQueryRow) {
-      if (!active || !scope.request.live()) return;
+      if (!active) return;
+      if (!scope.request.live()) { closeScope(scope); return; }
       const handle = ordinaryRow(scope.relation, row);
       if (!handle || scope.sources.has(handle.scope)) return;
-      const source: Source = { scope, handle, ready: () => { if (active) pending.add(source); } };
+      const source: Source = { scope, handle, ready: () => {
+        if (!active) return;
+        if (scope.request.live()) pending.add(source);
+        else closeScope(scope);
+      } };
       scope.sources.set(handle.scope, source);
-      unsubscribe.push(handle.onChange(source.ready));
+      source.stop = handle.onChange(source.ready);
+      unsubscribe.add(source.stop);
       pending.add(source);
       stats.ordinaryQueryRows++;
     }
     function addNode(scope: Scope, node: ConstraintNode) {
-      if (!active || !scope.request.live() || scope.nodes.has(node)) return;
+      if (!active) return;
+      if (!scope.request.live()) { closeScope(scope); return; }
+      if (scope.nodes.has(node)) return;
       // Already published native chart operands use their ordinary posting.
       // A withheld native source still needs its original source request.
       if (isNativeNode(node) && !node.nativeDeferred) return;
@@ -6532,8 +6576,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const scope: Scope = { request, relation, nodes: new WeakSet(), sources: new Map() };
         const index = request.neighborsOnLeft ? ending : starting;
         let at = index.get(request.boundary);
-        if (!at) index.set(request.boundary, at = []);
-        at.push(scope);
+        if (!at) index.set(request.boundary, at = new Set());
+        at.add(scope);
         stats.ordinaryRequests++;
         if (!observed.has(relation)) {
           observed.add(relation);
@@ -6541,7 +6585,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             if (scope.relation === relation && scope.nodes.has(node)) addRow(scope, row);
           });
           relation.observers.add(observe);
-          unsubscribe.push(() => relation.observers.delete(observe));
+          unsubscribe.add(() => relation.observers.delete(observe));
         }
         for (const node of prepareBoundary(request.boundary, request.neighborsOnLeft)) addNode(scope, node);
       }
@@ -6557,7 +6601,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           const batches = new Map<Scope, { sources: Source[]; requests: ConstraintRequest[] }>();
           for (const source of pending) {
             pending.delete(source);
-            if (!source.scope.request.live() || !source.handle.whenNonempty(source.ready)) continue;
+            if (!source.scope.request.live()) { closeScope(source.scope); continue; }
+            if (!source.handle.whenNonempty(source.ready)) continue;
             const cut = source.handle.snapshot();
             let batch = batches.get(source.scope);
             if (!batch) batches.set(source.scope, batch = { sources: [], requests: [] });
@@ -6570,28 +6615,33 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             stats.ordinarySourceCuts++;
           }
           for (const [scope, batch] of batches) {
+            if (!scope.request.live()) { closeScope(scope); continue; }
             if (!batch.requests.length) continue;
             if (!scope.reader) {
               // Register the retained reader before its first original value
               // can synchronously close this ordinary consumer.
-              const reader = scope.reader = requestSources([], sign => {
-                if (!active || !scope.request.live()) return;
+              scope.reader = requestSources([], sign => {
+                if (!active) return;
+                if (!scope.request.live()) { closeScope(scope); return; }
                 const seen = scope.seen ??= new WeakSet();
                 if (seen.has(sign)) return;
                 seen.add(sign);
                 stats.ordinaryDeliveries++;
                 receive(scope.request, sign);
+                if (active && !scope.request.live()) closeScope(scope);
               }, request => {
                 const source = request.domain && scope.sources.get(request.domain.scope);
                 if (active && source) pending.add(source);
               });
-              readers.add(reader);
-              currentReader ??= reader;
+              readers.add(scope);
             }
             const updates: { previous?: ConstraintRequest; request: ConstraintRequest }[] = [];
             for (let index = 0; index < batch.sources.length; index++) {
               updates.push({ previous: batch.sources[index].request, request: batch.requests[index] });
             }
+            // This actual source activation supplies the frontier driver.
+            // Other retained heads keep their own source notifications.
+            currentScope = scope;
             scope.reader.advance(updates);
             if (!active) return;
             for (let index = 0; index < batch.sources.length; index++)
@@ -6603,19 +6653,21 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       } finally { flushing = false; }
     }
     function closeSources() {
-      for (const current of readers) current.close();
+      for (const scope of readers) closeScope(scope);
       readers.clear();
-      currentReader = undefined;
+      currentScope = undefined;
     }
     const reader: ForestSourceReader = {
-      peek() { flush(); return currentReader?.peek(); },
-      take() { flush(); return currentReader?.take() ?? false; },
+      peek() { flush(); return liveReader()?.peek(); },
+      take() { flush(); return liveReader()?.take() ?? false; },
       close() {
         if (!active) return;
         active = false;
-        for (const stop of unsubscribe) stop();
         closeSources();
+        for (const stop of unsubscribe) stop();
+        unsubscribe.clear();
         pending.clear();
+        starting.clear(); ending.clear();
         const at = graphFeeds.indexOf(arrival);
         if (at >= 0) graphFeeds.splice(at, 1);
       }
@@ -6624,10 +6676,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     return reader;
   }
 
-  // The diagnostic consumer continues exactly the same readers.
-  function readFragments(canStop?: (upper: number) => boolean,
+  // Continue the original native readers for already demanded graph.
+  function readKnownFragments(canStop?: (upper: number) => boolean,
     publish?: (slots: HpsgSign[], index: number) => void) {
-    openCarrierFragments();
     requireInterfaces();
     if (publish) for (const family of families) {
       const slots = family.publishOutput();
@@ -6737,7 +6788,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         check = true;
       }
     },
-    selectFragments: readFragments,
-    all() { readFragments(); }
+    selectFragments(_canStop?: (upper: number) => boolean,
+      _publish?: (slots: HpsgSign[], index: number) => void): void {
+      throw new TypeError("Missing native fragment goal demand");
+    },
+    all() { openCarrierFragments(); readKnownFragments(); }
   };
 }

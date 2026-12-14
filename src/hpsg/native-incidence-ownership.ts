@@ -533,16 +533,13 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
           result = prior; stack.pop(); continue;
         }
         if (!prior && floor.at <= source.minAt) { result = source; stack.pop(); continue; }
+        let event: A | undefined;
         if (source.event) {
-          const event = floor.at >= source.event.at ? floor : source.event;
+          event = floor.at >= source.event.at ? floor : source.event;
           // A uniform activation labels its exact support mask. Sparse holes
           // remain holes when a later left activation floors the whole row.
           if (!prior || (source.full || prior.mask === source.mask) && event.at <= prior.minAt) {
             result = this.label(source.mask, event); stack.pop(); continue;
-          }
-          if (prior.event === event) {
-            const mask = this.maskCombine(prior.mask, source.mask, frame.level, true)!;
-            result = this.label(mask, event); stack.pop(); continue;
           }
         }
         this.stats.requestActivationReads++;
@@ -561,6 +558,13 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
         this.stats.requestActivationReads++;
         const known = byOwned.get(key);
         if (known) { result = known; stack.pop(); continue; }
+        if (event && prior?.event === event) {
+          const mask = this.maskCombine(prior.mask, source.mask, frame.level, true)!;
+          result = this.label(mask, event);
+          byOwned.set(key, result);
+          this.stats.requestActivationWrites++;
+          stack.pop(); continue;
+        }
         frame.memo = byOwned; frame.key = key; frame.step = 1;
         stack.push({ owned: this.child(prior, false), input: this.child(source, false),
           level: frame.level - 1, step: 0 });

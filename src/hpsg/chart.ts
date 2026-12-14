@@ -2093,6 +2093,7 @@ function populateUnparsedGaps(
 interface ChartObservation {
   current(): boolean;
   run<T>(compute: () => T, acceptance?: HpsgMotherAcceptance): T;
+  accepted(): boolean;
   onChange(changed: () => void): () => void;
   close(): void;
 }
@@ -2384,12 +2385,16 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     } };
   }
   const currentAdmits = sections?.admitsStaged ?? signedScope;
-  const previousForest = deductions?.graph;
-  const forest = previousForest?.reopen(context, grammar, stagedRules, signs, limit, compareDerivation, orders,
-    projectRootRanks, currentAdmits, deferred, relations, envelope, currentPair) ? previousForest
-    : constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
+  let forest = deductions?.graph;
+  if (forest) {
+    if (!forest.reopen(context, grammar, stagedRules, signs, limit, compareDerivation, orders,
+        projectRootRanks, currentAdmits, deferred, relations, envelope, currentPair))
+      throw new TypeError("Original forest binding changed without its native source delta");
+  } else {
+    forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
       currentAdmits, deferred, relations, envelope, deductions, currentPair);
-  if (deductions) deductions.graph = forest;
+    if (deductions) deductions.graph = forest;
+  }
   if (receiver) {
     receiver(forest);
     return { signs };
@@ -2848,7 +2853,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   type Dependency = () => unknown;
-  type Grant = Map<Dependency, unknown>;
+  type Grant = Map<Dependency, unknown> & { ownSlots?: Map<Signal, Set<Dependency>> };
   let reading: Grant | undefined;
   let ownReads: Grant | undefined;
   type Signal = { version: number; poll: boolean; listeners: Set<() => void> };
@@ -2952,11 +2957,21 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   function acknowledge(read: Dependency | undefined, before: unknown, after: unknown) {
     if (read && ownReads?.has(read) && Object.is(ownReads.get(read), before)) ownReads.set(read, after);
   }
+  function acknowledgeOwnSlot(observed: PropertyObservation | undefined, before: unknown, after: unknown): void {
+    if (!observed || Object.is(before, after)) return;
+    const reads = ownReads?.ownSlots?.get(observed.signal);
+    if (reads) for (const read of reads) {
+      // The same raw value must still be the accepted grant's observation.
+      // Filtered predicates keep their own result rather than the raw slot.
+      if (Object.is(ownReads!.get(read), before)) ownReads!.set(read, read());
+    }
+  }
   function writeProperty(target: object, key: unknown, before: unknown, after: unknown,
     presentBefore = true, presentAfter = true) {
     const value = properties.get(target)?.get(key), present = presence.get(target)?.get(key);
     acknowledge(value?.read, before, after);
     acknowledge(present?.read, presentBefore, presentAfter);
+    acknowledgeOwnSlot(value, before, after);
     if (value && !Object.is(before, after)) changed(value.signal);
     if (present && presentBefore !== presentAfter) changed(present.signal);
   }
@@ -2986,7 +3001,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   };
   const observedRules = new WeakMap<HpsgPhraseRule<TContext>, WeakMap<object, ChartObservation>>();
   function observation(): ChartObservation {
-    let reads: Grant | undefined, active = false, dirty = false;
+    let reads: Grant | undefined, captured: Grant | undefined, active = false, dirty = false;
     let checked: Grant = new Map();
     const subscribed = new Map<Signal, { reads: Grant; changed: () => void }>();
     const revision = () => {
@@ -3006,6 +3021,26 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         unsubscribe();
         changed(state);
       }
+    }
+    function acceptPublication(): boolean {
+      if (!active || !captured || ownReads === captured) return !dirty;
+      // A guard changed before this actual acceptance cannot be discharged by
+      // the mother's later bookkeeping writes.
+      for (const [read, before] of captured) if (!Object.is(read(), before)) {
+        invalidate();
+        return false;
+      }
+      ownReads = captured;
+      reading = undefined;
+      const slots = captured.ownSlots = new Map<Signal, Set<Dependency>>();
+      for (const read of captured.keys()) {
+        const source = signals.get(read);
+        if (!source) continue;
+        let group = slots.get(source);
+        if (!group) slots.set(source, group = new Set());
+        group.add(read);
+      }
+      return !dirty;
     }
     function refresh() {
       if (active || dirty || !reads) return;
@@ -3053,6 +3088,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         if (reading && !reading.has(revision)) reading.set(revision, now);
         return !dirty;
       },
+      accepted: acceptPublication,
       onChange(notify) {
         const listener = () => { if (dirty) notify(); };
         state.listeners.add(listener);
@@ -3070,6 +3106,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         let succeeded = false;
         unsubscribe();
         active = true;
+        dirty = false;
+        captured = next;
         reading = next;
         ownReads = undefined;
         Object.assign(acceptance, { observeLive(read: () => unknown, target?: object, key?: unknown) {
@@ -3088,6 +3126,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
             previous.set(revision, state.version);
           reading = previous;
           ownReads = previousOwn;
+          captured = undefined;
           Object.assign(acceptance, { observeLive: previousObserve });
         }
       }
@@ -3827,8 +3866,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // Only preceding turns have finished for every selected rule.
       if (agendaCursor) existing.withdrawnAt = agendaCursor - 1;
       existing.slot = -1;
-      if (ownReads || observesProperties) writeProperty(existing, "sign", existing.sign, undefined);
+      const retiredSign = existing.sign;
       existing.sign = undefined;
+      if (ownReads || observesProperties) writeProperty(existing, "sign", retiredSign, undefined);
       retireDaughter(existing);
       withdrawOffers(existing);
       generation++;
@@ -4281,6 +4321,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     return {
       current: () => record.current(),
       run<T>(compute: () => T, acceptance: HpsgMotherAcceptance) { return record.run(compute, acceptance); },
+      accepted: () => record.accepted(),
       close() { unsubscribe(); record.close(); }
     };
   }
