@@ -6411,6 +6411,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       function realize(plan: NativeDerivation<ConstraintNode>): HpsgSign | false {
         const native = selectedLeaf(plan);
         if (native !== undefined) return native;
+        // A registered native operation belongs to its original Work.
+        // Sign replay cannot own its producing or admission reads.
+        if (plan.node.producer?.plan.constraint?.nativePayload)
+          throw new TypeError("Native payload cannot execute through Sign replay");
         const existing = material.get(plan);
         if (existing !== undefined) return existing;
         const left = realize(plan.left!), right = realize(plan.right!);
