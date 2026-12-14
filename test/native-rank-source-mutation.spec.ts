@@ -55,7 +55,8 @@ it("delivers a native rank source's first and last eligibility events to the sam
         memberCount: () => 1,
         featureBound: () => 1
       },
-      classify(_context, sign) {
+      classify(_context, sign, _identity, inputFeatures) {
+        expect(inputFeatures).toBeUndefined();
         state.classify++;
         return sign.span.start === 0 && sign.span.end === 1 ? { key: "left" }
           : sign.span.start === 1 && sign.span.end === 2 ? { key: "right" } : undefined;
@@ -171,7 +172,8 @@ it("reaches an untouched original lower root after losing the last native rank w
         memberCount: () => 1,
         featureBound: active => active.key === "left-low" || active.key === "pair-low" ? 1 : 2
       },
-      classify(_context, sign) {
+      classify(_context, sign, _identity, inputFeatures) {
+        expect(inputFeatures).toBe(2);
         state.classify++;
         return sign.span.start === 0 && sign.span.end === 1
           ? { key: amount(sign) === 1 ? "left-high" : "left-low" }
@@ -234,7 +236,7 @@ it("reaches an untouched original lower root after losing the last native rank w
   }, () => rank.bound !== undefined && second.length > 0);
   expect(rank.bound).toBeUndefined();
   expect(second.map(amount)).toContain(102);
-  expect(lower.live!.find(value => amount(value.sign) === 102)?.live).toBe(true);
+  expect(lower.live!.find(value => value.sign !== undefined && amount(value.sign) === 102)?.live).toBe(true);
   expect(accepted.live).toBe(true);
   expect(higher.live!.find(value => value.sign === first[0])).toBe(accepted);
   expect(state).toEqual({ classify: 5, compose: 2, bodies: 2 });

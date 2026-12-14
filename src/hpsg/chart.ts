@@ -48,6 +48,52 @@ interface LiveDaughter {
   sign?: HpsgSign;
 }
 
+interface HpsgChartRankReceipt {
+  readonly limit: number;
+  readonly features: number;
+  readonly ownedSource: number;
+  readonly starts: Int32Array;
+  readonly ends: Int32Array;
+  readonly bodyEnd: number;
+  readonly body?: { readonly features: number; readonly ownedSource: number;
+    readonly score: number; readonly evidence: number };
+  readonly fold?: HpsgSign["synsem"]["cont"]["utterance"];
+}
+
+export interface HpsgChartProvisionalOwner {
+  readonly provisional?: HpsgChartProvisional;
+}
+
+/** One issued immutable recipient proof and its original publication owner. */
+export interface HpsgChartProvisional {
+  signs: readonly HpsgSign[];
+  /** Same complete production as a whole root, still subject to
+   * lexical competition outside its own signed interval. */
+  closedInterval?: true;
+  fixedRankProducer?: string;
+  rankBasis?: readonly HpsgSign[];
+  scopeEnd?: number;
+  scopeBodyStart?: number;
+  independentBodyRankBasis?: readonly HpsgSign[];
+  scopeWitnesses?: readonly HpsgSign[];
+  /** Complete attachments in authored order with the same closed
+   * selection and projected clinical allocation on both folds. */
+  independentReadings?: HpsgSign[];
+  completeScope?: (modifier: HpsgSign) => HpsgSign | undefined;
+  /** Closed event heads whose only signed consumer is inside this
+   * terminal source dependency, never the staged utterance. */
+  localRankHeads?: ReadonlySet<HpsgSign>;
+  /** Rank witnesses establish an envelope but must not become parser
+   * daughters ahead of the ordinary producer and its original agenda. */
+  boundsOnly?: boolean;
+  supplies?(owner: HpsgSign, start: number, end: number): boolean;
+  discard(): void;
+  /** Copied evidence retains this original field owner, never another source. */
+  rankReceiptOwner?: HpsgChartProvisionalOwner;
+  /** The original receipt's numeric compilation; no selection callbacks. */
+  compiledRank?: HpsgChartRankReceipt;
+}
+
 interface LocalChartDomains {
   /** Fully discharged alternatives in native competition order. */
   closedReadings?: HpsgSign[];
@@ -69,30 +115,7 @@ interface LocalChartDomains {
   /** This projection can close only under the ranked recipient scope. */
   requiresRank?: boolean;
   /** Lexical variants offered only under a complete ownership proof. */
-  provisional?: {
-    signs: readonly HpsgSign[];
-    /** Same complete production as a whole root, still subject to
-     * lexical competition outside its own signed interval. */
-    closedInterval?: true;
-    fixedRankProducer?: string;
-    rankBasis?: readonly HpsgSign[];
-    scopeEnd?: number;
-    scopeBodyStart?: number;
-    independentBodyRankBasis?: readonly HpsgSign[];
-    scopeWitnesses?: readonly HpsgSign[];
-    /** Complete attachments in authored order with the same closed
-     * selection and projected clinical allocation on both folds. */
-    independentReadings?: HpsgSign[];
-    completeScope?: (modifier: HpsgSign) => HpsgSign | undefined;
-    /** Closed event heads whose only signed consumer is inside this
-     * terminal source dependency, never the staged utterance. */
-    localRankHeads?: ReadonlySet<HpsgSign>;
-    /** Rank witnesses establish an envelope but must not become parser
-     * daughters ahead of the ordinary producer and its original agenda. */
-    boundsOnly?: boolean;
-    supplies?(owner: HpsgSign, start: number, end: number): boolean;
-    discard(): void;
-  };
+  provisional?: HpsgChartProvisional;
   /** On failed ownership a grammar may release one further local
    * dependency before returning to the unrestricted agenda. */
   broaden?(rejected: HpsgSign): boolean;
@@ -2332,44 +2355,58 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   if (projection?.fixedRankProducer) for (const rule of stagedRules) {
     if (rule.id === projection.fixedRankProducer) { rankProducer = rule; break; }
   }
-  const receipts = rankProducer ? projection!.signs : undefined;
+  const receiptOwner = rankProducer && projection!.rankReceiptOwner;
+  if (rankProducer && !receiptOwner)
+    throw new TypeError("Missing original native rank-receipt owner");
+  const currentReceipt = receiptOwner?.provisional;
+  if (rankProducer && currentReceipt !== undefined && currentReceipt !== projection)
+    throw new TypeError("Missing original native rank-receipt replacement delta");
+  const receipts = rankProducer && currentReceipt === projection ? projection!.signs : undefined;
   let envelope: ForestRankEnvelope<TContext> | undefined;
   if (receipts) {
     const basis = projection?.rankBasis;
-    const ranges: Array<{ start: number; end: number }> = [];
-    let features = 0;
-    if (basis) {
-      for (const root of basis) {
-        features = Math.max(features, featureCount(root));
-        for (const range of ownedClinicalSourceRanges(root)) ranges.push(range);
+    let rankData = projection!.compiledRank;
+    if (!rankData) {
+      const ranges: Array<{ start: number; end: number }> = [];
+      let features = 0;
+      if (basis) {
+        for (const root of basis) {
+          features = Math.max(features, featureCount(root));
+          for (const range of ownedClinicalSourceRanges(root)) ranges.push(range);
+        }
+      } else for (const sign of receipts) {
+        features += featureCount(sign);
+        for (const range of ownedClinicalSourceRanges(sign)) ranges.push(range);
       }
-    } else for (const sign of receipts) {
-      features += featureCount(sign);
-      for (const range of ownedClinicalSourceRanges(sign)) ranges.push(range);
+      const starts = new Int32Array(limit + 1), ends = new Int32Array(limit + 1);
+      for (let i = 0; i < receipts.length; i++) {
+        const span = receipts[i].span;
+        starts[span.start] = i + 1;
+        if (i) starts[receipts[i - 1].span.end] = i + 1;
+        ends[span.end] = i + 1;
+      }
+      ends[limit] = receipts.length;
+      if (basis && projection?.scopeEnd !== undefined) ends[projection.scopeEnd] = receipts.length;
+      const bodyEnd = receipts[receipts.length - 1].span.end;
+      const bodyBasis = projection?.independentBodyRankBasis, body = bodyBasis?.[0];
+      const bodyFeatures = body && featureCount(body), bodySource = body && ownedSource(body);
+      const bodyRank = body && bodyBasis!.every(other => closedRoot(other, bodyEnd) &&
+        featureCount(other) === bodyFeatures && ownedSource(other) === bodySource &&
+        other.score === body.score && evidenceLength(other) === evidenceLength(body))
+        ? { features: bodyFeatures!, ownedSource: bodySource!, score: body.score, evidence: evidenceLength(body) }
+        : undefined;
+      rankData = projection!.compiledRank = {
+        limit, features, ownedSource: sourceLength(ranges, context.tokens), starts, ends,
+        bodyEnd, body: bodyRank, fold: basis?.[0]?.synsem.cont.utterance
+      };
     }
-    const starts = new Int32Array(limit + 1), ends = new Int32Array(limit + 1);
-    for (let i = 0; i < receipts.length; i++) {
-      const span = receipts[i].span;
-      // A marked operand may begin on the exact preceding separator.
-      starts[span.start] = i + 1;
-      if (i) starts[receipts[i - 1].span.end] = i + 1;
-      ends[span.end] = i + 1;
-    }
-    ends[limit] = receipts.length;
-    // The restricted production attaches a scope to its existing
-    // selected recipients. Presentation can refine native views,
-    // but its active constituent count remains the actual body count.
-    if (basis && projection?.scopeEnd !== undefined) ends[projection.scopeEnd] = receipts.length;
-    const bodyEnd = receipts[receipts.length - 1].span.end;
-    const bodyBasis = projection?.independentBodyRankBasis;
-    const body = bodyBasis?.[0];
-    const bodyFeatures = body && featureCount(body);
-    const bodySource = body && ownedSource(body);
-    const certifyBody = body && bodyBasis!.every(other => closedRoot(other, bodyEnd) &&
-      featureCount(other) === bodyFeatures && ownedSource(other) === bodySource &&
-      other.score === body.score && evidenceLength(other) === evidenceLength(body))
-      ? (sign: HpsgSign) => closedRoot(sign, bodyEnd) && featureCount(sign) === bodyFeatures &&
-          ownedSource(sign) === bodySource && sign.score === body.score && evidenceLength(sign) === evidenceLength(body)
+    if (rankData.limit !== limit)
+      throw new TypeError("Original rank receipt belongs to a different source extent");
+    const { features, starts, ends, bodyEnd, body: bodyRank } = rankData;
+    const certifyBody = bodyRank
+      ? (sign: HpsgSign) => closedRoot(sign, bodyEnd) && featureCount(sign) === bodyRank.features &&
+          ownedSource(sign) === bodyRank.ownedSource && sign.score === bodyRank.score &&
+          evidenceLength(sign) === bodyRank.evidence
       : undefined;
     const chooseObserved = certifyBody && ((sign: HpsgSign, previous: HpsgSign | undefined, body: HpsgSign,
       observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
@@ -2386,7 +2423,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     // This native basis is a witnessed source-order fold of closed
     // daughters. It certifies the selected grouping, not the derivation
     // aliases, which need not match historical agenda order.
-    const fold = basis?.[0]?.synsem.cont.utterance;
+    const fold = rankData.fold;
     const certifyEffects = fold && ((sign: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
       const selected = sign.synsem.cont.utterance;
       if (!selected || selected.members.length !== fold.members.length ||
@@ -2402,7 +2439,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       ? { bodyStart: projection.scopeBodyStart, bodyEnd, complete: projection.scopeEnd,
           witnesses: projection.scopeWitnesses, witnessedRoots: basis, completeScope: projection.completeScope,
           certifyEffects, certifyBody, chooseObserved } : undefined;
-    envelope = { rule: rankProducer!, features, ownedSource: sourceLength(ranges, context.tokens), scope, localRankHeads: projection?.localRankHeads, memberCount(start, end) {
+    envelope = { rule: rankProducer!, receipt: { original: projection!, source: receiptOwner! },
+      features, ownedSource: rankData.ownedSource, scope, localRankHeads: projection?.localRankHeads, memberCount(start, end) {
       const first = starts[start], last = ends[end];
       return first && last >= first ? last - first + 1 : undefined;
     } };
@@ -5052,8 +5090,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (agendaCursor < agenda.length || ordinaryRequestThrough !== (ordinaryRequests?.length ?? 0)) continue;
     }
     if (agendaCursor === agenda.length && pendingSupport) publishSupport();
+    // A signed body can restrict staged pairs without holding an ordinary
+    // deduction. Its unfinished product still owns a live release step.
+    const pendingProduct = !releasedProduct && !!domains?.completeProduct;
     if (agendaCursor === agenda.length && !resolving &&
-        !held.size && !validating) {
+        !held.size && !validating && !pendingProduct) {
       const result = selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
       if (agendaCursor < agenda.length || releaseDaughters(result.best)) continue;
       ordinaryReader?.close();
@@ -5082,7 +5123,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         retiredRequests.length = 0;
       }
       if (memberEnds && requestedDaughters.size) demandExterior();
-      let pending = held.size > 0 || validating;
+      let pending = held.size > 0 || validating || pendingProduct;
       const staged = paths, sections = domains;
       // A selected rule can bridge a lexical gap. If both daughters
       // already lie on complete paths, the ordinary exterior-span test
@@ -5183,7 +5224,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       }
       if (memberEnds) {
         demandExterior();
-        pending = held.size > 0 || validating;
+        pending = held.size > 0 || validating || pendingProduct;
       }
       const selection = sections && pending && !external ? stagedSelection ?? selectBest(sections, requireComplete()) : undefined;
       const winner = selection?.best;

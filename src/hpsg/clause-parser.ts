@@ -51,7 +51,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin, sourceEventRangeMatches, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -12088,7 +12088,6 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
   // Event may still take its owner from the projected Site. Leave
   // attachment and the precise conjunction to the final proof.
   const supported = links && new WeakMap<object, boolean>();
-  const sourceEvents = new WeakMap<Edge, WeakMap<object, 1 | false>>();
   function carriesEvents(sign: HpsgSign | NativeUnificationSource) {
     const signMeaning = nativeSourceMeaning(sign);
     const { start, end } = sign.span;
@@ -12113,16 +12112,12 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
         const members = signMeaning.cont.utterance?.members;
         present = !!(members ? members.some(m => carries(m.synsem)) : carries(signMeaning));
       } else {
-        let rows = sourceEvents.get(edge);
-        if (!rows) sourceEvents.set(edge, rows = new WeakMap());
         // The producing certificate pairs every Event with its actual
         // Action and excludes explicit/shared-force directives. In the
         // original selectsActivityOwner predicate only exact origin
         // identity can therefore succeed; no surrogate Synsem is needed.
-        const events = "procedure" in signMeaning ? signMeaning.procedure.events : signMeaning.events;
-        present = !!events?.length && foldPhaseRow(events, rows, (_row, event) =>
-          event.source.start === source.start && event.source.end === source.end &&
-          !!event.owner && selectedActionOrigin(event.owner) === edge.owner ? false : 1, (left, right) => left === false || right === false ? false : 1) === false;
+        present = sourceEventRangeMatches(signMeaning, source.start, source.end, event =>
+          !!event.owner && selectedActionOrigin(event.owner) === edge.owner);
       }
       if (!present) {
         ok = false;
@@ -12275,7 +12270,6 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
     if ("event" in edge) (eventsAt[edge.event.span.start] ??= []).push(edge);
     for (let i = edge.head + 1; i < edge.end; i++) (interior[i] ??= []).push(edge);
   }
-  const crossedEvents = new WeakMap<ActivityPair, WeakMap<object, 1 | false>>();
   function carriesPairOwner(source: HpsgSign | NativeUnificationSource, pair: ActivityPair) {
     const sourceMeaning = nativeSourceMeaning(source);
     if (!("producing" in sourceMeaning))
@@ -12286,11 +12280,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
     const sourceMeaning = nativeSourceMeaning(source);
     if (!("producing" in sourceMeaning)) return sourceMeaning.cont.eventSelections?.some(event =>
       event.source.start === pair.event.start && event.source.end === pair.event.end);
-    let rows = crossedEvents.get(pair);
-    if (!rows) crossedEvents.set(pair, rows = new WeakMap());
-    const events = "procedure" in sourceMeaning ? sourceMeaning.procedure.events : sourceMeaning.events;
-    return !!events?.length && foldPhaseRow(events, rows, (_row, event) =>
-      event.source.start === pair.event.start && event.source.end === pair.event.end ? false : 1, (left, right) => left === false || right === false ? false : 1) === false;
+    return sourceEventRangeMatches(sourceMeaning, pair.event.start, pair.event.end);
   }
   function crosses(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean {
     const a = nativeSourceMeaning(left);

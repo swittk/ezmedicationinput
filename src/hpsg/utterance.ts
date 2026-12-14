@@ -25,7 +25,7 @@ import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, SIGN_TRAIT_BITS } from "./constructions";
-import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
+import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
@@ -19948,7 +19948,7 @@ function sameMemberRankInput(prior: HpsgSign, next: HpsgSign, context: HpsgClaus
 
 function utteranceMemberRankBound(
   context: HpsgClauseContext, signs: readonly HpsgSign[],
-  retain?: (unchanged: (from: number) => boolean) => void
+  retain?: (unchanged: (from: number) => boolean, source?: HpsgNativeRankSource) => void
 ): number | undefined {
   let hasConnector = false;
   for (let i = 0; i < signs.length; i++) {
@@ -19995,30 +19995,41 @@ function utteranceMemberRankBound(
   // General clinical mode is sound whenever no non-utterance phrase rule can
   // consume an utterance-phrase sign (meal-pattern lexical utterances or
   // event-constituent before/after/without/activity-connector heads).
-  let hasEventConnector = false, hasActivityDirective = false;
+  let utterances = 0, eventHeads = 0, eventConnectors = 0, activityDirectives = 0;
+  let connectors = 0, conditions = 0;
+  function generalContribution(sign: HpsgSign, change: number): void {
+    const s = sign.synsem;
+    if (sign.type === "connector-sign") connectors += change;
+    if (s.valence.instructionCondition) conditions += change;
+    if (s.cont.utterance) utterances += change;
+    const ev = s.cont.eventSyntax;
+    if (ev?.kind === "head") {
+      for (let j = 0; j < ev.heads.length; j++) {
+        const rel = ev.heads[j].relation;
+        if (rel === "before" || rel === "after" || rel === "without") {
+          eventHeads += change;
+          break;
+        }
+      }
+    } else if (ev?.kind === "connector") eventConnectors += change;
+    const dirs = s.valence.instructionDirectives;
+    if (dirs) for (let j = 0; j < dirs.length; j++) {
+      const af = dirs[j].activityForm;
+      if (af === "nonfinite" || af === "dual-use") {
+        activityDirectives += change;
+        break;
+      }
+    }
+  }
+  function generalValid(): boolean {
+    return !utterances && !eventHeads && !(eventConnectors && activityDirectives);
+  }
   function general(from: number): boolean {
     for (let i = from; i < signs.length; i++) {
-      const s = signs[i].synsem;
-      if (s.cont.utterance) return false;
-      const ev = s.cont.eventSyntax;
-      if (ev?.kind === "head") {
-        for (let j = 0; j < ev.heads.length; j++) {
-          const rel = ev.heads[j].relation;
-          if (rel === "before" || rel === "after" || rel === "without") return false;
-        }
-      } else if (ev?.kind === "connector") {
-        hasEventConnector = true;
-      }
-      const dirs = s.valence.instructionDirectives;
-      if (dirs) {
-        for (let j = 0; j < dirs.length; j++) {
-          const af = dirs[j].activityForm;
-          if (af === "nonfinite" || af === "dual-use") { hasActivityDirective = true; break; }
-        }
-      }
-      if (hasEventConnector && hasActivityDirective) return false;
+      generalContribution(signs[i], 1);
+      if (!generalValid()) return false;
     }
-    return true;
+    return generalValid();
   }
   if (!general(0)) {
     // The general counterexample stays in the prefix. Only a still-viable
@@ -20033,6 +20044,25 @@ function utteranceMemberRankBound(
   const times: DistributedTimeFacts = {};
   let distributed = distributedTimeFamily(context, signs, false, times);
   const bound = distributed || 12;
+  // An actual condition input contradicts every finite input certificate
+  // and satisfies the closed-procedure administration premise. Its retained
+  // presence therefore proves the GENERAL representation independently of
+  // whether outgoing consumers currently allow this family to be ranked.
+  // The same original fold owns these counts; publication reads only the
+  // supplied members and never revisits its native inventory.
+  const source: HpsgNativeRankSource | undefined = retain && bound === 12 &&
+    clocks === false && distributed === false && conditions > 0 ? {
+      get bound() { return connectors && generalValid() ? 12 : undefined; },
+      publish(previous, next) {
+        if (previous === next) return;
+        const remaining = conditions - (previous?.synsem.valence.instructionCondition ? 1 : 0) +
+          (next?.synsem.valence.instructionCondition ? 1 : 0);
+        if (!remaining)
+          throw new TypeError("Missing original Utterance finite-mode counterexample after rank publication");
+        if (previous) generalContribution(previous, -1);
+        if (next) generalContribution(next, 1);
+      }
+    } : undefined;
   // A contradictory daughter remains in the prefix. A missing witness
   // (for instance, an Action or weekday) can still arrive later. Advance
   // each surviving proof over the same suffix as the forest's postings.
@@ -20041,7 +20071,7 @@ function utteranceMemberRankBound(
     if (!general(from)) return false;
     if (distributed !== false) distributed = distributedTimeFamily(context, signs, false, times, from);
     return (distributed || 12) === bound;
-  });
+  }, source);
   return bound;
 }
 /** This inventory is the completed ordinary native chart, not a token guess.

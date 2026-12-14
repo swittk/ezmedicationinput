@@ -114,6 +114,8 @@ function mergeSourceBuckets<T>(left: SourceKeyIndex<SourceVector<T>>,
 type SourceEventBucket = SourceVector<HpsgEventSelection>;
 interface SourceEventRow {
   readonly extents: SourceKeyIndex<SourceKeyIndex<SourceEventBucket>>;
+  // Character end then start; token extents keep their separate coordinates.
+  readonly ranges: SourceKeyIndex<SourceKeyIndex<SourceEventBucket>>;
   readonly owners: SourceKeyIndex<SourceEventBucket> | undefined;
 }
 // One fixed observational namespace for each original immutable Event vector.
@@ -128,10 +130,15 @@ function appendSourceEvent(prior: SourceEventRow | undefined, event: HpsgEventSe
   const origin = event.owner && selectedActionOrigin(event.owner);
   const ends = sourceValue(prior?.extents, start);
   const previous = sourceValue(ends, end), owned = origin && sourceValue(prior?.owners, origin.span.start);
+  const range = event.source;
+  const rangeStarts = sourceValue(prior?.ranges, range.end);
+  const previousRange = sourceValue(rangeStarts, range.start);
   const item: SourceEventBucket = [event];
   return {
     extents: withSourceValue(prior?.extents, start,
       withSourceValue(ends, end, previous ? new JoinedVector(previous, item) : item)),
+    ranges: withSourceValue(prior?.ranges, range.end,
+      withSourceValue(rangeStarts, range.start, previousRange ? new JoinedVector(previousRange, item) : item)),
     owners: origin ? withSourceValue(prior?.owners, origin.span.start,
       owned ? new JoinedVector(owned, item) : item) : prior?.owners
   };
@@ -139,6 +146,7 @@ function appendSourceEvent(prior: SourceEventRow | undefined, event: HpsgEventSe
 function mergeSourceEventRows(left: SourceEventRow, right: SourceEventRow): SourceEventRow {
   return {
     extents: mergeSourceIndex(left.extents, right.extents, mergeSourceBuckets)!,
+    ranges: mergeSourceIndex(left.ranges, right.ranges, mergeSourceBuckets)!,
     owners: mergeSourceIndex(left.owners, right.owners, joinSourceBucket)
   };
 }
@@ -170,6 +178,17 @@ export function sourceEventMatches(source: NativeUnificationSource, start: numbe
   if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
   const row = sourceEventRow(source);
   return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
+}
+
+/** Original Event source character range; token extents remain a separate key. */
+export function sourceEventRangeMatches(source: NativeUnificationSource, start: number, end: number,
+  accepts?: (event: HpsgEventSelection) => unknown): boolean {
+  const matches = (event: HpsgEventSelection) => event.source.start === start && event.source.end === end &&
+    (!accepts || accepts(event));
+  if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
+  if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
+  const row = sourceEventRow(source);
+  return someSourceEvents(sourceValue(sourceValue(row?.ranges, end), start), matches);
 }
 
 type SourceActionBucket = SourceVector<AdviceFrame>;

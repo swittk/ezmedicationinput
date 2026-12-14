@@ -28,7 +28,7 @@ import { materialize, nativeSourceIdentity, nativeSourceMeaning, motherSources, 
 import { ownedClinicalSourceRanges, sourceLength } from "../src/hpsg/chart";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionSourcePreference,
   hasRegisteredInstructionActionWording, registerInstructionActionLocaleAdapter } from "../src/instruction-action-locale-adapter";
-import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOrigin, sourceEventMatches, sourceHasAction, sourceHasActionOrigin } from "../src/hpsg/action-binding";
+import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOrigin, sourceEventMatches, sourceEventRangeMatches, sourceHasAction, sourceHasActionOrigin } from "../src/hpsg/action-binding";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 import type { UtteranceSourceCurrent } from "../src/hpsg/utterance";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
@@ -1377,6 +1377,7 @@ describe("clinical observers over actual sparse procedure columns", () => {
     expect(sourceHasAction(source, foreign)).toBe(false);
     expect(sourceHasActionOrigin(source, selectedActionOrigin(foreign))).toBe(false);
     expect(sourceEventMatches(source, action.span.start, action.span.end, () => true)).toBe(false);
+    expect(sourceEventRangeMatches(source, action.span.start, action.span.end, () => true)).toBe(false);
 
     expectUnpublishedProcedureColumns(source);
     expect(source.sign).toBeUndefined();
@@ -1398,6 +1399,29 @@ describe("clinical observers over actual sparse procedure columns", () => {
         expect(actions).toHaveLength(count);
         expect(events).toHaveLength(count / 2);
         expect(events).not.toHaveLength(actions.length);
+        // Count reads on the actual selected Event records. A new query for
+        // each range, including a miss, must not scan the retained suffix.
+        const ranges = events.map(event => event.source);
+        const descriptors = events.map(event => required(
+          Object.getOwnPropertyDescriptor(event, "source"), "original Event source property"));
+        let rangeReads = 0;
+        for (let i = 0; i < events.length; i++) Object.defineProperty(events[i], "source", {
+          configurable: descriptors[i].configurable, enumerable: descriptors[i].enumerable,
+          get() { rangeReads++; return ranges[i]; }
+        });
+        try {
+          for (let i = 0; i < events.length; i++) {
+            expect(sourceEventRangeMatches(source, ranges[i].start, ranges[i].end,
+              candidate => candidate === events[i])).toBe(true);
+            expect(sourceEventRangeMatches(source, ranges[i].start, ranges[i].end + 1,
+              candidate => candidate === events[i])).toBe(false);
+          }
+          expect(rangeReads).toBeLessThanOrEqual(4 * events.length);
+          console.info(JSON.stringify({ control: "original Event character ranges", actions: count,
+            events: events.length, queries: 2 * events.length, rangeReads }));
+        } finally {
+          for (let i = 0; i < events.length; i++) Object.defineProperty(events[i], "source", descriptors[i]);
+        }
         expect(source.procedure.actions).toBeInstanceOf(JoinedVector);
         expectUnpublishedProcedureColumns(source);
         for (const action of actions) {
@@ -1417,6 +1441,15 @@ describe("clinical observers over actual sparse procedure columns", () => {
           expect(original.end).toBe(event.end);
           expect(sourceEventMatches(source, event.start, event.end, candidate => candidate === event)).toBe(true);
           expect(sourceEventMatches(source, event.start, event.end, candidate => candidate === original)).toBe(false);
+          expect(sourceEventRangeMatches(source, event.source.start, event.source.end,
+            candidate => candidate === event)).toBe(true);
+          expect(sourceEventRangeMatches(source, event.source.start, event.source.end,
+            candidate => candidate === original)).toBe(false);
+          expect(sourceEventRangeMatches(source, event.source.start, event.source.end,
+            candidate => !!candidate.owner && selectedActionOrigin(candidate.owner) === selectedActionOrigin(owner))).toBe(true);
+          // These real material Events have distinct token and character ranges.
+          expect(sourceEventRangeMatches(source, event.start, event.end, candidate => candidate === event)).toBe(false);
+          expect(sourceEventMatches(source, event.source.start, event.source.end, candidate => candidate === event)).toBe(false);
           expect(sourceHasAction(source, owner)).toBe(true);
           // The real Method binder retains a separate local frame with the
           // same lexical origin. It is not a current Action in this column.
@@ -1456,6 +1489,14 @@ describe("clinical fixed indexes over actual prepended Procedure suffixes", () =
           const expected = events.filter(value => value.start === event.start && value.end === event.end);
           expect(seen).toHaveLength(expected.length);
           for (let i = 0; i < seen.length; i++) expect(seen[i]).toBe(expected[i]);
+          const ranged: HpsgEventSelection[] = [];
+          expect(sourceEventRangeMatches(source, event.source.start, event.source.end, value => value === event)).toBe(true);
+          expect(sourceEventRangeMatches(source, event.source.start, event.source.end, value => {
+            ranged.push(value); return false;
+          })).toBe(false);
+          const expectedRanges = events.filter(value => value.source.start === event.source.start && value.source.end === event.source.end);
+          expect(ranged).toHaveLength(expectedRanges.length);
+          for (let i = 0; i < ranged.length; i++) expect(ranged[i]).toBe(expectedRanges[i]);
         }
       };
       compareSparseProcedure(fixture, 0, "prepend", features, undefined, (source, actions, events) => {
@@ -1476,7 +1517,10 @@ describe("clinical fixed indexes over actual prepended Procedure suffixes", () =
           expect(sourceHasActionOrigin(source, selectedActionOrigin(action))).toBe(true);
         }
         const event = new SourceCursor(source.procedure.events ?? []).next();
-        if (event) expect(sourceEventMatches(source, event.start, event.end, value => value === event)).toBe(true);
+        if (event) {
+          expect(sourceEventMatches(source, event.start, event.end, value => value === event)).toBe(true);
+          expect(sourceEventRangeMatches(source, event.source.start, event.source.end, value => value === event)).toBe(true);
+        }
         expect(source.sign).toBeUndefined();
         expectUnpublishedProcedureColumns(source);
       });

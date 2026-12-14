@@ -11,7 +11,7 @@ import { licensesTrailingEventOffset } from "./event-lexicon";
 import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
 import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
-import { uniqueIndependentMaximum } from "./chart";
+import { uniqueIndependentMaximum, type HpsgChartProvisional } from "./chart";
 import { selectedActionOrigin, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
@@ -4188,7 +4188,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       rankOperand: (signs: HpsgSign[], end: number, marker?: HpsgSign) => HpsgSign | undefined) => HpsgSign[] | undefined) | undefined,
     closedIndications: !unify && !!lexical && !!members[0].prn?.synsem.valence.instructionCondition &&
       starts.every((row, i) => !row || row.every(({ sign }) => sign && closedMeasurementDaughter(sign, !cells[i]))),
-    provisional: undefined as { signs: HpsgSign[]; closedInterval?: true; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; scopeBodyStart?: number; independentBodyRankBasis?: readonly HpsgSign[]; scopeWitnesses?: readonly HpsgSign[]; independentReadings?: HpsgSign[]; completeScope?: (modifier: HpsgSign) => HpsgSign | undefined; localRankHeads?: ReadonlySet<HpsgSign>; boundsOnly?: boolean; supplies: typeof supplies; discard(): void } | undefined,
+    provisional: undefined as (HpsgChartProvisional & { signs: HpsgSign[]; supplies: typeof supplies }) | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
       if (patientActivities || !closed || attachments && begin) return;
       // A separately measured group supplies its own Amounts and Times.
@@ -4736,7 +4736,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           }
         }
         const previousProvisional = domain.provisional;
-        domain.provisional = { signs: operands, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end, localRankHeads,
+        domain.provisional = { signs: operands, rankReceiptOwner: domain, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end, localRankHeads,
             // A closed selector consumes the whole witnessed body. Smaller
             // right operands remain admissible until this proof exists.
             ...((anatomicalDomain || domain.witnessedScalarScope) ? { scopeBodyStart: begin } : {}),

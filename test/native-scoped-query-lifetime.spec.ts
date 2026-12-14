@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseHpsgChart, type HpsgChartContext, type HpsgLexicalClosure } from "../src/hpsg/chart";
+import { parseHpsgChart, type HpsgChartContext, type HpsgChartProvisional, type HpsgLexicalClosure } from "../src/hpsg/chart";
 import { lexicalSign, type HpsgMotherAcceptance, type HpsgPhraseRule, type HpsgSign,
   type HpsgSynsem } from "../src/hpsg/signature";
 import { FhirPeriodUnit } from "../src/types";
@@ -85,7 +85,7 @@ it("invalidates a refused native scope witness through its original chart source
       return next;
     }
   };
-  const receipt = {
+  const receipt: HpsgChartProvisional = {
     signs: [body], fixedRankProducer: rule.id, rankBasis: [witness],
     scopeBodyStart: 0, scopeEnd: 4, scopeWitnesses: [modifier], boundsOnly: true,
     discard() { throw new Error("This control must retain its original scope receipt"); }
@@ -107,6 +107,7 @@ it("invalidates a refused native scope witness through its original chart source
       return ownership.owned;
     }
   };
+  receipt.rankReceiptOwner = scope;
   const closure: HpsgLexicalClosure<HpsgChartContext> = {
     rule, apply() {}, adjacentSpans: () => true, stagedDirectiveDomains: () => scope
   };

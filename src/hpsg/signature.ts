@@ -1048,8 +1048,11 @@ export interface HpsgDaughterProjectionInputs {
 
 /** The original inventory's authoritative native rank reduction. This
  * provider certifies that publication changes preserve existing open
- * interfaces and exact per-node bounds. It receives each actual original
- * publication once; gates retain the inventory and publish no rank change. */
+ * interfaces and exact per-node bounds. Classification keeps its original
+ * input parameters; bound is the current ranking eligibility, not that
+ * invariant input representation. Each actual member-view publication is
+ * consumed once, including an original excluded member when its source
+ * admits it. Gates retain the inventory and publish no rank change. */
 export interface HpsgNativeRankSource {
   readonly bound: number | undefined;
   publish(previous: HpsgSign | undefined, next: HpsgSign | undefined): void;

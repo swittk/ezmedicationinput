@@ -14,7 +14,13 @@ function fixture(ranked: boolean) {
     id: "test.native-admission", admission: "exhaustive",
     restricted: {
       nativeConstraintEdges: () => true,
-      ranking: ranked ? { memberFeatures: () => 5, memberCount: () => 1,
+      ranking: ranked ? {
+        memberFeatures(_context, _native, retain) {
+          // This finite Dose grammar has the same bound for every native inventory.
+          retain?.(() => true);
+          return 5;
+        },
+        memberCount: () => 1,
         scoreIncrement: 1, evidenceIncrement: 1 } : undefined,
       classify(_context, sign) {
         return { key: sign === left ? "left" : sign === right ? "right" : "other" };
