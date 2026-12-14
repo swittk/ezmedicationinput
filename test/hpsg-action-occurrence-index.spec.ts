@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { selectActionArguments, selectedActionOccurrences } from "../src/hpsg/action-binding";
+import { preserveSelectedActionOrigin, selectActionArguments, selectedActionOccurrences, selectedActionOwnsMethod } from "../src/hpsg/action-binding";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 
 it("retains exact precedence, current aliases and ordered origin fibers", () => {
@@ -49,5 +49,38 @@ it("retains exact precedence, current aliases and ordered origin fibers", () => 
     expect(Array.from(index.origins.keys())).toEqual(Array.from(groups.keys()));
     for (const [root, group] of groups)
       expect(index.origins.get(root)?.every((frame,i)=>frame===group[i]) && index.origins.get(root)?.length).toBe(group.length);
+  }
+});
+
+
+it("keeps explicit Method and current-owner membership exact through long branched constructor histories", () => {
+  const first: AdviceFrame = {
+    predicate: { lemma: "use", semanticClass: "administration" },
+    args: [], force: AdviceForce.Instruction, sourceText: "use", span: { start: 0, end: 3 }
+  };
+  const other: AdviceFrame = { ...first };
+  const frames = [first, other];
+  const parents = new Map<AdviceFrame, AdviceFrame>();
+  // Actual native constructors form a deep branch and sibling refinements.
+  // Equal fields on independent objects never establish owner membership.
+  for (let i = 0; i < 128; i++) {
+    const parent = i % 11 === 0 ? frames[Math.floor(i / 2)] : frames[frames.length - 1];
+    const frame = preserveSelectedActionOrigin(parent, { ...parent });
+    parents.set(frame, parent);
+    frames.push(frame);
+  }
+  const unknown: AdviceFrame = { ...first };
+  const owners = frames.concat(unknown);
+  for (const frame of frames) {
+    const selected = selectedActionOccurrences([frame]);
+    for (const owner of owners) {
+      let expected = false;
+      for (let cursor: AdviceFrame | undefined = frame; cursor; cursor = parents.get(cursor)) {
+        if (cursor === owner) { expected = true; break; }
+      }
+      expect(selectedActionOwnsMethod(frame, { verb: "use", actionOwner: owner })).toBe(expected);
+      expect(selected.current(owner)).toBe(expected ? frame : undefined);
+      expect(selected.get(owner)).toBe(expected ? 0 : undefined);
+    }
   }
 });

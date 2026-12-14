@@ -114,7 +114,7 @@ export interface ConstraintProducer {
   readonly ranking?: { scoreIncrement: number; evidenceIncrement: number };
   readonly delivery: DaughterRelationIndex<Operand>;
   readonly output: HpsgSign[];
-  receive(value: LiveValue): void;
+  receive(value: LiveValue, incidence?: ConstraintIncidence): void;
   receiveEdge(edge: ConstraintEdge): void;
   discover(node: ConstraintNode): void;
   request(nodes: ConstraintNode[]): void;
@@ -138,7 +138,7 @@ export interface ConstraintNode {
   term?: StructuralTerm;
   only?: HpsgSign;
   impossible?: boolean;
-  asLeft?: ConstraintEdge; asRight?: ConstraintEdge;
+  incidence?: ConstraintIncidence | Map<ConstraintProducer, ConstraintIncidence>;
   selection?: number;
   roles?: { left: number; right: number };
   omitted?: { score: number; minEvidence: number };
@@ -207,6 +207,31 @@ export function fragmentSupportBounds(roots: readonly ConstraintNode[],
     }
   }
   return ordered;
+}
+
+interface ConstraintIncidence {
+  readonly producer: ConstraintProducer;
+  asLeft?: ConstraintEdge;
+  asRight?: ConstraintEdge;
+}
+
+/** The original directional edge lists are scoped to their consuming plan.
+ * The common one-consumer cell allocates one header, and no Map. */
+function addIncidence(node: ConstraintNode, producer: ConstraintProducer): ConstraintIncidence {
+  const incidence = node.incidence;
+  if (!incidence) return node.incidence = { producer };
+  if (incidence instanceof Map) {
+    let found = incidence.get(producer);
+    if (!found) incidence.set(producer, found = { producer });
+    return found;
+  }
+  if (incidence.producer === producer) return incidence;
+  const found = { producer };
+  const groups = new Map<ConstraintProducer, ConstraintIncidence>();
+  groups.set(incidence.producer, incidence);
+  groups.set(producer, found);
+  node.incidence = groups;
+  return found;
 }
 
 /** The existing forest cell store. Open interfaces share a span/key cell;
@@ -468,7 +493,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   relations?: ForestDaughterRelations<TContext>,
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
-  const stats = { roleProbes: 0, roleEntries: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
+  const stats = { roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, excludedEdges: 0, excludedRuns: 0, excludedPartners: 0, retainedFailures: 0, retainedVisits: 0, goalNodes: 0, restarts: 0,
     fragmentTiers: 0, fragmentKeys: 0, skippedFragmentKeys: 0, resumptions: 0, deferredConstructions: 0, deferredCohorts: 0, deferredCohortUpper: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 };
@@ -553,10 +578,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   }
   function publishValue(value: LiveValue): void {
     (value.node.live ??= []).push(value);
-    const consumers = new Set<ConstraintProducer>([value.node.producer!]);
-    for (let edge = value.node.asLeft; edge; edge = edge.nextLeft) consumers.add(edge.mother!.producer!);
-    for (let edge = value.node.asRight; edge; edge = edge.nextRight) consumers.add(edge.mother!.producer!);
-    for (const consumer of consumers) consumer.receive(value);
+    const owner = value.node.producer!, incidence = value.node.incidence;
+    if (incidence instanceof Map) {
+      owner.receive(value, incidence.get(owner));
+      for (const [consumer, heads] of incidence) if (consumer !== owner) consumer.receive(value, heads);
+    } else if (incidence && incidence.producer !== owner) {
+      owner.receive(value);
+      incidence.producer.receive(value, incidence);
+    } else owner.receive(value, incidence);
   }
   function requestNodes(nodes: ConstraintNode[]): void {
     const sources = new Map<ConstraintProducer, ConstraintNode[]>();
@@ -810,7 +839,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const finish = () => finished ?? (finished = finishFamily());
     producer = {
       plan, rule: ruleIndex, ranking: production.ranking, delivery, previous, output,
-      receive(value) { finish().receive(value); },
+      receive(value, incidence) { finish().receive(value, incidence); },
       receiveEdge(edge) { finish().receiveEdge(edge); },
       discover(node) { finish().discover(node); },
       request(nodes) { finish().request(nodes); },
@@ -911,13 +940,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         // Either operand can arrive first, including an already admitted
         // complete-domain value next to a newly requested fragment.
+        const leftHeads = addIncidence(left, producer), rightHeads = addIncidence(right, producer);
         if (failures && !partial) {
           const a = left.leaf ?? left.only, b = right.leaf ?? right.only;
-          if (a && !b) edge.failedLeft = failures.run(delivery.port(a, true), true, right.asRight);
-          if (b && !a) edge.failedRight = failures.run(delivery.port(b, false), false, left.asLeft);
+          if (a && !b) edge.failedLeft = failures.run(delivery.port(a, true), true, rightHeads.asRight);
+          if (b && !a) edge.failedRight = failures.run(delivery.port(b, false), false, leftHeads.asLeft);
         }
-        edge.nextLeft = left.asLeft; left.asLeft = edge;
-        edge.nextRight = right.asRight; right.asRight = edge;
+        edge.nextLeft = leftHeads.asLeft; leftHeads.asLeft = edge;
+        edge.nextRight = rightHeads.asRight; rightHeads.asRight = edge;
       }
       node.edges.push(edge); stats.edges++;
       if (partial && prepared && direct) producer.receiveEdge(edge);
@@ -1812,11 +1842,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         // or both children have not published any live operand yet.
         requestIncidence(edge);
       }
-      function deliver(value: LiveValue) {
+      function deliver(value: LiveValue, incidence?: ConstraintIncidence) {
         const node = value.node;
-        for (let edge = node.asRight; edge;) {
-          const source = edge.mother!.producer!;
-          if (source !== producer) { edge = edge.nextRight; continue; }
+        for (let edge = incidence?.asRight; edge;) {
+          stats.deliveryIncidenceVisits++;
+          const source = producer;
           const right = posted(value, false, source).offer;
           if (!right) { edge = edge.nextRight; continue; }
           const skip: FailedRun | undefined = edge.failedLeft;
@@ -1829,9 +1859,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           if (prior && (!right.nativePrior || edge.left.leaf)) connect(right, prior, true, edge.mother!);
           edge = edge.nextRight;
         }
-        for (let edge = node.asLeft; edge;) {
-          const source = edge.mother!.producer!;
-          if (source !== producer) { edge = edge.nextLeft; continue; }
+        for (let edge = incidence?.asLeft; edge;) {
+          stats.deliveryIncidenceVisits++;
+          const source = producer;
           const left = posted(value, true, source).offer;
           if (!left) { edge = edge.nextLeft; continue; }
           const skip: FailedRun | undefined = edge.failedRight;
@@ -1849,9 +1879,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (detached && byEnd[node.start] && (!roles || operandRoles(node).right)) posted(value, false, producer);
         if (detached && byStart[node.end] && (!roles || operandRoles(node).left)) posted(value, true, producer);
       }
-      function admit(value: LiveValue) {
+      function admit(value: LiveValue, incidence?: ConstraintIncidence) {
         const { start, end } = value.sign.span;
-        if (domains) { deliver(value); return; }
+        if (domains) { deliver(value, incidence); return; }
         const nativeOnly = !!(start && !value.node.leaf && needsNativeLeft?.(value.sign));
         const role = roles && operandRoles(value.node);
         const left = role?.left ?? 1, right = role?.right ?? 1;
@@ -2503,7 +2533,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     return { output,
       prepare,
       start() { prepare().start(); },
-      receive(value: LiveValue) { activeAgenda().receive(value); },
+      receive(value: LiveValue, incidence?: ConstraintIncidence) { activeAgenda().receive(value, incidence); },
       receiveEdge(edge: ConstraintEdge) { activeAgenda().receiveEdge(edge); },
       discover(node: ConstraintNode) { activeAgenda().discover(node); },
       request(nodes: ConstraintNode[]) { activeAgenda().request(nodes); },

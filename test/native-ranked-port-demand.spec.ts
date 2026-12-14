@@ -244,3 +244,59 @@ it.each([
   expect(localCalls).toBe(2);
   expect(rootCalls).toBe(1);
 });
+
+it("charges source delivery only to each actual consuming incidence as rules are added", () => {
+  const native = [sign(0, 1, 1), sign(1, 2, 2), sign(2, 3, 10)];
+  function measure(count: number) {
+    const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+    for (let index = 0; index < native.length; index++) {
+      const order = { kind: "lexical" as const, index };
+      orders.set(native[index], { first: order, created: order });
+    }
+    const source: HpsgNativePhraseRule<object> = {
+      id: "test.incidence-source", admission: "join",
+      daughterPorts: () => ({ left: value => value, right: value => value }),
+      daughterRelation: () => ({ left: value => value.span.end, right: value => value.span.start,
+        admits: (a, b) => a === 1 && b === 1 }),
+      restricted: {
+        nativeConstraintEdges: () => true,
+        classify: (_ctx, value) => value.span.end <= 2 ? { key: "seed" } : undefined,
+        project: () => undefined,
+        compose: (_ctx, left, right, start, split, end) =>
+          left.key === "seed" && right.key === "seed" && start === 0 && split === 1 && end === 2
+            ? { key: "source" } : undefined
+      },
+      combine: (_ctx, left, right) => left === native[0] && right === native[1] ? sign(0, 2, 3) : undefined
+    };
+    const rules = [source];
+    for (let i = 0; i < count; i++) {
+      const ordinal = i;
+      const receiver: HpsgNativePhraseRule<object> = {
+        id: "test.incidence-receiver." + ordinal, admission: "join",
+        daughterPorts: () => ({ left: value => value, right: value => value }),
+        daughterRelation: () => ({ left: value => value.span.end, right: value => value.span.start,
+          admits: (a, b) => a === 2 && b === 2 }),
+        restricted: {
+          nativeConstraintEdges: () => true,
+          classify: (_ctx, value) => value === native[2] ? { key: "tail" } : undefined,
+          project: (_ctx, producer, active) => producer === source.restricted && active.key === "source"
+            ? { key: "source" } : undefined,
+          compose: (_ctx, left, right, start, split, end) =>
+            left.key === "source" && right.key === "tail" && start === 0 && split === 2 && end === 3
+              ? { key: "root" } : undefined
+        },
+        combine: (_ctx, left, right) => left.synsem.head.dose?.value === 3 && right === native[2]
+          ? sign(0, 3, 13 + ordinal) : undefined
+      };
+      rules.push(receiver);
+    }
+    const forest = constraintForest({}, { lexicalRules: [], phraseRules: rules }, new Set(rules), native, 3,
+      () => 0, orders, false);
+    forest.all();
+    expect(forest.completeInterfaces).toBe(true);
+    expect(forest.output.filter(value => value.span.end === 3).map(value => value.synsem.head.dose?.value))
+      .toEqual(Array.from({ length:count }, (_, i) => 13 + i));
+    return forest.stats.deliveryIncidenceVisits;
+  }
+  expect([2, 8, 32].map(measure)).toEqual([6, 18, 66]);
+});

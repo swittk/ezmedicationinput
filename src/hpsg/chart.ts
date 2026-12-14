@@ -25,7 +25,7 @@ import {
   HpsgDaughterValueKey,
   HpsgGrammar,
   HpsgMotherAcceptance, HpsgMotherTraits,
-  HpsgSynsem, HpsgActiveConstraint,
+  HpsgSynsem,
   HpsgPhraseRule,
   HpsgSign,
   HpsgType
@@ -2777,7 +2777,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   const limit = options.limit ?? context.tokens.length;
   const signs: HpsgSign[] = [];
-  const nativeSlots = new WeakMap<HpsgSign, number>();
   // Index the slots, not derivations. A replacement can change coverage
   // without changing the slot or its original position in the rank fold.
   const fullSlots = projectRootRanks ? new Set<number>() : undefined;
@@ -3774,7 +3773,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     if (replacement >= 0 && !transferred) lexicalCuts?.replaceLeaf(signs[slot], sign);
     signs[slot] = sign;
-    nativeSlots.set(sign, slot);
     lexicalSlot = slot;
     if (!bucket) {
       if (refined) refined.set(hash, [entry]);
@@ -4162,30 +4160,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     processing = owner;
     return agenda.length !== before;
   }
-  const classifiedDaughters = new WeakMap<HpsgPhraseRule<TContext>, WeakMap<HpsgSign, HpsgActiveConstraint | false>>();
-  function classifiedDaughter(rule: HpsgPhraseRule<TContext>, sign: HpsgSign): HpsgActiveConstraint | false {
-    const transition = forestRelations?.get(rule)?.constraint;
-    if (!transition) throw new TypeError("Unbound native constraint plan for " + rule.id);
-    let classified = classifiedDaughters.get(rule);
-    if (!classified) classifiedDaughters.set(rule, classified = new WeakMap());
-    const known = classified.get(sign);
-    if (known !== undefined) return known;
-    const identity = nativeSlots.get(sign);
-    if (identity === undefined) throw new TypeError("Missing native daughter slot");
-    // This is membership in the producer's closed family, not its output
-    // or rank. The same bound transition retains its actual graph later.
-    const member = transition.classify(sign, identity) ?? false;
-    classified.set(sign, member);
-    return member;
-  }
-  function carrierDaughters(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean {
-    const a = classifiedDaughter(rule, left), b = classifiedDaughter(rule, right);
-    if (!a || !b) return false;
-    const roles = rule.restricted!.daughterRoles;
-    // Classification can name more than one construction. Only a
-    // matching declared role belongs to this family's pure relation.
-    return !roles || !!(roles(a).left & roles(b).right);
-  }
   // Both ordinary seed delivery and selected edge realization need this
   // current chart predicate. Its result is never an immutable deduction.
   const admitDaughters = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
@@ -4206,13 +4180,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // A later local restriction or active dominance invalidates the proof.
       if (issuing || domains || paths || outside || requestedInterval ||
           rule.dominated && !observe && !rankedRules.has(rule)) return;
-      const left = rule.left, right = rule.right, dominated = rule.dominated;
       return () => !issuing && !domains && !paths && !outside && !requestedInterval &&
-        rule.left === left && rule.right === right && rule.dominated === dominated &&
-        (!dominated || !!observe || rankedRules.has(rule));
+        (!rule.dominated || !!observe || rankedRules.has(rule));
     }
   });
-  const deduceRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
+  const deduceRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, lexical = false) => {
     if (!canCombine(rule, left, right)) return;
     const immutable = rule.immutableDaughters && !observe && !stagedRules.has(rule);
     const known = immutable && joins.get(rule)!.deduction(left, right);
@@ -4244,15 +4216,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     pendingAdmission = undefined;
     let combined: HpsgSign | undefined;
     if (recordingOrder && stagedRules.has(rule)) {
-      const production = rule.restricted!;
-      if (production.seed) combined = production.seed(context, left, right, acceptMother);
-      else if (!rankedRules.has(rule) && production.nativeConstraintEdges?.(context) &&
-          !carrierDaughters(rule, left, right)) {
-        // A declined rank leaves the original local construction open.
-        // An already ranked closed family requires its explicit seed.
-        // MUST_REMOVE_BEFORE_033_MERGE (ALGO): replace broad uncovered-pair fallback with certified bounded seed or shared transport.
-        combined = rule.combine(context, left, right, acceptMother, deduction);
-      }
+      // Local native work belongs to this producer's declared seed.
+      // Rank availability cannot license an additional operation.
+      combined = rule.restricted!.seed?.(context, left, right, acceptMother);
     } else combined = rule.combine(context, left, right, acceptMother, deduction);
     if (delayedMother && !combined) postpone(rule, left, right);
     // A published equivalent cannot improve its own chart slot. The
@@ -4282,20 +4248,22 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // writes keep their original observation and can renew this grant.
       ownReads = reading;
       reading = undefined;
-      if (recordingOrder) {
+      if (recordingOrder && !lexical) {
         const owner = processing!, partner = owner === left ? right : left;
         enqueue(combined, admission, { kind: "phrase", owner: releasedAfter ?? orders.get(owner)!.created,
           phase: processingPhase, partner: orders.get(partner)!.created,
           rule: rulePositions.get(rule)!, serial: processingSerial });
+      // Lexical closure issues actual native sources before the agenda.
+      // Enqueue assigns each accepted source its next lexical event.
       } else enqueue(combined, admission);
     }
     processingSerial++;
     return combined;
   };
-  const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
+  const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, lexical = false) => {
     const records = observedRules.get(rule);
     const record = records?.get(joins.get(rule)!.deduction(left, right));
-    return record ? record.run(() => deduceRule(rule, left, right)) : deduceRule(rule, left, right);
+    return record ? record.run(() => deduceRule(rule, left, right, lexical)) : deduceRule(rule, left, right, lexical);
   };
   // Immediate delivery reads only new partners. A renewal with no
   // such partner can only replace support for an outstanding demand.
@@ -4467,17 +4435,17 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (cursors.length) mergeDaughterPostings(cursors, current, currentSign, neighborsOnLeft, combineRule);
   };
 
-  function offer(item: Retrieval, left: HpsgSign, right: HpsgSign): HpsgSign | undefined {
+  function offer(item: Retrieval, left: HpsgSign, right: HpsgSign, lexical = false): HpsgSign | undefined {
     const rule = item.rule;
     if (!typeMatches(left.type, rule.left) || !typeMatches(right.type, rule.right) ||
         item.left && !item.left(left) || item.right && !item.right(right) || !indexFor(item).admits(left, right)) return;
-    return combineRule(rule, left, right);
+    return combineRule(rule, left, right, lexical);
   }
   if (!rankedStaging && lexicalClosure && (modifiers || lexicalClosure.pending?.(context))) {
     applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd,
       indexFor, (item, left, right) => {
         lexicalSlot = undefined;
-        offer(item, left, right);
+        offer(item, left, right, true);
         return lexicalSlot;
       }, slot => signs[slot], {
       entries: entries => entries && factorView(entries, 1),

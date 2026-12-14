@@ -2247,7 +2247,8 @@ interface ClosedTemporalGroup {
 }
 const closedTemporalGroups = new WeakMap<HpsgClauseContext, WeakMap<HpsgSynsem, ClosedTemporalGroup>>();
 function temporalChoiceSynsem(
-  value: HpsgUtterance, left: HpsgSign, right: HpsgSign, context: HpsgClauseContext
+  value: HpsgUtterance, left: Pick<HpsgSign, "span" | "tokens">,
+  right: Pick<HpsgSign, "span" | "tokens">, context: HpsgClauseContext
 ): HpsgSynsem | undefined {
   if (value.pending || sequenceExtension(value, context)) return undefined;
   type Group = { links: HpsgUtteranceLink[]; start: number; end: number; count: number; valid: boolean };
@@ -2867,6 +2868,19 @@ function admittedRecipient(context: HpsgClauseContext, phrase: HpsgSign, adjunct
   return false;
 }
 
+/** Observe the current Utterance value after any applicable dependency
+ * closure and before its mother feature structure and evidence are realized. The selected owners and
+ * temporal alternatives remain the actual correlated values. Source tokens
+ * and spans are the only daughter fields this observation reads; it does not
+ * certify the mother's later native unification or live acceptance. */
+export function selectedUtteranceOutput(
+  value: HpsgUtterance, left: Pick<HpsgSign, "span" | "tokens">,
+  right: Pick<HpsgSign, "span" | "tokens">, context: HpsgClauseContext
+): HpsgSynsem | undefined {
+  return temporalChoiceSynsem(value, left, right, context) ??
+    (!value.pending && !sequenceExtension(value, context) && value.members.length === 1 ? value.members[0].synsem : undefined);
+}
+
 function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance, saturated = false
@@ -2890,8 +2904,7 @@ function makeMother(
   if (!saturated && left.span.start === 0 && right.span.end === context.limit) {
     value = closeUtteranceDependencies(value, context, consumedCount === context.limit);
   }
-  const selected = temporalChoiceSynsem(value, left, right, context) ??
-    (!value.pending && !sequenceExtension(value, context) && value.members.length === 1 ? value.members[0].synsem : undefined);
+  const selected = selectedUtteranceOutput(value, left, right, context);
   const synsem: HpsgSynsem = { head: selected?.head ?? {}, valence: selected?.valence ?? {}, cont: { ...selected?.cont, utterance: value } };
   if (selected?.valence.prn && consumedCount === context.limit && !context.inheritedAdministration &&
       unfilledModalAdministration(selected)) return undefined;
@@ -10053,14 +10066,26 @@ function selectedMeasuredProcedure(
         to: fronted ? preparationList ?? primaryProcedures[0] : sequenceEndpoint, sourceRange: link.sourceRange,
         contained: true, implicit: comma || independent } : undefined }] };
 }
-/** One native daughter operation owns boundary, acceptance, materialization
- * and publication. Different local scope readings remain distinct; equivalent
- * treatment/application proofs no longer repeat that operation. */
-function composeProcedureMembers(
+export interface ProcedureMemberInputs {
+  readonly left: HpsgUtteranceMember;
+  readonly right: HpsgUtteranceMember;
+  readonly link: HpsgUtteranceLink;
+  readonly first: HpsgSign;
+  readonly second: HpsgSign;
+  readonly connector: HpsgSign;
+  readonly independent: boolean | undefined;
+  readonly completeSource: boolean;
+  readonly antecedent?: HpsgSynsem;
+}
+
+/** Read the current members at the native procedure operation, after the
+ * caller's scope and member refinements. The actual signed sources and
+ * selected owners stay on this correlated tuple; it is not a first-leaf
+ * summary or a proof that the ensuing native composition will succeed. */
+export function procedureMemberInputs(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext, indexes: Map<HpsgSynsem, ProcedureOccurrences>, completeSource: boolean,
-  antecedent?: HpsgSynsem
-): HpsgUtteranceMember | undefined {
+  completeSource: boolean, antecedent?: HpsgSynsem
+): ProcedureMemberInputs | undefined {
   const independent = completeSource && link.kind === "independent" && link.implicit && !link.condition && right.synsem.head.dose &&
     left.synsem.valence.site?.actionOwner && left.synsem.head.method?.procedureHead;
   if (!independent && link.kind !== "sequence" && link.kind !== "coordination" ||
@@ -10080,6 +10105,31 @@ function composeProcedureMembers(
       !a.head.dose && !b.head.dose && a.valence.site?.actionOwner && b.head.method?.procedureHead)) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
+  return { left, right, link, first, second, connector, independent, completeSource, antecedent };
+}
+
+/** One native daughter operation owns boundary, acceptance, materialization
+ * and publication. Different local scope readings remain distinct; equivalent
+ * treatment/application proofs no longer repeat that operation. */
+function composeProcedureMembers(
+  leftCurrent: HpsgUtteranceMember, rightCurrent: HpsgUtteranceMember, currentLink: HpsgUtteranceLink,
+  context: HpsgClauseContext, indexes: Map<HpsgSynsem, ProcedureOccurrences>, complete: boolean,
+  prior?: HpsgSynsem
+): HpsgUtteranceMember | undefined {
+  const inputs = procedureMemberInputs(leftCurrent, rightCurrent, currentLink, complete, prior);
+  return inputs && composeProcedureInputs(inputs, context, indexes);
+}
+
+/** Continue the existing native procedure operation from its actual current
+ * correlated inputs. A receiving relation may demand this local operation
+ * without replaying the enclosing Utterance construction. The native scope,
+ * ownership, acceptance and source operations below remain the same. */
+export function composeProcedureInputs(
+  inputs: ProcedureMemberInputs, context: HpsgClauseContext,
+  indexes: Map<HpsgSynsem, ProcedureOccurrences>
+): HpsgUtteranceMember | undefined {
+  const { left, right, link, first, second, connector, independent, completeSource, antecedent } = inputs;
+  const a = left.synsem, b = right.synsem;
   let leftIndex = indexes.get(a), rightIndex = indexes.get(b);
   if (!leftIndex) { leftIndex = procedureOccurrences(a); indexes.set(a, leftIndex); }
   if (!rightIndex) { rightIndex = procedureOccurrences(b); indexes.set(b, rightIndex); }

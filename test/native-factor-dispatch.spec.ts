@@ -6,15 +6,20 @@ import { tokenize } from "../src/parser";
 
 for (const uncovered of ["unclassified", "outside-role"] as const)
   for (const explicitSeed of [false, true])
-    for (const rank of ["absent", "declined"] as const) {
-      it("retains native " + uncovered + " work with " + rank + " rank and seed " + explicitSeed, () => {
+    for (const rank of ["accepted", "absent", "declined"] as const) {
+      it("retains " + (explicitSeed ? "authored seed" : "closed family") + " outputs for " + uncovered + " inputs with " + rank + " rank", () => {
         const tokens = tokenize("alpha beta gamma"), context = { tokens };
         const make = (start: number, end: number, value: number, score = 1) =>
           lexicalSign({ type: "dose-sign",
             rule: "test.native-factor", tokens: tokens.slice(start, end), score,
             synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} } });
         const first = [make(0, 1, 1), make(0, 1, 2)], middle = make(1, 2, 10), tail = make(2, 3, 30);
-        const locals: HpsgSign[] = [], roots: { mother: HpsgSign; left: HpsgSign; right: HpsgSign }[] = [];
+        // A closed family receives its actual native left operands.
+        // Partial native construction is licensed only by the explicit seed.
+        const nativeLocals = explicitSeed ? [] : [make(0, 2, 11, 3), make(0, 2, 12, 3)];
+        const locals: HpsgSign[] = [];
+        for (const local of nativeLocals) locals.push(local);
+        const roots: { mother: HpsgSign; left: HpsgSign; right: HpsgSign }[] = [];
         const seedPairs: string[] = [], bodyPairs: string[] = [];
         let compositions = 0;
         const key = (left: HpsgSign, right: HpsgSign) =>
@@ -44,10 +49,11 @@ for (const uncovered of ["unclassified", "outside-role"] as const)
           id: "test.partial-native-family", admission: "exhaustive",
           restricted: {
             nativeConstraintEdges: () => true,
-            ranking: rank === "declined" ? {
-              memberFeatures: () => undefined, memberCount: () => 1,
+            ranking: rank === "absent" ? undefined : {
+              memberFeatures: () => rank === "declined" ? undefined : 5,
+              memberCount: active => active.key === "whole" ? 2 : 1,
               scoreIncrement: 1, evidenceIncrement: 1
-            } : undefined,
+            },
             classify: (_context, daughter) => classify(daughter),
             daughterRoles: active => ({
               left: active.key === "left" ? 1 : 0,
@@ -68,7 +74,7 @@ for (const uncovered of ["unclassified", "outside-role"] as const)
         };
         const result = parseHpsgChart(context, {
           lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
-            start === 0 ? first : start === 1 ? [middle] : start === 2 ? [tail] : [] }],
+            start === 0 ? first.concat(nativeLocals) : start === 1 ? [middle] : start === 2 ? [tail] : [] }],
           phraseRules: [rule]
         });
         const complete = result.signs.filter(sign => sign.span.start === 0 && sign.span.end === 3);
@@ -86,6 +92,9 @@ for (const uncovered of ["unclassified", "outside-role"] as const)
             make(0, 3, mother.synsem.head.dose!.value!).evidence));
         }
         if (explicitSeed) expect(seedPairs.filter(pair => pair === "0/1/2")).toHaveLength(2);
-        else expect(seedPairs).toHaveLength(0);
+        else {
+          expect(seedPairs).toHaveLength(0);
+          expect(bodyPairs.filter(pair => pair === "0/1/2")).toHaveLength(0);
+        }
       });
     }

@@ -174,6 +174,64 @@ export function selectedActionPredecessor(frame: AdviceFrame): AdviceFrame | und
   return bindings.get(frame)?.predecessor;
 }
 
+interface ActionLineage {
+  readonly frame: AdviceFrame;
+  readonly depth: number;
+  readonly ancestors: readonly ActionLineage[];
+}
+// Native constructors publish a fresh Action with one actual predecessor.
+// Later Event publication preserves that predecessor. Index the constructor
+// relation lazily; no selected meaning or consumer decision is retained.
+const actionLineages = new WeakMap<AdviceFrame, ActionLineage>();
+
+function actionLineage(frame: AdviceFrame): ActionLineage {
+  let lineage = actionLineages.get(frame);
+  if (lineage) return lineage;
+  const pending: AdviceFrame[] = [];
+  let current = frame;
+  for (;;) {
+    lineage = actionLineages.get(current);
+    if (lineage) break;
+    const predecessor = bindings.get(current)?.predecessor;
+    if (!predecessor) {
+      lineage = { frame: current, depth: 0, ancestors: [] };
+      actionLineages.set(current, lineage);
+      break;
+    }
+    pending.push(current);
+    current = predecessor;
+  }
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const ancestors: ActionLineage[] = [lineage];
+    for (let level = 0; level < ancestors.length; level++) {
+      const higher = ancestors[level].ancestors[level];
+      if (!higher) break;
+      ancestors.push(higher);
+    }
+    lineage = { frame: pending[i], depth: lineage.depth + 1, ancestors };
+    actionLineages.set(pending[i], lineage);
+  }
+  return lineage;
+}
+
+/** Exact current-or-predecessor membership. Each indexed jump follows
+ * 2^k actual constructor edges, so point queries take logarithmic work
+ * without equating independent refinements of the same lexical origin. */
+export function selectedActionDescendsFrom(frame: AdviceFrame, owner: AdviceFrame): boolean {
+  if (frame === owner) return true;
+  const predecessor = bindings.get(frame)?.predecessor;
+  if (!predecessor) return false;
+  if (predecessor === owner) return true;
+  let current = actionLineage(frame);
+  const target = actionLineage(owner);
+  let distance = current.depth - target.depth;
+  if (distance < 0) return false;
+  for (let level = 0; distance; level++, distance = Math.floor(distance / 2)) {
+    if (distance % 2) current = current.ancestors[level];
+  }
+  return current.frame === owner;
+}
+
 /** The selected method may contain several actual source heads of one method. */
 function originOwnsSourceRange(origin: AdviceFrame, source: TextRange): boolean {
   if (!(origin.span.start <= source.start && source.end <= origin.span.end)) return false;
@@ -207,9 +265,7 @@ export function dischargedActionArgument(action: AdviceFrame, argument: AdviceAr
 export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodFeature): boolean {
   if (method.actionOwner) {
     // The constructor chose this occurrence, not another reading of its origin.
-    for (let current: AdviceFrame | undefined = frame; current; current = bindings.get(current)?.predecessor)
-      if (current === method.actionOwner) return true;
-    return false;
+    return selectedActionDescendsFrom(frame, method.actionOwner);
   }
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
@@ -987,8 +1043,18 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
   // Never allocate a position array for any of those outcomes.
   type Slot = number | AdviceFrame | null;
   let exact: Map<AdviceFrame, Slot> | undefined;
-  let predecessors: Map<AdviceFrame, Slot> | undefined;
   let origins: Map<AdviceFrame, AdviceFrame[]> | undefined;
+  const originGroups = () => {
+    if (!origins) {
+      origins = new Map();
+      for (let i = 0; i < actions.length; i++) {
+        const frame = actions[i], origin = selectedActionOrigin(frame);
+        const bucket = origins.get(origin);
+        if (bucket) bucket.push(frame); else origins.set(origin, [frame]);
+      }
+    }
+    return origins;
+  };
   const add = (map: Map<AdviceFrame, Slot>, key: AdviceFrame, at: number, current: AdviceFrame) => {
     const prior = map.get(key);
     if (prior === undefined) map.set(key, at);
@@ -997,9 +1063,7 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
   const slot = (frame: AdviceFrame): Slot | undefined => {
     if (actions.length === 1) {
       const action = actions[0];
-      for (let parent: AdviceFrame | undefined = action; parent; parent = bindings.get(parent)?.predecessor)
-        if (parent === frame) return 0;
-      return undefined;
+      return selectedActionDescendsFrom(action, frame) ? 0 : undefined;
     }
     if (!exact) {
       exact = new Map();
@@ -1007,28 +1071,19 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
     }
     const own = exact.get(frame);
     if (own !== undefined) return own;
-    if (!predecessors) {
-      predecessors = new Map();
-      for (let i = 0; i < actions.length; i++) {
-        const action = actions[i];
-        for (let parent = bindings.get(action)?.predecessor; parent; parent = bindings.get(parent)?.predecessor)
-          add(predecessors, parent, i, action);
-      }
+    // An origin narrows candidates; only the actual constructor lineage
+    // establishes membership. Unrelated predecessor histories stay untouched.
+    let inherited: Slot | undefined;
+    const candidates = originGroups().get(selectedActionOrigin(frame));
+    if (candidates) for (const action of candidates) {
+      if (!selectedActionDescendsFrom(action, frame)) continue;
+      if (inherited === undefined) inherited = exact.get(action);
+      else if ((typeof inherited === "number" ? actions[inherited] : inherited) !== action) return null;
     }
-    return predecessors.get(frame);
+    return inherited;
   };
   index = {
-    get origins() {
-      if (!origins) {
-        origins = new Map();
-        for (let i = 0; i < actions.length; i++) {
-          const frame = actions[i], origin = selectedActionOrigin(frame);
-          const bucket = origins.get(origin);
-          if (bucket) bucket.push(frame); else origins.set(origin, [frame]);
-        }
-      }
-      return origins;
-    },
+    get origins() { return originGroups(); },
     get(frame) {
       const value = slot(frame);
       return typeof value === "number" ? value : undefined;
@@ -4610,9 +4665,7 @@ function bindEvent(
   // actual owner. Normalize that native view before publishing its fact;
   // a sibling reading with the same origin is not a predecessor.
   if (context && event.owner && event.owner !== frame) {
-    let predecessor = selectedActionPredecessor(frame);
-    while (predecessor && predecessor !== event.owner) predecessor = selectedActionPredecessor(predecessor);
-    if (predecessor) {
+    if (selectedActionDescendsFrom(frame, event.owner)) {
       const change: Pick<HpsgEventSelection, "owner" | "representation" | "arguments" | "instruction" | "administration"> &
         Partial<Pick<HpsgEventSelection, "condition" | "inheritedAdministration">> = {
         owner: frame, representation: event.representation, arguments: event.arguments,
