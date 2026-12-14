@@ -103,3 +103,73 @@ it("reopens only prefixes that existed when their fixed daughter arrived", () =>
   drain();
   expect(seen).toEqual(["second/4/1", "first/4/1", "first/3/2", "second/3/2"]);
 });
+
+
+it("keeps exact native membership observable while lexical gates are all open", () => {
+  const a = {}, b = {}, excluded = {}, first = sign(0), other = sign(2), hidden = sign(4);
+  const demand = new DaughterDemand<{ sign: HpsgSign }, string>({
+    lexical: [a, undefined, b, undefined, excluded, undefined],
+    project() { return undefined; }
+  });
+  demand.support(a, a);
+  demand.support(b, b);
+  demand.support(excluded, excluded);
+  const source = demand.defer([first, other, hidden], new Set([hidden]))!;
+  expect([source.has(first), source.has(other), source.has(hidden)]).toEqual([false, false, true]);
+  const changes: [HpsgSign, boolean][] = [];
+  const stop = source.onChange!((value, blocked) => changes.push([value, blocked]));
+
+  demand.withdraw(a, a);
+  expect(changes).toEqual([[first, true]]);
+  expect([source.has(first), source.has(other)]).toEqual([true, false]);
+  // An independent exclusion stays blocked when its lexical gate changes.
+  demand.withdraw(excluded, excluded);
+  demand.support(excluded, excluded);
+  expect(changes).toEqual([[first, true]]);
+  demand.support(a, a);
+  demand.support(a, a);
+  expect(changes).toEqual([[first, true], [first, false]]);
+  demand.withdraw(b, b);
+  expect(changes).toEqual([[first, true], [first, false], [other, true]]);
+  stop();
+  demand.support(b, b);
+  expect(changes).toHaveLength(3);
+});
+
+it("transfers native cut incidence and wakes appended choices only when both original gates open", () => {
+  const a = {}, b = {}, c = {};
+  const old = sign(0), peer = sign(0), other = sign(2);
+  const signs = [old, peer, other];
+  const demand = new DaughterDemand<{ sign: HpsgSign }, string>({
+    lexical: [a, b, c, undefined],
+    project() { return undefined; }
+  });
+  const source = demand.defer(signs)!;
+  const changes: [HpsgSign, boolean][] = [];
+  const stop = source.onChange!((value, blocked) => changes.push([value, blocked]));
+  const next = sign(0), appended = sign(0);
+  expect(source.replaceBlocked!(old, next)).toBe(true);
+  signs[0] = next;
+  signs.push(appended);
+  demand.defer(signs);
+  expect(changes).toEqual([]);
+  demand.support(a, a);
+  expect(changes).toEqual([]);
+  demand.support(b, b);
+  expect(changes).toEqual([[peer, false], [next, false], [appended, false]]);
+  expect([source.has(next), source.has(appended), source.has(other)]).toEqual([false, false, true]);
+
+  changes.length = 0;
+  demand.withdraw(a, a);
+  demand.withdraw(b, b);
+  expect(changes).toEqual([[peer, true], [next, true], [appended, true]]);
+  demand.support(a, a);
+  expect(changes).toHaveLength(3);
+  demand.support(b, b);
+  expect(changes).toEqual([
+    [peer, true], [next, true], [appended, true],
+    [peer, false], [next, false], [appended, false]
+  ]);
+  expect(changes.some(([value]) => value === old || value === other)).toBe(false);
+  stop();
+});

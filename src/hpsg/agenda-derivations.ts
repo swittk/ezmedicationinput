@@ -76,6 +76,12 @@ export interface NativeDerivation<N, E extends NativeDerivationEdge<N> = NativeD
   right?: NativeDerivation<N, E>;
 }
 
+/** A captured prefix of the original append-only native choice positions. */
+export interface NativeChoiceCut<T = number> {
+  readonly values: readonly T[];
+  readonly length: number;
+}
+
 /** Immutable support of one original node in an ordered read. Each
  * producing edge retains a union of joint child restrictions. Replace
  * a changed source view on the original source-support notification. */
@@ -84,7 +90,7 @@ export interface NativeDerivationDomain<N, E extends NativeDerivationEdge<N>> {
   /** Stable original query conjunction used by append-only demand delivery.
    * This does not identify this immutable view of the conjunction. */
   readonly scope?: object;
-  leafChoices(): readonly number[];
+  leafChoices(): NativeChoiceCut;
   daughters(edge: E): Iterable<NativeDerivationArm<N, E>>;
   /** Complete, unique original edge keys from this immutable support.
    * The source must provide its actual edge positions to use this view. */
@@ -394,8 +400,8 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
     const indices = domain?.leafChoices();
     if (indices?.length || !domain && leaf) {
       const choices = leaf && "kind" in leaf ? [leaf] : leaf;
-      const selector = indices;
-      const count = selector?.length ?? choices!.length;
+      const selector = indices?.values;
+      const count = indices?.length ?? choices!.length;
       const scoped = domain && source.nativeOrder ? slotsFor(node) : undefined;
       const orderAt = (index: number): AgendaOrder | undefined => {
         if (!scoped) return choices?.[index];
@@ -421,7 +427,7 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
       }
       let orderIndices = selector;
       if (unsorted) {
-        const ordered = selector ? selector.slice() : [];
+        const ordered = selector ? selector.slice(0, count) : [];
         if (!selector) for (let i = 0; i < count; i++) ordered.push(i);
         ordered.sort((a, b) => compare(orderAt(a)!, orderAt(b)!) || a - b);
         orderIndices = ordered;

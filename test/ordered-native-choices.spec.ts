@@ -61,10 +61,10 @@ it("a new reader binds the replacement native choice snapshot", () => {
 
 type Domain = NativeDerivationDomain<Node, Edge>;
 function choices(node: Node, ...indices: number[]): Domain {
-  return { node, leafChoices: () => indices, daughters: () => [] };
+  return { node, leafChoices: () => ({ values: indices, length: indices.length }), daughters: () => [] };
 }
 function support(node: Node, arms: ReadonlyMap<Edge, readonly NativeDerivationArm<Node,Edge>[]>): Domain {
-  return { node, leafChoices: () => [], daughters: edge => arms.get(edge) ?? [] };
+  return { node, leafChoices: () => ({ values: [], length: 0 }), daughters: edge => arms.get(edge) ?? [] };
 }
 
 it.each([8, 32, 192])("seeks jointly allowed original supports, not the native product at width %i", count => {
@@ -212,7 +212,7 @@ it("visits only declared source-edge keys across sparse requests, without changi
   function domain(indexed: boolean, ...edges: Edge[]): Domain {
     const picked = new Map(edges.map(edge => [edge, [{ left, right }]]));
     return {
-      node: root, leafChoices: () => [],
+      node: root, leafChoices: () => ({ values: [], length: 0 }),
       originalEdges: indexed ? () => picked.keys() : undefined,
       daughters(edge) {
         requests++;
@@ -339,7 +339,7 @@ it("keeps old cuts exact when one canonical query scope gains original support",
   const leftAfter: Domain = {...choices(a, 0, 1), scope: leftScope};
   let reads = 0;
   const cut = (left: Domain): Domain => ({
-    node: root, scope, leafChoices: () => [],
+    node: root, scope, leafChoices: () => ({ values: [], length: 0 }),
     *daughters(candidate) {
       reads++;
       if (candidate === edge) yield {left, right};

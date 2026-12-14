@@ -171,4 +171,36 @@ it("indexes each original native input once across successive fragment bands", (
   root.edges.push({ left: replacement, right, mother: root });
   fragmentSupportBounds([root], orderIndex, [], []);
   expect(reads).toBe(385);
+
+  // The same original bag grows; each cut still owns the extent it captured,
+  // including when a later admission has an earlier original agenda order.
+  const appended: HpsgSign[] = [];
+  const bag: ConstraintNode = { id: 400, start: 0, end: 1, active: { key: "bag" },
+    nativeChoices: appended, edges: [] };
+  const born = (index: number): AgendaOrder => {
+    const value = sign(0, 1, index, 1), order: AgendaOrder = { kind: "lexical", index };
+    orders.set(value, order); appended.push(value);
+    return order;
+  };
+  const second = born(2), fourth = born(4);
+  const before = orderIndex(bag);
+  expect(before.count).toBe(2);
+  expect(before.first).toBe(second);
+  expect(before.seek(second, true)?.order).toBe(fourth);
+  const first = born(1), middle = orderIndex(bag);
+  expect(middle.count).toBe(3);
+  expect(middle.first).toBe(first);
+  expect(before.first).toBe(second);
+  expect(before.seek()?.order).toBe(second);
+  expect(middle.seek(second)).toBe(before.seek());
+  const third = born(3), current = orderIndex(bag);
+  expect(current.count).toBe(4);
+  expect(current.seek(second, true)?.order).toBe(third);
+  for (let i = 0; i < 16; i++) {
+    expect(before.seek(second, true)?.order).toBe(fourth);
+    expect(middle.seek(second, true)?.order).toBe(fourth);
+    expect(current.seek(second, true)?.order).toBe(third);
+    expect(orderIndex(bag)).toBe(current);
+  }
+  expect(reads).toBe(389);
 });

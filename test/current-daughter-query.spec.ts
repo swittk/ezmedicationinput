@@ -7,6 +7,11 @@ import type { AgendaOrder } from "../src/hpsg/agenda-order";
 import type { CompiledDaughterPlan } from "../src/hpsg/daughter-relation";
 
 type OriginalProof = NativeDerivation<ConstraintNode, ConstraintEdge>;
+function selectedChoices(domain: { leafChoices(): { values: readonly number[]; length: number } }): number[] {
+  const cut = domain.leafChoices();
+  return cut.values.slice(0, cut.length);
+}
+
 const originalProofAccess = {
   node: (proof: OriginalProof) => proof.node,
   nativeIndex: (proof: OriginalProof) => proof.leafChoice ?? (proof.node.leaf ? 0 : undefined),
@@ -233,7 +238,7 @@ it("exposes paired child domains rather than independent masks", () => {
   const domain = q.relation.domain([row]);
   expect(domain.node).toBe(parent);
   const pairs = Array.from(domain.daughters(parent.edges[0]));
-  expect(pairs.map(pair => [pair.left.leafChoices(), pair.right.leafChoices()])).toEqual([
+  expect(pairs.map(pair => [selectedChoices(pair.left), selectedChoices(pair.right)])).toEqual([
     [[0], [0]], [[1], [1]]
   ]);
   for (const pair of pairs) {
@@ -374,8 +379,8 @@ it("keeps plain original support without evaluating a current semantic query", (
   const plain = q.relation.sourceDomain(parent, "plain"), required = q.relation.sourceDomain(parent, "required");
   expect(Array.from(plain.originalEdges())).toEqual([parent.edges[0]]);
   const pair = Array.from(plain.daughters(parent.edges[0]))[0];
-  expect(pair.left.leafChoices()).toEqual([0, 1]);
-  expect(pair.right.leafChoices()).toEqual([0, 1]);
+  expect(selectedChoices(pair.left)).toEqual([0, 1]);
+  expect(selectedChoices(pair.right)).toEqual([0, 1]);
   expect(Array.from(required.originalEdges())).toHaveLength(0);
   expect(q.relation.stats.native).toBe(0);
   expect(q.relation.stats.pairs).toBe(0);
@@ -398,8 +403,8 @@ it("preserves plain support when the required current view is empty", () => {
   const plain = q.relation.sourceDomain(parent, "plain"), required = q.relation.sourceDomain(parent, "required");
   expect(Array.from(plain.originalEdges())).toEqual([plainEdge, foreign]);
   expect(Array.from(required.originalEdges())).toEqual([marked]);
-  expect(Array.from(plain.daughters(foreign))[0].left.leafChoices()).toEqual([1]);
-  expect(Array.from(required.daughters(marked))[0].left.leafChoices()).toEqual([0]);
+  expect(selectedChoices(Array.from(plain.daughters(foreign))[0].left)).toEqual([1]);
+  expect(selectedChoices(Array.from(required.daughters(marked))[0].left)).toEqual([0]);
   expect(Array.from(plain.daughters(marked))).toHaveLength(0);
   expect(Array.from(required.daughters(plainEdge))).toHaveLength(0);
 });

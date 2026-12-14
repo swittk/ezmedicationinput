@@ -134,6 +134,23 @@ export class NativePostingOrder<T extends object> {
     if (through) split(rows, through);
   }
 
+  /** Read one original birth from the retained ordered intervals at this cut. */
+  seek(rows: T[], through: number, floor?: AgendaOrder, after = false): T | undefined {
+    let first: T | undefined;
+    this.runs(rows, through, (group, end) => {
+      let low = 0, high = end;
+      if (floor) while (low < high) {
+        const middle = (low + high) >>> 1;
+        const cmp = compareAgendaOrder(this.created(group[middle]), floor);
+        if (cmp < 0 || !cmp && after) low = middle + 1;
+        else high = middle;
+      }
+      if (low < end && (!first || compareAgendaOrder(this.created(group[low]), this.created(first)) < 0))
+        first = group[low];
+    });
+    return first;
+  }
+
   pairs(group: Projection<T>, rule: number, read: (pairs: PostingPairs<T>) => void): void {
     const { fixed, rows, through, onLeft } = group;
     this.runs(fixed, fixed.length, (a, na) => {

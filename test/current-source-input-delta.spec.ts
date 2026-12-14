@@ -217,7 +217,9 @@ for (const width of [1, 2, 4, 8, 16, 32]) {
     oldRequest.close();
     expect(old).toHaveLength(0);
     for (let i = 0; i < width; i++) expect(made[i]).toBe(originalChildren[i]);
-    const visits = forest.stats.inputPrimingVisits - before - width;
+    // Count the whole read: an empty historical cut no longer scans the
+    // width-sized accepted prefix just to exclude every original value.
+    const visits = forest.stats.inputPrimingVisits - before;
     const indexed = forest.stats.inputSourceIndexVisits - indexedBefore;
     const overlap = forest.stats.requestOverlapChecks;
     forest.all();
@@ -526,9 +528,282 @@ it("stops priming a detached source while its native sibling remains attached", 
   });
   expect(values).toHaveLength(width);
   const before = forest.stats.sourceReceiverAttempts;
+  const candidates = forest.stats.sourceReceiverCandidates;
   reader.advance([{ request }]);
   expect(values.filter(value => value.span.end === 3)).toEqual([made[width]]);
   expect(forest.stats.sourceReceiverAttempts - before).toBe(1);
+  expect(forest.stats.sourceReceiverCandidates - candidates).toBe(1);
   expect(reader.detach({ node: child })).toBe(0);
+  reader.close();
+});
+
+it("subscribes every unrestricted original parent sharing a constructed input row", () => {
+  const native = [sign(0, 1, 1), sign(1, 2, 10), sign(2, 3, 100), sign(2, 4, 1000)];
+  const made: HpsgSign[] = [], orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let i = 0; i < native.length; i++) {
+    const order = { kind: "lexical" as const, index: i };
+    orders.set(native[i], { created: order, first: order });
+  }
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.unrestricted-original-parents", admission: "join", immutableDaughters: true,
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: value => value, right: value => value }),
+    restricted: {
+      nativeConstraintEdges: () => true,
+      classify: (_context, value) => ({ key: String(value.synsem.head.dose!.value) }),
+      daughterRoles: active => active.key === "1" ? { left: 1, right: 0 }
+        : active.key === "10" ? { left: 0, right: 1 }
+        : active.key === "child" ? { left: 2, right: 0 }
+        : active.key === "100" || active.key === "1000" ? { left: 0, right: 2 }
+        : { left: 0, right: 0 },
+      compose: (_context, left, right) => left.key === "1" && right.key === "10" ? { key: "child" }
+        : left.key === "child" && (right.key === "100" || right.key === "1000")
+          ? { key: "parent" } : undefined
+    },
+    combine(_context, left, right) {
+      const value = sign(left.span.start, right.span.end,
+        left.synsem.head.dose!.value! + right.synsem.head.dose!.value!);
+      made.push(value);
+      return value;
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    native, 4, () => 0, orders, true);
+  const parents: ConstraintNode[] = [];
+  for (const node of forest.prepareBoundary(0, false))
+    if (node.producer?.plan.production === rule && !node.nativeChoices && node.end > 2) parents.push(node);
+  expect(parents).toHaveLength(2);
+  expect(parents[0].edges[0].left).toBe(parents[1].edges[0].left);
+  const requests = [];
+  for (const node of parents) requests.push({ node });
+  const values: HpsgSign[] = [];
+  const reader = forest.requestSources(requests, value => values.push(value));
+  while (reader.take()) {}
+  expect(values).toHaveLength(2);
+  for (const value of values) {
+    expect(value.synsem.head.dose!.value).toBe(value.span.end === 3 ? 111 : 1011);
+    expect(made).toContain(value);
+  }
+  expect(made).toHaveLength(3);
+  reader.close();
+});
+
+
+it("releases future-supported inputs in original live order after a batched cut advance", () => {
+  const width = 4, { forest, child, parent, group, source, made } = fixture(width);
+  const handle = source.source(parent), cuts = [];
+  for (const index of [2, 0, 3, 1]) {
+    group.include(child.edges[index]);
+    cuts.push(handle.snapshot());
+  }
+  const built: HpsgSign[] = [];
+  const builder = forest.requestSources([{ node: parent }], value => built.push(value));
+  while (builder.take()) {}
+  builder.close();
+  expect(built).toHaveLength(width);
+  const first = { node: parent, domain: cuts[0] };
+  const values: HpsgSign[] = [];
+  const reader = forest.requestSources([first], value => values.push(value));
+  expect(values).toHaveLength(1);
+  expect(values[0].synsem.head.dose!.value).toBe(1103);
+  const expected = [values[0]];
+  for (const value of built) if (value !== values[0]) expected.push(value);
+  reader.advance([{ previous: first, request: { node: parent, domain: cuts[3] } }]);
+  expect(values).toEqual(expected);
+  for (let i = 0; i < values.length; i++) expect(values[i]).toBe(expected[i]);
+  expect(made).toHaveLength(2 * width);
+  reader.close();
+});
+
+for (const kind of ["missing", "unknown", "different query"] as const) {
+  it("retains first licensing through an earlier " + kind + " clause while pruning other query classes", () => {
+    const { forest, child, parent, group, made } = fixture(2);
+    for (const edge of child.edges) group.include(edge);
+    const children = forest.requestSources([{ node: child }], () => {});
+    while (children.take()) {}
+    children.close();
+    expect(made).toHaveLength(2);
+    const query: HpsgCurrentDaughterQuery<{ amount: number }> = {
+      operation: {},
+      native: value => ({ amount: value.synsem.head.dose!.value! }),
+      classify: value => ({ key: String(value.amount) }),
+      compose: (_source, _active, left, right) => ({ key: String(Number(left.key) + Number(right.key)) }),
+      transfer: (_source, _active, left, right) => ({ amount: left.amount + right.amount }),
+      project: (_source, _active, value) => value
+    };
+    const priorQuery: HpsgCurrentDaughterQuery<{ amount: number }> = {
+      ...query, operation: {},
+      native: value => kind === "unknown" ? null : query.native(value),
+      classify: () => kind === "unknown" ? null : { key: "prior" },
+      compose: () => kind === "unknown" ? null : { key: "prior" }
+    };
+    const priorObserver = constraintCurrentQuery({ ...parent.producer!.plan, currentQuery: priorQuery });
+    const priorRows = priorObserver.rows(parent).rows;
+    expect(priorRows).toHaveLength(1);
+    if (kind === "unknown") expect(priorRows[0].active).toBeUndefined();
+    else expect(priorRows[0].active!.key).toBe("prior");
+    const earlier: HpsgSign[] = [];
+    const prior = forest.requestSources([kind === "missing" ? { node: parent } :
+      { node: parent, domain: priorObserver.source(parent, priorRows).snapshot() }],
+      value => earlier.push(value));
+    expect(prior.peek()).toBeDefined();
+    expect(made).toHaveLength(2);
+    const queued = forest.stats.queuedConstructions;
+    const observer = constraintCurrentQuery({ ...parent.producer!.plan, currentQuery: query });
+    const rows = observer.rows(parent).rows;
+    expect(rows).toHaveLength(2);
+    const values: HpsgSign[][] = [], requests: ReturnType<typeof forest.requestSources>[] = [];
+    for (const row of rows) {
+      const received: HpsgSign[] = [];
+      values.push(received);
+      const request = forest.requestSources(
+        [{ node: parent, domain: observer.source(parent, [row]).snapshot() }],
+        value => received.push(value));
+      requests.push(request);
+      expect(request.peek()).toBeDefined();
+      expect(forest.stats.queuedConstructions).toBe(queued);
+    }
+    while (prior.take()) {}
+    expect(earlier).toHaveLength(2);
+    expect(made).toHaveLength(4);
+    for (let i = 0; i < requests.length; i++) {
+      while (requests[i].take()) {}
+      expect(values[i]).toHaveLength(1);
+      expect(values[i][0].synsem.head.dose!.value).toBe(Number(rows[i].active!.key));
+      expect(earlier).toContain(values[i][0]);
+      requests[i].close();
+    }
+    prior.close();
+    forest.all();
+    expect(made).toHaveLength(4);
+    expect(made.slice(2)).toEqual(earlier);
+  });
+}
+
+it("activates independent original supports without comparing compatible source clauses", () => {
+  for (const unknown of [false, true]) {
+    const workRows: { width: number; work: number; counts: Record<string, number> }[] = [];
+    for (const width of [4, 16, 32]) {
+      const { forest, child, parent, group, made } = fixture(width);
+      for (const edge of child.edges) group.include(edge);
+      const children = forest.requestSources([{ node: child }], () => {});
+      while (children.take()) {}
+      children.close();
+      expect(made).toHaveLength(width);
+      const originals = made.slice();
+      const domains: ReturnType<typeof group.snapshot>[] = [];
+      for (let i = 0; i < width; i++) {
+        const wanted = "body:left:" + (i + 1);
+        const query: HpsgCurrentDaughterQuery<object> = {
+          operation: {},
+          native: () => ({}),
+          classify: () => ({ key: "same-current" }),
+          compose: (_producer, active, _left, _right, start, split, end) => {
+            // Every scope has the same current key, but selects a different
+            // genuine child proof through its exact original producing I.
+            if (start === 0 && split === 1 && end === 2 && active.key !== wanted)
+              return undefined;
+            // Unknown current I still retains that singleton typed support.
+            if (unknown && start === 0 && split === 2 && end === 3) return null;
+            return { key: "same-current" };
+          },
+          transfer: () => ({}),
+          project: (_producer, active) => active
+        };
+        const observer = constraintCurrentQuery({ ...parent.producer!.plan, currentQuery: query });
+        const rows = observer.rows(parent).rows;
+        expect(rows).toHaveLength(1);
+        if (unknown) expect(rows[0].active).toBeUndefined();
+        else expect(rows[0].active!.key).toBe("same-current");
+        domains.push(observer.source(parent, rows).snapshot());
+      }
+      function incidenceCounts() {
+        const stats = forest.stats;
+        return {
+          requestActivationReads: stats.requestActivationReads,
+          requestActivationWrites: stats.requestActivationWrites,
+          requestActivationProofs: stats.requestActivationProofs,
+          requestActivationHistoryChecks: stats.requestActivationHistoryChecks,
+          requestActivationHeapChecks: stats.requestActivationHeapChecks,
+          requestOwnershipChecks: stats.requestOwnershipChecks,
+          requestOwnershipProbes: stats.requestOwnershipProbes
+        };
+      }
+      // Query construction is separate; measure every incidence read, write,
+      // proof, heap inspection and opposite-posting probe for these requests.
+      const before = { queued: forest.stats.queuedConstructions, arms: forest.stats.requestArms,
+        overlaps: forest.stats.requestOverlapChecks, counts: incidenceCounts() };
+      const results: HpsgSign[] = [];
+      for (let i = 0; i < width; i++) {
+        const received: HpsgSign[] = [];
+        const request = forest.requestSources(
+          [{ node: parent, domain: domains[i] }], value => received.push(value));
+        while (request.take()) {}
+        request.close();
+        expect(received).toHaveLength(1);
+        expect(made).toHaveLength(width + i + 1);
+        expect(received[0]).toBe(made[width + i]);
+        expect(received[0].synsem.head.dose!.value).toBe(i + 1101);
+        results.push(received[0]);
+      }
+      expect(forest.stats.queuedConstructions - before.queued).toBe(width);
+      expect(forest.stats.requestArms - before.arms).toBe(width);
+      expect(forest.stats.requestOverlapChecks - before.overlaps).toBe(0);
+      const counts = incidenceCounts();
+      let work = 0;
+      for (const key of Object.keys(counts) as (keyof typeof counts)[]) {
+        counts[key] -= before.counts[key];
+        work += counts[key];
+      }
+      expect(work).toBeGreaterThan(0);
+      workRows.push({ width, work, counts });
+      forest.all();
+      expect(made).toHaveLength(width * 2);
+      for (let i = 0; i < width; i++) {
+        expect(made[i]).toBe(originals[i]);
+        expect(made[width + i]).toBe(results[i]);
+      }
+    }
+    const [small, middle, large] = workRows;
+    // Compare marginal work per added independent support. This preserves
+    // a fixed intercept, including the first heap insertion's absent compare.
+    expect((large.work - middle.work) * (middle.width - small.width),
+      JSON.stringify({ unknown, workRows })).toBeLessThanOrEqual(
+        (middle.work - small.work) * (large.width - middle.width));
+  }
+});
+
+
+it("retains licensed values when a callback advances its currently reading source", () => {
+  const width = 4, { forest, child, parent, group, source, made } = fixture(width);
+  const handle = source.source(parent), cuts = [];
+  for (const edge of child.edges) {
+    group.include(edge);
+    cuts.push(handle.snapshot());
+  }
+  const built: HpsgSign[] = [];
+  const builder = forest.requestSources([{ node: parent }], value => built.push(value));
+  while (builder.take()) {}
+  builder.close();
+  expect(built).toHaveLength(width);
+  const first = { node: parent, domain: cuts[0] };
+  const middle = { node: parent, domain: cuts[2] };
+  const last = { node: parent, domain: cuts[3] };
+  const values: HpsgSign[] = [];
+  let advancing = false;
+  const reader = forest.requestSources([first], value => {
+    values.push(value);
+    if (advancing) {
+      advancing = false;
+      reader.advance([{ previous: middle, request: last }]);
+    }
+  });
+  expect(values).toEqual([built[0]]);
+  advancing = true;
+  reader.advance([{ previous: first, request: middle }]);
+  reader.peek();
+  expect(values).toEqual(built);
+  for (let i = 0; i < width; i++) expect(values[i]).toBe(built[i]);
+  expect(made).toHaveLength(2 * width);
   reader.close();
 });

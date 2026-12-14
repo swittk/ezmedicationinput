@@ -2802,6 +2802,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   const limit = options.limit ?? context.tokens.length;
   const signs: HpsgSign[] = [];
+  let deductions: ForestDeductions<TContext> | undefined;
   // Index the slots, not derivations. A replacement can change coverage
   // without changing the slot or its original position in the rank fold.
   const fullSlots = projectRootRanks ? new Set<number>() : undefined;
@@ -3805,7 +3806,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       }
     }
     if (replacement >= 0 && !transferred) lexicalCuts?.replaceLeaf(signs[slot], sign);
+    const previous = signs[slot];
     signs[slot] = sign;
+    // The chart owns this exact publication. Queue its source mutation before
+    // the next forest read; no source-prefix comparison reconstructs it.
+    if (deductions?.graph) {
+      demand?.publishNative(previous, sign, slot);
+      deductions.graph.nativeChanged(previous, sign);
+    }
     lexicalSlot = slot;
     if (!bucket) {
       if (refined) refined.set(hash, [entry]);
@@ -4671,7 +4679,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const hasSelectedRules = selectedRules.length > 0;
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
-  let deductions: ForestDeductions<TContext> | undefined;
   function releaseDaughters(root: HpsgSign | undefined, onMissing?: () => void): boolean {
     if (!root || !demand) return false;
     factors!.unmet(root, key => {
@@ -5154,13 +5161,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       rankNative();
       if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
-    if (!deductions && (demand || held.size || ordinaryRequests?.length)) deductions = new Map();
-    const deferred = demand?.defer(signs, sections?.deferred), scope = demand?.stagedScope();
-    // A fixed interval relation still checks each arriving edge. A
-    // product or widening step may change that relation in place, and a
-    // provisional or external deferred inventory may expose different leaves.
-    // On the first blocked cut a reader built without a filter must restart.
-    const incremental = !receiver && options.bestOnly && roots && !compare && !scope && (!deferred || deferred.unchangedCuts) &&
+    // A retained closed selection uses the same source owner as ordinary demand.
+    deductions ??= new Map();
+    const sourceSections: LocalChartDomains | undefined = sections ?? evidence;
+    const deferred = demand?.defer(signs, sourceSections?.deferred) ?? sourceSections?.deferred;
+    const scope = demand?.stagedScope();
+    deductions?.graph?.bindNativeSource(deferred);
+    // The original source combines live lexical gates with any immutable
+    // section exclusions. Every consumer binds this same effective source.
+    const incremental = !receiver && options.bestOnly && roots && !compare && !scope &&
       !evidence && stagedRules.size === 1 && (!sections || sections.admitsStaged &&
         !sections.completeProduct && !sections.broaden && !sections.provisional && !sections.deferred);
     const order = incremental && intrinsicRanks && lexicalClosure?.fixedOwnedRoots;
@@ -5213,7 +5222,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     closed = undefined;
     return selectStagedBest(context, grammar, stagedRules, signs, limit, orders,
-      ownedSource, featureCount, projectRootRanks, prefer, sections ?? evidence, forestRelations, options.bestOnly === true, deductions,
+      ownedSource, featureCount, projectRootRanks, prefer, sourceSections, forestRelations, options.bestOnly === true, deductions,
       deferred, requireComplete, scope,
       fragmentDomain && (() => fragmentDomain(context, byStart)), roots,
       incremental && roots ? (best, extend, through, replaceBlocked) => {

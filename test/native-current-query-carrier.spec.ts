@@ -10,6 +10,11 @@ import { nativeDerivationReader } from "../src/hpsg/agenda-derivations";
 import type { AgendaOrder } from "../src/hpsg/agenda-order";
 import type { HpsgSign } from "../src/hpsg/signature";
 
+function selectedChoices(domain: { leafChoices(): { values: readonly number[]; length: number } }): number[] {
+  const cut = domain.leafChoices();
+  return cut.values.slice(0, cut.length);
+}
+
 function required<T>(value: T | undefined | null, name: string): T {
   if (value === null || value === undefined) throw new TypeError("Missing actual " + name);
   return value;
@@ -66,7 +71,7 @@ it("keeps actual equal-I Site-owner alternatives correlated through original que
     byChoice[indexes[0]] = row;
     const domain = required(relation.domain([row]), "source query domain");
     expect(domain.node).toBe(root);
-    expect(domain.leafChoices()).toEqual(indexes);
+    expect(selectedChoices(domain)).toEqual(indexes);
   }
   expect(byChoice[0]).not.toBe(byChoice[1]);
   expect(byChoice[0].active!.key).not.toBe(byChoice[1].active!.key);
@@ -112,8 +117,8 @@ it("keeps actual equal-I Site-owner alternatives correlated through original que
     expect(pairs).toHaveLength(1);
     expect(pairs[0].left.node).toBe(markerNode);
     expect(pairs[0].right.node).toBe(root);
-    expect(pairs[0].left.leafChoices()).toEqual([0]);
-    const indexes = pairs[0].right.leafChoices();
+    expect(selectedChoices(pairs[0].left)).toEqual([0]);
+    const indexes = selectedChoices(pairs[0].right);
     expect(indexes).toHaveLength(1);
     const index = indexes[0];
     seen.add(index);

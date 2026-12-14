@@ -1,11 +1,16 @@
 import type { HpsgSign } from "./signature";
 import { RetainedDependencies, type RetainedDemand } from "./retained-dependencies";
 
-/** Only a signed cut can certify that its previously read membership
- * is unchanged. A caller's independent exclusions remain live. */
+/** Membership belongs to the original lexical gates. Independent immutable
+ * exclusions have no live transitions to publish. */
 export interface DeferredLeaves {
+  /** Original gate owner and immutable exclusions identify subscription scope,
+   * never certify that its live membership stayed unchanged. */
+  readonly scope?: object;
+  readonly exclusions?: ReadonlySet<HpsgSign>;
   has(sign: HpsgSign): boolean;
-  unchangedCuts?(): boolean;
+  /** Queue the affected original source; read after the gate update drains. */
+  onChange?(changed: (sign: HpsgSign, blocked: boolean) => void): () => void;
   replaceBlocked?(prior: HpsgSign, next: HpsgSign): boolean;
 }
 
@@ -95,6 +100,7 @@ interface Life {
 
 interface Incidence<T, R> {
   cut?: boolean;
+  native?: Set<HpsgSign>;
   groups?: Group<T, R>[];
   queries?: Set<Query<T, R>>;
   life?: Life;
@@ -169,9 +175,8 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
   private readonly ready = new Set<Gate<T, R>>();
   private readonly leaves = new Set<Gate<T, R>>();
   private readonly cuts = new WeakMap<HpsgSign, Gate<T, R>>();
+  private nativeObservers?: Set<(sign: HpsgSign, blocked: boolean) => void>;
   private indexed = 0;
-  private blocked = 0;
-  private cutRevision = 0;
   private turn = 0;
   private lastDrain = 0;
   private readonly dependencies = new RetainedDependencies<Incidence<T, R>>(
@@ -182,11 +187,7 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
 
   private update(handle: Gate<T, R>, live: boolean): void {
     const p = handle.payload;
-    if (p.cut) {
-      this.cutRevision++;
-      this.blocked += live ? -1 : 1;
-      if (!live) this.leaves.add(handle);
-    }
+    if (p.cut && !live) this.leaves.add(handle);
     if (live) {
       this.ready.add(handle);
       p.life = { since: ++this.turn, until: Infinity, drain: Infinity, prior: p.life };
@@ -197,6 +198,8 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
     }
     if (p.groups) for (const g of p.groups) g.owner.active.set(g.slot, live ? g : undefined);
     if (p.queries) for (const q of p.queries) q.owner.waiting.set(q.slot, live ? q : undefined);
+    if (p.native && this.nativeObservers) for (const sign of p.native)
+      for (const changed of this.nativeObservers) changed(sign, !live);
   }
 
   private gate(key?: object): Gate<T, R> | undefined {
@@ -284,40 +287,59 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
   replaceLeaf(prior: HpsgSign, next: HpsgSign): void {
     const gate = this.cuts.get(prior);
     if (!gate) return;
-    this.cutRevision++;
     this.cuts.delete(prior);
     this.cuts.set(next, gate);
+    gate.payload.native!.delete(prior);
+    gate.payload.native!.add(next);
   }
 
-  /** The chart appends slots. Each fixed pair of lexical cuts shares one
-   * support gate, even when many leaves depend on it. The forest only
-   * queries membership during this selection, including its own domain. */
+  private registerNative(sign: HpsgSign): void {
+    if (this.cuts.has(sign)) return;
+    const lexical = this.factors.lexical;
+    if (!lexical?.length) return;
+    const block = this.block(lexical[sign.span.start], lexical[sign.span.end]);
+    if (!block) return;
+    this.cuts.set(sign, block);
+    (block.payload.native ??= new Set()).add(sign);
+    if (block.payload.cut) return;
+    block.payload.cut = true;
+    if (!block.live) this.leaves.add(block);
+  }
+
+  /** The chart publishes this exact slot before a live forest can read it.
+   * Its original lexical incidence is installed before nativeChanged fires. */
+  publishNative(previous: HpsgSign | undefined, next: HpsgSign, slot: number): void {
+    if (previous && previous !== next) {
+      const prior = this.cuts.get(previous);
+      if (prior) { prior.payload.native!.delete(previous); this.cuts.delete(previous); }
+    }
+    this.registerNative(next);
+    if (slot === this.indexed) this.indexed++;
+  }
+
+  /** Initial original membership is indexed once. Later chart publications
+   * advance the same native incidence directly at their exact source slot. */
   defer(signs: readonly HpsgSign[], prior?: ReadonlySet<HpsgSign>): DeferredLeaves | undefined {
     const lexical = this.factors.lexical;
     if (!lexical?.length) return prior;
-    for (; this.indexed < signs.length; this.indexed++) {
-      const sign = signs[this.indexed];
-      const block = this.block(lexical[sign.span.start], lexical[sign.span.end]);
-      if (!block) continue;
-      this.cuts.set(sign, block);
-      if (block.payload.cut) continue;
-      block.payload.cut = true;
-      if (!block.live) {
-        this.blocked++;
-        this.leaves.add(block);
-      }
-    }
-    if (!this.blocked) return prior;
-    let revision = this.cutRevision;
+    for (; this.indexed < signs.length; this.indexed++) this.registerNative(signs[this.indexed]);
+    // Keep the source observable while all gates are open: a later actual
+    // withdrawal still belongs to this same original membership relation.
     return {
+      scope: this, exclusions: prior,
       has: sign => this.cuts.get(sign)?.live === false || prior?.has(sign) === true,
-      unchangedCuts: prior ? undefined : () => this.cutRevision === revision,
-      // Only the chart's retained reader can acknowledge this transfer.
-      // Other readers keep the old revision and must rebuild.
+      onChange: changed => {
+        const observer = (sign: HpsgSign, blocked: boolean) => {
+          if (!prior?.has(sign)) changed(sign, blocked);
+        };
+        (this.nativeObservers ??= new Set()).add(observer);
+        return () => { this.nativeObservers!.delete(observer); };
+      },
+      // A chart replacement moves one original member under its actual
+      // blocked gate. The chart separately publishes the identity change.
       replaceBlocked: prior ? undefined : (old, next) => {
-        if (revision !== this.cutRevision || this.cuts.get(old)?.live !== false) return false;
+        if (this.cuts.get(old)?.live !== false) return false;
         this.replaceLeaf(old, next);
-        revision = this.cutRevision;
         return true;
       }
     };

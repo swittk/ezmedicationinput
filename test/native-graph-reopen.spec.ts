@@ -37,6 +37,7 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
         scoreIncrement: 0, evidenceIncrement: 0
       },
       daughterRoles: active => active.key === "idle" ? { left: 0, right: 0 } : { left: 1, right: 1 },
+      constructedRoles: () => ({ left: 1, right: 1 }),
       classify(_context, sign) {
         state.classify++;
         return amount(sign) < 0 ? zeroRoles ? { key: "idle" } : undefined
@@ -62,7 +63,17 @@ function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false,
   const deductions: ForestDeductions<object> = new Map();
   const compare = () => 0;
   const span = () => state.span;
+  let published = new Set(leaves);
   function open(input = leaves) {
+    // This fixture is the source publisher; it emits the actual membership
+    // changes before asking the same graph for another live selection.
+    const previousGraph = deductions.graph;
+    if (previousGraph) {
+      const next = new Set(input);
+      for (const sign of published) if (!next.has(sign)) previousGraph.nativeChanged(sign, undefined);
+      for (const sign of input) if (!published.has(sign)) previousGraph.nativeChanged(undefined, sign);
+      published = next;
+    }
     const current: ConstraintPairAdmission<object> = (actual, left, right, accept) => {
       expect(actual).toBe(rule);
       expect(input).toContain(left);
@@ -170,7 +181,7 @@ for (const change of ["append", "withdraw", "replace"] as const) {
       : change === "withdraw" ? [f.leaves[1], f.leaves[2]]
       : [f.born(native(0, 1, 5)), f.leaves[1], f.leaves[2]];
     const second = f.open(input);
-    expect(second).not.toBe(first);
+    expect(second).toBe(first);
     const actual = f.roots(second);
     expect(actual.map(amount)).toEqual(change === "append" ? [3, 12, 22]
       : change === "withdraw" ? [12] : [12, 7]);
@@ -271,6 +282,7 @@ function mixed(reverse: boolean, limit = 3, sourceZeroRoles = false) {
     const event = { kind: "lexical" as const, index: leaves.length };
     orders.set(next, { created: event, first: event });
     leaves.push(next);
+    deductions.graph?.nativeChanged(undefined, next);
   }
   return { open, state, produced, received, appendReceiver };
 }
@@ -371,7 +383,7 @@ for (const reverse of [false, true]) {
     expect(original.map(amount)).toEqual([7, 16]);
     f.appendReceiver();
     const second = f.open();
-    expect(second).not.toBe(first);
+    expect(second).toBe(first);
     const result: HpsgSign[] = [];
     second.selectComplete(sign => result.push(sign), () => false);
     expect(result.map(amount).sort((a, b) => a - b)).toEqual([-1, 7, 8, 16]);
@@ -415,9 +427,9 @@ it("groups only the new excluded choices before their first publication", () => 
   expect(forest.stats.appendedNativeNodes).toBe(1);
   expect(f.roots(forest)).toEqual(original);
   f.leaves.push(f.born(native(1, 2, -3)));
-  const rebuilt = f.open();
-  expect(rebuilt).not.toBe(forest);
-  expect(f.roots(rebuilt)).toEqual(original);
+  const reopened = f.open();
+  expect(reopened).toBe(forest);
+  expect(f.roots(reopened)).toEqual(original);
   expect(f.state.bodies).toBe(2);
 });
 
@@ -451,9 +463,9 @@ for (const reverse of [false, true]) {
     first.selectComplete(sign => original.push(sign), () => false);
     f.appendReceiver();
     const second = f.open();
-    expect(second).not.toBe(first);
-    expect(first.stats.appendedNativeChoices).toBe(0);
-    expect(first.stats.appendedNativeNodes).toBe(0);
+    expect(second).toBe(first);
+    expect(first.stats.appendedNativeChoices).toBe(2);
+    expect(first.stats.appendedNativeNodes).toBe(1);
     const result: HpsgSign[] = [];
     second.selectComplete(sign => result.push(sign), () => false);
     expect(result.map(amount).sort((a, b) => a - b)).toEqual([-1, 7, 8, 16]);
@@ -491,7 +503,7 @@ it("advances a live nonzero-role source append without replacing old edges or re
   // A genuine withdrawal changes the historical support and must not
   // be treated as an append. It cannot open the removed alternative.
   const withdrawn = f.open([input[0], input[2], input[3]]);
-  expect(withdrawn).not.toBe(forest);
+  expect(withdrawn).toBe(forest);
   expect(f.roots(withdrawn).map(amount)).toEqual([3, 22]);
 });
 
@@ -549,6 +561,7 @@ it.each([false, true])("advances original graph after a new reach or child goal 
   const originalChild = reverse ? "2/3/4" : "0/1/2", newChild = reverse ? "1/3/4" : "0/1/3";
   expect(spans).not.toContain(newChild);
   expect(spans.filter(span => span === originalChild)).toHaveLength(1);
+  forest.nativeChanged(undefined, nextTail);
   expect(forest.reopen(context, grammar, rules, next, 4, compare, orders, true)).toBe(true);
   expect(forest.stats.appendedNativeChoices).toBe(1);
   expect(forest.stats.appendedNativeNodes).toBe(1);
@@ -561,3 +574,25 @@ it.each([false, true])("advances original graph after a new reach or child goal 
   expect(spans.filter(span => span === originalChild)).toHaveLength(1);
 });
 }
+
+
+it.each([2, 4, 8])("advances %i choices in the same original native cell without reclassifying its prefix", count => {
+  const f = fixture("ranked"), forest = f.open(), original = f.roots(forest);
+  const before = { classify: f.state.classify, compose: f.state.compose, bodies: f.state.bodies };
+  const input = f.leaves.slice();
+  for (let index = 0; index < count; index++) {
+    input.push(f.born(native(0, 1, 20 + index)));
+    expect(f.open(input)).toBe(forest);
+    const result = f.roots(forest);
+    expect(result.map(amount)).toEqual([3, 12, ...Array.from({ length: index + 1 }, (_, at) => 22 + at)]);
+    expect(result[0]).toBe(original[0]);
+    expect(result[1]).toBe(original[1]);
+    expect(forest.stats.appendedNativeChoices).toBe(1);
+    expect(forest.stats.appendedNativeNodes).toBe(0);
+    expect(forest.stats.nodes).toBe(0);
+    expect(forest.stats.edges).toBe(0);
+  }
+  expect(f.state.classify - before.classify).toBe(count);
+  expect(f.state.compose).toBe(before.compose);
+  expect(f.state.bodies - before.bodies).toBe(count);
+});
