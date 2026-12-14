@@ -2623,6 +2623,7 @@ function daughterPostings<TContext extends HpsgChartContext>(
   const witnessedValues = new Map<DaughterRetrieval<TContext>, number>();
   const awaiting = new Map<HpsgType, DaughterRetrieval<TContext>[]>();
   function activate(item: DaughterRetrieval<TContext>): void {
+    if (activated.has(item) || !sources.has(item)) return;
     activated.add(item);
     if (!item.leftValue) leftPostings.register(item);
     if (!item.rightValue) rightPostings.register(item);
@@ -2761,7 +2762,7 @@ function daughterPostings<TContext extends HpsgChartContext>(
           addToSpanIndex(retrieval.byStart, sign.span.start, entry);
     }
   }
-  return { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules, publish };
+  return { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules, publish, activate };
 }
 
 function runChartAgenda<TContext extends HpsgChartContext>(
@@ -3155,7 +3156,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const requestsByInterval = new Map<number, SelectedInterval>();
   const headsByEntry = new WeakMap<ChartEntry, Head[]>();
   type Renewal = { state: DaughterFactor<ChartEntry>; side: DaughterPublication; item: Retrieval;
-    onLeft: boolean; entries: ChartEntry[] };
+    onLeft: boolean; entries?: ChartEntry[]; boundary: number; ordinary?: boolean };
   const subscriptions = new WeakMap<DaughterFactor<ChartEntry>, Renewal>();
   const affected = new WeakMap<ChartEntry, Renewal[]>();
   let renewals: Set<Renewal> | undefined;
@@ -3173,7 +3174,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     for (const request of rows) {
       const next = request.state.current();
       if (!next || next.agendaIndex >= agendaCursor) subscriptions.delete(request.state);
-      else if (!request.side.waiting(next)) monitor(next, request);
+      else if (!request.ordinary && !request.side.waiting(next)) monitor(next, request);
       else (renewals ??= new Set()).add(request);
     }
   }
@@ -4079,7 +4080,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // A replacement retired during packing has no remaining incidence.
     for (const entry of agenda) if (entry.sign) postings.publish(entry.sign, entry);
   }
-  const { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules } = postings;
+  const { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules, activate: activateDaughter } = postings;
   // Compile after lexical coverage has fixed the gap relation. Selected
   // requests, local nominations and ordinary neighbors share one binding.
   const joins = new Map<HpsgPhraseRule<TContext>, DaughterRelationIndex<ChartEntry>>();
@@ -4447,7 +4448,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   if (stagedRules.size) for (const item of daughterRetrievals) {
     if (!stagedRules.has(item.rule) && forestRelations?.get(item.rule)?.currentQuery) {
       hasOrdinaryReceivers = true;
-      break;
+      // Its opposite type may exist only in an original constructed source.
+      // Publish the actual reached head through the existing typed postings.
+      activateDaughter(item);
     }
   }
 
@@ -4459,8 +4462,20 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     const side = (neighborsOnLeft ? retrieval.rhs : retrieval.lhs)!;
     const own = neighborsOnLeft ? retrieval.byStart[currentSign.span.start] : retrieval.byEnd[currentSign.span.end];
     if (own) side.publish(own);
-    const state = side.state(current);
-    if (state?.current() !== current) return;
+    const state = side.state(current), representative = state?.current();
+    if (!representative) return;
+    // The same original factor promotes a hidden proof when its earlier
+    // witness dies, even when no concrete opposite row has been published.
+    const subscription = subscriptions.get(state);
+    if (subscription) subscription.ordinary = true;
+    else {
+      const postings = neighborsOnLeft ? retrieval.byEnd : retrieval.byStart;
+      const request: Renewal = { state, side, item: retrieval, onLeft: neighborsOnLeft,
+        entries: postings[boundary], boundary, ordinary: true };
+      subscriptions.set(state, request);
+      monitor(representative, request);
+    }
+    if (representative !== current) return;
     let entry = ordinaryRequested?.get(current);
     if (!entry) (ordinaryRequested ??= new WeakMap()).set(current, entry = new Map());
     let requested = entry.get(retrieval);
@@ -4513,7 +4528,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (!side.visit(current, agenda.length)) {
         const state = pending && side.waiting(current);
         if (state && !subscriptions.has(state)) {
-          const request = { state, side, item: retrieval, onLeft: neighborsOnLeft, entries };
+          const request = { state, side, item: retrieval, onLeft: neighborsOnLeft, entries, boundary };
           subscriptions.set(state, request);
           monitor(state.current()!, request);
         }
@@ -4709,10 +4724,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       processingSerial = 0;
       for (const request of renewals) {
         renewals.delete(request);
-        const { state, item, side, onLeft, entries } = request;
+        const { state, item, side, onLeft } = request;
         subscriptions.delete(state);
         const fixed = state.current();
-        if (!fixed?.sign || fixed.agendaIndex >= agendaCursor || !side.visit(fixed, agenda.length)) continue;
+        if (!fixed?.sign || fixed.agendaIndex >= agendaCursor) continue;
+        if (request.ordinary) requestOrdinary(item, fixed, fixed.sign, onLeft, request.boundary);
+        const entries = request.entries ?? (onLeft ? item.byEnd : item.byStart)[request.boundary];
+        if (!entries?.length || !side.visit(fixed, agenda.length)) continue;
         const cursors: DaughterCursor<TContext>[] = [];
         processing = fixed.sign;
         const visit = side.frontier(fixed);
@@ -4720,7 +4738,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         if (cursors.length) mergeDaughterPostings(cursors, fixed, fixed.sign, onLeft, combineRule);
       }
       releasedAfter = undefined;
-      if (agendaCursor < agenda.length) continue;
+      if (agendaCursor < agenda.length || ordinaryRequestThrough !== (ordinaryRequests?.length ?? 0)) continue;
     }
     if (agendaCursor === agenda.length && pendingSupport) publishSupport();
     if (agendaCursor === agenda.length && !resolving &&

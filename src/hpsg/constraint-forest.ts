@@ -1665,10 +1665,47 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     boundaryGoals?: Set<number>;
     boundary(positions: readonly number[], neighborsOnLeft: boolean): void;
     seed(): void;
+    advance(expanded: boolean): void;
     fragments(): void;
   }
   const graphSeeds: CarrierSeed[] = [];
+  let expandCompleteGraph = false;
   let carrierPaths: { prefix: Uint8Array; suffix: Uint8Array } | undefined;
+
+  function contributesPath(leaf: ConstraintNode): ConstraintNode | undefined {
+    const roles = leaf.roles!;
+    return (leaf.start && roles.right || leaf.end < limit && roles.left) ? leaf : undefined;
+  }
+  function advanceCarrierPaths(from: number): boolean {
+    const { prefix, suffix } = carrierPaths!;
+    const starts: number[] = [], ends: number[] = [];
+    function forward(leaf: ConstraintNode) {
+      if (contributesPath(leaf) && prefix[leaf.start] && !prefix[leaf.end]) {
+        prefix[leaf.end] = 1;
+        starts.push(leaf.end);
+      }
+    }
+    function backward(leaf: ConstraintNode) {
+      if (contributesPath(leaf) && suffix[leaf.end] && !suffix[leaf.start]) {
+        suffix[leaf.start] = 1;
+        ends.push(leaf.start);
+      }
+    }
+    // Each newly reached endpoint opens its original native posting once.
+    // The input is an actual appended leaf cut on this same carrier.
+    for (let index = from; index < carrierLeaves.length; index++) {
+      forward(carrierLeaves[index]);
+      backward(carrierLeaves[index]);
+    }
+    for (let through = 0; through < starts.length; through++)
+      for (const seed of graphSeeds)
+        for (const leaf of seed.byStart[starts[through]] ?? []) forward(leaf);
+    for (let through = 0; through < ends.length; through++)
+      for (const seed of graphSeeds)
+        for (const leaf of seed.byEnd[ends[through]] ?? []) backward(leaf);
+    return !!(starts.length || ends.length);
+  }
+
   let carrierComponents: ReturnType<typeof fragmentComponents> | undefined;
   interface CarrierChange { node: ConstraintNode; partial: boolean; incidences?: ConstraintEdge[] }
   const carrierPending: CarrierChange[] = [];
@@ -2931,6 +2968,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     // Register each side after visiting earlier compatible neighbours.
     // A newly constructed mother follows every existing operand.
+    let seededLeaves = 0;
     function seedGraph() {
       prefix = carrierPaths!.prefix;
       suffix = carrierPaths!.suffix;
@@ -2941,12 +2979,32 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (widths) for (let width = 2; width < widths.length; width++) {
         for (const node of widths[width] ?? []) register(node, false);
       }
+      seededLeaves = leaves.length;
     }
     graphSeeds.push(graphSeed = {
       production: transition.production, byStart, byEnd,
       // An absent native-role declaration cannot exclude any constructed role.
       roles: roles ? operandRoles : () => ({ left: -1, right: -1 }),
       constructedRoles: transition.constructedRoles, seed: seedGraph, fragments: openFragments,
+      advance(expanded) {
+        if (expanded) {
+          // MUST_REMOVE_BEFORE_033_MERGE (ALGO): a changed complete goal still
+          // revisits prior deferred pairs and native postings. Advance only
+          // newly admitted goal/endpoint buckets on this original carrier.
+          const pending = deferredPairs;
+          deferredPairs = undefined;
+          for (const edge of pending ?? []) {
+            const span = edge.left.start * spanStride + edge.right.end;
+            if (carrierPaths!.prefix[edge.left.start] && carrierPaths!.suffix[edge.right.end] &&
+                (!graphSeed!.goals || graphSeed!.goals.has(span))) pair(edge.left, edge.right);
+            else (deferredPairs ??= []).push(edge);
+          }
+          seedGraph();
+        } else for (; seededLeaves < leaves.length; seededLeaves++) {
+          const node = leaves[seededLeaves];
+          if (node.roles!.left || node.roles!.right) register(node, false);
+        }
+      },
       boundary(positions, neighborsOnLeft) {
         const pending = deferredPairs;
         deferredPairs = undefined;
@@ -3009,12 +3067,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           // choice cuts without copying their prefix when this is replaced.
           if (getCell(start, end, nativeKey(active))) return false;
           if (mask.left || mask.right) {
-            // New terms may extend already reachable postings without
-            // changing the root interval cover or opening a fragment.
+            // Each family approves its new original native cells before any
+            // posting advances. Complete reach/goal changes are prepared below.
             if (!carrierPaths || fragmentsOpen) return false;
             const { prefix: incoming, suffix: outgoing } = carrierPaths;
-            if ((start && mask.right || end < limit && mask.left) &&
-                (incoming[start] && !incoming[end] || outgoing[end] && !outgoing[start])) return false;
             // Check exact new native-to-constructed goal implications.
             // Existing parents never gain a new viable span unnoticed.
             const goals = graphSeed?.goals;
@@ -3023,10 +3079,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
               const children = source.goals!;
               if (mask.right & constructed.left) for (let outer = 0; outer < start; outer++)
                 if (goals.has(outer * spanStride + end) && incoming[outer] && outgoing[start] &&
-                    !children.has(outer * spanStride + start)) return false;
+                    !children.has(outer * spanStride + start)) expandCompleteGraph = true;
               if (mask.left & constructed.right) for (let outer = end + 1; outer <= limit; outer++)
                 if (goals.has(start * spanStride + outer) && incoming[end] && outgoing[outer] &&
-                    !children.has(end * spanStride + outer)) return false;
+                    !children.has(end * spanStride + outer)) expandCompleteGraph = true;
             }
           }
           (incomingNative ??= []).push({ sign, term: { active, roles: mask, identity: identity++ } });
@@ -3067,12 +3123,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           stats.appendedNativeChoices++;
         }
         for (const node of added) Object.freeze(node.nativeChoices);
-        if (added.length) {
-          carrierComponents = undefined;
-          // Native identity is per original producing plan. Retain the new
-          // term on that plan's original typed posting, never clone old cells.
-          for (const node of added) if (node.roles!.left || node.roles!.right) register(node, false);
-        }
+        if (added.length) carrierComponents = undefined;
         incomingNative = undefined;
       },
       prepare() { finish().prepare(); },
@@ -4734,10 +4785,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     // Every mixed binary proof tiles the same source with native leaves.
     // Use their union, not a receiving family's incomplete local inventory.
-    carrierPaths = completeSpanPaths(limit, starts, ends, leaf => {
-      const roles = leaf.roles!;
-      return (leaf.start && roles.right || leaf.end < limit && roles.left) ? leaf : undefined;
-    });
+    carrierPaths = completeSpanPaths(limit, starts, ends, contributesPath);
     requestGraphGoals([{ start: 0, end: limit }]);
     for (const seed of graphSeeds) seed.seed();
     drainCarrier();
@@ -5010,8 +5058,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           nextRules.size !== graphRules.length || graphRules.some(rule => !nextRules.has(rule)) ||
           rankEnvelope || nextEnvelope || deferredLeaves || nextDeferred || carrierPending.length) return false;
       // MUST_REMOVE_BEFORE_033_MERGE (ALGO): existing choice-bag growth,
-      // changed terminal reach or child goals, withdrawal, span permissions,
-      // rank envelopes and deferred cuts still rebuild. Advance their original
+      // appends after fragment requests, withdrawal, span permissions, rank
+      // envelopes and deferred cuts still rebuild. Advance their original
       // source incidences in this carrier.
       if (!fixedSource || nextNative.length < graphSource.length ||
           graphSource.some((sign, index) => sign !== nextNative[index])) return false;
@@ -5019,6 +5067,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const start = Math.floor(span / (limit + 1)), end = span % (limit + 1);
         if ((!nextAdmits || nextAdmits(start, end)) !== permitted) return false;
       }
+      expandCompleteGraph = false;
       for (const family of families) if (!family.canReopen(nextNative, nextRelations)) return false;
       for (let index = graphSource.length; index < nextNative.length; index++) graphSource.push(nextNative[index]);
       native = nextNative;
@@ -5053,7 +5102,16 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         node.nativeDemanded = false;
         node.selection = node.omitted = node.bound = undefined;
       }
+      const nativeCut = carrierLeaves.length;
       for (const family of families) family.reopen();
+      const expanded = advanceCarrierPaths(nativeCut) || expandCompleteGraph;
+      if (expanded) {
+        // MUST_REMOVE_BEFORE_033_MERGE (ALGO): changed exterior/child goals
+        // still revisit the existing backward plan. Queue only the affected
+        // original parent-to-child implications when this is narrowed.
+        requestGraphGoals([{ start: 0, end: limit }]);
+      }
+      for (const seed of graphSeeds) seed.advance(expanded);
       drainCarrier();
       return true;
     },

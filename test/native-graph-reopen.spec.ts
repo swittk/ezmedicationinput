@@ -496,9 +496,12 @@ it("advances a live nonzero-role source append without replacing old edges or re
 });
 
 
-it.each([false, true])("rebuilds when a native append changes %s terminal reach or a foreign child goal", connected => {
-  const left = native(0, 1, 1), short = native(1, 2, 2), wide = native(1, 3, 3);
-  const bridge = native(3, 4, 4), priorTail = native(2, 4, 100), nextTail = native(3, 4, 200);
+for (const reverse of [false, true]) {
+it.each([false, true])("advances original graph after a new reach or child goal (connected %s, reverse " + reverse + ")", connected => {
+  const leaf = (start: number, end: number, value: number) =>
+    reverse ? native(4 - end, 4 - start, value) : native(start, end, value);
+  const left = leaf(0, 1, 1), short = leaf(1, 2, 2), wide = leaf(1, 3, 3);
+  const bridge = leaf(3, 4, 4), priorTail = leaf(2, 4, 100), nextTail = leaf(3, 4, 200);
   const input = [left, short, wide, ...(connected ? [bridge] : []), priorTail];
   const next = input.concat(nextTail), orders = new WeakMap<HpsgSign, SignAgendaOrder>();
   next.forEach((value, index) => {
@@ -525,12 +528,15 @@ it.each([false, true])("rebuilds when a native append changes %s terminal reach 
     id: "test.append-child-goal-receiver", admission: "exhaustive",
     restricted: {
       nativeConstraintEdges: () => true,
-      daughterRoles: active => ({ left: active.key === "head" ? 1 : 0, right: active.key === "tail" ? 1 : 0 }),
-      constructedRoles: (_context, producer) => ({ left: producer === source.restricted ? 1 : 0, right: 0 }),
+      daughterRoles: active => ({ left: active.key === (reverse ? "tail" : "head") ? 1 : 0,
+        right: active.key === (reverse ? "head" : "tail") ? 1 : 0 }),
+      constructedRoles: (_context, producer) => ({ left: !reverse && producer === source.restricted ? 1 : 0,
+        right: reverse && producer === source.restricted ? 1 : 0 }),
       project: (_context, producer, active) =>
         producer === source.restricted && active.key === "group" ? { key: "head" } : undefined,
       classify: (_context, sign) => amount(sign) >= 100 ? { key: "tail" } : undefined,
-      compose: (_context, left, right) => left.key === "head" && right.key === "tail" ? { key: "complete" } : undefined
+      compose: (_context, left, right) => left.key === (reverse ? "tail" : "head") &&
+        right.key === (reverse ? "head" : "tail") ? { key: "complete" } : undefined
     },
     combine: (_context, left, right) => native(left.span.start, right.span.end, amount(left) + amount(right))
   };
@@ -540,12 +546,18 @@ it.each([false, true])("rebuilds when a native append changes %s terminal reach 
   const before: HpsgSign[] = [];
   forest.selectComplete(sign => before.push(sign), () => false);
   expect(before.map(amount)).toEqual([103]);
-  expect(spans).not.toContain("0/1/3");
-  expect(forest.reopen(context, grammar, rules, next, 4, compare, orders, true)).toBe(false);
-  expect(forest.stats.appendedNativeChoices).toBe(0);
-  const rebuilt = constraintForest(context, grammar, rules, next, 4, compare, orders, true);
+  const originalChild = reverse ? "2/3/4" : "0/1/2", newChild = reverse ? "1/3/4" : "0/1/3";
+  expect(spans).not.toContain(newChild);
+  expect(spans.filter(span => span === originalChild)).toHaveLength(1);
+  expect(forest.reopen(context, grammar, rules, next, 4, compare, orders, true)).toBe(true);
+  expect(forest.stats.appendedNativeChoices).toBe(1);
+  expect(forest.stats.appendedNativeNodes).toBe(1);
+  expect(forest.stats.nodes).toBe(1);
+  expect(forest.stats.edges).toBe(2);
   const after: HpsgSign[] = [];
-  rebuilt.selectComplete(sign => after.push(sign), () => false);
+  forest.selectComplete(sign => after.push(sign), () => false);
   expect(after.map(amount).sort((a, b) => a - b)).toEqual([103, 204]);
-  expect(spans).toContain("0/1/3");
+  expect(spans).toContain(newChild);
+  expect(spans.filter(span => span === originalChild)).toHaveLength(1);
 });
+}
