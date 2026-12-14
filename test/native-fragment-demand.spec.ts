@@ -38,6 +38,9 @@ it.each([{ gap: false, width: 4 }, ...[1, 2, 4, 8, 16, 32].map(width => ({ gap: 
     id: "test.hpsg.fragment-order",
     restricted: {
       nativeConstraintEdges: () => true,
+      daughterRoles: active => ({ left: 1, right: active.key === "leaf" ? 1 : 0 }),
+      constructedRoles: (_context, producer) => producer === rule.restricted
+        ? { left: 1, right: 0 } : { left: 0, right: 0 },
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }),
       compose: (_context, _left, _right, start, split, end) => {
@@ -62,7 +65,9 @@ it.each([{ gap: false, width: 4 }, ...[1, 2, 4, 8, 16, 32].map(width => ({ gap: 
   expect(selected).toBe(3);
   if (gap) expect(shortJoins).toBe(0);
   expect(pairs).toEqual(["0/2/3", "0/3/6"]);
-  expect(forest.stats.skippedFragmentKeys).toBeGreaterThan(0);
+  // A stopping witness now leaves original source goals unopened,
+  // before those lower fragments have any constructed graph keys.
+  expect(forest.stats.skippedFragmentGoals).toBeGreaterThan(0);
   if (width <= 4) {
     forest.all();
     // One declared interface tuple supports every distinct native pair below.
@@ -86,6 +91,9 @@ it("preserves discovery order of tied short mothers after both wider components"
     id: "test.hpsg.fragment-ties",
     restricted: {
       nativeConstraintEdges: () => true,
+      daughterRoles: active => ({ left: 1, right: active.key === "leaf" ? 1 : 0 }),
+      constructedRoles: (_context, producer) => producer === rule.restricted
+        ? { left: 1, right: 0 } : { left: 0, right: 0 },
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }),
       compose: (_, _left, right, start) => {

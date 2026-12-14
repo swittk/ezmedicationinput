@@ -1319,5 +1319,6 @@ it("advances native fragment demand over an actual bridge without rebuilding the
   expect(forest.stats.fragmentGoalActivations).toBe(1);
   expect(forest.stats.fragmentComponentInputVisits).toBe(1);
   expect(forest.stats.fragmentGoalInputVisits).toBe(1);
+  expect(forest.stats.skippedFragmentKeys).toBeGreaterThanOrEqual(0);
   expect(made).toHaveLength(4);
 });

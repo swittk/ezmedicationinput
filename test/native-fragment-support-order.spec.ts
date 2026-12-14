@@ -39,6 +39,9 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
     },
     restricted: {
       nativeConstraintEdges: () => true,
+      daughterRoles: () => ({ left: 1, right: 1 }),
+      constructedRoles: (_context, producer) => producer === rule.restricted
+        ? { left: 1, right: 1 } : { left: 0, right: 0 },
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }),
       compose() { composed++; return { key: "sum" }; }

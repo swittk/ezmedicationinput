@@ -26,6 +26,7 @@ interface NativeIncidenceTree<A> {
 }
 interface NativeIncidenceCut<A> {
   readonly id: number;
+  readonly origin: number;
   readonly level: number;
   readonly root?: NativeIncidenceTree<A>;
 }
@@ -44,7 +45,7 @@ type NativeIncidenceTransform<A> =
  * row against current right support; a new right membership writes its column
  * against previously published left support. No offered pair result is cached. */
 export class NativeIncidenceOwnership<A extends { readonly at: number }> {
-  private readonly empty: NativeIncidenceCut<A> = { id: 0, level: 0 };
+  private readonly empty: NativeIncidenceCut<A> = { id: 0, origin: 0, level: 0 };
   private readonly states = new WeakMap<object, NativeIncidenceState<A>>();
   private readonly rows: (NativeIncidenceCut<A> | undefined)[] = [];
   private readonly columns: (NativeIncidenceCut<A> | undefined)[] = [];
@@ -53,7 +54,7 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
   private readonly labels = new Map<number, WeakMap<A, NativeIncidenceTree<A>>>();
   private readonly floors = new Map<number, WeakMap<A, NativeIncidenceTree<A>>>();
   private readonly branches = new Map<number, Map<number, Map<number, NativeIncidenceTree<A>>>>();
-  private readonly cuts = new Map<number, Map<number, NativeIncidenceCut<A>>>();
+  private readonly cuts = new Map<number, Map<number, Map<number, NativeIncidenceCut<A>>>>();
   private nextMask = 2;
   private nextTree = 1;
   private nextCut = 1;
@@ -122,8 +123,10 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     this.stats.requestOwnershipProbes++;
     if (!cut) return;
     this.stats.requestOwnershipChecks++;
-    if (id >= Math.pow(2, cut.level)) return;
-    let node = cut.root, level = cut.level, position = id, floor: A | undefined;
+    if (id < cut.origin) return;
+    this.stats.requestOwnershipChecks++;
+    if (id >= cut.origin + Math.pow(2, cut.level)) return;
+    let node = cut.root, level = cut.level, position = id - cut.origin, floor: A | undefined;
     while (node) {
       this.stats.requestOwnershipProbes++;
       this.stats.requestOwnershipChecks++;
@@ -298,35 +301,65 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     return node;
   }
 
-  private cut(root: NativeIncidenceTree<A> | undefined, level: number): NativeIncidenceCut<A> {
-    while (root && !root.mask.full && !root.mask.one) {
+  private cut(root: NativeIncidenceTree<A> | undefined, origin: number,
+    level: number): NativeIncidenceCut<A> {
+    // A cut keeps only its occupied dyadic extent. Unary numeric padding
+    // cannot distinguish support and does not belong in the stored root.
+    while (root && !root.mask.full && (!root.mask.zero || !root.mask.one)) {
       this.stats.requestActivationReads++;
-      root = this.child(root, false);
+      const one = !root.mask.zero;
+      if (one) origin += Math.pow(2, level - 1);
+      root = this.child(root, one);
       level--;
     }
     if (!root) return this.empty;
     this.stats.requestActivationReads++;
-    let values = this.cuts.get(level);
+    let levels = this.cuts.get(origin);
+    if (!levels) {
+      this.cuts.set(origin, levels = new Map());
+      this.stats.requestActivationWrites++;
+    }
+    this.stats.requestActivationReads++;
+    let values = levels.get(level);
     if (!values) {
-      this.cuts.set(level, values = new Map());
+      levels.set(level, values = new Map());
       this.stats.requestActivationWrites++;
     }
     this.stats.requestActivationReads++;
     let cut = values.get(root.id);
     if (!cut) {
-      cut = { id: this.nextCut++, root, level };
+      cut = { id: this.nextCut++, origin, root, level };
       values.set(root.id, cut);
       this.stats.requestActivationWrites++;
     }
     return cut;
   }
 
-  private pad(cut: NativeIncidenceCut<A>, level: number): NativeIncidenceTree<A> | undefined {
+  private extent(first: number, last: number): { origin: number; level: number } {
+    // Exact safe-integer IDs use two native numeric words. Only a real
+    // difference sets the enclosing level; no fixed-width path is emitted.
+    const word = 0x100000000;
+    this.stats.requestActivationReads++;
+    const high = Math.floor(first / word) ^ Math.floor(last / word);
+    let level: number;
+    if (high) level = 64 - Math.clz32(high);
+    else {
+      this.stats.requestActivationReads++;
+      level = 32 - Math.clz32((first % word) ^ (last % word));
+    }
+    const width = Math.pow(2, level);
+    return { origin: Math.floor(first / width) * width, level };
+  }
+
+  private pad(cut: NativeIncidenceCut<A>, origin: number,
+    level: number): NativeIncidenceTree<A> | undefined {
     let root = cut.root;
     if (!root) return;
+    const position = cut.origin - origin;
     for (let at = cut.level + 1; at <= level; at++) {
       this.stats.requestActivationReads++;
-      root = this.branch(at, root, undefined);
+      const one = Math.floor(position / Math.pow(2, at - 1)) % 2 !== 0;
+      root = one ? this.branch(at, undefined, root) : this.branch(at, root, undefined);
     }
     return root;
   }
@@ -344,9 +377,12 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
   }
 
   private insert(cut: NativeIncidenceCut<A>, id: number, event: A): NativeIncidenceCut<A> {
-    let level = cut.level;
-    while (id >= Math.pow(2, level)) { level++; this.stats.requestActivationReads++; }
-    let node = this.pad(cut, level), position = id;
+    this.stats.requestActivationReads++;
+    if (!cut.root) return this.cut(this.atom(event), id, 0);
+    const first = Math.min(cut.origin, id);
+    const last = Math.max(cut.origin + Math.pow(2, cut.level) - 1, id);
+    const { origin, level } = this.extent(first, last);
+    let node = this.pad(cut, origin, level), position = id - origin;
     const path: { node?: NativeIncidenceTree<A>; level: number; one: boolean }[] = [];
     for (let at = level; at > 0; at--) {
       this.stats.requestActivationReads++;
@@ -367,7 +403,7 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
         ? this.branch(previous.level, this.child(previous.node, false), next)
         : this.branch(previous.level, next, this.child(previous.node, true));
     }
-    return this.cut(next, level);
+    return this.cut(next, origin, level);
   }
 
 
@@ -375,13 +411,18 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     memo: NativeIncidenceTransform<A>): NativeIncidenceCut<A> {
     this.stats.requestActivationReads++;
     if (!input.root) return owned;
-    const level = Math.max(owned.level, input.level), floorId = this.atom(floor).id;
+    this.stats.requestActivationReads++;
+    if (!owned.root) return this.cut(this.clamp(input.root, floor), input.origin, input.level);
+    const first = Math.min(owned.origin, input.origin);
+    const last = Math.max(owned.origin + Math.pow(2, owned.level) - 1,
+      input.origin + Math.pow(2, input.level) - 1);
+    const { origin, level } = this.extent(first, last), floorId = this.atom(floor).id;
     interface Frame {
       owned?: NativeIncidenceTree<A>; input?: NativeIncidenceTree<A>;
       level: number; step: number; zero?: NativeIncidenceTree<A>;
       memo?: Map<number, NativeIncidenceTree<A>>; key?: number;
     }
-    const stack: Frame[] = [{ owned: this.pad(owned, level), input: this.pad(input, level),
+    const stack: Frame[] = [{ owned: this.pad(owned, origin, level), input: this.pad(input, origin, level),
       level, step: 0 }];
     let result: NativeIncidenceTree<A> | undefined;
     while (stack.length) {
@@ -443,6 +484,6 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
         stack.pop();
       }
     }
-    return this.cut(result, level);
+    return this.cut(result, origin, level);
   }
 }

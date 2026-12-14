@@ -2906,6 +2906,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   function watchLiveProperty(read: Dependency, target: object, key: unknown): void {
     if (!reading) return;
+    target = sources.get(target) ?? target;
     observesProperties = true;
     let keys = properties.get(target);
     if (!keys) properties.set(target, keys = new Map());
@@ -2997,6 +2998,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
 
   context.writeLiveProperty = (target, key, before, after) => {
+    target = sources.get(target) ?? target;
     writeProperty(target, key, before, after);
     priorLivePublication?.(target, key, before, after);
   };
