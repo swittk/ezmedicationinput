@@ -196,13 +196,11 @@ export function unevaluatedExpressionText(
 }
 /** Preserve temporal units exactly. Locale rules own wording; calendar
  * months/years are never approximated as day counts by realization. */
-function formatCourseTimeQuantity(
-  quantity: CanonicalMeasure, words: CourseLanguage, locale?: string,
-  comparator: string | null = getQuantityComparator(quantity) ?? null
-): string {
+export function courseTimeUnitWording(
+  quantity: CanonicalMeasure, stock: string | undefined, locale?: string
+): string | undefined {
   const unit = getQuantityDurationUnit(quantity);
   const selected = locale ? measureUnitTranslation(quantity, locale) : undefined;
-  const stock = unit ? words.timeUnit(unit, quantity.value) : undefined;
   // A qualified translation may name the same unit (e.g. elapsed hours).
   // An unrelated duration label cannot redefine a known period unit.
   const label = selected && (!stock || selected === stock ||
@@ -210,7 +208,17 @@ function formatCourseTimeQuantity(
     // The unit heads a joined qualification. A unit embedded later may
     // instead name a different quantity (for example, a two-week span).
     selected.startsWith(stock) && shouldJoinAdjacentSourceTokens(stock, selected.slice(stock.length)))
-    ? selected : stock ?? quantity.unit ?? quantity.code ?? "";
+    ? selected : undefined;
+  return label;
+}
+
+function formatCourseTimeQuantity(
+  quantity: CanonicalMeasure, words: CourseLanguage, locale?: string,
+  comparator: string | null = getQuantityComparator(quantity) ?? null
+): string {
+  const unit = getQuantityDurationUnit(quantity);
+  const stock = unit ? words.timeUnit(unit, quantity.value) : undefined;
+  const label = courseTimeUnitWording(quantity, stock, locale) ?? stock ?? quantity.unit ?? quantity.code ?? "";
   return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
 }
 function formatRecurrencePeriod(
@@ -1268,7 +1276,7 @@ export function independentAmountRoleText(role: CanonicalAmount["role"], coding:
 }
 
 /** A translated stock noun covers the role, but a loading restriction
- * still belongs with the dose. Keep the scalar or default SIG wording. */
+ * still belongs with the dose. Keep the scalar or supplied fallback wording. */
 function renderedAmountRoleQualifier(role: NonNullable<CanonicalAmount["role"]>, coding: FhirCoding,
   selected: string | undefined, words: CourseLanguage): string | undefined {
   const label = selected && independentAmountRoleText(undefined, coding, selected, words);
@@ -1276,7 +1284,26 @@ function renderedAmountRoleQualifier(role: NonNullable<CanonicalAmount["role"]>,
   const scalar = independentAmountRoleText(role, coding, undefined, words);
   if (scalar) return scalar;
   const fallback = suppliedAmountRoleWording(role, resolveSigWordingLocale());
-  return fallback && independentAmountRoleText(undefined, coding, fallback, resolveCourseLanguage());
+  const defaultQualifier = fallback && independentAmountRoleText(undefined, coding, fallback, resolveCourseLanguage());
+  if (defaultQualifier) return defaultQualifier;
+  // A role can be supplied only in another language. Its stock noun is
+  // localizable, but an independent restriction must remain with its amount.
+  const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
+  const qualifier = (text: string, language: string) =>
+    Boolean(independentAmountRoleText(undefined, coding, text, resolveCourseLanguage(language)));
+  for (const language in authored.i18n)
+    if (qualifier(authored.i18n[language], language)) return authored.i18n[language];
+  const whole = firstTranslationContent(authored._text, qualifier);
+  if (whole) return whole;
+  for (const item of role.coding ?? []) {
+    const candidate = item as FhirCoding;
+    if (!amountRoleCodingApplies(role.text?.trim(), candidate)) continue;
+    for (const language in candidate.i18n)
+      if (qualifier(candidate.i18n[language], language)) return candidate.i18n[language];
+    const display = firstTranslationContent(candidate._display, qualifier);
+    if (display) return display;
+  }
+  return undefined;
 }
 
 /** Amount roles qualify their own dose/rate; neither array position nor a

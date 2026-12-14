@@ -1,7 +1,7 @@
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigWordingLocale, selectedProhibitionCadence } from "./i18n";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
-import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
 import { codingSystemWithSnomedDefault } from "./snomed";
@@ -1173,10 +1173,16 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
         }
       }
     }
+    // Identity and the selected base label may occupy different Codings.
+    // Keep the identity's translations when that label denotes the same
+    // complete activity; a qualified independent label still owns its words.
+    const identityTranslations = !activityConcept?.text && coding &&
+      instructionConceptDefinitionForWording(text, coding)
+      ? getPrimitiveTranslations(coding._display) : undefined;
     const displayTranslations = activityConcept?.text === undefined
       ? getPrimitiveTranslations((displayCoding ?? coding)?._display) : undefined;
     const conceptTranslations = getPrimitiveTranslations(activityConcept?._text);
-    const i18n = { ...displayTranslations, ...conceptTranslations };
+    const i18n = { ...identityTranslations, ...displayTranslations, ...conceptTranslations };
     // A supplied translated label still identifies the authored activity when
     // the optional base primitive is absent. Keep every locale on that label.
     if (text === undefined) {

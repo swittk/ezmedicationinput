@@ -204,23 +204,21 @@ export function routePrimitiveQualification(
 }
 
 /** Resolve whole-concept wording separately from the selected coded-route label. */
-export function routeDisplayForFormat(
-  route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
-    coding?: readonly (FhirCoding | FhirR6Coding)[] } | undefined,
-  code: RouteCode | undefined, locale: string, hasNativeRouteWording: typeof import("./i18n").hasNativeRouteWording
-): string | { codingDisplay: string } | undefined {
-  if (!route) return undefined;
-  const translated = route._text && getPrimitiveTranslation(route._text, locale);
-  const coding = routeCodingForDisplay(route.coding, locale);
+/** Classify selected route wording only; never assign this code to an order. */
+export function routeWordingCode(
+  coding: FhirCoding | FhirR6Coding | undefined, wholeTranslation: string | undefined,
+  code: RouteCode | undefined, locale: string
+): RouteCode | undefined {
+  const selectedWording = wholeTranslation ?? routeCodingTranslation(coding, locale);
   // A clinic identifier supplies no standard code. An exact display match
   // still identifies generic wording for this route, without recoding it.
   let labelCode = code ?? (coding?.display
     ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code : undefined);
   // A qualified clinic label may have only a stock translation. Use it
   // to classify wording, without assigning a standard code to the order.
-  if (!labelCode && translated && coding &&
+  if (!labelCode && selectedWording && coding &&
       (coding.display || routeCodingTranslation(coding, locale) || firstTranslationContent(coding._display))) {
-    const key = normalizeLoosePhraseKey(translated);
+    const key = normalizeLoosePhraseKey(selectedWording);
     labelCode = DEFAULT_ROUTE_SYNONYMS[key]?.code;
     if (!labelCode) for (const route in lexicalVocabulary.routeLexicon.labels) {
       if (stockRouteLabel(route as RouteCode, key)) {
@@ -229,21 +227,34 @@ export function routeDisplayForFormat(
       }
     }
   }
+  return labelCode;
+}
+
+export function routeDisplayForFormat(
+  route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
+    coding?: readonly (FhirCoding | FhirR6Coding)[] } | undefined,
+  code: RouteCode | undefined, locale: string, hasNativeRouteWording: typeof import("./i18n").hasNativeRouteWording
+): string | { codingDisplay: string } | undefined {
+  if (!route) return undefined;
+  const translated = route._text && getPrimitiveTranslation(route._text, locale);
+  const coding = routeCodingForDisplay(route.coding, locale);
+  const selectedWording = translated ?? routeCodingTranslation(coding, locale);
+  const labelCode = routeWordingCode(coding, translated, code, locale);
   if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
   if (!code && labelCode) {
     const specific = routePrimitiveQualification(route.text, route._text, labelCode, route.coding, locale);
     if (specific) return { codingDisplay: specific.text };
   }
-  if (!code && labelCode && translated !== undefined) {
+  if (!code && labelCode && selectedWording !== undefined) {
     const separateText = route.text === coding?.display ? undefined : route.text;
     const retained = retainedRouteQualification(route.coding, labelCode, locale, separateText, hasNativeRouteWording);
     if (retained) {
       const aliases = (lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>)[labelCode];
-      const namesRoute = wordingIncludesLabel(retained.text, translated) ||
+      const namesRoute = wordingIncludesLabel(retained.text, selectedWording) ||
         aliases?.some(alias => wordingIncludesLabel(retained.text, alias));
-      return { codingDisplay: namesRoute ? retained.text : translated + " (" + retained.text + ")" };
+      return { codingDisplay: namesRoute ? retained.text : selectedWording + " (" + retained.text + ")" };
     }
-    if (!route.text || stockRouteLabel(labelCode, route.text)) return translated;
+    if (!route.text || stockRouteLabel(labelCode, route.text)) return selectedWording;
   }
   if (code) {
     // The whole route can specify an additional site or technique even

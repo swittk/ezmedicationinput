@@ -5259,7 +5259,7 @@ describe("C35 provider warning ownership", () => {
           for (const mode of ["default", "normalized", "roundtrip"] as const) {
             const text = C35Provider.formatSig(input, "long",
               mode === "default" ? { locale: "th" } : { locale: "th", realizationMode: mode });
-            expect.soft(text).toContain(provider === "unrelated" ? sourceText : "จนกว่าจะได้รับการทบทวน");
+            expect.soft(text).toContain(provider === "unrelated" ? sourceText : "ห้ามขับรถจนกว่าจะได้รับการทบทวน");
             expect.soft(text).toContain("ไม่ระบุค่า");
             expect.soft(text).not.toContain("เวียนศีรษะ");
             if (provider !== "unrelated") expect.soft(text).not.toContain("until reviewed");
@@ -5274,4 +5274,238 @@ describe("C35 provider warning ownership", () => {
       }
     }
   );
+});
+
+
+import * as C39Api from "../src";
+import { encodeR6SourceMetadata as c39Metadata, PARALLEL_COMPONENT_PHASE_ORIGIN_URL as c39PhaseOrigin } from "../src/dosage-course";
+
+describe("C39 selected wording and condition obligations", () => {
+  const daily = { frequency: 1, period: 1, periodUnit: C39Api.FhirPeriodUnit.Day };
+  const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const tr = (locale: string, text: string) => C39Api.withPrimitiveTranslation(undefined, locale, text);
+  const detached = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+  function views(input: C39Api.FhirDosage | C39Api.FhirR6DosageInstruction) {
+    const wire = detached(input), native = C39Api.importCanonicalCourse(wire);
+    const projection = C39Api.projectCanonicalCourse(native);
+    return [wire, native, detached(projection.fhir), detached(projection.fhirNext)];
+  }
+  const label = (input: Parameters<typeof C39Api.formatSig>[0], locale = "en") =>
+    C39Api.formatSig(input, "long", { locale, realizationMode: "normalized" });
+
+  it.each(["th", "en-GB"])("I01 retains the only supplied loading restriction in %s", locale => {
+    const restriction = locale === "th" ? "เฉพาะขนาดยาเริ่มต้น" : "For the loading dose only";
+    const order: C39Api.FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+        code: "ordered", _display: tr(locale, restriction) }] }, rateQuantity: { value: 25, unit: "mL/h" } }]
+    }] }] };
+    for (const input of views(order)) {
+      const en = label(input);
+      console.info("C39-I01", locale, en);
+      expect.soft(en).toContain(restriction);
+      expect.soft(en).toContain("25");
+      expect.soft(label(input, locale)).toContain(restriction);
+      const amount = C39Api.importCanonicalCourse(input).stages[0].administrations[0].amounts![0];
+      expect(amount.rate).toMatchObject({ value: 25, unit: "mL/h" });
+      expect(amount.role?.coding?.[0].code).toBe("ordered");
+    }
+  });
+
+  it("I01 keeps the stock ordered role and a complete requested translation distinct", () => {
+    for (const qualified of [false, true]) {
+      const coding = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered",
+        display: "Ordered", ...(qualified ? { _display: C39Api.withPrimitiveTranslation(
+          tr("th", "เฉพาะขนาดยาเริ่มต้น"), "en", "For the loading dose only") } : {}) };
+      const order: C39Api.FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ type: { coding: [coding] }, rateQuantity: { value: 25, unit: "mL/h" } }]
+      }] }] };
+      for (const input of views(order)) {
+        const en = label(input);
+        expect.soft(en).toContain(qualified ? "For the loading dose only" : "25");
+        expect.soft(en).not.toContain("เฉพาะ");
+        if (!qualified) expect.soft(en).not.toMatch(/loading/iu);
+      }
+    }
+  });
+
+  it.each(["worsens", "persists"] as const)("I04 retains comparison and %s on a selected condition", aspect => {
+    for (const stated of [false, true]) {
+      const body = "SBP > 160 mmHg" + (stated ? " " + aspect : "");
+      const graph: C39Api.CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+        force: C39Api.AdviceForce.Instruction, predicate: { lemma: "call", semanticClass: "communication" },
+        span: { start: 0, end: 0 }, sourceText: "",
+        args: [{ role: C39Api.AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }]
+      }], relations: [{ kind: C39Api.AdviceRelation.If, toActionIndex: 0, text: "If " + body,
+        condition: { role: C39Api.AdviceArgumentRole.Condition, text: "SBP > 160 mmHg", aspect,
+          measurement: { kind: "measurement", name: "SBP", operation: "gt", value: 160,
+            unit: "mmHg", text: "SBP > 160 mmHg" } } }] };
+      for (const input of views({ extension: [C39Api.buildInstructionGraphExtension(graph)!] })) {
+        const en = label(input), th = label(input, "th");
+        console.info("C39-I04", aspect, stated, en, th);
+        expect.soft(en.match(new RegExp(aspect, "giu"))).toHaveLength(1);
+        expect.soft(en.match(/160/gu)).toHaveLength(1);
+        expect.soft(en).toContain("SBP > 160 mmHg");
+        expect.soft(th).toContain("160");
+        expect.soft(th).toMatch(aspect === "worsens" ? /มากขึ้น/u : /ยัง|ต่อเนื่อง/u);
+        const saved = C39Api.importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        expect(saved.relations![0].condition).toMatchObject({ aspect, measurement: { operation: "gt", value: 160, unit: "mmHg" } });
+      }
+    }
+  });
+
+  it.each([false, true])("I05 checks the actual direct row guard when complete=%s", complete => {
+    const head = "Do not drive", guard = "if you feel dizzy", source = head + " " + guard;
+    const graph: C39Api.CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+      force: C39Api.AdviceForce.Warning, polarity: C39Api.AdvicePolarity.Negate,
+      predicate: { lemma: "drive", semanticClass: "activity" }, args: [],
+      span: { start: 0, end: source.length }, sourceText: source
+    }], relations: [{ kind: C39Api.AdviceRelation.If, toActionIndex: 0, text: guard,
+      span: { start: head.length + 1, end: source.length } }] };
+    const row: C39Api.FhirDosage = { extension: [C39Api.buildInstructionGraphExtension(graph)!],
+      additionalInstruction: [{ text: source, _text: C39Api.withPrimitiveTranslation(
+        tr("en", complete ? source : head), "th", complete ? "ห้ามขับรถถ้าเวียนศีรษะ" : "ห้ามขับรถ") }] };
+    for (const input of views(row)) {
+      const en = label(input), th = label(input, "th");
+      console.info("C39-I05", complete, en, th);
+      expect.soft(en).toContain(head);
+      expect.soft(en.match(/if you feel dizzy/giu)).toHaveLength(1);
+      expect.soft(th).toContain("ห้ามขับรถ");
+      expect.soft(th).toMatch(/เวียนศีรษะ|you feel dizzy/u);
+      const a = C39Api.importCanonicalCourse(input).stages[0].administrations[0];
+      expect(a.syntax!.instructionGraph!.relations![0].condition).toBeUndefined();
+      expect(a.predicate).toBeUndefined();
+    }
+  });
+
+  it.each(["future-phase", "previous-phase-end"])("M01 preserves an independently supplied onset reference %s", reference => {
+    const marker = c39Metadata(c39PhaseOrigin, { start: {
+      contextCode: { coding: [{ system: "http://snomed.info/sct", code: "32485007", display: "Admission" }] }
+    } }, "step");
+    marker.extension = [...(marker.extension ?? []), { url: "onsetReference", valueCode: reference,
+      _valueCode: { id: "supplied-onset", extension: [{ url: "urn:clinic:annotation", valueString: "retain this reference" }] } }];
+    const order: C39Api.FhirR6DosageInstruction = { step: [{ component: [{
+      ...dose, timing: { repeat: daily }, modifierExtension: [marker]
+    }] }] };
+    const native = C39Api.importCanonicalCourse(detached(order));
+    expect(native.stages[0].administrations[0].onsetReference).toBe(
+      reference === "previous-phase-end" ? reference : undefined);
+    const projected = C39Api.projectCanonicalCourse(native);
+    for (const rows of [projected.fhir, projected.fhirNext.step![0].component!]) {
+      const saved = rows[0].modifierExtension?.find(item => item.url === c39PhaseOrigin)
+        ?.extension?.find(item => item.url === "onsetReference");
+      console.info("C39-M01", reference, saved);
+      expect.soft(saved).toEqual(marker.extension.find(item => item.url === "onsetReference"));
+    }
+  });
+
+  it.each([false, true])("M02 retains activity identity translations with concept preference=%s", concept => {
+    const identity = { system: "http://snomed.info/sct", code: "256235009",
+      _display: tr("th", "การออกกำลังกายที่กำหนด") };
+    const order: C39Api.FhirR6DosageInstruction = { step: [{ component: [{
+      ...dose, timing: { repeat: { ...daily, extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window", extension: [
+          { url: "relation", valueCode: "after" }, { url: "activity", valueCodeableConcept: {
+            coding: [identity, { system: "urn:clinic:activity", code: "exercise", display: "Exercise" }],
+            ...(concept ? { _text: tr("th", "การบริหารตามแผน") } : {})
+          } }
+        ]
+      }] } }
+    }] }] };
+    for (const input of views(order)) {
+      const text = label(input, "th");
+      console.info("C39-M02", concept, text);
+      expect.soft(text).toContain(concept ? "การบริหารตามแผน" : "การออกกำลังกายที่กำหนด");
+      expect(C39Api.importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!.activityTiming![0].activity.coding?.code)
+        .toBe("256235009");
+    }
+  });
+
+  it.each([undefined, 0])("M12 retains bedtime immediacy with offset %s", offset => {
+    const order: C39Api.FhirDosage = { ...dose, timing: { repeat: { ...daily,
+      when: [C39Api.EventTiming["Before Sleep"]], ...(offset === undefined ? {} : { offset }) } },
+      additionalInstruction: [{ coding: [{ system: "http://snomed.info/sct", code: "21029003", display: "Bedtime" }] }] };
+    for (const input of views(order)) {
+      const en = label(input), th = label(input, "th");
+      console.info("C39-M12", offset, en, th);
+      expect.soft(en.match(/bedtime/giu)).toHaveLength(1);
+      expect.soft(en.includes("immediately")).toBe(offset === 0);
+      expect.soft(th.includes("ทันที")).toBe(offset === 0);
+      expect(C39Api.importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!.offset).toBe(offset);
+    }
+  });
+
+  it.each([false, true])("M13 preserves local route technique with complete translation=%s", complete => {
+    const source = "Oral via an oral syringe", translated = complete ? "ทางปากด้วยกระบอกป้อนยา" : "ทางปาก";
+    const order: C39Api.FhirDosage = { ...dose, timing: { repeat: daily }, route: { coding: [{
+      system: "urn:clinic:route", code: "oral-syringe", display: source, _display: tr("th", translated)
+    }] } };
+    for (const input of views(order)) {
+      const th = label(input, "th");
+      console.info("C39-M13", complete, th);
+      expect.soft(th).toContain(complete ? translated : source);
+      expect.soft(C39Api.hasUntranslatedText(input, "th")).toBe(!complete);
+      const route = C39Api.importCanonicalCourse(input).stages[0].administrations[0].route;
+      expect(route?.coding?.[0]).toMatchObject({ system: "urn:clinic:route", code: "oral-syringe" });
+    }
+  });
+
+  it.each(["plain", "stock", "complete"] as const)("M15 audits the offset qualifier with %s target wording", mode => {
+    const _unit = mode === "plain" ? undefined : C39Api.withPrimitiveTranslation(
+      tr("en-GB", "elapsed hours"), "th", mode === "stock" ? "ชั่วโมง" : "ชั่วโมงที่ผ่านไป");
+    const order: C39Api.FhirR6DosageInstruction = { step: [{ component: [{
+      ...dose, timing: { repeat: { ...daily, startOffset: { value: 2, unit: "h", code: "h", ...(_unit ? { _unit } : {}) } } }
+    }] }] };
+    for (const input of views(order)) {
+      const text = label(input, "th");
+      console.info("C39-M15", mode, text, C39Api.hasUntranslatedText(input, "th"));
+      expect.soft(C39Api.hasUntranslatedText(input, "th")).toBe(mode === "stock");
+      if (mode !== "plain") expect.soft(label(input, "en-GB")).toContain("elapsed hours");
+      expect(C39Api.importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.startOffset)
+        .toMatchObject({ value: 2, unit: "h", code: "h" });
+    }
+  });
+});
+
+
+import { bodySiteWordingIncludesTarget as c39CountedSiteWording } from "../src/body-site-target";
+
+describe("C39 counted anatomy refinements", () => {
+  it("keeps paired refinements on their anatomical parent without admitting a different side", () => {
+    const coding = (code: string) => ({ system: "http://snomed.info/sct", code });
+    expect(c39CountedSiteWording("both heels", coding("56459004"), undefined, 2)).toBe(true);
+    expect(c39CountedSiteWording("both ear canals", coding("117590005"), undefined, 2)).toBe(true);
+    expect(c39CountedSiteWording("both eyes", coding("81745001:272741003=51440002"), undefined, 2)).toBe(true);
+    expect(c39CountedSiteWording("both eyes", coding("81745001:272741003=7771000"), undefined, 2)).toBe(false);
+    expect(c39CountedSiteWording("both soles", coding("56459004"), undefined, 3)).toBe(false);
+  });
+});
+
+
+
+describe("C39 declared temporal audit labels", () => {
+  it.each([false, true])("retains the selected unit wording and its complete qualification=%s", complete => {
+    const previous = C39Api.getRegisteredSigLocalizations().find(value => value.locale === "th")!;
+    const stock = "ชั่วโมงตามแผน", selected = complete ? stock + "ที่ผ่านไป" : stock;
+    C39Api.registerSigLocalization({ ...previous, course: { ...previous.course!,
+      timeUnitLabels: { ...previous.course!.timeUnitLabels, h: stock },
+      timeUnit(unit, value) { return unit === C39Api.FhirPeriodUnit.Hour ? stock : previous.course!.timeUnit(unit, value); }
+    } });
+    try {
+      const _unit = C39Api.withPrimitiveTranslation(C39Api.withPrimitiveTranslation(undefined, "en-GB", "elapsed hours"),
+        "th", selected);
+      const order: C39Api.FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: C39Api.FhirPeriodUnit.Day,
+          startOffset: { value: 2, unit: "h", code: "h", _unit } } }
+      }] }] };
+      for (const input of [order, C39Api.importCanonicalCourse(order)]) {
+        expect(C39Api.hasUntranslatedText(input, "th")).toBe(!complete);
+        expect(C39Api.formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(selected);
+        expect(C39Api.importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.startOffset)
+          .toMatchObject({ value: 2, unit: "h", code: "h" });
+      }
+    } finally {
+      C39Api.registerSigLocalization(previous);
+    }
+  });
 });

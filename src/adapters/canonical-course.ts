@@ -679,6 +679,11 @@ function savedR5DoseOwner(
 }
 // Modifier extensions own phase, predicate and allocation metadata. Decode
 // them only when present and share the empty classification across rows.
+function phaseOnsetReference(value: string | undefined): CanonicalAdministration["onsetReference"] {
+  return value === "previous-phase-end" || value === "previous-phase-next-day" || value === "treatment-day-start"
+    ? value : undefined;
+}
+
 function administrationModifiers(
   raw: FhirDosage | FhirR6Dosage | EzDosage,
   format: "r5" | "r6"
@@ -742,9 +747,7 @@ function administrationModifiers(
           phaseEnd = boundaryFromR6(fields?.end as FhirR6RelativeTime | undefined);
           if (phaseStart?.anchor === "coded-event" || phaseStart?.anchor === "unresolved") {
             for (const child of e.extension ?? []) {
-              if (child.url === "onsetReference" && (child.valueCode === "previous-phase-end" ||
-                  child.valueCode === "previous-phase-next-day" || child.valueCode === "treatment-day-start"))
-                onsetReference = child.valueCode;
+              if (child.url === "onsetReference") onsetReference = phaseOnsetReference(child.valueCode) ?? onsetReference;
               if (child.url === "onsetDays" && child.valueDecimal !== undefined) onsetDays = child.valueDecimal;
             }
           }
@@ -2284,10 +2287,12 @@ function administrationToWire(
       // member even if its event has only unresolved source wording.
       if (a.phaseStart?.anchor === "coded-event" || a.phaseStart?.anchor === "unresolved") {
         const fields = marker.extension ?? [];
-        const reference = fields.find(field => field.url === "onsetReference");
-        const days = fields.find(field => field.url === "onsetDays");
+        const reference = fields.find(field => field.url === "onsetReference" && phaseOnsetReference(field.valueCode) !== undefined);
+        const days = fields.find(field => field.url === "onsetDays" && field.valueDecimal !== undefined);
         if (a.onsetReference !== reference?.valueCode || a.onsetDays !== days?.valueDecimal) {
-          const retained = fields.filter(field => field.url !== "onsetReference" && field.url !== "onsetDays");
+          // Replace only the fields actually decoded into the current typed
+          // values. Unknown future references remain inert source metadata.
+          const retained = fields.filter(field => field !== reference && field !== days);
           if (a.onsetReference) retained.push({ ...reference, url: "onsetReference", valueCode: a.onsetReference });
           if (a.onsetDays !== undefined) retained.push({ ...days, url: "onsetDays", valueDecimal: a.onsetDays });
           marker = { ...marker, extension: retained };

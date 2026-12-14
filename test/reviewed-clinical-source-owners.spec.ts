@@ -1152,7 +1152,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
           const th = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
           console.info("C37-M16", governor, compoundCode, en, th);
           expect(en).toBe(compoundCode === nasal ? "Use 1 puff via nasal route once daily." : "Use 1 puff via inhalation once daily.");
-          expect(th).toBe(compoundCode === nasal ? "ใช้ครั้งละ 1 พัฟ ทางจมูก วันละครั้ง." : "ใช้ครั้งละ 1 พัฟ วันละครั้ง.");
+          expect(th).toBe(compoundCode === nasal ? "ใช้ครั้งละ 1 พัฟ ทางจมูก วันละครั้ง." : "ใช้ครั้งละ 1 พัฟ โดยการสูด วันละครั้ง.");
           const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
             timeZone: "UTC", frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }, limit: 1 };
           expect(review627159BApi.nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00"]);

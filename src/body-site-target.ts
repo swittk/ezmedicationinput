@@ -506,6 +506,51 @@ function codingCoversWordingTarget(
   return !targetIdentity && refinesBodySite(candidate.code, targetCode);
 }
 
+// Compile the immutable counted declarations once. These indexes contain
+// only stock aliases and their declared refinement/laterality identities;
+// they do not cache patient input or provider results.
+const COUNTED_BODY_SITE_WORDING = (() => {
+  type Index = { code: Map<string, string[]>; laterality: Map<string, Map<string, string[]>> };
+  const counts = new Map<number, Index>();
+  const ancestors = (code: string): Set<string> => {
+    const result = new Set<string>([code]);
+    for (const current of result) {
+      const refinement = BODY_SITE_REFINEMENTS[current];
+      if (refinement) {
+        result.add(refinement.broader);
+        if (refinement.unqualified) result.add(refinement.unqualified);
+      }
+    }
+    return result;
+  };
+  const append = (index: Map<string, string[]>, code: string, aliases: string[]) => {
+    const existing = index.get(code);
+    if (existing) existing.push(...aliases);
+    else index.set(code, aliases.slice());
+  };
+  for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+    const definition = source.definition, coding = definition.coding, count = definition.administrationTargetCount;
+    if (!count || !coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
+    const aliases: string[] = [];
+    for (const name of source.names) {
+      const alias = normalizeBodySiteKey(name);
+      // The dictionary's last declaration still owns a repeated name.
+      if (alias && DEFAULT_BODY_SITE_SNOMED[alias] === definition) aliases.push(" " + alias + " ");
+    }
+    if (!aliases.length) continue;
+    let index = counts.get(count);
+    if (!index) counts.set(count, index = { code: new Map(), laterality: new Map() });
+    for (const code of ancestors(coding.code)) append(index.code, code, aliases);
+    const identity = bodySiteSelectionIdentity({ coding });
+    if (identity) {
+      let lateralized = index.laterality.get(identity.lateralityCode);
+      if (!lateralized) index.laterality.set(identity.lateralityCode, lateralized = new Map());
+      for (const code of ancestors(identity.siteCode)) append(lateralized, code, aliases);
+    }
+  }
+  return counts;
+})();
+
 /** A complete label or independently realized registered anatomy can retain
  * its coded target once. wordingCoding describes recognized rendered words,
  * never the separately supplied site coding. Broader wording retains laterality. */
@@ -517,18 +562,11 @@ export function bodySiteWordingIncludesTarget(
   if (!targetCount && wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
   const wording = " " + normalizeBodySiteKey(text) + " ";
   if (targetCount) {
-    // A counted target can only be licensed by a declaration with that count.
-    // Resolve each name through the dictionary to retain duplicate-name precedence.
-    for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
-      const definition = source.definition;
-      if (definition.administrationTargetCount !== targetCount || !definition.coding ||
-          !codingCoversWordingTarget(definition.coding, coding.code, targetIdentity)) continue;
-      for (const name of source.names) {
-        const alias = normalizeBodySiteKey(name);
-        if (alias && DEFAULT_BODY_SITE_SNOMED[alias] === definition &&
-            wording.includes(" " + alias + " ")) return true;
-      }
-    }
+    const index = COUNTED_BODY_SITE_WORDING.get(targetCount);
+    const aliases = targetIdentity
+      ? index?.laterality.get(targetIdentity.lateralityCode)?.get(targetIdentity.siteCode)
+      : index?.code.get(coding.code);
+    if (aliases) for (const alias of aliases) if (wording.includes(alias)) return true;
     return false;
   }
   const codedText = !targetCount && getBodySiteText(coding);

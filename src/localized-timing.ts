@@ -8,6 +8,7 @@ import {
   isUnshiftedSingleDailyPosition,
   inferDailyOccurrenceCount,
   timingPreviewDescriptor,
+  timingEventHasDirectionalRelation,
   type MealTimingGroup,
   type TimingSummaryOptions
 } from "./timing-summary";
@@ -114,6 +115,12 @@ function temporalInstructionPosition(instruction: CanonicalAdditionalInstruction
   return concept && EVENT_TIMING_TOKENS[concept.code];
 }
 
+function hasImmediateEventQualification(schedule: CanonicalScheduleExpr, event: EventTiming): boolean {
+  return (schedule.when?.indexOf(event) ?? -1) >= 0 && timingEventHasDirectionalRelation(event) &&
+    (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined ||
+      (schedule.offset === undefined || schedule.offset === 0) && schedule.offsetMin === 0 && schedule.offsetMax === 0);
+}
+
 export function collectLocalizedWhenPhrases(
   schedule: CanonicalScheduleExpr | undefined,
   grammar: LocalizedTimingGrammar,
@@ -130,7 +137,7 @@ export function collectLocalizedWhenPhrases(
     const covered = new Set<EventTiming>();
     for (const instruction of inlineQualifiers.keys()) {
       const position = temporalInstructionPosition(instruction);
-      if (position) covered.add(position);
+      if (position && !hasImmediateEventQualification(schedule, position)) covered.add(position);
     }
     if (covered.size) eventSchedule = { ...schedule, when: schedule.when.filter(event => !covered.has(event)) };
   }
@@ -262,7 +269,11 @@ export function appendLocalizedClockAndQualifiers(
       return;
     }
   }
-  if (qualifiers) events.push(...qualifiers.values());
+  if (qualifiers) for (const [instruction, phrase] of qualifiers) {
+    const position = temporalInstructionPosition(instruction);
+    // The qualified event already states this bare inline position.
+    if (!position || !hasImmediateEventQualification(schedule, position)) events.push(phrase);
+  }
   if (timingText) events.push(timingText);
   if (clock) events.push(clock);
 }

@@ -955,6 +955,8 @@ const THAI_ROUTE_GRAMMAR: Partial<Record<RouteCode, ThaiRouteGrammar>> = {
   [RouteCode["Buccal route"]]: { verb: "อมกระพุ้งแก้ม", routePhrase: "ที่กระพุ้งแก้ม" },
   [RouteCode["Respiratory tract route (qualifier value)"]]: {
     verb: "สูด",
+    routePhrase: ({ clause }) => clause.route?.code === RouteCode["Respiratory tract route (qualifier value)"]
+      ? "โดยการสูด" : undefined,
     sitePreposition: "ที่"
   },
   [RouteCode["Nasal route"]]: {
@@ -1194,7 +1196,9 @@ function shouldSuppressRoutePhraseThai(
 ): boolean {
   if (
     (clause.route?.code === RouteCode["Sublingual route"] && verb === "อมใต้ลิ้น") ||
-    (clause.route?.code === RouteCode["Buccal route"] && verb === "อมกระพุ้งแก้ม")
+    (clause.route?.code === RouteCode["Buccal route"] && verb === "อมกระพุ้งแก้ม") ||
+    (clause.route?.code === RouteCode["Respiratory tract route (qualifier value)"] &&
+      verb === THAI_ROUTE_GRAMMAR[RouteCode["Respiratory tract route (qualifier value)"]]!.verb)
   ) {
     return !retained;
   }

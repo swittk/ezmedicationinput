@@ -2,7 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
+import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, courseTimeUnitWording, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
@@ -16,7 +16,7 @@ import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations } from "./fhir-translations";
 import { inferMedicationLocale } from "./locale-detection";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { isEnglishMetricUnitName, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, routePrimitiveQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
+import { isEnglishMetricUnitName, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeWordingCode, routeCodingForDisplay, retainedRouteQualification, routePrimitiveQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
@@ -121,7 +121,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const codedRoute = routeCodeFromCodings(value.coding);
-    const route = codedRoute ?? registered?.code;
+    const route = routeWordingCode(coding, getPrimitiveTranslation(value._text, locale), codedRoute ?? registered?.code, locale);
     const specific = routePrimitiveQualification(text, value._text, route, value.coding, locale);
     if (specific) return !specific.translated;
     // Check the complete selected route wording before the native-code exit.
@@ -494,9 +494,24 @@ function untranslatedExpression(expression: CanonicalExpression | undefined, loc
 
 function untranslatedPeriodQualifier(period: CanonicalMeasure | undefined, locale: string): boolean {
   const unit = (period as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement } | undefined)?._unit;
-  if (!unit?.extension?.length || measureUnitTranslation(period, locale)) return false;
+  if (!unit?.extension?.length || !period) return false;
   const code = getQuantityDurationUnit(period);
-  return !!code && !!firstTranslationContent(unit, label => getQuantityDurationUnit({ unit: label }) !== code);
+  if (!code) return false;
+  // The rendered unit must cover the qualification, not only the same unit
+  // identity. Use the renderer's compatible-unit selection for this audit.
+  const stockLabel = (label: string, language: string): boolean => {
+    if (getQuantityDurationUnit({ unit: label }) === code) return true;
+    const labels = resolveSigLocalization(language)?.course?.timeUnitLabels?.[code];
+    return typeof labels === "string" ? label === labels : (labels?.indexOf(label) ?? -1) >= 0;
+  };
+  const selected = measureUnitTranslation(period, locale);
+  if (selected && !stockLabel(selected, locale)) {
+    // Audit declared label coverage without invoking a formatting callback.
+    const labels = resolveSigLocalization(locale)?.course?.timeUnitLabels?.[code];
+    const candidates = typeof labels === "string" ? [labels] : labels ?? [code];
+    if (candidates.some(label => courseTimeUnitWording(period, label, locale) !== undefined)) return false;
+  }
+  return !!firstTranslationContent(unit, (label, language) => !stockLabel(label, language));
 }
 
 function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, locale: string): boolean {
