@@ -1,3 +1,4 @@
+import { parseInstructionGraphExtension as c41GraphFromWire } from "../src";
 import { resolveCourseLanguage as c40CourseLanguage } from "../src/i18n";
 import { parseInstructionActions as c40ParseInstructionActions,
   resolveMedicationInstructionSequenceAction as c40SequenceAction,
@@ -5698,5 +5699,191 @@ describe("C40 selected timing and retained clinical meaning", () => {
     }
     const selected = c40SequenceAction("pause", { instructionActionMap: { custom: configured } });
     expect(selected?.code).toBe("clinic-sequence");
+  });
+});
+
+
+describe("C41 selected dose and procedural argument owners", () => {
+  const query = { orderedAt: "2027-01-01T06:00:00Z", from: "2027-01-01T06:00:00Z",
+    timeZone: "UTC", limit: 3 };
+  const views = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)
+  ] as const;
+  const graphs = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.clauses[0]?.instructionGraph,
+    c41GraphFromWire(fresh(parsed.fhir[0]?.extension)),
+    c41GraphFromWire(fresh(parsed.fhirNext.step?.[0]?.component?.[0]?.extension))
+  ];
+  function labels(parsed: ReturnType<typeof parseSig>) {
+    return views(parsed).map(input => ({
+      en: formatSig(input, "long", { locale: "en", realizationMode: "normalized" }),
+      th: formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
+    }));
+  }
+
+  it.each([
+    ["Take 1-2 1/2 5 mg tablets", true],
+    ["Take 1-2 1/2 tablets", false]
+  ] as const)("I04 preserves the mixed upper dose beside its actual counted unit: %s", (source, strength) => {
+    const parsed = parseSig(source);
+    console.info("C41-I04", source, parsed.meta.canonical.course, labels(parsed));
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect.soft(members).toHaveLength(1);
+      expect.soft(members[0].amounts).toHaveLength(1);
+      expect.soft(members[0].amounts?.[0].range).toMatchObject({
+        low: { value: 1, unit: "tab" }, high: { value: 2.5, unit: "tab" }
+      });
+      expect.soft(members[0].amounts?.[0].quantity).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect.soft(label).toContain("2.5");
+        if (strength) expect.soft(label).toContain("5 mg");
+      }
+    }
+  });
+
+  it("I04 retains scalar mixed dose and attributive strength as separate facts", () => {
+    const parsed = parseSig("Take 1 1/2 5 mg tablets");
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1.5, unit: "tab" });
+      expect(member.amounts?.[0].range).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("5 mg");
+    }
+  });
+
+  it.each([true, false])("M03 leaves monitoring cadence and its clocks on Measure, clocks=%s", clocks => {
+    const source = "Take 1 tablet now, then measure blood pressure twice daily" +
+      (clocks ? " at 08:00 and 20:00" : "");
+    const parsed = parseSig(source);
+    console.info("C41-M03", source, graphs(parsed), labels(parsed));
+    for (const graph of graphs(parsed)) {
+      const measure = graph?.actions.find(action => action.predicate.lemma === "measure");
+      expect(measure).toBeDefined();
+      if (!measure) throw new Error("Expected selected monitoring Action");
+      expect.soft(measure.args.find(arg => arg.role === AdviceArgumentRole.Object)?.text).toBe("blood pressure");
+      expect.soft(measure.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.text === "twice daily")).toBe(true);
+      expect.soft(measure.args.filter(arg => arg.role === AdviceArgumentRole.Time && /^\d\d:\d\d:\d\d$/.test(arg.normalized ?? ""))
+        .map(arg => arg.normalized)).toEqual(clocks ? ["08:00:00", "20:00:00"] : []);
+    }
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect.soft(member.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect.soft(nextDueDoses(input, query)).toEqual(["2027-01-01T06:00:00+00:00"]);
+      expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 1,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+  });
+
+  it("M04 selects the product nominal in a mixing warning in every public view", () => {
+    const parsed = parseSig("Do not mix different eye drops");
+    console.info("C41-M04", graphs(parsed), labels(parsed));
+    for (const graph of graphs(parsed)) {
+      const mix = graph?.actions.find(action => action.predicate.lemma === "mix");
+      expect(mix).toBeDefined();
+      if (!mix) throw new Error("Expected selected mixing warning");
+      expect.soft(mix.polarity).toBe("negate");
+      expect.soft(mix.args).toHaveLength(1);
+      expect.soft(mix.args[0]).toMatchObject({
+        role: AdviceArgumentRole.Object, conceptId: "different-eye-drop-products", text: "different eye drops"
+      });
+      expect.soft(mix.args[0].components?.some(component => component.coding?.code === "225698005")).toBe(false);
+    }
+    for (const label of labels(parsed)) {
+      expect.soft(label.en).toMatch(/Do not mix different eye drops/i);
+      expect.soft(label.th).toMatch(/ห้ามผสม.*ยาหยอดตาต่างชนิด/u);
+    }
+    for (const input of views(parsed)) {
+      expect.soft(importCanonicalCourse(input).stages[0].administrations[0].amounts).toBeUndefined();
+      expect.soft(nextDueDoses(input, query)).toEqual([]);
+    }
+  });
+
+  it("M04 preserves the original between-drops Activity and its instillation identity", () => {
+    const parsed = parseSig("1 drop OU bid; wait 5 minutes between different eye drops");
+    for (const graph of graphs(parsed)) {
+      const wait = graph?.actions.find(action => action.predicate.lemma === "wait");
+      expect(wait).toBeDefined();
+      if (!wait) throw new Error("Expected selected Wait");
+      const activity = wait.args.find(arg => arg.role === AdviceArgumentRole.Activity);
+      expect(activity?.conceptId).toBe("different-eye-drop-administration");
+      expect(activity?.components?.some(component => component.coding?.code === "225698005")).toBe(true);
+    }
+    for (const label of labels(parsed)) {
+      expect(label.en).toMatch(/wait 5 minutes between different eye drops/i);
+      expect(label.th).toContain("การหยอดยาตาต่างชนิด");
+    }
+  });
+
+  it.each(["water", "saline"])("M04 keeps the product alongside the selected mixing vehicle %s", vehicle => {
+    const parsed = parseSig("Do not mix different eye drops with " + vehicle);
+    console.info("C41-M04-vehicle", vehicle, graphs(parsed), labels(parsed));
+    for (const graph of graphs(parsed)) {
+      const mix = graph?.actions.find(action => action.predicate.lemma === "mix");
+      expect(mix).toBeDefined();
+      if (!mix) throw new Error("Expected selected product and vehicle");
+      expect(mix.args.find(arg => arg.conceptId === "different-eye-drop-products"))
+        .toMatchObject({ role: AdviceArgumentRole.Object, text: "different eye drops" });
+      expect(mix.args.some(arg => arg.text === vehicle)).toBe(true);
+      expect(mix.args.some(arg => arg.role === AdviceArgumentRole.Activity)).toBe(false);
+    }
+    for (const label of labels(parsed)) {
+      expect(label.en).toContain("different eye drops");
+      expect(label.en).toContain(vehicle);
+      expect(label.th).toContain("ยาหยอดตาต่างชนิด");
+    }
+  });
+
+  it("M04 preserves the configured product identity ahead of a stock alias", () => {
+    const parsed = parseSig("Do not mix different eye drops", { locale: "en", instructionConceptMap: {
+      "different eye drops": { code: "clinic-drops", role: AdviceArgumentRole.Object,
+        display: "different clinic eye drops", i18n: { th: "ยาหยอดตาต่างชนิดของคลินิก" },
+        coding: { system: "urn:clinic:products", code: "drops" } }
+    } });
+    for (const graph of graphs(parsed)) {
+      const product = graph?.actions.find(action => action.predicate.lemma === "mix")?.args[0];
+      expect(product?.conceptId).toBe("clinic-drops");
+      expect(product?.text).toBe("different eye drops");
+      expect(product?.normalized).toBe("different clinic eye drops");
+      expect(product?.codings).toContainEqual(expect.objectContaining({ system: "urn:clinic:products", code: "drops" }));
+    }
+    for (const [index, label] of labels(parsed).entries()) {
+      // The native agreed source and the detached registered label both
+      // preserve the whole product qualifier in this supplied registration.
+      expect(label.en).toContain(index === 0 ? "different eye drops" : "different clinic eye drops");
+      expect(label.th).toContain("ยาหยอดตาต่างชนิดของคลินิก");
+    }
+  });
+
+  it.each([
+    ["Reinsert the ring before 08:00 or after dinner", ["08:00", "dinner"]],
+    ["Reinsert the ring after dinner or before 08:00", ["dinner", "08:00"]],
+    ["Reinsert the ring before 08:00 or after 20:00", ["08:00", "20:00"]],
+    ["Reinsert the ring before breakfast or after dinner", ["breakfast", "dinner"]]
+  ] as const)("M05 retains the complete alternative on Time, not on the ring: %s", (source, terms) => {
+    const parsed = parseSig(source);
+    console.info("C41-M05", source, graphs(parsed), labels(parsed));
+    for (const graph of graphs(parsed)) {
+      const action = graph?.actions.find(item => item.predicate.lemma === "reinsert");
+      expect(action).toBeDefined();
+      if (!action) throw new Error("Expected selected Reinsert");
+      expect.soft(action.args.filter(arg => arg.role === AdviceArgumentRole.Object).map(arg => arg.text)).toEqual(["the ring"]);
+      const times = action.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      expect.soft(times).toHaveLength(1);
+      expect.soft(times[0]?.text).toContain(" or ");
+      for (const term of terms) expect.soft(times[0]?.text).toContain(term);
+    }
+    for (const label of labels(parsed)) {
+      expect.soft(label.en).toMatch(/\bor\b/i);
+      expect.soft(label.th).toMatch(/(?:\bor\b|หรือ)/u);
+      expect.soft(label.en.match(/dinner/g)?.length ?? 0).toBe(terms.some(term => term === "dinner") ? 1 : 0);
+    }
+    for (const input of views(parsed)) {
+      expect.soft(importCanonicalCourse(input).stages[0].administrations[0].amounts).toBeUndefined();
+      expect.soft(nextDueDoses(input, query)).toEqual([]);
+    }
   });
 });

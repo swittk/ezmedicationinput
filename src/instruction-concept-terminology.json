@@ -635,6 +635,18 @@
       ]
     },
     {
+      "localInstructionObject": true,
+      "code": "different-eye-drop-products",
+      "role": "object",
+      "display": "different eye drops",
+      "i18n": { "th": "ยาหยอดตาต่างชนิด" },
+      "aliases": ["different eye drops", "ยาหยอดตาต่างชนิด"],
+      "components": [
+        { "role": "head", "text": "eye drops" },
+        { "role": "qualifier", "text": "different types" }
+      ]
+    },
+    {
       "code": "eye_drop_administration",
       "coding": {"system": "http://snomed.info/sct", "code": "225698005", "display": "Instillation of eye drops to eye"},
       "role": "activity",

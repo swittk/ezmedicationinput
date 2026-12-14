@@ -511,9 +511,10 @@ function argumentFromResolvedSite(
 function internalArgument(
   canonical: string,
   sourceText: string,
-  options?: ParseOptions
+  options?: ParseOptions,
+  selectedRole?: AdviceArgumentRole
 ): AdviceArgument | undefined {
-  const definition = resolveMedicationInstructionConcept(canonical, options);
+  const definition = resolveMedicationInstructionConcept(canonical, options, selectedRole);
   return definition && argumentFromConceptDefinition(definition, sourceText);
 }
 
@@ -773,7 +774,8 @@ function argumentFromParts(
   endExclusive: number,
   input: string,
   preferredRole: AdviceArgumentRole | undefined,
-  options?: ParseOptions
+  options?: ParseOptions,
+  selectedRole?: AdviceArgumentRole
 ): AdviceArgument | undefined {
   if (endExclusive <= start) return undefined;
   const bounds = semanticArgumentBounds(parts, start, endExclusive);
@@ -797,8 +799,8 @@ function argumentFromParts(
   );
   if (qualifiedSite) return qualifiedSite;
   const direct = text === canonical
-    ? internalArgument(canonical, text, options)
-    : internalArgument(text, text, options) ?? internalArgument(canonical, text, options);
+    ? internalArgument(canonical, text, options, selectedRole)
+    : internalArgument(text, text, options, selectedRole) ?? internalArgument(canonical, text, options, selectedRole);
   if (direct) {
     // A terminology entry's typed role is stronger evidence than a
     // constructional fallback. The fallback is only for opaque/free text.
@@ -3001,13 +3003,16 @@ function trailingTimeArgument(
       }
       if (clocks?.extent === end && clocks.args.length === 1)
         return { start: index, argument: clocks.args[0] };
-      // Resolve every named event in the coordinated complement before a
-      // shorter suffix can strand its preceding event inside the Object.
+      // Resolve every clock or named event in the coordinated complement
+      // before a shorter suffix strands a preceding member inside the Object.
       const members = argumentCoordinationMembers(parts, index, end);
       if (members.length > 1 && members.every(member => {
         const lead = resolveActionRelationSurfaceByGrammarFeature(key(parts[member.start]), "timeComplement");
         const start = member.start + (lead ? 1 : 0);
-        const event = start < member.end && eventTimingExpressionAt(parts, start);
+        if (start >= member.end) return false;
+        const clock = parseClockAt(parts, start);
+        if (clock && start + clock.tokens.length === member.end) return true;
+        const event = eventTimingExpressionAt(parts, start);
         return event && start + event.length === member.end;
       })) {
         const times = timeArgumentsFromParts(parts, index, end, input, offset, governor, end, options, true, true);
@@ -3291,11 +3296,11 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       const args: AdviceArgument[] = [];
       if (relIndex > argumentStart) {
         const typed = argumentFromParts(
-          parts, argumentStart, relIndex, input, AdviceArgumentRole.Theme, options
+          parts, argumentStart, relIndex, input, AdviceArgumentRole.Theme, options, AdviceArgumentRole.Object
         );
         pushArgument(args, quantifiedEntityArgument(
           parts, argumentStart, relIndex, input, offset,
-          typed?.conceptId ? typed.role : AdviceArgumentRole.Theme, options
+          typed?.conceptId ? typed.role : AdviceArgumentRole.Theme, options, typed
         ));
       }
       // The shared Time owner has precedence over an untyped material fallback.
@@ -3318,7 +3323,7 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
             argument.role === AdviceArgumentRole.Theme && argument.quantity) ? true : undefined };
     }
     return { args: parsedArgs(argumentFromParts(
-      parts, argumentStart, materialEnd, input, undefined, options)) };
+      parts, argumentStart, materialEnd, input, undefined, options, AdviceArgumentRole.Object)) };
   }
 
   let materialRelationIndex = relIndex;
@@ -3398,11 +3403,11 @@ const MIX_SUBSTANCE_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const time = trailingTimeArgument(parts, argumentStart, split, input, options);
     const themeEnd = time?.start ?? split;
     const typed = argumentFromParts(
-      parts, argumentStart, themeEnd, input, AdviceArgumentRole.Theme, options
+      parts, argumentStart, themeEnd, input, AdviceArgumentRole.Theme, options, AdviceArgumentRole.Object
     );
     pushArgument(args, quantifiedEntityArgument(
       parts, argumentStart, themeEnd, input, offset,
-      typed?.conceptId ? typed.role : AdviceArgumentRole.Theme, options
+      typed?.conceptId ? typed.role : AdviceArgumentRole.Theme, options, typed
     ));
     if (time) pushArgument(args, { ...time.argument, span: rangeFor(parts, time.start, split, offset) });
   }
@@ -5887,7 +5892,7 @@ function attachProcedureCadence(
   end = stop;
   // A local recurrence can have its own exact clocks or governed limits.
   // Keep these daughters together so they cannot schedule a separate dose.
-  if (communication && end < parts.length) {
+  if (end < parts.length) {
     const start = parts[end].original === "," ? end + 1 : end;
     // A decimal amount with its own unit belongs to the next dose.
     // A bare dotted point still participates in the ordinary clock grammar.

@@ -67,7 +67,7 @@ interface ConceptSource {
 const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefinition);
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_CODING = new Map<string, Map<string, MedicationInstructionConceptDefinition>>();
-const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
+const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition[]>();
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_SPAN_BY_END = new Map<string, number>();
 let DEFAULT_NOMINAL_PARTS = 1;
@@ -85,8 +85,13 @@ for (const definition of DEFAULT_CONCEPTS) {
     ...flattenLocaleAliases(definition.localeAliases)
   ]) {
     const normalized = normalizeConceptSurface(alias);
-    if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
-      DEFAULT_BY_ALIAS.set(normalized, definition);
+    const existing = DEFAULT_BY_ALIAS.get(normalized);
+    if (normalized && existing) {
+      // Preserve declaration precedence within each role. A selected valence
+      // may choose another declared sense without recoding the first one.
+      if (!existing.some(item => item.role === definition.role)) existing.push(definition);
+    } else if (normalized) {
+      DEFAULT_BY_ALIAS.set(normalized, [definition]);
       const words = normalized.split(" ");
       DEFAULT_NOMINAL_PARTS = Math.max(DEFAULT_NOMINAL_PARTS, words.length);
       DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 1, words.length));
@@ -254,12 +259,13 @@ function customDefinitionForSurface(
  * Explicit frame construction still copies only the fields it later edits. */
 export function resolveMedicationInstructionConcept(
   surface: string,
-  options?: ParseOptions
+  options?: ParseOptions,
+  selectedRole?: AdviceArgumentRole
 ): MedicationInstructionConceptDefinition | undefined {
   const custom = customDefinitionForSurface(surface, options);
   if (custom) return custom;
-  const definition = DEFAULT_BY_ALIAS.get(normalizeConceptSurface(surface));
-  return definition;
+  const definitions = DEFAULT_BY_ALIAS.get(normalizeConceptSurface(surface));
+  return (selectedRole && definitions?.find(definition => definition.role === selectedRole)) || definitions?.[0];
 }
 
 export function argumentFromConceptDefinition(

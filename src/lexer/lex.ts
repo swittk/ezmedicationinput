@@ -1397,14 +1397,17 @@ function numeralsSeparatedBySpace(previous: LexToken, start: number, input: stri
   return previous.sourceEnd < start && /^\s+$/u.test(input.slice(previous.sourceEnd, start));
 }
 
+function doseUnitAfterAttributiveStrength(tokens: readonly LexToken[], index: number, options?: ParseOptions): boolean {
+  const unitIndex = tokens[index]?.productStrength === "attributive" ? index + 1 : index;
+  return Boolean(directDoseUnitAfter({ tokens, options }, unitIndex));
+}
+
 /** The scalar or its range may supply the single written medication unit.
  * Inspect only the adjacent connector and the other numeric endpoint. */
 function mixedDoseUnitFollows(
   tokens: readonly LexToken[], index: number, head: LexToken | undefined, input: string, options?: ParseOptions
 ): boolean {
-  const context = { tokens, options };
-  const unitIndex = tokens[index]?.productStrength === "attributive" ? index + 1 : index;
-  if (directDoseUnitAfter(context, unitIndex)) return true;
+  if (doseUnitAfterAttributiveStrength(tokens, index, options)) return true;
   const connector = tokens[index];
   if (!connector) return false;
   const key = connector.canonical ?? connector.lower;
@@ -1416,7 +1419,7 @@ function mixedDoseUnitFollows(
   const fraction = tokens[index + 2];
   const highIsMixed = fraction?.fractionNumeral && Number.isInteger(highValue) && highValue > 0 &&
     numeralsSeparatedBySpace(high, fraction.sourceStart, input);
-  return Boolean(directDoseUnitAfter(context, index + (highIsMixed ? 3 : 2)));
+  return doseUnitAfterAttributiveStrength(tokens, index + (highIsMixed ? 3 : 2), options);
 }
 
 function completeDoseLexeme(
@@ -1456,7 +1459,7 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
         // both bounds. Only a measured dose licenses the compact extension.
         const scale = millionDoseNumberAt(tokens, upper.numericIndex, tokens.length, upper.value);
         const unitIndex = (scale?.numericIndex ?? upper.numericIndex) + 1;
-        if (directDoseUnitAfter({ tokens, options }, unitIndex)) {
+        if (doseUnitAfterAttributiveStrength(tokens, unitIndex, options)) {
           tokens[output - 1] = completeDoseLexeme(whole, tokens, cursor, upper.numericIndex, input, upper.value);
           cursor = upper.numericIndex;
           continue;
@@ -1474,7 +1477,7 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
         if (cardinal !== undefined && Number.isInteger(cardinal) && cardinal > 0 &&
             !qualified?.rawUnit && (rangeUpper === undefined
               ? mixedDoseUnitFollows(tokens, cursor + 1, tokens[output - 2], input, options)
-              : directDoseUnitAfter({ tokens, options }, cursor + 1))) {
+              : doseUnitAfterAttributiveStrength(tokens, cursor + 1, options))) {
           tokens[output - 1] = completeDoseLexeme(whole, tokens, cursor, cursor, input,
             cardinal + token.value, qualified?.comparator);
           continue;
