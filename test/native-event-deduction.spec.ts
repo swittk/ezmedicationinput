@@ -419,3 +419,152 @@ it("renews a nominated complement after its pending Activity enters and leaves t
   expect(renewed).toBeDefined();
   expect(lexicalEventComplement(context, head, right)).toBe(renewed);
 });
+
+
+it("keeps selected conjunction source ownership in Event closure deductions", () => {
+  const context = eventContext(lexInput("after taking at noon and night"));
+  const tokens = context.tokens;
+  const range = (start: number, end = start + 1) =>
+    ({ start: tokens[start].sourceStart, end: tokens[end - 1].sourceEnd });
+  const noon = { role: AdviceArgumentRole.Time, relation: AdviceRelation.On,
+    text: "noon", normalized: "12:00", span: range(3) };
+  const night = { role: AdviceArgumentRole.Time, relation: AdviceRelation.On,
+    text: "night", normalized: "21:00", span: range(5) };
+  const action: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "take" },
+    args: [noon, night], span: range(1, 6), sourceText: "taking at noon and night" };
+  registerIntrinsicActionDirective(action, { head: range(1), explicit: true });
+  const method = { verb: "take", sourceRange: range(1), actionOwner: action };
+  const clocks = [noon, night].map(argument => ({
+    sourceRange: argument.span, values: [argument.normalized], arguments: [argument],
+    owner: action, selectedScope: "administration" as const
+  }));
+  const head = eventConstituentLexicalRule().match(context, 0)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+  const make = (covered: boolean) => lexicalSign({ type: "instruction-sign",
+    rule: "test.selected-clock-conjunction", tokens: tokens.slice(1), synsem: {
+      head: { method }, valence: { instructionActions: [action],
+        temporal: { clocks, ...(covered ? { coordinationRanges: [{ ...range(4), coordination: "conjunction" as const }] } : {}) } }, cont: {}
+    } });
+  const covered = make(true), unowned = make(false);
+  expect(event.combine({ ...context, clinicalCache: {} }, head, covered)).toBeDefined();
+  expect(event.combine({ ...context, clinicalCache: {} }, head, unowned)).toBeUndefined();
+  for (const firstCovered of [true, false]) {
+    const current = { ...context, clinicalCache: {} };
+    const first = event.combine(current, head, firstCovered ? covered : unowned);
+    const second = event.combine(current, head, firstCovered ? unowned : covered);
+    expect(firstCovered ? first : second).toBeDefined();
+    expect(firstCovered ? second : first).toBeUndefined();
+  }
+});
+
+
+it("keeps actual selected material membership in Event closure deductions", () => {
+  const context = eventContext(lexInput("after mixing with 1 tablet daily"));
+  const tokens = context.tokens;
+  const range = (start: number, end = start + 1) =>
+    ({ start: tokens[start].sourceStart, end: tokens[end - 1].sourceEnd });
+  const amount = { role: AdviceArgumentRole.Amount, text: "1 tablet", span: range(3, 5),
+    relation: AdviceRelation.With, quantity: { value: 1, unit: "tablet" } };
+  const material = { role: AdviceArgumentRole.Material, text: "1 tablet",
+    relation: AdviceRelation.With, span: amount.span };
+  const action: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "mix" },
+    args: [amount, material], span: range(1, 5), sourceText: "mixing with 1 tablet" };
+  const method = { verb: "mix", procedureHead: true as const, sourceRange: range(1) };
+  const head = eventConstituentLexicalRule().match(context, 0)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+  const make = (nominal: typeof material) => lexicalSign({ type: "instruction-sign",
+    rule: "test.measured-material-membership", tokens: tokens.slice(1), synsem: {
+      head: { method, dose: { value: 1, unit: "tablet",
+        actionBinding: { frame: action, argument: amount, nominal } } },
+      valence: { instructionActions: [action], temporal: { recurrenceRanges: [range(5)] } }, cont: {}
+    } });
+  const selected = make(material), independent = make({ ...material });
+  expect(event.combine({ ...context, clinicalCache: {} }, head, selected)).toBeUndefined();
+  expect(event.combine({ ...context, clinicalCache: {} }, head, independent)).toBeDefined();
+  for (const firstSelected of [true, false]) {
+    const current = { ...context, clinicalCache: {} };
+    const first = event.combine(current, head, firstSelected ? selected : independent);
+    const second = event.combine(current, head, firstSelected ? independent : selected);
+    expect(firstSelected ? first : second).toBeUndefined();
+    expect(firstSelected ? second : first).toBeDefined();
+  }
+});
+
+
+it("preserves alternative complement incidences through actual Event support rebinding", () => {
+  const context = eventContext(lexInput("30 minutes before or after breakfast and lunch"));
+  const lexical = eventConstituentLexicalRule();
+  const at = (start: number, kind: string) => lexical.match(context, start)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === kind)!;
+  const combine = (left: HpsgSign, right: HpsgSign) => {
+    const result = event.combine(context, left, right);
+    expect(result).toBeDefined();
+    return result!;
+  };
+  const measure = at(0, "measure");
+  const heads = combine(at(2, "head"), combine(at(3, "connector"), at(4, "head")));
+  const breakfast = at(5, "nominal"), tail = combine(at(6, "connector"), at(7, "nominal"));
+  const firstNouns = combine(breakfast, tail), currentNouns = combine(breakfast, tail);
+  expect(currentNouns).not.toBe(firstNouns);
+  const first = combine(heads, firstNouns), current = combine(heads, currentNouns);
+  const selected = (sign: HpsgSign) => {
+    const value = sign.synsem.cont.eventSyntax;
+    if (value?.kind !== "phrase") throw Error("missing native selected Event");
+    return value.selection;
+  };
+  for (const sign of [first, current]) {
+    const choice = selected(sign);
+    expect(choice.alternativeDaughters).toHaveLength(2);
+    for (const group of choice.alternativeDaughters!) {
+      expect(group).toHaveLength(2);
+      for (const daughter of group) expect(choice.daughters).toContain(daughter);
+    }
+  }
+  const measured = selected(combine(measure, current));
+  expect(measured.alternativeDaughters!.map(group => group.map(daughter => daughter.relation)))
+    .toEqual([["before", "before"], ["after", "after"]]);
+  const syntax = measure.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "measure") throw Error("missing native offset");
+  for (const group of measured.alternativeDaughters!) for (const daughter of group) {
+    expect(measured.daughters).toContain(daughter);
+    expect(daughter.quantity).toBe(syntax.quantity);
+  }
+});
+
+
+it.each([
+  ["before or after breakfast and lunch 30 minutes", false, 30],
+  ["immediately before or after breakfast and lunch", true, 0]
+] as const)("retains each selected Event alternative while refining %s", (source, fronted, minutes) => {
+  const context = eventContext(lexInput(source));
+  const lexical = eventConstituentLexicalRule();
+  const at = (start: number, kind: string) => lexical.match(context, start)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === kind)!;
+  const combine = (left: HpsgSign, right: HpsgSign) => {
+    const result = event.combine(context, left, right);
+    expect(result).toBeDefined();
+    return result!;
+  };
+  const start = fronted ? 1 : 0;
+  const heads = combine(at(start, "head"), combine(at(start + 1, "connector"), at(start + 2, "head")));
+  const nouns = combine(at(start + 3, "nominal"), combine(at(start + 4, "connector"), at(start + 5, "nominal")));
+  const phrase = combine(heads, nouns);
+  const original = phrase.synsem.cont.eventSyntax;
+  if (original?.kind !== "phrase") throw Error("missing native Event choice");
+  expect(original.selection.alternativeDaughters).toHaveLength(2);
+  const refined = fronted ? combine(at(0, "nominal"), phrase) : combine(phrase, at(6, "measure"));
+  const syntax = refined.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "phrase") throw Error("missing refined Event choice");
+  expect(syntax.selection.alternativeDaughters).toHaveLength(2);
+  expect(syntax.selection.alternativeDaughters!.map(group => group.map(daughter => daughter.relation)))
+    .toEqual([["before", "before"], ["after", "after"]]);
+  for (const group of syntax.selection.alternativeDaughters!) for (const daughter of group) {
+    expect(syntax.selection.daughters).toContain(daughter);
+    expect(daughter.quantity?.minutes).toBe(minutes);
+  }
+  expect(refined.synsem.head.schedule?.eventAlternatives).toMatchObject([
+    { when: ["ACM", "ACD"], offset: minutes },
+    { when: ["PCM", "PCD"], offset: minutes }
+  ]);
+  for (const daughter of original.selection.daughters) expect(daughter.quantity).toBeUndefined();
+});

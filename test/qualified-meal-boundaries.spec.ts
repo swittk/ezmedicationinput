@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
+  AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toFhirR5Dosages, type ParseOptions
 } from "../src";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -971,5 +971,48 @@ describe("measured withholding target within same event alternatives", () => {
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยาตามคำสั่งคลินิก");
     }
     expect(JSON.stringify(parsed)).toBe(original);
+  });
+});
+
+
+describe("shared Event heads with a measured second alternative", () => {
+  const fixtures = [
+    { source: "Take 1 tablet after or 20 minutes before dinner", anchors: ["PCV", "ACV"],
+      due: ["19:00", "16:40"] },
+    { source: "Take 1 tablet before or 20 minutes before dinner", anchors: ["ACV", "ACV"],
+      due: ["17:00", "16:40"] }
+  ];
+  for (const fixture of fixtures) it("keeps both selected offsets in " + fixture.source, () => {
+    const parsed = parseSig(fixture.source);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors))
+        .toEqual(fixture.anchors.map(anchor => [anchor]));
+      expect(members.map(member => member.schedule?.recurrence?.offset)).toEqual([undefined, 20]);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      const query = { ...timing, eventClock: { CV: "18:00", ACV: "17:00", PCV: "19:00" }, limit: 1 };
+      expect(() => nextDueDoses(input, query)).toThrow(/Choose one branch/);
+      for (const [index, member] of members.entries()) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const choice = member.choice;
+        if (!choice) throw new Error("Missing authored Event alternative");
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDoses(input, selected)).toEqual(["2027-01-01T" + fixture.due[index] + ":00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 4,
+          durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 4, unit: "tab" });
+      }
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toMatch(locale === "en" ? /Choose one:.* or / : /เลือกอย่างใดอย่างหนึ่ง:.* หรือ /);
+        expect(text).toContain("20");
+      }
+      expect(course.instruction).toBe(fixture.source);
+    }
   });
 });

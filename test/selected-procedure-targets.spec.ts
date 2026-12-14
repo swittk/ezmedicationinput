@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   AdvicePolarity, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
-  parseSig, projectCanonicalCourse, toFhirR5Dosages
+  parseSig, projectCanonicalCourse, toFhirR5Dosages, type CanonicalAdministration
 } from "../src/index";
 
 it.each(["the face or hands", "the hands and face"])(
@@ -201,7 +201,17 @@ it.each([
       doseRange: { low: { value: 1 }, high: { value: 2 } }
     } : { doseQuantity: { value: 2, unit: "mL" } });
     expect(rows.slice(1).some(row => row.doseAndRate?.length)).toBe(false);
+    expect(rows.slice(1, 3).map(row => row.timing?.repeat?.when)).toEqual([undefined, undefined]);
     expect(rows[3].timing?.repeat?.when).toEqual(times);
+    if (extended) {
+      expect(members.slice(0, 3).every((member: CanonicalAdministration) => !member.syntax?.instructionGraph?.actions.some(action =>
+        action.predicate.lemma === "douche"))).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        expect(label.split(locale === "en" ? "in the morning" : "ตอนเช้า")).toHaveLength(2);
+        expect(label.split(locale === "en" ? "in the evening" : "ตอนเย็น")).toHaveLength(2);
+      }
+    }
     if (extended) expect(support.syntax?.instructionGraph?.actions).toMatchObject([
       { predicate: { lemma: "douche" }, polarity: AdvicePolarity.Negate }
     ]);

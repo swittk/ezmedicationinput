@@ -112,3 +112,39 @@ it("keeps both prohibitions and their local times under one signed disjunction",
     expect(nextDueDosesDetailed(dosage, { orderedAt: start, from: start, timeZone: "UTC", limit: 2 })).toEqual([]);
   }
 });
+
+it.each([
+  ["and", "conjunction"],
+  ["or", "disjunction"]
+] as const)("retains an explicit %s between two locally timed prohibitions", (word, coordination) => {
+  const source = "Do not wash the hands after use " + word + " do not apply to the face twice daily.";
+  const result = parseSig(source, { locale: "en" });
+  const start = "2026-01-01T00:00:00Z";
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course), toFhirR5Dosages(result.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule).toBeUndefined();
+    const graph = rows[0].syntax?.instructionGraph;
+    expect(graph?.connectorSpans).toMatchObject([{
+      coordination, text: word, actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }]);
+    expect(graph?.actions).toMatchObject([{
+      predicate: { lemma: "wash" }, polarity: "negate",
+      args: [{ role: "site", conceptId: "hands" }, { role: "activity", conceptId: "use", relation: "after" }]
+    }, {
+      predicate: { lemma: "apply" }, polarity: "negate",
+      args: [{ role: "site", conceptId: "face" }, { role: "time", text: "twice daily" }]
+    }]);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe(word === "and"
+        ? "Do not wash the hands after use. do not apply to the face twice daily."
+        : "Do not wash the hands after use or do not apply to the face twice daily.");
+    expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+      .toBe(word === "and"
+        ? "ห้ามล้างมือหลังใช้. ห้ามทาไปยังใบหน้าวันละ 2 ครั้ง."
+        : "ห้ามล้างมือหลังใช้ หรือ ห้ามทาไปยังใบหน้าวันละ 2 ครั้ง.");
+    expect(nextDueDosesDetailed(dosage, { orderedAt: start, from: start, timeZone: "UTC", limit: 2 })).toEqual([]);
+  }
+});

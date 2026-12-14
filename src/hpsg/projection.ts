@@ -1077,7 +1077,10 @@ export function projectHpsgSignToState(
 
   const writeSchedule = schedule?.attachmentClass === "procedure" ? undefined :
     scheduleEvidenceWriter(provisional ?? state, tokens, schedule);
-  const locative = site?.locativeGovernor, siteRange = site?.range;
+  // A procedural Site remains inside its selected Action. Only an
+  // administration Site supplies a separate clause-level governor.
+  const locative = site?.attachmentClass === "procedure" ? undefined : site?.locativeGovernor;
+  const siteRange = site?.range;
   let selectedSiteLead: number | undefined;
   const connectorStarts = locative && siteRange ? new Set<number>() : undefined;
   for (const evidence of sign.evidence) {

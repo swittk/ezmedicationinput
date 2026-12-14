@@ -12943,6 +12943,7 @@ function supportedMeaning(meaning: FinalizedCombinedSynsem, inputs: readonly Hps
     bind(a.head, b.head);
     bind(a.valence, b.valence);
     bind(a.cont, b.cont);
+    bind(a.cont.coordinationMarker, b.cont.coordinationMarker);
     // A newly closed edge borrows the actual marker range, even when
     // the marker itself no longer appears in the mother's content.
     const markers = a.cont.instructionRelationMarkers, relations = a.cont.instructionRelations;
@@ -13022,6 +13023,9 @@ function supportedMeaning(meaning: FinalizedCombinedSynsem, inputs: readonly Hps
   }
   const relationView = meaning.relationView?.withSupport(selected, selectEdge);
   if (!relationView) for (const edge of value.cont.instructionRelations ?? []) selectEdge(edge);
+  // Action coordination closes over the same selected marker range.
+  // Its new edge is outside the inherited daughter lists.
+  for (const edge of value.valence.instructionCoordinations ?? []) refine(edge);
   refine(value.head.schedule);
   refine(value.valence.temporal);
   refine(value.valence.prn);

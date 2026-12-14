@@ -2837,34 +2837,53 @@ function precedingAction(context: HpsgClauseContext, start: number, ending: Lexi
  * independent object. Only discharge its opaque fallback if the registered
  * rule actually admits both heads with one complete lexical argument.
  * Keep every nominal and every coordinated Event interpretation live. */
-function sharedEventArgument(head: HpsgSign, limit: number,
+function sharedEventArgument(head: HpsgSign, fallbackEnd: number, limit: number,
   starting: LexicalLookup,
   offer: Parameters<HpsgLexicalClosure<HpsgClauseContext>["apply"]>[4]): boolean {
+  function shared(next: HpsgSign, marker: HpsgSign): boolean {
+    const syntax = next.synsem.cont.eventSyntax;
+    if (syntax?.kind !== "head" || syntax.heads.length !== 1 ||
+        !syntax.heads[0].relation || syntax.heads[0].unresolved) return false;
+    let heads: HpsgSign | undefined;
+    for (const item of starting(next.span.end) ?? []) {
+      if (item.agendaIndex >= limit) break;
+      const noun = item.sign, value = noun?.synsem.cont.eventSyntax;
+      if (!noun || value?.kind !== "nominal" || value.nominal.kind === "opaque" ||
+          !value.nominal.argument?.coding && !value.nominal.event) continue;
+      if (!heads) {
+        const tail = offer(marker, next);
+        if (!tail || !(heads = offer(head, tail))) break;
+      }
+      const event = offer(heads, noun)?.synsem.cont.eventSelections?.[0];
+      if (event?.kind === "relation-coordination" && event.daughters.length === 2 &&
+          event.daughters.every(d => !d.unresolved && d.nominal.start === noun.span.start &&
+            d.nominal.end === noun.span.end)) return true;
+    }
+    return false;
+  }
   for (const link of starting(head.span.end) ?? []) {
     if (link.agendaIndex >= limit) break;
     const marker = link.sign;
     const linkSyntax = marker?.synsem.cont.eventSyntax;
     if (!marker || linkSyntax?.kind !== "connector" ||
-        coordinationConnectorKind(linkSyntax.connector) !== linkSyntax.coordination) continue;
+        coordinationConnectorKind(linkSyntax.connector) !== linkSyntax.coordination ||
+        fallbackEnd !== head.span.end && fallbackEnd !== marker.span.end) continue;
     for (const entry of starting(marker.span.end) ?? []) {
       if (entry.agendaIndex >= limit) break;
       const next = entry.sign, syntax = next?.synsem.cont.eventSyntax;
-      if (!next || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
-          !syntax.heads[0].relation || syntax.heads[0].unresolved) continue;
-      let heads: HpsgSign | undefined;
+      if (!next) continue;
+      if (syntax?.kind === "head" && shared(next, marker)) return true;
+      // A selected Measure can precede the second directional head. Close
+      // those actual daughters through the same Event equation before proving
+      // their shared nominal; the lexical boundary has no such phrase yet.
+      if (syntax?.kind !== "measure") continue;
       for (const item of starting(next.span.end) ?? []) {
         if (item.agendaIndex >= limit) break;
-        const noun = item.sign, value = noun?.synsem.cont.eventSyntax;
-        if (!noun || value?.kind !== "nominal" || value.nominal.kind === "opaque" ||
-            !value.nominal.argument?.coding && !value.nominal.event) continue;
-        if (!heads) {
-          const tail = offer(marker, next);
-          if (!tail || !(heads = offer(head, tail))) break;
-        }
-        const event = offer(heads, noun)?.synsem.cont.eventSelections?.[0];
-        if (event?.kind === "relation-coordination" && event.daughters.length === 2 &&
-            event.daughters.every(d => !d.unresolved && d.nominal.start === noun.span.start &&
-              d.nominal.end === noun.span.end)) return true;
+        const direction = item.sign, value = direction?.synsem.cont.eventSyntax;
+        if (!direction || value?.kind !== "head" || value.heads.length !== 1 ||
+            !value.heads[0].relation || value.heads[0].unresolved) continue;
+        const measured = offer(next, direction);
+        if (measured && shared(measured, marker)) return true;
       }
     }
   }
@@ -8601,11 +8620,12 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
   if (!edge) return;
   // Local Activities select their own applications. A single trailing
   // Activity can instead select the choice before its support closes.
-  let alternatives = false, recipients = 0;
+  let alternatives = false, recipients = 0, recipientAmount = false;
   for (let i = firstSite; i < spans.length; i++) {
     const d = spans[i], event = spans[i + 1]?.event;
     if (!d.owner || !projectsAdministrationSite(starts, d.start, d.owner) ||
         (choice ? !!event !== (i + 2 === spans.length) : !event)) return;
+    if (d.owner.args.some(argument => argument.role === AdviceArgumentRole.Amount)) recipientAmount = true;
     const marker = sole(starts[boundary], s => s.span.end === d.start &&
       !!s.synsem.cont.coordinationMarker && !s.synsem.cont.coordinationMarker.implicit);
     if (!marker) return;
@@ -8617,7 +8637,10 @@ function timedRecipientOperands(context: HpsgClauseContext, starts: LexicalBound
     recipients++;
     boundary = event?.span.end ?? d.end;
   }
-  if (alternatives !== choice || recipients < 2 || boundary !== terminal.first) return;
+  // An unmeasured Site choice leaves the independently timed support
+  // to its ordinary recipient construction. A shared support here needs
+  // an authored Amount on a recipient, subsequently bound below.
+  if (alternatives !== choice || recipients < 2 || boundary !== terminal.first || choice && !recipientAmount) return;
   const combine = (a: HpsgSign, b: HpsgSign) => UNIFY_ADJACENT.combine(context, a, b);
   let initial: HpsgSign | undefined;
   const actions: AdviceFrame[] = [];
@@ -12798,15 +12821,19 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const nominee = activityNominees.get(start), boundary = starting(start);
       if (!nominee || !boundary || !boundary.some(entry => entry.sign === fallback)) continue;
       const { head, relation, candidate } = nominee;
-      if (!competingSites && head.span.end === end && precedingAction(context, start, ending) &&
-          sharedEventArgument(head, limit, starting, offer)) {
+      // A fallback consisting of the actual head and coordinator has no
+      // nominal of its own. The completed shared Event supplies that missing
+      // daughter; a bare-head fallback retains its preceding-Action proof.
+      if (!competingSites && head.span.end <= end &&
+          (head.span.end < end || precedingAction(context, start, ending)) &&
+          sharedEventArgument(head, end, limit, starting, offer)) {
         const bound = context.clinicalCache.boundTemporalFragments ??= new Set();
         bound.add(fallback);
         // A free relation at this same source would skip the overt
         // coordinator and bind some later Action as its second endpoint.
         for (const { sign } of boundary) {
           const links = sign?.synsem.cont.instructionRelationMarkers;
-          if (sign?.type === "connector-sign" && sign.span.end === end &&
+          if (sign?.type === "connector-sign" && sign.span.end === head.span.end &&
               !sign.synsem.cont.coordinationMarker && links?.length === 1 &&
               !links[0].implicit && links[0].kind === relation) bound.add(sign);
         }

@@ -1246,6 +1246,19 @@ function selection(context: HpsgClauseContext, start: number, end: number,
     sourceText: source(context, start, end), ...(initialActivity ? { initialActivity: true as const } : {}),
     ...(coordination ? { coordination } : {}) };
 }
+/** Refinement preserves the actual daughter incidence of each authored alternative. */
+function refineSelection(context: HpsgClauseContext, start: number, end: number,
+  prior: HpsgEventSelection, daughters: readonly HpsgEventComplement[]): HpsgEventSelection {
+  const next = selection(context, start, end, daughters, prior.kind, prior.coordination);
+  if (prior.alternativeDaughters) {
+    const replacements = new Map<HpsgEventComplement, HpsgEventComplement>();
+    for (let index = 0; index < prior.daughters.length; index++)
+      replacements.set(prior.daughters[index], next.daughters[index]);
+    next.alternativeDaughters = prior.alternativeDaughters.map(group =>
+      group.map(daughter => replacements.get(daughter)!));
+  }
+  return next;
+}
 /** An actual regimen Time slot selects a complete registered Event nominal.
  * This closes only that lexical operand; it does not admit a free bare Event. */
 export function selectedRegimenEventNominal(
@@ -2290,13 +2303,7 @@ function combineEventNonHeadNominal(
       const daughters = r.selection.daughters.map((daughter, index) =>
         !daughter.quantity && (index === 0 || daughter.relation === "before" || daughter.relation === "after")
           ? { ...daughter, ...(index === 0 ? { start: left.span.start } : {}), quantity: l.quantity } : daughter);
-      const selected = selection(context, left.span.start, right.span.end, daughters,
-        r.selection.kind, r.selection.coordination);
-      // The fronted measure refines these same selected daughters. A completed
-      // nominal list remains inside its original directional-head alternative.
-      if (r.selection.alternativeDaughters)
-        selected.alternativeDaughters = r.selection.alternativeDaughters.map(group =>
-          group.map(daughter => daughters[r.selection.daughters.indexOf(daughter)]));
+      const selected = refineSelection(context, left.span.start, right.span.end, r.selection, daughters);
       return eventMother(context, left, "event-complement-phrase",
         { kind: "phrase", selection: selected }, "right");
     }
@@ -2336,8 +2343,7 @@ function combineEventNonHeadNominal(
       const daughters = l.selection.daughters.map((daughter, index) => ({ ...daughter,
         ...(index === l.selection.daughters.length - 1 ? { end: right.span.end } : {}), quantity: r.quantity }));
       return eventMother(context, left, "event-complement-phrase", { kind: "phrase",
-        selection: selection(context, left.span.start, right.span.end, daughters,
-          l.selection.kind, l.selection.coordination) });
+        selection: refineSelection(context, left.span.start, right.span.end, l.selection, daughters) });
     }
     // A selected immediate nominal modifies the event, rather than introducing
     // a second stat occurrence alongside its meal anchor.
@@ -2347,14 +2353,13 @@ function combineEventNonHeadNominal(
     if (immediate && immediatePhrase && openEventDisplacement(immediatePhrase.selection)) {
       const quantity: EventOffsetQuantity = { value: 0, unit: FhirPeriodUnit.Minute,
         bound: undefined, minutes: 0, next: right.span.end };
-      const qualified = selection(context, left.span.start, right.span.end,
+      const qualified = refineSelection(context, left.span.start, right.span.end, immediatePhrase.selection,
         immediatePhrase.selection.daughters.map((daughter, index) =>
           immediate === r && index < immediatePhrase.selection.daughters.length - 1 ? daughter : {
             ...daughter, quantity,
             immediateSource: sourceRange(context, immediate.nominal.start, immediate.nominal.end),
             ...(immediate === r ? { end: right.span.end } : {})
-          }),
-        immediatePhrase.selection.kind, immediatePhrase.selection.coordination);
+          }));
       // Scope may later be selected by the actual prepared consumer. Retain
       // the real child, rather than reconstructing an unqualified alternative.
       qualified.immediateBase = immediatePhrase.selection;
@@ -3142,7 +3147,11 @@ function supportedEvent(fact: SupportedEvent, left: HpsgSign, right: HpsgSign): 
       ...(h.cadence ? { cadence: current(h.cadence) } : {}) };
   }
   function complement(d: HpsgEventComplement): HpsgEventComplement {
-    return { ...head(d), nominal: nominal(d.nominal) };
+    const prior = bindings.get(d) as HpsgEventComplement | undefined;
+    if (prior) return prior;
+    const next = { ...head(d), nominal: nominal(d.nominal) };
+    bindings.set(d, next);
+    return next;
   }
   function selection(selected: HpsgEventSelection) {
     const next = { ...selected, daughters: selected.daughters.map(complement) };
@@ -3202,7 +3211,7 @@ function eventClinicalInput(sign: HpsgSign, slots: number, ports: NativeObserved
   }
   if (slots & EventSlot.Amount || one) {
     ports.push({ kind: "value", value: [h.dose, h.route?.sourceRanges, h.route?.sourceRange,
-      h.schedule, site?.range, t?.recurrenceRanges, t?.independentCadence, t?.doseRanges,
+      h.schedule, site?.range, t?.recurrenceRanges, t?.coordinationRanges, t?.independentCadence, t?.doseRanges,
       !!v.instructionDirectives?.length, !!c.clinicalAdjunct, !!c.guard, !!c.instructionRelationMarkers?.length] });
   }
   if (clock || one || slots & EventSlot.Amount) {
@@ -3221,6 +3230,7 @@ function eventClinicalInput(sign: HpsgSign, slots: number, ports: NativeObserved
     owner(site?.actionOwner);
     owner(h.method?.actionOwner);
     ports.push({ kind: "value", value: [h.method, h.route, site, c.coordinationMarker,
+      dose?.nominal ? argumentPosition(one, dose.nominal) : -1,
       c.eventSelections?.map(e => [e.source, e.owner === one,
         e.arguments?.map(a => argumentPosition(one, a)), e.daughters.map(d =>
           [d.nominal.argument ? argumentPosition(one, d.nominal.argument) : -1, d.nominal.argument === dose?.nominal])])] });

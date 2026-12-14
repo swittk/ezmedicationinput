@@ -34,7 +34,7 @@ import {
   ADMINISTRATION_OFFSET_EXTENSION_URL
 } from "../src/fhir";
 import {
-  decodeR5RetainedFields
+  decodeR5RetainedFields, readSourceBaseline
 } from "../src/dosage-course";
 import {
   AdviceArgumentRole,
@@ -346,8 +346,18 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
     expect(transformed.step[0].component[0].text).not.toBe(previousText);
     expect(transformed.step[0].component[0].doseAndRate?.[0].doseQuantity?.value).toBe(2);
     const reExported = toFhirR5Dosages(transformed);
-    expect(reExported[0].extension?.some(value =>
-      value.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL)).not.toBe(true);
+    const retained = reExported[0].extension?.find(value =>
+      value.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL);
+    // The generated cadence proof may remain, but the obsolete instruction
+    // has no authority after the dose edit.
+    expect(retained?.extension).toContainEqual({ url: "sourceAgreement", valueBoolean: false });
+    expect(retained?.extension?.some(field => field.url === "instruction")).not.toBe(true);
+    expect(reExported[0].text).not.toBe(previousText);
+    expect(formatSig(reExported, "long")).toBe("Take 2 tablets orally twice daily.");
+    const freshR6 = toDosageDetails(JSON.parse(JSON.stringify(reExported)) as FhirDosage[]);
+    expect(freshR6.step![0].component[0].doseAndRate?.[0].doseQuantity?.value).toBe(2);
+    expect(formatSig(freshR6, "long")).toBe("Take 2 tablets orally twice daily.");
+    expect(calculateTotalUnits({ ...supply, durationUnit: FhirPeriodUnit.Day, dosage: freshR6 }).totalUnits).toBe(120);
     expect(calculateTotalUnits({ ...supply, dosage: transformed }).totalUnits).toBe(120);
 
     edited[0].text = "2 tablets orally twice daily";
@@ -397,20 +407,35 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
     expect(initial.totalUnits).toBe(296);
     edited = structuredClone(edited);
     edited[3].timing!.repeat!.frequency = 3;
-    // Both external facts remain recoverable, but QID and a live TID repeat
-    // conflict. Execution requires resolving that contradiction explicitly.
+    // This code was explicitly proved to be generated from the selected
+    // numeric cadence. The changed repeat retires that unchanged code,
+    // while preserving it as source rather than an independent prescription.
     const reconciled = toDosageDetails(edited);
     expect(reconciled.step[1].component[1].timing?.repeat?.frequency).toBe(3);
-    expect(reconciled.step[1].component[1].timing?.code?.coding?.[0]?.code).toBe("QID");
+    expect(reconciled.step![1].component[1].timing?.code).toBeUndefined();
+    const retired = reconciled.step![1].component[1].extension?.find(extension =>
+      extension.url === DOSAGE_RECONCILIATION_SOURCE_URL);
+    expect(retired?.extension?.find(field => field.url === "timingCode")
+      ?.valueCodeableConcept?.coding?.[0]?.code).toBe("QID");
+    expect(retired?.extension?.some(field => field.url === "derivedTiming" ||
+      field.url === "derivedTimingCode" || field.url === "derivedTimingRepeat")).toBe(true);
     expect(reconciled.renderedInstruction).toBeUndefined();
     expect(reconciled.extension).toContainEqual(expect.objectContaining({
       url: DOSAGE_RECONCILIATION_WARNING_URL
     }));
-    expect(() => calculateTotalUnits({ ...supply, dosage: edited }))
-      .toThrow("The timing code conflicts with the complete repeat recurrence");
-    expect(() => nextDueDoses(edited, {
-      ...scheduler, from: "2026-10-27T08:00:00+07:00"
-    })).toThrow("The timing code conflicts with the complete repeat recurrence");
+    const currentR5 = JSON.parse(JSON.stringify(toFhirR5Dosages(reconciled))) as FhirDosage[];
+    const currentR6 = toDosageDetails(currentR5);
+    for (const dosage of [edited, currentR5, currentR6]) {
+      expect(calculateTotalUnits({ ...supply, durationUnit: FhirPeriodUnit.Day, dosage }).totalUnits).toBe(273);
+      expect(nextDueDoses(dosage, {
+        ...scheduler, from: "2026-10-27T08:00:00+07:00"
+      }).slice(0, 7)).toEqual([
+        "2026-10-27T08:00:00+07:00", "2026-10-27T08:00:00+07:00",
+        "2026-10-27T12:00:00+07:00", "2026-10-27T14:00:00+07:00",
+        "2026-10-27T16:00:00+07:00", "2026-10-27T20:00:00+07:00",
+        "2026-10-27T20:00:00+07:00"
+      ]);
+    }
     edited = structuredClone(edited);
     delete edited[3].timing!.code;
     edited[3].text = "1 drop OS TID after day 7";
@@ -449,8 +474,12 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
       .toEqual(["06:00:00", "10:00:00", "14:00:00", "18:00:00"]);
     let edited = JSON.parse(JSON.stringify(base)) as FhirDosage;
     edited.timing!.repeat!.frequency = 3;
-    expect(() => nextDueDoses(edited, options))
-      .toThrow("The timing code conflicts with the complete repeat recurrence");
+    // The original selected QID code is derived, so the live three-per-day
+    // edit executes without retaining the old code's four positions.
+    const live = nextDueDoses(edited, options);
+    expect(live).toHaveLength(8);
+    expect(live.slice(0, 3).map(value => value.slice(11, 19)))
+      .toEqual(["08:00:00", "14:00:00", "20:00:00"]);
     expect(edited.timing?.code?.coding?.[0]?.code).toBe("QID");
     edited = structuredClone(edited);
     delete edited.timing!.code;
@@ -458,6 +487,29 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
     expect(changed).toHaveLength(8);
     expect(changed.slice(0, 3).map(v => v.slice(11, 19)))
       .toEqual(["08:00:00", "14:00:00", "20:00:00"]);
+
+    // A genuinely independent author supplies both contradictory facts.
+    // There is no generated-cadence proof that permits either to be retired.
+    const independent: FhirDosage = {
+      timing: {
+        code: { coding: [{
+          system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QID"
+        }] },
+        repeat: { frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Day }
+      },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    };
+    const independentR6 = toDosageDetails([independent]);
+    const independentR5 = JSON.parse(JSON.stringify(toFhirR5Dosages(independentR6))) as FhirDosage[];
+    for (const dosage of [independent, independentR6, independentR5]) {
+      expect(() => nextDueDoses(dosage, options))
+        .toThrow("The timing code conflicts with the complete repeat recurrence");
+      expect(() => nextDueDoses(dosage, {
+        ...options, frequencyDefaults: { byCode: { QID: ["06:00", "10:00", "14:00", "18:00"] } }
+      })).toThrow("The timing code conflicts with the complete repeat recurrence");
+      expect(() => calculateTotalUnits({ ...supply, durationUnit: FhirPeriodUnit.Day, dosage }))
+        .toThrow("The timing code conflicts with the complete repeat recurrence");
+    }
   });
 
   it("retains clinician wording when R5 validators only add canonical coding metadata or empty defaults", () => {
@@ -509,8 +561,9 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
     expect(marker?.extension?.find(child => child.url === "instruction")?.valueString)
       .toBe(source);
     const rows = marker?.extension?.filter(child => child.url === "row") ?? [];
-    const projectionIdentities = rows.map(row => row.extension?.find(child => child.url === "projectionFingerprint")?.valueString);
-    const textIdentities = rows.map(row => row.extension?.find(child => child.url === "textFingerprint")?.valueString);
+    const baselines = rows.map(row => readSourceBaseline(row.extension));
+    const projectionIdentities = baselines.map(baseline => baseline.projection);
+    const textIdentities = baselines.map(baseline => baseline.text);
     expect(projectionIdentities).toHaveLength(parsed.fhir.length);
     expect(textIdentities).toHaveLength(parsed.fhir.length);
     for (const identity of projectionIdentities) {

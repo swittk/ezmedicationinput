@@ -4587,13 +4587,17 @@ function selectedEventBindingFact(context: HpsgUnificationContext | undefined,
   instruction: CanonicalAdditionalInstructionExpr | undefined): EventBindingFact | undefined {
   if (!context || !canPlanNativeUnification(context)) return undefined;
   const table = refinementIndex(context);
-  const key = table.ports.intern([
+  const ports: NativeObservedPort[] = [
     { kind: "value", value: "event-binding" },
     { kind: "nominal", origin: frame }, { kind: "nominal", origin: event },
     prior ? { kind: "nominal", origin: prior } : { kind: "absent" },
     sourceText ? { kind: "nominal", origin: sourceText } : { kind: "absent" },
-    instruction ? { kind: "nominal", origin: instruction } : { kind: "absent" }
-  ]).id;
+    instruction ? { kind: "value", value: instruction } : { kind: "absent" }
+  ];
+  // Lexical proofs can supply equal closed instruction rows. Their shells
+  // do not add an owner; retain every row value and its actual frame owners.
+  for (const actual of instruction?.frames ?? []) ports.push({ kind: "nominal", origin: actual });
+  const key = table.ports.intern(ports).id;
   return table.eventBindings[key] ??= {};
 }
 
