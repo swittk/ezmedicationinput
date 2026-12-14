@@ -1171,8 +1171,9 @@ export function memberSiteIdentity(a: CanonicalAdministration): string | undefin
 
 /** Independent members can also be fixed to different authored clocks or calendar anchors. */
 export function memberTimingIdentity(a: CanonicalAdministration): string | undefined {
-  const repeat = a.schedule?.recurrence;
-  const fields = [a.schedule?.explicitEvents, repeat?.clocks, repeat?.anchors, repeat?.dayOfWeek, repeat?.monthDays];
+  const timing = a.schedule ?? a.provisionalSchedule;
+  const repeat = timing?.recurrence;
+  const fields = [timing?.explicitEvents, repeat?.clocks, repeat?.anchors, repeat?.dayOfWeek, repeat?.monthDays];
   if (fields.every(field => !field?.length)) return undefined;
   return fields.map(field => field?.slice().sort().join(",") ?? "").join("|");
 }
@@ -1517,8 +1518,9 @@ function canonicalCourseDifference(
       }
       if (state && (first.contextIssue || translated.contextIssue))
         uncertain(state, memberPath, first, translated, "unknown-value");
-      hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || first.schedule?.recurrence?.period !== undefined ||
-        first.schedule?.recurrence?.clocks?.length || first.schedule?.recurrence?.anchors?.length || first.schedule?.explicitEvents?.length ||
+      const timing = first.schedule ?? first.provisionalSchedule;
+      hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || timing?.recurrence?.period !== undefined ||
+        timing?.recurrence?.clocks?.length || timing?.recurrence?.anchors?.length || timing?.explicitEvents?.length ||
         first.route?.coding?.length || first.method?.coding?.length || first.target?.coding?.length);
       pairs.push({ left: first, right: translated, path: memberPath });
     }
@@ -1574,7 +1576,8 @@ function structuralChildScope(scope: StructuralScope, key: string): StructuralSc
   if (scope === StructuralScope.Step && key === "component") return StructuralScope.Components;
   if (scope === StructuralScope.Course && key === "stages") return StructuralScope.Stages;
   if (scope === StructuralScope.Stage && key === "administrations") return StructuralScope.Administrations;
-  if (scope === StructuralScope.Administration && key === "schedule") return StructuralScope.Schedule;
+  if (scope === StructuralScope.Administration && (key === "schedule" || key === "provisionalSchedule"))
+    return StructuralScope.Schedule;
   if (scope === StructuralScope.Schedule && key === "recurrence") return StructuralScope.Recurrence;
   return StructuralScope.Other;
 }

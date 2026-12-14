@@ -514,3 +514,58 @@ describe("FULL621755 typed PRN anatomical qualifier agreement", () => {
     expectResult(asInput(reason("itching on skin"), form), asInput(reason(), form), "equivalent");
   });
 });
+
+
+describe("recognized provisional Timing comparison", () => {
+  const marker = "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing";
+  const row = (clock: string, value?: number, provisional = true): FhirDosage => ({
+    ...(value === undefined ? {} : { doseAndRate: [{ doseQuantity: { value, unit: "tab" } }] }),
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: [clock] } },
+    ...(provisional ? { modifierExtension: [{ url: marker, valueBoolean: true }] } : {})
+  });
+  const parallel = (members: FhirDosage[]): FhirR6DosageInstruction =>
+    ({ step: [{ component: members }] });
+  it("aligns recognized clock-owned members without promoting Timing to executable", () => {
+    const a = parallel([row("08:00:00", 1), row("20:00:00", 2)]);
+    const same = parallel([row("20:00:00", 2), row("08:00:00", 1)]);
+    const different = parallel([row("20:00:00", 3), row("08:00:00", 1)]);
+    for (const asInput of [(v: FhirR6DosageInstruction) => fresh(v), importCanonicalCourse]) {
+      const left = asInput(a), right = asInput(same);
+      const members = importCanonicalCourse(left).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      for (const member of members) {
+        expect(member.schedule).toBeUndefined();
+        expect(member.provisionalSchedule?.recurrence?.clocks).toHaveLength(1);
+      }
+      expectResult(left, right, "equivalent");
+      expectResult(left, asInput(different), "different");
+    }
+  });
+
+  it("recognizes a supplied provisional Timing-only fact and preserves status differences", () => {
+    const a = row("08:00:00"), same = row("08:00:00");
+    const changed = row("20:00:00"), executable = row("08:00:00", undefined, false);
+    for (const asInput of [(v: FhirDosage) => fresh(v), importCanonicalCourse]) {
+      const left = asInput(a);
+      const member = importCanonicalCourse(left).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence?.period).toBe(1);
+      expectResult(left, asInput(same), "equivalent");
+      expectResult(left, asInput(changed), "different");
+      expectResult(left, asInput(executable), "different");
+    }
+  });
+
+  it("applies the existing temporal collection policy to actual provisional Timing ownership", () => {
+    const member = (clocks: string[]): CanonicalAdministration => ({
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      provisionalSchedule: { recurrence: { clocks, frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } }
+    });
+    const a = member(["08:00:00", "20:00:00"]), b = member(["20:00:00", "08:00:00"]);
+    const before = [JSON.stringify(a), JSON.stringify(b)];
+    expect(compareDosages(a, b, { mode: "permissive" }).status).toBe("equivalent");
+    expect(compareDosages(a, b, { mode: "structural" }).status).toBe("different");
+    expect(compareDosages(a, member(["08:00:00", "21:00:00"]), { mode: "permissive" }).status).toBe("different");
+    expect([JSON.stringify(a), JSON.stringify(b)]).toEqual(before);
+  });
+});
