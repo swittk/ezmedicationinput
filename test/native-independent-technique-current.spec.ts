@@ -5,12 +5,14 @@ import { ParserState } from "../src/parser-state";
 import { lexInput } from "../src/lexer/lex";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
+import { bareSiteLexicalRule } from "../src/hpsg/rules/site-rules";
+import { hasTreatmentSiteDaughters, bindTreatmentSiteDaughters } from "../src/hpsg/action-scope";
 import { connectorLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule, type HpsgEventSelection } from "../src/hpsg/event-constituents";
 import { UNIFY_ADJACENT, procedureEventBoundPayload, procedureMethodBoundPayload, procedureSequenceBoundPayload } from "../src/hpsg/clause-parser";
 import { independentActionConstraint, procedureEventInputConstraint, composeProcedureEventConstraint } from "../src/hpsg/guarded-directive-domains";
-import { independentActionPayload, procedureMethodPayload } from "../src/hpsg/unification";
+import { commandRole, independentActionPayload, procedureMethodPayload, detachedProcedureActivity } from "../src/hpsg/unification";
 import type { BoundProcedureMethodSource, NativeMarkerSource, NativeProcedureSequenceSource } from "../src/hpsg/unification";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, procedureSequenceConstraintFromAtom,
   composeProcedureSequenceConstraint, type ProcedureSequenceInputConstraint } from "../src/hpsg/procedure-sequence-domains";
@@ -25,12 +27,12 @@ import { materialize, nativeSourceIdentity, nativeSourceMeaning, motherSources, 
 import { ownedClinicalSourceRanges, sourceLength } from "../src/hpsg/chart";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionSourcePreference,
   hasRegisteredInstructionActionWording, registerInstructionActionLocaleAdapter } from "../src/instruction-action-locale-adapter";
-import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOrigin, sourceEventMatches, sourceHasAction, sourceHasActionOrigin } from "../src/hpsg/action-binding";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 import type { UtteranceSourceCurrent } from "../src/hpsg/utterance";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import type { HpsgSign, HpsgMotherAcceptance, HpsgSynsem, HpsgInstructionRelation,
-  HpsgInstructionDirective, HpsgInstructionFeature, HpsgMethodFeature } from "../src/hpsg/signature";
+  HpsgInstructionDirective, HpsgInstructionFeature, HpsgMethodFeature, HpsgInstructionRelationMarker } from "../src/hpsg/signature";
 import type { AdviceFrame, TextRange } from "../src/types";
 
 function required<T>(value: T | null | undefined, name: string): T {
@@ -72,8 +74,8 @@ function nativeMethodMaterialReadings() {
 // Original native construction from the saved declaration/native counterexample.
 // Both lexical Event readings stay distinct. No chart, replacement Sign,
 // edited features, selected representative, or alternate technique evaluator.
-function nativeWaitReadings(unframed = false) {
-  const source = "wait for 30 seconds before rinsing with water and wait for 30 seconds after rinsing with warm water";
+function nativeWaitReadings(unframed = false, prefix = "") {
+  const source = prefix + "wait for 30 seconds before rinsing with water and wait for 30 seconds after rinsing with warm water";
   const tokens = tokenize(source);
   const context: HpsgClauseContext = {
     state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source),
@@ -86,7 +88,7 @@ function nativeWaitReadings(unframed = false) {
   context.clinicalCache.eventDaughters = { words: [] };
   const actionRule = proceduralActionLexicalRule(), eventRule = eventConstituentLexicalRule();
   const and = tokens.findIndex(token => token.original === "and");
-  const starts = [0, and + 1], bodies: HpsgSign[][] = [];
+  const starts = [tokenize(prefix).length, and + 1], bodies: HpsgSign[][] = [];
   const localSources: { action: HpsgSign; event: HpsgSign; mother: HpsgSign }[] = [];
   for (let part = 0; part < starts.length; part++) {
     const start = starts[part], end = part === 0 ? and : tokens.length;
@@ -318,7 +320,7 @@ describe("actual independent Action technique source and current query", () => {
     const fixture = nativeWaitReadings();
     const production = required(UNIFY_ADJACENT.restricted, "independent source descriptor");
     const receiver = required(utterancePhraseRule(production).restricted, "Utterance descriptor");
-    const query = utteranceCurrentQuery(production, receiver);
+    const query = utteranceCurrentQuery(production, receiver, fixture.context);
     function current(sign: HpsgSign): UtteranceSourceCurrent {
       const value = required(query.native(sign), "native current source");
       if (value.stage !== "independent-source") throw new TypeError("Expected actual independent source");
@@ -401,33 +403,7 @@ describe("actual independent Action technique source and current query", () => {
 });
 
 
-function nativeMethodMaterialReadings() {
-  const source = "wait for 30 seconds before rinsing with water";
-  const tokens = tokenize(source);
-  const context: HpsgClauseContext = {
-    state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source),
-    options: { locale: "en" }, limit: tokens.length, dateSpans: [], clinicalCache: {},
-    deps: nativeUnificationContext({
-      sourceText: (start: number, end: number) => source.slice(start, end), sourceTokens: tokens
-    } as HpsgClauseContext["deps"])
-  };
-  prepareInstructionCandidates(context);
-  context.clinicalCache.eventDaughters = { words: [] };
-  const methodStart = tokens.findIndex(token => token.original === "rinsing");
-  const materialStart = tokens.findIndex(token => token.original === "with");
-  const methods = methodLexicalRule().match(context, methodStart)
-    .filter(sign => sign.type === "method-sign" && sign.span.end === materialStart);
-  const rule = eventConstituentLexicalRule();
-  const heads = rule.match(context, materialStart)
-    .filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
-  const nominals = rule.match(context, materialStart + 1).filter(sign => sign.span.end === tokens.length);
-  const events: HpsgSign[] = [];
-  for (const head of heads) for (const nominal of nominals) {
-    const event = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
-    if (event) events.push(event);
-  }
-  return { context, methods, events };
-}
+
 
 describe("actual Method and local material source", () => {
   it("retains both native Event readings and the original Method, Action, row and source proof", () => {
@@ -571,8 +547,8 @@ type SparseFixtureMember =
 
 // The actual lexical/construction path used by probe-sparse-method-current.cjs.
 // Only the ordinary control below constructs intermediate mother Signs.
-function nativeSparseProcedureReadings(parts: readonly string[], links: readonly string[]) {
-  const text = parts.map((part, i) => part + (i < links.length ? " " + links[i] + " " : "")).join("");
+function nativeSparseProcedureReadings(parts: readonly string[], links: readonly string[], prefix = "", suffix = "") {
+  const text = prefix + parts.map((part, i) => part + (i < links.length ? " " + links[i] + " " : "")).join("") + suffix;
   const tokens = tokenize(text);
   const context: HpsgClauseContext = {
     state: new ParserState(text, tokens), tokens, rawTokens: lexInput(text),
@@ -586,7 +562,8 @@ function nativeSparseProcedureReadings(parts: readonly string[], links: readonly
   const actions = proceduralActionLexicalRule(), methods = methodLexicalRule();
   const events = eventConstituentLexicalRule(), connectors = connectorLexicalRule();
   const members: SparseFixtureMember[] = [], markers: HpsgSign[] = [];
-  let start = 0;
+  const prefixLength = tokenize(prefix).length;
+  let start = prefixLength;
   for (let i = 0; i < parts.length; i++) {
     const end = start + tokenize(parts[i]).length;
     const actionReadings = actions.match(context, start).filter(sign => sign.span.end === end &&
@@ -617,8 +594,9 @@ function nativeSparseProcedureReadings(parts: readonly string[], links: readonly
     }
     start = end + (i < links.length ? 1 : 0);
   }
-  expect(start).toBe(tokens.length);
-  return { context, tokens, members, markers };
+  const bodyEnd = tokens.length - tokenize(suffix).length;
+  expect(start).toBe(bodyEnd);
+  return { context, tokens: prefixLength || suffix ? tokens.slice(prefixLength, bodyEnd) : tokens, members, markers };
 }
 
 function expectRetainedColumn<T>(source: PhaseList<T> | undefined, expected: readonly T[]): void {
@@ -649,7 +627,11 @@ type SparseNativeStep = { source: SparseNativeOperand; producing: ProcedureSeque
 
 function compareSparseProcedure(
   fixture: ReturnType<typeof nativeSparseProcedureReadings>, eventReading: number,
-  association: "left" | "right", features: number
+  association: "left" | "right" | "prepend", features: number,
+  inspect?: (source: NativeProcedureSequenceSource, ordinary: HpsgSign) => void,
+  observeSource?: (source: NativeProcedureSequenceSource, actions: readonly AdviceFrame[],
+    events: readonly HpsgEventSelection[], rows: readonly HpsgInstructionFeature[]) => void,
+  observeConstructed?: (source: NativeProcedureSequenceSource) => void
 ) {
   const { context } = fixture;
   const payload = procedureSequenceBoundPayload(context), methods = procedureMethodBoundPayload(context);
@@ -735,12 +717,21 @@ function compareSparseProcedure(
       const relations = new SourceCursor(source.procedure.relations ?? []);
       for (let edge = relations.next(); edge !== undefined; edge = relations.next()) inherited.push(edge);
       constructions.push(source);
+      observeConstructed?.(source);
+      expectUnpublishedProcedureColumns(source);
+      expect(publications).toEqual([]);
       return { source, producing };
     }
-    result = leaves[0];
-    for (let i = 1; i < leaves.length; i++) result = association === "right"
-      ? join(result, join(markers[i - 1], leaves[i]))
-      : join(join(result, markers[i - 1]), leaves[i]);
+    if (association === "prepend") {
+      result = leaves[leaves.length - 1];
+      for (let i = leaves.length - 2; i >= 0; i--)
+        result = join(leaves[i], join(markers[i], result));
+    } else {
+      result = leaves[0];
+      for (let i = 1; i < leaves.length; i++) result = association === "right"
+        ? join(result, join(markers[i - 1], leaves[i]))
+        : join(join(result, markers[i - 1]), leaves[i]);
+    }
     expect(deferred).toHaveBeenCalled();
     expect(publications).toEqual([]);
     for (const source of constructions) {
@@ -796,6 +787,17 @@ function compareSparseProcedure(
   expect(source.procedure.lastActionRange).toBe(selectedActionOrigin(actions[actions.length - 1]).span);
   expect(source.terminal).toBeUndefined();
 
+  if (observeSource) {
+    // Expected records above came from the actual lexical/bound atoms before
+    // composition. The observer must not publish the retained source to read them.
+    expectUnpublishedProcedureColumns(source);
+    expect(publications).toEqual([]);
+    observeSource(source, actions, events, rows);
+    expectUnpublishedProcedureColumns(source);
+    expect(publications).toEqual([]);
+    expect(source.sign).toBeUndefined();
+  }
+
   // Build the ordinary control independently, using only the same actual
   // lexical leaves. No retained prefix is published to construct this side.
   const ordinaryJoin = (left: HpsgSign, right: HpsgSign) =>
@@ -814,10 +816,17 @@ function compareSparseProcedure(
     expect(native.sign).toBeUndefined();
     return ordinary;
   }
-  let ordinary = ordinaryBodies[0];
-  for (let i = 1; i < ordinaryBodies.length; i++) ordinary = association === "right"
-    ? ordinarySequenceJoin(ordinary, ordinarySequenceJoin(fixture.markers[i - 1], ordinaryBodies[i]))
-    : ordinarySequenceJoin(ordinarySequenceJoin(ordinary, fixture.markers[i - 1]), ordinaryBodies[i]);
+  let ordinary: HpsgSign;
+  if (association === "prepend") {
+    ordinary = ordinaryBodies[ordinaryBodies.length - 1];
+    for (let i = ordinaryBodies.length - 2; i >= 0; i--)
+      ordinary = ordinarySequenceJoin(ordinaryBodies[i], ordinarySequenceJoin(fixture.markers[i], ordinary));
+  } else {
+    ordinary = ordinaryBodies[0];
+    for (let i = 1; i < ordinaryBodies.length; i++) ordinary = association === "right"
+      ? ordinarySequenceJoin(ordinary, ordinarySequenceJoin(fixture.markers[i - 1], ordinaryBodies[i]))
+      : ordinarySequenceJoin(ordinarySequenceJoin(ordinary, fixture.markers[i - 1]), ordinaryBodies[i]);
+  }
   expect(nextSource).toBe(constructions.length);
   expect(publications).toEqual([]);
   for (const prefix of constructions) expect(prefix.sign).toBeUndefined();
@@ -830,6 +839,11 @@ function compareSparseProcedure(
     }
   }
 
+  for (const before of [false, true])
+    expect(commandRole(source, before)).toBe(commandRole(ordinary, before));
+  inspect?.(source, ordinary);
+  expect(publications).toEqual([]);
+  expectUnpublishedProcedureColumns(source);
   const published = payload.materialize(source);
   expect(publications).toEqual([source]);
   expect(published.synsem).toEqual(ordinary.synsem);
@@ -889,7 +903,17 @@ function compareSparseProcedure(
   for (const atom of atoms) expect(atom.sign).toBeUndefined();
   for (const prefix of constructions) if (prefix !== source) {
     expect(prefix.sign).toBeUndefined();
-    expectUnpublishedProcedureColumns(prefix);
+    if (association !== "prepend") expectUnpublishedProcedureColumns(prefix);
+    else {
+      // A leading Wait adds no Event/row/Method. Only exact final-column
+      // aliases can be published by the one real final publication above.
+      for (const key of ["actions", "directives", "instructions", "events", "relations"] as const)
+        if (prefix.procedure[key] !== source.procedure[key]) expectUnmaterializedVector(prefix.procedure[key]);
+      if (prefix.procedure.method !== source.procedure.method) {
+        expectUnmaterializedVector(prefix.procedure.method?.ranges);
+        if (prefix.procedure.method?.kind === "merged-method") expect(prefix.procedure.method.method).toBeUndefined();
+      }
+    }
   }
   expect(publications).toEqual([source]);
   expect(payload.materialize(source)).toBe(published);
@@ -957,7 +981,7 @@ describe("actual sparse Before/After procedure source", () => {
     expect(sign.synsem.cont.eventSelections).toBeUndefined();
     expect(procedureEventInputConstraint(sign)).toBeUndefined();
     const production = required(UNIFY_ADJACENT.restricted, "original adjacent production");
-    const producing = required(production.classify(fixture.context, sign), "actual sequence-only leaf interface");
+    const producing = required(production.classify(fixture.context, sign, 0), "actual sequence-only leaf interface");
     expect(producing).toMatchObject({ kind: "procedure-sequence", members: 1, directives: 1,
       rows: 0, events: 0, features: 2 });
     expect(production.daughterRoles?.(producing)).toEqual({ left: 256 | 512, right: 256 | 512 });
@@ -966,6 +990,7 @@ describe("actual sparse Before/After procedure source", () => {
       UNIFY_ADJACENT.daughterPorts(fixture.context),
       "left" in equations ? [equations] : equations), "original registered native factory");
     const source = required(payload.native(sign), "genuine sequence-only source ingress");
+    if (!("kind" in source)) throw new TypeError("Expected the actual sparse Procedure source");
     expect(source.kind).toBe("procedure-sequence");
     expect(source.nativeSign).toBe(sign);
     expect(source.producing).toEqual(producing);
@@ -1006,4 +1031,476 @@ describe("actual sparse Before/After procedure source", () => {
       expect(producing.technique.path?.complement.position).toBe(1);
     }
   });
+});
+
+
+describe("actual sparse procedure treatment-Site reader", () => {
+  it.each([
+    ["rinsing with water", true, 6],
+    ["wait for 30 seconds", false, 5]
+  ] as const)("observes the original mixed Site dependency before publication (%s)", (first, expected, features) => {
+    const fixture = nativeSparseProcedureReadings(
+      [first, "rinsing with water"], ["before"], "clean the wound before ");
+    const { context } = fixture;
+    const word = required(proceduralActionLexicalRule().match(context, 0)
+      .find(sign => sign.span.end === 1), "original cleansing head");
+    const site = required(bareSiteLexicalRule().match(context, 2)
+      .find(sign => sign.span.end === 3), "original wound Site");
+    let articleSite: HpsgSign | undefined;
+    for (const article of eventConstituentLexicalRule().match(context, 1)) {
+      const candidate = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, article, site);
+      if (candidate?.synsem.valence.site) { articleSite = candidate; break; }
+    }
+    const located = required(UNIFY_ADJACENT.combine(context, word,
+      required(articleSite, "original selected article Site")), "original located cleansing Action");
+    const marker = required(connectorLexicalRule().match(context, 3)
+      .find(sign => sign.span.end === 4), "original Before marker");
+    const left = required(UNIFY_ADJACENT.combine(context, located, marker), "original marked treatment Site");
+    expect(left.synsem.valence.site?.treatmentLocus).toBe(true);
+    compareSparseProcedure(fixture, 0, "right", features, (source, ordinary) => {
+      expect(left.span.end).toBe(source.span.start);
+      const original = hasTreatmentSiteDaughters(left, ordinary);
+      expect(original).toBe(expected);
+      expect(hasTreatmentSiteDaughters(left, source)).toBe(original);
+      const selected = bindTreatmentSiteDaughters(left, ordinary);
+      expect(Boolean(selected)).toBe(original);
+      if (selected) {
+        expect(selected.left.valence.site?.actionOwner).toBe(left.synsem.valence.site?.actionOwner);
+        expect(selected.left.valence.site?.preparationHeads).toEqual(ordinary.synsem.valence.instructionActions);
+      }
+      expect(source.sign).toBeUndefined();
+      expect(source.nativeSign).toBeUndefined();
+      expectUnpublishedProcedureColumns(source);
+    });
+  });
+});
+
+
+function actualLocalArgumentFixture() {
+  const fixture = nativeWaitReadings(false, "rinsing with water before ");
+  const { context } = fixture;
+  const method = required(methodLexicalRule().match(context, 0).find(sign => sign.span.end === 1), "original Method head");
+  const eventRule = eventConstituentLexicalRule();
+  const materialHead = required(eventRule.match(context, 1).find(sign => sign.synsem.cont.eventSyntax?.kind === "head"),
+    "original material head");
+  const material = required(eventRule.match(context, 2).find(sign => sign.span.end === 3), "original material nominal");
+  const event = required(EVENT_CONSTITUENT_PHRASE_RULE.combine(context, materialHead, material), "original material Event");
+  const governor = required(UNIFY_ADJACENT.combine(context, method, event), "original completed Method");
+  const marker = required(connectorLexicalRule().match(context, 3).find(sign => sign.span.end === 4), "original local marker");
+  const conjunction = fixture.connectors[0], next = fixture.bodies[0][0], last = fixture.bodies[1][0];
+  const marked = required(UNIFY_ADJACENT.combine(context, conjunction, last), "original marked Procedure");
+  const group = required(UNIFY_ADJACENT.combine(context, next, marked), "original coordinated Procedures");
+  const production = required(UNIFY_ADJACENT.restricted, "original adjacent production");
+  const equations = UNIFY_ADJACENT.daughterRelation(context);
+  const payload = required(production.nativePayload?.(context, UNIFY_ADJACENT.daughterPorts(context),
+    "left" in equations ? [equations] : equations), "original registered factory");
+  const firstSource = required(payload.native(next), "actual first Procedure source");
+  const markedSource = required(payload.native(marked), "actual marked Procedure source");
+  const coordinating = required(production.compose(context, firstSource.producing, markedSource.producing,
+    next.span.start, markedSource.span.start, markedSource.span.end), "actual coordination interface");
+  const groupSource = required(payload.compose(coordinating, firstSource, markedSource,
+    next.span.start, markedSource.span.start, markedSource.span.end), "actual duration group source");
+  expect(markedSource.nativeSign).toBe(marked);
+  expect(groupSource.nativeSign).toBeUndefined();
+  expect(groupSource.sign).toBeUndefined();
+  const byStart: { sign: HpsgSign }[][] = [];
+  for (let start = 0; start < context.tokens.length; start++) {
+    const entries: { sign: HpsgSign }[] = [];
+    for (const rule of [proceduralActionLexicalRule(), methodLexicalRule(), bareSiteLexicalRule(),
+      connectorLexicalRule(), eventConstituentLexicalRule()])
+      for (const sign of rule.match(context, start)) entries.push({ sign });
+    byStart.push(entries);
+  }
+  return { context, governor, marker, next, last, marked, group,
+    firstSource, markedSource, groupSource, byStart };
+}
+
+describe("actual local-argument reader slots", () => {
+  it("observes actual local-argument marker selection at the original Set key", () => {
+    const fixture = actualLocalArgumentFixture();
+    const { context, governor, marker } = fixture;
+    const selected = new Set<HpsgInstructionRelationMarker | HpsgEventSelection>();
+    context.clinicalCache.localProcedureArguments = new Map([[marker.span.start, { governor, selected }]]);
+    const reads: { read: () => unknown; target?: object; key?: unknown; value: unknown }[] = [];
+    const writes: { target: object; key: unknown; before: unknown; after: unknown }[] = [];
+    context.writeLiveProperty = (target, key, before, after) => writes.push({ target, key, before, after });
+    const accept: HpsgMotherAcceptance = Object.assign(() => true, {
+      observeLive(read: () => unknown, target?: object, key?: unknown) {
+        reads.push({ read, target, key, value: read() });
+      }
+    });
+    const outside = required(UNIFY_ADJACENT.outside!(context, fixture.byStart), "actual original admission");
+    const markerSource = required(procedureSequenceBoundPayload(context).native(marker), "original temporal marker source");
+    required(outside.native, "actual native admission")(markerSource, fixture.groupSource, accept);
+    const record = required(marker.synsem.cont.instructionRelationMarkers?.[0], "original temporal marker record");
+    expect(selected.has(record)).toBe(false);
+    expect(reads.some(read => read.target === selected && read.key === record && read.value === false)).toBe(true);
+    const markedGovernor = required(UNIFY_ADJACENT.combine(context, governor, marker), "actual local marker publication");
+    expect(markedGovernor.synsem.cont.instructionRelationMarkers).toContain(record);
+    expect(selected.has(record)).toBe(true);
+    expect(writes.some(write => write.target === selected && write.key === record &&
+      write.before === false && write.after === true)).toBe(true);
+    expect(reads.find(read => read.target === selected && read.key === record)!.read()).toBe(true);
+    expect(fixture.groupSource.sign).toBeUndefined();
+  });
+
+  it("observes actual local-argument endpoint and sibling slots on original marked sources", () => {
+    const fixture = actualLocalArgumentFixture();
+    const { context } = fixture;
+    const first = required(fixture.next.synsem.valence.instructionActions?.[0], "original endpoint Action");
+    const last = required(fixture.last.synsem.valence.instructionActions?.[0], "original sibling Action");
+    const edge = required(fixture.group.synsem.valence.instructionCoordinations?.find(edge =>
+      edge.left === first && edge.right === last), "original admitted coordination edge");
+    const governor = required(fixture.governor.synsem.valence.instructionActions?.[0], "original governor Action");
+    const temporal = required(fixture.marker.synsem.cont.instructionRelationMarkers?.[0], "original temporal marker");
+    const siblings = new Map([[last, edge]]);
+    context.clinicalCache.temporalEndpoints = new Map([[first, {
+      governor, start: temporal.sourceRange.start, kind: temporal.kind, siblings
+    }]]);
+    context.clinicalCache.localProcedureArguments = new Map([[fixture.marker.span.start, {
+      governor: fixture.governor, selected: new Set<HpsgInstructionRelationMarker | HpsgEventSelection>()
+    }]]);
+    const reads: { target?: object; key?: unknown }[] = [];
+    const accept: HpsgMotherAcceptance = Object.assign(() => true, {
+      observeLive(_read: () => unknown, target?: object, key?: unknown) { reads.push({ target, key }); }
+    });
+    const outside = required(UNIFY_ADJACENT.outside!(context, fixture.byStart), "actual original admission");
+    const original = outside(fixture.next, fixture.marked);
+    expect(original).toBe(false);
+    expect(required(outside.native, "actual native admission")(fixture.firstSource, fixture.markedSource, accept)).toBe(original);
+    expect(reads.some(read => read.target === siblings && read.key === last)).toBe(true);
+    expect(fixture.markedSource.nativeSign).toBe(fixture.marked);
+    expect(fixture.groupSource.sign).toBeUndefined();
+    expectUnmaterializedVector("actions" in fixture.groupSource ? fixture.groupSource.actions : undefined);
+  });
+});
+
+
+it("retains the original detached Activity owner on an unpublished Procedure source", () => {
+  const fixture = nativeSparseProcedureReadings(["rinsing with water", "rinsing with water"],
+    ["before"], "", " before rinsing with water");
+  const { context } = fixture;
+  const start = fixture.tokens[fixture.tokens.length - 1].index + 1;
+  const heads = eventConstituentLexicalRule().match(context, start)
+    .filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
+  const nominals = proceduralActionLexicalRule().match(context, start + 1)
+    .filter(sign => sign.span.end === context.tokens.length);
+  const events: HpsgSign[] = [];
+  for (const head of heads) for (const nominal of nominals) {
+    const event = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
+    if (event) events.push(event);
+  }
+  expect(events.length).toBeGreaterThan(0);
+  compareSparseProcedure(fixture, 0, "right", 6, (source, ordinary) => {
+    for (const event of events) {
+      const original = detachedProcedureActivity(ordinary, event, ordinary.synsem, event.synsem, context.deps);
+      expect(original).toBe(true);
+      expect(detachedProcedureActivity(source, event, nativeSourceMeaning(source), event.synsem, context.deps)).toBe(original);
+      expect(source.nativeSign).toBeUndefined();
+      expect(source.sign).toBeUndefined();
+      expectUnpublishedProcedureColumns(source);
+    }
+  });
+});
+
+it("reads a sparse Procedure through the original interior admission before publication", () => {
+  const duration = "wait for 30 seconds", exterior = "shake the bottle";
+  const prefix = [exterior, exterior, exterior, exterior, exterior].join("; ") + "; " + duration + " before ";
+  const fixture = nativeSparseProcedureReadings([duration, "rinsing with water"], ["before"], prefix);
+  compareSparseProcedure(fixture, 0, "right", 5, (source, ordinary) => {
+    const { context } = fixture;
+    const starts: { sign: HpsgSign }[][] = new Array(context.limit + 1);
+    const actions = proceduralActionLexicalRule(), links = connectorLexicalRule();
+    const width = tokenize(exterior).length;
+    let start = 0;
+    for (let member = 0; member < 5; member++) {
+      const action = required(actions.match(context, start).find(sign => sign.span.end === start + width),
+        "closed exterior Action");
+      starts[start] = [{ sign: action }];
+      start = action.span.end;
+      const marker = required(links.match(context, start).find(sign => sign.span.end === start + 1 &&
+        sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit), "implicit exterior link");
+      starts[start] = [{ sign: marker }];
+      start = marker.span.end;
+    }
+    const left = required(actions.match(context, start)
+      .find(sign => sign.span.end === start + tokenize(duration).length), "adjacent duration Action");
+    starts[start] = [{ sign: left }];
+    const marker = required(links.match(context, left.span.end)
+      .find(sign => sign.span.end === left.span.end + 1), "adjacent Before marker");
+    expect(marker.span.end).toBe(source.span.start);
+    starts[marker.span.start] = [{ sign: marker }];
+    starts[source.span.start] = [{ sign: ordinary }];
+    const payload = procedureSequenceBoundPayload(context);
+    const leftSource = required(payload.native(left), "actual native duration Action");
+    const markerSource = required(payload.native(marker), "actual native Before marker");
+    if (markerSource.kind !== "marker") throw new TypeError("Expected the original Before source");
+    const producing = required(composeProcedureSequenceConstraint(context,
+      required(procedureSequenceMarkerConstraint(marker), "original Before interface"), source.producing),
+      "original leading-marker equation");
+    const rightSource = required(payload.compose(producing, markerSource, source,
+      marker.span.start, source.span.start, source.span.end), "actual native leading Procedure");
+    const right = required(UNIFY_ADJACENT.combine(context, marker, ordinary), "original leading Procedure");
+    required(UNIFY_ADJACENT.outside, "original outside-admission constructor")
+      .call(UNIFY_ADJACENT, context, starts);
+    const interior = required(context.clinicalCache.procedureInterior, "original closed interior admission");
+    const native = required(interior.native, "original native interior observation");
+    expect(leftSource.nativeSign).toBe(left);
+    expect(left.span.end).toBe(rightSource.span.start);
+    expect(rightSource.span).toEqual(right.span);
+    expect(rightSource.sign).toBeUndefined();
+    expect(native(leftSource, rightSource)).toBe(interior(left, right));
+    expect(rightSource.sign).toBeUndefined();
+    expectUnpublishedProcedureColumns(rightSource);
+    expect(source.sign).toBeUndefined();
+    expectUnpublishedProcedureColumns(source);
+  });
+});
+
+describe("clinical observers over actual sparse procedure columns", () => {
+  it("retains a duration Action without inventing an Event-based owner pairing", () => {
+    const fixture = nativeSparseProcedureReadings(["wait for 30 seconds", "wait for 30 seconds"], ["before"]);
+    const [left, right] = fixture.members;
+    if (left.kind !== "action" || right.kind !== "action") throw new TypeError("Expected actual duration Actions");
+    const action = required(right.sign.synsem.valence.instructionActions?.[0], "actual selected duration Action");
+    const foreign = required(left.sign.synsem.valence.instructionActions?.[0], "other actual duration Action");
+    expect(right.sign.synsem.cont.eventSelections).toBeUndefined();
+    const payload = procedureSequenceBoundPayload(fixture.context);
+    const marker = required(payload.native(fixture.markers[0]), "actual Before source");
+    const body = required(payload.native(right.sign), "actual duration source");
+    if (marker.kind !== "marker" || body.kind !== "procedure-sequence")
+      throw new TypeError("Expected the real marker and duration source kinds");
+    const markerInterface = required(procedureSequenceMarkerConstraint(fixture.markers[0]), "original Before interface");
+    const bodyInterface = required(procedureSequenceConstraint(fixture.context, right.sign), "original duration interface");
+    const producing = required(composeProcedureSequenceConstraint(fixture.context, markerInterface, bodyInterface),
+      "original marked duration equation");
+    const accepted: object[] = [];
+    const accept: HpsgMotherAcceptance = Object.assign(() => true, {
+      native(source: object) { accepted.push(source); return true; }
+    });
+    const source = required(payload.compose(producing, marker, body,
+      marker.span.start, body.span.start, body.span.end, accept), "constructed marked duration");
+    expect(accepted).toEqual([source]);
+    expect(source.nativeSign).toBeUndefined();
+    expect(source.sign).toBeUndefined();
+    expect(source.procedure.actions).toBe(body.procedure.actions);
+    expectRetainedColumn(source.procedure.actions, [action]);
+    expect(source.procedure.events).toBeUndefined();
+    expect(source.terminal).toBe(fixture.markers[0].synsem.cont.instructionRelationMarkers);
+    expectUnpublishedProcedureColumns(source);
+
+    expect(sourceHasAction(source, action)).toBe(true);
+    expect(sourceHasActionOrigin(source, selectedActionOrigin(action))).toBe(true);
+    expect(sourceHasAction(source, foreign)).toBe(false);
+    expect(sourceHasActionOrigin(source, selectedActionOrigin(foreign))).toBe(false);
+    expect(sourceEventMatches(source, action.span.start, action.span.end, () => true)).toBe(false);
+
+    expectUnpublishedProcedureColumns(source);
+    expect(source.sign).toBeUndefined();
+  });
+
+  it.each([[2, 5], [4, 8], [8, 14]])(
+    "reads exact Action and Event identities from %i real sparse members without publishing columns",
+    (count, features) => {
+      const fixture = nativeSparseProcedureReadings(
+        Array.from({ length: count }, (_, i) => i % 2 ? "rinsing with water" : "wait for 30 seconds"),
+        Array.from({ length: count - 1 }, (_, i) => i % 2 ? "after" : "before"));
+      // These actual lexical material Events precede the Method binding and
+      // survive as source witnesses, not as the selected owned Event records.
+      const unowned: HpsgEventSelection[] = [];
+      for (const member of fixture.members) if (member.kind === "method")
+        unowned.push(required(member.events[0].synsem.cont.eventSelections?.[0], "actual unbound material Event"));
+
+      compareSparseProcedure(fixture, 0, "right", features, undefined, (source, actions, events, rows) => {
+        expect(actions).toHaveLength(count);
+        expect(events).toHaveLength(count / 2);
+        expect(events).not.toHaveLength(actions.length);
+        expect(source.procedure.actions).toBeInstanceOf(JoinedVector);
+        expectUnpublishedProcedureColumns(source);
+        for (const action of actions) {
+          expect(sourceHasAction(source, action)).toBe(true);
+          expect(sourceHasActionOrigin(source, selectedActionOrigin(action))).toBe(true);
+        }
+        for (let i = 0; i < events.length; i++) {
+          const event = events[i], original = unowned[i];
+          const owner = required(event.owner, "actual selected material owner");
+          const row = required(event.instruction, "actual selected local row");
+          const local = required(row.frames?.[0], "actual same-origin Event-local frame");
+          expect(actions.indexOf(owner)).toBeGreaterThanOrEqual(0);
+          expect(rows.indexOf(row)).toBeGreaterThanOrEqual(0);
+          expect(original.owner).toBeUndefined();
+          expect(original).not.toBe(event);
+          expect(original.start).toBe(event.start);
+          expect(original.end).toBe(event.end);
+          expect(sourceEventMatches(source, event.start, event.end, candidate => candidate === event)).toBe(true);
+          expect(sourceEventMatches(source, event.start, event.end, candidate => candidate === original)).toBe(false);
+          expect(sourceHasAction(source, owner)).toBe(true);
+          // The real Method binder retains a separate local frame with the
+          // same lexical origin. It is not a current Action in this column.
+          expect(local).not.toBe(owner);
+          expect(selectedActionOrigin(local)).toBe(selectedActionOrigin(owner));
+          expect(sourceHasAction(source, local)).toBe(false);
+          expect(sourceHasActionOrigin(source, selectedActionOrigin(local))).toBe(true);
+        }
+        expectUnpublishedProcedureColumns(source);
+      });
+    });
+});
+
+
+describe("clinical fixed indexes over actual prepended Procedure suffixes", () => {
+  it.each([[2, 5], [4, 8], [8, 14]])(
+    "retains exact Action/Event queries at every right-grown %i-Action source", (count, features) => {
+      const fixture = nativeSparseProcedureReadings(
+        Array.from({ length: count }, (_, i) => i % 2 ? "rinsing with water" : "wait for 30 seconds"),
+        Array.from({ length: count - 1 }, (_, i) => i % 2 ? "after" : "before"));
+      let previous: PhaseList<AdviceFrame> | undefined;
+      const lengths: number[] = [];
+      let finalSource: NativeProcedureSequenceSource | undefined;
+      let finalActions: readonly AdviceFrame[] = [], finalEvents: readonly HpsgEventSelection[] = [];
+      const checkRecords = (source: NativeProcedureSequenceSource,
+        actions: readonly AdviceFrame[], events: readonly HpsgEventSelection[]) => {
+        for (const action of actions) {
+          expect(sourceHasAction(source, action)).toBe(true);
+          expect(sourceHasActionOrigin(source, selectedActionOrigin(action))).toBe(true);
+        }
+        for (const event of events) {
+          expect(sourceEventMatches(source, event.start, event.end, value => value === event)).toBe(true);
+          const seen: HpsgEventSelection[] = [];
+          expect(sourceEventMatches(source, event.start, event.end, value => {
+            seen.push(value); return false;
+          })).toBe(false);
+          const expected = events.filter(value => value.start === event.start && value.end === event.end);
+          expect(seen).toHaveLength(expected.length);
+          for (let i = 0; i < seen.length; i++) expect(seen[i]).toBe(expected[i]);
+        }
+      };
+      compareSparseProcedure(fixture, 0, "prepend", features, undefined, (source, actions, events) => {
+        finalSource = source; finalActions = actions; finalEvents = events;
+        checkRecords(source, actions, events);
+      }, source => {
+        const column = source.procedure.actions;
+        if (column !== previous) {
+          if (previous) {
+            expect(column).toBeInstanceOf(JoinedVector);
+            if (column instanceof JoinedVector) expect(column.right).toBe(previous);
+          }
+          lengths.push(column.length);
+          previous = column;
+        }
+        for (const action of [source.procedure.firstAction, source.procedure.lastAction]) {
+          expect(sourceHasAction(source, action)).toBe(true);
+          expect(sourceHasActionOrigin(source, selectedActionOrigin(action))).toBe(true);
+        }
+        const event = new SourceCursor(source.procedure.events ?? []).next();
+        if (event) expect(sourceEventMatches(source, event.start, event.end, value => value === event)).toBe(true);
+        expect(source.sign).toBeUndefined();
+        expectUnpublishedProcedureColumns(source);
+      });
+      expect(lengths).toEqual(Array.from({ length: count }, (_, i) => i + 1));
+      const source = required(finalSource, "actual final prepended Procedure source");
+      expect(source.sign).toBeDefined();
+      // Use the existing materializer only after the actual final output.
+      // These authoritative arrays still contain the same original records.
+      if (source.procedure.actions instanceof JoinedVector) materialize(source.procedure.actions);
+      if (source.procedure.events instanceof JoinedVector) materialize(source.procedure.events);
+      checkRecords(source, finalActions, finalEvents);
+    });
+});
+
+
+it("publishes the original local Activity selection and endpoint birth at their exact keys", () => {
+  const fixture = nativeSparseProcedureReadings(["rinsing with water"], [], "", " before rinsing with water");
+  const { context } = fixture, member = fixture.members[0];
+  if (member.kind !== "method") throw new TypeError("Expected original Method source");
+  const governor = required(UNIFY_ADJACENT.combine(context, member.method, member.events[0]), "original local governor");
+  const start = fixture.tokens[fixture.tokens.length - 1].index + 1;
+  const eventRule = eventConstituentLexicalRule();
+  const heads = eventRule.match(context, start).filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
+  const nominals = proceduralActionLexicalRule().match(context, start + 1)
+    .filter(sign => sign.span.end === context.tokens.length);
+  let dependent: HpsgSign | undefined;
+  for (const head of heads) for (const nominal of nominals) {
+    const event = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
+    if (event && detachedProcedureActivity(governor, event, governor.synsem, event.synsem, context.deps)) {
+      dependent = event; break;
+    }
+  }
+  const right = required(dependent, "original free Activity daughter");
+  const event = required(right.synsem.cont.eventSelections?.[0], "original free Activity record");
+  const endpoint = required(event.daughters[0].nominal.actionSynsem?.valence.instructionActions?.[0], "original nested endpoint Action");
+  const selected = new Set<HpsgInstructionRelationMarker | HpsgEventSelection>();
+  context.clinicalCache.localProcedureArguments = new Map([[right.span.start, { governor, selected }]]);
+  expect(context.clinicalCache.temporalEndpoints).toBeUndefined();
+  const writes: { target: object; key: unknown; before: unknown; after: unknown }[] = [];
+  context.writeLiveProperty = (target, key, before, after) => writes.push({ target, key, before, after });
+  const bound = required(UNIFY_ADJACENT.combine(context, governor, right), "original admitted Activity binding");
+  expect(bound.synsem.cont.eventSelections?.some(record => record.source === event.source && record.owner)).toBe(true);
+  expect(selected.has(event)).toBe(true);
+  const endpoints = required(context.clinicalCache.temporalEndpoints, "original endpoint table");
+  const entry = required(endpoints.get(endpoint), "original endpoint entry");
+  expect(entry.governor).toBe(governor.synsem.valence.instructionActions?.[0]);
+  expect(entry.start).toBe(right.tokens[0].sourceStart);
+  expect(entry.kind).toBe(event.arguments?.[0].relation);
+  expect(writes.some(write => write.target === selected && write.key === event &&
+    write.before === false && write.after === true)).toBe(true);
+  expect(writes.some(write => write.target === context.clinicalCache && write.key === "temporalEndpoints" &&
+    write.before === undefined && write.after === endpoints)).toBe(true);
+  expect(writes.some(write => write.target === endpoints && write.key === endpoint &&
+    write.before === undefined && write.after === entry)).toBe(true);
+});
+
+
+it("publishes original local endpoint siblings at the actual Map birth and Action key", () => {
+  const fixture = nativeSparseProcedureReadings(["rinsing with water"], [], "",
+    " before rinsing with water and rinsing with water");
+  const { context } = fixture, member = fixture.members[0];
+  if (member.kind !== "method") throw new TypeError("Expected original Method source");
+  const governor = required(UNIFY_ADJACENT.combine(context, member.method, member.events[0]), "original local governor");
+  const start = fixture.tokens[fixture.tokens.length - 1].index + 1;
+  const conjunctionStart = context.tokens.findIndex(token => token.original === "and");
+  expect(conjunctionStart).toBeGreaterThan(start);
+  const eventRule = eventConstituentLexicalRule(), actionRule = proceduralActionLexicalRule();
+  const heads = eventRule.match(context, start).filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
+  const nominals = actionRule.match(context, start + 1).filter(sign => sign.span.end === conjunctionStart);
+  let dependent: HpsgSign | undefined, selectedNominal: HpsgSign | undefined;
+  for (const head of heads) for (const nominal of nominals) {
+    const event = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
+    if (event && detachedProcedureActivity(governor, event, governor.synsem, event.synsem, context.deps)) {
+      dependent = event; selectedNominal = nominal; break;
+    }
+  }
+  const right = required(dependent, "original free Activity daughter");
+  const nominal = required(selectedNominal, "original selected Activity nominal");
+  const event = required(right.synsem.cont.eventSelections?.[0], "original free Activity record");
+  const endpoint = required(event.daughters[0].nominal.actionSynsem?.valence.instructionActions?.[0], "original nested endpoint Action");
+  context.clinicalCache.localProcedureArguments = new Map([[right.span.start, {
+    governor, selected: new Set<HpsgInstructionRelationMarker | HpsgEventSelection>()
+  }]]);
+  required(UNIFY_ADJACENT.combine(context, governor, right), "original admitted Activity binding");
+  const endpoints = required(context.clinicalCache.temporalEndpoints, "original endpoint table");
+  const entry = required(endpoints.get(endpoint), "original endpoint entry");
+  expect(entry.siblings).toBeUndefined();
+  const temporal = required(connectorLexicalRule().match(context, start).find(sign => sign.span.end === start + 1), "original temporal connector");
+  const markedEndpoint = required(UNIFY_ADJACENT.combine(context, temporal, nominal), "original marked endpoint Action");
+  const sequence = required(UNIFY_ADJACENT.combine(context, governor, markedEndpoint), "original admitted two-Action sequence");
+  expect(sequence.synsem.valence.instructionActions).toHaveLength(2);
+  expect(sequence.synsem.valence.instructionActions?.[1]).toBe(endpoint);
+  const conjunction = required(connectorLexicalRule().match(context, conjunctionStart)
+    .find(sign => sign.span.end === conjunctionStart + 1), "original conjunction");
+  const body = required(actionRule.match(context, conjunctionStart + 1)
+    .find(sign => sign.span.end === context.tokens.length), "original sibling Action");
+  const marked = required(UNIFY_ADJACENT.combine(context, conjunction, body), "original marked sibling");
+  const sibling = required(body.synsem.valence.instructionActions?.[0], "original sibling Action record");
+  const writes: { target: object; key: unknown; before: unknown; after: unknown }[] = [];
+  context.writeLiveProperty = (target, key, before, after) => writes.push({ target, key, before, after });
+  const mother = required(UNIFY_ADJACENT.combine(context, sequence, marked), "original admitted sibling coordination");
+  const edge = required(mother.synsem.valence.instructionCoordinations?.find(edge =>
+    edge.left === endpoint && edge.right === sibling), "original admitted endpoint edge");
+  const siblings = required(entry.siblings, "original endpoint siblings Map");
+  expect(siblings.get(sibling)).toBe(edge);
+  expect(writes.some(write => write.target === entry && write.key === "siblings" &&
+    write.before === undefined && write.after === siblings)).toBe(true);
+  expect(writes.some(write => write.target === siblings && write.key === sibling &&
+    write.before === undefined && write.after === edge)).toBe(true);
 });

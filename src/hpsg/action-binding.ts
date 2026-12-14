@@ -23,7 +23,7 @@ import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstruction
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
-import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, foldPhaseRow, nativeSourceMeaning } from "./source-history";
+import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 
 type RetainedClinicalSource = IndependentActionSource | NativeProcedureSequenceSource;
@@ -67,10 +67,51 @@ function withSourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number, v
   }
   return { size, root: result };
 }
-interface SourceEventBucket {
-  readonly event: HpsgEventSelection;
-  readonly previous?: SourceEventBucket;
+// Merge the same numeric lookup without replaying either retained child.
+// One-sided branches are shared. Equal roots still merge their values:
+// duplicate source records keep their original occurrences and order.
+function mergeSourceIndex<T>(left: SourceKeyIndex<T> | undefined,
+  right: SourceKeyIndex<T> | undefined, merge: (left: T, right: T) => T): SourceKeyIndex<T> | undefined {
+  if (!left) return right;
+  if (!right) return left;
+  let size = left.size, rightSize = right.size;
+  let first = left.root, second = right.root;
+  while (size < rightSize) { first = { lower: first }; size *= 2; }
+  while (rightSize < size) { second = { lower: second }; rightSize *= 2; }
+  type Build = { lower?: SourceKeyBranch<T>; upper?: SourceKeyBranch<T>; value?: T };
+  const root: Build = {};
+  const pending: { left: SourceKeyBranch<T>; right: SourceKeyBranch<T>; output: Build; width: number }[] =
+    [{ left: first, right: second, output: root, width: size }];
+  while (pending.length) {
+    const item = pending.pop()!;
+    if (item.width === 1) {
+      const a = item.left.value, b = item.right.value;
+      item.output.value = a === undefined ? b : b === undefined ? a : merge(a, b);
+      continue;
+    }
+    const width = item.width / 2;
+    if (item.left.lower && item.right.lower) {
+      const lower: Build = {};
+      item.output.lower = lower;
+      pending.push({ left: item.left.lower, right: item.right.lower, output: lower, width });
+    } else item.output.lower = item.left.lower ?? item.right.lower;
+    if (item.left.upper && item.right.upper) {
+      const upper: Build = {};
+      item.output.upper = upper;
+      pending.push({ left: item.left.upper, right: item.right.upper, output: upper, width });
+    } else item.output.upper = item.left.upper ?? item.right.upper;
+  }
+  return { size, root };
 }
+function joinSourceBucket<T>(left: SourceVector<T>, right: SourceVector<T>): SourceVector<T> {
+  return new JoinedVector(left, right);
+}
+function mergeSourceBuckets<T>(left: SourceKeyIndex<SourceVector<T>>,
+  right: SourceKeyIndex<SourceVector<T>>): SourceKeyIndex<SourceVector<T>> {
+  return mergeSourceIndex(left, right, joinSourceBucket)!;
+}
+
+type SourceEventBucket = SourceVector<HpsgEventSelection>;
 interface SourceEventRow {
   readonly extents: SourceKeyIndex<SourceKeyIndex<SourceEventBucket>>;
   readonly owners: SourceKeyIndex<SourceEventBucket> | undefined;
@@ -82,28 +123,40 @@ const sourceEventRows = new WeakMap<object, SourceEventRow>();
 export function retainedEvents(source: RetainedClinicalSource) {
   return "procedure" in source ? source.procedure.events : source.events;
 }
+function appendSourceEvent(prior: SourceEventRow | undefined, event: HpsgEventSelection): SourceEventRow {
+  const start = event.start, end = event.end;
+  const origin = event.owner && selectedActionOrigin(event.owner);
+  const ends = sourceValue(prior?.extents, start);
+  const previous = sourceValue(ends, end), owned = origin && sourceValue(prior?.owners, origin.span.start);
+  const item: SourceEventBucket = [event];
+  return {
+    extents: withSourceValue(prior?.extents, start,
+      withSourceValue(ends, end, previous ? new JoinedVector(previous, item) : item)),
+    owners: origin ? withSourceValue(prior?.owners, origin.span.start,
+      owned ? new JoinedVector(owned, item) : item) : prior?.owners
+  };
+}
+function mergeSourceEventRows(left: SourceEventRow, right: SourceEventRow): SourceEventRow {
+  return {
+    extents: mergeSourceIndex(left.extents, right.extents, mergeSourceBuckets)!,
+    owners: mergeSourceIndex(left.owners, right.owners, joinSourceBucket)
+  };
+}
 function sourceEventRow(source: RetainedClinicalSource): SourceEventRow | undefined {
-  const events = retainedEvents(source);
-  if (!events) return;
-  return foldPhaseRow(events, sourceEventRows, (prior, event) => {
-    const start = event.start, end = event.end;
-    const origin = event.owner && selectedActionOrigin(event.owner);
-    const ends = sourceValue(prior?.extents, start);
-    return {
-      extents: withSourceValue(prior?.extents, start,
-        withSourceValue(ends, end, { event, previous: sourceValue(ends, end) })),
-      owners: origin ? withSourceValue(prior?.owners, origin.span.start,
-        { event, previous: sourceValue(prior?.owners, origin.span.start) }) : prior?.owners
-    };
-  });
+  const column = retainedEvents(source);
+  if (!column) return;
+  const events = column instanceof JoinedVector && column.values ? column.values : column;
+  return foldPhaseRow(events, sourceEventRows, appendSourceEvent, mergeSourceEventRows);
 }
 function someSourceEvents(bucket: SourceEventBucket | undefined, accepts: (event: HpsgEventSelection) => unknown): boolean {
   if (!bucket) return false;
-  if (!bucket.previous) return !!accepts(bucket.event);
-  // Equal numeric keys remain distinct actual Events in their original order.
-  const pending: SourceEventBucket[] = [];
-  for (let item: SourceEventBucket | undefined = bucket; item; item = item.previous) pending.push(item);
-  while (pending.length) if (accepts(pending.pop()!.event)) return true;
+  if (Array.isArray(bucket)) {
+    for (const event of bucket) if (accepts(event)) return true;
+    return false;
+  }
+  // Joined buckets retain every equal-key record in original source order.
+  const cursor = new SourceCursor(bucket);
+  for (let event = cursor.next(); event; event = cursor.next()) if (accepts(event)) return true;
   return false;
 }
 
@@ -119,30 +172,40 @@ export function sourceEventMatches(source: NativeUnificationSource, start: numbe
   return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
 }
 
-interface SourceActionBucket {
-  readonly action: AdviceFrame;
-  readonly previous?: SourceActionBucket;
-}
+type SourceActionBucket = SourceVector<AdviceFrame>;
 type SourceActionRow = SourceKeyIndex<SourceKeyIndex<SourceActionBucket>>;
 const sourceActionRows = new WeakMap<object, SourceActionRow>();
 
+function appendSourceAction(prior: SourceActionRow | undefined, action: AdviceFrame): SourceActionRow {
+  const range = selectedActionOrigin(action).span;
+  const ends = sourceValue(prior, range.start), previous = sourceValue(ends, range.end);
+  const item: SourceActionBucket = [action];
+  return withSourceValue(prior, range.start,
+    withSourceValue(ends, range.end, previous ? new JoinedVector(previous, item) : item));
+}
+function mergeSourceActionRows(left: SourceActionRow, right: SourceActionRow): SourceActionRow {
+  return mergeSourceIndex(left, right, mergeSourceBuckets)!;
+}
+/** The fixed Action index shares the original ordered fold and its certified
+ * prefix rows. Its composition merges numeric indexes without source replay. */
+function procedureActionRow(column: SourceVector<AdviceFrame>): SourceActionRow | undefined {
+  const actions = column instanceof JoinedVector && column.values ? column.values : column;
+  return foldPhaseRow(actions, sourceActionRows, appendSourceAction, mergeSourceActionRows);
+}
+
 /** Procedure Actions are an independent column: duration Actions can have no
- * Event. Index its actual records once per immutable prefix, using both origin
- * endpoints only to locate candidates; the original object identity decides. */
+ * Event. Both origin endpoints locate candidates; exact identity still decides. */
 function procedureActionMatches(source: NativeProcedureSequenceSource, origin: AdviceFrame,
   accepts: (action: AdviceFrame) => boolean): boolean {
-  const row = foldPhaseRow(source.procedure.actions, sourceActionRows, (prior, action) => {
-    const range = selectedActionOrigin(action).span;
-    const ends = sourceValue(prior, range.start);
-    return withSourceValue(prior, range.start,
-      withSourceValue(ends, range.end, { action, previous: sourceValue(ends, range.end) }));
-  });
+  const row = procedureActionRow(source.procedure.actions);
   const bucket = sourceValue(sourceValue(row, origin.span.start), origin.span.end);
   if (!bucket) return false;
-  if (!bucket.previous) return accepts(bucket.action);
-  const pending: SourceActionBucket[] = [];
-  for (let item: SourceActionBucket | undefined = bucket; item; item = item.previous) pending.push(item);
-  while (pending.length) if (accepts(pending.pop()!.action)) return true;
+  if (Array.isArray(bucket)) {
+    for (const action of bucket) if (accepts(action)) return true;
+    return false;
+  }
+  const cursor = new SourceCursor(bucket);
+  for (let action = cursor.next(); action; action = cursor.next()) if (accepts(action)) return true;
   return false;
 }
 
@@ -391,7 +454,7 @@ export function selectedActionDescendsFrom(frame: AdviceFrame, owner: AdviceFram
 }
 
 /** The selected method may contain several actual source heads of one method. */
-function originOwnsSourceRange(origin: AdviceFrame, source: TextRange): boolean {
+export function originOwnsSourceRange(origin: AdviceFrame, source: TextRange): boolean {
   if (!(origin.span.start <= source.start && source.end <= origin.span.end)) return false;
   const args = origin.args;
   for (let i = 0, length = args.length; i < length; i++) {

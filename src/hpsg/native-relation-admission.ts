@@ -1,4 +1,4 @@
-import { nativeSourceMeaning as actualMeaning, canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList } from "./source-history";
+import { nativeSourceMeaning as actualMeaning, canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList, type SourceVector } from "./source-history";
 import { ArgumentEvidenceIndex, evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
 import type { HpsgDaughterPorts, HpsgMotherSource, HpsgMotherTraits, HpsgSign } from "./signature";
@@ -475,49 +475,6 @@ function equalStringRecord(a: Readonly<Record<string, string>> | undefined, b: R
     if (b[k] !== undefined && ++cb > ca) return false;
   }
   return ca === cb;
-}
-
-/** Observe each actual column node once in this namespace. Both children
- * contribute reusable monoid rows; published values are the current column.
- * A phase-array hint certifies only its prefix, so read its own tail in place. */
-function foldObservedColumn<T, R>(
-  source: PhaseList<T>, cache: WeakMap<object, R>, empty: R,
-  append: (prior: R, item: T) => R, join: (left: R, right: R) => R
-): R {
-  const pending: { source: PhaseList<T>; finish: boolean }[] = [{ source, finish: false }];
-  while (pending.length) {
-    const current = pending.pop()!, node = current.source;
-    if (node instanceof JoinedVector && node.values) {
-      const values = node.values;
-      // Coverage publication can select a union instead of concatenation.
-      // Its actual values take precedence even over a cached source row.
-      if (!cache.has(values) && !current.finish) {
-        pending.push({ source: node, finish: true }, { source: values, finish: false });
-        continue;
-      }
-      cache.set(node, cache.get(values)!);
-      continue;
-    }
-    if (cache.has(node)) continue;
-    if (node instanceof JoinedVector) {
-      if (!current.finish) {
-        pending.push({ source: node, finish: true },
-          { source: node.right, finish: false }, { source: node.left, finish: false });
-        continue;
-      }
-      cache.set(node, join(cache.get(node.left)!, cache.get(node.right)!));
-      continue;
-    }
-    const prefix = phasePrefixes.get(node) as PhaseList<T> | undefined;
-    if (prefix && !current.finish) {
-      pending.push({ source: node, finish: true }, { source: prefix, finish: false });
-      continue;
-    }
-    let row = prefix ? cache.get(prefix)! : empty;
-    for (let index = prefix?.length ?? 0; index < node.length; index++) row = append(row, node[index]);
-    cache.set(node, row);
-  }
-  return cache.get(source)!;
 }
 
 interface HashColumnRow {
@@ -1707,8 +1664,9 @@ export class NativeRelationAdmissionHash {
     values = this.values, rows = this.listRows): number {
     const cached = values.get(list);
     if (cached !== undefined) return cached;
-    const row = foldObservedColumn(list, rows, EMPTY_HASH_COLUMN,
-      (prior, item) => appendHashColumn(prior, itemHash(item)), joinHashColumns);
+    const row = foldPhaseRow(list, rows,
+      (prior, item) => appendHashColumn(prior ?? EMPTY_HASH_COLUMN, itemHash(item)),
+      joinHashColumns) ?? EMPTY_HASH_COLUMN;
     const result = Math.imul(row.rawHash ^ list.length, 0x01000193) >>> 0;
     values.set(list, result);
     return result;
@@ -1719,9 +1677,9 @@ export class NativeRelationAdmissionHash {
 
   private readonly conditionTargetRows = new WeakMap<object, HashColumnRow>();
   private hashConditionTargets(list: PhaseList<HpsgClosedInstructionCondition>): number {
-    const row = foldObservedColumn(list, this.conditionTargetRows, EMPTY_HASH_COLUMN,
-      (prior, target) => appendHashColumn(appendHashColumn(prior, target.targetStart), target.targetEnd),
-      joinHashColumns);
+    const row = foldPhaseRow(list, this.conditionTargetRows,
+      (prior, target) => appendHashColumn(appendHashColumn(prior ?? EMPTY_HASH_COLUMN,
+        target.targetStart), target.targetEnd), joinHashColumns) ?? EMPTY_HASH_COLUMN;
     return Math.imul(row.rawHash ^ list.length, 0x01000193) >>> 0;
   }
 
@@ -3135,8 +3093,9 @@ export class NativePortIndex {
 
   private nominalRow(column: NativeNominalColumn): NominalColumnRow {
     if (column.kind === "list") {
-      return foldObservedColumn(column.source, this.nominalCache(column.project).rows, EMPTY_NOMINAL_COLUMN,
-        (prior, item) => this.appendNominal(prior, item, column.project), joinNominalColumns);
+      return foldPhaseRow(column.source, this.nominalCache(column.project).rows,
+        (prior, item) => this.appendNominal(prior ?? EMPTY_NOMINAL_COLUMN, item, column.project),
+        joinNominalColumns) ?? EMPTY_NOMINAL_COLUMN;
     }
     const view = column.source;
     let row = this.nominalRelationRows.get(view);
@@ -3190,15 +3149,16 @@ export class NativePortIndex {
   };
 
   private numericRow(source: PhaseList<number>): NumericValueRow {
-    return foldObservedColumn(source, this.numericRows, { ...EMPTY_HASH_COLUMN, noNaN: true },
+    const empty: NumericValueRow = { ...EMPTY_HASH_COLUMN, noNaN: true };
+    return foldPhaseRow(source, this.numericRows,
       (prior, item) => ({
-        ...appendHashColumn(prior, hashStructuredValue(item, this.values)),
-        noNaN: prior.noNaN && item === item
+        ...appendHashColumn(prior ?? empty, hashStructuredValue(item, this.values)),
+        noNaN: (prior?.noNaN ?? true) && item === item
       }),
       (left, right) => ({
         ...joinHashColumns(left, right),
         noNaN: left.noNaN && right.noNaN
-      }));
+      })) ?? empty;
   }
 
   /** The native extra tuple contains numeric source lists. Prime their
@@ -3592,8 +3552,9 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
  * vector already is appendUnique's exact selected order. Both retained
  * children contribute their canonical numeric-array row. */
 function selectedIndexHash(source: PhaseList<number>, rows: WeakMap<object, HashColumnRow>): number {
-  const row = foldObservedColumn(source, rows, EMPTY_HASH_COLUMN,
-    (prior, value) => appendHashColumn(prior, hashNumber(value)), joinHashColumns);
+  const row = foldPhaseRow(source, rows,
+    (prior, value) => appendHashColumn(prior ?? EMPTY_HASH_COLUMN, hashNumber(value)),
+    joinHashColumns) ?? EMPTY_HASH_COLUMN;
   return Math.imul(row.rawHash ^ source.length, 0x01000193) >>> 0;
 }
 
@@ -3621,6 +3582,11 @@ function selectedSiteIndices(source: HpsgMotherTraits | NativeSourceMetadata): P
 function equalSelectedIndices(a: HpsgMotherTraits | NativeUnificationSource,
   b: HpsgMotherTraits | NativeUnificationSource): boolean {
   return equalPhaseList(selectedSiteIndices(a), selectedSiteIndices(b), equalSourceIndex);
+}
+
+interface ChildOwnerRow {
+  readonly classes: SourceVector<number>;
+  readonly key: number;
 }
 
 /** A chart may compare weights only after proving that subsequent
@@ -3713,14 +3679,21 @@ export class NativePacking extends NativeRelationAdmissionHash {
   // Pending connectors can change the root while keeping the same
   // ordered member and adjunct vectors. Intern child classes once per
   // immutable vector, in this packing's lexical identity namespace.
-  private childClasses?: WeakMap<object, number>;
+  private childClasses?: WeakMap<object, ChildOwnerRow>;
+  private childOwnerRow(classes: SourceVector<number>): ChildOwnerRow {
+    return { classes, key: this.owners.intern([{ kind: "value", value: classes }]).id };
+  }
   private children(items: PhaseList<HpsgUtteranceMember | HpsgUtteranceAdjunct>): number {
     if (!items.length) return 0;
-    // Both certified and plain vectors enter the same ordered class.
-    // Zero is the empty prefix. Every interned port has a positive id.
-    return foldPhaseRow(items, this.childClasses ??= new WeakMap<object, number>(), (prior, item) =>
-      this.owners.intern([{ kind: "value", value: prior ?? 0 },
-        { kind: "value", value: this.ownership(item.synsem) }]).id)!;
+    // Preserve exact ownership classes, including empty child classes.
+    // Their numeric names belong only to this original packing index.
+    const row = foldPhaseRow(items, this.childClasses ??= new WeakMap<object, ChildOwnerRow>(),
+      (prior, item) => {
+        const next = [this.ownership(item.synsem)];
+        return this.childOwnerRow(prior ? new JoinedVector(prior.classes, next) : next);
+      },
+      (left, right) => this.childOwnerRow(new JoinedVector(left.classes, right.classes)));
+    return row?.key ?? 0;
   }
 
   private ownership(s: NativeMeaning, view?: HpsgInstructionRelationView): number {

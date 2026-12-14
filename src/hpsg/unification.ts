@@ -9625,8 +9625,10 @@ export function commandRole(daughter: HpsgConditionInput | NativeUnificationSour
     // all Actions are positive and local, with no withholding target or
     // Schedule. Only its existing withhold-administration branch can fire.
     // Zero is a continuing row; false would incorrectly absorb later heads.
-    const command = foldPhaseRow(meaning.actions, nativeCommandRows, (prior = 0, action) =>
-      prior || Number(action.predicate.semanticClass === "withhold-administration"));
+    const actions = "procedure" in meaning ? meaning.procedure.actions : meaning.actions;
+    const command = foldPhaseRow(actions, nativeCommandRows, (prior = 0, action) =>
+      prior || Number(action.predicate.semanticClass === "withhold-administration"),
+      (left: number, right: number) => left || right);
     return command ? BoundaryRole.Command : BoundaryRole.Open;
   }
   if (!independentCommand(daughter, before)) return BoundaryRole.Open;
@@ -9893,7 +9895,7 @@ export function nestedProcedureTiming(nested: HpsgSynsem, action: AdviceFrame): 
 export function detachedProcedureActivity(
   left: Pick<HpsgConditionInput, "span" | "tokens">,
   right: Pick<HpsgConditionInput, "span" | "tokens">,
-  head: HpsgSynsem | IndependentActionSource, dependent: HpsgSynsem | IndependentActionSource,
+  head: ReturnType<typeof nativeSourceMeaning>, dependent: ReturnType<typeof nativeSourceMeaning>,
   context: HpsgUnificationContext
 ): boolean {
   head = nativeSourceMeaning(head);
@@ -9902,7 +9904,10 @@ export function detachedProcedureActivity(
   // the original free Activity predicate. Other native meanings remain exact.
   if (!("valence" in dependent)) return false;
   const semanticHead = "valence" in head ? head : undefined;
-  const actions = "valence" in head ? head.valence.instructionActions : head.actions;
+  const actions = "valence" in head ? head.valence.instructionActions :
+    "procedure" in head ? head.procedure.actions : head.actions;
+  const headFields = "procedure" in head ? head.procedure.head : head.head;
+  const method = "procedure" in head ? head.procedure.method?.fields : head.head.method;
   if (left.span.end !== right.span.start || !actions?.length ||
       !dependent.cont.eventSelections?.length || semanticHead?.valence.opaqueInstruction ||
       dependent.valence.opaqueInstruction) return false;
@@ -9916,13 +9921,15 @@ export function detachedProcedureActivity(
     if (!arg.span || arg.role !== AdviceArgumentRole.Activity || daughter.quantity ||
         arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) continue;
     if (event.timing) {
-      // Retained coordinate/marked content has no instructionRelations.
+      // This arm requires an explicit Then relation. Sparse Procedure sources
+      // retain only Before/After; independent coordinate sources have no
+      // instructionRelations. Fixed semantic daughters retain the full test.
       if (!semanticHead) continue;
       // Keep potential administrations and observable callback paths
       // open. A preparation amount alone cannot license a medication time.
-      const dose = head.head.dose, binding = dose?.actionBinding;
+      const dose = semanticHead.head.dose, binding = dose?.actionBinding;
       const schedule = dependent.head.schedule;
-      if (head.head.method?.headClass === "administration" ||
+      if (semanticHead.head.method?.headClass === "administration" ||
           dose && (!binding?.preparation || binding.administration) ||
           schedule?.attachmentClass !== "procedure" || schedule.activityTiming?.length !== 1 ||
           schedule.sourceRanges?.length !== 1 || schedule.sourceRanges[0] !== event.source ||
@@ -9938,7 +9945,7 @@ export function detachedProcedureActivity(
         if (link.implicit || link.kind !== AdviceRelation.Then || !owner || owner.span.end !== end ||
             owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
             semanticHead.valence.instructionActions!.indexOf(owner) < 0 ||
-            selectedActionAttachment(owner, dose, head.head.method)!== "procedure") continue;
+            selectedActionAttachment(owner, dose, semanticHead.head.method)!== "procedure") continue;
         for (const prior of semanticHead.cont.eventSelections ?? []) {
           if (prior.owner === owner && prior.source.end === end && prior.arguments?.length &&
               prior.arguments.every(a => owner.args.indexOf(a) >= 0)) return true;
@@ -9953,7 +9960,7 @@ export function detachedProcedureActivity(
         selectedActionAttachment(body[0], undefined, nested.head.method)!== "procedure") continue;
     const selectedTail = (action: AdviceFrame) => action.span.end === end && action.force === AdviceForce.Sequence &&
       action.polarity !== AdvicePolarity.Negate && !action.modality &&
-      selectedActionAttachment(action, head.head.dose, head.head.method) === "procedure" &&
+      selectedActionAttachment(action, headFields?.dose, method) === "procedure" &&
       action.args.some(a => a.span?.end === end &&
         (a.role === AdviceArgumentRole.Site || a.role === AdviceArgumentRole.Substance ||
          a.role === AdviceArgumentRole.Object || a.role === AdviceArgumentRole.Activity));
@@ -9962,7 +9969,8 @@ export function detachedProcedureActivity(
     } else {
       // Original admission proves positive, ordered nonoverlapping Action
       // spans inside this source. Only the real last Action can end here.
-      if (selectedTail(head.lastAction)) return true;
+      const last = "procedure" in head ? head.procedure.lastAction : head.lastAction;
+      if (selectedTail(last)) return true;
     }
   }
   return false;
@@ -14492,8 +14500,8 @@ function supportedMeaning(meaning: FinalizedCombinedSynsem, inputs: readonly Hps
 
 class UnificationPlan {
   private readonly sources = new NativePortIndex();
-  private readonly tokenRows = new WeakMap<object, number>();
-  private readonly ownerRows = new WeakMap<object, number>();
+  private readonly observeTokenOwner = (origin: HpsgSign["tokens"][number],
+    emit: (origin?: object) => void): void => emit(origin);
   private readonly operands = new WeakMap<object, NativePortClass>();
   private readonly results = new WeakMap<object, NativePortClass>();
   private readonly pairs = new WeakMap<object, WeakMap<object, UnificationCell[]>>();
@@ -14529,25 +14537,17 @@ class UnificationPlan {
       { kind: "synsem", synsem: meaning }
     ];
     if (!contiguous) {
-      const row = foldPhaseRow(sourceTokens, this.tokenRows, (prior, origin) =>
-        this.sources.intern([{ kind: "value", value: prior ?? 0 }, { kind: "nominal", origin }]).id);
-      ports.push({ kind: "value", value: row ?? 0 });
+      const column = this.sources.nominalColumn(sourceTokens, this.observeTokenOwner);
+      ports.push(column ?? { kind: "value", value: 0 });
     } else ports.push({ kind: "absent" });
     if (prohibited) ports.push({ kind: "nominal", origin: prohibited });
     for (const clock of clocks ?? [])
       ports.push(clock.owner ? { kind: "nominal", origin: clock.owner } : { kind: "absent" });
-    // Retain the same nominal owners. A shared source prefix contributes
-    // its already interned row rather than replaying every prior owner.
+    // Each original owner column keeps its ordered identities and its own
+    // port boundary. Both retained children contribute reusable observations.
     observedOwners(meaning, ports, undefined, (list, append) => {
-      const row = foldPhaseRow(list, this.ownerRows, (prior, item) => {
-        let next = prior ?? 0;
-        append(item, origin => {
-          if (origin) next = this.sources.intern([{ kind: "value", value: next },
-            { kind: "nominal", origin }]).id;
-        });
-        return next;
-      });
-      if (row) ports.push({ kind: "value", value: row });
+      const column = this.sources.nominalColumn(list, append);
+      if (column) ports.push(column);
     });
     const state = this.sources.intern(ports);
     seen.set(input, state);

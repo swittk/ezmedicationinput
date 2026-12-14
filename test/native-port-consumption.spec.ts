@@ -84,6 +84,13 @@ it("publishes both constructed operands once per observable state before the fra
       stableDaughters: () => true, nativeConstraintEdges: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: (_, s) => ({ key: String(s.span.start) }),
+      daughterRoles(active) {
+        // Native pairs form parts; only two parts can form the complete root.
+        if (active.key === "part") return { left: 2, right: 2 };
+        if (active.key === "root") return { left: 0, right: 0 };
+        const start = Number(active.key);
+        return { left: start % 2 === 0 ? 1 : 0, right: start % 2 === 1 ? 1 : 0 };
+      },
       compose(_, _l, _r, start, split, end) {
         if (start % 2 === 0 && end === start + 2) return { key: "part" };
         if (start === 0 && split === 2 && end === 4) return { key: "root" };
@@ -108,7 +115,8 @@ it("publishes both constructed operands once per observable state before the fra
   expect(forest.output.filter(s => s.span.end - s.span.start === 4).map(value)).toEqual([101, 100]);
 });
 
-import { NativeRelationAdmissionHash, equalSynsemMeaning } from "../src/hpsg/native-relation-admission";
+import { NativePortIndex, NativeRelationAdmissionHash, equalSynsemMeaning } from "../src/hpsg/native-relation-admission";
+import { JoinedVector } from "../src/hpsg/source-history";
 import type { HpsgSynsem, HpsgDurationComplement, HpsgClockDaughter, HpsgInstructionRelationMarker } from "../src/hpsg/signature";
 import { AdviceRelation } from "../src/types";
 
@@ -176,4 +184,30 @@ it("retains empty lists, deferred root markers and fresh parse observations", ()
   marker.sourceRange={start:1,end:2};
   const after=new NativeRelationAdmissionHash().hash(nestedHashInput(value));
   expect(before).not.toBe(after);
+});
+
+it("keeps nominal columns equal by emitted owners across source shapes and indexes", () => {
+  type Owner = (typeof tokens)[number];
+  const first = tokens[0]!, second = tokens[1]!, third = tokens[2]!, other = tokens[3]!;
+  const direct = (owner: Owner, emit: (owner?: object) => void) => emit(owner);
+  const reference = (item: { owner: Owner }, emit: (owner?: object) => void) => emit(item.owner);
+  const dense = [first, second, third];
+  const left = new JoinedVector(new JoinedVector([first], [second]), [third]);
+  const right = new JoinedVector([{ owner: first }],
+    new JoinedVector([{ owner: second }], [{ owner: third }]));
+  const original = new NativePortIndex(), receiving = new NativePortIndex();
+
+  // The same owners receive different local names in the two indexes.
+  original.intern([{ kind: "nominal", origin: first }]);
+  receiving.intern([{ kind: "nominal", origin: third }]);
+  const descriptor = original.nominalColumn(dense, direct)!;
+  const expected = original.intern([descriptor]);
+  expect(original.intern([original.nominalColumn(left, direct)!])).toBe(expected);
+  expect(original.intern([original.nominalColumn(right, reference)!])).toBe(expected);
+  for (const changed of [[first, other, third], [second, first, third], [first, second, second, third]]) {
+    expect(original.intern([original.nominalColumn(changed, direct)!])).not.toBe(expected);
+  }
+
+  const local = receiving.nominalColumn(right, reference)!;
+  expect(receiving.intern([descriptor])).toBe(receiving.intern([local]));
 });

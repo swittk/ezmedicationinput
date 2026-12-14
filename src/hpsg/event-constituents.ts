@@ -3411,12 +3411,12 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
  * pending-member stage has no selected output synsem at all. Other current
  * producing stages stay unknown until their native equations are represented. */
 export function eventConstituentPhraseRule(
-  current: () => HpsgCurrentDaughterQuery<UtteranceCurrent>
+  current: (context: HpsgClauseContext) => HpsgCurrentDaughterQuery<UtteranceCurrent>
 ): HpsgNativePhraseRule<HpsgClauseContext> {
   return {
     ...EVENT_CONSTITUENT_PHRASE_RULE,
-    currentQuery(): HpsgCurrentDaughterQuery<UtteranceCurrent> {
-      const query = current();
+    currentQuery(context): HpsgCurrentDaughterQuery<UtteranceCurrent> {
+      const query = current(context);
       return {
         ...query,
         operation: deduceEvent,

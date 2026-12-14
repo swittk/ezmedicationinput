@@ -28,8 +28,13 @@ it("uses the same exact packing and port namespace for retained sources and actu
   const packing = new NativePacking(), ports = new NativePortIndex();
   const directPorts = nativeDaughterPorts();
   const reverseDirectPorts = nativeDaughterPorts();
-  const daughterPorts = unificationDaughterPorts(fixture.context.deps, false);
-  const reverseDaughterPorts = unificationDaughterPorts(fixture.context.deps, false);
+  // Direct callers may omit the canonical inventory. Observe the same actual
+  // token objects through the nominal-token path as well as the canonical one.
+  const portPairs = [fixture.context.deps, { ...fixture.context.deps, sourceTokens: undefined }]
+    .map(deps => ({
+      daughterPorts: unificationDaughterPorts(deps, false),
+      reverseDaughterPorts: unificationDaughterPorts(deps, false)
+    }));
   const roots: IndependentActionSource[] = [];
   for (const arm of fixture.arms) {
     let left = required(factory.native(arm.steps[0].left));
@@ -57,26 +62,30 @@ it("uses the same exact packing and port namespace for retained sources and actu
       const directActualLeft = directPorts.left(actual);
       unforced(source);
       expect(directSourceLeft).toBe(directActualLeft);
-      const sourceLeft = daughterPorts.source!(source, true);
-      unforced(source);
-      const actualLeft = daughterPorts.left(actual);
-      unforced(source);
-      expect(sourceLeft).toBe(actualLeft);
-      const sourceRight = daughterPorts.source!(source, false);
-      unforced(source);
-      const actualRight = daughterPorts.right(actual);
-      unforced(source);
-      expect(sourceRight).toBe(actualRight);
+      for (const { daughterPorts } of portPairs) {
+        const sourceLeft = daughterPorts.source!(source, true);
+        unforced(source);
+        const actualLeft = daughterPorts.left(actual);
+        unforced(source);
+        expect(sourceLeft).toBe(actualLeft);
+        const sourceRight = daughterPorts.source!(source, false);
+        unforced(source);
+        const actualRight = daughterPorts.right(actual);
+        unforced(source);
+        expect(sourceRight).toBe(actualRight);
+      }
       const reverseDirectActual = reverseDirectPorts.left(actual);
       unforced(source);
       const reverseDirectSource = reverseDirectPorts.source!(source, true);
       unforced(source);
       expect(reverseDirectSource).toBe(reverseDirectActual);
-      const reverseActual = reverseDaughterPorts.left(actual);
-      unforced(source);
-      const reverseSource = reverseDaughterPorts.source!(source, true);
-      unforced(source);
-      expect(reverseSource).toBe(reverseActual);
+      for (const { reverseDaughterPorts } of portPairs) {
+        const reverseActual = reverseDaughterPorts.left(actual);
+        unforced(source);
+        const reverseSource = reverseDaughterPorts.source!(source, true);
+        unforced(source);
+        expect(reverseSource).toBe(reverseActual);
+      }
       left = source;
     }
     roots.push(left);

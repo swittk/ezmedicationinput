@@ -2890,7 +2890,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   function eventPresent(source: RetainedClinicalSource, rows: WeakMap<object, number>,
     accepts: (event: HpsgEventSelection) => boolean): boolean {
     const events = retainedEvents(source);
-    return !!events && foldPhaseRow(events, rows, (present, event) => present === 1 || accepts(event) ? 1 : 0) === 1;
+    return !!events && foldPhaseRow(events, rows,
+      (present, event) => present === 1 || accepts(event) ? 1 : 0,
+      (left, right) => left === 1 || right === 1 ? 1 : 0) === 1;
   }
   function fills(member: Administration, actual: HpsgSynsem | NativeUnificationSource): boolean {
     actual = nativeSourceMeaning(actual);

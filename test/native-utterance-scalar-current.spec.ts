@@ -36,7 +36,7 @@ it.each(cases)("transfers original procedure reads through registered $language 
   prepareInstructionCandidates(context);
   const production = required(UNIFY_ADJACENT.restricted, "registered scalar declaration");
   const utterance = utterancePhraseRule(production);
-  const query = utteranceCurrentQuery(production, required(utterance.restricted, "registered receiving declaration"));
+  const query = utteranceCurrentQuery(production, required(utterance.restricted, "registered receiving declaration"), context);
   const declared = required(UNIFY_ADJACENT.daughterRelation(context), "registered receiving equations");
   const relations = [...("admits" in declared ? [declared] : declared),
     daughterAlternatives(required(UNIFY_ADJACENT.daughterKeys, "registered alternatives"))];

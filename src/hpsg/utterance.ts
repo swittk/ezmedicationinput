@@ -27,7 +27,7 @@ import { directPurposeAt, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts, type NativeUnificationSource } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
@@ -11530,9 +11530,11 @@ export function crossesProcedureIndication(
 function detachedIndication(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
   source: IndicationSuccessor): boolean {
   const step = source.procedure, a = nativeSourceMeaning(left), b = nativeSourceMeaning(right);
-  // This equation needs the original left PRN and right Method/Utterance.
-  // The pure retained Action family has neither; semantic sources retain both.
-  if ("producing" in a || "producing" in b) return false;
+  // Sparse procedure columns contain no PRN valence. On the right they keep
+  // their actual Method fields; their declaration has no scope or Utterance.
+  if ("procedure" in a) return false;
+  if ("producing" in a || "producing" in b && !("procedure" in b)) return false;
+  const rightMeaning = "procedure" in b ? undefined : b;
   const leftWarnings = "synsem" in left ? left.warnings : left.traits.warnings;
   const rightWarnings = "synsem" in right ? right.warnings : right.traits.warnings;
   if (!step || a.cont.utterance ||
@@ -11540,7 +11542,7 @@ function detachedIndication(left: HpsgSign | NativeUnificationSource, right: Hps
       a.valence.instructionReferences) return false;
   const prn = a.valence.prn;
   if (!prn?.sourceRange || prn.sourceRange.start !== source.range.start || prn.sourceRange.end !== source.range.end ||
-      a.nonlocal?.scopeRequirements?.length || b.nonlocal?.scopeRequirements?.length) return false;
+      a.nonlocal?.scopeRequirements?.length || rightMeaning?.nonlocal?.scopeRequirements?.length) return false;
   const first = "synsem" in left ? left.tokens[0] : left.firstToken;
   if (first.sourceStart < step.span.end) {
     const actions = a.valence.instructionActions, links = a.cont.instructionRelationMarkers;
@@ -11549,11 +11551,12 @@ function detachedIndication(left: HpsgSign | NativeUnificationSource, right: Hps
         links[0].kind !== AdviceRelation.Then || links[0].sourceRange.start < source.range.end ||
         links[0].sourceRange.end > source.owner.span.start) return false;
   } else if (a.head.dose || a.head.method || a.valence.instructionActions) return false;
-  const member = b.cont.utterance?.members[0];
-  const s = member?.synsem ?? b, method = s.head.method;
+  const member = rightMeaning?.cont.utterance?.members[0];
+  const s = member?.synsem ?? rightMeaning;
+  const method = "procedure" in b ? b.procedure.method?.fields : s!.head.method;
   return !member?.choice && !member?.allowance && !!method && !method.procedureHead &&
     method.headClass === "administration" && !method.doseReference && !method.requiresPreparation &&
-    selectedActionOwnsMethod(source.owner, method) && !s.valence.instructionCondition && !s.valence.instructionReferences;
+    selectedActionOwnsMethod(source.owner, method) && !s?.valence.instructionCondition && !s?.valence.instructionReferences;
 }
 
 /** An already selected pair of ordered procedures cannot hand its
@@ -11563,6 +11566,9 @@ function detachedIndication(left: HpsgSign | NativeUnificationSource, right: Hps
 function displacedMeasuredIndication(sign: HpsgSign | NativeUnificationSource,
   source: IndicationSuccessor): boolean {
   const meaning = nativeSourceMeaning(sign);
+  // Sparse procedure leaves and joins have no PRN valence; their local Method
+  // does not supply the independent indication required by this equation.
+  if ("procedure" in meaning) return false;
   // No PRN valence or measured administration belongs to the pure Action source.
   if ("producing" in meaning) return false;
   const warnings = "synsem" in sign ? sign.warnings : sign.traits.warnings;
@@ -18823,20 +18829,30 @@ function utteranceDaughterPorts(context: HpsgClauseContext): HpsgDaughterPorts {
   // non-connector owners cannot alias one another or an ordered row of
   // connectors. Neither row can name the enclosing utterance. Retain
   // the full owner graph for nested, pending or shared references.
-  interface OwnerRow { key: object; start: number }
+  interface OwnerRow { key: object; first: number; start: number; classes: SourceVector<number> }
   let memberRows: WeakMap<object, OwnerRow | false> | undefined;
   let linkRows: WeakMap<object, OwnerRow | false> | undefined;
+  function ownerRow(classes: SourceVector<number>, first: number, start: number): OwnerRow {
+    // This same index creates and compares the exact per-owner classes.
+    // Numeric source equality preserves their order and boundaries after hashing.
+    return { key: identities.intern([{ kind: "value", value: classes }]), first, start, classes };
+  }
   function orderedOwners<T extends object>(list: PhaseList<T>, owners: WeakMap<T, HpsgSign>,
       connectors: boolean, rows: WeakMap<object, OwnerRow | false>): OwnerRow | false {
     return foldPhaseRow(list, rows, (row, item) => {
+      if (row === false) return false;
       const owner = owners.get(item);
       if (!owner || (owner.type === "connector-sign") !== connectors || owner.synsem.cont.utterance ||
           row && owner.span.start <= row.start) return false;
-      const ports: NativeObservedPort[] = [row ? { kind: "nominal", origin: row.key } : { kind: "absent" },
-        { kind: "nominal", origin: lexical(owner) }];
+      const ports: NativeObservedPort[] = [{ kind: "nominal", origin: lexical(owner) }];
       appendLivePorts(owner, ports);
       appendConnector(owner, ports);
-      return { key: identities.intern(ports), start: owner.span.start };
+      const selected = identities.intern(ports);
+      const classes = row ? new JoinedVector(row.classes, [selected.id]) : [selected.id];
+      return ownerRow(classes, row?.first ?? owner.span.start, owner.span.start);
+    }, (left, right) => {
+      if (left === false || right === false || right.first <= left.start) return false;
+      return ownerRow(new JoinedVector(left.classes, right.classes), left.first, right.start);
     }) ?? false;
   }
 
@@ -19157,6 +19173,7 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
   ownFull?: number;
   hasExternalRange?: boolean;
   native?: HpsgSign;
+  scalarTemporal?: true;
   nativeConstraints?: NativeUtteranceConstraints;
   /** A foreign producer transports these exact receiving observations
    * without materializing a native sign or pretending to be an Utterance. */
@@ -20411,11 +20428,12 @@ function projectIndependentActions(input: HpsgActiveConstraint): UtteranceConstr
   return independentActionsObservation(active);
 }
 
-function independentActionsObservation(active: IndependentActionConstraint): UtteranceConstraint {
+function independentActionsObservation(active: IndependentActionConstraint | MarkedIndependentActionConstraint): UtteranceConstraint {
   // Each constructed Action group is one actual constituent. The producer
-  // proves exact directive/source closure; only its incoming coordinator
-  // and terminal relation can leave the outer scope open.
-  const closed = !active.incoming && !active.terminal;
+  // proves exact directive/source closure. An incoming coordinator, terminal
+  // relation or the marked source's leading implicit boundary keeps its
+  // outer scope open; that leading boundary is not an incoming coordinator.
+  const closed = active.kind === "independent-actions" && !active.incoming && !active.terminal;
   const acceptsMarker = active.site && active.amountFree && closed ? 4 : 0;
   const frontedPendingRight = active.preparation && closed ? UtteranceRole.BeforeIndependent : 0;
   return {
@@ -20512,13 +20530,129 @@ interface UtterancePendingScopedScalarsCurrent {
   readonly marker: UtteranceConjunctionCurrent;
 }
 
-/** A declared scalar without a Method has no selected Action or bound Dose.
- * Its native constructors retain all Site, Clock and Scope values; these three
- * procedure prechecks observe only whether the current scalar has a Dose. */
+/** Observations of the original receiver on one closed scalar Time. The
+ * current relation retains these fields, never a representative Sign. */
+interface ScalarTemporalReceivingRead {
+  readonly kind: "temporal-position";
+  readonly key: string;
+  readonly left: number;
+  readonly right: number;
+  readonly eventFragment: boolean;
+  readonly constraints: NativeUtteranceConstraints;
+  readonly position?: WeekdayPosition;
+}
+interface ScalarEmptyMarkerRead {
+  readonly kind: "empty-marker";
+  readonly key: "empty-marker";
+}
+type ScalarReceivingRead = ScalarTemporalReceivingRead | ScalarEmptyMarkerRead;
+
+function scalarTemporalReceivingAt(context: HpsgClauseContext, read: ScalarTemporalReceivingRead,
+  start: number): ScalarTemporalReceivingRead {
+  // This is the sole context-dependent role of a headless absolute Time.
+  // An empty marker changes the constituent boundary, not its selected Time.
+  const displaced = read.eventFragment && !!context.clinicalCache.displacedEventGaps?.has(start);
+  const right = (read.right & ~UtteranceRole.Juxtaposition) |
+    (displaced ? UtteranceRole.Juxtaposition : 0);
+  const constraints = read.constraints.juxtaposition === displaced ? read.constraints
+    : { ...read.constraints, juxtaposition: displaced };
+  const key = [read.left, right, Number(constraints.administration), Number(constraints.juxtaposition),
+    Number(constraints.terminalBody), constraints.acceptsMarker, Number(constraints.adjunct),
+    Number(constraints.terminal), constraints.frontedPendingRight, Number(read.eventFragment),
+    JSON.stringify(read.position)].join("|");
+  return { ...read, key, right, constraints };
+}
+
+function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgSign,
+  source: ScalarUnificationConstraint | GuardedScalarConstraint): ScalarReceivingRead | undefined {
+  if (source.kind !== "scalar-unification" || source.members || sign.selectedScheduleDaughters?.length) return;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  // The registered lexical rule gives relation, coordination and affirmative
+  // markers their own semantic fields. Only its genuinely empty reading is
+  // the identity daughter of this ordinary head-marker construction.
+  if (sign.type === "connector-sign" && onlyDefinedFields(head, []) && onlyDefinedFields(valence, []) &&
+      onlyDefinedFields(cont, ["clauseKind"]) && (!nonlocal || onlyDefinedFields(nonlocal, [])))
+    return { kind: "empty-marker", key: "empty-marker" };
+  if (!context || !head.schedule || !onlyDefinedFields(head, ["schedule"]) ||
+      !onlyDefinedFields(head.schedule, ["dayOfWeek", "timeOfDay", "when", "sourceRanges", "attachmentClass"]) ||
+      !onlyDefinedFields(valence, ["temporal"]) ||
+      !onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors"]) ||
+      !onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
+      cont.eventSyntax && cont.eventSyntax.kind !== "phrase" ||
+      cont.eventSelections?.some(event => event.representation !== "schedule") ||
+      valence.temporal?.eventAnchors?.some(anchor => !!anchor.onset) ||
+      nonlocal && !onlyDefinedFields(nonlocal, [])) return;
+  const relation = utteranceDaughterRelation(context);
+  const left = relation.left(sign), right = relation.right(sign);
+  if (typeof left !== "number" || typeof right !== "number") return;
+  const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
+  const constraints = actual.nativeConstraints;
+  const position = schedulePosition(sign.synsem);
+  if (!constraints || constraints.connective || !position ||
+      left !== UtteranceRole.BeforePhrase ||
+      (right & ~UtteranceRole.Juxtaposition) !== (UtteranceRole.AfterPhrase | constraints.acceptsMarker) ||
+      !constraints.adjunct) return;
+  const event = eventFragment(sign);
+  const displaced = event && !!context.clinicalCache.displacedEventGaps?.has(sign.span.start);
+  if (constraints.administration || constraints.terminalBody || constraints.terminal ||
+      constraints.frontedPendingRight || constraints.juxtaposition !== displaced) return;
+  return scalarTemporalReceivingAt(context, { kind: "temporal-position", key: "", left, right,
+    eventFragment: event, constraints, position }, sign.span.start);
+}
+
+function transferScalarReceiving(context: HpsgClauseContext | undefined,
+  source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
+  start: number): ScalarReceivingRead | undefined {
+  if (!context || source.kind !== "scalar-unification" ||
+      source.members || source.route || source.prn || source.cycle || source.preparationBinding) return;
+  if (source.type === "head-marker-phrase") {
+    if (left?.kind === "empty-marker" && right?.kind === "temporal-position")
+      return scalarTemporalReceivingAt(context, right, start);
+    if (right?.kind === "empty-marker" && left?.kind === "temporal-position")
+      return scalarTemporalReceivingAt(context, left, start);
+    return;
+  }
+  if (source.type !== "clause-sign" || left?.kind !== "temporal-position" ||
+      right?.kind !== "temporal-position") return;
+  const a = left.position, b = right.position;
+  // Independent Day and Time fields retain their own selected source rows.
+  // Adding a Day does not change a Clock or bare/selected Event predicate;
+  // neither daughter supplies an Action, Scope, relative onset or recipient.
+  // The original position equation therefore combines their fixed observations.
+  if (!a || !b || !(a.day && !a.time && b.time && !b.day ||
+      a.time && !a.day && b.day && !b.time)) return;
+  const position = positionUnion(a, b);
+  if (!position) return;
+  const acceptsMarker = left.constraints.acceptsMarker | right.constraints.acceptsMarker;
+  return scalarTemporalReceivingAt(context, { ...left, position,
+    left: left.left | right.left, right: left.right | right.right,
+    eventFragment: left.eventFragment || right.eventFragment,
+    constraints: { ...left.constraints, acceptsMarker } }, start);
+}
+
+function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  read: ScalarReceivingRead | undefined): UtteranceConstraint | null {
+  if (source.kind !== "scalar-unification" || read?.kind !== "temporal-position") return null;
+  return { key: "foreign-temporal:" + source.key + ":" + read.key,
+    members: 1, rankMode: 12, actionCount: 0, featureBound: source.features,
+    ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
+    nativeConstraints: read.constraints, nativeRoles: { left: read.left, right: read.right },
+    position: read.position, scalarTemporal: true };
+}
+
 interface UtteranceScalarSourceCurrent {
   readonly stage: "scalar-source";
   readonly source: ScalarUnificationConstraint | GuardedScalarConstraint;
   readonly memberRead: ProcedureMemberRead;
+  readonly receiving?: ScalarReceivingRead;
+}
+
+interface UtterancePendingTimeCurrent {
+  readonly stage: "pending-time";
+  readonly memberStart: number;
+  readonly body: UtteranceScalarSourceCurrent;
+  readonly marker: UtteranceConjunctionCurrent;
 }
 
 interface UtteranceScopePredicateCurrent {
@@ -20529,7 +20663,7 @@ interface UtteranceScopePredicateCurrent {
 export type UtteranceCurrent =
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceConjunctionCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
-  UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent;
+  UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent;
 
 interface UtteranceSourceQuery extends HpsgActiveConstraint {
   readonly stage: "independent-source";
@@ -20593,6 +20727,14 @@ interface UtteranceScalarSourceQuery extends HpsgActiveConstraint {
   readonly stage: "scalar-source";
   readonly source: ScalarUnificationConstraint | GuardedScalarConstraint;
   readonly memberFields: number;
+  readonly receiving?: ScalarReceivingRead;
+}
+
+interface UtterancePendingTimeQuery extends HpsgActiveConstraint {
+  readonly stage: "pending-time";
+  readonly memberStart: number;
+  readonly body: UtteranceScalarSourceQuery;
+  readonly marker: UtteranceConjunctionQuery;
 }
 
 interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
@@ -20603,7 +20745,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
 export type UtteranceCurrentConstraint =
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceConjunctionQuery | UtterancePendingScalarsQuery |
-  UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery;
+  UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery;
 
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
@@ -20615,17 +20757,23 @@ function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScal
   return source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose : 0;
 }
 
-function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number): UtteranceScalarSourceQuery {
-  return { stage: "scalar-source", source, memberFields,
-    key: "utterance-current-scalar-source:" + source.key + ":" + memberFields };
+function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number,
+  receiving?: ScalarReceivingRead): UtteranceScalarSourceQuery {
+  return { stage: "scalar-source", source, memberFields, receiving,
+    key: "utterance-current-scalar-source:" + source.key + ":" + memberFields +
+      (receiving ? ":" + receiving.key : "") };
 }
 
-function currentScalarSource(sign: HpsgSign): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
+/** A declared scalar without a Method has no selected Action or bound Dose.
+ * Its native constructors retain all Site, Clock and Scope values; these three
+ * procedure prechecks observe only whether the current scalar has a Dose. */
+function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
   const source = scalarScopeConstraint(sign);
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source };
-  if (!scalarProcedureSource(source)) return null;
-  return { stage: "scalar-source", source: source as ScalarUnificationConstraint | GuardedScalarConstraint,
-    memberRead: procedureMemberRead(sign.synsem) };
+  const scalar = scalarProcedureSource(source);
+  if (!scalar) return null;
+  return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem),
+    receiving: scalarReceivingRead(context, sign, scalar) };
 }
 
 function scalarQueryInput(input: UtteranceCurrentConstraint): boolean {
@@ -20772,6 +20920,30 @@ function pendingScopedScalarsQuery(
     key: "utterance-current-pending-scoped-scalars:" + marker.key + ":" + body.key };
 }
 
+function pendingTimeQuery(body: UtteranceScalarSourceQuery, marker: UtteranceConjunctionQuery,
+  memberStart: number): UtterancePendingTimeQuery {
+  return { stage: "pending-time", body, marker, memberStart,
+    key: "utterance-current-pending-time:" + marker.key + ":" + memberStart + ":" + body.key };
+}
+
+function extendPendingTimeSource(context: HpsgClauseContext | undefined,
+  producer: HpsgRestrictedProduction<HpsgClauseContext>,
+  left: Pick<UtteranceScalarSourceCurrent, "source" | "receiving">,
+  right: Pick<UtteranceScalarSourceCurrent, "source" | "receiving">,
+  start: number, split: number, end: number): UtteranceScalarSourceCurrent | undefined {
+  if (!context || left.receiving?.kind !== "temporal-position" || right.receiving?.kind !== "temporal-position" ||
+      left.source.kind !== "scalar-unification" || right.source.kind !== "scalar-unification" ||
+      right.source.type === "utterance-adjunct-phrase") return;
+  // composeAdjunct uses the original shared-adjunct unification operation
+  // for these closed Times: there is no selected conditional, Action, Site,
+  // Method or recipient override. Advance that same bound pure equation.
+  const source = scalarProcedureSource(producer.compose(context, left.source, right.source, start, split, end));
+  if (!source) return;
+  const receiving = transferScalarReceiving(context, source, left.receiving, right.receiving, start);
+  if (!receiving) return;
+  return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source) } };
+}
+
 function pendingSourceQuery(
   body: UtteranceSourceQuery, marker: UtteranceSequenceQuery
 ): UtterancePendingQuery {
@@ -20793,7 +20965,8 @@ function acceptsScalarScope(source: MarkedIndependentActionConstraint, eventsInh
  * scope or Amount refinement. */
 export function utteranceCurrentQuery(
   independentActions: HpsgRestrictedProduction<HpsgClauseContext>,
-  utteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
+  utteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>,
+  context: HpsgClauseContext
 ): HpsgCurrentDaughterQuery<UtteranceCurrent> {
   return {
     operation: procedureMemberInputs,
@@ -20815,6 +20988,13 @@ export function utteranceCurrentQuery(
           // original connective remains the source parameter; do not replace
           // the link with the structurally equal lexical observation.
           return { stage: "pending-member", body, marker: { ...marker, pending: value.pending } };
+        const temporal = selected.synsem.head.schedule && currentScalarSource(selected, context);
+        const conjunction = currentConjunctionMarker(connector);
+        if (temporal?.stage === "scalar-source" && temporal.receiving?.kind === "temporal-position" &&
+            conjunction && equalStructuredValues(value.pending, conjunction.pending) &&
+            connector.span.end === selected.span.start)
+          return { stage: "pending-time", body: temporal, memberStart: selected.span.start,
+            marker: { ...conjunction, pending: value.pending } };
       }
       const scalars = value && currentScalarMembers(sign, value);
       if (value && scalars) {
@@ -20839,10 +21019,10 @@ export function utteranceCurrentQuery(
       }
       if (scalarFields(sign) === ScalarField.Amount && administration(sign))
         return { stage: "scalar-amount", sign };
-      return currentSequenceMarker(sign) ?? currentImplicitThenMarker(sign) ?? currentConjunctionMarker(sign) ?? currentScalarSource(sign);
+      return currentSequenceMarker(sign) ?? currentImplicitThenMarker(sign) ?? currentConjunctionMarker(sign) ?? currentScalarSource(sign, context);
     },
     classify(current): UtteranceCurrentConstraint {
-      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields);
+      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving);
       if (current.stage === "scope-predicate")
         return { stage: "scope-predicate", source: current.source, key: "utterance-current-scope-predicate:" + current.source.key };
       if (current.stage === "scalar-amount" || current.stage === "scalar-members")
@@ -20864,6 +21044,9 @@ export function utteranceCurrentQuery(
       if (current.stage === "pending-scoped-scalars")
         return pendingScopedScalarsQuery(this.classify(current.body) as UtteranceScopedScalarsQuery,
           this.classify(current.marker) as UtteranceConjunctionQuery);
+      if (current.stage === "pending-time")
+        return pendingTimeQuery(this.classify(current.body) as UtteranceScalarSourceQuery,
+          this.classify(current.marker) as UtteranceConjunctionQuery, current.memberStart);
       if (current.stage === "pending-member") {
         const body = this.classify(current.body) as UtteranceSourceQuery;
         const marker = this.classify(current.marker) as UtteranceSequenceQuery;
@@ -20875,9 +21058,17 @@ export function utteranceCurrentQuery(
       return { stage: current.stage,
         key: prefix + span.start + ":" + span.end + ":" + range.start + ":" + range.end };
     },
-    compose(producer, active, leftInput, rightInput) {
+    compose(producer, active, leftInput, rightInput, start, split, end) {
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
       if (producer === utteranceProduction) {
+        if (left.stage === "conjunction-marker" && right.stage === "scalar-source" &&
+            right.receiving?.kind === "temporal-position" && isConstructedUtterance(active))
+          return pendingTimeQuery(right, left, split);
+        if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active)) {
+          const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
+          return body ? pendingTimeQuery(scalarSourceQuery(body.source, body.memberRead.fields, body.receiving),
+            left.marker, left.memberStart) : null;
+        }
         if (left.stage === "scalar-members" && right.stage === "pending-member" &&
             isConstructedUtterance(active))
           // Original join rejects at eventEllipsis: this predecessor has no
@@ -20919,7 +21110,9 @@ export function utteranceCurrentQuery(
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
         // its resulting Dose presence does not execute that producer again.
-        return scalarSourceQuery(scalar, scalarProcedureFields(scalar));
+        return scalarSourceQuery(scalar, scalarProcedureFields(scalar), transferScalarReceiving(context, scalar,
+          left.stage === "scalar-source" ? left.receiving : undefined,
+          right.stage === "scalar-source" ? right.receiving : undefined, start));
       if (left.stage === "implicit-then-marker" && right.stage === "independent-source") {
         const source = leadingImplicitActionConstraint(right.source);
         if (!source) return null;
@@ -20936,8 +21129,17 @@ export function utteranceCurrentQuery(
       // that Site object and owner. Only a right-owned Site can stay at tail.
       return independentSourceQuery(source, right.source.site && right.ownerAtTail, left.memberFields | right.memberFields);
     },
-    transfer(producer, active, left, right) {
+    transfer(producer, active, left, right, start, split, end) {
       if (producer === utteranceProduction) {
+        if (left.stage === "conjunction-marker" && right.stage === "scalar-source" &&
+            right.receiving?.kind === "temporal-position" && isConstructedUtterance(active))
+          // The original leading connective retains this one Time member;
+          // its current observation has no selected or inherited recipient.
+          return { stage: "pending-time", body: right, marker: left, memberStart: split };
+        if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active)) {
+          const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
+          return body ? { stage: "pending-time", body, marker: left.marker, memberStart: left.memberStart } : null;
+        }
         if ((left.stage === "scalar-amount" || left.stage === "scalar-members") &&
             right.stage === "pending-member" && isConstructedUtterance(active)) return undefined;
         if (left.stage === "sequence-marker" && right.stage === "independent-source" &&
@@ -20971,7 +21173,10 @@ export function utteranceCurrentQuery(
       }
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
-        return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar) } };
+        return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar) },
+          receiving: transferScalarReceiving(context, scalar,
+            left.stage === "scalar-source" ? left.receiving : undefined,
+            right.stage === "scalar-source" ? right.receiving : undefined, start) };
       if (producer === independentActions && left.stage === "implicit-then-marker" && right.stage === "independent-source") {
         const source = leadingImplicitActionConstraint(right.source);
         return source ? { stage: "marked-source", source, owner: right.owner, memberRead: right.memberRead,
@@ -20985,15 +21190,36 @@ export function utteranceCurrentQuery(
         owner: appendIndependentSiteOwnerViews(left.owner, right.owner)
       };
     },
-    project(producer, active, queryInput) {
+    project(producer, active, queryInput, start, end) {
       const query = queryInput as UtteranceCurrentConstraint;
-      if (producer === utteranceProduction && query.stage === "pending-member" && isConstructedUtterance(active))
-        // This is the proved one-member, explicit pending branch, with no
-        // closed dependency or selected output synsem. Later receiving
-        // edges must still advance this current view at their own stage.
-        return active;
-      if (producer !== independentActions || query.stage !== "independent-source" ||
-          (active as IndependentActionConstraint).kind !== "independent-actions" ||
+      if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key)
+        return projectScalarReceiving(query.source, query.receiving);
+      if (producer === utteranceProduction && query.stage === "pending-time" && isConstructedUtterance(active))
+        // The actual scalar source bounds the sole retained Time member,
+        // including its original nested shared-adjunct refinement.
+        return { ...active, featureBound: query.body.source.features };
+      if (producer === utteranceProduction && isConstructedUtterance(active)) {
+        const state = active as UtteranceConstraint;
+        if (query.stage === "pending-member")
+          // One unchanged native member retains the original source bound.
+          return { ...state, featureBound: query.body.source.features };
+        const scalars = query.stage === "scoped-scalars" ? query
+          : query.stage === "pending-scoped-scalars" ? query.body : undefined;
+        if (scalars) {
+          // The original feature counter reads at most Dose and clause kind
+          // per scalar, one instruction row and Action per selected Action,
+          // and the optional Site. Scalar members have disjoint positive
+          // token spans; Actions have disjoint positive character spans.
+          // Keep both proved extents: token adjacency alone does not prove
+          // disjoint scalar character spans. No count or live rank-provider
+          // receipt is added to the current I key.
+          const width = context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart;
+          return { ...state, featureBound: 2 * (end - start + width) + Number(scalars.site) };
+        }
+      }
+      if (producer !== independentActions ||
+          query.stage !== "independent-source" && query.stage !== "marked-source" ||
+          (active as IndependentActionConstraint | MarkedIndependentActionConstraint).kind !== query.source.kind ||
           query.source.key !== active.key || query.source.members < 2) return null;
       // This licenses the current source constituent only. The carrier must
       // also advance the query on its actual receiving producing edge and
@@ -21156,7 +21382,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (connective && (bc ? Boolean(bc.acceptsMarker & markerDomain(connective)) : !right.pending))
       return make(connective, left.identity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock),
-        b && connective.kind === "coordination" ? right.position : undefined);
+        (b || right.scalarTemporal) && connective.kind === "coordination" ? right.position : undefined);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
     if (rightComposed && right.pending && (leftAdministration || a && leadingProcedureOperand(a, right.pending, context))) {
@@ -21211,7 +21437,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const preservesDose = !adjunctHead?.method && !adjunctHead?.dose &&
       !adjunctActions && !adjunctValence?.instructionAmounts?.length;
     let position: WeekdayPosition | undefined;
-    if (leftComposed && b && left.position && right.position) {
+    if (leftComposed && (b || right.scalarTemporal) && left.position && right.position) {
       position = positionUnion(left.position, right.position);
       if (!position) return undefined;
     } else if (leftComposed && left.position && b?.type === "connector-sign" && adjunctHead && adjunctValence &&
@@ -21389,8 +21615,8 @@ export function utterancePhraseRule(
   const rule: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.utterance",
   admission: "join",
-  currentQuery() {
-    return independentActions && utteranceCurrentQuery(independentActions, rule.restricted!);
+  currentQuery(context) {
+    return independentActions && utteranceCurrentQuery(independentActions, rule.restricted!, context);
   },
   // Every branch requires a connector, an existing utterance, or an
   // administration daughter. Full closure, scope and pairing remain below.
@@ -21423,12 +21649,12 @@ export function utterancePhraseRule(
           UtteranceRole.BeforeConjunction | UtteranceRole.BeforeCalendar | UtteranceRole.BeforeSequence |
           UtteranceRole.LeadingChoice
       };
-      // Every constructed Action group has at least two Actions, no heads,
-      // and one receiving constituent. An unresolved treatment query does
-      // not enlarge these necessary immediate daughter roles.
+      // The same producer constructs Action groups and scalar Time phrases.
+      // Its current query supplies their actual receiving roles; this union
+      // only bounds the producer's possible immediate daughter roles.
       if (independentActions && producer === independentActions) return {
         left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent,
-        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | 4
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | 4 | 8 | 1 | 2 | UtteranceRole.Juxtaposition
       };
     },
     seed(context, left, right, acceptMother) {

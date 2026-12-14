@@ -56,9 +56,11 @@ function appendRowSpan(prior: TextRange | false | undefined, row: HpsgInstructio
 export function joinDisjointInstructionSources(
   left: HpsgInstructionFeature[], right: HpsgInstructionFeature[]
 ): HpsgInstructionFeature[] | undefined {
-  const first = foldPhaseRow(left, orderedRowSpans, appendRowSpan);
+  const first = foldPhaseRow(left, orderedRowSpans, appendRowSpan, (left, right) => left === false || right === false || left.end > right.start
+    ? false : { start: left.start, end: right.end });
   if (!first) return;
-  const second = foldPhaseRow(right, orderedRowSpans, appendRowSpan);
+  const second = foldPhaseRow(right, orderedRowSpans, appendRowSpan, (left, right) => left === false || right === false || left.end > right.start
+    ? false : { start: left.start, end: right.end });
   if (!second || first.end > second.start) return;
   const rows = left.concat(right);
   orderedRowSpans.set(rows, { start: first.start, end: second.end });

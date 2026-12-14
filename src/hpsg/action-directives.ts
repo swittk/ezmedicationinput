@@ -155,6 +155,9 @@ export function crossesPendingCalendar(
   left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource
 ): boolean {
   const a = nativeSourceMeaning(left);
+  // Sparse procedure leaves have only closed duration or Method/material
+  // directives, and their joins retain those same rows without a calendar slot.
+  if ("procedure" in a) return false;
   // The retained independent constructor excludes pendingCalendar directives.
   // Semantic native sources still execute the original calendar equation.
   if ("producing" in a) return false;
@@ -173,8 +176,10 @@ export function crossesPendingCalendar(
     if ("producing" in b) {
       let rows = pendingCalendarOwners.get(range);
       if (!rows) pendingCalendarOwners.set(range, rows = new WeakMap());
-      owned = foldPhaseRow(b.actions, rows,
-        (_prior, action) => ownsPendingCalendar(action, range) ? false : 1) === false;
+      const actions = "procedure" in b ? b.procedure.actions : b.actions;
+      owned = foldPhaseRow(actions, rows,
+        (_prior, action) => ownsPendingCalendar(action, range) ? false : 1,
+        (left, right) => left === false || right === false ? false : 1) === false;
     } else for (const action of b.valence.instructionActions ?? []) {
       if (ownsPendingCalendar(action, range)) { owned = true; break; }
     }

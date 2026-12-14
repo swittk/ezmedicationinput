@@ -305,7 +305,7 @@ function activityContinuation(context: HpsgClauseContext, starts: Daughters,
         return event.start === start && event.end === eventEnd && event.representation === "instruction" &&
           event.daughters.length === 1 && event.daughters[0] === daughter
           ? { matched: true, owner: event.owner } : prior ?? noBinding;
-      });
+      }, (left, right) => left.matched ? left : right);
       const owner = row?.owner;
       return owner && selectedActionOrigin(owner) === governor ? owner : undefined;
     }

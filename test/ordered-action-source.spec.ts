@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { orderedActionMembers, orderedOriginPosition, methodOwnerPosition,
   joinOrderedActionSources, materializeOrderedActionSource, hasOrderedActionOrigins,
   preserveSelectedActionOrigin, selectActionArguments } from "../src/hpsg/action-binding";
-import { JoinedVector, foldPhaseRow, phasePrefixes, type SourceVector } from "../src/hpsg/source-history";
+import { JoinedVector, JoinedCoverage, foldPhaseRow, phasePrefixes, type SourceVector } from "../src/hpsg/source-history";
 import { selectedActionScope } from "../src/hpsg/action-scope";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 
@@ -126,26 +126,27 @@ it.each([2, 4, 8, 16])("folds %s original Action owners without materializing jo
     visited.push(item);
     return { owners: (row?.owners ?? []).concat(item) };
   };
+  const compose = (left: Row, right: Row): Row => ({ owners: left.owners.concat(right.owners) });
   const root = joins[joins.length - 1];
-  const result = foldPhaseRow(root, rows, append)!;
+  const result = foldPhaseRow(root, rows, append, compose)!;
   expect(result.owners).toHaveLength(count);
   for (let i = 0; i < count; i++) expect(result.owners[i]).toBe(actions[i]);
   expect(visited).toEqual(actions.slice(0, count));
   visited.length = 0;
   for (let i = 0; i < joins.length; i++) {
-    const prefix = foldPhaseRow(joins[i], rows, append)!;
+    const prefix = foldPhaseRow(joins[i], rows, append, compose)!;
     expect(prefix.owners).toHaveLength(i + 2);
     for (let j = 0; j < prefix.owners.length; j++) expect(prefix.owners[j]).toBe(actions[j]);
   }
   expect(visited).toHaveLength(0);
-  // A right subtree's independent row starts from a different fold state.
+  // The original ordered row composes both cached branches without rereading either.
   const right = new JoinedVector([actions[count]], [actions[count + 1]]);
-  expect(foldPhaseRow(right, rows, append)!.owners).toEqual(actions.slice(count));
+  expect(foldPhaseRow(right, rows, append, compose)!.owners).toEqual(actions.slice(count));
   visited.length = 0;
   const extension = new JoinedVector(root, right);
-  const extended = foldPhaseRow(extension, rows, append)!;
+  const extended = foldPhaseRow(extension, rows, append, compose)!;
   expect(extended.owners).toEqual(actions);
-  expect(visited).toEqual(actions.slice(count));
+  expect(visited).toHaveLength(0);
   for (const joined of joins.concat(right, extension)) expect(joined.values).toBeUndefined();
 });
 
@@ -156,19 +157,21 @@ it("preserves zero, empty and failed phase folds without reading later owners", 
     visited.push(item);
     return item < 0 ? false : (row === false ? 0 : row ?? 0) + item;
   };
+  const compose = (left: number | false, right: number | false): number | false =>
+    left === false || right === false ? false : left + right;
   const empty = new JoinedVector<number>([], []);
-  expect(foldPhaseRow(empty, rows, append)).toBeUndefined();
+  expect(foldPhaseRow(empty, rows, append, compose)).toBeUndefined();
   expect(rows.has(empty)).toBe(false);
   const zero = [0];
-  expect(foldPhaseRow(zero, rows, append)).toBe(0);
+  expect(foldPhaseRow(zero, rows, append, compose)).toBe(0);
   visited.length = 0;
   const right = new JoinedVector([1], [-1, 99]);
   const root = new JoinedVector(zero, right);
-  expect(foldPhaseRow(root, rows, append)).toBe(false);
+  expect(foldPhaseRow(root, rows, append, compose)).toBe(false);
   expect(visited).toEqual([1, -1]);
   visited.length = 0;
   const extension = new JoinedVector(root, [100]);
-  expect(foldPhaseRow(extension, rows, append)).toBe(false);
+  expect(foldPhaseRow(extension, rows, append, compose)).toBe(false);
   expect(visited).toHaveLength(0);
   for (const source of [empty, right, root, extension]) expect(source.values).toBeUndefined();
 });
@@ -184,15 +187,42 @@ it("reuses certified array prefixes while keeping independent observation namesp
     visited.push(item);
     return { owners: (row?.owners ?? []).concat(item) };
   };
-  expect(foldPhaseRow(root, rows, append)!.owners).toEqual([first, second, oldTail]);
+  const compose = (left: Row, right: Row): Row => ({ owners: left.owners.concat(right.owners) });
+  expect(foldPhaseRow(root, rows, append, compose)!.owners).toEqual([first, second, oldTail]);
   const revised = [first, second, newTail];
   phasePrefixes.set(revised, prefix);
   visited.length = 0;
-  expect(foldPhaseRow(revised, rows, append)!.owners).toEqual(revised);
+  expect(foldPhaseRow(revised, rows, append, compose)!.owners).toEqual(revised);
   expect(visited).toEqual([newTail]);
   visited.length = 0;
-  expect(foldPhaseRow(root, new WeakMap<object, Row>(), append)!.owners).toEqual([first, second, oldTail]);
+  expect(foldPhaseRow(root, new WeakMap<object, Row>(), append, compose)!.owners).toEqual([first, second, oldTail]);
   expect(visited).toEqual([first, second, oldTail]);
   expect(prefix.values).toBeUndefined();
   expect(root.values).toBeUndefined();
+});
+
+it("folds authoritative published coverage without caching duplicate raw children", () => {
+  const source = new JoinedCoverage([0, 1], [1, 2]);
+  const published = source.values!;
+  expect(published).toEqual([0, 1, 2]);
+  expect(source.length).toBe(3);
+  const rows = new WeakMap<object, number>();
+  const visited: number[] = [];
+  const append = (row: number | undefined, item: number): number => {
+    visited.push(item);
+    return (row ?? 0) + item;
+  };
+  const compose = (left: number, right: number) => left + right;
+  expect(foldPhaseRow(source, rows, append, compose)).toBe(3);
+  expect(visited).toEqual(published);
+  expect(rows.get(published)).toBe(3);
+  visited.length = 0;
+  expect(foldPhaseRow(published, rows, append, compose)).toBe(3);
+  expect(visited).toHaveLength(0);
+  const extension = new JoinedCoverage(source, [3]);
+  expect(extension.values).toBeUndefined();
+  expect(foldPhaseRow(extension, rows, append, compose)).toBe(6);
+  expect(visited).toEqual([3]);
+  expect(source.values).toBe(published);
+  expect(extension.values).toBeUndefined();
 });

@@ -675,7 +675,7 @@ function independentEventInputs() {
   const right = UNIFY_ADJACENT.combine(context, marker, following.value)!;
   expect(right?.type).toBe("head-marker-phrase");
   const production = UNIFY_ADJACENT.restricted!;
-  const current = utteranceCurrentQuery(production, utterancePhraseRule(production).restricted!);
+  const current = utteranceCurrentQuery(production, utterancePhraseRule(production).restricted!, context);
   const bound = eventConstituentPhraseRule(() => current);
   const plan = compileDaughterPlan(bound, context);
   return { context, left: first.value, right, bound, plan, head: first.head, reference: first.reference };

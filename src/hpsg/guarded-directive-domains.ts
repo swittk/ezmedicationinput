@@ -449,7 +449,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     let rows = sourceOwners.get(owner);
     if (!rows) sourceOwners.set(owner, rows = new WeakMap());
     return foldPhaseRow("procedure" in meaning ? meaning.procedure.actions : meaning.actions, rows,
-      (first, frame) => first || (selectedActionOrigin(frame) === owner ? frame : 0)) || undefined;
+      (first, frame) => first || (selectedActionOrigin(frame) === owner ? frame : 0), (left, right) => left || right) || undefined;
   }
   function localDaughterClosed(sign: HpsgSign | NativeUnificationSource, port: Port,
     observe?: HpsgMotherAcceptance["observeLive"]): boolean {
@@ -486,7 +486,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     let rows = positions.get(argumentSource);
     if (!rows) positions.set(argumentSource, rows = new WeakMap());
     return foldPhaseRow("procedure" in meaning ? meaning.procedure.actions : meaning.actions, rows, (_row, frame) =>
-      frame !== actual && frame.span.start === argumentSource ? false : 1) !== false;
+      frame !== actual && frame.span.start === argumentSource ? false : 1, (left, right) => left === false || right === false ? false : 1) !== false;
   }
   // The Event's Activity may be a lexical nominal or an Action
   // with its own filled complement. Demand each actual source range
@@ -560,7 +560,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
             if (!rows) ownedSources.set(event, rows = new WeakMap());
             if (foldPhaseRow(selectedEvents, rows, (_row, selected) => selected.owner &&
                 selectedActionOrigin(selected.owner) === port.origin &&
-                selected.source.start === event.low && selected.source.end === event.high ? false : 1) !== false)
+                selected.source.start === event.low && selected.source.end === event.high ? false : 1, (left, right) => left === false || right === false ? false : 1) !== false)
               return false;
           }
           return true;
@@ -600,7 +600,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
             ? "procedure" in right ? right.procedure.events : right.events : right.cont.eventSelections;
           const count = selectedEvents?.length;
           if (count !== 1) return false;
-          const event = "producing" in right ? foldPhaseRow(selectedEvents!, sourceFirstEvents, (first, event) => first ?? event) :
+          const event = "producing" in right ? foldPhaseRow(selectedEvents!, sourceFirstEvents, (first, event) => first ?? event, (left, _right) => left) :
             right.cont.eventSelections![0];
           return event!.daughters.length === 1 && event!.daughters[0].nominal.actionSynsem === expected.argument;
         }

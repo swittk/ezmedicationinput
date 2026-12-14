@@ -19,7 +19,40 @@ describe("actual native current Site owner query", () => {
   const production = required(UNIFY_ADJACENT.restricted, "V9 descriptor");
   const utterance = utterancePhraseRule(production);
   const receiver = required(utterance.restricted, "Utterance descriptor");
-  const query = utteranceCurrentQuery(production, receiver);
+  const query = utteranceCurrentQuery(production, receiver, fixture.context);
+
+  function bounded(
+    currentQuery: ReturnType<typeof utteranceCurrentQuery>, active: HpsgActiveConstraint,
+    observation: HpsgActiveConstraint, sign: HpsgSign
+  ): number {
+    const projected = required(currentQuery.project(receiver, active, observation,
+      sign.span.start, sign.span.end), "original current receiving projection");
+    expect(projected).toMatchObject(active);
+    expect(projected.key).toBe(active.key);
+    expect(projected.countFreeKey).toBe(active.countFreeKey);
+    expect(projected).not.toHaveProperty("native");
+    const roles = required(receiver.daughterRoles, "original receiving roles");
+    expect(roles(projected)).toEqual(roles(active));
+    const featureBound = required(required(receiver.ranking, "original ranking").featureBound, "original feature bound");
+    const maximum = featureBound(projected);
+    expect(Number.isFinite(maximum)).toBe(true);
+    // Count the actual fields of this registered native family, independently
+    // of the source-extent bound. The native member and owner proofs remain
+    // in the assertions at each original construction below.
+    let features = 0;
+    for (const member of sign.synsem.cont.utterance!.members) {
+      const { head, valence, cont } = member.synsem;
+      expect(member.daughters).toBeUndefined();
+      expect(head.method).toBeUndefined();
+      expect(head.route).toBeUndefined();
+      expect(head.schedule).toBeUndefined();
+      expect(valence.site?.coordination).toBeUndefined();
+      features += Number(!!head.dose) + Number(!!cont.clauseKind) + Number(!!valence.site) +
+        (valence.instructions?.length ?? 0) + (valence.instructionActions?.length ?? 0);
+    }
+    expect(maximum).toBeGreaterThanOrEqual(features);
+    return maximum;
+  }
 
   function source(sign: HpsgSign): UtteranceSourceCurrent {
     const current = required(query.native(sign), "native query value");
@@ -132,6 +165,7 @@ describe("actual native current Site owner query", () => {
     // eventEllipsis rejection. These two original owner readings corroborate
     // that proof without fabricating a Sign or calling a full parser.
     const f = nativeIndependentOwnerReadings(true, true);
+    const query = utteranceCurrentQuery(production, receiver, f.context);
     const amount = required(f.amount, "closed scalar Amount"), marker = required(f.sequence, "sequence marker");
     const s = amount.synsem;
     expect(amount.type).toBe("dose-sign");
@@ -173,6 +207,7 @@ describe("actual native current Site owner query", () => {
 
   it("advances the actual own sequence-marker production and keeps exact body, tail, and marker references", () => {
     const f = nativeIndependentOwnerReadings(true), marker = required(f.sequence, "sequence marker");
+    const query = utteranceCurrentQuery(production, receiver, f.context);
     const markerCurrent = required(query.native(marker), "sequence current");
     const markerI = required(query.classify(markerCurrent), "sequence interface");
     const markerActive = required(receiver.classify(f.context, marker, 1), "marker active");
@@ -211,13 +246,14 @@ describe("actual native current Site owner query", () => {
       expect(transferred.body.owner.ownerAtTail).toBe(native.body.owner.ownerAtTail);
       expect(native.marker.sign).toBe(marker);
       expect(native.marker.pending).toBe(nativeMother.synsem.cont.utterance!.pending);
-      expect(query.project(receiver, active, pure, marker.span.start, arm.root.span.end)).toBe(active);
+      expect(bounded(query, active, pure, nativeMother)).toBe(native.body.source.features);
     }
   });
 
   it("carries native scalar coordinations into their exact headless receiver rejection", () => {
     const f = nativeIndependentOwnerReadings(true, true, false,
       "1 tablet and 2 tablets and 3 tablets and 4 tablets");
+    const query = utteranceCurrentQuery(production, receiver, f.context);
     const sequence = required(f.sequence, "original sequence");
     let identity = 1;
     function leaf(sign: HpsgSign) {
@@ -312,6 +348,7 @@ describe("actual native current Site owner query", () => {
 
   it("preserves the original positive treatment precheck for both current Site owners", () => {
     const f = nativeIndependentOwnerReadings(false, false, false, "1 tablet", " then apply 1 drop");
+    const query = utteranceCurrentQuery(production, receiver, f.context);
     const connector = required(connectorLexicalRule().match(f.context, f.bodyEnd)
       .find(sign => !!utteranceLink(sign)), "original application link");
     const link = required(utteranceLink(connector), "original selected link fields");
@@ -337,6 +374,7 @@ describe("actual native current Site owner query", () => {
 
   it("transports the current owner through original completed and pending scalar refinements", () => {
     const f = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets;");
+    const query = utteranceCurrentQuery(production, receiver, f.context);
     const first = required(f.amount, "first scalar");
     const and = required(connectorLexicalRule().match(f.context, first.span.end)
       .find(sign => sign.synsem.cont.coordinationMarker?.coordination === "conjunction"), "native AND");
@@ -377,7 +415,12 @@ describe("actual native current Site owner query", () => {
       expect(current.owner.tail).toBe(arm.root.synsem.valence.instructionActions![3]);
       expect(current.owner.ownerAtTail).toBe(arm.owner === 3);
       const markedI = required(query.classify(current), "marked source I");
-      expect(query.project(production, current.source, markedI, marked.span.start, marked.span.end)).toBeNull();
+      const projected = required(query.project(production, current.source, markedI,
+        marked.span.start, marked.span.end), "original marked source receiving observation");
+      expect(projected).not.toHaveProperty("native");
+      expect(query.project({}, current.source, markedI, marked.span.start, marked.span.end)).toBeNull();
+      expect(required(required(receiver.ranking, "original rank").featureBound, "feature bound")(projected))
+        .toBe(current.source.features);
 
       // The single Amount has no Utterance extension body. Actual native
       // coordination supplies the member on which this scope operates.
@@ -406,9 +449,16 @@ describe("actual native current Site owner query", () => {
       expect(nativeCurrent.owner.tail).toBe(current.owner.tail);
       expect(nativeCurrent.owner.ownerAtTail).toBe(current.owner.ownerAtTail);
       const markedActive = required(receiver.classify(f.context, marked, 4), "actual marked source active");
-      const active = required(receiver.compose(f.context, groupActive, markedActive,
-        group.span.start, marked.span.start, marked.span.end), "actual scoped group active");
+      expect(Reflect.get(projected, "nativeConstraints")).toEqual(Reflect.get(markedActive, "nativeConstraints"));
+      const roles = required(receiver.daughterRoles, "original daughter roles");
+      expect(roles(projected)).toEqual(roles(markedActive));
+      const nativeActive = required(receiver.compose(f.context, groupActive, markedActive,
+        group.span.start, marked.span.start, marked.span.end), "native scoped group control");
+      const active = required(receiver.compose(f.context, groupActive, projected,
+        group.span.start, marked.span.start, marked.span.end), "pure scoped group active");
       const nativeI = required(query.classify(nativeCurrent), "native returned scope I");
+      expect(required(query.compose(receiver, nativeActive, groupI, markedI,
+        group.span.start, marked.span.start, marked.span.end), "native receiving control I").key).toBe(nativeI.key);
       expect(required(query.compose(receiver, active, groupI, markedI,
         group.span.start, marked.span.start, marked.span.end), "pure scalar scope I").key).toBe(nativeI.key);
       const transferred = required(query.transfer(receiver, active, groupCurrent, current,
@@ -421,7 +471,8 @@ describe("actual native current Site owner query", () => {
       expect(transferred.memberRead.fields).toBe(procedureMemberRead(members[1].synsem).fields);
       expect(procedureMemberMode(transferred.memberRead, current.memberRead, links[0], true))
         .toBe(procedureMemberMode(members[1], { synsem: marked.synsem }, links[0], true));
-      expect(query.project(receiver, active, nativeI, group.span.start, marked.span.end)).toBeNull();
+      bounded(query, active, nativeI, mother);
+      expect(query.project({}, active, nativeI, group.span.start, marked.span.end)).toBeNull();
       const relation = members[1].synsem.cont.instructionRelations![0];
       expect(members[1].synsem.cont.instructionRelations).toHaveLength(1);
       expect(relation.from.administration).toBe(true);
@@ -433,7 +484,7 @@ describe("actual native current Site owner query", () => {
       // Its original marker survives that scope operation by reference.
       const pendingMother = required(utterance.combine(f.context, tail, marked), "native pending scalar refinement");
       const pendingNative = required(query.native(pendingMother), "actual refined pending current");
-      const pendingActive = required(receiver.compose(f.context, tailActive, markedActive,
+      const pendingActive = required(receiver.compose(f.context, tailActive, projected,
         tail.span.start, marked.span.start, marked.span.end), "refined pending active");
       if (pendingNative.stage !== "pending-scoped-scalars") throw new TypeError("Expected pending scalar scope");
       expect(pendingNative.marker.sign).toBe(and);
@@ -441,6 +492,7 @@ describe("actual native current Site owner query", () => {
       expect(pendingNative.body.owner.site).toBe(current.owner.site);
       expect(pendingNative.body.owner.tail).toBe(current.owner.tail);
       const pendingI = required(query.classify(pendingNative), "actual returned pending scope I");
+      const pendingBound = bounded(query, pendingActive, pendingI, pendingMother);
       expect(required(query.compose(receiver, pendingActive, tailI, markedI,
         tail.span.start, marked.span.start, marked.span.end), "pure pending scalar scope I").key).toBe(pendingI.key);
       const pendingTransfer = required(query.transfer(receiver, pendingActive, tailCurrent, current,
@@ -460,6 +512,7 @@ describe("actual native current Site owner query", () => {
         first.span.start, pendingMother.span.start, pendingMother.span.end)).toBe(pendingNative.body);
       expect(required(query.classify(required(query.native(joined), "native refined join current")),
         "native refined join I").key).toBe(nativeI.key);
+      expect(bounded(query, joinedActive, nativeI, joined)).toBeGreaterThan(pendingBound);
       const joinedMembers = joined.synsem.cont.utterance!.members;
       expect(joinedMembers[0].synsem).toBe(first.synsem);
       expect(joinedMembers[1].synsem).toBe(pendingMother.synsem.cont.utterance!.members[0].synsem);
@@ -468,6 +521,7 @@ describe("actual native current Site owner query", () => {
 
   it("retains an already refined group when an earlier AND and scalar close around it", () => {
     const f = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets and 3 tablets;");
+    const query = utteranceCurrentQuery(production, receiver, f.context);
     const amountAt = (start: number) => required(doseLexicalRule().match(f.context, start)
       .find(sign => !!sign.synsem.head.dose?.unit), "native scalar");
     const andAt = (start: number) => required(connectorLexicalRule().match(f.context, start)
@@ -550,6 +604,7 @@ describe("actual native current Site owner query", () => {
       const scopedCurrent = required(query.native(scoped), "scoped inner current");
       if (scopedCurrent.stage !== "scoped-scalars") throw new TypeError("Expected scoped inner group");
       const scopedI = required(query.classify(scopedCurrent), "scoped inner I");
+      const scopedBound = bounded(query, scopedActive, scopedI, scoped);
 
       const pending = required(utterance.combine(f.context, leading, scoped), "native leading AND scope");
       const pendingCurrent = required(query.native(pending), "native leading AND current");
@@ -557,6 +612,8 @@ describe("actual native current Site owner query", () => {
       const pendingActive = required(receiver.compose(f.context, leadingActive, scopedActive,
         leading.span.start, scoped.span.start, scoped.span.end), "pending scoped active");
       const pendingI = required(query.classify(pendingCurrent), "pending scoped I");
+      const pendingBound = bounded(query, pendingActive, pendingI, pending);
+      expect(pendingBound).toBeGreaterThan(scopedBound);
       expect(required(query.compose(receiver, pendingActive, leadingI, scopedI,
         leading.span.start, scoped.span.start, scoped.span.end), "leading AND equation").key).toBe(pendingI.key);
       const transfer = required(query.transfer(receiver, pendingActive, leadingCurrent, scopedCurrent,
@@ -581,6 +638,7 @@ describe("actual native current Site owner query", () => {
       const completedActive = required(receiver.compose(f.context, firstActive, pendingActive,
         first.span.start, pending.span.start, pending.span.end), "completed outer active");
       const completedI = required(query.classify(completedCurrent), "native completed outer I");
+      expect(bounded(query, completedActive, completedI, completed)).toBeGreaterThan(pendingBound);
       expect(required(query.compose(receiver, completedActive, firstI, pendingI,
         first.span.start, pending.span.start, pending.span.end), "outer join equation").key).toBe(completedI.key);
       expect(query.transfer(receiver, completedActive, firstCurrent, pendingCurrent,

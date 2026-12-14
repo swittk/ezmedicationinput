@@ -23,7 +23,7 @@ it("excludes the actual pending Utterance from its adjacent native Event receive
   const marker = required(f.sequence, "sequence marker"), head = required(f.eventHead, "Event head");
   const source = required(UNIFY_ADJACENT.restricted, "original independent producer");
   const utterance = utterancePhraseRule(source), receiver = required(utterance.restricted, "original Utterance producer");
-  const current = utteranceCurrentQuery(source, receiver);
+  const current = utteranceCurrentQuery(source, receiver, f.context);
   const event = eventConstituentPhraseRule(() => current);
   const plan = compileDaughterPlan(event, f.context), query = required(plan.currentQuery, "Event current query");
   expect(plan.constraint).toBeUndefined();

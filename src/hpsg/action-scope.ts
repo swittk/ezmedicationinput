@@ -1,5 +1,6 @@
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
-import { JoinedCoverage, JoinedVector, SourceCursor, nativeSourceMeaning } from "./source-history";
+import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast } from "./source-history";
+import type { ProcedureSequenceSource } from "./procedure-sequence-source";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
@@ -23,7 +24,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { originOwnsSourceRange, refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -1595,6 +1596,48 @@ interface TreatmentSiteSelection {
   application?: AdviceFrame;
 }
 
+const procedureMethodOwners = new WeakMap<TextRange, WeakMap<object, AdviceFrame | false>>();
+const continuingTreatmentRows = new WeakMap<AdviceFrame, WeakMap<object, number | false>>();
+
+function continuingTreatmentAction(action: AdviceFrame, origin: AdviceFrame): 0 | 1 | false {
+  if (selectedActionOrigin(action) === origin) return 0;
+  if (action.predicate.semanticClass !== "cleanse" || action.polarity === AdvicePolarity.Negate) return false;
+  for (const argument of action.args)
+    if (argument.role === AdviceArgumentRole.Site ||
+        argument.role === AdviceArgumentRole.Amount && argument.quantity) return false;
+  return 1;
+}
+
+
+/** The declaration retains ordered, disjoint Action origins. Descend only
+ * into the source branch containing the first Method range, then apply the
+ * original ownership predicate. A new first Method never visits its retained
+ * suffix; an unchanged range reuses its already observed source branch. */
+function firstProcedureMethodOwner(source: ProcedureSequenceSource): AdviceFrame | undefined {
+  const range = source.method?.firstRange;
+  if (!range) return;
+  let rows = procedureMethodOwners.get(range);
+  if (!rows) procedureMethodOwners.set(range, rows = new WeakMap());
+  const pending: object[] = [];
+  let node = source.actions, owner: AdviceFrame | false = false;
+  for (;;) {
+    const prior = rows.get(node);
+    if (prior !== undefined) { owner = prior; break; }
+    pending.push(node);
+    if (node instanceof JoinedVector) {
+      const last = sourceLast(node.left);
+      node = !last || range.start >= selectedActionOrigin(last).span.end ? node.right : node.left;
+      continue;
+    }
+    for (const action of node) {
+      if (originOwnsSourceRange(selectedActionOrigin(action), range)) { owner = action; break; }
+    }
+    break;
+  }
+  for (const branch of pending) rows.set(branch, owner);
+  return owner || undefined;
+}
+
 /** The native constructor and its admission observer read the same actual
  * source operands. A retained source supplies its certified closed fields,
  * not an array-shaped substitute Sign. */
@@ -1604,15 +1647,19 @@ function selectedTreatmentSiteDaughters(
 ): TreatmentSiteSelection | undefined {
   const leftMeaning = "synsem" in left ? leftSynsem ?? left.synsem : nativeSourceMeaning(left);
   const rightMeaning = "synsem" in right ? rightSynsem ?? right.synsem : nativeSourceMeaning(right);
+  // The sparse procedure declaration has no treatment Site. It can still be
+  // the actual right continuation of a Site carried by the other daughter.
+  if ("procedure" in leftMeaning) return;
   const a = "producing" in leftMeaning ? undefined : leftMeaning;
-  const b = "producing" in rightMeaning ? undefined : rightMeaning;
+  const b = "valence" in rightMeaning ? rightMeaning : undefined;
   const l = "producing" in leftMeaning ? leftMeaning : undefined;
-  const r = "producing" in rightMeaning ? rightMeaning : undefined;
+  const r = "actions" in rightMeaning ? rightMeaning : undefined;
+  const procedure = "procedure" in rightMeaning ? rightMeaning : undefined;
   const site = a ? a.valence.site : l!.site;
-  const rightSite = b ? b.valence.site : r!.site;
-  const method = b ? b.head.method : r!.head.method;
+  const rightSite = b ? b.valence.site : r?.site;
+  const method = b ? b.head.method : procedure ? procedure.procedure.method?.fields : r!.head.method;
   const leftActions = a ? a.valence.instructionActions : l!.actions;
-  const rightActions = b ? b.valence.instructionActions : r!.actions;
+  const rightActions = b ? b.valence.instructionActions : procedure ? procedure.procedure.actions : r!.actions;
   if (left.span.end !== right.span.start || !site?.treatmentLocus || !site.actionOwner ||
       site.administrationOwner || rightSite ||
       a?.nonlocal?.scopeRequirements?.length || a?.cont.scopeClosed) return;
@@ -1630,25 +1677,32 @@ function selectedTreatmentSiteDaughters(
   }
   if (!method?.applicationVerb || !method.sourceRange) {
     if (!rightActions?.length) return;
+    if (!collect && "producing" in rightMeaning) {
+      let rows = continuingTreatmentRows.get(origin);
+      if (!rows) continuingTreatmentRows.set(origin, rows = new WeakMap());
+      const count = foldPhaseRow(rightActions, rows, (prior, action) => {
+        const step = continuingTreatmentAction(action, origin);
+        return step === false ? false : (prior || 0) + step;
+      }, (left, right) => left === false || right === false ? false : left + right);
+      return count ? { continuing: undefined } : undefined;
+    }
     const continuing = collect ? [] as AdviceFrame[] : undefined;
     const array = rightActions instanceof JoinedVector ? undefined : rightActions;
     const reader = array ? undefined : new SourceCursor(rightActions);
     let count = 0;
     for (let i = 0; i < rightActions.length; i++) {
       const action = array ? array[i] : reader!.next()!;
-      if (selectedActionOrigin(action) === origin) continue;
-      if (action.predicate.semanticClass !== "cleanse" || action.polarity === AdvicePolarity.Negate)
-        return;
-      for (const argument of action.args)
-        if (argument.role === AdviceArgumentRole.Site ||
-            argument.role === AdviceArgumentRole.Amount && argument.quantity) return;
+      const step = continuingTreatmentAction(action, origin);
+      if (step === false) return;
+      if (!step) continue;
       count++;
       if (continuing) continuing.push(action);
     }
     return count ? { continuing } : undefined;
   }
   let application: AdviceFrame | undefined;
-  if (rightActions) {
+  if (procedure) application = firstProcedureMethodOwner(procedure.procedure);
+  else if (rightActions) {
     const array = rightActions instanceof JoinedVector ? undefined : rightActions;
     const reader = array ? undefined : new SourceCursor(rightActions);
     for (let i = 0; i < rightActions.length; i++) {
@@ -1671,8 +1725,9 @@ function selectedTreatmentSiteDaughters(
       if (head === origin || action.span.start < origin.span.end ||
           site.preparationHeads?.some(prior => selectedActionOrigin(prior) === head)) continue;
       const link = a!.cont.coordinationMarker ?? b?.cont.coordinationMarker ?? r?.incoming;
-      const sequence = a!.cont.instructionRelationMarkers ?? b?.cont.instructionRelationMarkers ?? r?.terminal;
-      const rightSchedule = b ? b.head.schedule : r!.head.schedule;
+      const sequence = a!.cont.instructionRelationMarkers ?? b?.cont.instructionRelationMarkers ??
+        r?.terminal ?? procedure?.terminal;
+      const rightSchedule = b ? b.head.schedule : procedure ? procedure.procedure.head?.schedule : r!.head.schedule;
       if (!(link?.coordination === "conjunction" && !link.implicit ||
             !link && sequence?.length === 1 && sequence[0].kind === AdviceRelation.Then && !sequence[0].implicit) ||
           origin.modality || application.modality || a!.head.dose || a!.head.schedule ||

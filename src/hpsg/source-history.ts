@@ -95,68 +95,64 @@ export function phaseArray<T>(source: JoinedVector<T>): T[] {
   return items;
 }
 
-// Fold each certified prefix once per observational namespace. The first
-// query can be a long root, so also retain its still-unobserved ancestors.
-// A failed necessary predicate remains false for every extension.
+// Retain each actual immutable branch once per observational namespace.
+// append and compose implement the same ordered fold. Empty branches are
+// identities; false retains the original absorbing necessary-predicate result.
 export function foldPhaseRow<T, R extends object | number | false>(
-  input: PhaseList<T>, rows: WeakMap<object, R>, append: (row: R | undefined, item: T) => R
+  input: PhaseList<T>, rows: WeakMap<object, R>, append: (row: R | undefined, item: T) => R,
+  compose: (left: R, right: R) => R
 ): R | undefined {
-  const known = rows.get(input);
-  if (known !== undefined) return known;
-  if (input instanceof JoinedVector) {
-    // Only a left prefix shares this fold's initial state. A cached row for
-    // a right subtree cannot replace appending its items after that prefix.
-    const pending: JoinedVector<T>[] = [];
-    let prefix: SourceVector<T> = input;
-    let row: R | undefined;
-    for (;;) {
-      row = rows.get(prefix) ??
-        (!Array.isArray(prefix) && prefix.values ? rows.get(prefix.values) : undefined);
-      if (row !== undefined || Array.isArray(prefix)) break;
-      pending.push(prefix);
-      prefix = prefix.left;
+  if (!input.length) return;
+  const work: PhaseList<T>[] = [input];
+  while (work.length) {
+    const source = work[work.length - 1];
+    let row = rows.get(source) ??
+      (source instanceof JoinedVector && source.values ? rows.get(source.values) : undefined);
+    if (row === undefined && source instanceof JoinedVector && source.values) {
+      // A published coverage may be a union, not raw child concatenation.
+      work.push(source.values);
+      continue;
     }
-    const work: SourceVector<T>[] = row === undefined ? [prefix] : [];
-    for (;;) {
-      while (row !== false && work.length) {
-        const source = work.pop()!;
-        if (!Array.isArray(source) && !source.values) {
-          work.push(source.right, source.left);
+    if (row === undefined && source instanceof JoinedVector) {
+      const left = rows.get(source.left) ??
+        (source.left instanceof JoinedVector && source.left.values ? rows.get(source.left.values) : undefined);
+      if (source.left.length && left === undefined) {
+        work.push(source.left);
+        continue;
+      }
+      if (left === false) row = left;
+      else {
+        const right = rows.get(source.right) ??
+          (source.right instanceof JoinedVector && source.right.values ? rows.get(source.right.values) : undefined);
+        if (source.right.length && right === undefined) {
+          work.push(source.right);
           continue;
         }
-        const values = Array.isArray(source) ? source : source.values!;
-        for (const item of values) {
-          if (row === false) break;
-          row = append(row, item);
-        }
+        row = left === undefined ? right : right === undefined ? left : compose(left, right);
       }
-      if (row !== undefined) {
-        rows.set(prefix, row);
-        if (!Array.isArray(prefix) && prefix.values) rows.set(prefix.values, row);
+    } else if (row === undefined) {
+      const list = source as readonly T[];
+      let prefix = phasePrefixes.get(list);
+      let pending: SourceVector<unknown>[] | undefined;
+      let index = 0;
+      while (prefix?.length) {
+        row = rows.get(prefix) ?? (!Array.isArray(prefix) && prefix.values ? rows.get(prefix.values) : undefined);
+        if (row !== undefined) { index = prefix.length; break; }
+        (pending ??= []).push(prefix);
+        prefix = Array.isArray(prefix) ? undefined : prefix.left;
       }
-      if (!pending.length) return row;
-      const parent = pending.pop()!;
-      prefix = parent;
-      if (row !== false) work.push(parent.right);
+      for (; row !== false && index < list.length; index++) {
+        row = append(row, list[index]);
+        if (pending?.length && pending[pending.length - 1].length === index + 1) rows.set(pending.pop()!, row);
+      }
     }
+    if (row !== undefined) {
+      rows.set(source, row);
+      if (source instanceof JoinedVector && source.values) rows.set(source.values, row);
+    }
+    work.pop();
   }
-  const list = input;
-  let row: R | undefined;
-  let prefix = phasePrefixes.get(list);
-  let pending: SourceVector<unknown>[] | undefined;
-  let index = 0;
-  while (prefix?.length) {
-    row = rows.get(prefix) ?? (!Array.isArray(prefix) && prefix.values ? rows.get(prefix.values) : undefined);
-    if (row !== undefined) { index = prefix.length; break; }
-    (pending ??= []).push(prefix);
-    prefix = Array.isArray(prefix) ? undefined : prefix.left;
-  }
-  for (; row !== false && index < list.length; index++) {
-    row = append(row, list[index]);
-    if (pending?.length && pending[pending.length - 1].length === index + 1) rows.set(pending.pop()!, row);
-  }
-  if (row !== undefined) rows.set(list, row);
-  return row;
+  return rows.get(input);
 }
 
 export function isStrictlyAscending(indices: readonly number[]): boolean {

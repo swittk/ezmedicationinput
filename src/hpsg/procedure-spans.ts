@@ -858,7 +858,8 @@ function closedRunSource(source: ProcedureOperand, table: SelectedProcedureRuns)
       if (argument.span.end > end) end = argument.span.end;
     }
     return { start, end };
-  });
+  }, (left, right) => left === false || right === false ? false :
+    { start: Math.min(left.start, right.start), end: Math.max(left.end, right.end) });
   // An old right overhang can become contained by a later mother. Retain
   // the actual extrema, never a failed Boolean for an earlier extent.
   if (!bounds || bounds.start < meaning.firstToken.sourceStart || bounds.end > meaning.lastToken.sourceEnd) return false;
@@ -867,7 +868,7 @@ function closedRunSource(source: ProcedureOperand, table: SelectedProcedureRuns)
     if (!owner || !event.arguments?.length) return false;
     for (const argument of event.arguments) if (owner.args.indexOf(argument) < 0) return false;
     return 1;
-  });
+  }, (left, right) => left === false || right === false ? false : 1);
   // Actual retained Events have no timing and keep their original current
   // owner in the Action source; membership above is the remaining native read.
   return events !== false;
