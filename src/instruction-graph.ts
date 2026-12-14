@@ -5923,7 +5923,10 @@ function composeInstructionNodes(
         ? selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
           coordinationConnectorKind(graph.sourceText.slice(left.span.end, right.span.start)) : undefined;
       const coordinated = connector === "disjunction" ||
-        connector === "conjunction" && previous.warning && nextNode.warning;
+        // Positive cautions can share a lead. Separate prohibitions
+        // retain their own condition on each negative action.
+        connector === "conjunction" && left.force === AdviceForce.Caution && right.force === AdviceForce.Caution &&
+          left.polarity !== AdvicePolarity.Negate && right.polarity !== AdvicePolarity.Negate;
       if ((!edge || edge.kind === AdviceRelation.Then) &&
           sameInstructionConditionScope(previous.emittedGuard, node.conditionRelation, coordinated)) {
         nextNode.sharedGuardContinuation = true;
