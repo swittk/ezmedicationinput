@@ -127,7 +127,7 @@ import {
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance
 } from "./utterance";
 
-const EVENT_CONSTITUENT_PHRASE_RULE = eventConstituentPhraseRule(
+export const EVENT_CONSTITUENT_PHRASE_RULE = eventConstituentPhraseRule(
   () => utteranceCurrentQuery(UNIFY_ADJACENT.restricted!, UTTERANCE_RULE.restricted!)
 );
 

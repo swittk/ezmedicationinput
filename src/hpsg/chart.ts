@@ -7,7 +7,7 @@ import type { ForestRankEnvelope, HpsgUnpackBound, ConstraintPairAdmission } fro
 import { DaughterDemand, type DaughterFactors, type DeferredLeaves } from "./daughter-demand";
 import { compileDaughterPlan, requireDaughterDeclaration, daughterAlternatives, type DaughterFactor, DaughterRelationIndex, retireDaughter } from "./daughter-relation";
 import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
-import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions } from "./constraint-forest";
+import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions, type ForestOrdinaryRequest, type ForestSourceReader } from "./constraint-forest";
 import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { codingEquivalent } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstructionCondition } from "../types";
@@ -2244,7 +2244,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   nativeRoots?: readonly number[],
   retain?: (winner: HpsgSign | undefined, extend: (nativeOnly?: boolean) => boolean,
     through: () => number, replaceBlocked?: DeferredLeaves["replaceBlocked"]) => void,
-  currentPair?: ConstraintPairAdmission<TContext>
+  currentPair?: ConstraintPairAdmission<TContext>,
+  receiver?: (forest: ReturnType<typeof constraintForest<TContext>>) => void
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   let visited: HpsgSign[] = [];
@@ -2367,6 +2368,10 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     : constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
       currentAdmits, deferred, relations, envelope, deductions, currentPair);
   if (deductions) deductions.graph = forest;
+  if (receiver) {
+    receiver(forest);
+    return { signs };
+  }
   let sourceUpper: number | undefined;
   const dominatesFrom = (best: HpsgSign | undefined, upper: HpsgUnpackBound) => {
     if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||
@@ -3060,6 +3065,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // Read a start boundary only when requested. Subsequent requests
   // consume only its new entries, preserving exact span and rule type.
   type Retrieval = DaughterRetrieval<TContext>;
+  type OrdinaryRequest = ForestOrdinaryRequest<TContext> & { readonly retrieval: Retrieval };
+  let ordinaryRequests: OrdinaryRequest[] | undefined;
+  let ordinaryRequested: WeakMap<ChartEntry, Map<Retrieval, Set<number>>> | undefined;
+  let ordinaryReader: ForestSourceReader | undefined;
+  let ordinarySourceThrough = -1, ordinaryRequestThrough = 0;
+  let ordinaryIssuance: ResolverIssuance | undefined, ordinaryTurn = -1;
+
   type Selection = { through: number; ends: Map<number, ChartEntry[]> };
   const selectedPostings = new Map<Retrieval, Map<number, Selection>>();
   function earlierDaughters(item: Retrieval, start: number, end: number, before: number) {
@@ -4415,11 +4427,69 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     index.select(currentSign, neighborsOnLeft, entries, select);
   }
 
+  function startOrdinary(forest: ReturnType<typeof constraintForest<TContext>>): void {
+    ordinarySourceThrough = agenda.length;
+    ordinaryRequestThrough = ordinaryRequests!.length;
+    ordinaryTurn = agendaCursor;
+    ordinaryIssuance = { after: lastOrder, serial: 0, witnesses: new WeakMap() };
+    ordinaryReader = forest.ordinary(ordinaryRequests!, (request, source) => {
+      if (!request.live()) return;
+      const created = orders.get(source)!.created;
+      if (!ordinaryIssuance!.after || compareAgendaOrder(created, ordinaryIssuance!.after) > 0)
+        ordinaryIssuance = { after: created, serial: 0, witnesses: ordinaryIssuance!.witnesses };
+      const left = request.neighborsOnLeft ? source : request.current;
+      const right = request.neighborsOnLeft ? request.current : source;
+      offer(request.retrieval, left, right, ordinaryIssuance);
+    });
+  }
+
+  let hasOrdinaryReceivers = false;
+  if (stagedRules.size) for (const item of daughterRetrievals) {
+    if (!stagedRules.has(item.rule) && forestRelations?.get(item.rule)?.currentQuery) {
+      hasOrdinaryReceivers = true;
+      break;
+    }
+  }
+
+  function requestOrdinary(retrieval: Retrieval, current: ChartEntry, currentSign: HpsgSign,
+    neighborsOnLeft: boolean, boundary: number): void {
+    const plan = forestRelations?.get(retrieval.rule);
+    if (!plan?.currentQuery || stagedRules.has(retrieval.rule)) return;
+    indexFor(retrieval);
+    const side = (neighborsOnLeft ? retrieval.rhs : retrieval.lhs)!;
+    const own = neighborsOnLeft ? retrieval.byStart[currentSign.span.start] : retrieval.byEnd[currentSign.span.end];
+    if (own) side.publish(own);
+    const state = side.state(current);
+    if (state?.current() !== current) return;
+    let entry = ordinaryRequested?.get(current);
+    if (!entry) (ordinaryRequested ??= new WeakMap()).set(current, entry = new Map());
+    let requested = entry.get(retrieval);
+    if (!requested) entry.set(retrieval, requested = new Set());
+    const key = boundary * 2 + (neighborsOnLeft ? 1 : 0);
+    if (requested.has(key)) return;
+    requested.add(key);
+    (ordinaryRequests ??= []).push({
+      rule: retrieval.rule, plan, retrieval, current: currentSign, neighborsOnLeft, boundary,
+      live: () => current.sign === currentSign && current.slot >= 0 && state.current() === current
+    });
+  }
+
   const combinePosted = (
     current: ChartEntry, currentSign: HpsgSign, neighborsOnLeft: boolean, across?: number
   ) => {
     const boundary = across ?? (neighborsOnLeft ? currentSign.span.start : currentSign.span.end);
     const row = neighborsOnLeft ? byEnd[boundary] : byStart[boundary];
+    // A deferred original source has no concrete Sign in this row yet.
+    // Publish only this actual matching head's receiving demand first.
+    const relevant = row?.length || hasOrdinaryReceivers
+      ? matchingDaughterRules(currentSign, neighborsOnLeft ? "right" : "left") : [];
+    if (hasOrdinaryReceivers) for (const retrieval of relevant) {
+      if (!!retrieval.rule.acrossUnparsed !== (across !== undefined)) continue;
+      const requiredType = neighborsOnLeft ? retrieval.rule.right : retrieval.rule.left;
+      const requiredKey = neighborsOnLeft ? retrieval.right : retrieval.left;
+      if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
+      requestOrdinary(retrieval, current, currentSign, neighborsOnLeft, boundary);
+    }
     if (!row?.length) return;
     // FIFO visits of live entries see nondecreasing agenda lengths.
     // If even the oldest visit saw this daughter and the newest entry
@@ -4429,7 +4499,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (!pending && row[row.length - 1].agendaIndex < current.agendaIndex &&
         (neighborsOnLeft ? row[0].rightVisitedUntil : row[0].leftVisitedUntil) > current.agendaIndex) return;
     const cursors: DaughterCursor<TContext>[] = [];
-    const relevant = matchingDaughterRules(currentSign, neighborsOnLeft ? "right" : "left");
     for (let i = 0; i < relevant.length; i++) {
       const retrieval = relevant[i];
       if (!!retrieval.rule.acrossUnparsed !== (across !== undefined)) continue;
@@ -4609,6 +4678,29 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   let resolving = resolve, releasedProduct = false, broadened = false;
   for (;;) {
+    // An ordinary head opens its original source cut only after its native
+    // visit. Continue that cut on the same Work frontier between chart turns.
+    if (!ordinaryReader && agendaCursor === agenda.length && ordinaryRequests?.length &&
+        (ordinarySourceThrough !== agenda.length || ordinaryRequestThrough !== ordinaryRequests.length))
+      selectBest(verifiedDomains ?? domains, false, undefined, limit, undefined, startOrdinary);
+    if (ordinaryReader) {
+      const next = ordinaryReader.peek();
+      if (!next) {
+        ordinaryReader.close();
+        ordinaryReader = undefined;
+        ordinaryIssuance = undefined;
+      } else {
+        const queued = agenda[agendaCursor]?.sign;
+        if (!queued || compareAgendaOrder(next, orders.get(queued)!.created) <= 0) {
+          if (ordinaryTurn !== agendaCursor) {
+            ordinaryTurn = agendaCursor;
+            ordinaryIssuance = { after: lastOrder, serial: 0, witnesses: new WeakMap() };
+          }
+          ordinaryReader.take();
+          continue;
+        }
+      }
+    }
     // A previously hidden arrival whose last earlier witness just died
     // gets a fresh visit. Keep original tickets and their limits frozen.
     if (agendaCursor === agenda.length && renewals?.size) {
@@ -4634,7 +4726,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (agendaCursor === agenda.length && !resolving &&
         !held.size && !validating) {
       const result = selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
-      if (releaseDaughters(result.best)) continue;
+      if (agendaCursor < agenda.length || releaseDaughters(result.best)) continue;
       return result;
     }
     if (agendaCursor === agenda.length) {
@@ -4708,7 +4800,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         if (result.best && closedRoot(result.best, limit) && (!sections || sections.owns(result.best))) {
           // Connectivity settles exterior paths. A signed argument on
           // this path may still open a competing derivation.
-          if (releaseDaughters(result.best)) continue;
+          if (agendaCursor < agenda.length || releaseDaughters(result.best)) continue;
           return result;
         }
       }
@@ -4865,7 +4957,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         if (complete) result = selectBest(verifiedDomains);
         else if (agendaCursor !== agenda.length) continue;
       }
-      if (result && !releaseDaughters(result.best)) return result;
+      if (result && agendaCursor === agenda.length && !releaseDaughters(result.best)) return result;
       continue;
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;
@@ -4945,7 +5037,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
 
 
   function selectBest(sections?: typeof domains, requireComplete = false, completedReadings?: HpsgSign[],
-    end = limit, marker?: HpsgSign): HpsgChartParseResult {
+    end = limit, marker?: HpsgSign,
+    receiver?: (forest: ReturnType<typeof constraintForest<TContext>>) => void): HpsgChartParseResult {
     let best: HpsgSign | undefined;
     const sourceCoverage = nativeCoverage ?? new Map<HpsgSign, number>();
     const ownedSource = (sign: HpsgSign): number => {
@@ -5005,18 +5098,18 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         best = acceptedFragment(best, limit, signs, prefer, fragmentDomain(context, byStart));
       return { signs, best };
     }
-    const closes = options.bestOnly && projectRootRanks ? lexicalClosure?.completedNativeRoot?.(context) : undefined;
+    const closes = !receiver && options.bestOnly && projectRootRanks ? lexicalClosure?.completedNativeRoot?.(context) : undefined;
     if (closes && fullSlots?.size) {
       rankNative();
       if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
-    if (!deductions && (demand || held.size)) deductions = new Map();
+    if (!deductions && (demand || held.size || ordinaryRequests?.length)) deductions = new Map();
     const deferred = demand?.defer(signs, sections?.deferred), scope = demand?.stagedScope();
     // A fixed interval relation still checks each arriving edge. A
     // product or widening step may change that relation in place, and a
     // provisional or external deferred inventory may expose different leaves.
     // On the first blocked cut a reader built without a filter must restart.
-    const incremental = options.bestOnly && roots && !compare && !scope && (!deferred || deferred.unchangedCuts) &&
+    const incremental = !receiver && options.bestOnly && roots && !compare && !scope && (!deferred || deferred.unchangedCuts) &&
       !evidence && stagedRules.size === 1 && (!sections || sections.admitsStaged &&
         !sections.completeProduct && !sections.broaden && !sections.provisional && !sections.deferred);
     const order = incremental && intrinsicRanks && lexicalClosure?.fixedOwnedRoots;
@@ -5075,6 +5168,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       incremental && roots ? (best, extend, through, replaceBlocked) => {
         closed = { sections, best, ranked: roots.length, cut: !!deferred, extend, through, replaceBlocked,
           observedOwner: !!lexicalClosure?.compareOwnedRoots, fixed, domain, neutral: admitted(0) };
-      } : undefined, currentPair);
+      } : undefined, currentPair, receiver);
   }
 }

@@ -1,9 +1,17 @@
 import { expect, it } from "vitest";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
-import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
+import { UNIFY_ADJACENT, UTTERANCE_RULE, EVENT_CONSTITUENT_PHRASE_RULE as REGISTERED_EVENT } from "../src/hpsg/clause-parser";
 import { eventConstituentPhraseRule } from "../src/hpsg/event-constituents";
 import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
+import { constraintForest, type ForestDaughterRelations } from "../src/hpsg/constraint-forest";
+import { parseHpsgChart } from "../src/hpsg/chart";
+import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
+import { eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
+import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
+import type { HpsgGrammar, HpsgSign } from "../src/hpsg/signature";
+import type { HpsgClauseContext } from "../src/hpsg/rule-context";
+
 
 function required<T>(value: T | null | undefined, name: string): T {
   if (value === null || value === undefined) throw new TypeError("Missing actual " + name);
@@ -47,4 +55,86 @@ it("excludes the actual pending Utterance from its adjacent native Event receive
       marker.span.start, root.span.start, root.span.end)).toBeNull();
     expect(pending.synsem.cont.utterance!.members[0].synsem.valence.site).toBe(root.synsem.valence.site);
   }
+});
+
+
+it("requests the original post-head source before Event construction and preserves its other consumer", () => {
+  const f = nativeIndependentOwnerReadings(true, false, true);
+  const marker = required(f.sequence, "sequence marker"), head = required(f.eventHead, "Event head");
+  const inputs = [head, marker, ...f.arms.map(arm => arm.root)];
+  const rules = [UTTERANCE_RULE, UNIFY_ADJACENT, REGISTERED_EVENT];
+  const grammar: HpsgGrammar<HpsgClauseContext> = { lexicalRules: [], phraseRules: rules };
+  const relations: ForestDaughterRelations<HpsgClauseContext> = new Map();
+  for (const rule of rules) relations.set(rule, compileDaughterPlan(rule, f.context));
+  const plan = relations.get(REGISTERED_EVENT)!;
+  expect(plan.production).toBe(REGISTERED_EVENT);
+  expect(plan.constraint).toBeUndefined();
+  expect(plan.currentQuery).toBeDefined();
+  const expected = f.arms.map(arm =>
+    required(UTTERANCE_RULE.combine(f.context, marker, arm.root), "original native pending source"));
+  for (const source of expected) expect(REGISTERED_EVENT.combine(f.context, head, source)).toBeUndefined();
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let i = 0; i < inputs.length; i++) {
+    const order = { kind: "lexical" as const, index: i };
+    orders.set(inputs[i], { created: order, first: order });
+  }
+  const forest = constraintForest(f.context, grammar, new Set([UTTERANCE_RULE, UNIFY_ADJACENT]),
+    inputs, f.tokens.length, (_type, _synsem, _consumed, score, _evidence, incumbent) => score - incumbent.score, orders, false, undefined, undefined, relations);
+  const nodes = Array.from(forest.prepareBoundary(head.span.end, false));
+  const original = nodes.filter(node => node.start === head.span.end && node.end === f.tokens.length &&
+    node.producer?.plan.production === UTTERANCE_RULE && node.edges.length > 0);
+  expect(original.length, "an actual original foreign source exists after the head").toBeGreaterThan(0);
+  const received: HpsgSign[] = [];
+  const request = { rule: REGISTERED_EVENT, plan, current: head, neighborsOnLeft: false,
+    boundary: head.span.end, live: () => true };
+  const reader = forest.ordinary([request], (actual, sign) => {
+    expect(actual).toBe(request);
+    received.push(sign);
+    REGISTERED_EVENT.combine(f.context, head, sign);
+  });
+  expect(forest.stats.ordinaryRequests).toBe(1);
+  expect(forest.stats.ordinarySourceNodes).toBeGreaterThan(0);
+  expect(forest.stats.ordinaryProjectedEdges).toBeGreaterThan(0);
+  expect(forest.stats.ordinaryExcludedEdges).toBeGreaterThan(0);
+  expect(forest.stats.ordinarySourceCuts).toBe(0);
+  expect(reader.peek()).toBeUndefined();
+  expect(forest.stats.constructivePairs).toBe(0);
+  expect(received).toEqual([]);
+  reader.close();
+
+  // The Event receiver's exclusion cannot erase this source for an ordinary
+  // diagnostic consumer. It still constructs both actual Site-owner readings.
+  forest.all();
+  const actual = forest.output.filter(sign => sign.span.start === marker.span.start &&
+    sign.span.end === f.tokens.length && !!sign.synsem.cont.utterance);
+  expect(actual).toHaveLength(expected.length);
+  for (let i = 0; i < actual.length; i++) {
+    expect(actual[i].synsem).toEqual(expected[i].synsem);
+    const member = actual[i].synsem.cont.utterance!.members[0].synsem;
+    expect(member.valence.site).toBe(f.arms[i].root.synsem.valence.site);
+    expect(original.some(node => node.live?.some(value => value.sign === actual[i]))).toBe(true);
+  }
+  expect(received).toEqual([]);
+});
+
+it("retains actual native Event admission in the ordinary chart with staged producers present", () => {
+  const f = nativeIndependentOwnerReadings();
+  const start = f.starts[0];
+  const head = required(eventConstituentLexicalRule().match(f.context, start + 3)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === "head"), "original Event head");
+  const reference = required(proceduralActionLexicalRule().match(f.context, start + 4)
+    .find(sign => sign.span.end === f.bodies[0].event.span.end), "original Activity reference");
+  const expected = required(REGISTERED_EVENT.combine(f.context, head, reference), "original native Event");
+  const inputs = [head, reference];
+  const grammar: HpsgGrammar<HpsgClauseContext> = {
+    lexicalRules: [{ id: "actual-native-event-inputs", type: "sign", match(_context, at) {
+      return inputs.filter(sign => sign.span.start === at);
+    } }],
+    phraseRules: [UTTERANCE_RULE, UNIFY_ADJACENT, REGISTERED_EVENT]
+  };
+  const result = parseHpsgChart(f.context, grammar, { bestOnly: true });
+  const actual = result.best;
+  expect(actual, "the existing ordinary native Event operation is still reached").toBeDefined();
+  expect(actual!.synsem).toEqual(expected.synsem);
+  expect(actual!.synsem.cont.eventSyntax).toMatchObject({ kind: "phrase" });
 });

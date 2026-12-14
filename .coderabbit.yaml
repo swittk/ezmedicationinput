@@ -82,11 +82,7 @@ reviews:
     # Pinned upstream reference data; handwritten FHIR definitions, public
     # types remain selected; contract suites remain in local qualification.
     - "!fhir/r6/official-snapshot1-20261113-contract.json"
-    # Release metadata only: package.json changes only version.
-    # Dependencies, scripts, exports and published-file rules are unchanged.
-    # Remove this exclusion if any non-version package field changes.
-    - "!package.json"
-    - "!package-lock.json"
+    # Package build scripts and dependencies remain in the production review.
     # The bundle export suite remains in mandatory distribution qualification.
     # Keep all changed production and handwritten FHIR files below 100 paths.
     - "!test-dist/exports.spec.ts"

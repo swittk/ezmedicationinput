@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { lexicalSign, type HpsgSign, type HpsgCurrentDaughterQuery } from "../src/hpsg/signature";
-import { constraintCurrentQuery, type ConstraintNode, type ConstraintEdge, type ConstraintProducer } from "../src/hpsg/constraint-forest";
+import { constraintCurrentQuery, type ConstraintNode, type ConstraintEdge, type ConstraintProducer, type ConstraintQueryChange } from "../src/hpsg/constraint-forest";
 import { nativeDerivationReader, type NativeDerivation } from "../src/hpsg/agenda-derivations";
 import type { AgendaOrder } from "../src/hpsg/agenda-order";
 import type { CompiledDaughterPlan } from "../src/hpsg/daughter-relation";
@@ -290,6 +290,10 @@ it("adds distinct query arms to one original edge without replaying its pair pre
   const q = constraintCurrentQuery({currentQuery: query} as unknown as CompiledDaughterPlan);
   const row = q.rows(parent).keys.get("result")!;
   const first = q.domain([row]), original = Array.from(first.daughters(edge))[0], before = q.stats.domainArmVisits;
+  const initial = Array.from(first.changesSince());
+  expect(initial).toEqual([{ edge, current: original }]);
+  let previous = first, deltaWork = 0, prefixWork = 0;
+  const deltaGrowth: number[] = [], prefixGrowth: number[] = [];
   const native = nativeDerivationReader<ConstraintNode, ConstraintEdge>({
     leaf: node => node.nativeChoices?.map(sign => f.orders.get(sign)!),
     nativeOrder: (node, index) => {
@@ -317,9 +321,29 @@ it("adds distinct query arms to one original edge without replaying its pair pre
     expect(arms[0]).toBe(original);
     expect(Array.from(first.daughters(edge))).toEqual([original]);
     expect(Array.from(arms[i].left.daughters(next))).toHaveLength(1);
-    if ((i & (i - 1)) === 0) observed.push(q.stats.domainArmVisits - before);
+    const deltaBefore = q.stats.domainDeltaVisits;
+    const changes = Array.from(latest.changesSince(previous));
+    deltaWork += q.stats.domainDeltaVisits - deltaBefore;
+    prefixWork += arms.length;
+    expect(changes).toHaveLength(1);
+    expect(changes[0].edge).toBe(edge);
+    expect(changes[0].previous).toBeUndefined();
+    expect(changes[0].current).toBe(arms[i]);
+    expect(latest.revision).toBeGreaterThan(previous.revision);
+    expect(Array.from(previous.changesSince(latest))).toHaveLength(0);
+    previous = latest;
+    if ((i & (i - 1)) === 0) {
+      observed.push(q.stats.domainArmVisits - before);
+      deltaGrowth.push(deltaWork); prefixGrowth.push(prefixWork);
+    }
   }
   expect(observed).toEqual([2,4,8,16,32,64]);
+  expect(deltaGrowth).toEqual([1,2,4,8,16,32]);
+  expect(prefixGrowth).toEqual([2,5,14,44,152,560]);
+  expect(Array.from(previous.changesSince(first))).toHaveLength(32);
+  expect(Array.from(previous.changesSince())).toHaveLength(33);
+  expect(Array.from(first.changesSince())).toEqual(initial);
+  expect(Array.from(previous.changesSince(previous))).toHaveLength(0);
   const actual = native([parent], [final]), seen = new Set<ConstraintEdge>();
   for (let result = actual.take(); result; result = actual.take()) {
     expect(result.edge).toBe(edge);
@@ -408,6 +432,8 @@ it("advances required source support through an unchanged parent with immutable 
   const oldRequired = q.relation.sourceDomain(parent, "required");
   expect(Array.from(oldRequired.originalEdges())).toHaveLength(0);
   const before = q.relation.stats.domainPairs;
+  let previous = oldRequired;
+  let previousPair: ConstraintQueryChange["current"] | undefined;
   for (let i = 1; i <= 32; i++) {
     const child = f.leaf(0, [2 * i]), added = f.join(child, b).edges[0];
     added.leftQuery = binder.relation.rows(child).rows[0];
@@ -417,11 +443,23 @@ it("advances required source support through an unchanged parent with immutable 
     expect(required.scope).toBe(oldRequired.scope);
     const pairs = Array.from(required.daughters(edge));
     expect(pairs).toHaveLength(1);
+    const changes = Array.from(required.changesSince(previous));
+    expect(changes).toHaveLength(1);
+    expect(changes[0].edge).toBe(edge);
+    expect(changes[0].previous).toBe(previousPair);
+    expect(changes[0].current).toBe(pairs[0]);
+    previous = required; previousPair = pairs[0];
     expect(Array.from(pairs[0].left.originalEdges())).toHaveLength(i);
     expect(Array.from(oldRequired.originalEdges())).toHaveLength(0);
     if ((i & (i - 1)) === 0)
       expect(q.relation.stats.domainPairs - before).toBeLessThanOrEqual(2 * i);
   }
+  const changes = Array.from(previous.changesSince(oldRequired));
+  expect(changes).toHaveLength(32);
+  for (let i = 1; i < changes.length; i++) expect(changes[i].previous).toBe(changes[i - 1].current);
+  expect(Array.from(previous.changesSince())).toEqual([{ edge, current: previousPair }]);
+  expect(Array.from(oldRequired.changesSince(previous))).toHaveLength(0);
+  expect(Array.from(oldRequired.originalEdges())).toHaveLength(0);
   expect(q.relation.sourceDomain(parent, "plain")).toBe(oldPlain);
   expect(q.relation.stats.native).toBe(0);
   expect(q.relation.stats.pairs).toBe(0);
@@ -603,4 +641,21 @@ it("does not invalidate queried source groups for an excluded original edge", ()
   expect(Array.from(selected.snapshot().originalEdges())).toEqual(child.edges);
   expect(Array.from(selectedCut.originalEdges())).toEqual([child.edges[0]]);
   expect(other.snapshot()).toBe(otherCut);
+});
+
+it("projects the exact original source I and never defaults a constructed row to its packed cell", () => {
+  const f = fixture(), q = view();
+  const left = f.leaf(0, [0]), parent = f.join(left, f.leaf(1, [0]));
+  parent.active = { key: "packed-cell" };
+  parent.edges[0].active = { key: "original-edge" };
+  q.query.project = (source, active, current, start, end) => {
+    expect(source).toBe(descriptor);
+    return { key: active.key + ":" + current.key + ":" + start + ":" + end };
+  };
+  const row = q.relation.rows(parent).rows[0];
+  expect(q.relation.project(row, parent.edges[0].active)).toEqual({ key: "original-edge:0:0:2" });
+  expect(q.relation.project(row)).toBeNull();
+  expect(q.relation.project(row, undefined)).toBeNull();
+  const native = q.relation.rows(left).rows[0];
+  expect(q.relation.project(native)).toEqual({ key: "source:0:0:1" });
 });
