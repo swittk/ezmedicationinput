@@ -1,18 +1,49 @@
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import type { HpsgEvidence, HpsgSign } from "./signature";
-import { materialize } from "./source-history";
-import type { JoinedCoverage } from "./source-history";
+import { materialize, nativeSourceMeaning } from "./source-history";
+import type { NativeUnificationSource } from "./unification";
+import type { JoinedCoverage, SourceVector } from "./source-history";
 
-// The native rule contributes one plain item, not lexical or scheduling
-// evidence. Its token vector is the exact original selected coverage.
+/** Native evidence retains each original rule and its exact source support.
+ * Reading a rule or rank must not force the coverage vector. */
+export type NativeEvidenceSource = Omit<HpsgEvidence, "tokenIndices"> & {
+  readonly coverage: SourceVector<number>;
+};
+
 class NativeRuleTail {
-  readonly length = 1;
-  private observed?: HpsgEvidence;
+  readonly length: number;
+  readonly active: boolean;
+  readonly plain: boolean;
+  private readonly observed: (HpsgEvidence | undefined)[];
 
-  constructor(readonly rule: string, private readonly coverage: JoinedCoverage) {}
+  constructor(private readonly entries: readonly NativeEvidenceSource[]) {
+    this.length = entries.length;
+    this.observed = new Array(entries.length);
+    let active = false, plain = true;
+    for (const entry of entries) {
+      if (entry.scheduleFields?.length || entry.routeLexeme) active = true;
+      if (Object.keys(entry).length !== 2) plain = false;
+    }
+    this.active = active;
+    this.plain = plain;
+  }
 
-  read(): HpsgEvidence {
-    return this.observed ??= { rule: this.rule, tokenIndices: materialize(this.coverage) };
+  ruleAt(index: number): string { return this.entries[index].rule; }
+
+  readAll(): HpsgEvidence[] {
+    const values = new Array<HpsgEvidence>(this.length);
+    for (let i = 0; i < values.length; i++) values[i] = this.read(i);
+    return values;
+  }
+
+  read(index = 0): HpsgEvidence {
+    let value = this.observed[index];
+    if (!value) {
+      const { coverage, ...fields } = this.entries[index];
+      value = { ...fields, get tokenIndices() { return materialize(coverage); } };
+      this.observed[index] = value;
+    }
+    return value;
   }
 }
 
@@ -34,7 +65,9 @@ function flatten(proof: Proof): HpsgEvidence[] {
     const item = stack.pop()!;
     if (Array.isArray(item)) {
       for (const entry of item) result[at++] = entry;
-    } else if (item instanceof NativeRuleTail) result[at++] = item.read();
+    } else if (item instanceof NativeRuleTail) {
+      for (let i = 0; i < item.length; i++) result[at++] = item.read(i);
+    }
     else {
       if (item.tail) stack.push(item.tail);
       stack.push(item.right, item.left);
@@ -93,7 +126,12 @@ export class EvidenceHistory {
 
   static withRule(left: HpsgSign | EvidenceSource, right: HpsgSign | EvidenceSource,
     rule: string, coverage: JoinedCoverage): EvidenceHistory {
-    return new EvidenceHistory(left, right, new NativeRuleTail(rule, coverage));
+    return new EvidenceHistory(left, right, new NativeRuleTail([{ rule, coverage }]));
+  }
+
+  static withRules(left: HpsgSign | EvidenceSource, right: HpsgSign | EvidenceSource,
+    entries: readonly NativeEvidenceSource[]): EvidenceHistory {
+    return new EvidenceHistory(left, right, new NativeRuleTail(entries));
   }
 
   constructor(left: HpsgSign | EvidenceSource, right: HpsgSign | EvidenceSource, tail: Tail) {
@@ -104,7 +142,7 @@ export class EvidenceHistory {
       Array.isArray(tail) ? tail[0] : tail;
     this.proof = { left: a, right: b, tail, length: a.length + b.length + tail.length };
     const x = l.active, y = r.active;
-    const z = Array.isArray(tail) && contributes(tail) ? tail : undefined;
+    const z = (Array.isArray(tail) ? contributes(tail) : tail.active) ? tail : undefined;
     if (x && y) this.active = { left: x, right: y, tail: z, length: x.length + y.length + (z?.length ?? 0) };
     else {
       const prior = x ?? y;
@@ -128,9 +166,14 @@ export function evidenceLength(sign: HpsgSign): number {
 
 // Direct first-item predicates need no flattened history. Later
 // ordinal reads descend the retained segments in their original order.
-export function evidenceAt(sign: HpsgSign, index: number): HpsgEvidence | undefined {
-  const history = histories.get(sign);
-  if (!history) return sign.evidence[index];
+export function evidenceAt(sign: HpsgSign | EvidenceSource, index: number): HpsgEvidence | undefined {
+  let history: EvidenceSource;
+  if ("proof" in sign) history = sign;
+  else {
+    const original = histories.get(sign);
+    if (!original) return sign.evidence[index];
+    history = original;
+  }
   if (!index) {
     const first = history.firstItem;
     return first instanceof NativeRuleTail ? first.read() : first;
@@ -148,7 +191,7 @@ export function evidenceAt(sign: HpsgSign, index: number): HpsgEvidence | undefi
       }
     }
   }
-  return part instanceof NativeRuleTail ? index === 0 ? part.read() : undefined : part[index];
+  return part instanceof NativeRuleTail ? part.read(index) : part[index];
 }
 
 // Adjunct equations observe membership, not derivation order. A compressed
@@ -198,7 +241,15 @@ abstract class ProofIndex<T extends object> {
     while (stack.length) {
       const item = stack[stack.length - 1];
       if (Array.isArray(item)) this.observed.set(item, this.local(item));
-      else if (item instanceof NativeRuleTail) this.observed.set(item, this.plainRule(item.rule));
+      else if (item instanceof NativeRuleTail) {
+        let value: T;
+        if (!item.plain || !item.length) value = this.local(item.readAll());
+        else {
+          value = this.plainRule(item.ruleAt(0));
+          for (let i = 1; i < item.length; i++) value = this.combine(value, this.plainRule(item.ruleAt(i)));
+        }
+        this.observed.set(item, value);
+      }
       else {
         const left = this.observed.get(item.left), right = this.observed.get(item.right);
         if (!left) { stack.push(item.left); continue; }
@@ -595,11 +646,13 @@ class RouteEvidenceIndex extends SourceEvidenceIndex<RouteOwnership> {
 const prefixes = new WeakMap<object, RouteEvidenceIndex>();
 const suffixes = new WeakMap<object, RouteEvidenceIndex>();
 
-function routeGroup(scope: object, sign: HpsgSign, left: boolean) {
+function routeGroup(scope: object, sign: HpsgSign | NativeUnificationSource, left: boolean) {
   const plans = left ? prefixes : suffixes;
   let index = plans.get(scope);
   if (!index) plans.set(scope, index = new RouteEvidenceIndex(left));
-  return index.read(sign);
+  if (!("producing" in sign)) return index.read(sign);
+  if (sign.nativeSign) return index.read(sign.nativeSign);
+  return index.readHistory(sign.history, nativeSourceMeaning(sign).head.route?.code, sign.span.start, sign.span.end);
 }
 
 export function routeMembership(scope: object, sign: HpsgSign, left: boolean) {
@@ -620,7 +673,7 @@ export function routeHistoryMembership(scope: object, history: ReturnType<typeof
 const emptyRanks: ReadonlyMap<number, number> = new Map();
 const orderedRanks = new WeakMap<SourceGroup, ReadonlyMap<number, number>>();
 
-export function routeEndpoints(scope: object, sign: HpsgSign, left: boolean): ReadonlyMap<number, number> {
+export function routeEndpoints(scope: object, sign: HpsgSign | NativeUnificationSource, left: boolean): ReadonlyMap<number, number> {
   const group = routeGroup(scope, sign, left);
   if (!group) return emptyRanks;
   const prior = orderedRanks.get(group);

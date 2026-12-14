@@ -1,5 +1,6 @@
 import type { HpsgUnificationContext, IndependentActionSource } from "./unification";
 import { JoinedVector, SourceCursor } from "./source-history";
+import { completeConditionInput, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
@@ -195,7 +196,7 @@ export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end:
 
 /** The two implicit delimiter views must come from the same daughter.
  * A real order relation or explicit conjunction still joins its own heads. */
-export function implicitCoordinationDelimiter(sign: HpsgSign | undefined): boolean {
+export function implicitCoordinationDelimiter(sign: HpsgConditionInput | undefined): boolean {
   const marker = sign?.synsem.cont.coordinationMarker;
   const links = sign?.synsem.cont.instructionRelationMarkers;
   return Boolean(marker?.implicit && marker.coordination === "conjunction" && marker.sourceRange &&
@@ -1120,7 +1121,7 @@ export function bareEventTime(
  * independently scheduled dose. Discharge the actual marker and retain
  * the lexical Clock or bare Event on the same selected Action. */
 export function selectTerminalTimeArgument(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem,
   sourceText?: (start: number, end: number) => string, tokens?: HpsgSign["tokens"]
 ): HpsgSynsem {
   const links = synsem.cont.instructionRelationMarkers, marker = links?.[0];
@@ -1590,7 +1591,7 @@ interface TreatmentSiteSelection {
  * source operands. A retained source supplies its certified closed fields,
  * not an array-shaped substitute Sign. */
 function selectedTreatmentSiteDaughters(
-  left: HpsgSign | IndependentActionSource, right: HpsgSign | IndependentActionSource,
+  left: HpsgConditionInput | IndependentActionSource, right: HpsgConditionInput | IndependentActionSource,
   leftSynsem?: HpsgSynsem, rightSynsem?: HpsgSynsem, collect = false
 ): TreatmentSiteSelection | undefined {
   const a = "synsem" in left ? leftSynsem ?? left.synsem : undefined;
@@ -1687,7 +1688,7 @@ export function hasTreatmentSiteDaughters(
 /** A declared treatment locus is an open recipient of the following actual
  * application head. Both selected daughters are required; no later head scan. */
 export function bindTreatmentSiteDaughters(
-  left: HpsgSign, right: HpsgSign, leftSynsem = left.synsem, rightSynsem = right.synsem
+  left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem = left.synsem, rightSynsem = right.synsem
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const selected = selectedTreatmentSiteDaughters(left, right, leftSynsem, rightSynsem, true);
   if (!selected) return;
@@ -2237,7 +2238,7 @@ function isSafetyScopeTarget(frame: AdviceFrame): boolean {
 /** A closed fronted Activity and its actual following procedural head form a
  * condition. The original event and action remain the construction daughters. */
 export function selectedActivityCondition(
-  eventSign: HpsgSign, targetSign: HpsgSign,
+  eventSign: HpsgConditionInput, targetSign: HpsgConditionInput,
   sourceText?: (start: number, end: number) => string
 ): HpsgConditionFeature | undefined {
   const syntax = eventSign.synsem.cont.eventSyntax;
@@ -2247,10 +2248,11 @@ export function selectedActivityCondition(
   if ((!daughter.nominal.temporalActivity && !open) || daughter.quantity ||
       (daughter.relation !== "before" && daughter.relation !== "after")) return undefined;
   const actions = targetSign.synsem.valence.instructionActions;
-  const nominal = eventSign.tokens[daughter.nominal.start - eventSign.span.start];
+  const nominal = conditionInputToken(eventSign.tokens, daughter.nominal.start - eventSign.span.start);
   const source = open && nominal ? { start: nominal.sourceStart, end: event.source.end }
     : event.timing?.arguments[0]?.span ?? daughter.nominal.argument?.span;
-  const first = targetSign.tokens[0], last = targetSign.tokens[targetSign.tokens.length - 1];
+  const first = conditionInputToken(targetSign.tokens, 0),
+    last = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1);
   if (!source || !first || !last || event.source.end > first.sourceStart) return undefined;
   const local = open ? undefined : actions?.find(frame => frame.args.some(argument =>
     argument.role === AdviceArgumentRole.Activity && argument.span && sameRange(argument.span, source)));
@@ -2498,7 +2500,7 @@ export function conditionTargetIsAdministration(
 /** A complete unframed consequent can be lexical, or own a separate
  * timing suffix. Require actual coverage without a second semantic
  * owner. Neither shape supplies an omitted medication head. */
-export function selectedOpaqueConditionTarget(target: HpsgSign) {
+export function selectedOpaqueConditionTarget(target: HpsgConditionInput) {
   const { head, valence, cont } = target.synsem;
   const instructions = valence.instructions, schedule = head.schedule;
   if (head.method || head.route || head.dose || instructions?.length !== 1 ||
@@ -2510,22 +2512,34 @@ export function selectedOpaqueConditionTarget(target: HpsgSign) {
     if (key !== "instructions" && key !== "temporal" && valence[key] !== undefined) return undefined;
   for (const key of Object.keys(cont) as (keyof typeof cont)[])
     if (key !== "clauseKind" && cont[key] !== undefined) return undefined;
-  if (target.synsem.nonlocal?.scopeRequirements?.length) return undefined;
-  const consumed = new Set(target.consumedTokenIndices);
-  if (consumed.size !== target.span.end - target.span.start) return undefined;
-  for (let index = target.span.start; index < target.span.end; index++)
-    if (!consumed.has(index)) return undefined;
-  const tokens = target.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
-  if (!tokens.length) return undefined;
+  if (target.synsem.nonlocal?.scopeRequirements?.length || !completeConditionInput(target)) return undefined;
+  let first: HpsgSign["tokens"][number] | undefined, last: HpsgSign["tokens"][number] | undefined;
+  const cursor = new SourceCursor(target.tokens);
+  for (let token = cursor.next(); token; token = cursor.next()) {
+    if (!conditionTargetToken(token)) continue;
+    first ??= token;
+    last = token;
+  }
+  if (!first || !last) return undefined;
   const ranges: TextRange[] = [];
-  for (const evidence of instruction.evidence ?? []) ranges.push(...evidence.spans);
-  if (!ranges.length || Math.min(...ranges.map(range => range.start)) !== tokens[0].sourceStart) return undefined;
-  const end = Math.max(...ranges.map(range => range.end));
-  if (schedule?.sourceRanges?.some(range => range.start < end ||
-      range.end > tokens[tokens.length - 1].sourceEnd)) return undefined;
+  let start = Infinity, end = -Infinity;
+  for (const evidence of instruction.evidence ?? []) for (const range of evidence.spans) {
+    ranges.push(range);
+    start = Math.min(start, range.start);
+    end = Math.max(end, range.end);
+  }
+  if (!ranges.length || start !== first.sourceStart) return undefined;
+  if (schedule?.sourceRanges?.some(range => range.start < end || range.end > last!.sourceEnd)) return undefined;
   if (schedule?.sourceRanges) ranges.push(...schedule.sourceRanges);
-  if (tokens.some(token => !ranges.some(range =>
-      range.start <= token.sourceStart && token.sourceEnd <= range.end))) return undefined;
+  const support = new SourceCursor(target.tokens);
+  for (let token = support.next(); token; token = support.next()) {
+    if (!conditionTargetToken(token)) continue;
+    let covered = false;
+    for (const range of ranges) if (range.start <= token.sourceStart && token.sourceEnd <= range.end) {
+      covered = true; break;
+    }
+    if (!covered) return undefined;
+  }
   return instruction;
 }
 
@@ -2709,7 +2723,7 @@ function uncodedClockState(tokens: HpsgSign["tokens"], start: number, end: numbe
 /** A fronted predicate can govern a closed explicit Action sequence
  * without copying its final member's Amount to the earlier Actions. */
 export function selectedGuardedSequence(
-  sign: HpsgSign, frames: readonly AdviceFrame[],
+  sign: HpsgConditionInput, frames: readonly AdviceFrame[],
   daughter: HpsgSynsem["valence"]["instructionCondition"],
   sourceTokens?: HpsgSign["tokens"], options?: ParseOptions
 ): boolean {
@@ -2740,7 +2754,7 @@ export function selectedGuardedSequence(
 }
 
 export function selectedInstructionCondition(
-  conditionSign: HpsgSign, targetSign: HpsgSign,
+  conditionSign: HpsgConditionInput, targetSign: HpsgConditionInput,
   sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
   options?: ParseOptions
 ): HpsgConditionFeature | undefined {
@@ -2757,8 +2771,8 @@ export function selectedInstructionCondition(
         prior.valence.prn || target.head.dose || target.head.method || target.head.schedule || target.valence.prn ||
         target.cont.scopedAdministrations?.length || target.cont.clinicalAdjunct || actions?.length !== 1 ||
         actions[0].predicate.semanticClass !== "communicate" && actions[0].predicate.semanticClass !== "medical_advice" ||
-        actions[0].span.start !== targetSign.tokens[0]?.sourceStart ||
-        actions[0].span.end !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd) return undefined;
+        actions[0].span.start !== conditionInputToken(targetSign.tokens, 0)?.sourceStart ||
+        actions[0].span.end !== conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)?.sourceEnd) return undefined;
   }
   // A fronted indication after a command boundary can select its
   // own limit without borrowing the preceding Amount. A unit
@@ -2771,11 +2785,21 @@ export function selectedInstructionCondition(
     hardConditionDelimiter(before) && !(before.original === "." && precedingUnit && sourceTokens &&
       (precedingUnit.clockSuffixLength === 2 || precedingUnit.dottedCanonical || dottedDoseUnitAt(sourceTokens, start - 2)));
   if (initial && nominal?.occurrenceMaximum && !nominal.actionBinding && !method) return undefined;
-  const members = targetSign.tokens.filter(conditionTargetToken);
+  let firstMember: HpsgSign["tokens"][number] | undefined, lastMember: HpsgSign["tokens"][number] | undefined;
+  let suffixClockStart = -Infinity, tokenIndex = 0;
+  const memberSource = new SourceCursor(targetSign.tokens);
+  for (let token = memberSource.next(); token; token = memberSource.next(), tokenIndex++) {
+    if (conditionTargetToken(token)) {
+      firstMember ??= token;
+      lastMember = token;
+    }
+    if (token.clockSuffixLength && tokenIndex + token.clockSuffixLength === targetSign.tokens.length)
+      suffixClockStart = Math.max(suffixClockStart, token.sourceStart);
+  }
   // A signed or measured action owns the period of its selected clock unit.
   // A trailing finding can close that instruction. A predicate with
   // a following consequent belongs to that consequent instead.
-  const endToken = targetSign.tokens[targetSign.tokens.length - 1];
+  const endToken = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)!;
   const finding = daughter.predicate;
   const boundary = conditionSign.span.end;
   const following = sourceTokens?.[boundary];
@@ -2791,7 +2815,7 @@ export function selectedInstructionCondition(
     uncodedClockState(sourceTokens, conditionSign.span.start + 1, boundary, options));
   // A selected directional Time can be internal to the Action.
   // Its suffix belongs to that action even without a Schedule daughter.
-  const unit = targetSign.tokens[targetSign.tokens.length - 2];
+  const unit = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 2);
   const directedClock = closedFinding && unit?.clockSuffixLength === 2 &&
     targetSign.synsem.valence.instructionActions?.some(action => action.span.end === unit.sourceEnd &&
       action.args.some(arg => isClockTimeArgument(arg) && arg.span?.end === unit.sourceEnd &&
@@ -2805,22 +2829,21 @@ export function selectedInstructionCondition(
        targetSign.synsem.head.dose?.actionBinding && targetSign.synsem.valence.instructionActions?.length === 1 &&
        (daughter.clinicalGuard || daughter.prnReading?.conditional) &&
        conditionTargetIsAdministration(targetSign.synsem, [clock.owner], false, daughter)) &&
-      clock.sourceRange.end === endToken.sourceEnd && targetSign.tokens.some((unit, i) =>
-        unit.clockSuffixLength && i + unit.clockSuffixLength === targetSign.tokens.length &&
-        clock.sourceRange.start < unit.sourceStart));
+      clock.sourceRange.end === endToken.sourceEnd && clock.sourceRange.start < suffixClockStart);
   // A selected Amount or recurrence can own its abbreviated unit's
   // period immediately before a postfix PRN and its cadence or maximum.
   const binding = targetSign.synsem.head.dose?.actionBinding;
   const amount = binding?.argument;
+  const quantity = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 3);
   const quantityPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
     daughter.prnReading?.conditional && binding && !binding.preparation && amount?.quantity?.unit &&
     (amount.span?.end === endToken.sourceEnd &&
-      dottedDoseUnitAt(targetSign.tokens, targetSign.tokens.length - 2) === amount.quantity.unit ||
-      targetSign.tokens[targetSign.tokens.length - 2]?.dottedCanonical &&
+      quantity && unit && dottedDoseUnitAt([quantity, unit, endToken], 1) === amount.quantity.unit ||
+      unit?.dottedCanonical &&
       targetSign.synsem.valence.temporal?.recurrenceRanges?.some(range => range.end === endToken.sourceEnd)) &&
     (terminalPeriod || sourceTokens && hasCadenceOrLimit({ tokens: sourceTokens, options }, boundary));
-  const first = members[0], last = quantityPeriod || directedClock || clockPeriod || terminalPeriod && selectedFinalArgumentPeriod(targetSign)
-    ? endToken : members[members.length - 1];
+  const first = firstMember, last = quantityPeriod || directedClock || clockPeriod || terminalPeriod && selectedFinalArgumentPeriod(targetSign)
+    ? endToken : lastMember;
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
   // An alternative marker introduces its following consequent. Its selected
   // antecedent can precede it; that does not make an earlier dose its target.
@@ -2874,13 +2897,16 @@ export function selectedInstructionCondition(
   // Require a measured administration or a single selected directive.
   // A closed command's postfix condition cannot cross to the next sentence.
   let measurementPeriod = false;
-  for (const token of conditionSign.tokens.concat(targetSign.tokens)) {
-    if (token.sourceStart < gapStart || token.sourceEnd > gapEnd || !hardConditionDelimiter(token)) continue;
-    if (measurementPeriod || token.original !== "." || daughter.alternative || !daughter.clinicalGuard ||
-        daughter.clinicalCondition?.kind !== "measurement" || daughter.sourceEnd > first.sourceStart ||
-        conditionSign.span.start !== 0 ||
-        conditionSign.tokens[conditionSign.tokens.length - 1] !== token) return undefined;
-    measurementPeriod = true;
+  for (let side = 0; side < 2; side++) {
+    const cursor = new SourceCursor(side ? targetSign.tokens : conditionSign.tokens);
+    for (let token = cursor.next(); token; token = cursor.next()) {
+      if (token.sourceStart < gapStart || token.sourceEnd > gapEnd || !hardConditionDelimiter(token)) continue;
+      if (measurementPeriod || token.original !== "." || daughter.alternative || !daughter.clinicalGuard ||
+          daughter.clinicalCondition?.kind !== "measurement" || daughter.sourceEnd > first.sourceStart ||
+          conditionSign.span.start !== 0 ||
+          conditionInputToken(conditionSign.tokens, conditionSign.tokens.length - 1) !== token) return undefined;
+      measurementPeriod = true;
+    }
   }
   // A complete separate sentence cannot become this condition's target merely
   // because it was composed with the adjacent instruction earlier in the chart.
@@ -2950,10 +2976,12 @@ export function selectedInstructionCondition(
     let consequent = indicatedLimit;
     for (let side = 0; side < 2 && !consequent; side++) {
       const sign = side ? targetSign : conditionSign;
-      for (const token of sign.tokens) if (/^[,:]$/u.test(token.original) &&
-          daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart) {
-        consequent = true; break;
-      }
+      const cursor = new SourceCursor(sign.tokens);
+      for (let token = cursor.next(); token; token = cursor.next())
+        if (/^[,:]$/u.test(token.original) &&
+            daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart) {
+          consequent = true; break;
+        }
       if (!consequent) for (const marker of sign.synsem.cont.instructionRelationMarkers ?? [])
         if (!marker.implicit && marker.kind === "then" && daughter.sourceEnd <= marker.sourceRange.start &&
             marker.sourceRange.end <= first.sourceStart) { consequent = true; break; }
@@ -3090,7 +3118,13 @@ export function selectedInstructionCondition(
     frames[0].force === AdviceForce.Sequence && frames[0].polarity !== AdvicePolarity.Negate;
   const opaque = repeat && !administration && !daughter.predicateTiming && last.sourceEnd <= daughter.sourceStart &&
     atom && !("operator" in atom) && !atom.aspect && !atom.measurement && !hasAdviceArgumentFacts(atom) && atom.span;
-  const lexical = opaque && conditionSign.tokens.find(t => t.sourceStart === opaque.start);
+  let lexical: HpsgSign["tokens"][number] | undefined;
+  if (opaque) {
+    const cursor = new SourceCursor(conditionSign.tokens);
+    for (let token = cursor.next(); token; token = cursor.next()) if (token.sourceStart === opaque.start) {
+      lexical = token; break;
+    }
+  }
   if (lexical && opaque && lexical.sourceEnd < opaque.end && sourceTokens) {
     const end = closedCadenceNominalEnd({ tokens: sourceTokens, options }, lexical.index + 1);
     if (end && sourceTokens[end - 1].sourceEnd === opaque.end) return undefined;
@@ -3121,11 +3155,14 @@ export function selectedInstructionCondition(
       if (!duration || duration.maximum !== undefined || duration.comparator) return undefined;
     }
   }
-  const delimiter = daughter.sourceEnd <= first.sourceStart
-    ? [...conditionSign.tokens, ...targetSign.tokens].filter(token => (/^[,:]$/u.test(token.original) || measurementPeriod && token.original === ".") &&
-      daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)
-      .reduce((end, token) => Math.max(end, token.sourceEnd), daughter.sourceEnd)
-    : daughter.sourceEnd;
+  let delimiter = daughter.sourceEnd;
+  if (daughter.sourceEnd <= first.sourceStart) for (let side = 0; side < 2; side++) {
+    const cursor = new SourceCursor(side ? targetSign.tokens : conditionSign.tokens);
+    for (let token = cursor.next(); token; token = cursor.next())
+      if ((/^[,:]$/u.test(token.original) || measurementPeriod && token.original === ".") &&
+          daughter.sourceEnd <= token.sourceStart && token.sourceEnd <= first.sourceStart)
+        delimiter = Math.max(delimiter, token.sourceEnd);
+  }
   const text = delimiter > daughter.sourceEnd
     ? sourceText?.(daughter.sourceStart, delimiter) ?? daughter.text : daughter.text;
   const safety = frames.some(isSafetyScopeTarget);
@@ -3142,13 +3179,14 @@ export function selectedInstructionCondition(
 /** The actual measured procedure and its disposal sequel retain their explicit
  * sequence; an intervening indication does not select the disposal alone. */
 export function selectedProcedurePrnDaughtersCompatible(
-  mother: HpsgSynsem, left: HpsgSign, right: HpsgSign,
+  mother: HpsgSynsem, left: HpsgConditionInput, right: HpsgConditionInput,
   sourceText?: (start: number, end: number) => string
 ): boolean {
   // An indication between separately measured actions cannot transfer
   // the earlier dose's cadence and trigger to the later action. Keep
   // their distinct administration slots for utterance composition.
   let selectedSource: ReturnType<typeof selectedSourceTokens> | undefined;
+  let sourceTokens: JoinedVector<HpsgSign["tokens"][number]> | undefined;
   const indication = mother.valence.prn?.sourceRange;
   const prior = left.synsem.head.dose, next = right.synsem.head.dose;
   if (indication && prior?.actionBinding && next?.actionBinding &&
@@ -3186,22 +3224,20 @@ export function selectedProcedurePrnDaughtersCompatible(
             directive.frame.polarity === AdvicePolarity.Negate ||
             !prn && !directive.safetyScopeTarget &&
               !(repeatGuard && directive.frame.predicate.semanticClass === "repeat")) continue;
-        const first = left.tokens, second = right.tokens, source = directive.head.start;
-        let head = 0;
-        while (head < first.length && first[head].sourceStart !== source) head++;
-        if (head === first.length) {
-          let i = 0;
-          while (i < second.length && second[i].sourceStart !== source) i++;
-          if (i === second.length) continue;
-          head += i;
+        const tokens = sourceTokens ??= new JoinedVector(left.tokens, right.tokens);
+        const cursor = new SourceCursor(tokens);
+        let head = 0, token = cursor.next();
+        while (token !== undefined && token.sourceStart !== directive.head.start) {
+          head++;
+          token = cursor.next();
         }
-        if (head < 1) continue;
-        const consequent = guardConsequentPrefixAt(first, head, antecedent.sourceEnd, second);
+        if (!token || head < 1) continue;
+        const consequent = guardConsequentPrefixAt(tokens, head, antecedent.sourceEnd);
         const start = consequent.start;
         if (!consequent.explicitConsequent || !consequent.prefix ||
             start !== head - consequent.prefix.parts.length) continue;
-        const before = start <= first.length ? first[start - 1] : second[start - first.length - 1];
-        const at = start < first.length ? first[start] : second[start - first.length];
+        const before = conditionInputToken(tokens, start - 1);
+        const at = conditionInputToken(tokens, start);
         // A predicate can include the space up to its consequent.
         // In either representation the same adjacent tokens meet at
         // this boundary; an intervening delimiter remains separate.

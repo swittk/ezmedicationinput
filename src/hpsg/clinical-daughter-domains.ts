@@ -107,6 +107,16 @@ export function sourceEventMatches(source: NativeUnificationSource, start: numbe
   return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
 }
 
+/** The original Event row retains current Action identity separately from
+ * its lexical origin. A predecessor with the same origin is not membership. */
+export function sourceHasAction(source: IndependentActionSource, frame: AdviceFrame): boolean {
+  if (source.nativeSign)
+    return (source.nativeSign.synsem.valence.instructionActions?.indexOf(frame) ?? -1) >= 0;
+  const row = sourceEventRow(source);
+  return someSourceEvents(sourceValue(row?.owners, selectedActionOrigin(frame).span.start),
+    event => event.owner === frame);
+}
+
 /** The V9 source pairs every current Action with its one actual owned Event.
  * Numeric origin bounds narrow lookup; exact original identity decides it. */
 export function sourceHasActionOrigin(source: NativeUnificationSource, owner: AdviceFrame | undefined): boolean {

@@ -23,7 +23,8 @@ import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstruction
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
-import { JoinedVector, materialize, phasePrefixes, type SourceVector } from "./source-history";
+import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector } from "./source-history";
+import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 
 /** A registered verbal alias and its own direct Site form an independent
  * command after coordination. Consult only the selected lexical noun, either
@@ -1768,11 +1769,12 @@ export function selectedIngestionTime(event: HpsgEventSelection): boolean {
 
 /** A selected Object can close the consuming Method without an
  * Event. A separate course bound must remain on the same Action. */
-export function directIngestionObject(sign: HpsgSign, action: AdviceFrame) {
+export function directIngestionObject(type: HpsgSign["type"], sourceEnd: number,
+  schedule: HpsgScheduleFeature | undefined, action: AdviceFrame) {
   const [object, duration] = action.args;
-  if (sign.type !== "head-complement-phrase" || action.predicate.semanticClass !== "ingest" ||
+  if (type !== "head-complement-phrase" || action.predicate.semanticClass !== "ingest" ||
       action.args.length > 2 || object?.role !== AdviceArgumentRole.Object || !object.span ||
-      object.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || sign.synsem.head.schedule) return false;
+      object.span.end !== sourceEnd || schedule) return false;
   return duration ? duration.role === AdviceArgumentRole.Duration && duration.relation === AdviceRelation.For &&
     !!duration.quantity && duration.span?.end === action.span.end && duration.span.start > object.span.end
     : action.span.end === object.span.end;
@@ -1781,15 +1783,22 @@ export function directIngestionObject(sign: HpsgSign, action: AdviceFrame) {
 /** The preparation/use mother selects its actual consumable nominal and
  * adjacent consuming head. Unknown gaps and another measured administration
  * cannot supply this complement. */
+export interface PreparationUseBoundary {
+  readonly adjacent: boolean;
+  readonly complete: boolean;
+  readonly leftSourceEnd: number;
+  readonly rightSourceStart: number;
+  readonly rightSourceEnd: number;
+  readonly rightType: HpsgSign["type"];
+}
+
 export function preparationUseDaughters(
-  left: HpsgSign, right: HpsgSign, leftSynsem = left.synsem, rightSynsem = right.synsem, nativeExtent = false
+  leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, boundary: PreparationUseBoundary, nativeExtent = false
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const dose = leftSynsem.head.dose, binding = dose?.actionBinding;
   const method = rightSynsem.head.method;
   if (!dose || !binding?.preparation || binding.administration && !boundApplicationSupport(leftSynsem, rightSynsem) ||
-      left.span.end !== right.span.start ||
-      left.consumedTokenIndices.length !== left.span.end - left.span.start ||
-      right.consumedTokenIndices.length !== right.span.end - right.span.start) return undefined;
+      !boundary.adjacent || !boundary.complete) return undefined;
   const preparation = selectedActionOrigin(binding.frame);
   const use = method?.sourceRange && rightSynsem.valence.instructionActions?.find(action => {
     const origin = selectedActionOrigin(action);
@@ -1816,13 +1825,13 @@ export function preparationUseDaughters(
   const reference = (applicationReference || use?.predicate.semanticClass === "ingest") && use && !use.modality && !use.polarity &&
     !binding.frame.polarity && !binding.frame.modality && binding.frame.force === AdviceForce.Sequence &&
     use.force === AdviceForce.Sequence && !rightSynsem.head.dose && (applicationReference ||
-    directIngestionObject(right, use) &&
+    directIngestionObject(boundary.rightType, boundary.rightSourceEnd, rightSynsem.head.schedule, use) &&
       (leftSynsem.cont.instructionRelationMarkers?.some(m => m.kind === AdviceRelation.Then && !m.implicit) ||
        leftSynsem.cont.coordinationMarker?.coordination === "conjunction" && !leftSynsem.cont.coordinationMarker.implicit) ||
     rightSynsem.cont.eventSelections?.some(event => event.owner &&
       selectedActionOrigin(event.owner) === selectedActionOrigin(use) && selectedIngestionTime(event))) &&
     use.args.find(arg =>
-      arg.span && arg.span.end <= right.tokens[right.tokens.length - 1].sourceEnd &&
+      arg.span && arg.span.end <= boundary.rightSourceEnd &&
       registeredMedicationMaterialReference(arg));
   if (method?.headClass === "procedure" && !reference) return undefined;
   // The selected application can share its actual treatment locus with
@@ -1926,7 +1935,7 @@ export function preparationUseDaughters(
   const pendingCourse = (argument: AdviceArgument): boolean => {
     if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || argument.relation !== AdviceRelation.For ||
         !argument.span || !use || argument.span.end !== use.span.end ||
-        argument.span.start <= right.tokens[right.tokens.length - 1].sourceEnd ||
+        argument.span.start <= boundary.rightSourceEnd ||
         !course || course.duration !== undefined || course.attachmentClass === "procedure") return false;
     const temporal = rightSynsem.valence.temporal;
     if (!temporal) return false;
@@ -1936,7 +1945,7 @@ export function preparationUseDaughters(
       // actual Duration on this Action for the coordination to close.
       const original = selectedActionOrigin(use);
       return !!temporal.clocks?.some(clock => clock.selectedScope !== "procedure" &&
-        clock.sourceRange.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+        clock.sourceRange.end === boundary.rightSourceEnd &&
         original.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
           a.span.start >= clock.sourceRange.start && a.span.start < clock.sourceRange.end &&
           a.span.end > clock.sourceRange.end && a.span.end <= argument.span!.start));
@@ -1974,7 +1983,7 @@ export function preparationUseDaughters(
         argument.role !== "manner" && argument.role !== "site" && argument.role !== "activity" &&
         !courseDuration(argument) && !activityDuration(argument) && !pendingCourse(argument) &&
         !(reference && argument.role === AdviceArgumentRole.Duration && argument.span &&
-          argument.span.start >= right.tokens[right.tokens.length - 1].sourceEnd) &&
+          argument.span.start >= boundary.rightSourceEnd) &&
         !(argument.role === "duration" && use.args.some(activity => activity.role === "activity" &&
           activity.relation === argument.relation)) &&
         !((argument.role === "substance" || argument.role === "material") &&
@@ -1999,8 +2008,8 @@ export function preparationUseDaughters(
   const sourceSite = leftSynsem.valence.site;
   const adjacent = !marked && reference && applicationReference && sourceSite?.coding?.code &&
     sourceSite.range?.end === preparation.span.end && sourceSite.locativeGovernor &&
-    preparation.span.end === left.tokens[left.tokens.length - 1].sourceEnd &&
-    use.span.start === right.tokens[0].sourceStart &&
+    preparation.span.end === boundary.leftSourceEnd &&
+    use.span.start === boundary.rightSourceStart &&
     preparation.args.some(arg => arg.role === AdviceArgumentRole.Destination &&
       arg.span && arg.relation === sourceSite.locativeGovernor &&
       arg.span.start <= sourceSite.range!.start && arg.span.end === sourceSite.range!.end);
@@ -2135,7 +2144,7 @@ export function selectPreparedUseTimeDaughters(
  * zero measure. Generic adjacency cannot also execute it as a stat occurrence.
  * The actual selected head has already separated prepared/procedural Time. */
 export function selectedEventImmediacyCompatible(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem
+  left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem
 ): boolean {
   if (!synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate) ||
       !synsem.cont.eventSelections?.length) return true;
@@ -2166,8 +2175,15 @@ export function selectedEventImmediacyCompatible(
         token.index === event.end && token.sourceStart === anchor.sourceRange.start;
       const ends = (token: HpsgSign["tokens"][number]) =>
         token.index === event.end - 1 && token.sourceEnd === event.source.end;
-      if ((left.tokens.some(begins) || right.tokens.some(begins)) &&
-          (left.tokens.some(ends) || right.tokens.some(ends))) return false;
+      let began = false, ended = false;
+      for (const source of [left, right]) {
+        const cursor = new SourceCursor(source.tokens);
+        for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+          if (begins(token)) began = true;
+          if (ends(token)) ended = true;
+          if (began && ended) return false;
+        }
+      }
     }
   }
   return true;
@@ -3566,22 +3582,32 @@ export function isMaterialQuantity(action: AdviceFrame, argument: AdviceArgument
 
 /** A quantity and an opaque noun exhaust one selected Object only
  * when all intervening tokens are its declared nominal connectors. */
-function quantityJoinsNoun(left: HpsgSign, right: HpsgSign, end: number, start: number, requireLink: boolean): boolean {
+function quantityJoinsNoun(left: HpsgConditionInput, right: HpsgConditionInput, end: number, start: number, requireLink: boolean): boolean {
   let measured = false, linked = false;
-  for (const daughter of [left, right]) for (const token of daughter.tokens) {
-    if (token.sourceEnd === end) measured = true;
-    else if (measured && token.sourceStart < start) {
-      if (!isInstructionQuantityNominalConnector(normalizeTokenLower(token))) return false;
-      linked = true;
-    } else if (measured && token.sourceStart === start) return linked || !requireLink;
+  for (const daughter of [left, right]) {
+    const cursor = new SourceCursor(daughter.tokens);
+    for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+      if (token.sourceEnd === end) measured = true;
+      else if (measured && token.sourceStart < start) {
+        if (!isInstructionQuantityNominalConnector(normalizeTokenLower(token))) return false;
+        linked = true;
+      } else if (measured && token.sourceStart === start) return linked || !requireLink;
+    }
   }
+  return false;
+}
+
+function sourceTokenEndsAt(input: HpsgConditionInput, end: number): boolean {
+  const cursor = new SourceCursor(input.tokens);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next())
+    if (token.sourceEnd === end) return true;
   return false;
 }
 
 /** An actual closed event completes the exact opaque instruction constituent
  * that selected its prefix. No action meaning or coding is inferred. */
 export function opaqueInstructionDaughters(
-  left: HpsgSign, right: HpsgSign, sourceText?: (start: number, end: number) => string
+  left: HpsgConditionInput, right: HpsgConditionInput, sourceText?: (start: number, end: number) => string
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | null | undefined {
   // The selected opaque row owns a bare lexical head before its actual comma.
   // That unselected head cannot keep an Amount on the comma's other side.
@@ -3601,13 +3627,13 @@ export function opaqueInstructionDaughters(
       marker?.implicit === true && marker.coordination === "conjunction" && marker.sourceRange &&
       links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit === true &&
       links[0].sourceRange.start === marker.sourceRange.start && links[0].sourceRange.end === marker.sourceRange.end &&
-      left.span.end === right.span.start && left.consumedTokenIndices.length === left.span.end - left.span.start &&
-      range.start === left.tokens[0]?.sourceStart && range.end === marker.sourceRange.start &&
-      marker.sourceRange.end === left.tokens[left.tokens.length - 1]?.sourceEnd &&
+      left.span.end === right.span.start && conditionInputCoverage(left).length === left.span.end - left.span.start &&
+      range.start === conditionInputToken(left.tokens, 0)?.sourceStart && range.end === marker.sourceRange.start &&
+      marker.sourceRange.end === conditionInputToken(left.tokens, left.tokens.length - 1)?.sourceEnd &&
       range.start <= directive.head.start && directive.head.end <= range.end &&
       argument?.role === AdviceArgumentRole.Amount && argument.span && binding.frame.args.indexOf(argument) >= 0 &&
-      argument.span.start === right.tokens[0]?.sourceStart && marker.sourceRange.end <= argument.span.start &&
-      right.tokens.some(token => token.sourceEnd === argument.span!.end)) {
+      argument.span.start === conditionInputToken(right.tokens, 0)?.sourceStart && marker.sourceRange.end <= argument.span.start &&
+      sourceTokenEndsAt(right, argument.span.end)) {
     // The provisional Action supplied both the binding and the
     // procedural attachment. Neither survives selection of the opaque row.
     return {
@@ -3641,7 +3667,7 @@ export function opaqueInstructionDaughters(
     const actions = [...(left.synsem.valence.instructionActions ?? []),
       ...(right.synsem.valence.instructionActions ?? [])];
     const occurrences = selectedActionOccurrences(actions);
-    const bindNominals = (sign: HpsgSign): HpsgSynsem => {
+    const bindNominals = (sign: HpsgConditionInput): HpsgSynsem => {
       const synsem = sign.synsem, rows = synsem.valence.instructions;
       if (!rows?.length || !directives.length) return synsem;
       const remaining = rows.filter(row => {
@@ -3663,8 +3689,8 @@ export function opaqueInstructionDaughters(
             // never authority to promote the count to a second Dose.
             if (action.predicate.semanticClass === "repeat" && sign === right &&
                 action.args.length === 1 && left.span.end === right.span.start &&
-                left.consumedTokenIndices.length === left.span.end - left.span.start &&
-                right.consumedTokenIndices.length === right.span.end - right.span.start) {
+                conditionInputCoverage(left).length === left.span.end - left.span.start &&
+                conditionInputCoverage(right).length === right.span.end - right.span.start) {
               const object = action.args[0];
               if (object.role === AdviceArgumentRole.Object && !object.relation && object.span &&
                   object.span.end === source.end && object.text === sourceText?.(object.span.start, object.span.end)) {
@@ -3683,9 +3709,9 @@ export function opaqueInstructionDaughters(
                 !quantitative.administration && !(leftPreparation && rightPreparation) &&
                 amount?.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
                 action.args.indexOf(amount) >= 0 && actions.length === 1 && left.span.end === right.span.start &&
-                amount.span.end < source.start && source.end === right.tokens[right.tokens.length - 1]?.sourceEnd &&
-                left.consumedTokenIndices.length === left.span.end - left.span.start &&
-                right.consumedTokenIndices.length === right.span.end - right.span.start) {
+                amount.span.end < source.start && source.end === conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd &&
+                conditionInputCoverage(left).length === left.span.end - left.span.start &&
+                conditionInputCoverage(right).length === right.span.end - right.span.start) {
               for (const nominal of action.args) {
                 if (nominal.role !== AdviceArgumentRole.Object || nominal.relation ||
                     nominal.span?.start !== amount.span.start || nominal.span.end !== source.end ||
@@ -3714,8 +3740,8 @@ export function opaqueInstructionDaughters(
               !(leftPreparation && rightPreparation) && selected?.preparation === "amount" && isPreparationOwner(selected) &&
               amount?.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
               actions.length === 1 && left.span.end === right.span.start &&
-              amount.span.end < source.start && left.consumedTokenIndices.length === left.span.end - left.span.start &&
-              right.consumedTokenIndices.length === right.span.end - right.span.start &&
+              amount.span.end < source.start && conditionInputCoverage(left).length === left.span.end - left.span.start &&
+              conditionInputCoverage(right).length === right.span.end - right.span.start &&
               quantityJoinsNoun(left, right, amount.span.end, source.start, true)) {
             theme = action.args.find(arg => arg.role === AdviceArgumentRole.Theme && !arg.relation &&
               arg.span?.start === amount.span!.start && source.start < arg.span.end && arg.span.end <= source.end &&
@@ -3743,8 +3769,9 @@ export function opaqueInstructionDaughters(
                     argument.role === AdviceArgumentRole.Manner)) &&
                 argument.span.start === source.start && argument.span.end <= source.end))) continue;
           let first: number | undefined, last: number | undefined, complete = true;
-          for (let index = 0; index < sign.tokens.length; index++) {
-            const token = sign.tokens[index];
+          const cursor = new SourceCursor(sign.tokens);
+          let index = 0;
+          for (let token = cursor.next(); token !== undefined; token = cursor.next(), index++) {
             if (token.sourceEnd <= source.start || token.sourceStart >= source.end) continue;
             if (first === undefined) first = token.sourceStart;
             last = token.sourceEnd;
@@ -3753,7 +3780,7 @@ export function opaqueInstructionDaughters(
               const span = argument.span;
               if (!span || (span.start < source.start && argument !== theme) || span.end > source.end) continue;
               if (span.start <= token.sourceStart && token.sourceEnd <= span.end ||
-                  argument.relation && span.start === sign.tokens[index + 1]?.sourceStart &&
+                  argument.relation && span.start === conditionInputToken(sign.tokens, index + 1)?.sourceStart &&
                   argument.relation === resolveActionRelationSurface(normalizeTokenLower(token))) {
                 owned = true;
                 break;
@@ -3765,10 +3792,10 @@ export function opaqueInstructionDaughters(
             if (!owned && preparation && isInstructionQuantityNominalConnector(normalizeTokenLower(token))) {
               let start = index, end = index + 1;
               while (start > 0 &&
-                  isInstructionQuantityNominalConnector(normalizeTokenLower(sign.tokens[start - 1]))) start--;
+                  isInstructionQuantityNominalConnector(normalizeTokenLower(conditionInputToken(sign.tokens, start - 1)!))) start--;
               while (end < sign.tokens.length &&
-                  isInstructionQuantityNominalConnector(normalizeTokenLower(sign.tokens[end]))) end++;
-              const preceding = sign.tokens[start - 1], following = sign.tokens[end];
+                  isInstructionQuantityNominalConnector(normalizeTokenLower(conditionInputToken(sign.tokens, end)!))) end++;
+              const preceding = conditionInputToken(sign.tokens, start - 1)!, following = conditionInputToken(sign.tokens, end)!;
               if (preceding && following) for (const amount of action.args) {
                 if (amount.role !== AdviceArgumentRole.Amount || !amount.span ||
                     !(amount.quantity || amount.conceptId || amount.coding?.code) ||
@@ -3805,7 +3832,7 @@ export function opaqueInstructionDaughters(
   if (left.span.end === right.span.start) {
     const events = right.synsem.cont.eventSelections;
     if (!event && events?.length === 1 && !events[0].owner) event = events[0];
-    const last = left.tokens[left.tokens.length - 1];
+    const last = conditionInputToken(left.tokens, left.tokens.length - 1)!;
     const row = sourceFinalOpaqueInstruction(left.synsem, last?.sourceEnd);
     const range = row?.evidence?.[0].spans[0];
     // A nominal head awaiting its actual Event records the prefix span.
@@ -3819,16 +3846,25 @@ export function opaqueInstructionDaughters(
   if (!opaque || !event || !sourceText || left.span.end !== right.span.start ||
       right.synsem.valence.instructionActions?.length || right.synsem.head.method || right.synsem.head.dose)
     return undefined;
-  const first = right.tokens[0], last = right.tokens[right.tokens.length - 1];
+  const first = conditionInputToken(right.tokens, 0)!, last = conditionInputToken(right.tokens, right.tokens.length - 1)!;
   const markers = sourceOwned ? right.synsem.cont.instructionRelationMarkers?.filter(marker =>
     event!.source.end <= marker.sourceRange.start) : undefined;
   const coordination = sourceOwned && right.synsem.cont.coordinationMarker?.sourceRange &&
     event.source.end <= right.synsem.cont.coordinationMarker.sourceRange.start
     ? right.synsem.cont.coordinationMarker : undefined;
-  const trailingMarker = sourceOwned && right.consumedTokenIndices.length === right.span.end - right.span.start &&
-    right.tokens.every(token => token.sourceEnd <= event!.source.end ||
-      markers?.some(marker => marker.sourceRange.start === token.sourceStart && marker.sourceRange.end === token.sourceEnd) ||
-      coordination?.sourceRange?.start === token.sourceStart && coordination.sourceRange.end === token.sourceEnd);
+  let trailingMarker = false;
+  if (sourceOwned && conditionInputCoverage(right).length === right.span.end - right.span.start) {
+    trailingMarker = true;
+    const cursor = new SourceCursor(right.tokens);
+    for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+      const current = token;
+      if (current.sourceEnd <= event.source.end ||
+          markers?.some(marker => marker.sourceRange.start === current.sourceStart && marker.sourceRange.end === current.sourceEnd) ||
+          coordination?.sourceRange?.start === current.sourceStart && coordination.sourceRange.end === current.sourceEnd) continue;
+      trailingMarker = false;
+      break;
+    }
+  }
   if (!first || !last || event.source.start !== first.sourceStart ||
       event.source.end !== opaque.sourceRange.end || opaque.sourceRange.start >= event.source.start)
     return undefined;
@@ -3855,13 +3891,12 @@ export function opaqueInstructionDaughters(
     // a matching span or another same-origin Action is not an owner.
     const span = { ...tail.argument.span, end: opaque.sourceRange.end };
     const argumentText = sourceText(span.start, span.end), normalized: string[] = [];
-    for (const token of left.tokens) {
-      if (span.start <= token.sourceStart && token.sourceEnd <= span.end)
-        normalized.push(normalizeTokenLower(token));
-    }
-    for (const token of right.tokens) {
-      if (span.start <= token.sourceStart && token.sourceEnd <= span.end)
-        normalized.push(normalizeTokenLower(token));
+    for (const source of [left, right]) {
+      const cursor = new SourceCursor(source.tokens);
+      for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+        if (span.start <= token.sourceStart && token.sourceEnd <= span.end)
+          normalized.push(normalizeTokenLower(token));
+      }
     }
     const argument = { ...tail.argument, text: argumentText, normalized: normalized.join(" "), span };
     instruction = scopeOpaqueDirectiveInstruction(instruction, directive.frame, argument, undefined, tail.explicitProhibition, tail.wordingScope);
@@ -4173,7 +4208,7 @@ export function eventHeadDaughters(
  * Clock before the mother is published. All Time arguments come from that
  * actual adjacent Clock daughter, independently of binary association. */
 export function completePreparedMaterialClock(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem,
   sourceText?: (start: number, end: number) => string
 ): HpsgSynsem {
   const dose = synsem.head.dose, binding = dose?.actionBinding;
@@ -4184,8 +4219,8 @@ export function completePreparedMaterialClock(
       !sourceText || left.span.end !== right.span.start ||
       synsem.valence.instructionCondition || synsem.cont.condition ||
       synsem.cont.scopedAdministrations?.length || synsem.cont.instructionRelations?.length ||
-      left.consumedTokenIndices.length !== left.span.end - left.span.start ||
-      right.consumedTokenIndices.length !== right.span.end - right.span.start) return synsem;
+      conditionInputCoverage(left).length !== left.span.end - left.span.start ||
+      conditionInputCoverage(right).length !== right.span.end - right.span.start) return synsem;
   const owner = actions[0], origin = selectedActionOrigin(owner);
   if (selectedActionOrigin(binding.frame) !== origin || owner.args.indexOf(binding.argument) < 0 ||
       selectedActionAttachment(owner, dose, synsem.head.method) !== "administration") return synsem;
@@ -4196,10 +4231,13 @@ export function completePreparedMaterialClock(
     if (clock.owner || clock.relation || !clock.arguments?.length ||
         clock.sourceRange.start < material.source.end || clock.selectedScope !== "administration") continue;
     let finalMaterial: number | undefined, firstClock: number | undefined, finalClock = false;
-    for (const sign of [left, right]) for (const token of sign.tokens) {
-      if (token.sourceEnd === material.source.end) finalMaterial = token.index;
-      if (token.sourceStart === clock.sourceRange.start) firstClock = token.index;
-      if (token.sourceEnd === clock.sourceRange.end) finalClock = true;
+    for (const sign of [left, right]) {
+      const cursor = new SourceCursor(sign.tokens);
+      for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+        if (token.sourceEnd === material.source.end) finalMaterial = token.index;
+        if (token.sourceStart === clock.sourceRange.start) firstClock = token.index;
+        if (token.sourceEnd === clock.sourceRange.end) finalClock = true;
+      }
     }
     if (finalMaterial === undefined || firstClock !== finalMaterial + 1 || !finalClock ||
         clock.arguments.some(argument => argument.role !== AdviceArgumentRole.Time || !argument.span ||

@@ -1,4 +1,4 @@
-import { canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList } from "./source-history";
+import { nativeSourceMeaning as actualMeaning, canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, SourceCursor, JoinedVector, type PhaseList } from "./source-history";
 import { ArgumentEvidenceIndex, evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
 import type { HpsgDaughterPorts, HpsgMotherSource, HpsgMotherTraits, HpsgSign } from "./signature";
@@ -17,7 +17,7 @@ import type {
 } from "../types";
 import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { IndependentActionSource, NativeUnificationSource } from "./unification";
+import type { IndependentActionSource, NativePayloadSource, NativeUnificationSource } from "./unification";
 import type {
   HpsgAdministrationTargetFeature,
   HpsgAdministrationTechnique,
@@ -1375,13 +1375,6 @@ function equalContentLocal(ec: HpsgSynsem["cont"], cc: HpsgSynsem["cont"]): bool
 
 type NativeMeaning = HpsgSynsem | NativeUnificationSource;
 type ActualNativeMeaning = HpsgSynsem | IndependentActionSource;
-
-function actualMeaning(value: NativeMeaning): ActualNativeMeaning {
-  if (!("producing" in value)) return value;
-  // The marker variant owns a mandatory original Sign and no Action columns.
-  if (!("actions" in value)) return value.nativeSign.synsem;
-  return value.nativeSign ? value.nativeSign.synsem : value;
-}
 
 function equalSourceDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective): boolean {
   return equalDirective(a, b, undefined, undefined, 0);
@@ -3165,6 +3158,10 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
   const directive = (item: HpsgInstructionDirective, emit: typeof name) => emit(item.frame);
   const coordination = (pair: HpsgInstructionCoordination, emit: typeof name) => { emit(pair.left); emit(pair.right); };
   const event = (item: HpsgEventSelection, emit: typeof name) => {
+    // The native binder selects this actual Event and its local row. Reusing
+    // a value-equal Event would leave the derived owner bound to the old row
+    // when an inherited instruction list is substituted by supportedMeaning.
+    emit(item);
     emit(item.owner);
     for (const d of item.daughters) { emit(d.nominal.action); emit(d.nominal.argument); }
   };
@@ -3257,15 +3254,26 @@ function equalSourceIndex(left: number, right: number): boolean {
   return left === right;
 }
 
+type NativeSourceMetadata = NativePayloadSource &
+  Partial<Pick<HpsgSign, "selectedScheduleDaughters" | "ownedScheduleDaughterStart">> &
+  { readonly siteIndices?: PhaseList<number> };
+
+/** Observe the fields that the selected operation actually publishes. */
+function selectedSourceSlots(source: HpsgMotherSource | NativeSourceMetadata) {
+  const actual = "producing" in source && source.nativeSign ? source.nativeSign : source;
+  return [actual.selectedScheduleDaughters, actual.ownedScheduleDaughterStart] as const;
+}
+
+function selectedSiteIndices(source: HpsgMotherTraits | NativeSourceMetadata): PhaseList<number> | undefined {
+  if (!("producing" in source)) return source.siteTokenIndices;
+  if (source.nativeSign) return source.nativeSign.siteTokenIndices;
+  if ("siteIndices" in source) return source.siteIndices?.length ? source.siteIndices : undefined;
+  return source.traits.siteTokenIndices;
+}
+
 function equalSelectedIndices(a: HpsgMotherTraits | NativeUnificationSource,
   b: HpsgMotherTraits | NativeUnificationSource): boolean {
-  const x = "producing" in a && "actions" in a && !a.nativeSign ? a : undefined;
-  const y = "producing" in b && "actions" in b && !b.nativeSign ? b : undefined;
-  const left = x ? x.siteIndices?.length ? x.siteIndices : undefined :
-    ("producing" in a ? a.nativeSign ?? a.traits : a).siteTokenIndices;
-  const right = y ? y.siteIndices?.length ? y.siteIndices : undefined :
-    ("producing" in b ? b.nativeSign ?? b.traits : b).siteTokenIndices;
-  return equalPhaseList(left, right, equalSourceIndex);
+  return equalPhaseList(selectedSiteIndices(a), selectedSiteIndices(b), equalSourceIndex);
 }
 
 /** A chart may compare weights only after proving that subsequent
@@ -3277,29 +3285,38 @@ export class NativePacking extends NativeRelationAdmissionHash {
   private readonly ownerClasses = new WeakMap<NativeMeaning, number>();
   private readonly ownerRows = new WeakMap<object, number>();
   private readonly siteIndexRows = new WeakMap<object, number>();
-  private readonly sources = new WeakMap<HpsgMotherSource, number>();
+  private readonly sources = new WeakMap<HpsgMotherSource | NativeUnificationSource,
+    { start: number; end: number; key: number }>();
 
   /** Omitted schedule slots and their exact token support can select
    * different partners even at the same width. Zero names the ordinary
    * contiguous interval, already fixed by the chart cell. */
   source(start: number, end: number, source?: HpsgMotherSource | NativeUnificationSource): number {
     if (!source) return 0;
-    // Native admission certifies contiguous coverage, and the source
-    // operation joins adjacent admitted operands.
-    if ("producing" in source) return source.nativeSign ? this.source(start, end, source.nativeSign) : 0;
+    if ("producing" in source && source.nativeSign) return this.source(start, end, source.nativeSign);
     const known = this.sources.get(source);
-    if (known !== undefined) return known;
-    const { consumedTokenIndices: tokens, selectedScheduleDaughters: slots, ownedScheduleDaughterStart: owned } = source;
-    if (owned === undefined && !slots && tokens.length === end - start) {
-      let i = 0;
-      while (i < tokens.length && tokens[i] === start + i) i++;
-      if (i === tokens.length) {
-        this.sources.set(source, 0);
+    if (known?.start === start && known.end === end) return known.key;
+    const [slots, owned] = selectedSourceSlots(source);
+    const tokens = "producing" in source ? source.coverage : source.consumedTokenIndices;
+    if (owned === undefined && slots === undefined) {
+      let contiguous: boolean;
+      if ("producing" in source) {
+        contiguous = source.span.start === start && source.span.end === end && completeCoverage(source);
+      } else {
+        const indices = source.consumedTokenIndices;
+        let i = 0;
+        if (indices.length === end - start) while (i < indices.length && indices[i] === start + i) i++;
+        contiguous = indices.length === end - start && i === indices.length;
+      }
+      if (contiguous) {
+        this.sources.set(source, { start, end, key: 0 });
         return 0;
       }
     }
+    // The original value index observes retained numeric vectors as their
+    // exact published ordered support, including an existing coverage union.
     const key = this.owners.intern([{ kind: "value", value: [tokens, slots, owned] }]).id;
-    this.sources.set(source, key);
+    this.sources.set(source, { start, end, key });
     return key;
   }
 
@@ -3317,7 +3334,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
   typedHash(type: HpsgSign["type"], source: HpsgMotherTraits | NativeUnificationSource, meaning: number): number {
     const native = "producing" in source ? source : undefined;
     const traits = native ? native.nativeSign ?? native.traits : source as HpsgMotherTraits;
-    const { construction, prohibitedAlternative, warnings, siteTokenIndices } = traits;
+    const { construction, prohibitedAlternative, warnings } = traits;
     let key = Math.imul(meaning ^ hashStr(type), 0x01000193);
     key = Math.imul(key ^ observedConstruction(type, construction), 0x01000193);
     if (prohibitedAlternative) {
@@ -3325,8 +3342,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
       key = Math.imul(key ^ owner.id, 0x01000193);
     }
     if (warnings) key = Math.imul(key ^ hashStringList(warnings), 0x01000193);
-    const indices = native && "actions" in native && !native.nativeSign
-      ? native.siteIndices?.length ? native.siteIndices : undefined : siteTokenIndices;
+    const indices = selectedSiteIndices(source);
     if (indices) key = Math.imul(key ^ selectedIndexHash(indices, this.siteIndexRows), 0x01000193);
     return key;
   }
@@ -3583,9 +3599,8 @@ export function nativeDaughterPorts(
       const operand = sharedNative?.(input, left);
       const contiguous = !operand && canonical?.(input);
       const traits = input.traits;
-      const owned = "ownedScheduleDaughterStart" in input ? input.ownedScheduleDaughterStart : undefined;
-      const slots = "selectedScheduleDaughters" in input ? input.selectedScheduleDaughters : undefined;
-      const indices = input.siteIndices?.length ? input.siteIndices : undefined;
+      const [slots, owned] = selectedSourceSlots(input);
+      const indices = selectedSiteIndices(input);
       const proof = input.history.proof.length;
       const core: NativeObservedPort[] = operand ? [
         operand.open ? { kind: "open", obligation: operand } : { kind: "nominal", origin: operand },

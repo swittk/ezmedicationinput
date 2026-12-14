@@ -1,9 +1,10 @@
+import type { HpsgConditionInput } from "./condition-input";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation } from "../types";
 import type { AdviceArgument, AdviceFrame } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import type { HpsgAdministrationTechnique, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTechnique, HpsgSiteFeature, HpsgSynsem } from "./signature";
 
 function sameHead(left: AdviceFrame, right: AdviceFrame): boolean {
   return left === right || selectedActionOrigin(left) === selectedActionOrigin(right);
@@ -20,7 +21,7 @@ function selectedFrame(synsem: HpsgSynsem, head: AdviceFrame): AdviceFrame | und
   return undefined;
 }
 
-function owns(sign: HpsgSign, head: AdviceFrame, headOrigin: AdviceFrame): boolean {
+function owns(sign: HpsgConditionInput, head: AdviceFrame, headOrigin: AdviceFrame): boolean {
   const directives = sign.synsem.valence.instructionDirectives;
   if (!directives?.length) return false;
   for (let i = 0; i < directives.length; i++) {
@@ -30,7 +31,7 @@ function owns(sign: HpsgSign, head: AdviceFrame, headOrigin: AdviceFrame): boole
   return false;
 }
 
-function relationCrossed(left: HpsgSign, right: HpsgSign, first: AdviceFrame, last: AdviceFrame): boolean {
+function relationCrossed(left: HpsgConditionInput, right: HpsgConditionInput, first: AdviceFrame, last: AdviceFrame): boolean {
   const firstOrigin = selectedActionOrigin(first);
   const leftHasFirst = owns(left, first, firstOrigin);
   if (leftHasFirst) {
@@ -339,7 +340,7 @@ function closeTechnique(
 }
 
 export function composeAdministrationTechnique(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem, relationView?: HpsgInstructionRelationView
+  left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem, relationView?: HpsgInstructionRelationView
 ): HpsgSynsem {
   const leftPath = left.synsem.cont.administrationTechnique, rightPath = right.synsem.cont.administrationTechnique;
   const previous = leftPath ?? rightPath;

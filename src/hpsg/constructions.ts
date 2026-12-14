@@ -1,4 +1,8 @@
-import type { IndependentActionSource } from "./unification";
+import type { NativeUnificationSource, IndependentActionSource } from "./unification";
+import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+import { SourceCursor, nativeSourceMeaning } from "./source-history";
+
+type HpsgConstructionInput = HpsgConditionInput & Pick<HpsgSign, "construction">;
 import { conditionAffixEnd } from "../condition-morphology";
 import { EvidenceHistory, evidenceHistory } from "./evidence-history";
 import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
@@ -39,6 +43,7 @@ import { combineSignFeatureStructures } from "./feature-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import type {
   HpsgConstruction,
+  HpsgConditionFeature,
   HpsgDaughterJoin,
   HpsgInstructionConditionDaughter,
   HpsgConstructionKind,
@@ -95,8 +100,12 @@ interface ConstructionSchema {
 }
 
 
-function signTraits(sign: HpsgSign, selectedCondition = false): number {
-  const s = sign.synsem, head: HpsgSynsem["head"] = selectedCondition ? {} : s.head;
+function signTraits(sign: HpsgConstructionInput, selectedCondition = false): number {
+  const s = sign.synsem, construction = sign.construction;
+  const coverage = conditionInputCoverage(sign).length;
+  const first = conditionInputToken(sign.tokens, 0)!;
+  const last = conditionInputToken(sign.tokens, sign.tokens.length - 1)!;
+  const head: HpsgSynsem["head"] = selectedCondition ? {} : s.head;
   const valence = s.valence, cont = s.cont;
   let traits = SIGN_TRAIT_BITS.any;
   if (selectedCondition || valence.instructionCondition || cont.condition && !cont.scopeClosed) traits |= SIGN_TRAIT_BITS["condition"];
@@ -141,10 +150,10 @@ function signTraits(sign: HpsgSign, selectedCondition = false): number {
   // Procedure composition is licensed by a complete selected action, not by
   // an optional duplicate of its source in the patient-instruction field.
   if (!(traits & SIGN_TRAIT_BITS["procedure"])) {
-    if (valence.patientInstruction || sign.construction?.kind === "procedure-sequence") {
+    if (valence.patientInstruction || construction?.kind === "procedure-sequence") {
       traits |= SIGN_TRAIT_BITS["procedure"];
-    } else if (actions?.length && sign.consumedTokenIndices.length === sign.span.end - sign.span.start && sign.tokens.length) {
-      const start = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+    } else if (actions?.length && coverage === sign.span.end - sign.span.start && sign.tokens.length) {
+      const start = first.sourceStart, end = last.sourceEnd;
       for (let i = 0; i < actions.length; i++) {
         const span = actions[i].span;
         if (start <= span.start && span.end <= end) {
@@ -158,7 +167,7 @@ function signTraits(sign: HpsgSign, selectedCondition = false): number {
       valence.patientInstruction || valence.instructions?.length) {
     traits |= SIGN_TRAIT_BITS["scope-target"];
   }
-  if (sign.construction?.kind === "head-marker" && sign.type !== "site-relative-clause") {
+  if (construction?.kind === "head-marker" && sign.type !== "site-relative-clause") {
     traits |= SIGN_TRAIT_BITS["marked"];
   }
   return traits;
@@ -412,18 +421,26 @@ function hasTrait(actual: number, trait: SignTrait): boolean {
   return Boolean(actual & SIGN_TRAIT_BITS[trait]);
 }
 
-function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
-  const conditionSign = left.synsem.cont.condition && !left.synsem.cont.scopeClosed ? left
+export interface SelectedConditionScope {
+  readonly left?: HpsgConditionFeature;
+  readonly right?: HpsgConditionFeature;
+}
+
+function scopeRequirementSatisfied(left: HpsgConstructionInput, right: HpsgConstructionInput,
+  selected?: SelectedConditionScope): boolean {
+  const conditionSign = selected?.left ? left : selected?.right ? right
+    : left.synsem.cont.condition && !left.synsem.cont.scopeClosed ? left
     : right.synsem.cont.condition && !right.synsem.cont.scopeClosed ? right
     : undefined;
   if (!conditionSign) return false;
   const target = conditionSign === left ? right : left;
-  const condition = conditionSign.synsem.cont.condition;
+  const condition = (conditionSign === left ? selected?.left : selected?.right) ?? conditionSign.synsem.cont.condition;
   if (!condition || !target.tokens.length) return false;
   let start = Infinity;
   let end = -Infinity;
   let ownedRanges: ReturnType<typeof containingRanges> | undefined;
-  for (const token of target.tokens) {
+  const cursor = new SourceCursor(target.tokens);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
     // The condition owns its exact action constituent. A neighboring
     // medication duration or cap unifies outside that scope.
     if (token.kind !== LexKind.Separator &&
@@ -527,14 +544,14 @@ function schemaTraitHeadSide(
 
 /** An undelimited withholding directive with an open Calendar position.
  * A selected Time, an authored separator or another predicate closes it. */
-export function bareWithholdingAction(sign: HpsgSign): boolean {
+export function bareWithholdingAction(sign: HpsgConstructionInput): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (head.method || head.dose || head.schedule || valence.temporal?.constraints?.length ||
       valence.site || valence.prn || cont.condition || cont.guard || actions?.length !== 1) return false;
   const action = actions[0];
   return action.predicate.semanticClass === "withhold-administration" &&
-    action.span.start === sign.tokens[0].sourceStart &&
-    action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    action.span.start === conditionInputToken(sign.tokens, 0)?.sourceStart &&
+    action.span.end === conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd &&
     !action.args.some(argument => argument.role === AdviceArgumentRole.Time) &&
     !!valence.instructionWithholding?.some(daughter => !daughter.requiresNegation &&
       selectedActionOrigin(daughter.frame) === selectedActionOrigin(action));
@@ -542,7 +559,7 @@ export function bareWithholdingAction(sign: HpsgSign): boolean {
 
 /** A coordinator is discharged by two actual selected action daughters.
  * Nominal arguments sharing an enclosing action cannot close this valence. */
-function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
+function actionCoordinationSatisfied(left: HpsgConstructionInput, right: HpsgConstructionInput): boolean {
   const leftMarker = left.synsem.cont.coordinationMarker;
   const rightMarker = right.synsem.cont.coordinationMarker;
   // Keep the inner choice open until the scope binder has selected
@@ -558,9 +575,12 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
     // Distinct selected owners, or an actual argument on either Action, retain
     // ordinary Action coordination; no owner is inferred from a source hull.
     let before: Token | undefined, after: Token | undefined;
-    for (const sign of [left, right]) for (const token of sign.tokens) {
+    for (const sign of [left, right]) {
+      const cursor = new SourceCursor(sign.tokens);
+      for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
       if (token.sourceEnd <= range.start && (!before || before.sourceEnd < token.sourceEnd)) before = token;
       if (range.end <= token.sourceStart && (!after || token.sourceStart < after.sourceStart)) after = token;
+      }
     }
     const operand = (token: Token): { owner?: AdviceFrame; withholdingTimeOwner?: AdviceFrame } | undefined => {
       let found: { owner?: AdviceFrame; withholdingTimeOwner?: AdviceFrame } | undefined;
@@ -589,7 +609,7 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
       // OR inside two provisional weekdays cannot also coordinate the
       // preceding administration with the following bare withholding head.
       if (a && b && !a.owner && !b.owner && leftMarker &&
-          after.sourceEnd === left.tokens[left.tokens.length - 1].sourceEnd &&
+          after.sourceEnd === conditionInputToken(left.tokens, left.tokens.length - 1)!.sourceEnd &&
           bareWithholdingAction(right)) return false;
       if (a && b && (!a.owner || !b.owner || a.owner === b.owner) &&
           (a.withholdingTimeOwner || b.withholdingTimeOwner)) return false;
@@ -602,9 +622,9 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
 
 /** Generic construction cannot discharge an unfinished Event head or nominal.
  * The same intrinsic obligation is available to staged daughter restriction. */
-export function generalEventOperandClosed(sign: HpsgSign | IndependentActionSource): boolean {
-  if ("producing" in sign) return sign.nativeSign ? generalEventOperandClosed(sign.nativeSign) : true;
-  return !sign.synsem.cont.eventSyntax || sign.synsem.cont.eventSyntax.kind === "phrase";
+export function generalEventOperandClosed(source: HpsgConditionInput | NativeUnificationSource): boolean {
+  const meaning = "synsem" in source ? source.synsem : nativeSourceMeaning(source);
+  return "producing" in meaning || !meaning.cont.eventSyntax || meaning.cont.eventSyntax.kind === "phrase";
 }
 
 /** The original closed-Action source observation, shared by the existing
@@ -633,7 +653,8 @@ export function selectLeadingActionMarkerConstruction(
     body.nativeSign ? signTraits(body.nativeSign) : independentActionSourceTraits(body));
 }
 
-export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgConstructionSelection | undefined {
+export function selectHpsgConstruction(left: HpsgConstructionInput, right: HpsgConstructionInput,
+  selectedCondition?: SelectedConditionScope): HpsgConstructionSelection | undefined {
   if (left.synsem.valence.instructionSiteEllipsis || right.synsem.valence.instructionSiteEllipsis) return undefined;
   // Event heads and nominal daughters discharge their valence in dedicated
   // main-chart phrase rules; generic adjacency cannot execute a partial event.
@@ -641,14 +662,20 @@ export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgCon
   // An adjustment head selects its following amount. A prior selected dose
   // is an independent administration, not a left-hand argument of that head.
   if (right.synsem.cont.regimenAdjustment && left.synsem.head.dose) return undefined;
-  return selectSchema(signTraits(left), signTraits(right), left, right);
+  // A native predicate selects its target before scope construction. Pass
+  // that actual selection without creating an altered predicate Sign.
+  const leftCondition = !!selectedCondition?.left && !left.synsem.valence.instructionCondition?.alternative;
+  const rightCondition = !!selectedCondition?.right && !right.synsem.valence.instructionCondition?.alternative;
+  return selectSchema(signTraits(left, leftCondition), signTraits(right, rightCondition),
+    left, right, true, selectedCondition);
 }
 
 /** Admission sees the same ordered schemas and head ambiguity as
  * construction. Only the actual signs can witness a scope or Action
  * link, so those obligations remain on the surviving pair. */
 function selectSchema(leftTraits: number, rightTraits: number,
-  left?: HpsgSign, right?: HpsgSign, scopePossible = true): HpsgConstructionSelection | undefined {
+  left?: HpsgConstructionInput, right?: HpsgConstructionInput, scopePossible = true,
+  selectedCondition?: SelectedConditionScope): HpsgConstructionSelection | undefined {
   let ambiguousHeadedMatch = false;
   const leftSchemas = schemasForTraits(leftTraits), rightSchemas = schemasForTraits(rightTraits);
   for (let word = 0; word < SCHEMA_WORD_COUNT; word++) {
@@ -662,7 +689,7 @@ function selectSchema(leftTraits: number, rightTraits: number,
       const schema = entry.schema;
       const match = (direct & bit ? 1 : 0) | (swapped & bit ? 2 : 0);
       if (schema.operation === "scope" &&
-          (!scopePossible || left && right && !scopeRequirementSatisfied(left, right))) continue;
+          (!scopePossible || left && right && !scopeRequirementSatisfied(left, right, selectedCondition))) continue;
       if (schema.operation === "coordinate-actions" && left && right && !actionCoordinationSatisfied(left, right)) continue;
 
       const headed = Boolean(schema.headFrom && schema.headFrom !== "none");

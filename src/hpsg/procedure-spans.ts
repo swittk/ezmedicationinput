@@ -6,8 +6,8 @@ import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin, selectedActionDescendsFrom, selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgInstructionRelationMarker } from "./signature";
-import type { IndependentActionSource } from "./unification";
-import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceIdentity } from "./source-history";
+import type { BoundProcedureEventSource, NativeUnificationSource } from "./unification";
+import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceIdentity, nativeSourceMeaning } from "./source-history";
 import type { PhaseList, SourceVector } from "./source-history";
 
 /** Per-chart actual, contiguous directive projections. A chain can be
@@ -623,7 +623,10 @@ export function resolveProcedurePairs(
  * Extend a prefix only through actual immutable daughter identities,
  * including the connectors, so a span with many readings never scans
  * their Cartesian product to find its own witness. */
-type ProcedureOperand = HpsgSign | IndependentActionSource;
+// Native terminals normalize to their actual Sign identity. Constructed scope,
+// transfer and bound-Event sources retain their fixed semantics; only an
+// independent Action source uses the original immutable vector observations.
+type ProcedureOperand = HpsgSign | NativeUnificationSource | BoundProcedureEventSource;
 interface ProcedurePrefix {
   next?: Map<ProcedureOperand, ProcedurePrefix>;
   witness?: ProcedureOperand;
@@ -650,19 +653,28 @@ export interface SelectedProcedureRuns {
   preserveHead?: boolean;
   markers?: Map<HpsgCoordinationMarkerFeature, GuardOperands>;
   links?: Map<HpsgCoordinationMarkerFeature | HpsgInstructionRelationMarker, HpsgSign>;
-  endpoints?: Map<AdviceFrame, HpsgSign[]>;
+  endpoints?: Map<AdviceFrame, ProcedureOperand[]>;
 }
 
-function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean {
+/** Fixed native semantics remain available before Sign publication. Coordinate
+ * sources keep their existing vector observations and are not forced. */
+function sourceSynsem(source: ProcedureOperand): HpsgSynsem | undefined {
+  const meaning = nativeSourceMeaning(source);
+  return "valence" in meaning ? meaning : undefined;
+}
+
+function closedRunMember(sign: ProcedureOperand, table: SelectedProcedureRuns, synsem: HpsgSynsem): boolean {
   const { terminalSites, preserveHead } = table;
   // A measured source can carry activity timing through its own
   // selected Action. Never treat a free timing row as a closed step.
   const measured = preserveHead || terminalSites;
-  const { head, valence, cont, nonlocal } = sign.synsem;
+  const { head, valence, cont, nonlocal } = synsem;
   const scoped = cont.scopeClosed && cont.scopedAdministrations?.length &&
     valence.instructionConditionAntecedents?.length && !valence.instructionCondition;
-  if (sign.warnings?.length || nonlocal?.scopeRequirements?.length ||
-      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+  const warnings = "synsem" in sign ? sign.warnings : sign.traits.warnings;
+  const consumed = "synsem" in sign ? sign.consumedTokenIndices.length : sign.coverage.length;
+  if (warnings?.length || nonlocal?.scopeRequirements?.length ||
+      consumed !== sign.span.end - sign.span.start ||
       !onlyFields(head, "method", "route", "dose", "schedule") ||
       !onlyFields(valence, "site", "instructions", "temporal", "instructionActions", "instructionDirectives",
         "instructionCoordinations", "instructionAmounts", "instructionWithholding",
@@ -702,7 +714,8 @@ function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean 
     }
   }
   if (!actions?.length || actions.length !== valence.instructionDirectives?.length) return false;
-  const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const first = "synsem" in sign ? sign.tokens[0].sourceStart : sign.firstToken.sourceStart;
+  const last = "synsem" in sign ? sign.tokens[sign.tokens.length - 1].sourceEnd : sign.lastToken.sourceEnd;
   let relation = 0, coordination = 0;
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
@@ -750,32 +763,36 @@ function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean 
 }
 
 function sourceHead(source: ProcedureOperand): HpsgSynsem["head"] {
-  return "synsem" in source ? source.synsem.head : source.head;
+  return nativeSourceMeaning(source).head;
 }
 function sourceSite(source: ProcedureOperand): HpsgSynsem["valence"]["site"] {
-  return "synsem" in source ? source.synsem.valence.site : source.site;
+  const meaning = nativeSourceMeaning(source);
+  return "valence" in meaning ? meaning.valence.site : meaning.site;
 }
 function sourceEvidenceLength(source: ProcedureOperand): number {
   return "synsem" in source ? evidenceLength(source) : source.history.proof.length;
 }
 function sourceMembers(source: ProcedureOperand, field: "instructionActions" | "instructionDirectives" | "instructions"): PhaseList<unknown> | undefined {
-  if ("synsem" in source) return source.synsem.valence[field];
-  return field === "instructionActions" ? source.actions :
-    field === "instructionDirectives" ? source.directives : source.instructions;
+  const meaning = nativeSourceMeaning(source);
+  if ("valence" in meaning) return meaning.valence[field];
+  return field === "instructionActions" ? meaning.actions :
+    field === "instructionDirectives" ? meaning.directives : meaning.instructions;
 }
 function sourceEvents(source: ProcedureOperand): PhaseList<unknown> | undefined {
-  return "synsem" in source ? source.synsem.cont.eventSelections : source.events;
+  const meaning = nativeSourceMeaning(source);
+  return "valence" in meaning ? meaning.cont.eventSelections : meaning.events;
 }
 
 function closedRunSource(source: ProcedureOperand, table: SelectedProcedureRuns): boolean {
-  if ("synsem" in source) return closedRunMember(source, table);
+  const meaning = nativeSourceMeaning(source);
+  if ("valence" in meaning) return closedRunMember(source, table, meaning);
   // This original consumer excludes a defined technique path. The source
   // constructor otherwise preserves the certified closed field set, ordered
   // current Actions/directives and exact Site ownership. Its final native
   // coordination edges select those same actual current neighbours.
-  if (source.path !== undefined) return false;
+  if (meaning.path !== undefined) return false;
   const rows = table.sourceRows ??= { arguments: new WeakMap(), events: new WeakMap() };
-  const bounds = foldPhaseRow(source.actions, rows.arguments, (prior, action) => {
+  const bounds = foldPhaseRow(meaning.actions, rows.arguments, (prior, action) => {
     if (prior === false) return false;
     let start = prior?.start ?? Infinity, end = prior?.end ?? -Infinity;
     for (const argument of action.args) {
@@ -787,8 +804,8 @@ function closedRunSource(source: ProcedureOperand, table: SelectedProcedureRuns)
   });
   // An old right overhang can become contained by a later mother. Retain
   // the actual extrema, never a failed Boolean for an earlier extent.
-  if (!bounds || bounds.start < source.firstToken.sourceStart || bounds.end > source.lastToken.sourceEnd) return false;
-  const events = foldPhaseRow(source.events, rows.events, (_prior, event) => {
+  if (!bounds || bounds.start < meaning.firstToken.sourceStart || bounds.end > meaning.lastToken.sourceEnd) return false;
+  const events = foldPhaseRow(meaning.events, rows.events, (_prior, event) => {
     const owner = event.owner;
     if (!owner || !event.arguments?.length) return false;
     for (const argument of event.arguments) if (owner.args.indexOf(argument) < 0) return false;
@@ -967,8 +984,8 @@ function guardedPair(table: SelectedProcedureRuns, left: HpsgSign, right: HpsgSi
  * attaching an exterior link on either side. Require the same admitted
  * local Action, its arguments and the actual lexical links. A new owner
  * projection must retain the original occurrence and Event sources. */
-function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
-  const { head, valence, cont } = sign.synsem;
+function boundEndpoint(table: SelectedProcedureRuns, sign: ProcedureOperand, synsem: HpsgSynsem): void {
+  const { head, valence, cont } = synsem;
   const events = cont.eventSelections, actions = valence.instructionActions;
   if (actions?.length !== 1 || cont.scopeClosed || valence.site) return;
   if (head.dose) {
@@ -1007,7 +1024,7 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
   // or multiple markers on the same side need ordinary unification.
   let first: HpsgSign | undefined, last: HpsgSign | undefined;
   let start = sign.span.start, end = sign.span.end;
-  let score = sign.score, evidence = evidenceLength(sign);
+  let score = sign.score, evidence = sourceEvidenceLength(sign);
   for (let i = 0; i < count; i++) {
     const marker = markers && i < markers.length ? markers[i] : cont.coordinationMarker!;
     observe?.(() => links.get(marker), links, marker);
@@ -1023,11 +1040,11 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
     score -= link.score + 1;
     evidence -= evidenceLength(link) + 1;
   }
-  const bare = { ...sign.synsem, cont: { ...cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } };
+  const bare = { ...synsem, cont: { ...cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } };
   search: for (const other of list) {
     if (other.span.start !== start || other.span.end !== end ||
-        other.score !== score || evidenceLength(other) !== evidence) continue;
-    const match = other.synsem, prior = match.cont.eventSelections;
+        other.score !== score || sourceEvidenceLength(other) !== evidence) continue;
+    const match = sourceSynsem(other)!, prior = match.cont.eventSelections;
     if (head.dose && (head.dose !== match.head.dose || head.schedule !== match.head.schedule ||
         action !== match.valence.instructionActions![0])) continue;
     if (events?.length !== prior?.length || !sameMembers(action.args, match.valence.instructionActions![0].args)) continue;
@@ -1048,18 +1065,17 @@ export function recordSelectedProcedure(table: SelectedProcedureRuns,
   left = nativeSourceIdentity(left);
   right = nativeSourceIdentity(right);
   sign = nativeSourceIdentity(sign);
-  const m = "synsem" in sign ? sign.synsem : undefined;
-  const l = "synsem" in left ? left.synsem : undefined;
-  const r = "synsem" in right ? right.synsem : undefined;
+  const m = sourceSynsem(sign), l = sourceSynsem(left), r = sourceSynsem(right);
   if ("synsem" in sign && "synsem" in left && "synsem" in right &&
       sign.type === "coordination-phrase" && m!.cont.scopedAdministrations?.length === 2 &&
       !m!.cont.coordinationMarker && !m!.nonlocal?.scopeRequirements?.length &&
       l!.cont.scopeClosed && r!.cont.scopeClosed)
     guardedPair(table, left, right, sign);
   if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunSource(sign, table)) return;
-  // A constructed source contains at least two Actions, so the original
-  // one-Action endpoint publication is inapplicable. Native leaves stay Signs.
-  if ("synsem" in sign && (m!.cont.eventSelections || m!.head.dose)) boundEndpoint(table, sign);
+  // A newly bound Event is a one-Action endpoint even before its Sign is
+  // requested. Publish it before testing whether both inputs are closed run
+  // parts: its unowned Event daughter makes this binding a new atom.
+  if (m && (m.cont.eventSelections || m.head.dose)) boundEndpoint(table, sign, m);
   const a = fixedParts(table, left);
   if (!a) return;
   const b = fixedParts(table, right);

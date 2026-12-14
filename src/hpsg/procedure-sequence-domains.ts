@@ -1465,7 +1465,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   const body = reference.span.end;
   if (overt && (!object?.span || object.span.end !== context.tokens[body - 1].sourceEnd)) return;
   const first = sole(starts[body], s => s.type === "event-complement-phrase" && s.synsem.head.schedule?.when?.length === 1);
-  if (!first && (!object || !directIngestionObject(reference, consumer))) return;
+  if (!first && (!object || !directIngestionObject(reference.type, reference.tokens[reference.tokens.length - 1].sourceEnd, reference.synsem.head.schedule, consumer))) return;
   const members = first ? [first] : [];
   const connectors: HpsgSign[] = [];
   let combineEvent: ProcedurePartners["combine"] | undefined;

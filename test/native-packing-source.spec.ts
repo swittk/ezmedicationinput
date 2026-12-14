@@ -1,13 +1,27 @@
 import "../src/index";
 import { expect, it } from "vitest";
 import { NativePacking, nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
-import { independentActionPayload } from "../src/hpsg/unification";
-import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
+import {
+  independentActionPayload, combineSigns, nativeMarkerSource, nativePreparedTransferSource,
+  markedPreparedTransferSource, preparedAdministrationSource, materializePreparedTransferSource,
+  unificationDaughterPorts
+} from "../src/hpsg/unification";
+import {
+  independentActionConstraint, preparedTransferConstraint, preparedConjunctionConstraint,
+  composePreparedTransferConstraint
+} from "../src/hpsg/guarded-directive-domains";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { JoinedVector } from "../src/hpsg/source-history";
-import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
+import { connectorLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
+import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
+import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
+import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
+import { tokenize } from "../src/parser";
+import { ParserState } from "../src/parser-state";
+import { lexInput } from "../src/lexer/lex";
+import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
-import type { IndependentActionSource } from "../src/hpsg/unification";
+import type { IndependentActionSource, PreparedTransferSource } from "../src/hpsg/unification";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { equalFeatureGraphs, featureNode, type HpsgFeatureNode } from "../src/hpsg/type-system";
 
@@ -214,4 +228,91 @@ it.each([";", "."])("compares the actual final %s marker before native source pu
   expect(selected.synsem.cont.instructionRelations).toBeUndefined();
   expect(packing.equal(source, selected.synsem)).toBe(true);
   expect(packing.equal(selected.synsem, source)).toBe(true);
+});
+
+
+it("observes the original prepared transfer semantic and ports before publishing its native sources", () => {
+  // The registered lexical path and source are the first original
+  // native-prepared-transfer-payload control, with one actual temporal tail.
+  const text = "Pour 2 mL into your palm and rub onto your scalp in the morning on Monday and at 08:00 on Friday.";
+  const tokens = tokenize(text);
+  const context: HpsgClauseContext = {
+    state: new ParserState(text, tokens), tokens, rawTokens: lexInput(text), options: { locale: "en" },
+    limit: tokens.length, dateSpans: [], clinicalCache: {},
+    deps: nativeUnificationContext({
+      sourceText: (start: number, end: number) => text.slice(start, end), sourceTokens: tokens
+    } as HpsgClauseContext["deps"])
+  };
+  prepareInstructionCandidates(context);
+  context.clinicalCache.eventDaughters = { words: [] };
+  const preparation = required(proceduralActionLexicalRule().match(context, 0)
+    .filter(sign => preparedTransferConstraint(sign)?.stage === "preparation").pop(), "prepared Amount");
+  const marker = required(connectorLexicalRule().match(context, preparation.span.end)
+    .find(sign => preparedConjunctionConstraint(sign)), "prepared conjunction");
+  const recipient = required(methodLexicalRule().match(context, marker.span.end)
+    .find(sign => preparedTransferConstraint(sign)?.stage === "recipient"), "prepared recipient");
+  const a = required(preparedTransferConstraint(preparation), "preparation interface");
+  const m = required(preparedConjunctionConstraint(marker), "conjunction interface");
+  const b = required(preparedTransferConstraint(recipient), "recipient interface");
+  const markedState = required(composePreparedTransferConstraint(a, m), "marked interface");
+  const marked = required(markedPreparedTransferSource(markedState,
+    nativePreparedTransferSource(preparation, a, "preparation"), nativeMarkerSource(marker, m), context.deps),
+  "marked transfer source");
+  const state = required(composePreparedTransferConstraint(markedState, b), "consuming interface");
+  const consumed = required(preparedAdministrationSource(state, marked,
+    nativePreparedTransferSource(recipient, b, "recipient"), context.deps), "consumed transfer source");
+  const originalMarked = required(combineSigns(preparation, marker, context.deps,
+    "hpsg.phrase.unify-adjacent"), "original marked transfer");
+  const originalConsumed = required(combineSigns(originalMarked, recipient, context.deps,
+    "hpsg.phrase.unify-adjacent"), "original consumed transfer");
+  const pending = [marked, consumed], published = new Set<PreparedTransferSource>();
+  const packing = new NativePacking();
+  const interfaces = [nativeDaughterPorts(undefined, false, undefined, tokens),
+    unificationDaughterPorts(context.deps, false)];
+
+  function expectPending() {
+    for (const source of pending) if (!published.has(source)) {
+      expect(source.sign).toBeUndefined();
+      for (const vector of [source.tokens, source.coverage, source.actions])
+        if (vector instanceof JoinedVector) expect(vector.values).toBeUndefined();
+    }
+  }
+  function observe<T>(read: () => T): T {
+    const result = read();
+    expectPending();
+    return result;
+  }
+  function expectSame(source: PreparedTransferSource, original: HpsgSign) {
+    const meaning = observe(() => packing.packingHash(source));
+    expect(meaning).toBe(observe(() => packing.packingHash(original.synsem)));
+    expect(observe(() => packing.equal(source, original.synsem))).toBe(true);
+    expect(observe(() => packing.equal(original.synsem, source))).toBe(true);
+    const { start, end } = original.span;
+    const support = observe(() => packing.source(start, end, source));
+    expect(support).toBe(observe(() => packing.source(start, end, original)));
+    expect(observe(() => packing.signSource(source))).toBe(support);
+    expect(observe(() => packing.signSource(original))).toBe(support);
+    expect(observe(() => packing.sameTraits(source, original.type, original))).toBe(true);
+    expect(observe(() => packing.sameTraits(original, source.type, source))).toBe(true);
+    const key = observe(() => packing.typedHash(source.type, source, meaning ^ support));
+    expect(key).toBe(observe(() => packing.typedHash(original.type, original, meaning ^ support)));
+    for (const ports of interfaces) for (const left of [true, false]) {
+      const native = () => observe(() => ports.source!(source, left));
+      const dense = () => observe(() => left ? ports.left(original) : ports.right(original));
+      // Each original side starts with the opposite representation.
+      const first = left ? native() : dense();
+      expect(left ? dense() : native()).toBe(first);
+    }
+    return { meaning, support, key };
+  }
+
+  expectPending();
+  expectSame(marked, originalMarked);
+  const before = expectSame(consumed, originalConsumed);
+  expect(observe(() => packing.equal(marked, consumed))).toBe(false);
+  const selected = materializePreparedTransferSource(consumed);
+  published.add(consumed);
+  expectPending();
+  expect(selected.synsem).toBe(consumed.semantic);
+  expect(expectSame(consumed, selected)).toEqual(before);
 });

@@ -1,5 +1,6 @@
 import type { TextRange } from "../types";
-import type { HpsgSign } from "./signature";
+import { conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
+import { SourceCursor } from "./source-history";
 
 /** Priority search tree on authored ranges. Each node keeps the farthest
  * end, removed from both subtrees. A query descends at most one split path
@@ -52,12 +53,14 @@ export function containingRanges(ranges: readonly TextRange[]) {
  * Exact endpoint maps prove both boundaries. A suffix minimum over the
  * unconsumed tokens rejects any omitted token contained by the extent.
  * Build once per operation and answer each later extent in logarithmic work. */
-export function selectedSourceTokens(daughters: readonly Pick<HpsgSign, "tokens" | "consumedTokenIndices">[]) {
+export function selectedSourceTokens(daughters: readonly HpsgConditionInput[]) {
   const first = new Map<number, number>(), last = new Map<number, number>();
   const missing: TextRange[] = [];
   for (const daughter of daughters) {
-    const consumed = new Set(daughter.consumedTokenIndices);
-    for (const token of daughter.tokens) {
+    const consumed = new Set<number>(), coverage = new SourceCursor(conditionInputCoverage(daughter));
+    for (let index = coverage.next(); index !== undefined; index = coverage.next()) consumed.add(index);
+    const tokens = new SourceCursor(daughter.tokens);
+    for (let token = tokens.next(); token !== undefined; token = tokens.next()) {
       const start = token.sourceStart, end = token.sourceEnd;
       const priorEnd = first.get(start), priorStart = last.get(end);
       if (priorEnd === undefined || end < priorEnd) first.set(start, end);

@@ -1,6 +1,7 @@
 import { normalizeUnit } from "../unit-lexicon";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import { LexKind, type LexToken } from "../lexer/token-types";
+import { JoinedVector, type PhaseList } from "./source-history";
 import type { Token } from "../parser-state";
 import type { QuantityLexicalContext } from "./quantity-lexicon";
 import { EVENT_TIMING_TOKENS } from "../maps";
@@ -842,9 +843,18 @@ function directiveSuffixIndex(): DirectiveSuffix {
 
 /** Read only the registered suffixes ending at the actual directive head.
  * A nearer or longer match must not outrank an earlier declared prefix. */
-export function guardConsequentPrefixAt(tokens: readonly LexToken[], head: number, minimumSource: number,
-    trailing?: readonly LexToken[]) {
-  const tokenAt = (i: number) => i < tokens.length ? tokens[i] : trailing?.[i - tokens.length];
+export function guardConsequentPrefixAt(tokens: PhaseList<LexToken>, head: number, minimumSource: number,
+    trailing?: PhaseList<LexToken>) {
+  const tokenAt = (index: number): LexToken | undefined => {
+    let source = index < tokens.length ? tokens : trailing;
+    if (index >= tokens.length) index -= tokens.length;
+    if (!source || index < 0 || index >= source.length) return;
+    while (source instanceof JoinedVector) {
+      if (index < source.left.length) source = source.left;
+      else { index -= source.left.length; source = source.right; }
+    }
+    return source[index];
+  };
   let start = head, best = Infinity;
   let node: DirectiveSuffix | undefined = head > 0 ? directiveSuffixIndex() : undefined;
   for (let i = head - 1; node?.next && i >= 0; i--) {

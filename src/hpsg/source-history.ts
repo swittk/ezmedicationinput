@@ -1,6 +1,6 @@
 import type { HpsgUtterance, HpsgUtteranceMember, HpsgUtteranceLink } from "./utterance-model";
-import type { HpsgSign } from "./signature";
-import type { NativeUnificationSource } from "./unification";
+import type { HpsgSign, HpsgSynsem } from "./signature";
+import type { IndependentActionSource, NativePayloadSource, NativeUnificationSource } from "./unification";
 
 // Keep source order on the same binary support as the proof. Reading
 // a root must not force the arrays of every intermediate prefix.
@@ -206,7 +206,7 @@ function sourcePairs<T extends object, U>(join: (left: T, right: T) => U) {
 export const joinedTokens = sourcePairs<SourceVector<SourceToken>, JoinedVector<SourceToken>>(
   (left, right) => new JoinedVector(left, right));
 export const joinedCoverage = sourcePairs<Coverage, JoinedCoverage>((left, right) => new JoinedCoverage(left, right));
-export const motherSources = new WeakMap<HpsgSign, {
+export const motherSources = new WeakMap<object, {
   tokens: JoinedVector<SourceToken>; coverage: JoinedCoverage;
   /** The one actual native source whose requested Sign this record owns. */
   nativePayload?: NativeUnificationSource;
@@ -215,11 +215,26 @@ export const motherSources = new WeakMap<HpsgSign, {
 /** Materializing one native source must not create a second table witness.
  * Ordinary/native leaf Signs retain their identity. The already-existing
  * source record binds a constructed payload to its one eventual actual Sign. */
-export function nativeSourceIdentity(value: HpsgSign | NativeUnificationSource): HpsgSign | NativeUnificationSource {
+export function nativeSourceIdentity(value: HpsgSign | NativeUnificationSource): HpsgSign | NativeUnificationSource;
+export function nativeSourceIdentity(value: Pick<HpsgSign, "synsem"> | NativePayloadSource): object;
+export function nativeSourceIdentity(value: Pick<HpsgSign, "synsem"> | NativePayloadSource): object {
   const sign = "synsem" in value ? value : value.nativeSign;
   return sign ? motherSources.get(sign)?.nativePayload ?? sign : value;
 }
 
+
+/** Read the original semantic record, or the original retained Action source.
+ * No daughter, Synsem or vector is constructed by this observation. */
+export function nativeSourceMeaning(value: HpsgSign | HpsgSynsem | NativeUnificationSource):
+  HpsgSynsem | IndependentActionSource {
+  if ("synsem" in value) return value.synsem;
+  if (!("producing" in value)) return value;
+  if (value.nativeSign) return value.nativeSign.synsem;
+  // Bound procedure sources also have Action columns; their actual semantic
+  // record is authoritative before any independent-Action shape observation.
+  if ("semantic" in value) return value.semantic;
+  return value;
+}
 
 // Ordinary leaf signs already store both arrays. For an utterance
 // mother, neither a count nor an exact interval needs a flat copy.

@@ -1,4 +1,6 @@
 import { instructionRowsFromSources } from "./instruction-occurrences";
+import { JoinedVector, SourceCursor, type SourceToken, type SourceVector } from "./source-history";
+import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { equalStructuredValues } from "../stable-structure";
 import { selectsWithholdingTime } from "./withholding-source";
 import { internalPreparationCadence, isCadenceArgument } from "./cadence-argument";
@@ -267,24 +269,24 @@ export function temporalArgument(argument: AdviceArgument, frame: AdviceFrame): 
  * selected comma/coordinator closes a direct action list; internal nominal
  * coordination and governed complements keep their own constituent. */
 function opaqueDirectiveTerminal(frame: AdviceFrame, head: HpsgInstructionDirective,
-  tokens: HpsgSign["tokens"]): boolean {
+  tokens: SourceVector<SourceToken>): boolean {
   if (head.unresolvedCoordinationTail?.closed) return true;
   return frame.args.some(argument => {
     if (!argument.span || argument.relation || argument.coding || argument.codings?.length ||
         argument.conceptId || argument.components?.length ||
         [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance].indexOf(argument.role) < 0) return false;
-    const members = tokens.filter(token => head.head.end <= token.sourceStart &&
-      token.sourceEnd <= argument.span!.end);
-    let commas = 0, words = 0;
-    for (let index = 0; index < members.length; index++) {
-      const token = members[index];
-      if (token.original === ",") { commas++; continue; }
+    let commas = 0, words = 0, previous: SourceToken | undefined;
+    const source = new SourceCursor(tokens);
+    for (let token = source.next(); token !== undefined; token = source.next()) {
+      if (token.sourceStart < head.head.end || token.sourceEnd > argument.span!.end) continue;
+      if (token.original === ",") { commas++; previous = token; continue; }
       const coordination = coordinationConnectorKind(token.original);
       if (coordination !== "unknown") {
         return token.sourceEnd < argument.span!.end &&
-          (words === 0 || commas === 1 && members[index - 1]?.original === ",");
+          (words === 0 || commas === 1 && previous?.original === ",");
       }
       words++;
+      previous = token;
     }
     return false;
   });
@@ -607,7 +609,7 @@ export function requiresSharedNegativeCoordination(
 
 /** An implicit negative list with an unproved final nominal keeps one source
  * domain. Neither an affirmative tail nor an invented negative action closes it. */
-function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
+function unresolvedWarningDaughters(left: HpsgConditionInput, right: HpsgConditionInput,
   leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   edges: readonly HpsgInstructionCoordination[], selected: ReadonlyMap<AdviceFrame, AdviceFrame>,
   facts: ReadonlyMap<AdviceFrame, HpsgInstructionDirective>, sourceText: (start: number, end: number) => string
@@ -636,12 +638,12 @@ function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
     // These exact selected heads and their complete source must close first.
     // A larger association cannot use an unfinished warning as a positive head.
     if (left.span.end !== right.span.start ||
-        left.consumedTokenIndices.length !== left.span.end - left.span.start ||
-        right.consumedTokenIndices.length !== right.span.end - right.span.start ||
+        conditionInputCoverage(left).length !== left.span.end - left.span.start ||
+        conditionInputCoverage(right).length !== right.span.end - right.span.start ||
         !leftSynsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === fromOrigin) ||
         !rightSynsem.valence.instructionActions?.length ||
         rightSynsem.valence.instructionActions.some(frame => selectedActionOrigin(frame) !== toOrigin) ||
-        right.tokens[right.tokens.length - 1]?.sourceEnd !== to.span.end ||
+        conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd !== to.span.end ||
         rightSynsem.head.dose || rightSynsem.valence.instructionAmounts?.length ||
         rightSynsem.cont.condition || rightSynsem.cont.clinicalAdjunct || rightSynsem.cont.scopedAdministrations?.length ||
         leftSynsem.head.method && selectedActionOwnsMethod(from, leftSynsem.head.method)) return null;
@@ -699,9 +701,9 @@ function findActionWithOrigin(actions: readonly AdviceFrame[], frame: AdviceFram
   return undefined;
 }
 
-function hasCommaTokenAt(tokens: HpsgSign["tokens"], start: number, end: number): boolean {
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
+function hasCommaTokenAt(tokens: SourceVector<SourceToken>, start: number, end: number): boolean {
+  const source = new SourceCursor(tokens);
+  for (let token = source.next(); token !== undefined; token = source.next()) {
     if (token.original === "," && token.sourceStart === start && token.sourceEnd === end) return true;
   }
   return false;
@@ -710,7 +712,7 @@ function hasCommaTokenAt(tokens: HpsgSign["tokens"], start: number, end: number)
 function findCommaMarker(
   markers: readonly HpsgInstructionRelationMarker[] | undefined,
   fromEnd: number | undefined, afterStart: number,
-  leftTokens: HpsgSign["tokens"], rightTokens: HpsgSign["tokens"]
+  leftTokens: SourceVector<SourceToken>, rightTokens: SourceVector<SourceToken>
 ): HpsgInstructionRelationMarker | undefined {
   if (!markers) return undefined;
   for (let i = 0; i < markers.length; i++) {
@@ -1158,7 +1160,7 @@ function scopeDirectiveSynsem(
 
 function appendImplicitCommaCoordinations(
   relations: HpsgSynsem["cont"]["instructionRelations"],
-  leftTokens: HpsgSign["tokens"], rightTokens: HpsgSign["tokens"],
+  leftTokens: SourceVector<SourceToken>, rightTokens: SourceVector<SourceToken>,
   coordinations: readonly HpsgInstructionCoordination[]
 ): readonly HpsgInstructionCoordination[] {
   if (!relations) return coordinations;
@@ -1228,7 +1230,7 @@ export function timedAdministrationAfterActivity(
  * boundary limits inherited polarity and a later postfix condition. */
 export function closesDirectiveScope(
   edge: HpsgInstructionCoordination, before: HpsgInstructionDirective | undefined,
-  after: HpsgInstructionDirective, left: HpsgSynsem, right: HpsgSynsem, tokens: HpsgSign["tokens"],
+  after: HpsgInstructionDirective, left: HpsgSynsem, right: HpsgSynsem, tokens: SourceVector<SourceToken>,
   postfix?: HpsgSynsem["valence"]["instructionCondition"]
 ): boolean {
   if (edge.implicit || !before || edge.sourceRange.end > after.head.start) return false;
@@ -1265,7 +1267,8 @@ export function closesDirectiveScope(
   }
   if (edge.coordination !== "conjunction") return false;
   let comma = false, conjunction = false;
-  for (const token of tokens) {
+  const cursor = new SourceCursor(tokens);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
     if (token.sourceStart < edge.sourceRange.start || token.sourceEnd > edge.sourceRange.end) continue;
     if (!comma) {
       if (token.original !== "," || token.sourceStart !== edge.sourceRange.start) return false;
@@ -1281,7 +1284,7 @@ export function closesDirectiveScope(
 
 function hasImplicitCommaCandidate(
   markers: readonly HpsgInstructionRelationMarker[] | undefined,
-  left: HpsgSign, right: HpsgSign
+  left: HpsgConditionInput, right: HpsgConditionInput
 ): boolean {
   if (markers) for (let i = 0; i < markers.length; i++) {
     const marker = markers[i];
@@ -1294,7 +1297,7 @@ function hasImplicitCommaCandidate(
 }
 
 function hasBareHeadAt(
-  directives: readonly HpsgInstructionDirective[] | undefined, start: number
+  directives: readonly HpsgInstructionDirective[] | undefined, start: number | undefined
 ): boolean {
   if (directives) for (let i = 0; i < directives.length; i++) {
     const value = directives[i];
@@ -1308,15 +1311,15 @@ function hasBareHeadAt(
  * directive lists only removes duplicates. Check both input lists because
  * a head and its selected occurrence may belong to different daughters. */
 export function mayLinkImplicitDirectives(
-  left: HpsgSign, right: HpsgSign, a: HpsgSynsem, b: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, a: HpsgSynsem, b: HpsgSynsem,
   actions: readonly AdviceFrame[]
 ): boolean {
   if (hasImplicitCommaCandidate(a.cont.instructionRelationMarkers, left, right) ||
       hasImplicitCommaCandidate(b.cont.instructionRelationMarkers, left, right)) return true;
-  const start = right.tokens[0]?.sourceStart;
+  const start = conditionInputToken(right.tokens, 0)?.sourceStart;
   if (!hasBareHeadAt(b.valence.instructionDirectives, start) &&
       !hasBareHeadAt(a.valence.instructionDirectives, start)) return false;
-  const last = left.tokens[left.tokens.length - 1];
+  const last = conditionInputToken(left.tokens, left.tokens.length - 1);
   for (let i = actions.length - 1; i >= 0; i--) {
     const end = selectedActionOrigin(actions[i]).span.end;
     if (last?.sourceEnd === end || last?.original === "," && last.sourceStart === end) return true;
@@ -1414,9 +1417,9 @@ function directiveEdges(
 /** A selected weekday may still need its calendar sign. That single
  * named slot cannot separate the surrounding signed directive from
  * its explicit coordinator. No implicit link is licensed across it. */
-function coordinatedWarningSlot(left: HpsgSign, right: HpsgSign, marker: HpsgSynsem["cont"]["coordinationMarker"]): boolean {
+function coordinatedWarningSlot(left: HpsgConditionInput, right: HpsgConditionInput, marker: HpsgSynsem["cont"]["coordinationMarker"]): boolean {
   if (!marker?.sourceRange || marker.implicit || left.span.end !== right.span.start ||
-      right.consumedTokenIndices.length !== right.span.end - right.span.start ||
+      conditionInputCoverage(right).length !== right.span.end - right.span.start ||
       !left.selectedScheduleDaughters?.length) return false;
   const source = marker.sourceRange;
   const explicit = new Set<AdviceFrame>();
@@ -1424,7 +1427,7 @@ function coordinatedWarningSlot(left: HpsgSign, right: HpsgSign, marker: HpsgSyn
     if (directive.explicit && !directive.dependent) explicit.add(selectedActionOrigin(directive.frame));
   if (!explicit.size) return false;
   return selectsWithholdingTime(left, (slot, consumed) =>
-    left.consumedTokenIndices.length + slot.tokenIndices.length === left.span.end - left.span.start &&
+    conditionInputCoverage(left).length + slot.tokenIndices.length === left.span.end - left.span.start &&
     left.span.start <= slot.span.start && slot.span.end <= left.span.end &&
     !slot.tokenIndices.some(index => consumed.has(index)),
     ({ frame, requiresNegation }) => frame.polarity === AdvicePolarity.Negate && frame.span.end <= source.start &&
@@ -1433,7 +1436,7 @@ function coordinatedWarningSlot(left: HpsgSign, right: HpsgSign, marker: HpsgSyn
 
 /** Only actual head/connective daughters establish a shared directive. Intrinsic
  * argument candidates cannot establish a relation to a neighboring command. */
-export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
+export function actionDirectiveDaughters(left: HpsgConditionInput, right: HpsgConditionInput,
   leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, coordinate: boolean,
   context: HpsgUnificationContext, shareActions = false
 ): { left: HpsgSynsem; right: HpsgSynsem; sourceOwned?: CanonicalSourceSpan } | null | undefined {
@@ -1449,8 +1452,8 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     ? orderedDirectiveOrigins(leftDirectives) : undefined;
   let second = first ? orderedDirectiveOrigins(rightDirectives!) : undefined;
   const adjacent = left.span.end === right.span.start &&
-    left.consumedTokenIndices.length === left.span.end - left.span.start &&
-    right.consumedTokenIndices.length === right.span.end - right.span.start;
+    conditionInputCoverage(left).length === left.span.end - left.span.start &&
+    conditionInputCoverage(right).length === right.span.end - right.span.start;
   const explicit = coordinate && !adjacent && leftDirectives?.length && rightDirectives?.length &&
     coordinatedWarningSlot(left, right, leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker);
   if (!leftCoords?.length && !rightCoords?.length) {
@@ -1523,9 +1526,9 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
           left: before.frame, right: after.frame, coordination: "conjunction", implicit: true,
           sourceRange: commaMarker.sourceRange
         }]);
-        const boundary = right.tokens[0]?.sourceStart;
+        const boundary = conditionInputToken(right.tokens, 0)?.sourceStart;
         if (boundary === afterStart) {
-          const last = left.tokens[left.tokens.length - 1];
+          const last = conditionInputToken(left.tokens, left.tokens.length - 1);
           const comma = last?.original === "," && last.sourceStart === fromEnd;
           if ((last?.sourceEnd === fromEnd || comma) &&
               !hasMarkerWithinGap(leftSynsem, before.head.end, afterStart) &&
@@ -1603,7 +1606,7 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
   const unresolved = sourceText && unresolvedWarningDaughters(left, right, leftSynsem, rightSynsem,
     edges, selected, facts, sourceText);
   if (unresolved !== undefined) return unresolved;
-  const tokens = left.tokens.concat(right.tokens);
+  const tokens = new JoinedVector(left.tokens, right.tokens);
   const closed = new Set<AdviceFrame>();
   for (let i = 0; i < actual.length; i++) {
     const fact = actual[i];
@@ -1733,13 +1736,13 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
 
 function isConsumedSpan(
   span: TextRange | undefined,
-  tokens: readonly HpsgSign["tokens"][number][],
+  tokens: SourceVector<SourceToken>,
   consumed: ReadonlySet<number>
 ): boolean {
   if (!span) return false;
   let firstStart = -1, lastEnd = -1;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
+  const cursor = new SourceCursor(tokens);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
     if (span.start <= token.sourceStart && token.sourceEnd <= span.end) {
       if (!consumed.has(token.index)) return false;
       if (firstStart < 0) firstStart = token.sourceStart;
@@ -1931,7 +1934,7 @@ function completeSelectedDirectiveRows(
 
 /** A complete trailing complement selects the already coordinated directive.
  * This runs at its actual binary mother, after that complement has bound. */
-export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+export function completeDirectiveArguments(left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem,
   context: HpsgUnificationContext): HpsgSynsem {
   const { sourceText, sourceLocale } = context;
   const coordinations = synsem.valence.instructionCoordinations;
@@ -1975,9 +1978,10 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
     }
   }
   if ((!coordinations?.length || !hasSharedNegate) && !references?.length) return completeSelectedDirectiveRows(synsem, sourceLocale, false, left.synsem, right.synsem);
-  const consumed = new Set<number>(left.consumedTokenIndices);
-  for (let i = 0; i < right.consumedTokenIndices.length; i++) consumed.add(right.consumedTokenIndices[i]);
-  const tokens = left.tokens.concat(right.tokens);
+  const consumed = new Set<number>();
+  const coverage = new SourceCursor(new JoinedVector(conditionInputCoverage(left), conditionInputCoverage(right)));
+  for (let index = coverage.next(); index !== undefined; index = coverage.next()) consumed.add(index);
+  const tokens = new JoinedVector(left.tokens, right.tokens);
   // A selected medication nominal requires its own administration head. The
   // generic instruction and bare procedural head must retain the same pending
   // directive as the complete nominal alternative until that head is selected.

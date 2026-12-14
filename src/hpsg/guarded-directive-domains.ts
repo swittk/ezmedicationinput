@@ -1,14 +1,16 @@
 import { preparedRecipientDomains } from "./procedure-sequence-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
-import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, intrinsicActionDirective } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
 import { commandRole, BoundaryRole, selectedDirectiveClosure } from "./unification";
+import { instructionOccurrenceSpan } from "./instruction-occurrences";
+import type { HpsgEventSelection } from "./event-constituents";
 import { scopeSelectedSite } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgActiveConstraint, HpsgInstructionWithholdingDaughter, HpsgRestrictedProduction, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgActiveConstraint, HpsgInstructionFeature, HpsgInstructionWithholdingDaughter, HpsgRestrictedProduction, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 interface Port { start: number; end: number; origin: AdviceFrame; quantity?: { value: number; unit: string } }
@@ -1041,6 +1043,99 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
 /** The ordinary coordinate-actions operation reads these open facts. The
  * complete Action/Event/Site values, token annotations and every actual
  * proof stay on the existing correlated forest leaves and edges. */
+/** The measured Amount has one selected preparation owner. A lexical
+ * consuming Method contributes its own owner; this operation does not append
+ * independent command prefixes or close the Method's remaining arguments. */
+export interface PreparedTransferConstraint extends HpsgActiveConstraint {
+  readonly kind: "prepared-transfer";
+  readonly stage: "preparation" | "recipient" | "marked" | "administration";
+  readonly type: HpsgSign["type"];
+  readonly members: number;
+  readonly features: number;
+  readonly owned: number;
+}
+
+export interface PreparedConjunctionConstraint extends HpsgActiveConstraint {
+  readonly kind: "conjunction-marker";
+  readonly type: "connector-sign";
+  readonly members: 0;
+  readonly features: 0;
+  readonly owned: number;
+}
+
+function preparedTransferState(stage: PreparedTransferConstraint["stage"], type: HpsgSign["type"],
+  members: number, features: number, owned: number): PreparedTransferConstraint {
+  const key = ["prepared-transfer", stage, type, members, features, owned].join("|");
+  return { kind: "prepared-transfer", stage, type, members, features, owned, key, countFreeKey: key };
+}
+
+export function preparedConjunctionConstraint(sign: HpsgSign): PreparedConjunctionConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem, marker = cont.coordinationMarker;
+  if (sign.type !== "connector-sign" || !marker?.sourceRange || marker.implicit ||
+      marker.coordination !== "conjunction" || !onlyProcedureFields(head, []) ||
+      !onlyProcedureFields(valence, []) || !onlyProcedureFields(cont, ["coordinationMarker"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  let owned = 0;
+  for (const token of sign.tokens) owned += token.sourceEnd - token.sourceStart;
+  const key = "conjunction-marker|" + owned;
+  return { kind: "conjunction-marker", type: "connector-sign", members: 0, features: 0,
+    owned, key, countFreeKey: key };
+}
+
+export function preparedTransferConstraint(sign: HpsgSign): PreparedTransferConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const action = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  // One lexical head is the arity of this operation, not a limit on the
+  // instruction graph. Independent command sequences have their own source.
+  if (!action || valence.instructionActions!.length !== 1 || !directive ||
+      valence.instructionDirectives!.length !== 1 || directive.frame !== action ||
+      !onlyProcedureFields(directive, ["frame", "head"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      sign.selectedScheduleDaughters?.length || sign.choiceClockStops?.length ||
+      sign.ownedScheduleDaughterStart !== undefined || sign.prohibitedAlternative ||
+      sign.tokens.length !== sign.span.end - sign.span.start ||
+      sign.consumedTokenIndices.length !== sign.tokens.length) return;
+  for (let i = 0; i < sign.tokens.length; i++)
+    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
+  let stage: "preparation" | "recipient";
+  const binding = head.dose?.actionBinding;
+  if (binding?.preparation && !binding.administration &&
+      selectedActionOrigin(binding.frame) === selectedActionOrigin(action) &&
+      !head.method && onlyProcedureFields(head, ["dose"]) &&
+      onlyProcedureFields(valence, ["instructionActions", "instructionAmounts", "instructionDirectives"])) {
+    stage = "preparation";
+    const amount = valence.instructionAmounts;
+    if (amount?.length !== 1 || amount[0].dose.actionBinding?.argument !== binding.argument) return;
+  } else if (sign.type === "method-sign" && head.method?.sourceRange && !head.dose &&
+      onlyProcedureFields(head, ["method", "route"]) &&
+      onlyProcedureFields(valence, ["instructionActions", "instructionDirectives"]) &&
+      action.span.start <= head.method.sourceRange.start && head.method.sourceRange.end <= action.span.end) {
+    stage = "recipient";
+  } else return;
+  let owned = 0;
+  for (const token of sign.tokens) owned += token.sourceEnd - token.sourceStart;
+  const features = 1 + Number(!!head.dose) + Number(!!head.method) + Number(!!head.route) + Number(!!cont.clauseKind);
+  return preparedTransferState(stage, sign.type, 1, features, owned);
+}
+
+/** Source/feature totals are conservative ranking bounds. The native source
+ * retains the actual scalar features and clinical ownership for exact rank. */
+export function composePreparedTransferConstraint(left: PreparedTransferConstraint,
+  right: PreparedTransferConstraint | PreparedConjunctionConstraint):
+  PreparedTransferConstraint | undefined {
+  const a = left;
+  if (a.stage === "preparation" && right.kind === "conjunction-marker") {
+    const b = right;
+    return preparedTransferState("marked", "head-marker-phrase", a.members, a.features, a.owned + b.owned);
+  }
+  if (a.stage !== "marked" || right.kind !== "prepared-transfer") return;
+  const b = right;
+  if (b.stage !== "recipient") return;
+  return preparedTransferState("administration", "coordination-phrase",
+    a.members + b.members, a.features + b.features, a.owned + b.owned);
+}
+
 export interface IndependentActionConstraint extends HpsgActiveConstraint {
   readonly kind: "independent-actions";
   readonly members: number;
@@ -1083,6 +1178,17 @@ function onlyProcedureFields(value: object, fields: readonly string[]): boolean 
   for (const name of Object.keys(value))
     if ((value as Record<string, unknown>)[name] !== undefined && fields.indexOf(name) < 0) return false;
   return true;
+}
+
+/** A selected Event's original binding owns its arguments and local row.
+ * A source-located unframed row is a real instruction occurrence: disjoint
+ * owners cannot merge or refine it when the next conjunction is attached. */
+function closedActionEventRow(action: AdviceFrame, event: HpsgEventSelection,
+  row: HpsgInstructionFeature): boolean {
+  if (event.instruction !== row || !inheritedActionEvent(action, event)) return false;
+  const span = instructionOccurrenceSpan(row);
+  return !!span && span.start === event.source.start && span.end === event.source.end &&
+    action.span.start <= span.start && span.end <= action.span.end;
 }
 
 /** Classify the actual local native proof once. An unresolved scope,
@@ -1213,7 +1319,9 @@ function independentActionSource(
         origin.span.start < action.span.start || origin.span.end > action.span.end ||
         i && actions[i - 1].span.end > action.span.start ||
         event.owner !== action || event.representation !== "instruction" ||
-        event.daughters.length !== 1 || !event.daughters[0].nominal.actionSynsem || event.condition || event.timing ||
+        event.daughters.length !== 1 ||
+        !event.daughters[0].nominal.actionSynsem && !closedActionEventRow(action, event, v.instructions![i]) ||
+        event.condition || event.timing ||
         event.source.start < action.span.start || event.source.end > action.span.end ||
         event.instruction !== v.instructions[i] || directive.frame !== action ||
         directive.dependent || directive.complementRelation || directive.pendingCalendar || directive.safetyScopeTarget ||
@@ -1221,12 +1329,15 @@ function independentActionSource(
         directive.head.start !== action.span.start || directive.head.end <= directive.head.start ||
         directive.head.end > action.span.end) return;
   }
-  // A composed coding must have an instruction-row witness for each
-  // selected main Action. Event-only rows have no such support. Keep
-  // their frames source-local so an opposite daughter cannot supply it.
+  // Every row retains its own native occurrence witness. Framed rows
+  // keep their local Action source; unframed Event rows use the exact
+  // source already discharged on this selected owner.
   for (let i = 0; i < v.instructions!.length; i++) {
     const row = v.instructions![i], owner = actions[i];
-    if (!row.frames?.length) return;
+    if (!row.frames?.length) {
+      if (!closedActionEventRow(owner, events[i], row)) return;
+      continue;
+    }
     for (const frame of row.frames) {
       const origin = selectedActionOrigin(frame);
       if (occurrences.current(frame) || frame.span.start >= frame.span.end ||
@@ -1301,6 +1412,118 @@ function independentActionSource(
   if (!technique) return;
   return actionConstraint(sign.type, actions.length, !!site, !!marker, !leading && !!tails?.length, c.clauseKind, owned, amountFree, preparation,
     !!site?.treatmentLocus, technique, commandRole(sign, false), inheritedOrderedEvents(actions, events));
+}
+
+/** The original head-adjunct operation has two different native inputs.
+ * These states describe source obligations, not replacement semantic Signs. */
+export interface ProcedureActionConstraint extends HpsgActiveConstraint {
+  readonly kind: "procedure-action";
+  readonly members: 1;
+  readonly features: 2;
+  readonly owned: number;
+  readonly preparation: boolean;
+  readonly technique: IndependentActionTechnique;
+  readonly commandRole: BoundaryRole;
+}
+
+export interface ProcedureEventConstraint extends HpsgActiveConstraint {
+  readonly kind: "procedure-event";
+  readonly members: 0;
+  readonly features: 2;
+  readonly owned: number;
+}
+
+export type ProcedureEventInputConstraint = ProcedureActionConstraint | ProcedureEventConstraint;
+
+function completeProcedureOccurrence(sign: HpsgSign): boolean {
+  if (sign.fs.type !== sign.type || !sign.fs.features.SYNSEM || !sign.tokens.length ||
+      sign.synsem.cont.clauseKind !== "administration" ||
+      !onlyProcedureFields(sign.synsem.head, []) ||
+      sign.synsem.nonlocal && !onlyProcedureFields(sign.synsem.nonlocal, []) ||
+      sign.selectedScheduleDaughters?.length || sign.ownedScheduleDaughterStart !== undefined ||
+      sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.warnings?.length ||
+      sign.siteTokenIndices?.length || sign.tokens.length !== sign.span.end - sign.span.start ||
+      sign.consumedTokenIndices.length !== sign.tokens.length) return false;
+  for (let i = 0; i < sign.tokens.length; i++)
+    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i)
+      return false;
+  return true;
+}
+
+/** A complete duration-bearing native Action can select an opaque workflow
+ * Event. Its actual predicate and arguments remain in the source payload. */
+export function procedureActionConstraint(sign: HpsgSign): ProcedureActionConstraint | undefined {
+  const { valence: v, cont: c } = sign.synsem;
+  if (sign.type !== "instruction-sign" || !completeProcedureOccurrence(sign) ||
+      !onlyProcedureFields(v, ["instructionActions", "instructionDirectives"]) ||
+      !onlyProcedureFields(c, ["clauseKind"]) ||
+      v.instructionActions?.length !== 1 || v.instructionDirectives?.length !== 1) return;
+  const action = v.instructionActions[0], directive = v.instructionDirectives[0];
+  const low = sign.tokens[0].sourceStart, high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const origin = selectedActionOrigin(action);
+  if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      action.predicate.semanticClass === "cleanse" || action.predicate.semanticClass === "repeat" ||
+      !action.args.length || intrinsicActionDirective(action)?.terminalMethodManner ||
+      action.span.start !== low || action.span.end !== high || low >= high ||
+      origin.span.start < low || origin.span.end > high ||
+      directive.frame !== action || !onlyProcedureFields(directive, ["frame", "head"]) ||
+      directive.head.start !== low || directive.head.end <= low || directive.head.end > high ||
+      hasOpenInstructionDirective(sign.synsem) || hasDirectiveGovernor(v.instructionActions)) return;
+  for (const argument of action.args)
+    if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || !argument.span ||
+        argument.span.start < low || argument.span.end > high || argument.span.start >= argument.span.end) return;
+  const closure = selectedDirectiveClosure(sign);
+  if (!closure.closed || closure.heads.length !== 1) return;
+  const technique = independentActionTechnique(sign.synsem);
+  if (!technique) return;
+  const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
+  if (owned !== sourceLength([action.span], sign.tokens)) return;
+  const preparation = action.predicate.semanticClass === "prepare" || action.predicate.semanticClass === "prepare_device";
+  const boundary = commandRole(sign, false);
+  const key = ["procedure-action", owned, Number(preparation), technique.key, boundary].join("|");
+  return { kind: "procedure-action", members: 1, features: 2, owned, preparation, technique, commandRole: boundary, key, countFreeKey: key };
+}
+
+/** The row and Event must be the same actual native occurrence. An equal
+ * row from another lexical witness is not an interchangeable daughter. */
+export function procedureEventConstraint(sign: HpsgSign): ProcedureEventConstraint | undefined {
+  const { valence: v, cont: c } = sign.synsem;
+  if (sign.type !== "event-complement-phrase" || !completeProcedureOccurrence(sign) ||
+      !onlyProcedureFields(v, ["instructions"]) ||
+      !onlyProcedureFields(c, ["clauseKind", "eventSyntax", "eventSelections"]) ||
+      v.instructions?.length !== 1 || c.eventSelections?.length !== 1 || c.eventSyntax?.kind !== "phrase") return;
+  const event = c.eventSelections[0], row = v.instructions[0];
+  const low = sign.tokens[0].sourceStart, high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (c.eventSyntax.selection !== event || event.kind !== "complement" || event.owner ||
+      !onlyProcedureFields(event, ["kind", "start", "end", "daughters", "source", "sourceText", "representation", "arguments", "instruction"]) ||
+      event.start !== sign.span.start || event.end !== sign.span.end || event.source.start !== low || event.source.end !== high ||
+      event.representation !== "instruction" || event.instruction !== row || !opaqueWorkflowArgument(event) ||
+      row.frames?.length || row.i18n || row.attachment !== "administration") return;
+  const daughter = event.daughters[0], nominal = daughter.nominal, argument = event.arguments![0];
+  if ((daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
+      daughter.quantity || daughter.timing ||
+      !onlyProcedureFields(nominal, ["kind", "start", "end", "lead", "specificity", "adjuncts"]) ||
+      argument.quantity || !argument.span || argument.span.start !== low || argument.span.end !== high) return;
+  const span = instructionOccurrenceSpan(row);
+  if (!span || span.start !== low || span.end !== high) return;
+  const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
+  if (owned !== sourceLength([event.source], sign.tokens)) return;
+  const key = "procedure-event|" + owned;
+  return { kind: "procedure-event", members: 0, features: 2, owned, key, countFreeKey: key };
+}
+
+export function procedureEventInputConstraint(sign: HpsgSign): ProcedureEventInputConstraint | undefined {
+  return procedureActionConstraint(sign) ?? procedureEventConstraint(sign);
+}
+
+/** One actual Action and one source-located row: no Action/Event list is
+ * enumerated by this pure interface equation. The original binder owns D. */
+export function composeProcedureEventConstraint(left: HpsgActiveConstraint, right: HpsgActiveConstraint):
+  IndependentActionConstraint | undefined {
+  const a = left as ProcedureEventInputConstraint, b = right as ProcedureEventInputConstraint;
+  if (a.kind !== "procedure-action" || b.kind !== "procedure-event") return;
+  return actionConstraint("head-adjunct-phrase", 1, false, false, false, "administration",
+    a.owned + b.owned, true, a.preparation, false, a.technique, a.commandRole, true);
 }
 
 /** Existing native factor declaration. compose receives only open

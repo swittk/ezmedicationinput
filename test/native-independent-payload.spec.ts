@@ -366,7 +366,7 @@ it.each([4, 8])("publishes only requested roots through the actual %i-Action Wor
   }
   for (const root of roots) {
     const source = required(motherSources.get(root)?.nativePayload, "Work-owned source publication");
-    if (!("actions" in source)) throw new Error("The actual Action Work root must retain its Action source");
+    if (!("firstAction" in source)) throw new Error("The actual Action Work root must retain its Action source");
     expect(source.sign).toBe(root);
     const original = required(expected.find(value => value.score === root.score &&
       evidenceLength(value) === evidenceLength(root) &&

@@ -1,3 +1,5 @@
+import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+import { JoinedCoverage, SourceCursor } from "./source-history";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { isCadenceArgument, isRepeatTime } from "./cadence-argument";
 import { isDirectElapsedRepeat, isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
@@ -72,7 +74,7 @@ export function endsInImmediateDoseGuard(synsem: HpsgSynsem, end: number): boole
 /** A measured clause endpoint owns its selected Amount occurrence, including
  * an omitted administration head. A procedure or prepared material does not
  * become a second administration merely by carrying a quantity. */
-export function ownsAdministrationAmount(sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean {
+export function ownsAdministrationAmount(sign: HpsgConditionInput, endpoint: HpsgInstructionRelationEndpoint): boolean {
   return ownsSelectedAmount(sign.synsem, endpoint);
 }
 
@@ -124,7 +126,7 @@ function publishedEndpoint(endpoint: HpsgInstructionRelationEndpoint,
   return action && action !== endpoint.action ? { ...endpoint, action } : endpoint;
 }
 
-function endpoints(sign: HpsgSign): HpsgInstructionRelationEndpoint[] {
+function endpoints(sign: HpsgConditionInput): HpsgInstructionRelationEndpoint[] {
   const result: HpsgInstructionRelationEndpoint[] = [];
   const actions = sign.synsem.valence.instructionActions;
   const ordered = actions && hasOrderedActionOrigins(actions);
@@ -252,29 +254,33 @@ function permitted(relation: HpsgInstructionRelation, synsem: HpsgSynsem): boole
  * first. In either grouping only its exact extent may intervene between
  * the selected Amount and the start of the Repeat program. */
 function immediateRepeatBoundary(
-  left: HpsgSign, right: HpsgSign, repeat: AdviceFrame, guarded: boolean
+  left: HpsgConditionInput, right: HpsgConditionInput, repeat: AdviceFrame, guarded: boolean
 ): TextRange | undefined {
-  const end = right.tokens[0].sourceStart;
+  const end = conditionInputToken(right.tokens, 0)!.sourceStart;
   if (left.synsem.head.schedule?.when?.[0] === EventTiming.Immediate)
-    return { start: left.tokens[left.tokens.length - 1].sourceEnd, end };
+    return { start: conditionInputToken(left.tokens, left.tokens.length - 1)!.sourceEnd, end };
   if (guarded || left.synsem.head.schedule?.when || end >= repeat.span.start) return;
   const anchor = right.synsem.valence.temporal?.eventAnchors?.[0];
   if (!anchor || anchor.owner || anchor.event !== EventTiming.Immediate || anchor.sourceRange.start !== end) return;
-  const next = right.tokens.findIndex(t => t.sourceEnd === anchor.sourceRange.end) + 1;
-  if (next && right.tokens[next]?.sourceStart === repeat.span.start)
-    return { start: anchor.sourceRange.end, end: repeat.span.start };
+  const cursor = new SourceCursor(right.tokens);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+    if (token.sourceEnd !== anchor.sourceRange.end) continue;
+    if (cursor.next()?.sourceStart === repeat.span.start)
+      return { start: anchor.sourceRange.end, end: repeat.span.start };
+    break;
+  }
 }
 
 /** Adjacent completed procedural daughters close the grammar's implicit
  * sequence. The actual boundary Actions, rather than source text or a later
  * graph traversal, own the relation. */
 export function completeImplicitProcedureSequence(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem,
   inheritedContent?: Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers">
 ): HpsgSynsem {
   if (left.span.end !== right.span.start ||
-      left.consumedTokenIndices.length !== left.span.end - left.span.start ||
-      right.consumedTokenIndices.length !== right.span.end - right.span.start ||
+      conditionInputCoverage(left).length !== left.span.end - left.span.start ||
+      conditionInputCoverage(right).length !== right.span.end - right.span.start ||
       synsem.valence.instructionCondition || synsem.cont.clinicalAdjunct?.condition)
     return synsem;
   // An immediate amount can precede a whole guarded Repeat without
@@ -320,8 +326,9 @@ export function completeImplicitProcedureSequence(
   if (synsem.valence.prn) return synsem;
   const members = synsem.valence.instructionActions;
   const ordered = members && hasOrderedActionOrigins(members);
-  const boundaryAction = (sign: HpsgSign, preceding: boolean): AdviceFrame | undefined => {
-    const boundary = preceding ? sign.tokens[sign.tokens.length - 1]?.sourceEnd : sign.tokens[0]?.sourceStart;
+  const boundaryAction = (sign: HpsgConditionInput, preceding: boolean): AdviceFrame | undefined => {
+    const boundary = preceding ? conditionInputToken(sign.tokens, sign.tokens.length - 1)?.sourceEnd
+      : conditionInputToken(sign.tokens, 0)?.sourceStart;
     let selected: AdviceFrame | undefined;
     for (const action of sign.synsem.valence.instructionActions ?? []) {
       if ((preceding ? action.span.end : action.span.start) !== boundary) continue;
@@ -354,7 +361,7 @@ export function completeImplicitProcedureSequence(
   }
   const fromEndpoint = { action: from, sourceRange: selectedActionOrigin(from).span };
   const toEndpoint = { action: to, sourceRange: selectedActionOrigin(to).span };
-  const administration = (sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean =>
+  const administration = (sign: HpsgConditionInput, endpoint: HpsgInstructionRelationEndpoint): boolean =>
     ownsAdministrationAmount(sign, endpoint) || Boolean(sign.synsem.head.method?.headClass === "administration" &&
       sign.synsem.head.method.sourceRange && endpoint.action &&
       contains(endpoint.action.span, sign.synsem.head.method.sourceRange));
@@ -530,7 +537,7 @@ function materializeNativeEndpoint(value: NativeRelationEndpoint): HpsgInstructi
     : { sourceRange: value, administration: true };
 }
 
-function actionCoversRange(sign: HpsgSign, range: TextRange): boolean {
+function actionCoversRange(sign: HpsgConditionInput, range: TextRange): boolean {
   const actions = sign.synsem.valence.instructionActions;
   if (actions) for (const action of actions) if (contains(selectedActionOrigin(action).span, range)) return true;
   return false;
@@ -538,7 +545,7 @@ function actionCoversRange(sign: HpsgSign, range: TextRange): boolean {
 
 /** Select the existing endpoint fact in the original Action/Method/Amount
  * order. The discarded list of endpoint records is never constructed. */
-function nativeBoundaryEndpoint(sign: HpsgSign, boundary: number, before: boolean): NativeRelationEndpoint | undefined {
+function nativeBoundaryEndpoint(sign: HpsgConditionInput, boundary: number, before: boolean): NativeRelationEndpoint | undefined {
   let selected: NativeRelationEndpoint | undefined;
   let selectedBoundary = before ? -Infinity : Infinity;
   const actions = sign.synsem.valence.instructionActions;
@@ -674,7 +681,7 @@ class NativeInstructionRelationView implements HpsgInstructionRelationView {
  * parent lists. Undefined leaves other shapes with the original operator;
  * null is the original measured-administration constraint refusal. */
 export function prepareInstructionRelationView(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem,
   inherited: Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers"> | undefined
 ): NativeInstructionRelationView | null | undefined {
   if (!inherited || left.span.end !== right.span.start || synsem.valence.prn ||
@@ -797,15 +804,15 @@ type RelationToken = HpsgSign["tokens"][number];
 
 // The Activity selects actual clause-local token ordinals. A confirmed
 // endpoint proves the extremum even if the interior has a gap.
-function relationToken(sign: HpsgSign, index: number): RelationToken | undefined {
+function relationToken(sign: HpsgConditionInput, index: number): RelationToken | undefined {
   if (index < sign.span.start || index >= sign.span.end) return;
-  const token = sign.tokens[index - sign.span.start];
+  const token = conditionInputToken(sign.tokens, index - sign.span.start);
   return token?.index === index ? token : undefined;
 }
 
 /** The binary construction closes a connective only with an event from each daughter. */
 export function composeInstructionRelations(
-  left: HpsgSign, right: HpsgSign, synsem: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, synsem: HpsgSynsem,
   inheritedContent?: Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers">
 ): HpsgSynsem | undefined {
   const selections = synsem.cont.eventSelections;
@@ -881,10 +888,16 @@ export function composeInstructionRelations(
               selectedActionOrigin(frame) === selectedActionOrigin(from!.action!))) {
           // Implicit sequence markers also cover independent sentence boundaries.
           // Only the actual selected comma can introduce this consequent.
-          const delimiter = left.tokens.find(token => token.sourceStart === marker.sourceRange.start &&
-            token.sourceEnd === marker.sourceRange.end) ??
-            right.tokens.find(token => token.sourceStart === marker.sourceRange.start &&
-              token.sourceEnd === marker.sourceRange.end);
+          let delimiter: RelationToken | undefined;
+          for (const source of [left, right]) {
+            const cursor = new SourceCursor(source.tokens);
+            for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+              if (token.sourceStart !== marker.sourceRange.start || token.sourceEnd !== marker.sourceRange.end) continue;
+              delimiter = token;
+              break;
+            }
+            if (delimiter) break;
+          }
           if (delimiter?.kind === LexKind.Separator && delimiter.original === ",") return undefined;
         }
       }
@@ -900,11 +913,31 @@ export function composeInstructionRelations(
         from.sourceRange.end <= prn.start && prn.end <= marker.sourceRange.start) {
       // The selected indication completes the left event. Its consequent
       // connector owns the source gap, including selected punctuation.
-      const selectedGap = (daughter: HpsgSign) => daughter.tokens.every(token =>
-        token.sourceEnd <= prn.end || token.sourceStart >= to!.sourceRange.start ||
-        daughter.consumedTokenIndices.indexOf(token.index) >= 0 &&
-          (marker.sourceRange.start <= token.sourceStart && token.sourceEnd <= marker.sourceRange.end ||
-            token.kind === LexKind.Punctuation || token.kind === LexKind.Separator));
+      const selectedGap = (daughter: HpsgConditionInput): boolean => {
+        const coverage = conditionInputCoverage(daughter);
+        const contiguous = coverage instanceof JoinedCoverage && coverage.ascending &&
+          coverage.length === coverage.last - coverage.first + 1 ? coverage : undefined;
+        let consumed: Set<number> | undefined;
+        const cursor = new SourceCursor(daughter.tokens);
+        for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+          if (token.sourceEnd <= prn.end || token.sourceStart >= to!.sourceRange.start) continue;
+          if (!(marker.sourceRange.start <= token.sourceStart && token.sourceEnd <= marker.sourceRange.end ||
+              token.kind === LexKind.Punctuation || token.kind === LexKind.Separator)) return false;
+          if (contiguous) {
+            if (!(contiguous.first <= token.index && token.index <= contiguous.last)) return false;
+          } else if (Array.isArray(coverage)) {
+            if (coverage.indexOf(token.index) < 0) return false;
+          } else {
+            if (!consumed) {
+              consumed = new Set();
+              const support = new SourceCursor(coverage);
+              for (let index = support.next(); index !== undefined; index = support.next()) consumed.add(index);
+            }
+            if (!consumed.has(token.index)) return false;
+          }
+        }
+        return true;
+      };
       if (selectedGap(left) && selectedGap(right))
         sourceRange = { start: prn.end, end: to.sourceRange.start };
     }
@@ -930,8 +963,11 @@ export function composeInstructionRelations(
         // once per join, retaining the first occurrence at a shared index.
         if (!sparse) {
           sparse = new Map();
-          for (const sign of [left, right]) for (const token of sign.tokens)
-            if (!sparse.has(token.index)) sparse.set(token.index, token);
+          for (const sign of [left, right]) {
+            const cursor = new SourceCursor(sign.tokens);
+            for (let token = cursor.next(); token !== undefined; token = cursor.next())
+              if (!sparse.has(token.index)) sparse.set(token.index, token);
+          }
         }
         for (let i = start; !first && i < end; i++) first = sparse.get(i);
         for (let i = end - 1; first && !last && i >= start; i--) last = sparse.get(i);

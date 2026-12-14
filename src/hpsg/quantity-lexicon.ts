@@ -7,6 +7,8 @@ import { AdviceRelation, type CanonicalDoseRange, type ParseOptions, type TextRa
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
+import type { HpsgConditionInput } from "./condition-input";
+import { SourceCursor, type SourceToken } from "./source-history";
 import {
   isPerDoseMarker, parseClockToken, parseClockAt, clockRangeAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
   DURATION_LEAD_TOKENS, PRN_STANDALONE_REASON_LEADS,
@@ -34,12 +36,25 @@ export function dottedDoseUnitAt(tokens: readonly LexToken[], index: number): st
 
 /** A numeric daughter can include the final punctuation of a registered
  * unit even when its governing argument ends at the unit itself. */
-export function selectedUnitPeriod(sign: HpsgSign, unit: string | undefined, end: number, doseEnd: number): boolean {
+export function selectedUnitPeriod(
+  sign: Pick<HpsgConditionInput, "tokens">, unit: string | undefined, end: number, doseEnd: number
+): boolean {
   if (!unit || doseEnd !== end + 1) return false;
   const tokens = sign.tokens;
-  for (let i = 1; i < tokens.length; i++) {
-    if (tokens[i].sourceEnd === doseEnd && tokens[i - 1].sourceEnd === end)
-      return dottedDoseUnitAt(tokens, i - 1) === unit;
+  if (Array.isArray(tokens)) {
+    for (let i = 1; i < tokens.length; i++) {
+      if (tokens[i].sourceEnd === doseEnd && tokens[i - 1].sourceEnd === end)
+        return dottedDoseUnitAt(tokens, i - 1) === unit;
+    }
+    return false;
+  }
+  const source = new SourceCursor(tokens);
+  let quantity: SourceToken | undefined, previous = source.next();
+  for (let token = source.next(); token !== undefined; token = source.next()) {
+    if (token.sourceEnd === doseEnd && previous?.sourceEnd === end)
+      return !!quantity && dottedDoseUnitAt([quantity, previous, token], 1) === unit;
+    quantity = previous;
+    previous = token;
   }
   return false;
 }

@@ -1,10 +1,10 @@
-import { tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
 import type { HpsgSign } from "./signature";
-import type { IndependentActionSource } from "./unification";
-import { nativeSourceIdentity } from "./source-history";
+import type { HpsgConditionInput } from "./condition-input";
+import type { NativePayloadSource } from "./unification";
+import { nativeSourceIdentity, SourceCursor, type SourceVector } from "./source-history";
 
 /** An occurrence or measured medication limit can take an indication even
  * before an administration amount is supplied. A bare Time cannot. */
@@ -43,7 +43,7 @@ interface ConditionBarriers {
   finalPeriod: boolean;
   source?: ConditionSourceRow;
 }
-const sourceBarriers = new WeakMap<object, ConditionBarriers>();
+const sourceBarriers = new WeakMap<object, ConditionBarriers | HpsgConditionInput>();
 
 /** The first lexical token is fixed. A selected abbreviation can extend
  * the right edge. Keep the earliest uncovered stop both with and without
@@ -58,14 +58,20 @@ export function selectedFinalArgumentPeriod(sign: ConditionSource): boolean {
 }
 
 function conditionBarriers(source: ConditionSource): ConditionBarriers {
-  const identity = nativeSourceIdentity(source);
+  const identity = conditionSourceIdentity(source);
   const existing = sourceBarriers.get(identity);
-  if (existing) return existing;
+  if (existing) {
+    if (!("synsem" in existing)) return existing;
+    const observed = conditionBarriers(existing);
+    sourceBarriers.set(identity, observed);
+    return observed;
+  }
   const sign = "synsem" in source ? source : source.nativeSign;
   if (!sign) throw new TypeError("Native condition source was not published by its original constructor");
   const tokens = sign.tokens;
   let first = Infinity, last = -Infinity, delimiter = false;
-  for (const t of tokens) {
+  const cursor = new SourceCursor(tokens);
+  for (let t = cursor.next(); t !== undefined; t = cursor.next()) {
     if (conditionTargetToken(t)) {
       if (first === Infinity) first = t.sourceStart;
       last = t.sourceEnd;
@@ -77,7 +83,19 @@ function conditionBarriers(source: ConditionSource): ConditionBarriers {
   return result;
 }
 
-type ConditionSource = HpsgSign | IndependentActionSource;
+/** The original producing operation owns this stable semantic/source input.
+ * Publish that actual input without traversing its tokens or retaining parents.
+ * Its first real observer evaluates and caches the original full equation. */
+export function recordConditionInput(source: NativePayloadSource, input: HpsgConditionInput): void {
+  sourceBarriers.set(conditionSourceIdentity(source), input);
+}
+
+type ConditionSource = HpsgConditionInput | NativePayloadSource;
+
+function conditionSourceIdentity(source: ConditionSource): object {
+  if ("synsem" in source) return nativeSourceIdentity(source);
+  return source.nativeSign ? nativeSourceIdentity(source.nativeSign) : source;
+}
 type ConditionToken = HpsgSign["tokens"][number];
 interface AmountPeriod { strict: number; terminal: number; }
 interface DelimiterPoint { end: number; period: boolean; unit?: string; unitStart: number; }
@@ -288,8 +306,9 @@ function projectConditionArguments(actions: readonly AdviceFrame[],
   }
 }
 
-function nativeConditionRow(source: IndependentActionSource): ConditionSourceRow {
-  const identity = nativeSourceIdentity(source), prior = sourceBarriers.get(identity);
+function nativeConditionRow(source: NativePayloadSource): ConditionSourceRow {
+  const identity = conditionSourceIdentity(source), existing = sourceBarriers.get(identity);
+  const prior = existing && ("synsem" in existing ? conditionBarriers(source) : existing);
   if (prior?.source) return prior.source;
   const sign = source.nativeSign;
   if (!sign) throw new TypeError("Native condition source was not published by its original constructor");
@@ -305,7 +324,7 @@ function nativeConditionRow(source: IndependentActionSource): ConditionSourceRow
     }
     recordDelimiter(row, tokens, i);
   }
-  projectConditionArguments(sign.synsem.valence.instructionActions!, span => {
+  projectConditionArguments(sign.synsem.valence.instructionActions ?? [], span => {
     // The original strict start and inclusive end, expressed on the
     // sourceEnd coordinate of a one-character period.
     conditionExtent(row, span.end + 1);
@@ -327,8 +346,8 @@ function nativeConditionRow(source: IndependentActionSource): ConditionSourceRow
 
 /** Publish the exact same observer at the original native join. No parent
  * graph is retained, and neither operand is materialized. */
-export function recordConditionSource(source: IndependentActionSource,
-  left: IndependentActionSource, right: IndependentActionSource): void {
+export function recordConditionSource(source: NativePayloadSource,
+  left: NativePayloadSource, right: NativePayloadSource): void {
   const a = nativeConditionRow(left), b = nativeConditionRow(right);
   const limit = Math.max(a.limit, b.limit);
   const one = { ...a }, two = { ...b };
@@ -352,34 +371,36 @@ export function recordConditionSource(source: IndependentActionSource,
   sourceBarriers.set(source, sourceConditionBarriers(row));
 }
 
-function sourceIntervals(tokens: HpsgSign["tokens"]) {
-  const starts = new Map<number, number>();
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    const start = tokens[i].sourceStart;
-    starts.set(start, i);
-    if (!starts.has(start + 1)) starts.set(start + 1, i + 1);
-  }
-  return (range: TextRange, index: number[], strict = false) => {
-    const from = range.start + (strict ? 1 : 0);
-    let at = starts.get(from);
-    if (at === undefined) {
-      at = tokenBoundaryAtOrAfter(tokens, "sourceStart", from);
-      starts.set(from, at);
+function sourceIntervals() {
+  const ranges: TextRange[] = [];
+  let ordered = false, position = 0, through = -Infinity;
+  return {
+    add(range: TextRange, strict = false) {
+      ranges.push({ start: range.start + (strict ? 1 : 0), end: range.end });
+    },
+    at(start: number): number {
+      if (!ordered) {
+        ranges.sort((a, b) => a.start - b.start);
+        ordered = true;
+      }
+      while (position < ranges.length && ranges[position].start <= start) {
+        through = Math.max(through, ranges[position].end);
+        position++;
+      }
+      return through;
     }
-    index[at] = Math.max(index[at] ?? -Infinity, range.end);
   };
 }
 
-/** Each lexical token needs a single covering source. The greatest
- * endpoint among ranges beginning at or before it is sufficient. */
-export function coversConditionTarget(tokens: HpsgSign["tokens"], ranges: readonly TextRange[]): boolean {
-  const cover = sourceIntervals(tokens);
-  const ends: number[] = [];
-  for (const range of ranges) cover(range, ends);
-  let through = -Infinity;
-  for (let i = 0; i < tokens.length; i++) {
-    through = Math.max(through, ends[i] ?? -Infinity);
-    if (conditionTargetToken(tokens[i]) && tokens[i].sourceEnd > through) return false;
+/** Each lexical token needs a single covering source. Sweep the actual
+ * source intervals in order without materializing a native token vector. */
+export function coversConditionTarget(tokens: SourceVector<ConditionToken>, ranges: readonly TextRange[]): boolean {
+  const cover = sourceIntervals();
+  for (const range of ranges) cover.add(range);
+  const cursor = new SourceCursor(tokens);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+    const through = cover.at(token.sourceStart);
+    if (conditionTargetToken(token) && token.sourceEnd > through) return false;
   }
   return true;
 }
@@ -387,21 +408,20 @@ export function coversConditionTarget(tokens: HpsgSign["tokens"], ranges: readon
 /** A selected Clock or Dose can contain any delimiter. A calendar
  * or an authored Time must start strictly before its own period.
  * Project each source interval once, irrespective of daughter order. */
-function projectConditionDelimiters(sign: HpsgSign, first: number, result: ConditionBarriers) {
+function projectConditionDelimiters(sign: HpsgConditionInput, first: number, result: ConditionBarriers) {
   const { tokens, synsem: { head, valence } } = sign;
-  const cover = sourceIntervals(tokens);
-  const temporal: number[] = [], periods: number[] = [];
-  for (const clock of valence.temporal?.clocks ?? []) cover(clock.sourceRange, temporal);
-  for (const clock of sign.choiceClockStops ?? []) cover(clock.sourceRange, temporal);
-  for (const range of valence.temporal?.doseRanges ?? []) cover(range, temporal);
+  const temporal = sourceIntervals(), periods = sourceIntervals();
+  for (const clock of valence.temporal?.clocks ?? []) temporal.add(clock.sourceRange);
+  for (const clock of sign.choiceClockStops ?? []) temporal.add(clock.sourceRange);
+  for (const range of valence.temporal?.doseRanges ?? []) temporal.add(range);
   const schedule = head.schedule;
   if (schedule?.unresolvedCalendar || schedule?.calendarEvents?.length || schedule?.boundsStart || schedule?.boundsEnd)
-    for (const range of schedule.sourceRanges ?? []) cover(range, periods, true);
+    for (const range of schedule.sourceRanges ?? []) periods.add(range, true);
 
   // Only an exact original argument owns an authored period. For an
   // abbreviated quantity the unit, argument end and action end all matter.
   const amounts = new Map<number, Map<string, { strict: number; terminal: number }>>();
-  projectConditionArguments(valence.instructionActions ?? [], span => cover(span, periods, true), (span, unit, strict) => {
+  projectConditionArguments(valence.instructionActions ?? [], span => periods.add(span, true), (span, unit, strict) => {
     let units = amounts.get(span.end);
     if (!units) amounts.set(span.end, units = new Map());
     let bound = units.get(unit);
@@ -422,22 +442,26 @@ function projectConditionDelimiters(sign: HpsgSign, first: number, result: Condi
       directed.set(end, Math.max(directed.get(end) ?? -Infinity, frame.span.end));
   }
 
-  let through = -Infinity, period = -Infinity;
-  for (let i = 0; i < tokens.length; i++) {
-    through = Math.max(through, temporal[i] ?? -Infinity);
-    period = Math.max(period, periods[i] ?? -Infinity);
-    const token = tokens[i], end = token.sourceEnd;
+  const cursor = new SourceCursor(tokens);
+  let previous: ConditionToken | undefined, beforePrevious: ConditionToken | undefined, index = -1;
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) {
+    const unit = previous, quantity = beforePrevious;
+    beforePrevious = previous;
+    previous = token;
+    index++;
+    const through = temporal.at(token.sourceStart), period = periods.at(token.sourceStart);
+    const end = token.sourceEnd;
     if (!hardConditionDelimiter(token) || token.sourceStart <= first) continue;
     let strict = false, terminal = false;
     if (token.original === ".") {
-      const unit = tokens[i - 1];
-      const abbreviation = amounts.has(end) && dottedDoseUnitAt(tokens, i - 1);
+      const abbreviation = amounts.has(end) && unit && quantity &&
+        dottedDoseUnitAt([quantity, unit, token], 1);
       const bound = abbreviation && amounts.get(end)?.get(abbreviation);
       strict = end <= period || unit?.clockSuffixLength === 2 &&
         ((exact.get(unit.sourceEnd) ?? -Infinity) > end || (directed.get(end) ?? -Infinity) > end) ||
         !!bound && bound.strict < unit.sourceStart;
       terminal = strict || !!bound && bound.terminal < unit.sourceStart;
-      if (i === tokens.length - 1) result.finalPeriod = terminal;
+      if (index === tokens.length - 1) result.finalPeriod = terminal;
     }
     if (end <= through || strict) continue;
     result.strict = Math.min(result.strict, end);

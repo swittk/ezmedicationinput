@@ -5,6 +5,8 @@ import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { doseUnitIndexAfter, hasPrecedingMedicationAmount, quantityTokenAvailable } from "../quantity-lexicon";
 import { routeEndpoints } from "../evidence-history";
+import { nativeSourceMeaning } from "../source-history";
+import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
@@ -900,16 +902,18 @@ function compoundEnds(candidates: readonly HpsgSign[], attachment: Attachment) {
 
 /** A licensed compound can replace two adjacent lexical mentions of the same route. */
 export function configuredRouteCoveringSplit(
-  routes: ReadonlyMap<number, readonly HpsgSign[]>, left: HpsgSign, right: HpsgSign, scope: object = routes
+  routes: ReadonlyMap<number, readonly HpsgSign[]>,
+  left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource, scope: object = routes
 ): HpsgSign | undefined {
-  const route = left.synsem.head.route;
-  const other = right.synsem.head.route;
+  const first = nativeSourceMeaning(left), second = nativeSourceMeaning(right);
+  const route = first.head.route;
+  const other = second.head.route;
   const boundary = right.span.start;
   if (!route || route.code !== other?.code || route.attachmentClass !== other.attachmentClass ||
       left.span.end !== boundary) return undefined;
   // Scope-sensitive alternatives must keep their own licensing and scores.
-  if (left.synsem.nonlocal?.scopeRequirements?.length || right.synsem.nonlocal?.scopeRequirements?.length)
-    return undefined;
+  if ("valence" in first && first.nonlocal?.scopeRequirements?.length ||
+      "valence" in second && second.nonlocal?.scopeRequirements?.length) return undefined;
   // Each prefix selects one lexical bucket. Within it, prefer the
   // earliest suffix proof, then the original lexical order on ties.
   const prefixes = routeEndpoints(scope, left, true);
