@@ -403,10 +403,10 @@ it("shares exact immutable terms and positive and negative decisions across recr
   const terms = [0, -0, {}, {}];
   const left = terms.map((_term, index) => make(0, 1, index));
   const right = terms.map((_term, index) => make(1, 2, index));
-  let leftReads = 0, rightReads = 0, decisions = 0;
+  let leftReads = 0, rightReads = 0, decisions = 0, leftPorts = 0, rightPorts = 0;
   const plan = compileDaughterPlan({
     id: "test.retained-equations", admission: "join",
-    daughterPorts: () => ({ left: sign => sign, right: sign => sign }),
+    daughterPorts: () => ({ left(sign) { leftPorts++; return sign; }, right(sign) { rightPorts++; return sign; } }),
     daughterRelation: () => ({
       left(sign) { leftReads++; return terms[sign.synsem.head.dose!.value!]; },
       right(sign) { rightReads++; return terms[sign.synsem.head.dose!.value!]; },
@@ -415,10 +415,14 @@ it("shares exact immutable terms and positive and negative decisions across recr
   }, undefined);
   for (const observation of ["port", "ordinal", "port"] as const) {
     const index = new DaughterRelationIndex(plan, observation);
-    for (let a = 0; a < left.length; a++) for (let b = 0; b < right.length; b++)
+    for (let a = 0; a < left.length; a++) for (let b = 0; b < right.length; b++) {
       expect(index.admits(left[a], right[b])).toBe(a === b);
+      expect(index.port(left[a], true)).toBe(left[a]);
+      expect(index.port(right[b], false)).toBe(right[b]);
+    }
   }
-  expect({ leftReads, rightReads, decisions }).toEqual({ leftReads: 4, rightReads: 4, decisions: 16 });
+  expect({ leftReads, rightReads, decisions, leftPorts, rightPorts })
+    .toEqual({ leftReads: 4, rightReads: 4, decisions: 16, leftPorts: 4, rightPorts: 4 });
 });
 
 it("keeps immutable observations inside their actual compiled lexical context", () => {
@@ -444,12 +448,13 @@ it("keeps immutable observations inside their actual compiled lexical context", 
 it("shares equations across signed ports while preserving actual acceptance and deduction keys", () => {
   const left = make(0, 1, 1), right = make(1, 2, 2), mother = make(0, 2, 3, "clause-sign");
   const a = {}, b = {}, signedA = {}, signedB = {};
+  const ports = [0, 0], signedPorts = [0, 0];
   const calls: { left: HpsgSign; right: HpsgSign; key: object | undefined }[] = [];
   let leftReads = 0, rightReads = 0, decisions = 0, acceptances = 0, allowed = true;
   const accept: HpsgMotherAcceptance = () => { acceptances++; return allowed; };
   const plan = compileDaughterPlan({
     id: "test.signed-equations", admission: "join",
-    daughterPorts: () => ({ left: () => a, right: () => b }),
+    daughterPorts: () => ({ left: () => { ports[0]++; return a; }, right: () => { ports[1]++; return b; } }),
     daughterRelation: () => ({
       left() { leftReads++; return 0; }, right() { rightReads++; return 0; },
       admits() { decisions++; return true; }
@@ -459,7 +464,9 @@ it("shares equations across signed ports while preserving actual acceptance and 
       if (!acceptance || acceptance(mother.type, 0, 2, mother.synsem, 2, mother.score, 0)) return mother;
     }
   }, undefined);
-  const refined = { ...plan, ports: { left: () => signedA, right: () => signedB } };
+  const refined = { ...plan, ports: {
+    left: () => { signedPorts[0]++; return signedA; }, right: () => { signedPorts[1]++; return signedB; }
+  } };
   expect(new DaughterRelationIndex(plan).combine(left, right, accept)).toBe(mother);
   allowed = false;
   expect(new DaughterRelationIndex(refined).combine(left, right, accept)).toBeUndefined();
@@ -470,6 +477,8 @@ it("shares equations across signed ports while preserving actual acceptance and 
   expect(calls[1].key).toBe(calls[2].key);
   expect({ leftReads, rightReads, decisions, acceptances })
     .toEqual({ leftReads: 1, rightReads: 1, decisions: 1, acceptances: 3 });
+  expect(ports).toEqual([1, 1]);
+  expect(signedPorts).toEqual([1, 1]);
 });
 
 it("keeps a copied equation view separate from deductions shared with its original plan", () => {
@@ -508,4 +517,25 @@ it("keeps primary totality separate from a sparse observation of the same equati
   expect(new DaughterRelationIndex(sparse).admits(left, right)).toBe(true);
   expect(() => new DaughterRelationIndex(total).admits(left, right)).toThrow("Missing primary daughter term");
   expect(new DaughterRelationIndex(sparse).admits(left, right)).toBe(true);
+});
+
+
+it("shares immutable ports while each reader retains its own live supports", () => {
+  let reads = 0;
+  const plan = compileDaughterPlan({
+    id: "test.shared-port-support", admission: "join",
+    daughterPorts: () => ({ left(sign) { reads++; return sign; }, right: sign => sign }),
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    combine: () => undefined
+  }, undefined);
+  const sign = make(0, 1, 1);
+  const early = { sign, live: true }, late = { sign, live: true };
+  const a = new DaughterRelationIndex<typeof early>(plan).factor(early, true);
+  const b = new DaughterRelationIndex<typeof late>(plan).factor(late, true);
+  expect(a.port).toBe(b.port);
+  expect(a).not.toBe(b);
+  early.live = false;
+  expect(a.current()).toBeUndefined();
+  expect(b.current()).toBe(late);
+  expect(reads).toBe(1);
 });

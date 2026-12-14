@@ -25,12 +25,25 @@ class TermMap<T> {
   }
 }
 
+type PortAxes = readonly [WeakMap<HpsgSign, object>, WeakMap<HpsgSign, object>];
+
 class Observations {
+  private projections?: WeakMap<HpsgDaughterPorts, PortAxes>;
   readonly left = new WeakMap<HpsgSign, Binding>();
   readonly right: WeakMap<HpsgSign, Binding>;
   readonly decisions: TermMap<TermMap<boolean>>[] = [];
   constructor(relations: readonly HpsgDaughterRelation[]) {
     this.right = relations.every(relation => relation.left === relation.right) ? this.left : new WeakMap();
+  }
+
+  // A bound equation observes immutable signs through one receiving
+  // projection. Chart and forest indexes share those port computations;
+  // a refined projection keeps its own axes and support remains local.
+  ports(projection: HpsgDaughterPorts): PortAxes {
+    const projections = this.projections ??= new WeakMap();
+    let axes = projections.get(projection);
+    if (!axes) projections.set(projection, axes = [new WeakMap(), new WeakMap()]);
+    return axes;
   }
 }
 
@@ -395,7 +408,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
   private readonly ports?: HpsgDaughterPorts;
   private readonly deductions: Deductions;
   private readonly decisions: TermMap<TermMap<boolean>>[];
-  private readonly axes = [new WeakMap<HpsgSign, object>(), new WeakMap<HpsgSign, object>()];
+  private readonly axes?: PortAxes;
   private readonly supports = [new WeakMap<object, WeakMap<object, DaughterFactor<T>>>(),
     new WeakMap<object, WeakMap<object, DaughterFactor<T>>>()];
   private readonly rows = [new WeakMap<T[], PortRow<T>>(), new WeakMap<T[], PortRow<T>>()];
@@ -417,11 +430,12 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     this.left = facts.left;
     this.right = facts.right;
     this.decisions = facts.decisions;
+    this.axes = this.ports && facts.ports(this.ports);
   }
 
   port(sign: HpsgSign, left: boolean): object {
     if (!this.ports) return sign;
-    const axis = this.axes[left ? 0 : 1];
+    const axis = this.axes![left ? 0 : 1];
     const known = axis.get(sign);
     if (known) return known;
     if (this.primary?.keys) {

@@ -5366,6 +5366,19 @@ export function selectedEventBindingClosed(frame: AdviceFrame, event: HpsgEventS
   return true;
 }
 
+/** The native identity observation for one actual Action/Event pair.
+ * Closed transport may retain this point without constructing a combined
+ * parent array. The ordinary ordered operator uses the same guards. */
+export function inheritedActionEvent(owner: AdviceFrame, event: HpsgEventSelection): boolean {
+  if (!selectedEventBindingClosed(owner, event) ||
+      owner.force === AdviceForce.Warning || eventHasActionDaughter(event)) return false;
+  if (event.representation === "instruction") {
+    if (event.arguments?.some(argument => argument.quantity && argument.span)) return false;
+    if (event.instruction && boundMaterialComplement(owner, event)) return false;
+  }
+  return true;
+}
+
 /** With disjoint current Actions, an already selected Event cannot acquire
  * a second owner. Keep all operations which can still change a row, publish
  * a new argument or transfer a measured complement on the general path. */
@@ -5378,12 +5391,7 @@ export function inheritedOrderedEvents(
     const owner = event.owner;
     if (!owner) return false;
     next = firstActionPast(actions, owner.span.start, next);
-    if (actions[next] !== owner || !selectedEventBindingClosed(owner, event) ||
-        owner.force === AdviceForce.Warning || eventHasActionDaughter(event)) return false;
-    if (event.representation === "instruction") {
-      if (event.arguments?.some(argument => argument.quantity && argument.span)) return false;
-      if (event.instruction && boundMaterialComplement(owner, event)) return false;
-    }
+    if (actions[next] !== owner || !inheritedActionEvent(owner, event)) return false;
   }
   return true;
 }

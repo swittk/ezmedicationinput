@@ -127,8 +127,8 @@ function compatible(value: HpsgAdministrationTechnique, synsem: HpsgSynsem): boo
 }
 
 type RinseDisposition = "pending" | "spit" | "swallow" | "conflict";
-function disposition(value: HpsgAdministrationTechnique): RinseDisposition {
-  switch (value.kind) {
+function disposition(kind: HpsgAdministrationTechnique["kind"]): RinseDisposition {
+  switch (kind) {
     case "swish-spit": case "oral-rinse-tail-spit": return "spit";
     case "swish-swallow": case "oral-rinse-tail-swallow": return "swallow";
     case "oral-rinse-conflict": case "oral-rinse-tail-conflict": return "conflict";
@@ -149,6 +149,107 @@ function independentTablet(frame: AdviceFrame): boolean {
     argument.conceptId === "medication-capsule");
 }
 
+type RinseAction = "other" | "apply" | "cover" | "swish" | "bridge" | "spit" | "swallow";
+type TechniqueBoundary = RinseAction | "blocked";
+
+function rinseAction(frame: AdviceFrame): RinseAction {
+  const lemma = frame.predicate.lemma;
+  if (lemma === "apply" || lemma === "cover" || lemma === "swish" || lemma === "spit" || lemma === "swallow") return lemma;
+  return bridge(frame) ? "bridge" : "other";
+}
+
+/** The native disposition equation. The source operation and its closed
+ * interface use the same result kind and complement-selection decision. */
+function rinseTransition(
+  first: RinseAction, last: RinseAction,
+  prefixKind?: HpsgAdministrationTechnique["kind"], prefixHead?: RinseAction,
+  suffixKind?: HpsgAdministrationTechnique["kind"]
+): { kind: HpsgAdministrationTechnique["kind"]; retainComplement: boolean } | undefined {
+  if (first === "apply" && last === "cover" ||
+      !prefixKind && (first === "other" || first === "apply" || first === "cover")) return;
+  const prior = prefixKind ? disposition(prefixKind)
+    : first === "spit" || first === "swallow" ? first : "pending";
+  const next = suffixKind ? disposition(suffixKind)
+    : last === "spit" || last === "swallow" ? last : last === "bridge" ? "pending" : undefined;
+  if (!next) return;
+  const closed = prior === "conflict" || next === "conflict" ||
+    prior !== "pending" && next !== "pending" && prior !== next ? "conflict" :
+    next === "pending" ? prior : next;
+  const tail = (prefixKind ? prefixHead : first) !== "swish";
+  const kind: HpsgAdministrationTechnique["kind"] = closed === "pending" ? "oral-rinse-pending" :
+    closed === "conflict" ? tail ? "oral-rinse-tail-conflict" : "oral-rinse-conflict" :
+    closed === "spit" ? tail ? "oral-rinse-tail-spit" : "swish-spit" :
+    tail ? "oral-rinse-tail-swallow" : "swish-swallow";
+  return { kind, retainComplement: next === "pending" && prior !== "pending" };
+}
+
+interface ClosedTechniquePath {
+  readonly kind: HpsgAdministrationTechnique["kind"];
+  readonly head: RinseAction;
+  readonly starts: boolean;
+  readonly ends: boolean;
+}
+
+/** Observations needed by one more independent Action conjunction.
+ * Actual head/complement/continuation objects remain in its source payload. */
+export interface IndependentActionTechnique {
+  readonly first: TechniqueBoundary;
+  readonly last: TechniqueBoundary;
+  readonly value?: ClosedTechniquePath;
+  readonly key: string;
+}
+
+function techniqueState(first: TechniqueBoundary, last: TechniqueBoundary,
+  value?: ClosedTechniquePath): IndependentActionTechnique {
+  const key = first + "/" + last + (value
+    ? "/" + value.kind + "/" + value.head + "/" + Number(value.starts) + "/" + Number(value.ends) : "/none");
+  return { first, last, value, key };
+}
+
+/** Called only after the independent Action source has proved empty heads,
+ * no scopes, positive disjoint ordered owners and complete local links. */
+export function independentActionTechnique(synsem: HpsgSynsem): IndependentActionTechnique | undefined {
+  const actions = synsem.valence.instructionActions;
+  if (!actions?.length) return;
+  const boundary = (frame: AdviceFrame): TechniqueBoundary =>
+    unqualified(frame, synsem) && !independentTablet(frame) ? rinseAction(frame) : "blocked";
+  const first = actions[0], last = actions[actions.length - 1];
+  const path = synsem.cont.administrationTechnique;
+  if (path && (!compatible(path, synsem) || path.continuation && !selectedFrame(synsem, path.continuation))) return;
+  return techniqueState(boundary(first), boundary(last), path ? {
+    kind: path.kind, head: rinseAction(path.head),
+    starts: sameHead(path.head, first),
+    ends: sameHead(path.continuation ?? path.complement, last)
+  } : undefined);
+}
+
+/** Inherited links have both endpoints in one original daughter. The only
+ * new crossing link joins the actual left terminal and right first Action.
+ * The source proof must preserve the actual Action/Event bindings.
+ * This equation is constant work; its boundary flags retain source identity
+ * relationships, not a substitute Action or a selected witness. */
+export function composeIndependentActionTechnique(
+  left: IndependentActionTechnique, right: IndependentActionTechnique,
+  leftMembers: number, rightMembers: number
+): IndependentActionTechnique {
+  const a = left.value, b = right.value;
+  let value: ClosedTechniquePath | undefined = a ? { ...a, ends: false } : b ? { ...b, starts: false } : undefined;
+  const first = left.last, last = right.first;
+  if (first !== "blocked" && last !== "blocked") {
+    const prefix = a?.kind !== "occlusive-dressing" && a?.ends ? a : undefined;
+    const suffix = b?.starts && (b.head === "bridge" || b.head === "spit" || b.head === "swallow") ? b : undefined;
+    const next = rinseTransition(first, last, prefix?.kind, prefix?.head, suffix?.kind);
+    // The original compatible() requires a measured liquid Dose for this
+    // result. Independent Action sources have no Dose or Method.
+    if (next && next.kind !== "swish-swallow") value = {
+      kind: next.kind, head: prefix?.head ?? first,
+      starts: prefix ? prefix.starts : leftMembers === 1,
+      ends: suffix ? suffix.ends : rightMembers === 1
+    };
+  }
+  return techniqueState(left.first, right.last, value);
+}
+
 /** Close the actual daughter edge. A Hold/Wait suffix carries its selected
  * disposition until the Swish daughter supplies the liquid it governs. */
 function closeTechnique(
@@ -166,21 +267,14 @@ function closeTechnique(
     rightPath && rightPath.kind !== "occlusive-dressing" && sameHead(rightPath.continuation ?? rightPath.complement, first) ? rightPath : undefined;
   const suffix = leftPath && continuationHead(leftPath.head) && sameHead(leftPath.head, last) ? leftPath :
     rightPath && continuationHead(rightPath.head) && sameHead(rightPath.head, last) ? rightPath : undefined;
-  if (!prefix && first.predicate.lemma !== "swish" && !continuationHead(first)) return undefined;
+  const firstKind = rinseAction(first);
+  if (!prefix && (firstKind === "other" || firstKind === "apply" || firstKind === "cover")) return undefined;
   if (independentTablet(first) || independentTablet(last)) return undefined;
-  const head = prefix?.head ?? first;
-  const prior = prefix ? disposition(prefix) : terminalDisposition(first) ?? "pending";
-  const next = suffix ? disposition(suffix) : terminalDisposition(last) ?? (bridge(last) ? "pending" : undefined);
+  const next = rinseTransition(firstKind, rinseAction(last), prefix?.kind,
+    prefix && rinseAction(prefix.head), suffix?.kind);
   if (!next) return undefined;
-  const closed = prior === "conflict" || next === "conflict" ||
-    prior !== "pending" && next !== "pending" && prior !== next ? "conflict" :
-    next === "pending" ? prior : next;
-  const tail = head.predicate.lemma !== "swish";
-  const kind: HpsgAdministrationTechnique["kind"] = closed === "pending" ? "oral-rinse-pending" :
-    closed === "conflict" ? tail ? "oral-rinse-tail-conflict" : "oral-rinse-conflict" :
-    closed === "spit" ? tail ? "oral-rinse-tail-spit" : "swish-spit" :
-    tail ? "oral-rinse-tail-swallow" : "swish-swallow";
-  const complement = next === "pending" && prior !== "pending" ? prefix?.complement ?? first :
+  const head = prefix?.head ?? first, kind = next.kind;
+  const complement = next.retainComplement ? prefix?.complement ?? first :
     suffix?.complement ?? last;
   const end = suffix?.continuation ?? suffix?.complement ?? last;
   const value: HpsgAdministrationTechnique = sameHead(end, complement)

@@ -1,4 +1,5 @@
 import { preparedRecipientDomains } from "./procedure-sequence-domains";
+import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin, selectedActionOccurrences, intrinsicActionDirective } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
@@ -1048,6 +1049,7 @@ export interface IndependentActionConstraint extends HpsgActiveConstraint {
   readonly preparation: boolean;
   readonly site: boolean;
   readonly treatment: boolean;
+  readonly technique: IndependentActionTechnique;
   readonly incoming: boolean;
   readonly terminal: boolean;
   readonly clause: HpsgSynsem["cont"]["clauseKind"];
@@ -1056,12 +1058,13 @@ export interface IndependentActionConstraint extends HpsgActiveConstraint {
 }
 
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
-  clause: IndependentActionConstraint["clause"], owned: number, amountFree: boolean, preparation: boolean, treatment: boolean): IndependentActionConstraint {
+  clause: IndependentActionConstraint["clause"], owned: number, amountFree: boolean, preparation: boolean, treatment: boolean,
+  technique: IndependentActionTechnique): IndependentActionConstraint {
   const features = members * 2 + Number(site) + Number(!!clause);
   // Member/source rank is an actual coupled observation until the rank
   // fold discharges it. Neither key names a semantic payload or a proof.
-  const key = ["independent-actions", type, members, Number(site), Number(incoming), Number(terminal), clause, owned, Number(amountFree), Number(preparation), Number(treatment)].join("|");
-  return { key, countFreeKey: key, kind: "independent-actions", type, members, site, incoming, terminal, clause, features, owned, amountFree, preparation, treatment };
+  const key = ["independent-actions", type, members, Number(site), Number(incoming), Number(terminal), clause, owned, Number(amountFree), Number(preparation), Number(treatment), technique.key].join("|");
+  return { key, countFreeKey: key, kind: "independent-actions", type, members, site, incoming, terminal, clause, features, owned, amountFree, preparation, treatment, technique };
 }
 
 function onlyProcedureFields(value: object, fields: readonly string[]): boolean {
@@ -1078,7 +1081,7 @@ export function independentActionConstraint(sign: HpsgSign): IndependentActionCo
   if (sign.fs.type !== sign.type || !sign.fs.features.SYNSEM || !sign.tokens.length || c.clauseKind !== "administration" ||
       !onlyProcedureFields(head, []) ||
       !onlyProcedureFields(v, ["site", "instructions", "instructionActions", "instructionDirectives", "instructionCoordinations"]) ||
-      !onlyProcedureFields(c, ["clauseKind", "eventSelections", "coordinationMarker", "instructionRelationMarkers"]) ||
+      !onlyProcedureFields(c, ["clauseKind", "eventSelections", "coordinationMarker", "instructionRelationMarkers", "administrationTechnique"]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) || sign.selectedScheduleDaughters?.length ||
       sign.ownedScheduleDaughterStart !== undefined || sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.warnings?.length ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
@@ -1171,7 +1174,10 @@ export function independentActionConstraint(sign: HpsgSign): IndependentActionCo
   // Site alternatives cannot change source rank after their complete
   // Action/Event already owns exactly the same authored local material.
   if (owned !== actionSource) return;
-  return actionConstraint(sign.type, actions.length, !!site, !!marker, !!tails?.length, c.clauseKind, owned, amountFree, preparation, !!site?.treatmentLocus);
+  const technique = independentActionTechnique(sign.synsem);
+  if (!technique) return;
+  return actionConstraint(sign.type, actions.length, !!site, !!marker, !!tails?.length, c.clauseKind, owned, amountFree, preparation,
+    !!site?.treatmentLocus, technique);
 }
 
 /** Existing native factor declaration. compose receives only open
@@ -1205,7 +1211,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (a.kind !== "independent-actions" || b.kind !== "independent-actions" ||
           a.incoming || a.terminal || !b.incoming || a.site && b.site || a.clause !== b.clause) return;
       return actionConstraint("coordination-phrase", a.members + b.members, a.site || b.site, false, b.terminal, a.clause, a.owned + b.owned,
-        a.amountFree && b.amountFree, a.preparation && b.preparation, a.treatment || b.treatment);
+        a.amountFree && b.amountFree, a.preparation && b.preparation, a.treatment || b.treatment,
+        composeIndependentActionTechnique(a.technique, b.technique, a.members, b.members));
     }
   };
 }
