@@ -3070,6 +3070,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let ordinaryRequests: OrdinaryRequest[] | undefined;
   let ordinaryRequested: WeakMap<ChartEntry, Map<Retrieval, Set<number>>> | undefined;
   let ordinaryReader: ForestSourceReader | undefined;
+  let ordinaryForest: ReturnType<typeof constraintForest<TContext>> | undefined;
   let ordinarySourceThrough = -1, ordinaryRequestThrough = 0;
   let ordinaryIssuance: ResolverIssuance | undefined, ordinaryTurn = -1;
 
@@ -4433,6 +4434,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     ordinaryRequestThrough = ordinaryRequests!.length;
     ordinaryTurn = agendaCursor;
     ordinaryIssuance = { after: lastOrder, serial: 0, witnesses: new WeakMap() };
+    if (ordinaryForest === forest) return;
+    ordinaryReader?.close();
+    ordinaryForest = forest;
     ordinaryReader = forest.ordinary(ordinaryRequests!, (request, source) => {
       if (!request.live()) return;
       const created = orders.get(source)!.created;
@@ -4697,16 +4701,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   for (;;) {
     // An ordinary head opens its original source cut only after its native
     // visit. Continue that cut on the same Work frontier between chart turns.
-    if (!ordinaryReader && agendaCursor === agenda.length && ordinaryRequests?.length &&
+    if (agendaCursor === agenda.length && ordinaryRequests?.length &&
         (ordinarySourceThrough !== agenda.length || ordinaryRequestThrough !== ordinaryRequests.length))
       selectBest(verifiedDomains ?? domains, false, undefined, limit, undefined, startOrdinary);
     if (ordinaryReader) {
       const next = ordinaryReader.peek();
-      if (!next) {
-        ordinaryReader.close();
-        ordinaryReader = undefined;
-        ordinaryIssuance = undefined;
-      } else {
+      if (next) {
         const queued = agenda[agendaCursor]?.sign;
         if (!queued || compareAgendaOrder(next, orders.get(queued)!.created) <= 0) {
           if (ordinaryTurn !== agendaCursor) {
@@ -4747,6 +4747,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         !held.size && !validating) {
       const result = selectBest(verifiedDomains ?? (retainOrdinaryDaughters ? domains : undefined));
       if (agendaCursor < agenda.length || releaseDaughters(result.best)) continue;
+      ordinaryReader?.close();
       return result;
     }
     if (agendaCursor === agenda.length) {
@@ -4821,6 +4822,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           // Connectivity settles exterior paths. A signed argument on
           // this path may still open a competing derivation.
           if (agendaCursor < agenda.length || releaseDaughters(result.best)) continue;
+          ordinaryReader?.close();
           return result;
         }
       }
@@ -4865,8 +4867,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         // consumer must discharge that obligation before early return.
         let complete = true;
         if (releaseDaughters(product, () => { complete = false; })) continue;
-        if (complete) return Array.isArray(alternatives)
-          ? { signs: alternatives, best: product } : { best: product };
+        if (complete) {
+          ordinaryReader?.close();
+          return Array.isArray(alternatives) ? { signs: alternatives, best: product } : { best: product };
+        }
       }
       if (memberEnds) {
         demandExterior();
@@ -4977,7 +4981,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         if (complete) result = selectBest(verifiedDomains);
         else if (agendaCursor !== agenda.length) continue;
       }
-      if (result && agendaCursor === agenda.length && !releaseDaughters(result.best)) return result;
+      if (result && agendaCursor === agenda.length && !releaseDaughters(result.best)) {
+        ordinaryReader?.close();
+        return result;
+      }
       continue;
     }
     const current = agenda[agendaCursor++], currentSign = current.sign;

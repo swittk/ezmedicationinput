@@ -6,6 +6,15 @@ import { nativeDerivationReader, type NativeDerivation } from "../src/hpsg/agend
 import type { AgendaOrder } from "../src/hpsg/agenda-order";
 import type { CompiledDaughterPlan } from "../src/hpsg/daughter-relation";
 
+type OriginalProof = NativeDerivation<ConstraintNode, ConstraintEdge>;
+const originalProofAccess = {
+  node: (proof: OriginalProof) => proof.node,
+  nativeIndex: (proof: OriginalProof) => proof.leafChoice ?? (proof.node.leaf ? 0 : undefined),
+  edge: (proof: OriginalProof) => proof.edge,
+  left: (proof: OriginalProof) => proof.left,
+  right: (proof: OriginalProof) => proof.right
+};
+
 interface Current { sign?: HpsgSign; left?: Current; right?: Current }
 const descriptor = {};
 // Only the registered source identity is needed by this pure relation.
@@ -659,3 +668,115 @@ it("projects the exact original source I and never defaults a constructed row to
   const native = q.relation.rows(left).rows[0];
   expect(q.relation.project(native)).toEqual({ key: "source:0:0:1" });
 });
+
+it("records native source proof support at revision zero", () => {
+  const f = fixture(), q = view(true), node = f.leaf(0, [0, 1]);
+  const row = q.relation.rows(node).keys.get("0")!;
+  const cut = q.relation.domain([row]);
+  const proofs = f.proofs(node);
+  expect(cut.revision).toBe(0);
+  expect(cut.proofSupport(proofs[0], originalProofAccess).revision).toBe(0);
+  expect(cut.proofSupport(proofs[1], originalProofAccess).revision).toBeUndefined();
+});
+
+it("finds the original support cut for a proof first read after later source growth", () => {
+  const f = fixture(), q = view(), right = f.leaf(1, [0]);
+  const child = f.join(f.leaf(0, [0]), right);
+  const other = f.join(f.leaf(0, [1]), right).edges[0];
+  other.mother = child; child.edges.push(other);
+  const group = q.relation.group(q.relation.source(child), "late-proof");
+  group.include(child.edges[0]);
+  const parent = f.join(child, f.leaf(2, [0]));
+  parent.edges[0].leftSource = group;
+  const source = q.relation.source(parent), first = source.snapshot();
+  group.include(other);
+  const second = source.snapshot();
+  const proofs = f.proofs(parent);
+  expect(first.proofSupport(proofs[0], originalProofAccess).revision).toBe(first.revision);
+  expect(first.proofSupport(proofs[1], originalProofAccess).revision).toBe(second.revision);
+  expect(second.revision).toBeGreaterThan(first.revision);
+  expect(first.proofSupport(proofs[0], originalProofAccess)).toBe(second.proofSupport(proofs[0], originalProofAccess));
+});
+
+it("requires both proof children in the same original paired support version", () => {
+  const f = fixture(), q = view(true);
+  const parent = f.join(f.leaf(0, [0, 1]), f.leaf(1, [0, 1]));
+  const row = q.relation.rows(parent).keys.get("0")!;
+  const cut = q.relation.domain([row]);
+  let supported = 0;
+  for (const proof of f.proofs(parent)) {
+    const revision = cut.proofSupport(proof, originalProofAccess).revision;
+    const equal = proof.left!.leafChoice === proof.right!.leafChoice;
+    expect(revision !== undefined && revision <= cut.revision).toBe(equal);
+    if (revision !== undefined) supported++;
+  }
+  expect(supported).toBe(2);
+});
+
+for (const width of [1, 2, 4, 8, 16, 32]) {
+  it("wakes only the exact missing proof across " + width + " source additions", () => {
+    const f = fixture(), q = view(), right = f.leaf(1, [0]);
+    const child = f.join(f.leaf(0, [0]), right);
+    for (let i = 1; i < width; i++) {
+      const edge = f.join(f.leaf(0, [i]), right).edges[0];
+      edge.mother = child; child.edges.push(edge);
+    }
+    const group = q.relation.group(q.relation.source(child), "proof-wake");
+    group.include(child.edges[0]);
+    const parent = f.join(child, f.leaf(2, [0]));
+    parent.edges[0].leftSource = group;
+    const source = q.relation.source(parent), first = source.snapshot();
+    const proofs = f.proofs(parent), wakes: number[] = [];
+    const support = proofs.map((proof, index) => {
+      const value = first.proofSupport(proof, originalProofAccess);
+      expect(value.revision).toBe(index === 0 ? first.revision : undefined);
+      value.onChange(() => wakes.push(index));
+      return value;
+    });
+    const pairs = q.relation.stats.sourceProofPairs;
+    for (let i = 1; i < width; i++) {
+      group.include(child.edges[i]);
+      const cut = source.snapshot();
+      expect(wakes).toEqual(Array.from({ length: i }, (_, j) => j + 1));
+      expect(support[i].revision).toBe(cut.revision);
+      expect(support[0].revision).toBe(first.revision);
+    }
+    expect(q.relation.stats.sourceProofPairs - pairs).toBeLessThanOrEqual(2 * width);
+    for (let i = 0; i < width; i++) {
+      expect(support[i].revision).toBe(i + 1);
+      expect(first.proofSupport(proofs[i], originalProofAccess)).toBe(support[i]);
+    }
+  });
+}
+
+it("releases missing-proof listeners when their original Work epoch ends", () => {
+  const f = fixture(), q = view(), child = f.join(f.leaf(0, [0]), f.leaf(1, [0]));
+  const group = q.relation.group(q.relation.source(child), "released-proof");
+  const parent = f.join(child, f.leaf(2, [0]));
+  parent.edges[0].leftSource = group;
+  const source = q.relation.source(parent), before = source.snapshot();
+  const proof = f.proofs(parent)[0], old = before.proofSupport(proof, originalProofAccess);
+  let notifications = 0;
+  expect(old.revision).toBeUndefined();
+  old.onChange(() => notifications++);
+  before.releaseProofs(originalProofAccess);
+  group.include(child.edges[0]);
+  const after = source.snapshot();
+  expect(notifications).toBe(0);
+  expect(() => old.revision).toThrow("released proof epoch");
+  const current = after.proofSupport(proof, originalProofAccess);
+  expect(current === old).toBe(false);
+  expect(current.revision).toBe(after.revision);
+});
+
+for (const width of [1, 2, 4, 8, 16, 32]) {
+  it("indexes " + width + " original native choices once for proof support", () => {
+    const f = fixture(), q = view();
+    const node = f.leaf(0, Array.from({ length: width }, (_, index) => index));
+    const cut = q.relation.source(node).snapshot(), proofs = f.proofs(node);
+    for (const proof of proofs) expect(cut.proofSupport(proof, originalProofAccess).revision).toBe(0);
+    for (let i = proofs.length - 1; i >= 0; i--)
+      expect(cut.proofSupport(proofs[i], originalProofAccess).revision).toBe(0);
+    expect(q.relation.stats.sourceProofNativeChoices).toBe(width);
+  });
+}

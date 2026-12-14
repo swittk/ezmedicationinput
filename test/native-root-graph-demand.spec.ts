@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { constraintForest } from "../src/hpsg/constraint-forest";
+import { constraintForest, type ForestDaughterRelations, type ForestOrdinaryRequest } from "../src/hpsg/constraint-forest";
+import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
 import { emptySynsem, type HpsgActiveConstraint, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
@@ -410,4 +411,350 @@ it("extends an already prepared ordinary boundary with a new active original sou
   expect(delivered.map(value => value.synsem.head.dose!.value).sort((a, b) => a! - b!)).toEqual([9, 27]);
   expect(forest.stats.appendedNativeChoices).toBe(1);
   expect(forest.stats.appendedNativeNodes).toBe(1);
+});
+
+
+it.each([false, true])("wakes a retained local boundary from a native bridge without another preparation (left %s)", neighborsOnLeft => {
+  const calls: string[] = [], made: HpsgSign[] = [], native = [0, 1, 3, 4].map(sign);
+  const source = executableBoundarySource(1, calls, made);
+  source.restricted!.classify = (_context, value): Count | undefined =>
+    value.span.start >= 1 && value.span.end <= 4 ? { key: "leaf", count: 1 } : undefined;
+  if (neighborsOnLeft) {
+    source.restricted!.daughterRoles = active => ({ left: active.key === "leaf" ? 1 : 0, right: 1 });
+    source.restricted!.constructedRoles = (_context, producer) =>
+      producer === source.restricted ? { left: 0, right: 1 } : { left: 0, right: 0 };
+    source.restricted!.compose = (_context, left, right, start, split, end): Count | undefined => {
+      calls.push(start + "/" + split + "/" + end);
+      return left.key === "leaf" ? { key: "group", count: (left as Count).count + (right as Count).count } : undefined;
+    };
+  }
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0, boundary = neighborsOnLeft ? 4 : 1;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders, true);
+  const cut = forest.prepareBoundary(boundary, neighborsOnLeft), original = Array.from(cut);
+  expect(original).toHaveLength(1);
+  expect(calls).toEqual([]);
+  const bridge = sign(2), event = { kind: "lexical" as const, index: native.length };
+  orders.set(bridge, { created: event, first: event });
+  expect(forest.reopen(context, grammar, rules, native.concat(bridge), 5, compare, orders, true)).toBe(true);
+  // The head is retained: no second preparation may be needed to wake it.
+  expect(calls).toEqual(neighborsOnLeft ? ["2/3/4", "1/2/4"] : ["1/2/3", "1/3/4"]);
+  expect(forest.stats.nodes).toBe(2);
+  expect(made).toEqual([]);
+  expect(Array.from(cut)).toEqual(original);
+  expect(original[0].nativeChoices![0]).toBe(native[neighborsOnLeft ? 2 : 1]);
+  const prepared = { ...forest.stats }, nodes = Array.from(forest.prepareBoundary(boundary, neighborsOnLeft));
+  expect(nodes).toHaveLength(3);
+  expect(forest.stats).toEqual(prepared);
+  const root = nodes.find(node => node.start === 1 && node.end === 4)!;
+  const delivered: HpsgSign[] = [];
+  const reader = forest.requestSources([{ node: root }], value => delivered.push(value));
+  while (reader.take()) { /* same original frontier after the source bridge */ }
+  reader.close();
+  expect(delivered.map(value => value.synsem.head.dose!.value)).toEqual([9]);
+  expect(made).toHaveLength(2);
+});
+
+it("advances a retained local child goal when native endpoints were already reachable", () => {
+  const calls: string[] = [], received: string[] = [], made: HpsgSign[] = [], native = [0, 1, 2, 3, 4].map(sign);
+  const added = sign(1);
+  added.span = { start: 1, end: 3 };
+  added.consumedTokenIndices = [1, 2];
+  added.score = 2;
+  added.synsem.head.dose = { value: 20 };
+  added.fs = signFeatureStructure(added.type, added.synsem);
+  const source = executableBoundarySource(2, calls, made);
+  const receiver = executableBoundarySource(1, received, made);
+  receiver.id = "test.retained-local-new-child";
+  receiver.restricted!.classify = (_context, value) =>
+    value === native[1] || value === added ? { key: "head" } : undefined;
+  receiver.restricted!.daughterRoles = active =>
+    ({ left: active.key === "head" ? 1 : 0, right: active.key === "tail" ? 1 : 0 });
+  receiver.restricted!.constructedRoles = (_context, producer) =>
+    ({ left: 0, right: producer === source.restricted ? 1 : 0 });
+  receiver.restricted!.project = (_context, producer, active) =>
+    producer === source.restricted && active.key === "group" ? { key: "tail" } : undefined;
+  receiver.restricted!.compose = (_context, left, right, start, split, end) => {
+    received.push(start + "/" + split + "/" + end);
+    return left.key === "head" && right.key === "tail" ? { key: "complete" } : undefined;
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source, receiver] };
+  const rules = new Set([source, receiver]), orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders, true);
+  const cut = forest.prepareBoundary(1, false), nodes = Array.from(cut), root = nodes.find(node => node.end === 5)!;
+  const original = root.edges[0];
+  expect(calls).toEqual(["2/3/4", "2/4/5"]);
+  const event = { kind: "lexical" as const, index: native.length };
+  orders.set(added, { created: event, first: event });
+  expect(forest.reopen(context, grammar, rules, native.concat(added), 5, compare, orders, true)).toBe(true);
+  expect(calls).toEqual(["2/3/4", "2/4/5", "3/4/5"]);
+  expect(root.edges).toHaveLength(2);
+  expect(root.edges[0]).toBe(original);
+  expect(forest.stats.nodes).toBe(1);
+  expect(made).toEqual([]);
+  expect(Array.from(cut)).toEqual(nodes);
+  const delivered: HpsgSign[] = [];
+  const reader = forest.requestSources([{ node: root }], value => delivered.push(value));
+  while (reader.take()) { /* both exact original child incidences */ }
+  reader.close();
+  expect(delivered.map(value => value.synsem.head.dose!.value).sort((a, b) => a! - b!)).toEqual([14, 29]);
+});
+
+it.each([8, 16])("shares actual native endpoint scans across compact overlapping requests with %i leaves", width => {
+  const calls: string[] = [], made: HpsgSign[] = [];
+  const native = Array.from({ length: width + 1 }, (_, i) => sign(i));
+  const source = executableBoundarySource(1, calls, made);
+  source.restricted!.constructedRoles = () => ({ left: 1, right: 1 });
+  const forest = build(native, [source]);
+  const cut = forest.prepareBoundary(1, false), original = Array.from(cut);
+  expect(forest.stats.boundaryNativeVisits).toBe(width);
+  for (let boundary = 2; boundary <= width; boundary++) forest.prepareBoundary(boundary, false);
+  expect(forest.stats.boundaryNativeVisits).toBe(width);
+  for (let boundary = width + 1; boundary >= 1; boundary--) forest.prepareBoundary(boundary, true);
+  expect(forest.stats.boundaryNativeVisits).toBe(2 * width);
+  expect(forest.stats.boundaryGoalExpansions).toBe(0);
+  expect(Array.from(cut)).toEqual(original);
+  expect(made).toEqual([]);
+  const root = original.find(node => node.end === width + 1)!;
+  const delivered: HpsgSign[] = [];
+  const reader = forest.requestSources([{ node: root }], value => delivered.push(value));
+  while (reader.take()) { /* existing native Work after shared pure reach */ }
+  reader.close();
+  expect(delivered.map(value => value.synsem.head.dose!.value)).toEqual([width * (width + 3) / 2]);
+  expect(made).toHaveLength(width - 1);
+});
+
+it.each([false, true])("wakes compact retained extents from a native bridge before preparation (left %s)", neighborsOnLeft => {
+  const calls: string[] = [], made: HpsgSign[] = [], native = [0, 1, 3, 4].map(sign);
+  const source = executableBoundarySource(1, calls, made);
+  source.restricted!.classify = (_context, value): Count | undefined =>
+    value.span.start >= 1 && value.span.end <= 4 ? { key: "leaf", count: 1 } : undefined;
+  source.restricted!.constructedRoles = () => ({ left: 1, right: 1 });
+  if (neighborsOnLeft) {
+    source.restricted!.daughterRoles = active => ({ left: active.key === "leaf" ? 1 : 0, right: 1 });
+    source.restricted!.compose = (_context, left, right, start, split, end): Count | undefined => {
+      calls.push(start + "/" + split + "/" + end);
+      return left.key === "leaf" ? { key: "group", count: (left as Count).count + (right as Count).count } : undefined;
+    };
+  }
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0, boundary = neighborsOnLeft ? 4 : 1;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders, true);
+  const cut = forest.prepareBoundary(boundary, neighborsOnLeft), original = Array.from(cut);
+  expect(original).toHaveLength(1);
+  const bridge = sign(2), event = { kind: "lexical" as const, index: native.length };
+  orders.set(bridge, { created: event, first: event });
+  expect(forest.reopen(context, grammar, rules, native.concat(bridge), 5, compare, orders, true)).toBe(true);
+  expect(calls).toContain(neighborsOnLeft ? "1/2/4" : "1/3/4");
+  expect(forest.stats.nodes).toBe(3);
+  expect(forest.stats.boundaryNativeVisits).toBe(2);
+  expect(forest.stats.boundaryGoalExpansions).toBe(0);
+  expect(made).toEqual([]);
+  expect(Array.from(cut)).toEqual(original);
+  expect(original[0].nativeChoices![0]).toBe(native[neighborsOnLeft ? 2 : 1]);
+  const prepared = { ...forest.stats }, nodes = Array.from(forest.prepareBoundary(boundary, neighborsOnLeft));
+  expect(forest.stats).toEqual(prepared);
+  const root = nodes.find(node => node.start === 1 && node.end === 4)!;
+  const delivered: HpsgSign[] = [];
+  const reader = forest.requestSources([{ node: root }], value => delivered.push(value));
+  while (reader.take()) { /* original native support after extent propagation */ }
+  reader.close();
+  expect(delivered.map(value => value.synsem.head.dose!.value)).toEqual([9]);
+  expect(made).toHaveLength(2);
+});
+
+it("retains compact local grants through complete prefix growth with a new already-reached native operand", () => {
+  const calls: string[] = [], made: HpsgSign[] = [], native = [0, 1, 2, 4, 5].map(sign);
+  const prefix = sign(0), alternative = sign(1);
+  alternative.synsem.head.dose = { value: 20 };
+  alternative.fs = signFeatureStructure(alternative.type, alternative.synsem);
+  const source = executableBoundarySource(0, calls, made);
+  source.restricted!.classify = (_context, value): Count | undefined =>
+    value === native[0] || value === native[4] ? undefined
+      : { key: value === alternative ? "alternate" : "leaf", count: 1 };
+  source.restricted!.daughterRoles = active => ({ left: 1, right: active.key === "group" ? 0 : 1 });
+  source.restricted!.constructedRoles = () => ({ left: 1, right: 1 });
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 6, compare, orders, true);
+  const cut = forest.prepareBoundary(1, false), nodes = Array.from(cut), root = nodes.find(node => node.end === 3)!;
+  const original = root.edges[0];
+  expect(root.edges).toHaveLength(1);
+  const next = native.concat(prefix, alternative);
+  [prefix, alternative].forEach((value, index) => {
+    const event = { kind: "lexical" as const, index: native.length + index };
+    orders.set(value, { created: event, first: event });
+  });
+  expect(forest.reopen(context, grammar, rules, next, 6, compare, orders, true)).toBe(true);
+  expect(forest.stats.topologyReuses).toBe(1);
+  expect(root.edges).toHaveLength(2);
+  expect(root.edges[0]).toBe(original);
+  expect(Array.from(cut)).toEqual(nodes);
+  expect(forest.stats.boundaryNativeVisits).toBe(1);
+  expect(forest.stats.boundaryGoalExpansions).toBe(0);
+  expect(made).toEqual([]);
+  const delivered: HpsgSign[] = [];
+  const reader = forest.requestSources([{ node: root }], value => delivered.push(value));
+  while (reader.take()) { /* preserved grant admits both original native alternatives */ }
+  reader.close();
+  expect(delivered.map(value => value.synsem.head.dose!.value).sort((a, b) => a! - b!)).toEqual([5, 23]);
+});
+
+it("shares compact descendant reach without inventing native reach across a skipped endpoint", () => {
+  const calls: string[] = [], made: HpsgSign[] = [], native = [0, 2, 3, 5, 6].map(sign);
+  const long = sign(1);
+  long.span = { start: 1, end: 3 };
+  long.consumedTokenIndices = [1, 2];
+  long.synsem.head.dose = { value: 20 };
+  long.fs = signFeatureStructure(long.type, long.synsem);
+  native.push(long);
+  const source = executableBoundarySource(1, calls, made);
+  source.restricted!.classify = (_context, value): Count | undefined =>
+    value.span.start >= 1 && value.span.end <= 6 ? { key: "leaf", count: 1 } : undefined;
+  source.restricted!.constructedRoles = () => ({ left: 1, right: 1 });
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [source] }, new Set([source]),
+    native, 7, () => 0, ordersFor(native), true);
+  const cut = forest.prepareBoundary(1, false), first = Array.from(cut);
+  expect(forest.stats.boundaryNativeVisits).toBe(2);
+  expect(calls).toEqual(["1/3/4"]);
+  const second = Array.from(forest.prepareBoundary(2, false));
+  expect(forest.stats.boundaryNativeVisits).toBe(3);
+  expect(calls).toEqual(["1/3/4", "2/3/4"]);
+  expect(second.some(node => node.start === 2 && node.end === 4)).toBe(true);
+  expect(Array.from(cut)).toEqual(first);
+  expect(forest.stats.boundaryGoalExpansions).toBe(0);
+  expect(made).toEqual([]);
+  forest.prepareBoundary(5, false);
+  expect(forest.stats.boundaryNativeVisits).toBe(4);
+  expect(calls).toEqual(["1/3/4", "2/3/4"]);
+  const root = first.find(node => node.end === 4)!;
+  const delivered: HpsgSign[] = [];
+  const reader = forest.requestSources([{ node: root }], value => delivered.push(value));
+  while (reader.take()) { /* original long native sign and original tail */ }
+  reader.close();
+  expect(delivered.map(value => value.synsem.head.dose!.value)).toEqual([24]);
+});
+
+function ordinarySourceFixture(width: number) {
+  const calls: string[] = [], made: HpsgSign[] = [], native = Array.from({ length: width }, (_, i) => sign(i));
+  const source = executableBoundarySource(1, calls, made);
+  const receiver: HpsgPhraseRule<object> = {
+    id: "test.ordinary-source-consumer", admission: "exhaustive", combine: () => undefined,
+    currentQuery: () => ({
+      operation: receiver.combine, native: () => ({}), classify: () => ({ key: "all" }),
+      compose(producer) {
+        expect(producer).toBe(source.restricted);
+        return { key: "all" };
+      },
+      transfer: () => null,
+      // Unknown projection retains the original source and native admission.
+      project: () => null
+    })
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source, receiver] }, rules = new Set([source]);
+  const relations: ForestDaughterRelations<object> = new Map();
+  for (const rule of grammar.phraseRules) relations.set(rule, compileDaughterPlan(rule, context));
+  const orders = ordersFor(native), compare = () => 0, state = { allowed: true, admissions: 0 };
+  const admission = () => { state.admissions++; return state.allowed; };
+  const forest = constraintForest(context, grammar, rules, native, width, compare, orders,
+    true, undefined, undefined, relations, undefined, new Map(), admission);
+  function request(at: number, live = () => true): ForestOrdinaryRequest<object> {
+    return { rule: receiver, plan: relations.get(receiver)!, current: native[at],
+      neighborsOnLeft: false, boundary: native[at].span.end, live };
+  }
+  return { forest, request, made, state, reopen: () => forest.reopen(context, grammar, rules,
+    native, width, compare, orders, true, undefined, undefined, relations, undefined, admission) };
+}
+
+it("appends a new ordinary head without revisiting the original receiving request", () => {
+  const f = ordinarySourceFixture(4);
+  let firstReads = 0;
+  const first = f.request(0, () => { firstReads++; return true; });
+  const requests = [first], seen = new Map<ForestOrdinaryRequest<object>, HpsgSign[]>();
+  const reader = f.forest.ordinary(requests, (request, value) => {
+    let values = seen.get(request);
+    if (!values) seen.set(request, values = []);
+    values.push(value);
+  });
+  while (reader.take()) { /* original source Work */ }
+  expect(seen.get(first)!.map(value => value.synsem.head.dose!.value)).toEqual([5, 9]);
+  const original = seen.get(first)!.slice();
+  firstReads = 0;
+  const second = f.request(1);
+  requests.push(second);
+  while (reader.take()) { /* only the newly registered head and its original source */ }
+  expect(seen.get(second)?.map(value => value.synsem.head.dose!.value)).toEqual([7]);
+  expect(seen.get(first)).toEqual(original);
+  expect(firstReads).toBe(0);
+  expect(f.forest.stats.ordinaryRequests).toBe(2);
+  for (const values of seen.values()) for (const value of values) expect(f.made).toContain(value);
+  reader.close();
+});
+
+it("reacquires actual native admission after Work reset while retaining the ordinary request", () => {
+  const f = ordinarySourceFixture(3), seen: HpsgSign[] = [];
+  f.state.allowed = false;
+  const request = f.request(0);
+  const reader = f.forest.ordinary([request], (actual, value) => {
+    expect(actual).toBe(request); seen.push(value);
+  });
+  while (reader.take()) { /* original cut exists but native admission declines it */ }
+  expect(f.forest.stats.ordinarySourceCuts).toBeGreaterThan(0);
+  expect(f.state.admissions).toBeGreaterThan(0);
+  expect(seen).toEqual([]);
+  expect(f.made).toEqual([]);
+  const checks = f.state.admissions;
+  f.state.allowed = true;
+  expect(f.reopen()).toBe(true);
+  while (reader.take()) { /* the same immutable cut needs this new native admission */ }
+  expect(seen.map(value => value.synsem.head.dose!.value)).toEqual([5]);
+  expect(seen[0]).toBe(f.made[0]);
+  expect(f.state.admissions).toBeGreaterThan(checks);
+  expect(f.forest.stats.ordinaryRequests).toBe(0);
+  expect(f.forest.stats.ordinarySourceReplays).toBeGreaterThan(0);
+  f.state.allowed = false;
+  expect(f.reopen()).toBe(true);
+  while (reader.take()) { /* renewed denial must still be observed */ }
+  expect(seen).toHaveLength(1);
+  reader.close();
+});
+
+it("wakes an original ordinary boundary when local source reach grows without global reach", () => {
+  const calls: string[] = [], made: HpsgSign[] = [], native = [0, 1, 3, 4].map(sign);
+  const source = executableBoundarySource(1, calls, made);
+  source.restricted!.classify = (_context, value): Count | undefined =>
+    value.span.start >= 1 && value.span.end <= 4 ? { key: "leaf", count: 1 } : undefined;
+  const receiver: HpsgPhraseRule<object> = {
+    id: "test.retained-local-boundary", admission: "exhaustive", combine: () => undefined,
+    currentQuery: () => ({
+      operation: receiver.combine, native: () => ({}), classify: () => ({ key: "all" }),
+      compose: () => ({ key: "all" }), transfer: () => null, project: () => null
+    })
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source, receiver] }, rules = new Set([source]);
+  const relations: ForestDaughterRelations<object> = new Map();
+  for (const rule of grammar.phraseRules) relations.set(rule, compileDaughterPlan(rule, context));
+  const orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders,
+    true, undefined, undefined, relations);
+  const seen: HpsgSign[] = [];
+  const request = { rule: receiver, plan: relations.get(receiver)!, current: native[0],
+    neighborsOnLeft: false, boundary: 1, live: () => true };
+  const reader = forest.ordinary([request], (_actual, value) => seen.push(value));
+  while (reader.take()) { /* disconnected original sources */ }
+  expect(seen).toEqual([]);
+  const bridge = sign(2), birth = { kind: "lexical" as const, index: native.length };
+  orders.set(bridge, { created: birth, first: birth });
+  expect(forest.reopen(context, grammar, rules, native.concat(bridge), 5, compare, orders,
+    true, undefined, undefined, relations)).toBe(true);
+  while (reader.take()) { /* old boundary receives only real source changes */ }
+  const automatic = seen.slice();
+  // A later explicit request distinguishes absent source wakeup from a
+  // malformed source grammar or a native construction/admission failure.
+  forest.prepareBoundary(1, false);
+  while (reader.take()) { /* diagnostic request for the exact same boundary */ }
+  expect(seen.map(value => value.synsem.head.dose!.value)).toEqual([5, 9]);
+  expect(automatic.map(value => value.synsem.head.dose!.value)).toEqual([5, 9]);
+  for (const value of seen) expect(made).toContain(value);
+  reader.close();
 });
