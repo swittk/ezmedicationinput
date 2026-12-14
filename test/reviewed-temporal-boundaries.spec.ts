@@ -6314,6 +6314,28 @@ describe("FULL6329123948 appointment admission and retained event offsets", () =
       expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
     }
+    const visit: Member = { ...tab(2), schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] } };
+    const calendar: Member = { ...tab(3), schedule: { recurrence: {
+      frequency: 1, period: 1, periodUnit: day, count: 1, clocks: ["20:00:00"],
+      calendarWindow: { start: "2027-01-04T20:00:00Z" }
+    } } };
+    const undated: Member = { ...tab(4), schedule: { recurrence: {
+      frequency: 1, period: 1, periodUnit: day, count: 1, clocks: ["12:00:00"]
+    } } };
+    // An unrelated dated sibling cannot erase the earlier independent visit,
+    // or lend that visit's opening to an undated noon administration.
+    for (const members of [[visit, calendar, undated], [undated, calendar, visit]]) {
+      const mixed: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [induction()] }, { administrations: members }
+      ] };
+      for (const dosage of forms(mixed)) {
+        expect(nextDueDosesDetailed(dosage, options).map(row =>
+          [row.time, row.administration.amounts?.[0].quantity?.value]))
+          .toEqual([["2027-01-04T09:00:00+00:00", 2], ["2027-01-04T20:00:00+00:00", 3]]);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day }))
+          .toMatchObject({ totalUnits: 5, unit: "tab" });
+      }
+    }
   });
   it("removes the excluded meal's lead from a same-times clock successor", () => {
     const first = "1 tablet twice daily 30 minutes before breakfast and at 20:00 for 7 days";
