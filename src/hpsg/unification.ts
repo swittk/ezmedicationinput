@@ -1,3 +1,4 @@
+import { recordConditionSource } from "./condition-source";
 import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
 import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership, TimingEvidenceIndex } from "./evidence-history";
@@ -12761,7 +12762,7 @@ type IndependentInstruction = NonNullable<HpsgSynsem["valence"]["instructions"]>
 /** Native-owned closed payload. No field is exposed as an array-shaped Sign.
  * The original selected proof keeps its typed graph and evidence separately
  * from the ordinary dense arrays requested at publication. */
-export interface IndependentActionSource {
+export interface NativePayloadSource {
   readonly producing: HpsgActiveConstraint;
   readonly nativeSign?: HpsgSign;
   readonly type: HpsgSign["type"];
@@ -12775,6 +12776,12 @@ export interface IndependentActionSource {
   readonly score: number;
   readonly traits: HpsgMotherTraits;
   readonly selection?: SelectedConstruction;
+  sign?: HpsgSign;
+}
+
+/** Closed coordinate-actions source. Other producing operations retain their
+ * own actual semantic fields; a marker never acquires placeholder Actions. */
+export interface IndependentActionSource extends NativePayloadSource {
   readonly head: HpsgSynsem["head"];
   readonly clause: HpsgSynsem["cont"]["clauseKind"];
   readonly actions: SourceVector<AdviceFrame>;
@@ -12793,7 +12800,6 @@ export interface IndependentActionSource {
   readonly technique: IndependentActionTechnique;
   readonly path: HpsgSynsem["cont"]["administrationTechnique"];
   readonly selected?: () => HpsgSynsem;
-  sign?: HpsgSign;
 }
 
 function independentSourceArray<T>(source: SourceVector<T>): T[] {
@@ -12943,6 +12949,7 @@ export function independentActionPayload(_context: HpsgUnificationContext,
           ? new JoinedVector(left.siteIndices, right.siteIndices) : left.siteIndices?.length ? left.siteIndices : right.siteIndices,
         technique, path, selected
       };
+      recordConditionSource(source, left, right);
       return source;
     },
     materialize(source) {

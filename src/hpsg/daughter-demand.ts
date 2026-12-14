@@ -15,6 +15,8 @@ export interface DaughterFactors {
   readonly lexical?: readonly (object | undefined)[];
   /** An obligation depends on which side the sign occupies. */
   project(sign: HpsgSign): { readonly left?: object; readonly right?: object } | undefined;
+  /** The same original obligations observed on an owned native source. */
+  source?(payload: object): { readonly left?: object; readonly right?: object } | undefined;
 }
 
 /** Append ordinals are stable, including when a term is withdrawn. Only

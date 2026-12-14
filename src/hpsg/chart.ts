@@ -4125,10 +4125,20 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         }
         return key;
       };
+      // Native values must see this receiving plan's same signed refinement.
+      // Bind both observers before any source can enter its semantic cache.
+      const sourcePort = ports.source, sourceFactor = factors!.source;
+      if (sourcePort && !sourceFactor)
+        throw new TypeError("Missing native signed-factor observer");
       plan = { ...plan, ports: {
         meaning: meaning && (port => meaning(original!.get(port) ?? port)),
         left: sign => refine(ports.left(sign), factors!.project(sign)?.left),
-        right: sign => refine(ports.right(sign), factors!.project(sign)?.right)
+        right: sign => refine(ports.right(sign), factors!.project(sign)?.right),
+        source: sourcePort && ((payload, left) => {
+          const port = ports.source!(payload, left);
+          const position = factors!.source!(payload);
+          return refine(port, left ? position?.left : position?.right);
+        })
       } };
     }
     // Ordinary current-query receivers use this same bound relation.

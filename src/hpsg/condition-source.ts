@@ -3,6 +3,8 @@ import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRan
 import { selectedActionOrigin } from "./action-binding";
 import { dottedDoseUnitAt } from "./quantity-lexicon";
 import type { HpsgSign } from "./signature";
+import type { IndependentActionSource } from "./unification";
+import { nativeSourceIdentity } from "./source-history";
 
 /** An occurrence or measured medication limit can take an indication even
  * before an administration amount is supplied. A bare Time cannot. */
@@ -39,24 +41,28 @@ interface ConditionBarriers {
   strict: number;
   terminal: number;
   finalPeriod: boolean;
+  source?: ConditionSourceRow;
 }
-const sourceBarriers = new WeakMap<HpsgSign, ConditionBarriers>();
+const sourceBarriers = new WeakMap<object, ConditionBarriers>();
 
 /** The first lexical token is fixed. A selected abbreviation can extend
  * the right edge. Keep the earliest uncovered stop both with and without
  * permission for the Amount to end exactly at its action boundary. */
-export function nonlocalConditionTarget(sign: HpsgSign, end?: number, terminalPeriod = true): boolean {
+export function nonlocalConditionTarget(sign: ConditionSource, end?: number, terminalPeriod = true): boolean {
   const barriers = conditionBarriers(sign);
   return (terminalPeriod ? barriers.terminal : barriers.strict) < (end ?? barriers.last);
 }
 
-export function selectedFinalArgumentPeriod(sign: HpsgSign): boolean {
+export function selectedFinalArgumentPeriod(sign: ConditionSource): boolean {
   return conditionBarriers(sign).finalPeriod;
 }
 
-function conditionBarriers(sign: HpsgSign): ConditionBarriers {
-  const existing = sourceBarriers.get(sign);
+function conditionBarriers(source: ConditionSource): ConditionBarriers {
+  const identity = nativeSourceIdentity(source);
+  const existing = sourceBarriers.get(identity);
   if (existing) return existing;
+  const sign = "synsem" in source ? source : source.nativeSign;
+  if (!sign) throw new TypeError("Native condition source was not published by its original constructor");
   const tokens = sign.tokens;
   let first = Infinity, last = -Infinity, delimiter = false;
   for (const t of tokens) {
@@ -67,8 +73,283 @@ function conditionBarriers(sign: HpsgSign): ConditionBarriers {
   }
   const result = { last, strict: Infinity, terminal: Infinity, finalPeriod: false };
   if (delimiter) projectConditionDelimiters(sign, first, result);
-  sourceBarriers.set(sign, result);
+  sourceBarriers.set(identity, result);
   return result;
+}
+
+type ConditionSource = HpsgSign | IndependentActionSource;
+type ConditionToken = HpsgSign["tokens"][number];
+interface AmountPeriod { strict: number; terminal: number; }
+interface DelimiterPoint { end: number; period: boolean; unit?: string; unitStart: number; }
+
+/** Source-coordinate facts of this selected operand, not a second source
+ * history. Coverage can extend beyond its current token boundary. A sparse
+ * immutable tree keeps that fact without copying or rescanning old prefixes. */
+interface ConditionNode {
+  covered: boolean;
+  hard: number;
+  strict: number;
+  terminal: number;
+  left?: ConditionNode;
+  right?: ConditionNode;
+  point?: DelimiterPoint;
+  amounts?: ReadonlyMap<string, AmountPeriod>;
+}
+interface ConditionSourceRow {
+  root?: ConditionNode;
+  limit: number;
+  first: number;
+  last: number;
+  firstToken: ConditionToken;
+  secondToken?: ConditionToken;
+  beforeLast?: ConditionToken;
+  lastToken: ConditionToken;
+}
+
+function conditionNode(covered: boolean, left?: ConditionNode, right?: ConditionNode,
+  point?: DelimiterPoint, amounts?: ReadonlyMap<string, AmountPeriod>): ConditionNode {
+  const hard = Math.min(left?.hard ?? Infinity, right?.hard ?? Infinity,
+    point && !point.period ? point.end : Infinity);
+  const bound = point?.unit ? amounts?.get(point.unit) : undefined;
+  const strict = covered ? hard : Math.min(left?.strict ?? Infinity, right?.strict ?? Infinity,
+    point && (!point.period || !bound || bound.strict >= point.unitStart) ? point.end : Infinity);
+  const terminal = covered ? hard : Math.min(left?.terminal ?? Infinity, right?.terminal ?? Infinity,
+    point && (!point.period || !bound || bound.terminal >= point.unitStart) ? point.end : Infinity);
+  return { covered, hard, strict, terminal, left, right, point, amounts };
+}
+
+function conditionExtent(row: ConditionSourceRow, through: number): void {
+  while (through > row.limit) {
+    if (row.root) row.root = conditionNode(false, row.root);
+    row.limit *= 2;
+  }
+}
+
+/** A point update or selected Time interval visits only its coordinate
+ * spines. Existing nodes remain immutable for previously published operands. */
+function updateConditionNode(root: ConditionNode | undefined, limit: number,
+  from: number, after: number, update?: (node: ConditionNode | undefined) => ConditionNode
+): ConditionNode | undefined {
+  if (from >= after) return root;
+  const pending: { node?: ConditionNode; low: number; high: number; stage: number; left?: ConditionNode }[] =
+    [{ node: root, low: 0, high: limit, stage: 0 }];
+  let result: ConditionNode | undefined;
+  while (pending.length) {
+    const frame = pending[pending.length - 1], old = frame.node;
+    if (!frame.stage) {
+      if (after <= frame.low || frame.high <= from || !update && old?.covered) {
+        result = old;
+        pending.pop();
+        continue;
+      }
+      if (!update && from <= frame.low && frame.high <= after) {
+        result = conditionNode(true, old?.left, old?.right, old?.point, old?.amounts);
+        pending.pop();
+        continue;
+      }
+      if (frame.high - frame.low === 1) {
+        result = update!(old);
+        pending.pop();
+        continue;
+      }
+      frame.stage = 1;
+      pending.push({ node: old?.left, low: frame.low, high: (frame.low + frame.high) / 2, stage: 0 });
+    } else if (frame.stage === 1) {
+      frame.left = result;
+      frame.stage = 2;
+      pending.push({ node: old?.right, low: (frame.low + frame.high) / 2, high: frame.high, stage: 0 });
+    } else {
+      result = conditionNode(old?.covered ?? false, frame.left, result, old?.point, old?.amounts);
+      pending.pop();
+    }
+  }
+  return result;
+}
+
+function mergeAmountPeriods(a: ReadonlyMap<string, AmountPeriod> | undefined,
+  b: ReadonlyMap<string, AmountPeriod> | undefined): ReadonlyMap<string, AmountPeriod> | undefined {
+  if (!a || a === b) return b;
+  if (!b) return a;
+  const result = new Map(a);
+  for (const [unit, value] of b) {
+    const prior = result.get(unit);
+    result.set(unit, prior ? { strict: Math.min(prior.strict, value.strict),
+      terminal: Math.min(prior.terminal, value.terminal) } : value);
+  }
+  return result;
+}
+
+/** Union selected coverage and delimiter facts, including intervals which
+ * cross the join. Only overlapping sparse spines need new nodes. */
+function joinConditionNodes(a: ConditionNode | undefined, b: ConditionNode | undefined): ConditionNode | undefined {
+  const pending: { a?: ConditionNode; b?: ConditionNode; stage: number; left?: ConditionNode }[] =
+    [{ a, b, stage: 0 }];
+  let result: ConditionNode | undefined;
+  while (pending.length) {
+    const frame = pending[pending.length - 1], one = frame.a, two = frame.b;
+    if (!frame.stage) {
+      if (!one || !two || one === two) {
+        result = one && two ? one : one ?? two;
+        pending.pop();
+        continue;
+      }
+      frame.stage = 1;
+      pending.push({ a: one.left, b: two.left, stage: 0 });
+    } else if (frame.stage === 1) {
+      frame.left = result;
+      frame.stage = 2;
+      pending.push({ a: one!.right, b: two!.right, stage: 0 });
+    } else {
+      result = conditionNode(one!.covered || two!.covered, frame.left, result,
+        one!.point ?? two!.point, mergeAmountPeriods(one!.amounts, two!.amounts));
+      pending.pop();
+    }
+  }
+  return result;
+}
+
+function conditionStop(row: ConditionSourceRow, terminal: boolean): number {
+  // A hard delimiter is one ASCII source character. Its sourceStart must
+  // be strictly after the first lexical token's sourceStart.
+  const from = row.first + 2;
+  const pending: { node?: ConditionNode; low: number; high: number; covered: boolean }[] =
+    [{ node: row.root, low: 0, high: row.limit, covered: false }];
+  while (pending.length) {
+    const { node, low, high, covered } = pending.pop()!;
+    if (!node || high <= from) continue;
+    const ownsPeriod = covered || node.covered;
+    const stop = ownsPeriod ? node.hard : terminal ? node.terminal : node.strict;
+    if (stop === Infinity) continue;
+    if (from <= low || high - low === 1) return stop;
+    const mid = (low + high) / 2;
+    pending.push({ node: node.right, low: mid, high, covered: ownsPeriod },
+      { node: node.left, low, high: mid, covered: ownsPeriod });
+  }
+  return Infinity;
+}
+
+function conditionFinalPeriod(row: ConditionSourceRow): boolean {
+  const token = row.lastToken;
+  if (token.original !== "." || token.sourceStart <= row.first) return false;
+  let low = 0, high = row.limit, node = row.root, covered = false;
+  while (node) {
+    covered = covered || node.covered;
+    if (high - low === 1) {
+      const point = node.point, bound = point?.unit ? node.amounts?.get(point.unit) : undefined;
+      return covered || !!point && !!bound && bound.terminal < point.unitStart;
+    }
+    const mid = (low + high) / 2;
+    if (token.sourceEnd < mid) { node = node.left; high = mid; }
+    else { node = node.right; low = mid; }
+  }
+  return covered;
+}
+
+function sourceConditionBarriers(row: ConditionSourceRow): ConditionBarriers {
+  return { last: row.last, strict: conditionStop(row, false), terminal: conditionStop(row, true),
+    finalPeriod: conditionFinalPeriod(row), source: row };
+}
+
+function recordDelimiter(row: ConditionSourceRow, tokens: readonly ConditionToken[], index: number): void {
+  const token = tokens[index];
+  if (!hardConditionDelimiter(token)) return;
+  const point: DelimiterPoint = { end: token.sourceEnd, period: token.original === ".",
+    unit: token.original === "." ? dottedDoseUnitAt(tokens, index - 1) : undefined,
+    unitStart: tokens[index - 1]?.sourceStart ?? Infinity };
+  conditionExtent(row, token.sourceEnd + 1);
+  row.root = updateConditionNode(row.root, row.limit, token.sourceEnd, token.sourceEnd + 1,
+    node => conditionNode(node?.covered ?? false, node?.left, node?.right, point, node?.amounts));
+}
+
+/** The original argument-ownership equation is shared by dense and native
+ * source observations. A copied Time is insufficient; retain exact membership
+ * in its selected original Action before licensing its authored period. */
+function projectConditionArguments(actions: readonly AdviceFrame[],
+  time: (span: TextRange) => void,
+  amount: (span: TextRange, unit: string, strict: boolean) => void): void {
+  const originals = new Map<AdviceFrame, Set<AdviceArgument>>();
+  for (const frame of actions) {
+    const origin = selectedActionOrigin(frame);
+    for (const arg of frame.args) {
+      const span = arg.span;
+      if (!span) continue;
+      if (arg.role === AdviceArgumentRole.Time && arg.authoredPhrase) {
+        if (origin !== frame) {
+          let args = originals.get(origin);
+          if (!args) originals.set(origin, args = new Set(origin.args));
+          if (!args.has(arg)) continue;
+        }
+        time(span);
+      } else if ((arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Object && !arg.relation) &&
+          arg.quantity?.unit && frame.span.end >= span.end) {
+        amount(span, arg.quantity.unit, frame.span.end > span.end);
+      }
+    }
+  }
+}
+
+function nativeConditionRow(source: IndependentActionSource): ConditionSourceRow {
+  const identity = nativeSourceIdentity(source), prior = sourceBarriers.get(identity);
+  if (prior?.source) return prior.source;
+  const sign = source.nativeSign;
+  if (!sign) throw new TypeError("Native condition source was not published by its original constructor");
+  const tokens = sign.tokens;
+  const row: ConditionSourceRow = { limit: 1, first: Infinity, last: -Infinity,
+    firstToken: tokens[0], secondToken: tokens[1], beforeLast: tokens[tokens.length - 2],
+    lastToken: tokens[tokens.length - 1] };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (conditionTargetToken(token)) {
+      if (row.first === Infinity) row.first = token.sourceStart;
+      row.last = token.sourceEnd;
+    }
+    recordDelimiter(row, tokens, i);
+  }
+  projectConditionArguments(sign.synsem.valence.instructionActions!, span => {
+    // The original strict start and inclusive end, expressed on the
+    // sourceEnd coordinate of a one-character period.
+    conditionExtent(row, span.end + 1);
+    row.root = updateConditionNode(row.root, row.limit, span.start + 2, span.end + 1);
+  }, (span, unit, strict) => {
+    const amount = { terminal: span.start, strict: strict ? span.start : Infinity };
+    conditionExtent(row, span.end + 1);
+    row.root = updateConditionNode(row.root, row.limit, span.end, span.end + 1, node => {
+      const values = new Map(node?.amounts), value = values.get(unit);
+      values.set(unit, value ? { strict: Math.min(value.strict, amount.strict),
+        terminal: Math.min(value.terminal, amount.terminal) } : amount);
+      return conditionNode(node?.covered ?? false, node?.left, node?.right, node?.point, values);
+    });
+  });
+  const result = sourceConditionBarriers(row);
+  sourceBarriers.set(identity, result);
+  return row;
+}
+
+/** Publish the exact same observer at the original native join. No parent
+ * graph is retained, and neither operand is materialized. */
+export function recordConditionSource(source: IndependentActionSource,
+  left: IndependentActionSource, right: IndependentActionSource): void {
+  const a = nativeConditionRow(left), b = nativeConditionRow(right);
+  const limit = Math.max(a.limit, b.limit);
+  const one = { ...a }, two = { ...b };
+  conditionExtent(one, limit);
+  conditionExtent(two, limit);
+  const row: ConditionSourceRow = {
+    root: joinConditionNodes(one.root, two.root), limit,
+    first: a.first === Infinity ? b.first : a.first,
+    last: b.last === -Infinity ? a.last : b.last,
+    firstToken: a.firstToken, secondToken: a.secondToken ?? b.firstToken,
+    beforeLast: b.beforeLast ?? a.lastToken, lastToken: b.lastToken
+  };
+  // Only the first two tokens can acquire a different lexical unit
+  // context after this join. These are actual token records, not an array
+  // facade for a source or a re-recognized instruction.
+  const boundary: ConditionToken[] = [];
+  if (a.beforeLast) boundary.push(a.beforeLast);
+  boundary.push(a.lastToken, b.firstToken);
+  recordDelimiter(row, boundary, boundary.length - 1);
+  if (b.secondToken) recordDelimiter(row, [a.lastToken, b.firstToken, b.secondToken], 2);
+  sourceBarriers.set(source, sourceConditionBarriers(row));
 }
 
 function sourceIntervals(tokens: HpsgSign["tokens"]) {
@@ -119,31 +400,15 @@ function projectConditionDelimiters(sign: HpsgSign, first: number, result: Condi
 
   // Only an exact original argument owns an authored period. For an
   // abbreviated quantity the unit, argument end and action end all matter.
-  const originals = new Map<AdviceFrame, Set<AdviceArgument>>();
   const amounts = new Map<number, Map<string, { strict: number; terminal: number }>>();
-  for (const frame of valence.instructionActions ?? []) {
-    const origin = selectedActionOrigin(frame);
-    for (const arg of frame.args) {
-      const span = arg.span;
-      if (!span) continue;
-      if (arg.role === AdviceArgumentRole.Time && arg.authoredPhrase) {
-        if (origin !== frame) {
-          let args = originals.get(origin);
-          if (!args) originals.set(origin, args = new Set(origin.args));
-          if (!args.has(arg)) continue;
-        }
-        cover(span, periods, true);
-      } else if ((arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Object && !arg.relation) &&
-          arg.quantity?.unit && frame.span.end >= span.end) {
-        let units = amounts.get(span.end);
-        if (!units) amounts.set(span.end, units = new Map());
-        let bound = units.get(arg.quantity.unit);
-        if (!bound) units.set(arg.quantity.unit, bound = { strict: Infinity, terminal: Infinity });
-        bound.terminal = Math.min(bound.terminal, span.start);
-        if (frame.span.end > span.end) bound.strict = Math.min(bound.strict, span.start);
-      }
-    }
-  }
+  projectConditionArguments(valence.instructionActions ?? [], span => cover(span, periods, true), (span, unit, strict) => {
+    let units = amounts.get(span.end);
+    if (!units) amounts.set(span.end, units = new Map());
+    let bound = units.get(unit);
+    if (!bound) units.set(unit, bound = { strict: Infinity, terminal: Infinity });
+    bound.terminal = Math.min(bound.terminal, span.start);
+    if (strict) bound.strict = Math.min(bound.strict, span.start);
+  });
   // An exact clock can end on the suffix unit. A directed bound
   // consumes its period. Require the same Hold to extend beyond it.
   const exact = new Map<number, number>(), directed = new Map<number, number>();

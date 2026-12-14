@@ -18,6 +18,7 @@ const make = (start: number, end: number, value: number, type: HpsgSign["type"] 
 
 it.each(["type", "selection", "alternative"] as const)("checks %s admission for an already named pair", mode => {
   const context = { tokens }, calls: HpsgSign[][] = [];
+  let equationReads = 0;
   const left = make(0, 1, 1), right = make(1, 2, 2), mother = make(0, 2, 9, "clause-sign");
   const rule: HpsgPhraseRule<typeof context> = {
     ...(mode === "selection" ? { admission: "selected" as const,
@@ -27,12 +28,20 @@ it.each(["type", "selection", "alternative"] as const)("checks %s admission for 
     daughterKeys: mode === "alternative" ? [{ left: s => s.synsem.head.dose?.value === 1,
       right: s => s.synsem.head.dose?.value === 2 }] : undefined,
     daughterPorts: () => ({ left: s => s, right: s => s }),
-    daughterRelation: () => ({ left: () => 1, right: () => 1, admits: () => true }),
+    daughterRelation: () => ({ left: () => { equationReads++; return 1; },
+      right: () => { equationReads++; return 1; }, admits: () => true }),
     combine(_context, a, b) { calls.push([a, b]); return mother; }
   };
   const plan = compileDaughterPlan(rule, context);
   const badLeft = mode === "type" ? make(0, 1, 1, "site-sign") : left;
   const badRight = mode === "selection" ? make(1, 3, 2) : mode === "alternative" ? make(1, 2, 3) : right;
+  if (mode === "alternative") {
+    // Original Work uses the bound relation directly, before construction.
+    const delivery = new DaughterRelationIndex(plan);
+    expect(delivery.admits(badLeft, badRight)).toBe(false);
+    expect(equationReads).toBe(0);
+    expect(delivery.admits(left, right)).toBe(true);
+  }
   expect(plan.combine(badLeft, badRight)).toBeUndefined();
   expect(calls).toHaveLength(0);
   expect(plan.combine(left, right)).toBe(mother);

@@ -1,4 +1,6 @@
 import { evidenceLength } from "./evidence-history";
+import { foldPhaseRow } from "./source-history";
+import type { IndependentActionSource } from "./unification";
 import { withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
@@ -19,6 +21,101 @@ import type { CanonicalChoice } from "../canonical/course";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+/** An immutable numeric lookup row. Branches retain actual values; growing
+ * one source copies only its search paths, never the earlier Event prefix. */
+interface SourceKeyBranch<T> {
+  readonly lower?: SourceKeyBranch<T>;
+  readonly upper?: SourceKeyBranch<T>;
+  readonly value?: T;
+}
+interface SourceKeyIndex<T> { readonly size: number; readonly root: SourceKeyBranch<T> }
+function sourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number): T | undefined {
+  if (!index || key < 0 || key >= index.size) return;
+  let node: SourceKeyBranch<T> | undefined = index.root;
+  let low = 0, width = index.size;
+  while (node && width > 1) {
+    width /= 2;
+    if (key < low + width) node = node.lower;
+    else { low += width; node = node.upper; }
+  }
+  return node?.value;
+}
+function withSourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number, value: T): SourceKeyIndex<T> {
+  let size = index?.size ?? 1, root = index?.root;
+  while (key >= size) { root = { lower: root }; size *= 2; }
+  const path: { node: SourceKeyBranch<T> | undefined; lower: boolean }[] = [];
+  let node = root, low = 0, width = size;
+  while (width > 1) {
+    width /= 2;
+    const lower = key < low + width;
+    path.push({ node, lower });
+    if (lower) node = node?.lower;
+    else { low += width; node = node?.upper; }
+  }
+  let result: SourceKeyBranch<T> = { value };
+  for (let i = path.length - 1; i >= 0; i--) {
+    const prior = path[i];
+    result = prior.lower ? { lower: result, upper: prior.node?.upper } :
+      { lower: prior.node?.lower, upper: result };
+  }
+  return { size, root: result };
+}
+interface SourceEventBucket {
+  readonly event: HpsgEventSelection;
+  readonly previous?: SourceEventBucket;
+}
+interface SourceEventRow {
+  readonly extents: SourceKeyIndex<SourceKeyIndex<SourceEventBucket>>;
+  readonly owners: SourceKeyIndex<SourceEventBucket>;
+}
+// One fixed observational namespace for the original immutable Event vector.
+// In this constructor events[i].owner is exactly actions[i]; no origin or
+// source identity registry is needed. Numeric keys only locate candidates.
+const sourceEventRows = new WeakMap<object, SourceEventRow>();
+function sourceEventRow(source: IndependentActionSource): SourceEventRow | undefined {
+  return foldPhaseRow(source.events, sourceEventRows, (prior, event) => {
+    const start = event.start, end = event.end, origin = selectedActionOrigin(event.owner!);
+    const ends = sourceValue(prior?.extents, start);
+    return {
+      extents: withSourceValue(prior?.extents, start,
+        withSourceValue(ends, end, { event, previous: sourceValue(ends, end) })),
+      owners: withSourceValue(prior?.owners, origin.span.start,
+        { event, previous: sourceValue(prior?.owners, origin.span.start) })
+    };
+  });
+}
+function someSourceEvents(bucket: SourceEventBucket | undefined, accepts: (event: HpsgEventSelection) => unknown): boolean {
+  if (!bucket) return false;
+  if (!bucket.previous) return !!accepts(bucket.event);
+  // Equal numeric keys remain distinct actual Events in their original order.
+  const pending: SourceEventBucket[] = [];
+  for (let item: SourceEventBucket | undefined = bucket; item; item = item.previous) pending.push(item);
+  while (pending.length) if (accepts(pending.pop()!.event)) return true;
+  return false;
+}
+
+/** Exact original Event-extent query on the constructed independent source.
+ * Native wrappers still observe their complete original Sign. */
+export function sourceEventMatches(source: IndependentActionSource, start: number, end: number,
+  accepts?: (event: HpsgEventSelection) => unknown): boolean {
+  const matches = (event: HpsgEventSelection) => event.start === start && event.end === end &&
+    (!accepts || accepts(event));
+  if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
+  const row = sourceEventRow(source);
+  return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
+}
+
+/** The V9 source pairs every current Action with its one actual owned Event.
+ * Numeric origin bounds narrow lookup; exact original identity decides it. */
+export function sourceHasActionOrigin(source: IndependentActionSource, owner: AdviceFrame | undefined): boolean {
+  if (!owner) return false;
+  if (source.nativeSign)
+    return !!source.nativeSign.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
+  const row = sourceEventRow(source);
+  return someSourceEvents(sourceValue(row?.owners, owner.span.start),
+    event => selectedActionOrigin(event.owner!) === owner);
+}
 
 /** A list of clocks may qualify a single Site and Action. The lexical
  * reference and the bound reference must both retain exactly those
@@ -59,61 +156,81 @@ function realizesWeekdays(schedule: NonNullable<HpsgSynsem["head"]["schedule"]>,
       schedule.sourceRanges?.some(r => c.sourceRange.start <= r.start && r.end <= c.sourceRange.end)));
 }
 
-function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame | undefined,
+function realizes(reading: HpsgSynsem, actual: HpsgSynsem | IndependentActionSource, owner: AdviceFrame | undefined,
   local: boolean, requireTypedNominal: boolean, jointField?: "timeOfDay" | "dayOfWeek", timePosition?: number): boolean {
+  if ("producing" in actual && actual.nativeSign)
+    return realizes(reading, actual.nativeSign.synsem, owner, local, requireTypedNominal, jointField, timePosition);
+  const source = "producing" in actual ? actual : undefined;
+  const synsem = "producing" in actual ? undefined : actual;
+  const head = source ? source.head : synsem!.head;
+  const selectedSite = source ? source.site : synsem!.valence.site;
+  const temporal = synsem?.valence.temporal;
+  const clinical = synsem?.cont.clinicalAdjunct;
+  // These original necessary checks fail before any row observation on the
+  // certified empty-head D; native wrappers above retain their actual fields.
+  if (source && (reading.head.method && reading.head.method.verb !== head.method?.verb ||
+      reading.head.dose && !realizesAmount(reading.head.dose, head.dose) ||
+      reading.head.route && reading.head.route.code !== head.route?.code ||
+      reading.head.schedule || reading.cont.clinicalAdjunct?.excludedDates?.length ||
+      reading.cont.clinicalAdjunct?.excludedWeekdays?.length)) return false;
   const event = reading.cont.eventSelections?.[0];
   // On selection by an administration head the very same Activity
   // becomes a schedule. Require the owner, complement and offset.
   const activity = local && owner && event?.representation === "instruction" &&
-    reading.head.schedule?.activityTiming?.length === 1 && actual.head.schedule?.attachmentClass === "administration";
-  if (event && !actual.cont.eventSelections?.some(selected => {
-    if (event.kind === "coordination" && event.coordination === "conjunction" &&
-        event.representation === "schedule" && event.daughters.length > 1)
-      return selected.kind === event.kind && selected.coordination === event.coordination &&
-        selected.representation === event.representation && selected.start === event.start && selected.end === event.end &&
-        !!selected.owner && selectedActionOrigin(selected.owner) === owner &&
-        selected.daughters.length === event.daughters.length && selected.daughters.every((child, i) =>
-          child.nominal.kind === "event" && equalEventComplement(child, event.daughters[i]));
-    if (selected.start !== event.start || selected.end !== event.end ||
-        (activity ? selected.representation !== "schedule" || !selected.owner || selectedActionOrigin(selected.owner) !== owner :
-          selected.representation !== event.representation) ||
-        selected.daughters.length !== 1 || !local && (!selected.owner || selectedActionOrigin(selected.owner) !== owner))
-      return false;
-    const daughter = event.daughters[0], found = selected.daughters[0];
-    if (equalEventComplement(found, daughter)) return !requireTypedNominal || found.nominal.kind !== "opaque";
-    // The same governor can select a more specific operand within this slot.
-    return daughter.nominal.kind === "opaque" && found.nominal.kind !== "opaque" &&
-      found.start === daughter.start && found.end === daughter.end && found.relation === daughter.relation &&
-      found.connector === daughter.connector && found.nominal.start === daughter.nominal.start &&
-      found.nominal.end === daughter.nominal.end && found.quantity === daughter.quantity &&
-      found.recurring === daughter.recurring && found.nominalRelation === daughter.nominalRelation &&
-      found.argumentRelation === daughter.argumentRelation;
-  })) return false;
+    reading.head.schedule?.activityTiming?.length === 1 && head.schedule?.attachmentClass === "administration";
+  if (event) {
+    const accepts = (selected: HpsgEventSelection) => {
+      if (event.kind === "coordination" && event.coordination === "conjunction" &&
+          event.representation === "schedule" && event.daughters.length > 1)
+        return selected.kind === event.kind && selected.coordination === event.coordination &&
+          selected.representation === event.representation && selected.start === event.start && selected.end === event.end &&
+          !!selected.owner && selectedActionOrigin(selected.owner) === owner &&
+          selected.daughters.length === event.daughters.length && selected.daughters.every((child, i) =>
+            child.nominal.kind === "event" && equalEventComplement(child, event.daughters[i]));
+      if (selected.start !== event.start || selected.end !== event.end ||
+          (activity ? selected.representation !== "schedule" || !selected.owner || selectedActionOrigin(selected.owner) !== owner :
+            selected.representation !== event.representation) ||
+          selected.daughters.length !== 1 || !local && (!selected.owner || selectedActionOrigin(selected.owner) !== owner))
+        return false;
+      const daughter = event.daughters[0], found = selected.daughters[0];
+      if (equalEventComplement(found, daughter)) return !requireTypedNominal || found.nominal.kind !== "opaque";
+      // The same governor can select a more specific operand within this slot.
+      return daughter.nominal.kind === "opaque" && found.nominal.kind !== "opaque" &&
+        found.start === daughter.start && found.end === daughter.end && found.relation === daughter.relation &&
+        found.connector === daughter.connector && found.nominal.start === daughter.nominal.start &&
+        found.nominal.end === daughter.nominal.end && found.quantity === daughter.quantity &&
+        found.recurring === daughter.recurring && found.nominalRelation === daughter.nominalRelation &&
+        found.argumentRelation === daughter.argumentRelation;
+    };
+    if (!(source ? sourceEventMatches(source, event.start, event.end, accepts) :
+        synsem!.cont.eventSelections?.some(accepts))) return false;
+  }
   const { method, dose, route, schedule } = reading.head;
-  if (method && (method.verb !== actual.head.method?.verb ||
-      !equalStructuredValues(method.sourceRange, actual.head.method?.sourceRange) ||
-      !actual.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner))) return false;
-  if (dose && (!realizesAmount(dose, actual.head.dose) ||
-      !reading.valence.temporal?.doseRanges?.every(source => actual.valence.temporal?.doseRanges?.some(r =>
+  if (method && (method.verb !== head.method?.verb ||
+      !equalStructuredValues(method.sourceRange, head.method?.sourceRange) ||
+      !(source ? sourceHasActionOrigin(source, owner) :
+        synsem!.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner)))) return false;
+  if (dose && (!realizesAmount(dose, head.dose) ||
+      !reading.valence.temporal?.doseRanges?.every(source => temporal?.doseRanges?.some(r =>
         r.start === source.start && r.end === source.end)))) return false;
-  if (route && (route.code !== actual.head.route?.code || route.sourceRange &&
-      !equalStructuredValues(route.sourceRange, actual.head.route?.sourceRange) &&
-      !actual.head.route?.sourceRanges?.some(range => equalStructuredValues(range, route.sourceRange)))) return false;
+  if (route && (route.code !== head.route?.code || route.sourceRange &&
+      !equalStructuredValues(route.sourceRange, head.route?.sourceRange) &&
+      !head.route?.sourceRanges?.some(range => equalStructuredValues(range, route.sourceRange)))) return false;
   const site = reading.valence.site;
-  if (site && (!equalStructuredValues(site.range, actual.valence.site?.range) ||
-      !equalStructuredValues(site.coding, actual.valence.site?.coding) ||
-      !equalStructuredValues(site.spatialRelation, actual.valence.site?.spatialRelation))) return false;
+  if (site && (!equalStructuredValues(site.range, selectedSite?.range) ||
+      !equalStructuredValues(site.coding, selectedSite?.coding) ||
+      !equalStructuredValues(site.spatialRelation, selectedSite?.spatialRelation))) return false;
   const exclusion = reading.cont.clinicalAdjunct;
   if (exclusion && (exclusion.excludedDates?.length || exclusion.excludedWeekdays?.length)) {
-    const held = actual.cont.clinicalAdjunct;
+    const held = clinical;
     if (!held || !equalStructuredValues(exclusion.excludedDates, held.excludedDates) ||
         !equalStructuredValues(exclusion.excludedWeekdays, held.excludedWeekdays) ||
         !exclusion.localRanges.every(r => held.localRanges.some(v => v.start === r.start && v.end === r.end))) return false;
   }
-  const selected = actual.head.schedule;
+  const selected = head.schedule;
   return !schedule || !!selected && Object.keys(schedule).every(key =>
     activity && key === "attachmentClass" || schedule[key as keyof typeof schedule] === undefined ||
-    (jointField === "dayOfWeek" && key === "dayOfWeek" ? realizesWeekdays(schedule, actual) :
+    (jointField === "dayOfWeek" && key === "dayOfWeek" ? (!!synsem && realizesWeekdays(schedule, synsem)) :
       timePosition !== undefined && key === "timeOfDay" ?
       selected.timeOfDay?.length === 1 && selected.timeOfDay[0] === schedule.timeOfDay![timePosition] :
       jointField === "timeOfDay" && key === "timeOfDay" ? schedule.timeOfDay!.every(t =>
@@ -566,7 +683,7 @@ function accompanyingArgument(starts: Daughters, time: HpsgSign) {
   return other;
 }
 
-export function ownsAccompaniment(member: ClinicalMemberInput, d: HpsgSign, actual: HpsgSynsem): boolean {
+export function ownsAccompaniment(member: ClinicalMemberInput, d: HpsgSign, actual: HpsgSynsem | IndependentActionSource): boolean {
   const other = member.accompaniment;
   return !!other && member.time === d && other.span.start === d.span.start && !!member.owner &&
     realizes(other.synsem, actual, member.owner, false, true);

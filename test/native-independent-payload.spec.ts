@@ -2,11 +2,13 @@ import "../src/index";
 import { expect, it } from "vitest";
 import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import { compareDerivation } from "../src/hpsg/chart";
+import { daughterAlternatives } from "../src/hpsg/daughter-relation";
 import { constraintForest } from "../src/hpsg/constraint-forest";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 import { evidenceLength } from "../src/hpsg/evidence-history";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
 import { independentActionPayload } from "../src/hpsg/unification";
+import { nonlocalConditionTarget, selectedFinalArgumentPeriod } from "../src/hpsg/condition-source";
 import { JoinedVector, motherSources, nativeSourceIdentity } from "../src/hpsg/source-history";
 import { tokenize } from "../src/parser";
 import { ParserState } from "../src/parser-state";
@@ -111,7 +113,8 @@ function preservesNativeSources(parts: string[], connector: string, locale: "en"
   const fixture = sources(parts, connector, locale, terminal), factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
   const production = required(UNIFY_ADJACENT.restricted, "registered production");
   const declared = required(UNIFY_ADJACENT.daughterRelation!(fixture.context), "original daughter equations");
-  const relations = "admits" in declared ? [declared] : declared;
+  const relations = [...("admits" in declared ? [declared] : declared),
+    daughterAlternatives(required(UNIFY_ADJACENT.daughterKeys, "original alternatives"))];
   const choice = required(UNIFY_ADJACENT.daughterKeys?.[0], "original named daughter alternative");
   expect(fixture.bodies[0]).toHaveLength(firstReadings);
   for (let i = 1; i < parts.length; i++) expect(fixture.marked[i]).toHaveLength(1);
@@ -135,6 +138,7 @@ function preservesNativeSources(parts: string[], connector: string, locale: "en"
     const prefixes: typeof payload[] = [];
     const terms: [unknown, unknown][][] = [];
     const choices: boolean[] = [];
+    let nativePrefix = first;
     for (let i = 1; i < payloads.length; i++) {
       const next = payloads[i], state = required(independentActionConstraint(leaves[i]), "right interface");
       active = required(production.compose(fixture.context, active, state,
@@ -148,6 +152,15 @@ function preservesNativeSources(parts: string[], connector: string, locale: "en"
       }
       terms.push(row);
       choices.push(required(choice.source, "original named-choice source observer")(payload, true));
+      nativePrefix = required(UNIFY_ADJACENT.combine(fixture.context, nativePrefix, leaves[i]), "native condition mother");
+      for (const end of [undefined, payload.lastToken.sourceEnd, payload.lastToken.sourceEnd + 1, payload.firstToken.sourceEnd]) {
+        for (const terminalPeriod of [false, true])
+          expect(nonlocalConditionTarget(payload, end, terminalPeriod))
+            .toBe(nonlocalConditionTarget(nativePrefix, end, terminalPeriod));
+      }
+      expect(selectedFinalArgumentPeriod(payload)).toBe(selectedFinalArgumentPeriod(nativePrefix));
+      if (terminal && i === payloads.length - 1)
+        expect(nonlocalConditionTarget(payload, payload.lastToken.sourceEnd + 1)).toBe(true);
       expect(payload.sign).toBeUndefined();
     }
     for (const prefix of prefixes) for (const slot of slots) {
@@ -175,7 +188,7 @@ function preservesNativeSources(parts: string[], connector: string, locale: "en"
         expect(terms[i - 1][r][0]).toBe(relations[r].left(actual));
         expect(terms[i - 1][r][1]).toBe(relations[r].right(actual));
       }
-      expect(choices[i - 1]).toBe(choice.left(actual));
+      expect(choices[i - 1]).toBe(required(choice.left, "actual original left choice observer")(actual));
     }
     expectNativeResult(selected, actual);
     const rank = compareDerivation(selected.type, selected.synsem, selected.consumedTokenIndices.length,

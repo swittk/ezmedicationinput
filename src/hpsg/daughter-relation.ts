@@ -119,6 +119,8 @@ export interface CompiledDaughterPlan {
   /** Original native stage, bound once with this receiving plan. */
   readonly currentQuery?: HpsgCurrentDaughterQuery;
   readonly equations: readonly HpsgDaughterRelation[];
+  /** Original sole alternative, checked before the remaining equations. */
+  readonly named?: HpsgDaughterRelation;
   readonly ports?: HpsgDaughterPorts;
   /** Invoke one named pair in this lexical context. The producer still
    * reads its current guards and acceptance. No mother is retained.
@@ -257,7 +259,6 @@ export function compileDaughterPlan<TContext>(
   // Chart rows preselect their sole alternative. A named pair must
   // establish that same alternative at the invocation itself.
   const named = !union && keys ? daughterAlternatives(keys) : undefined;
-  let alternativesIndex: DaughterRelationIndex<Operand> | undefined;
   const views = new WeakMap<CompiledDaughterPlan, {
     semantic?: DaughterRelationIndex<Operand>; ordinal?: DaughterRelationIndex<Operand>;
   }>();
@@ -279,7 +280,7 @@ export function compileDaughterPlan<TContext>(
         constraint.project!(context, producer, active, start, end, inputs)),
       constructedRoles: constraint.constructedRoles && (producer => constraint.constructedRoles!(context, producer))
     },
-    equations: finalEquations, ports, deductions,
+    equations: finalEquations, named, ports, deductions,
     combine(left, right, acceptMother, observation = "port") {
       if (observation !== "port" && observation !== "ordinal")
         throw new TypeError("Missing daughter observation for " + rule.id);
@@ -297,7 +298,6 @@ export function compileDaughterPlan<TContext>(
         rule.right && !HPSG_TYPE_SYSTEM.isSubtype(right.type, rule.right)) return;
     if (rule.selectedDaughters && !rule.selectedDaughters(context, left).some(span =>
         span.start === right.span.start && span.end === right.span.end)) return;
-    if (named && !(alternativesIndex ??= new DaughterRelationIndex(named)).admits(left, right)) return;
     if (lookup.admits(left, right))
       return rule.combine(context, left, right, acceptMother, lookup.deduction(left, right), checkedGuard);
   });
@@ -424,6 +424,7 @@ function indexGroup<T>(columns: Column<T>[], relations: readonly HpsgDaughterRel
  * tuples must also satisfy every observed exact relation. */
 export class DaughterRelationIndex<T extends Operand> {
   private readonly primary?: HpsgDaughterRelation;
+  private readonly named?: HpsgDaughterRelation;
   private readonly relations: readonly HpsgDaughterRelation[];
   private readonly left: WeakMap<object, Binding>;
   private readonly right: WeakMap<object, Binding>;
@@ -448,6 +449,7 @@ export class DaughterRelationIndex<T extends Operand> {
     this.deductions = "equations" in plan ? plan.deductions : new Deductions();
     if ("equations" in plan) {
       this.relations = plan.equations;
+      this.named = plan.named;
       if (plan.production) this.primary = this.relations[0];
       this.ports = observation === "ordinal" ? undefined : plan.ports;
       this.nativePayload = plan.constraint?.nativePayload;
@@ -592,7 +594,23 @@ export class DaughterRelationIndex<T extends Operand> {
     return -1;
   }
 
+  private namedTerm(input: HpsgSign | T, left: boolean): Term {
+    const native = this.nativePayload, payload = daughterPayload(input, native), named = this.named!;
+    if (payload !== undefined) {
+      if (!native?.term) throw new TypeError("Missing native daughter alternative observer");
+      const term = native.term(payload, named, left);
+      if (term === undefined) throw new TypeError("Missing native daughter alternative term");
+      return term;
+    }
+    const sign = daughterSign(input), term = left ? named.left(sign) : named.right(sign);
+    if (term === undefined) throw new TypeError("Missing original daughter alternative term");
+    return term;
+  }
+
   admits(left: HpsgSign | T, right: HpsgSign | T): boolean {
+    // Named ordinary invocation and actual native Work enter this same
+    // alternative before any remaining equation is observed.
+    if (this.named && !this.named.admits(this.namedTerm(left, true), this.namedTerm(right, false))) return false;
     return this.rejection(this.project(left, true), this.project(right, false)) < 0;
   }
 
@@ -925,6 +943,30 @@ interface ChoiceSet {
  * alternatives at once, but a matching pair is still one deduction. */
 export function daughterAlternatives(choices: readonly HpsgPhraseDaughterKeys[]) {
   const root: ChoiceSet = {};
+  function intern(ids: number[]): number[] {
+    let state = root;
+    for (const i of ids) {
+      const next: Map<number, ChoiceSet> = state.next ??= new Map();
+      let child = next.get(i);
+      if (!child) next.set(i, child = {});
+      state = child;
+    }
+    return state.ids ??= ids;
+  }
+  const nativeSeen = [new WeakMap<object, number[]>(), new WeakMap<object, number[]>()];
+  function sourceTerm(payload: object, left: boolean): number[] {
+    const seen = nativeSeen[left ? 0 : 1], known = seen.get(payload);
+    if (known) return known;
+    const ids: number[] = [];
+    for (let i = 0; i < choices.length; i++) {
+      const source = choices[i].source;
+      if (!source) throw new TypeError("Missing native daughter alternative observer");
+      if (source(payload, left)) ids.push(i);
+    }
+    const result = intern(ids);
+    seen.set(payload, result);
+    return result;
+  }
   function projection(side: "left" | "right") {
     const seen = new WeakMap<HpsgSign, number[]>();
     const plain: number[] = [];
@@ -962,20 +1004,13 @@ export function daughterAlternatives(choices: readonly HpsgPhraseDaughterKeys[])
         if (hits) include(hits);
       }
       if (keyed.size && ids.length > 1) ids.sort((a, b) => a - b);
-      let state = root;
-      for (const i of ids) {
-        const next: Map<number, ChoiceSet> = state.next ??= new Map();
-        let child = next.get(i);
-        if (!child) next.set(i, child = {});
-        state = child;
-      }
-      const result = state.ids ??= ids;
+      const result = intern(ids);
       seen.set(sign, result);
       return result;
     };
   }
   return {
-    left: projection("left"), right: projection("right"),
+    left: projection("left"), right: projection("right"), sourceTerm,
     keys(term: Term, _left: boolean, emit: (key: Term) => void) {
       for (const i of term as number[]) emit(i);
     },
