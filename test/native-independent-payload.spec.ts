@@ -17,10 +17,11 @@ import { lexInput } from "../src/lexer/lex";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { connectorLexicalRule, methodLexicalRule, doseLexicalRule } from "../src/hpsg/rules/core-rules";
-import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
+import { siteLexicalRule, bareSiteLexicalRule } from "../src/hpsg/rules/site-rules";
+import { timingLexicalRule, countAndDurationRule } from "../src/hpsg/rules/timing-rules";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
-import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
+import { UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { independentActionConstraint, markedIndependentActionConstraint, preparedTransferConstraint, preparedConjunctionConstraint } from "../src/hpsg/guarded-directive-domains";
 import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences, selectedActionOrigin } from "../src/hpsg/action-binding";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
@@ -28,7 +29,7 @@ import { signedMemberFactors, type SignedArgumentSpan } from "../src/hpsg/signed
 import { clinicalDaughterDomains, coordinatedDaughterDomains, realizesClinicalDaughter, sourceHasActionOrigin, type ClinicalMemberInput } from "../src/hpsg/clinical-daughter-domains";
 import type { HpsgEventSelection } from "../src/hpsg/event-constituents";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
-import type { HpsgActiveConstraint, HpsgSign } from "../src/hpsg/signature";
+import type { HpsgActiveConstraint, HpsgSign, HpsgMotherAcceptance } from "../src/hpsg/signature";
 
 
 function required<T>(value: T | undefined | null, name: string): T {
@@ -218,8 +219,10 @@ function preservesNativeSources(parts: string[], connector: string, locale: "en"
       expect(last![0].implicit).toBe(true);
       const native = required(actual.synsem.cont.instructionRelationMarkers, "native terminal markers");
       const published = required(selected.synsem.cont.instructionRelationMarkers, "payload terminal markers");
-      expect(native).not.toBe(last);
       expect(native[0]).toBe(last![0]);
+      // The selected source borrows the actual readonly marker column.
+      // Its explicit publisher preserves that identity and every record.
+      expect(published).toBe(payload.terminal);
       expect(published).toBe(last);
       expect(published[0]).toBe(last![0]);
     }
@@ -891,4 +894,100 @@ it("keeps original coordinated clinical witnesses and native source cuts in the 
       expectFactorSourceUnforced(source);
     }
   }
+});
+
+
+it("reopens original measured daughters when their coordinated provisional proof is discarded", () => {
+  // The bare measured coordination is already covered by r6-primary; its
+  // trailing Course uses the same original duration construction as the
+  // competing measured coordination in hpsg-type-system. No Method owner is
+  // invented, and only the domain's original complete/discard writers act.
+  const source = "1 tablet morning and 2 tablets evening for 7 days", tokens = tokenize(source);
+  const context: HpsgClauseContext = {
+    state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source), options: { locale: "en" },
+    limit: tokens.length, dateSpans: [], clinicalCache: {},
+    deps: nativeUnificationContext({
+      sourceText: (start: number, end: number) => source.slice(start, end), sourceTokens: tokens
+    } as HpsgClauseContext["deps"])
+  };
+  prepareInstructionCandidates(context);
+  const at = (word: string) => tokens.findIndex(token => token.original === word);
+  const morningAt = at("morning"), markerAt = at("and"), secondAt = at("2");
+  const eveningAt = at("evening"), courseAt = at("for");
+  const amountRule = doseLexicalRule(), timeRule = timingLexicalRule();
+  const firstAmount = required(amountRule.match(context, 0).find(sign =>
+    sign.span.end === morningAt && !!sign.synsem.head.dose?.unit), "first original bare Amount");
+  const firstTime = required(timeRule.match(context, morningAt).find(sign =>
+    sign.span.end === markerAt && sign.synsem.head.schedule?.when?.length === 1), "first original Time");
+  const marker = required(connectorLexicalRule().match(context, markerAt).find(sign =>
+    sign.span.end === secondAt && sign.synsem.cont.coordinationMarker?.coordination === "conjunction"),
+  "original measured conjunction");
+  const secondAmount = required(amountRule.match(context, secondAt).find(sign =>
+    sign.span.end === eveningAt && !!sign.synsem.head.dose?.unit), "second original bare Amount");
+  const secondTime = required(timeRule.match(context, eveningAt).find(sign =>
+    sign.span.end === courseAt && sign.synsem.head.schedule?.when?.length === 1), "second original Time");
+  const course = required(countAndDurationRule().match(context, courseAt).find(sign =>
+    sign.span.end === tokens.length && sign.synsem.head.schedule?.duration === 7), "original trailing Course");
+  expect(firstAmount.synsem.head.dose?.actionBinding).toBeUndefined();
+  expect(secondAmount.synsem.head.dose?.actionBinding).toBeUndefined();
+  const starts: { sign: HpsgSign }[][] = [];
+  for (const sign of [firstAmount, firstTime, marker, secondAmount, secondTime, course])
+    (starts[sign.span.start] ??= []).push({ sign });
+  const domain = required(coordinatedDaughterDomains(context, starts, UNIFY_ADJACENT),
+    "original measured coordination with a trailing Course");
+  const native = required(domain.admitsDaughters.native, "original native daughter admission");
+  const publications: {
+    target: object; key: unknown; before: unknown; after: unknown;
+    actualProvisional: typeof domain.provisional;
+  }[] = [];
+  // The public context hook observes the original writer after its mutation.
+  // It records actual values and does not replace any grammar operation.
+  context.writeLiveProperty = (target, key, before, after) => {
+    if (target === domain) publications.push({ target, key, before, after,
+      actualProvisional: domain.provisional });
+  };
+  type Read = { current: () => unknown; target?: object; key?: unknown };
+  const ordinaryReads: Read[] = [], nativeReads: Read[] = [], intervalReads: Read[] = [];
+  function observe(reads: Read[]): NonNullable<HpsgMotherAcceptance["observeLive"]> {
+    return (current, target, key) => { reads.push({ current, target, key }); };
+  }
+  expect(domain.provisional).toBeUndefined();
+  expect(domain.admitsDaughters(firstAmount, firstTime, starts, observe(ordinaryReads))).toBe(true);
+  expect(native(firstAmount, firstTime, starts, observe(nativeReads))).toBe(true);
+  expect(domain.admits(firstAmount.span.start, firstAmount.span.end, observe(intervalReads))).toBe(true);
+  const retained = [ordinaryReads, nativeReads, intervalReads].map(reads => required(reads.find(read =>
+    read.target === domain && read.key === "provisional"), "actual coordinated provisional observation").current);
+  for (const current of retained) expect(current()).toBeUndefined();
+
+  // Complete uses the original registered productions. The common Course
+  // stays outside both actual local members, so this writer retains them.
+  expect(domain.complete(UNIFY_ADJACENT, UTTERANCE_RULE)).toBeUndefined();
+  const provisional = required(domain.provisional, "original provisional measured proof");
+  expect(provisional.signs.map(sign => sign.span)).toStrictEqual([
+    { start: firstAmount.span.start, end: firstTime.span.end },
+    { start: secondAmount.span.start, end: secondTime.span.end }
+  ]);
+  for (const current of retained) expect(current()).toBe(provisional);
+  const created = publications.filter(row => row.key === "provisional");
+  expect(created).toHaveLength(1);
+  expect(created[0].target).toBe(domain);
+  expect(created[0].before).toBeUndefined();
+  expect(created[0].after).toBe(provisional);
+  expect(created[0].actualProvisional).toBe(provisional);
+  expect(domain.admitsDaughters(firstAmount, firstTime)).toBe(false);
+  expect(native(firstAmount, firstTime)).toBe(false);
+  expect(domain.admits(firstAmount.span.start, firstAmount.span.end)).toBe(false);
+
+  provisional.discard();
+  expect(domain.provisional).toBeUndefined();
+  for (const current of retained) expect(current()).toBeUndefined();
+  const transitions = publications.filter(row => row.key === "provisional");
+  expect(transitions).toHaveLength(2);
+  expect(transitions[1].target).toBe(domain);
+  expect(transitions[1].before).toBe(provisional);
+  expect(transitions[1].after).toBeUndefined();
+  expect(transitions[1].actualProvisional).toBeUndefined();
+  expect(domain.admitsDaughters(firstAmount, firstTime)).toBe(true);
+  expect(native(firstAmount, firstTime)).toBe(true);
+  expect(domain.admits(firstAmount.span.start, firstAmount.span.end)).toBe(true);
 });

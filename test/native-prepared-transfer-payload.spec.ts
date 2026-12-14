@@ -58,7 +58,7 @@ function registeredFactory(context: HpsgClauseContext) {
       }
     }
   }
-  function join(left: Source, right: Source, original: HpsgSign): NativeScalarUnificationSource {
+  function join(left: Source, right: Source, original: HpsgSign) {
     const leftI = required(left.producing, "left producing constraint");
     const rightI = required(right.producing, "right producing constraint");
     expect(production.daughterRoles!(leftI).left & production.daughterRoles!(rightI).right).not.toBe(0);

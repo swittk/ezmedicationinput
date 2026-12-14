@@ -2746,7 +2746,6 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     (prefix || members.some(m => m.accompaniment)) ? incoming : undefined;
   const bounds = withholdingBounds(context, starts, begin, end, terminalDelimiter);
   let targeted = false, localEnd = end, requiredEnd = end;
-  let witnessedScalarScope = false;
   let cadence = false;
   // A position-selecting Action needs the complete list of recipients,
   // including their own Calendar. An explicit Amount and Clock also
@@ -4149,12 +4148,28 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
 
   // A provisional set of independent operands leaves all elided
   // positions and their attachment order on the ordinary agenda.
-  const admittedLocals = () => attachments || domain.provisional?.boundsOnly ? undefined : domain.provisional;
+  function readProvisional(observe?: HpsgMotherAcceptance["observeLive"]) {
+    observe?.(() => domain.provisional, domain, "provisional");
+    return domain.provisional;
+  }
+  function readWitnessedScalarScope(observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+    observe?.(() => domain.witnessedScalarScope, domain, "witnessedScalarScope");
+    return domain.witnessedScalarScope;
+  }
+  function readCompleteProduct(observe?: HpsgMotherAcceptance["observeLive"]) {
+    observe?.(() => domain.completeProduct, domain, "completeProduct");
+    return domain.completeProduct;
+  }
+  const admittedLocals = (observe?: HpsgMotherAcceptance["observeLive"]) => {
+    if (attachments) return;
+    const provisional = readProvisional(observe);
+    return provisional?.boundsOnly ? undefined : provisional;
+  };
   const initialGroup = !begin && measuredGroup && !attachments && members.some(m => m.accompaniment);
-  function inMeasuredScope(start: number, stop: number): boolean {
-    if (prefix && start < begin) return (!domain.completeProduct || stop <= prefix.boundary.span.start) &&
+  function inMeasuredScope(start: number, stop: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+    if (prefix && start < begin) return (!readCompleteProduct(observe) || stop <= prefix.boundary.span.start) &&
       prefix.admits(start, stop);
-    if (!domain.completeProduct) return true;
+    if (!readCompleteProduct(observe)) return true;
     if (stop > end) return false;
     if (!competing || start >= end) return true;
     const member = cells[start];
@@ -4168,7 +4183,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const actual = nativeSourceMeaning(value);
     return "producing" in actual ? actual.incoming : actual.cont.coordinationMarker;
   }
-  function admitsDaughters(left: NativeClinicalDaughter, right: NativeClinicalDaughter, _inventory?: Daughters): boolean {
+  function admitsDaughters(left: NativeClinicalDaughter, right: NativeClinicalDaughter, _inventory?: Daughters,
+    observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     if ("producing" in left && left.nativeSign) left = left.nativeSign;
     if ("producing" in right && right.nativeSign) right = right.nativeSign;
     const start = left.span.start, split = left.span.end;
@@ -4189,23 +4205,23 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
     if (continuation && right.span.end > continuation.edge && (split < continuation.edge ||
         split === continuation.edge && continuation.terminalOnset && right.type !== "utterance-coordination-tail")) return false;
-    if ((!admittedLocals() || competing) && (!completed(left) || !completed(right))) return false;
+    if ((!admittedLocals(observe) || competing) && (!completed(left) || !completed(right))) return false;
     if (core >= 0 && start >= core) return true;
     if (start === begin && precedesTime(split) && right.span.end >= end) return true;
     if (start < intro) return split <= begin || split >= end;
     if (start === intro && intro < begin && split === begin) return true;
     if (start >= end) return true;
-    if (split >= end) return !(targeted || anatomicalDomain || witnessedScalarScope) || start === begin;
-    if ((targeted || anatomicalDomain || witnessedScalarScope) && right.span.end > end) return false;
+    if (split >= end) return !(targeted || anatomicalDomain || readWitnessedScalarScope(observe)) || start === begin;
+    if ((targeted || anatomicalDomain || readWitnessedScalarScope(observe)) && right.span.end > end) return false;
     const tail = tails[start];
-    if (admittedLocals() && mixed && (tail?.antecedent || cells[start]?.antecedent)) return false;
+    if (admittedLocals(observe) && mixed && (tail?.antecedent || cells[start]?.antecedent)) return false;
     if (tail) {
       if (partition && tail.programEnd && right.span.end < tail.programEnd) return false;
       if (attachments && (right.span.end <= tail.end || tail === final)) {
         // The marker can take the signed Time or its measured head
         // before a Day. A Site can also head the remaining nominal,
         // including its own preposition. Keep both scopes of a Course.
-        if (split >= tail.end || (domain.provisional || terminal) && independentOperand(tail) &&
+        if (split >= tail.end || (readProvisional(observe) || terminal) && independentOperand(tail) &&
             left === tail.marker && right.span.end >= tail.end) return true;
         const edge = split === tail.start ? right.span.end : split;
         const time = tail.time!;
@@ -4251,16 +4267,17 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (next) return right.type === "utterance-coordination-tail" &&
       (right.span.end >= next.end || next === final && precedesTime(right.span.end) ||
         attachments?.get(right.span.end) === next) &&
-      (!admittedLocals() || mixed || competing || left === admittedLocals()?.signs[0]);
+      (!admittedLocals(observe) || mixed || competing || left === admittedLocals(observe)?.signs[0]);
     // An unmarked last dose can take a following qualifier before
     // meeting the prefix, just as an explicit tail can.
-    if (admittedLocals() && relation === "adjacent" && split === final.start &&
-        left === admittedLocals()?.signs[0]) return right.span.end >= end;
+    if (admittedLocals(observe) && relation === "adjacent" && split === final.start &&
+        left === admittedLocals(observe)?.signs[0]) return right.span.end >= end;
     if (attachments && cells[start] === final) return true;
-    if (admittedLocals() && !openArgument(cells[start])) return false;
+    if (admittedLocals(observe) && !openArgument(cells[start])) return false;
     return right.span.end <= (cells[start]?.end ?? -1);
   }
   const domain = {
+    witnessedScalarScope: false,
     closedReadings: undefined as HpsgSign[] | undefined,
     completeProduct: undefined as ((inventory: Daughters, unique: (signs: HpsgSign[]) => HpsgSign | undefined,
       rankOperand: (signs: HpsgSign[], end: number, marker?: HpsgSign) => HpsgSign | undefined) => HpsgSign[] | undefined) | undefined,
@@ -4273,78 +4290,86 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // Its ranking terms are constant across readings of the closed
       // procedure. Rank that interval once, then retain every competition
       // within the group, including a nominal with two possible roles.
-      if (prefix || initialGroup) domain.completeProduct = (inventory, _, rankOperand) => {
-        // The utterance observes a different nominal ranking from
-        // an isolated Action. Compare each operand with its actual
-        // marker before composing it with any independent sibling.
-        function measuredOperands(edge?: HpsgSign) {
-          const selected: HpsgSign[] = [], tails: HpsgSign[] = [];
-          const first = edge ? 0 : 1;
-          for (let i = first; i < members.length; i++) {
-            const member = members[i];
-            const marked: HpsgSign[] = [], local: HpsgSign[] = [];
-            const marker = member.marker ?? edge;
-            if (!marker) return;
-            for (const { sign } of inventory[member.start] ?? []) {
-              if (!sign || sign.span.end !== member.end || sign.synsem.cont.utterance ||
-                  !fills(member, sign.synsem)) continue;
-              const tail = utterance.combine(context, marker, sign);
-              if (tail) { marked.push(tail); local.push(sign); }
+      if (prefix || initialGroup) {
+        const previousCompleteProduct = domain.completeProduct;
+        domain.completeProduct = (inventory, _, rankOperand) => {
+          // The utterance observes a different nominal ranking from
+          // an isolated Action. Compare each operand with its actual
+          // marker before composing it with any independent sibling.
+          function measuredOperands(edge?: HpsgSign) {
+            const selected: HpsgSign[] = [], tails: HpsgSign[] = [];
+            const first = edge ? 0 : 1;
+            for (let i = first; i < members.length; i++) {
+              const member = members[i];
+              const marked: HpsgSign[] = [], local: HpsgSign[] = [];
+              const marker = member.marker ?? edge;
+              if (!marker) return;
+              for (const { sign } of inventory[member.start] ?? []) {
+                if (!sign || sign.span.end !== member.end || sign.synsem.cont.utterance ||
+                    !fills(member, sign.synsem)) continue;
+                const tail = utterance.combine(context, marker, sign);
+                if (tail) { marked.push(tail); local.push(sign); }
+              }
+              const best = rankOperand(marked, member.end, marker);
+              if (!best) return;
+              selected[i - first] = local[marked.indexOf(best)];
+              tails[i] = best;
             }
-            const best = rankOperand(marked, member.end, marker);
-            if (!best) return;
-            selected[i - first] = local[marked.indexOf(best)];
-            tails[i] = best;
-          }
-          // Without an incoming marker, compare the first Action only
-          // in its licensed utterance with the selected adjacent operand.
-          if (!edge) {
-            const head = members[0], pairs: HpsgSign[] = [];
-            for (const { sign } of inventory[head.start] ?? []) {
-              if (!sign || sign.span.end !== head.end || sign.synsem.cont.utterance ||
-                  !fills(head, sign.synsem)) continue;
-              const pair = utterance.combine(context, sign, tails[1]);
-              if (pair) pairs.push(pair);
+            // Without an incoming marker, compare the first Action only
+            // in its licensed utterance with the selected adjacent operand.
+            if (!edge) {
+              const head = members[0], pairs: HpsgSign[] = [];
+              for (const { sign } of inventory[head.start] ?? []) {
+                if (!sign || sign.span.end !== head.end || sign.synsem.cont.utterance ||
+                    !fills(head, sign.synsem)) continue;
+                const pair = utterance.combine(context, sign, tails[1]);
+                if (pair) pairs.push(pair);
+              }
+              const best = rankOperand(pairs, members[1].end);
+              if (!best) return;
+              selected[0] = best;
             }
-            const best = rankOperand(pairs, members[1].end);
-            if (!best) return;
-            selected[0] = best;
+            return joinIndependentOperands(selected, (l, i, r) => r.span.end === members[first + i].end
+              ? utterance.combine(context, l, tails[first + i]) : attach(l, members[first + i], r));
           }
-          return joinIndependentOperands(selected, (l, i, r) => r.span.end === members[first + i].end
-            ? utterance.combine(context, l, tails[first + i]) : attach(l, members[first + i], r));
-        }
-        if (!prefix) {
-          let whole = measuredOperands();
-          if (whole && end < limit) whole = utterance.combine(context, whole, starts[end]![0].sign!);
-          if (whole && domain.owns(whole)) return [whole];
+          if (!prefix) {
+            let whole = measuredOperands();
+            if (whole && end < limit) whole = utterance.combine(context, whole, starts[end]![0].sign!);
+            if (whole && domain.owns(whole)) return [whole];
+            const previousCompleteProduct = domain.completeProduct;
+            domain.completeProduct = undefined;
+            context.writeLiveProperty?.(domain, "completeProduct", previousCompleteProduct, undefined);
+            return;
+          }
+          const edge = prefix.boundary, cut = edge.span.start;
+          const options: HpsgSign[] = [];
+          for (const { sign } of inventory[0] ?? []) {
+            if (!sign || sign.span.end !== cut || sign.consumedTokenIndices.length !== cut) continue;
+            const u = sign.synsem.cont.utterance;
+            if (u && (u.pending || u.members.length !== 1)) continue;
+            if (prefix.owns(u ? u.members[0].synsem : sign.synsem)) options.push(sign);
+          }
+          const left = rankOperand(options, cut);
+          const roots: HpsgSign[] = [];
+          const readings = left && competing ? [{ sign: measuredOperands(edge) }] : inventory[begin];
+          if (left) for (const { sign } of readings ?? []) {
+            if (!sign || sign.span.end !== end || sign.consumedTokenIndices.length !== end - begin ||
+                sign.synsem.cont.utterance?.members.length !== members.length) continue;
+            const tail = utterance.combine(context, edge, sign);
+            let whole = tail && utterance.combine(context, left, tail);
+            if (whole && end < limit) whole = utterance.combine(context, whole, starts[end]![0].sign!);
+            const u = whole?.synsem.cont.utterance;
+            if (whole && u && u.members.length === members.length + 1 && prefix.owns(u.members[0].synsem) &&
+                u.links[0]?.kind === "independent" && domain.owns(whole)) roots.push(whole);
+          }
+          if (roots.length) return roots;
+          const previousCompleteProduct = domain.completeProduct;
           domain.completeProduct = undefined;
+          context.writeLiveProperty?.(domain, "completeProduct", previousCompleteProduct, undefined);
           return;
-        }
-        const edge = prefix.boundary, cut = edge.span.start;
-        const options: HpsgSign[] = [];
-        for (const { sign } of inventory[0] ?? []) {
-          if (!sign || sign.span.end !== cut || sign.consumedTokenIndices.length !== cut) continue;
-          const u = sign.synsem.cont.utterance;
-          if (u && (u.pending || u.members.length !== 1)) continue;
-          if (prefix.owns(u ? u.members[0].synsem : sign.synsem)) options.push(sign);
-        }
-        const left = rankOperand(options, cut);
-        const roots: HpsgSign[] = [];
-        const readings = left && competing ? [{ sign: measuredOperands(edge) }] : inventory[begin];
-        if (left) for (const { sign } of readings ?? []) {
-          if (!sign || sign.span.end !== end || sign.consumedTokenIndices.length !== end - begin ||
-              sign.synsem.cont.utterance?.members.length !== members.length) continue;
-          const tail = utterance.combine(context, edge, sign);
-          let whole = tail && utterance.combine(context, left, tail);
-          if (whole && end < limit) whole = utterance.combine(context, whole, starts[end]![0].sign!);
-          const u = whole?.synsem.cont.utterance;
-          if (whole && u && u.members.length === members.length + 1 && prefix.owns(u.members[0].synsem) &&
-              u.links[0]?.kind === "independent" && domain.owns(whole)) roots.push(whole);
-        }
-        if (roots.length) return roots;
-        domain.completeProduct = undefined;
-        return;
-      };
+        };
+        context.writeLiveProperty?.(domain, "completeProduct", previousCompleteProduct, domain.completeProduct);
+      }
       if (initialGroup) return;
       let root: HpsgSign | undefined;
       function attach(left: HpsgSign, member: Administration, local: HpsgSign) {
@@ -4482,11 +4507,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             const course = calendarCourse(scopes, root, member.marker, local, unify, utterance);
             if (course || domain.closedReadings) return course;
           }
+          const previousProvisional = domain.provisional;
           domain.provisional = { signs, independentReadings: readings, supplies,
             discard() {
+              const previousProvisional = domain.provisional, previousCompleteProduct = domain.completeProduct;
               domain.provisional = undefined;
               domain.completeProduct = undefined;
+              context.writeLiveProperty?.(domain, "provisional", previousProvisional, undefined);
+              context.writeLiveProperty?.(domain, "completeProduct", previousCompleteProduct, undefined);
             } };
+          context.writeLiveProperty?.(domain, "provisional", previousProvisional, domain.provisional);
           return;
         }
         if (!root) root = local;
@@ -4579,6 +4609,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           edge = next[0].span.end;
         }
         let rankBasis: readonly HpsgSign[] | undefined;
+        let previousScalarScope: boolean | undefined;
         let independentReadings: HpsgSign[] | undefined;
         let completeScope: ((modifier: HpsgSign) => HpsgSign | undefined) | undefined;
         let independentBodyRankBasis: readonly HpsgSign[] | undefined;
@@ -4705,13 +4736,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             };
             // The scope's actual signed witness closes over the complete
             // fixed recipients, not independently inside every suffix.
-            witnessedScalarScope = terminal.every(sign => {
+            previousScalarScope = domain.witnessedScalarScope;
+            domain.witnessedScalarScope = terminal.every(sign => {
               const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
               return target && !target.site && target.timeOfDay?.length === 1;
             });
             // Both source-closed body orders agree on independent measured
             // recipients; a later scalar observation cannot rerank choices.
-            if (witnessedScalarScope && left && right) independentBodyRankBasis = [left, right];
+            if (domain.witnessedScalarScope && left && right) independentBodyRankBasis = [left, right];
           }
         }
         if (delimited || scopedList && !independentReadings) {
@@ -4723,10 +4755,22 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             const marker = members[i].marker;
             const tail = marker ? utterance.combine(context, marker, operands[i]) : operands[i];
             const joined = tail && utterance.combine(context, prefix, tail);
-            if (!joined) return;
+            if (!joined) {
+              if (previousScalarScope !== undefined)
+                context.writeLiveProperty?.(domain, "witnessedScalarScope", previousScalarScope, domain.witnessedScalarScope);
+              return;
+            }
             prefix = joined;
           }
-          domain.provisional = { signs: [prefix, operands[last]], supplies, discard() { domain.provisional = undefined; } };
+          const previousProvisional = domain.provisional;
+          domain.provisional = { signs: [prefix, operands[last]], supplies, discard() {
+            const previousProvisional = domain.provisional;
+            domain.provisional = undefined;
+            context.writeLiveProperty?.(domain, "provisional", previousProvisional, undefined);
+          } };
+          context.writeLiveProperty?.(domain, "provisional", previousProvisional, domain.provisional);
+          if (previousScalarScope !== undefined)
+            context.writeLiveProperty?.(domain, "witnessedScalarScope", previousScalarScope, domain.witnessedScalarScope);
           return;
         }
         // Multiple predicates need an allocation on their actual Action.
@@ -4750,8 +4794,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           // The restrictions are successive daughters, never rival choices
           // of a single modifier. Publish only the complete signed result.
           if (!onlyBounds(rankBasis, terminal.concat(subsequent))) {
+            const previousProvisional = domain.provisional;
             domain.provisional = { signs: operands, independentReadings, supplies,
-              discard() { domain.provisional = undefined; } };
+              discard() {
+                const previousProvisional = domain.provisional;
+                domain.provisional = undefined;
+                context.writeLiveProperty?.(domain, "provisional", previousProvisional, undefined);
+              } };
+            context.writeLiveProperty?.(domain, "provisional", previousProvisional, domain.provisional);
+            if (previousScalarScope !== undefined)
+              context.writeLiveProperty?.(domain, "witnessedScalarScope", previousScalarScope, domain.witnessedScalarScope);
             return;
           }
           rankBasis = undefined;
@@ -4778,14 +4830,24 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             if (authored) (localRankHeads ??= new Set()).add(sign);
           }
         }
+        const previousProvisional = domain.provisional;
         domain.provisional = { signs: operands, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end, localRankHeads,
             // A closed selector consumes the whole witnessed body. Smaller
             // right operands remain admissible until this proof exists.
-            ...((anatomicalDomain || witnessedScalarScope) ? { scopeBodyStart: begin } : {}),
+            ...((anatomicalDomain || domain.witnessedScalarScope) ? { scopeBodyStart: begin } : {}),
             independentBodyRankBasis, scopeWitnesses: terminal, independentReadings, completeScope,
             boundsOnly: onlyBounds(rankBasis, terminal) }
           : recipients ? { fixedRankProducer: utterance.id } : {}),
-          supplies, discard() { domain.provisional = undefined; witnessedScalarScope = false; } };
+          supplies, discard() {
+            const previousProvisional = domain.provisional, previousScalarScope = domain.witnessedScalarScope;
+            domain.provisional = undefined;
+            domain.witnessedScalarScope = false;
+            context.writeLiveProperty?.(domain, "provisional", previousProvisional, undefined);
+            context.writeLiveProperty?.(domain, "witnessedScalarScope", previousScalarScope, false);
+          } };
+        context.writeLiveProperty?.(domain, "provisional", previousProvisional, domain.provisional);
+        if (previousScalarScope !== undefined)
+          context.writeLiveProperty?.(domain, "witnessedScalarScope", previousScalarScope, domain.witnessedScalarScope);
         return;
       }
       // An initial modifier selects the whole coordination. Its actual
@@ -4796,7 +4858,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         return whole && this.owns(whole) ? whole : undefined;
       }
       if ((begin || end < limit) && root) {
-        domain.provisional = { signs: [root], closedInterval: true, supplies, discard() { domain.provisional = undefined; } };
+        const previousProvisional = domain.provisional;
+        domain.provisional = { signs: [root], closedInterval: true, supplies, discard() {
+          const previousProvisional = domain.provisional;
+          domain.provisional = undefined;
+          context.writeLiveProperty?.(domain, "provisional", previousProvisional, undefined);
+        } };
+        context.writeLiveProperty?.(domain, "provisional", previousProvisional, domain.provisional);
         return;
       }
       return root && this.owns(root) ? root : undefined;
@@ -4819,9 +4887,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // Inside an open operand every local combination still runs,
     // including the intervening material of a selected Amount.
     // Only a completed member can meet a coordination boundary.
-    unrestricted: unify && ((start: number, stop: number): boolean => {
+    unrestricted: unify && ((start: number, stop: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
       if (bounds && start > begin && start < bounds.length && stop > bounds[start]) return false;
-      if ((prefix || initialGroup) && !inMeasuredScope(start, stop)) return false;
+      if ((prefix || initialGroup) && !inMeasuredScope(start, stop, observe)) return false;
       if (continuation && stop > continuation.edge &&
           (start < continuation.edge || start === continuation.edge && continuation.terminalOnset)) return false;
       if (stop <= begin || start >= end) return true;
@@ -4845,7 +4913,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       a.score === b.score && evidenceLength(a) === evidenceLength(b)
         ? Number(a.type === "head-marker-phrase") - Number(b.type === "head-marker-phrase") : 0 : undefined,
     adjacent: !!lexical?.clockNeed || !!closed && !partition && relation === "adjacent",
-    admits(start: number, stop: number): boolean {
+    admits(start: number, stop: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
       if (patientActivities) {
         // The final marker takes the closed final operand. Each earlier
         // Method with its outgoing marker selects the complete suffix.
@@ -4859,7 +4927,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         return start >= at || stop <= at || start === m.start && stop === m.end;
       }
       if (bounds && start > begin && start < bounds.length && stop > bounds[start]) return false;
-      if ((prefix || initialGroup) && !inMeasuredScope(start, stop)) return false;
+      if ((prefix || initialGroup) && !inMeasuredScope(start, stop, observe)) return false;
       if (continuation && stop > continuation.edge) {
         if (continuation.terminalOnset && start <= continuation.edge && stop < limit) return false;
         if (start < continuation.edge) return start === begin;
@@ -4874,7 +4942,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (member.adjacentMeals && stop > member.time!.span.start && stop < member.end &&
           start < member.time!.span.start) return false;
       if (attachments && independentOperand(member)) {
-        if (domain.provisional) {
+        if (readProvisional(observe)) {
           if (cells[start] && (start !== member.start || stop <= member.end)) return false;
           if (tails[start] && stop < member.end) return false;
         } else if (terminal && stop <= member.end) {
@@ -4891,14 +4959,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (attachments && (start === begin && attachments.has(stop) ||
           member === final && stop > end || tails[start] && stop <= member.end)) return true;
       if (!closed && tails[start] && stop >= member.time!.span.end && stop <= member.end) return true;
-      if (stop < member.end) return (!admittedLocals() || openArgument(member)) && !!cells[start] && cells[stop] === member;
-      if (stop === member.end && !tails[start]) return !admittedLocals() || openArgument(member);
+      if (stop < member.end) return (!admittedLocals(observe) || openArgument(member)) && !!cells[start] && cells[stop] === member;
+      if (stop === member.end && !tails[start]) return !admittedLocals(observe) || openArgument(member);
       // A coordinator can select the temporal dependent on the left
       // before that dependent attaches to the procedure.
       if (member.activityOperand && stop === tails[member.end]?.start &&
           (start === member.start || start === member.activityOperand.start)) return true;
       if (start !== member.start && !tails[start]) return false;
-      if (stop > end && (targeted || anatomicalDomain || witnessedScalarScope) && start !== begin) return false;
+      if (stop > end && (targeted || anatomicalDomain || readWitnessedScalarScope(observe)) && start !== begin) return false;
       if (mixed && !width) return stop >= end || !!tails[stop] || cells[stop]?.link === "adjacent";
       if (tails[start]) {
         const operand = width && member.link === "alternative" ? member.programEnd! : member.end;
@@ -4907,7 +4975,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (start === begin) {
         if (stop >= end) return true;
         return !!tails[stop] && (width ? stop <= member.programEnd! || tails[stop]?.link === "alternative" :
-          !admittedLocals() || competing);
+          !admittedLocals(observe) || competing);
       }
       if (width && member.link === "alternative")
         return stop >= end ? member.programEnd === end : !!tails[stop] && stop <= member.programEnd!;

@@ -983,7 +983,7 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
         return scope.targetStart === owner.span.start && scope.targetEnd === owner.span.end &&
           !!scope.predicateDaughter && guards.has(scope.predicateDaughter) && bound?.length === 1 &&
           selectedActionOrigin(bound[0]) === owner && (s.valence.instructionActions?.indexOf(bound[0]) ?? -1) >= 0 &&
-          prefix.owns(root, undefined, bound[0]);
+          prefix.owns(root, undefined, undefined, bound[0]);
       }
     };
   }
@@ -1100,7 +1100,7 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
       }
       if (prepared && (!members.length || !prepared.owns(members[0].synsem))) return false;
       const member = members.find(m => owns(m.synsem));
-      return !!member && (!calendar || calendar.owns(root, undefined,
+      return !!member && (!calendar || calendar.owns(root, undefined, undefined,
         member.synsem.cont.scopedAdministrations![0].condition.boundWithholdingActions![0]));
     }
   };

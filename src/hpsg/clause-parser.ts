@@ -3965,7 +3965,7 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
         target.actionOwner !== local[0] || !selectedActionOwnsMethod(local[0], b.head.method) ||
         selectedActionOrigin(local[0]) !== final.origin || selectedActionOrigin(local[1]) !== origin ||
         local[1].predicate.semanticClass !== "withhold-administration" || local[1].span.end !== hold.span.end ||
-        !prefix.owns(root, undefined, local[1])) return false;
+        !prefix.owns(root, undefined, undefined, local[1])) return false;
     const clinical = b.cont.clinicalAdjunct, signed = clinical?.conditionTarget;
     if (signed?.sourceActionRanges?.length !== 1 || signed.sourceActionRanges[0].start !== origin.span.start ||
         signed.sourceActionRanges[0].end !== origin.span.end || a.cont.clinicalAdjunct?.conditionTarget) return false;
@@ -5743,7 +5743,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         // administration. Its Action need not occur on the first row.
         // Follow only the native partition of this same Method, Amount
         // and ordered Time source. An independent neighbor cannot help.
-        if (prefix && !prefix.owns(root, join.to)) return false;
+        if (prefix && !prefix.owns(root, undefined, join.to)) return false;
         if (qualified && (!v.temporal?.independentCadence || !v.site?.range ||
             qualified.type === "prn-sign" && !equalStructuredValues(range, qualified.synsem.valence.prn?.sourceRange))) return false;
         if (choice && !ownsWeekdayChoice(u, join.to)) return false;
@@ -8895,7 +8895,7 @@ function preparedCalendarRoot(context: HpsgClauseContext, starts: LexicalBoundar
   const result = composeCalendarPositions(context, starts, root, calendar, amount, UNIFY_ADJACENT,
     EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE);
   if (!result || result.warnings?.length || result.consumedTokenIndices.length !== context.limit ||
-      !domain.owns(result, undefined, undefined, local)) return;
+      !domain.owns(result, undefined, undefined, undefined, local)) return;
   for (const member of result.synsem.cont.utterance!.members) {
     const s = member.synsem;
     if (s.valence.instructionActions?.length !== selected.length ||
@@ -10066,7 +10066,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           (!start || start >= opening || end <= body || !joint && enclosed !== undefined && end === limit);
       },
       admitsDaughters: Object.assign(admitsCompoundOwners, { native: admitsCompoundOwners }),
-      owns(root: HpsgSign, material = false) {
+      owns(root: HpsgSign, _observe?: HpsgMotherAcceptance["observeLive"], material = false) {
         if (entrance && !coordinatedPreparation(root, alternative) &&
             !(material && precedingComplement(root))) return false;
         const value = root.synsem.cont.utterance;
@@ -12852,7 +12852,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       // retain their own typed arguments, pending links and rank.
       reopen(root) {
         if (!owners || phase || !material ||
-            owners.owns(root) || !rank.owns(root) || !owners.owns(root, true) ||
+            owners.owns(root) || !rank.owns(root) || !owners.owns(root, undefined, true) ||
             activities?.owns(root) === false || time?.owns(root) === false) return;
         const admitsDaughters = (left: HpsgSign | NativeUnificationSource,
           right: HpsgSign | NativeUnificationSource): boolean => {
@@ -12870,7 +12870,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           admitsDaughters: Object.assign(admitsDaughters, { native: admitsDaughters }),
           owns(result) {
             return projections?.witnessed() !== false && rank.owns(result) &&
-              owners.owns(result, true) && activities?.owns(result) !== false &&
+              owners.owns(result, undefined, true) && activities?.owns(result) !== false &&
               time?.owns(result) !== false;
           }
         };

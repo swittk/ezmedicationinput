@@ -110,7 +110,7 @@ it("publishes the original captured admission slot when its outside restriction 
   const context = Object.assign(f.context, {
     writeLiveProperty(target: object, key: unknown, before: unknown, after: unknown) {
       if (typeof target !== "function" ||
-          !["requestedInterval", "issuing", "domains", "paths", "outside"].includes(String(key))) return;
+          ["requestedInterval", "issuing", "domains", "paths", "outside"].indexOf(String(key)) < 0) return;
       if (pair) expect(target).toBe(pair);
       else pair = target as ConstraintPairAdmission<typeof f.context>;
       const read = reads.get(key);

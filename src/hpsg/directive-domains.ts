@@ -1258,10 +1258,15 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
  * share one actual occurrence. A locative must be a selected destination,
  * never an independently chosen treatment Site. A Manner must be the very
  * same argument of that occurrence. Keep every explicit carrier. */
-function reexpressedDirective(bare: HpsgSign, starts: Daughters): boolean {
+function reexpressedDirective(bare: HpsgSign, starts: Daughters,
+  observe?: HpsgMotherAcceptance["observeLive"]): boolean {
   const { start, end } = bare.span;
   const s = bare.synsem, action = s.valence.instructionActions![0];
-  for (const { sign } of starts[start] ?? []) {
+  observe?.(() => starts[start], starts, String(start));
+  const row = starts[start];
+  for (const entry of row ?? []) {
+    observe?.(() => entry.sign, entry, "sign");
+    const sign = entry.sign;
     if (!sign || sign.type !== "clause-sign" || sign.span.end !== end ||
         sign.score <= bare.score || sign.consumedTokenIndices.length !== end - start ||
         sign.warnings?.length || sign.selectedScheduleDaughters?.length) continue;
@@ -1289,6 +1294,7 @@ function reexpressedDirective(bare: HpsgSign, starts: Daughters): boolean {
     }
     if (covered) return true;
   }
+  if (row) observe?.(() => row.length, row, "length");
   return false;
 }
 
@@ -2221,9 +2227,10 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     unrestricted(start: number, end: number): boolean {
       return (!leading || admits(start, end)) && end <= unrestrictedEnd[start];
     },
-    owns(root: HpsgSign, count?: number, postposed?: AdviceFrame, witnesses = starts): boolean {
+    owns(root: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"],
+      count?: number, postposed?: AdviceFrame, witnesses = starts): boolean {
       if (deferred) for (const bare of deferred)
-        if (bare.type === "instruction-sign" && !reexpressedDirective(bare, witnesses)) return false;
+        if (bare.type === "instruction-sign" && !reexpressedDirective(bare, witnesses, observe)) return false;
       // A distributed calendar can repeat a predicate across members.
       // Each occurrence must retain its own selected origin and source.
       let cursor = 0;

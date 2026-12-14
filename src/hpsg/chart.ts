@@ -156,7 +156,7 @@ interface ObservedGoal<TContext> {
     native?(rule: HpsgPhraseRule<TContext>, left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean;
   };
   terminalRank?(synsem: HpsgSynsem): number | undefined;
-  owns(root: HpsgSign): boolean;
+  owns(root: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
   unrestricted?(start: number, end: number): boolean;
 }
 
@@ -196,7 +196,7 @@ export interface HpsgLexicalClosure<TContext> {
   };
   completedNativeRoot?(context: TContext): ((root: HpsgSign) => boolean) | undefined;
   stagedDirectiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
-    { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean } | undefined;
+    { admits(start: number, end: number): boolean; owns(root: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]): boolean } | undefined;
   /** A compulsory terminal can support a connected lexical cover.
    * The grammar must certify every requested argument and the whole cover. */
   connectedLexicon?(context: TContext, first: HpsgSign,
@@ -222,7 +222,7 @@ export interface HpsgLexicalClosure<TContext> {
         (sign: HpsgSign): boolean;
         native?(source: NativeUnificationSource): boolean;
       };
-      owns(root: HpsgSign): boolean;
+      owns(root: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
       admits?(start: number, end: number): boolean;
       crossesTime?(start: number, end: number): boolean } | undefined;
   /** Two sources of demand in the same agenda. Only the ordinary
@@ -2366,8 +2366,9 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       ? (sign: HpsgSign) => closedRoot(sign, bodyEnd) && featureCount(sign) === bodyFeatures &&
           ownedSource(sign) === bodySource && sign.score === body.score && evidenceLength(sign) === evidenceLength(body)
       : undefined;
-    const chooseObserved = certifyBody && ((sign: HpsgSign, previous: HpsgSign | undefined, body: HpsgSign): boolean => {
-      if (!closedRoot(sign, limit) || sections?.owns(sign) === false) return false;
+    const chooseObserved = certifyBody && ((sign: HpsgSign, previous: HpsgSign | undefined, body: HpsgSign,
+      observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
+      if (!closedRoot(sign, limit) || sections?.owns(sign, observe) === false) return false;
       const before = body.synsem.cont.utterance, after = sign.synsem.cont.utterance;
       if (!before || !after || before.members.length !== after.members.length) return false;
       for (let i = 0; i < before.members.length; i++) {
@@ -2381,10 +2382,10 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     // daughters. It certifies the selected grouping, not the derivation
     // aliases, which need not match historical agenda order.
     const fold = basis?.[0]?.synsem.cont.utterance;
-    const certifyEffects = fold && ((sign: HpsgSign): boolean => {
+    const certifyEffects = fold && ((sign: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
       const selected = sign.synsem.cont.utterance;
       if (!selected || selected.members.length !== fold.members.length ||
-          !equalStructuredValues(selected.links, fold.links) || sections?.owns(sign) === false) return false;
+          !equalStructuredValues(selected.links, fold.links) || sections?.owns(sign, observe) === false) return false;
       for (let i = 0; i < fold.members.length; i++) {
         const a = selected.members[i], b = fold.members[i];
         if (a.sourceRange.start !== b.sourceRange.start || a.phase !== b.phase ||
@@ -4145,7 +4146,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // witness still belongs to the staged producer, even when that producer
   // no longer controls the chart. Keep its actual recipient check only.
   const evidence = scopedDemand && prepared && "provisional" in prepared && prepared.provisional?.fixedRankProducer
-    ? { provisional: prepared.provisional, owns: (root: HpsgSign) => prepared.owns(root) } : undefined;
+    ? { provisional: prepared.provisional, owns: (root: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]) => prepared.owns(root, observe) } : undefined;
   const projection = (independent ?? evidence)?.provisional;
   const fixedProducer = projection?.fixedRankProducer;
   const localRankHeads = projection?.localRankHeads;
@@ -4858,7 +4859,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           ? (type, a, b, synsem, score, evidence) => outer.admitsMother!(type, a, b, synsem, score, evidence) &&
               inner.admitsMother!(type, a, b, synsem, score, evidence)
           : outer.admitsMother ?? inner.admitsMother,
-        owns: root => inner.owns(root) && outer.owns(root),
+        owns: (root, observe) => inner.owns(root, observe) && outer.owns(root, observe),
         unrestricted: (a, b) => !!outer.unrestricted?.(a, b) && !!inner.unrestricted?.(a, b)
       });
     } else {
@@ -4895,7 +4896,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]) =>
           supports(left) && supports(right) && nativeDomainDaughters(originalDomains, left, right, inventory, observe) !== false
       }),
-      owns: root => goal.owns(root) && originalDomains?.owns(root) !== false,
+      owns: (root, observe) => goal.owns(root, observe) && originalDomains?.owns(root, observe) !== false,
       unrestricted: () => false
     };
     if (!domains?.deferRank) publishAdmission("domains", domains, domains = ranked);
