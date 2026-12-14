@@ -195,10 +195,19 @@ interface RequestedSource extends ConstraintRequest {
   readonly byEdge: Map<ConstraintEdge, IncidenceRequest[]>;
   readonly unsubscribe: (() => void)[];
   receivers?: Set<SourceReceiver>;
+  receiverAnchor?: ConstraintQueryRow;
+  receiverOrder?: number;
   watched?: WeakSet<ConstraintEdge>;
   expanded?: boolean;
   complete?: boolean;
   through: number;
+}
+interface ReceivingSources {
+  order: number;
+  readonly wildcard: Set<RequestedSource>;
+  readonly queries: Map<ConstraintQueryProofObservation, Map<string, Set<RequestedSource>>>;
+  /** Only publications currently on the stack retain this append tail. */
+  readonly publishing: Set<(source: RequestedSource, order: number) => void>;
 }
 interface RequestedOutput {
   partial: boolean;
@@ -239,9 +248,16 @@ export interface ConstraintQueryRow {
   readonly active?: HpsgActiveConstraint;
   readonly term?: StructuralTerm;
   readonly query: NonNullable<CompiledDaughterPlan["currentQuery"]>;
+  /** The actual factory and proof accessor own this pure observation. */
+  readonly proofObservation: ConstraintQueryProofObservation;
   readonly native: Map<number, object | null>;
   readonly arms: Map<ConstraintEdge, ConstraintQueryArm[]>;
   supportReaders?: Set<(edge?: ConstraintEdge) => void>;
+}
+export interface ConstraintQueryProofObservation {
+  /** null is unresolved; false is exact empty. Neither is a selected payload. */
+  observe<P extends object>(proof: P, access: ConstraintProofAccess<P>): HpsgActiveConstraint | null | false;
+  releaseProofs(access: object): void;
 }
 export interface ConstraintQueryArm {
   readonly edge: ConstraintEdge;
@@ -256,6 +272,8 @@ export interface ConstraintQueryDomain extends NativeDerivationDomain<Constraint
   readonly scope: object;
   /** Captured position in this scope's original paired-entry history. */
   readonly revision: number;
+  /** Immutable canonical conjunction; every row remains necessary. */
+  readonly rows: readonly ConstraintQueryRow[];
   /** Initial current pairs, or forward changes since the same scope's
    * previously activated cut. An older cut adds no work to a later one;
    * its own originalEdges/daughters still retain exact historical support. */
@@ -444,7 +462,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   const stats = { native: 0, pairs: 0, rows: 0, arms: 0, sourceEdges: 0, witnesses: 0, transfers: 0,
     jointFacts: 0, jointRows: 0, jointArms: 0, jointArmVisits: 0, jointEdgeVisits: 0,
     domainSnapshots: 0, domainPairs: 0, domainEdgeVisits: 0, domainArmVisits: 0, domainOutputPairs: 0, sourceWitnesses: 0, readinessChecks: 0, readinessNotifications: 0, domainDeltaVisits: 0,
-    sourceProofStates: 0, sourceProofSteps: 0, sourceProofPairs: 0, sourceProofWakeups: 0, sourceProofVersionVisits: 0, sourceProofNativeChoices: 0, sourceAnchorProbes: 0 };
+    sourceProofStates: 0, sourceProofSteps: 0, sourceProofPairs: 0, sourceProofWakeups: 0, sourceProofVersionVisits: 0, sourceProofNativeChoices: 0, sourceAnchorProbes: 0, sourceProofObservations: 0, sourceProofObservationVisits: 0 };
   const jointIds = new WeakMap<object, number>();
   const jointFacts = new Map<string, QueryJointFact>();
   let nextJointId = 0, nextPartitionId = 0;
@@ -486,7 +504,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   function row(partition: QueryPartition, value: StructuralTerm | null) {
     let result = value ? partition.keys.get(value.active.key) : partition.unknown;
     if (result) return result;
-    result = { node: partition.node, active: value?.active, term: value ?? undefined, query,
+    result = { node: partition.node, active: value?.active, term: value ?? undefined, query, proofObservation,
       native: new Map(), arms: new Map() };
     if (value) partition.keys.set(value.active.key, result);
     else partition.unknown = result;
@@ -547,6 +565,17 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       for (const slot of partition.sourceDomains) slot.invalidate(edge);
     }
   }
+  function nativeValue(sign: HpsgSign) {
+    let value = native.get(sign);
+    if (value === undefined) {
+      stats.native++;
+      const current = query.native(sign);
+      const active = current === null ? null : query.classify(current);
+      value = current === null || active === null ? null : { current, active };
+      native.set(sign, value);
+    }
+    return value;
+  }
   function ensure(node: ConstraintNode): QueryPartition {
     const partition = sourcePartition(node);
     advanceSource(partition);
@@ -555,14 +584,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       const choices = node.nativeChoices ?? (node.leaf ? [node.leaf] : undefined);
       if (choices) for (let i = 0; i < choices.length; i++) {
         const sign = choices[i];
-        let value = native.get(sign);
-        if (value === undefined) {
-          stats.native++;
-          const current = query.native(sign);
-          const active = current === null ? null : query.classify(current);
-          value = current === null || active === null ? null : { current, active };
-          native.set(sign, value);
-        }
+        const value = nativeValue(sign);
         const target = row(partition, value === null ? null : term(value.active, node.start, node.end));
         target.native.set(i, value === null ? null : value.current);
         supportChanged(target, "support");
@@ -699,7 +721,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       ":" + groups.map(identity).join(",");
     let fact = jointFacts.get(key);
     if (!fact) {
-      const values = ordered.map(value => value.row);
+      const values = Object.freeze(ordered.map(value => value.row));
       for (let i = 0; i < values.length; i++) {
         if (values[i].node !== node) compatible = false;
         for (let j = 0; j < i; j++)
@@ -946,13 +968,11 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     // ordered reader consumes exact pairs lazily; count requested entries
     // separately from support maintenance. No pair-prefix array is copied.
     slot.current = Object.freeze({
-      node, scope: slot, revision: changesThrough, leafChoices: () => native,
+      node, scope: slot, revision: changesThrough, rows: slot.fact.rows, leafChoices: () => native,
       proofSupport<P extends object>(proof: P, access: ConstraintProofAccess<P>) {
         return proofReader(access).support(slot, proof);
       },
-      releaseProofs(access: object) {
-        (proofReaders.get(access) as { release(): void } | undefined)?.release();
-      },
+      releaseProofs,
       changesSince: function* (previous?: ConstraintQueryDomain) {
         if (previous) {
           if (previous.scope !== slot) throw new TypeError("Source changes require the same original scope");
@@ -1084,6 +1104,16 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   // A read-only accessor binds the same source relation to an existing proof
   // owner (ordered reader or accepted Work). It never copies proof nodes.
   const proofReaders = new WeakMap<object, unknown>();
+  function releaseProofs(access: object): void {
+    (proofReaders.get(access) as { release(): void } | undefined)?.release();
+  }
+  const proofObservation: ConstraintQueryProofObservation = {
+    observe(proof, access) {
+      const value = proofReader(access).observe(proof);
+      return value && value.active;
+    },
+    releaseProofs
+  };
   function proofReader<P extends object>(access: ConstraintProofAccess<P>) {
     interface RevisionState extends SupportMemo<number> {
       dirty: boolean;
@@ -1091,13 +1121,51 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       pending: Set<QueryDomainEntry>;
       observation: ConstraintProofSupport;
     }
-    interface Reader { support(slot: QueryDomainSlot, proof: P): ConstraintProofSupport; release(): void }
+    interface Reader {
+      support(slot: QueryDomainSlot, proof: P): ConstraintProofSupport;
+      observe(proof: P): StructuralTerm | null | false;
+      release(): void;
+    }
     let reader = proofReaders.get(access) as Reader | undefined;
     if (reader) return reader;
     const states = new WeakMap<QueryDomainSlot, WeakMap<P, RevisionState>>();
     const attempts = new WeakMap<QueryDomainEntry, WeakMap<P, SupportMemo<number>>>();
     const retainedStates = new Set<RevisionState>(), retainedAttempts = new Set<SupportMemo<number>>();
     let active = true;
+    let observations = new WeakMap<P, StructuralTerm | null | false>();
+    function observe(proof: P): StructuralTerm | null | false {
+      if (!active) throw new TypeError("Source proof reader belongs to a released proof epoch");
+      const known = observations.get(proof);
+      if (known !== undefined) return known;
+      // A transient postorder stack holds only the existing proof objects.
+      // Completed children stay in this accessor's original proof memo.
+      const pending = [proof];
+      while (pending.length) {
+        const current = pending[pending.length - 1];
+        stats.sourceProofObservationVisits++;
+        if (observations.has(current)) { pending.pop(); continue; }
+        const node = access.node(current), index = access.nativeIndex(current);
+        let value: StructuralTerm | null | false;
+        if (index !== undefined) {
+          const sign = node.nativeChoices ? node.nativeChoices[index] : index === 0 ? node.leaf : undefined;
+          if (!sign) throw new TypeError("Observed native proof lost its original source choice");
+          const native = nativeValue(sign);
+          value = native ? term(native.active, node.start, node.end) : null;
+        } else {
+          const edge = access.edge(current), left = access.left(current), right = access.right(current);
+          if (!edge || !left || !right) throw new TypeError("Observed accepted proof lost its original incidence or daughters");
+          const a = observations.get(left);
+          if (a === undefined) { pending.push(left); continue; }
+          const b = observations.get(right);
+          if (b === undefined) { pending.push(right); continue; }
+          value = a === false || b === false ? false : a === null || b === null ? null : compose(edge, a, b);
+        }
+        observations.set(current, value);
+        stats.sourceProofObservations++;
+        pending.pop();
+      }
+      return observations.get(proof)!;
+    }
     function stateFor(slot: QueryDomainSlot, proof: P): RevisionState {
       let entries = states.get(slot);
       if (!entries) states.set(slot, entries = new WeakMap());
@@ -1208,6 +1276,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     }
     reader = {
       support(slot, proof) { return stateFor(slot, proof).observation; },
+      observe,
       release() {
         if (!active) return;
         active = false;
@@ -1220,6 +1289,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
           attempt.stop.length = 0; attempt.readers.clear();
         }
         retainedStates.clear(); retainedAttempts.clear();
+        observations = new WeakMap();
         proofReaders.delete(access);
       }
     };
@@ -1809,7 +1879,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
   const newStats = () => ({ topologyReuses: 0, boundaryNativeVisits: 0, boundaryGoalExpansions: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
-      ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinarySourceReplays: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, inputIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, inputSourceIndexVisits: 0, inputSupportRechecks: 0, sourceReceiverCandidates: 0, sourceReceiverAttempts: 0, sourceReceiverDeliveries: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
+      ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinarySourceReplays: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, inputIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, inputSourceIndexVisits: 0, inputSupportRechecks: 0, sourceReceiverCandidates: 0, sourceReceiverAttempts: 0, sourceReceiverDeliveries: 0, sourceObservationReads: 0, sourceValueIndexVisits: 0, sourceReceiverQueryVisits: 0, sourceReceiverIndexVisits: 0, sourceReceiverAppendVisits: 0, sourceReceiverOrderComparisons: 0, sourceInputDeltaVisits: 0, sourceInputChangedVisits: 0, sourceInputAnchorVisits: 0, sourceInputAdvanceVisits: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, excludedEdges: 0, excludedRuns: 0, excludedPartners: 0, retainedFailures: 0, retainedVisits: 0, goalNodes: 0, restarts: 0,
     fragmentTiers: 0, fragmentKeys: 0, skippedFragmentKeys: 0, resumptions: 0, deferredConstructions: 0, deferredCohorts: 0, deferredCohortUpper: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 });
@@ -2146,7 +2216,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   const requested = new Set<ConstraintNode>();
   const originalRequests = new Map<ConstraintNode, {
     whole?: RequestedSource; domains: WeakMap<InputDomain, RequestedSource>; all: RequestedSource[];
-    receiving?: Set<RequestedSource>;
+    receiving?: ReceivingSources;
     activated: WeakMap<object, ConstraintQueryDomain>;
   }>();
   let incidenceRequests = new WeakMap<ConstraintEdge, IncidenceRequest[]>();
@@ -2169,6 +2239,34 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       state.all.push(found);
     }
     return found;
+  }
+  function attachSourceReceiver(source: RequestedSource): void {
+    const state = originalRequests.get(source.node)!;
+    const receiving = state.receiving ??= { order: 0, wildcard: new Set(), queries: new Map(), publishing: new Set() };
+    const anchor = source.receiverAnchor = sourceAnchor(source.domain);
+    const order = source.receiverOrder = ++receiving.order;
+    if (anchor) {
+      const observation = anchor.proofObservation;
+      let keys = receiving.queries.get(observation);
+      if (!keys) receiving.queries.set(observation, keys = new Map());
+      let sources = keys.get(anchor.active!.key);
+      if (!sources) keys.set(anchor.active!.key, sources = new Set());
+      sources.add(source);
+    } else receiving.wildcard.add(source);
+    for (const publish of receiving.publishing) publish(source, order);
+  }
+  function detachSourceReceiver(source: RequestedSource): void {
+    const receiving = originalRequests.get(source.node)?.receiving, anchor = source.receiverAnchor;
+    source.receiverOrder = undefined;
+    if (!receiving) return;
+    if (!anchor) receiving.wildcard.delete(source);
+    else {
+      const keys = receiving.queries.get(anchor.proofObservation), key = anchor.active!.key;
+      const sources = keys?.get(key);
+      sources?.delete(source);
+      if (sources && !sources.size) keys!.delete(key);
+      if (keys && !keys.size) receiving.queries.delete(anchor.proofObservation);
+    }
   }
   function recordRequestArm(current: RequestedSource, edge: ConstraintEdge,
     arm: InputDomains): IncidenceRequest | undefined {
@@ -2285,11 +2383,59 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (incidence instanceof Map) {
       for (const consumer of incidence.keys()) if (consumer !== owner) consumer.receive(value);
     } else if (incidence && incidence.producer !== owner) incidence.producer.receive(value);
-    for (const request of originalRequests.get(value.node)?.receiving ?? []) {
-      stats.sourceReceiverCandidates++;
-      if (request.domain && !domainIncludes(request.domain, value)) continue;
-      for (const receiver of request.receivers!) receiveSource(receiver, value);
+    publishSources(value);
+  }
+  function publishSources(value: LiveValue): void {
+    const receiving = originalRequests.get(value.node)?.receiving;
+    if (!receiving) return;
+    type Candidate = { source: RequestedSource; order: number };
+    let candidates: Candidate[] = [];
+    const appended: Candidate[] = [];
+    const through = receiving.order;
+    const append = (source: RequestedSource, order: number) => { appended.push({ source, order }); };
+    receiving.publishing.add(append);
+    function collect(sources: Set<RequestedSource>) {
+      for (const source of sources) {
+        stats.sourceReceiverIndexVisits++;
+        const order = source.receiverOrder!;
+        if (order <= through) candidates.push({ source, order });
+      }
     }
+    try {
+      collect(receiving.wildcard);
+      for (const [observation, keys] of receiving.queries) {
+        stats.sourceReceiverQueryVisits++;
+        const active = observeSource(observation, value);
+        if (active === null) for (const sources of keys.values()) collect(sources);
+        else if (active !== false) {
+          const sources = keys.get(active.key);
+          if (sources) collect(sources);
+        }
+      }
+      let next = 0;
+      for (;;) {
+        candidates.sort((a, b) => { stats.sourceReceiverOrderComparisons++; return a.order - b.order; });
+        for (const { source, order } of candidates) {
+          // A removed and re-attached source occupies its new Set position.
+          if (source.receiverOrder !== order) continue;
+          stats.sourceReceiverCandidates++;
+          if (source.domain && !domainIncludes(source.domain, value)) continue;
+          for (const receiver of source.receivers!) receiveSource(receiver, value);
+        }
+        if (next === appended.length) break;
+        candidates = [];
+        const end = appended.length;
+        for (; next < end; next++) {
+          const candidate = appended[next], { source, order } = candidate;
+          stats.sourceReceiverAppendVisits++;
+          if (source.receiverOrder !== order) continue;
+          const anchor = source.receiverAnchor;
+          const active = anchor && observeSource(anchor.proofObservation, value);
+          if (!anchor || active === null || active !== false && active!.key === anchor.active!.key)
+            candidates.push(candidate);
+        }
+      }
+    } finally { receiving.publishing.delete(append); }
   }
   function receiveSource(receiver: SourceReceiver, value: Operand): void {
     stats.sourceReceiverAttempts++;
@@ -2330,6 +2476,20 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     right: proof => proof.source?.right
   };
   const proofDomains = new Map<object, InputDomain>();
+  const proofObservations = new Set<ConstraintQueryProofObservation>();
+  function observeSource(observation: ConstraintQueryProofObservation, proof: Operand) {
+    // Register before classification can exclude this proof. A conjunction's
+    // anchor may belong to a different factory from its domain's own reader.
+    proofObservations.add(observation);
+    stats.sourceObservationReads++;
+    return observation.observe(proof, proofAccess);
+  }
+  function sourceAnchor(domain?: InputDomain): ConstraintQueryRow | undefined {
+    for (const row of domain?.rows ?? []) {
+      stats.sourceInputAnchorVisits++;
+      if (row.active) return row;
+    }
+  }
   function proofSupport(domain: InputDomain, proof: Operand): ConstraintProofSupport {
     if (!proofDomains.has(domain.scope)) proofDomains.set(domain.scope, domain);
     stats.inputDomainProofVisits++;
@@ -2339,11 +2499,24 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const revision = proofSupport(domain, proof).revision;
     return revision !== undefined && revision <= domain.revision;
   }
-  interface LiveSourceIndex { through: number; edges: Map<ConstraintEdge, LiveValue[]> }
+  interface LiveObservationIndex {
+    through: number;
+    readonly known: Map<string, number[]>;
+    readonly unknown: number[];
+  }
+  interface LiveSourceIndex {
+    through: number;
+    edges: Map<ConstraintEdge, LiveValue[]>;
+    observations?: Map<ConstraintQueryProofObservation, LiveObservationIndex>;
+  }
   let liveSourceIndexes = new WeakMap<ConstraintNode, LiveSourceIndex>();
-  function liveSourceIndex(node: ConstraintNode): LiveSourceIndex {
+  function originalLiveIndex(node: ConstraintNode): LiveSourceIndex {
     let index = liveSourceIndexes.get(node);
     if (!index) liveSourceIndexes.set(node, index = { through: 0, edges: new Map() });
+    return index;
+  }
+  function liveSourceIndex(node: ConstraintNode): LiveSourceIndex {
+    const index = originalLiveIndex(node);
     const values = node.live ?? [];
     while (index.through < values.length) {
       const value = values[index.through++], edge = value.source?.edge;
@@ -2353,6 +2526,61 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       entries.push(value); stats.inputSourceIndexVisits++;
     }
     return index;
+  }
+  function* sourceValues(node: ConstraintNode, anchor?: ConstraintQueryRow): Iterable<LiveValue> {
+    const values = node.live ?? [];
+    if (!anchor) { yield* values; return; }
+    const observations = originalLiveIndex(node).observations ??= new Map();
+    const observation = anchor.proofObservation;
+    let index = observations.get(observation);
+    if (!index) observations.set(observation, index = { through: 0, known: new Map(), unknown: [] });
+    let knownThrough = 0, unknownThrough = 0;
+    for (;;) {
+      const end = values.length;
+      while (index.through < end) {
+        const at = index.through++, active = observeSource(observation, values[at]);
+        stats.sourceValueIndexVisits++;
+        if (active === null) index.unknown.push(at);
+        else if (active !== false) {
+          let positions = index.known.get(active.key);
+          if (!positions) index.known.set(active.key, positions = []);
+          positions.push(at);
+        }
+      }
+      const known = index.known.get(anchor.active!.key) ?? [], unknown = index.unknown;
+      // Both postings contain positions in this actual append-only node.live.
+      // Merge before reading values, including an unresolved observation.
+      while ((known[knownThrough] ?? Infinity) < end || (unknown[unknownThrough] ?? Infinity) < end) {
+        const a = known[knownThrough] ?? Infinity, b = unknown[unknownThrough] ?? Infinity;
+        yield values[a < b ? known[knownThrough++] : unknown[unknownThrough++]];
+      }
+      if (end === values.length) return;
+    }
+  }
+  /** Original source priming, also available to a continuously attached
+   * consumer advancing the same immutable scope. The caller owns continuity. */
+  function readSourceInputs(request: ConstraintRequest, receive: (value: LiveValue) => void, previous?: InputDomain): void {
+    const { node, domain } = request;
+    if (previous && (!domain || previous.node !== node || domain.node !== node ||
+        previous.scope !== domain.scope || previous.revision > domain.revision))
+      throw new TypeError("Source input advance requires the same original forward cut");
+    if (isNativeNode(node)) {
+      if (previous) return; // Native choices are immutable in this source scope.
+      const choices = domain?.leafChoices(), end = choices ? choices.length : nativeSigns(node)!.length;
+      for (let i = 0; i < end; i++) receive(nativeInput(node, choices ? choices[i] : i));
+      return;
+    }
+    if (previous)
+      throw new TypeError("Continuous source input requires its retained native proof cursor");
+    for (const value of sourceValues(node, sourceAnchor(domain))) {
+      stats.inputPrimingVisits++;
+      stats.sourceReceiverCandidates++;
+      if (domain) {
+        const revision = proofSupport(domain, value).revision;
+        if (revision === undefined || revision > domain.revision) continue;
+      }
+      receive(value);
+    }
   }
   function useNative(value: Operand): void {
     if (!isNativeNode(value.node) || value.nativeUsed) return;
@@ -2476,45 +2704,50 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       peek(): AgendaOrder | undefined { return undefined; },
       take(): boolean { return false; },
       detach(_request: ConstraintRequest): number { return 0; },
+      advance(_updates: readonly { previous?: ConstraintRequest; request: ConstraintRequest }[]): void {},
       close(): void {}
     };
     const receiver: SourceReceiver = { receive, seen: new WeakSet(), active: true };
     const attached = new Set<RequestedSource>();
     const attachments = new Map<ConstraintNode, Map<InputDomain | undefined, RequestedSource>>();
-    for (const key of requests) {
+    const deliver = (value: LiveValue) => receiveSource(receiver, value);
+    function attach(key: ConstraintRequest): RequestedSource {
       const source = originalRequest(key);
-      if (attached.has(source)) continue;
+      if (attached.has(source)) return source;
       attached.add(source);
       let domains = attachments.get(source.node);
       if (!domains) attachments.set(source.node, domains = new Map());
       domains.set(source.domain, source);
-      (source.receivers ??= new Set()).add(receiver);
-      (originalRequests.get(source.node)!.receiving ??= new Set()).add(source);
+      const receivers = source.receivers ??= new Set();
+      const first = !receivers.size;
+      receivers.add(receiver);
+      if (first) attachSourceReceiver(source);
+      return source;
     }
-    const additional: ConstraintRequest[] = [];
-    collectTierNodes(requests, requested, additional);
-    prepareFrontier();
-    if (additional.length) {
-      lastEvent = undefined;
-      requestNodes(additional);
-    }
-    for (const source of attached) {
-      const { node, domain } = source;
-      if (isNativeNode(node)) {
-        const choices = domain?.leafChoices(), end = choices ? choices.length : nativeSigns(node)!.length;
-        for (let i = 0; i < end; i++) receiveSource(receiver, nativeInput(node, choices ? choices[i] : i));
-      } else {
-        for (const value of node.live ?? []) {
-          stats.inputPrimingVisits++;
-          stats.sourceReceiverCandidates++;
-          if (!domain || domainIncludes(domain, value)) receiveSource(receiver, value);
-        }
+    function activate(keys: readonly ConstraintRequest[]) {
+      const additional: ConstraintRequest[] = [];
+      collectTierNodes(keys, requested, additional);
+      prepareFrontier();
+      if (additional.length) {
+        lastEvent = undefined;
+        requestNodes(additional);
       }
     }
+    for (const key of requests) attach(key);
+    activate(requests);
+    function read(source: RequestedSource, previous?: InputDomain): void {
+      readSourceInputs(source, value => {
+        if (receiver.active && attached.has(source)) deliver(value);
+      }, previous);
+    }
+    for (const source of attached) read(source);
     function detachSource(source: RequestedSource): void {
       attached.delete(source);
+      const domains = attachments.get(source.node)!;
+      domains.delete(source.domain);
+      if (!domains.size) attachments.delete(source.node);
       source.receivers!.delete(receiver);
-      if (!source.receivers!.size) originalRequests.get(source.node)?.receiving?.delete(source);
+      if (!source.receivers!.size) detachSourceReceiver(source);
     }
     return {
       peek(): AgendaOrder | undefined { return receiver.active ? firstWork()?.order : undefined; },
@@ -2528,12 +2761,35 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
        * Return the remaining distinct attachments in this original batch. */
       detach(request: ConstraintRequest): number {
         const domains = attachments.get(request.node), source = domains?.get(request.domain);
-        if (source) {
-          detachSource(source);
-          domains!.delete(request.domain);
-          if (!domains!.size) attachments.delete(request.node);
-        }
+        if (source) detachSource(source);
         return attached.size;
+      },
+      /** Continue this same consumer through its original source changes.
+       * The previous cut is usable only while this reader actually observes
+       * it; a new or detached source receives its full initial observation. */
+      advance(updates: readonly { previous?: ConstraintRequest; request: ConstraintRequest }[]): void {
+        if (!receiver.active || !updates.length) return;
+        const prime = new Map<RequestedSource, InputDomain | undefined>();
+        const replaced = new Set<RequestedSource>(), keys: ConstraintRequest[] = [];
+        for (const update of updates) {
+          const key = update.request, before = update.previous;
+          const prior = before && attachments.get(before.node)?.get(before.domain);
+          const previous = prior?.domain && key.domain && prior.node === key.node &&
+            prior.domain.scope === key.domain.scope && prior.domain.revision <= key.domain.revision
+              ? prior.domain : undefined;
+          const source = attach(key);
+          if (!prime.has(source)) { prime.set(source, previous); keys.push(source); }
+          else if (prime.get(source) !== previous) prime.set(source, undefined);
+          if (prior && prior !== source) replaced.add(prior);
+        }
+        // Every new binding is installed before an old binding is released.
+        // Distinct observers and unchanged siblings retain their own sources.
+        for (const prior of replaced) if (!prime.has(prior)) detachSource(prior);
+        activate(keys);
+        for (const [source, previous] of prime) {
+          if (!receiver.active) break;
+          read(source, previous);
+        }
       },
       close(): void {
         if (!receiver.active) return;
@@ -5415,16 +5671,17 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       readonly nodes: WeakSet<ConstraintNode>;
       readonly sources: Map<object, Source>;
       seen?: WeakSet<HpsgSign>;
+      reader?: SourceReader;
     }
     interface Source {
       readonly scope: Scope;
       readonly handle: ConstraintSourceHandle;
       readonly ready: () => void;
       cut?: ConstraintQueryDomain;
-      observer?: { reader: SourceReader; request: ConstraintRequest };
+      request?: ConstraintRequest;
     }
     const starting = new Map<number, Scope[]>(), ending = new Map<number, Scope[]>();
-    const pending = new Set<Source>(), activated = new Set<Source>(), unsubscribe: (() => void)[] = [];
+    const pending = new Set<Source>(), unsubscribe: (() => void)[] = [];
     type SourceReader = ReturnType<typeof requestSources>;
     const readers = new Set<SourceReader>();
     let currentReader: SourceReader | undefined;
@@ -5496,9 +5753,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             if (!source.scope.request.live() || !source.handle.whenNonempty(source.ready)) continue;
             const cut = source.handle.snapshot();
             if (source.cut === cut) continue;
-            if (!source.cut && activated.has(source)) stats.ordinarySourceReplays++;
             source.cut = cut;
-            activated.add(source);
             let batch = batches.get(source.scope);
             if (!batch) batches.set(source.scope, batch = { sources: [], requests: [] });
             batch.sources.push(source);
@@ -5506,28 +5761,26 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             stats.ordinarySourceCuts++;
           }
           for (const [scope, batch] of batches) {
-            const reader = requestSources(batch.requests, sign => {
-              if (!active || !scope.request.live()) return;
-              const seen = scope.seen ??= new WeakSet();
-              if (seen.has(sign)) return;
-              seen.add(sign);
-              stats.ordinaryDeliveries++;
-              receive(scope.request, sign);
-            });
-            readers.add(reader);
-            currentReader ??= reader;
-            // One consuming scope advances its own original handle. Install
-            // the complete new batch before releasing any superseded cut;
-            // other sources in that old batch and other consumers stay live.
-            for (let index = 0; index < batch.sources.length; index++) {
-              const source = batch.sources[index], prior = source.observer;
-              source.observer = { reader, request: batch.requests[index] };
-              if (prior && prior.reader.detach(prior.request) === 0) {
-                prior.reader.close();
-                readers.delete(prior.reader);
-                if (currentReader === prior.reader) currentReader = readers.values().next().value;
+            if (!scope.reader) {
+              const reader = scope.reader = requestSources(batch.requests, sign => {
+                if (!active || !scope.request.live()) return;
+                const seen = scope.seen ??= new WeakSet();
+                if (seen.has(sign)) return;
+                seen.add(sign);
+                stats.ordinaryDeliveries++;
+                receive(scope.request, sign);
+              });
+              readers.add(reader);
+              currentReader ??= reader;
+            } else {
+              const updates: { previous?: ConstraintRequest; request: ConstraintRequest }[] = [];
+              for (let index = 0; index < batch.sources.length; index++) {
+                updates.push({ previous: batch.sources[index].request, request: batch.requests[index] });
               }
+              scope.reader.advance(updates);
             }
+            for (let index = 0; index < batch.sources.length; index++)
+              batch.sources[index].request = batch.requests[index];
           }
           drainCarrier();
         }
@@ -5538,18 +5791,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       readers.clear();
       currentReader = undefined;
     }
-    function resetSources() {
-      closeSources();
-      // MUST_REMOVE_BEFORE_033_MERGE (Common): a Work reset still
-      // requires native admission of active cuts. Preserve Work under proved
-      // current admission before replacing this loop with source changes only.
-      for (const source of activated) {
-        source.cut = undefined;
-        source.observer = undefined;
-        source.scope.seen = undefined;
-        pending.add(source);
-      }
-    }
     const reader: ForestSourceReader = {
       peek() { flush(); return currentReader?.peek(); },
       take() { flush(); return currentReader?.take() ?? false; },
@@ -5559,13 +5800,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         for (const stop of unsubscribe) stop();
         closeSources();
         pending.clear();
-        activated.clear();
         const at = graphFeeds.indexOf(arrival);
         if (at >= 0) graphFeeds.splice(at, 1);
         ordinaryReaders.delete(reader);
       }
     };
-    ordinaryReaders.set(reader, resetSources);
+    ordinaryReaders.set(reader, closeSources);
     flush();
     return reader;
   }
@@ -5647,6 +5887,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         for (const unsubscribe of request.unsubscribe) unsubscribe();
         for (const receiver of request.receivers ?? []) receiver.active = false;
         request.receivers?.clear();
+        request.receiverOrder = undefined;
       }
       originalRequests.clear();
       for (const state of outputRequests.values()) for (const unsubscribe of state.unsubscribe) unsubscribe();
@@ -5657,6 +5898,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       initialRequests.length = 0;
       for (const domain of proofDomains.values()) domain.releaseProofs(proofAccess);
       proofDomains.clear();
+      for (const observation of proofObservations) observation.releaseProofs(proofAccess);
+      proofObservations.clear();
       liveSourceIndexes = new WeakMap();
       replays.clear();
       replayHead = undefined;

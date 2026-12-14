@@ -711,7 +711,7 @@ it("reacquires actual native admission after Work reset while retaining the ordi
   expect(seen[0]).toBe(f.made[0]);
   expect(f.state.admissions).toBeGreaterThan(checks);
   expect(f.forest.stats.ordinaryRequests).toBe(0);
-  expect(f.forest.stats.ordinarySourceReplays).toBeGreaterThan(0);
+  expect(f.forest.stats.ordinarySourceReplays).toBe(0);
   f.state.allowed = false;
   expect(f.reopen()).toBe(true);
   while (reader.take()) { /* renewed denial must still be observed */ }
@@ -759,7 +759,7 @@ it("wakes an original ordinary boundary when local source reach grows without gl
   reader.close();
 });
 
-it("releases only a superseded ordinary cut while its batch sibling and an old observer stay live", () => {
+it.each([false, true])("continues an ordinary source with its batch sibling and old observer (post-output %s)", postOutput => {
   const width = 8, made: HpsgSign[] = [];
   function amount(start: number, value: number) {
     const result = sign(start);
@@ -828,21 +828,22 @@ it("releases only a superseded ordinary cut while its batch sibling and an old o
   const group = query.group(query.source(child), "ordinary-observed-input");
   parent.edges[0].leftSource = group;
   group.include(child.edges[0]);
-  let checks = 0;
+  const beforeAttempts = forest.stats.sourceReceiverAttempts;
   const request: ForestOrdinaryRequest<object> = {
     rule: receiver, plan: relations.get(receiver)!, current: native[0],
-    neighborsOnLeft: false, boundary: 1, live: () => { checks++; return true; }
+    neighborsOnLeft: false, boundary: 1, live: () => true
   };
   const received: HpsgSign[] = [], oldReceived: HpsgSign[] = [];
   const ordinary = forest.ordinary([request], (_request, value) => received.push(value));
+  if (postOutput) while (ordinary.take()) { /* first real native output precedes the next cut */ }
   const oldCut = query.source(parent).snapshot();
   const old = forest.requestSources([{ node: parent, domain: oldCut }], value => oldReceived.push(value));
   for (let i = 1; i < width; i++) {
     group.include(child.edges[i]);
     ordinary.peek();
+    if (postOutput) while (ordinary.take()) { /* each new cut follows the previous native outputs */ }
   }
-  expect(made).toEqual([]);
-  checks = 0;
+  if (!postOutput) expect(made).toEqual([]);
   while (ordinary.take()) { /* original child and parent Work, including the static batch sibling */ }
   expect(received).toHaveLength(2 * width);
   expect(new Set(received).size).toBe(received.length);
@@ -851,9 +852,9 @@ it("releases only a superseded ordinary cut while its batch sibling and an old o
   expect(oldReceived).toHaveLength(1);
   expect(received).toContain(oldReceived[0]);
   expect(oldReceived[0].synsem.head.dose!.value).toBe(1101);
-  // Every native callback observes the actual head once. Old cut callbacks
-  // would repeat prefix outputs despite the consumer's identity dedup.
-  expect(checks).toBe(2 * width);
+  // Count actual native receiver attempts, including the independent old
+  // observer. Identity suppression after repeated callbacks cannot pass.
+  expect(forest.stats.sourceReceiverAttempts - beforeAttempts).toBe(2 * width + 1);
   ordinary.close(); old.close();
   forest.all();
   expect(made).toHaveLength(2 * width);

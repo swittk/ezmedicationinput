@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { constraintCurrentQuery, constraintForest, type ConstraintNode } from "../src/hpsg/constraint-forest";
+import { constraintCurrentQuery, constraintForest, type ConstraintNode, type ConstraintProofAccess } from "../src/hpsg/constraint-forest";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
 import { emptySynsem, type HpsgCurrentDaughterQuery, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
@@ -236,18 +236,19 @@ for (const width of [1, 2, 4, 8, 16, 32]) {
     while (children.take()) {}
     children.close();
     expect(made).toHaveLength(width);
+    let transfers = 0;
     const query: HpsgCurrentDaughterQuery<{ amount: number }> = {
       operation: {},
       native: value => ({ amount: value.synsem.head.dose!.value! }),
       classify: value => ({ key: String(value.amount) }),
       compose: (_source, _active, left, right) => ({ key: String(Number(left.key) + Number(right.key)) }),
-      transfer: (_source, _active, left, right) => ({ amount: left.amount + right.amount }),
+      transfer: (_source, _active, left, right) => { transfers++; return { amount: left.amount + right.amount }; },
       project: (_source, _active, value) => value
     };
     const observer = constraintCurrentQuery({ ...parent.producer!.plan, currentQuery: query });
     const rows = observer.rows(parent).rows;
     expect(rows).toHaveLength(width);
-    const pureBefore = { ...observer.stats };
+    const pureBefore = { ...observer.stats }, workBefore = { ...forest.stats };
     const values: HpsgSign[][] = [];
     const requests: ReturnType<typeof forest.requestSources>[] = [];
     for (let i = 0; i < width; i++) {
@@ -267,11 +268,145 @@ for (const width of [1, 2, 4, 8, 16, 32]) {
     }
     expect(observer.stats.domainEdgeVisits - pureBefore.domainEdgeVisits).toBe(width * 2);
     expect(observer.stats.sourceAnchorProbes - pureBefore.sourceAnchorProbes).toBeLessThanOrEqual(width * 6);
+    // These are the original actual Work outputs and their accepted proofs.
+    // Classification/index maintenance is charged separately from candidates.
+    expect(forest.stats.sourceReceiverCandidates - workBefore.sourceReceiverCandidates).toBe(width);
+    expect(forest.stats.sourceReceiverIndexVisits - workBefore.sourceReceiverIndexVisits).toBe(width);
+    expect(forest.stats.sourceValueIndexVisits - workBefore.sourceValueIndexVisits).toBeLessThanOrEqual(width);
+    expect(observer.stats.sourceProofObservations - pureBefore.sourceProofObservations).toBeLessThanOrEqual(width * 3 + 2);
+    expect(observer.stats.sourceProofObservationVisits - pureBefore.sourceProofObservationVisits).toBeLessThanOrEqual(width * 9 + 6);
+    expect(observer.stats.native).toBe(pureBefore.native);
+    expect(transfers).toBe(0);
     forest.all();
     expect(made).toHaveLength(width * 2);
     for (let i = 0; i < width; i++) expect(made[width + i]).toBe(values[i][0]);
   });
 }
+
+
+it("observes actual accepted proofs in each original query factory while keeping unknown and paired cuts", () => {
+  const { forest, child, parent, group, made } = fixture(3);
+  for (const edge of child.edges) group.include(edge);
+  const children = forest.requestSources([{ node: child }], () => {});
+  while (children.take()) {}
+  children.close();
+  const raw = forest.requestSources([{ node: parent }], () => {});
+  while (raw.take()) {}
+  raw.close();
+  expect(made).toHaveLength(6);
+  const actual = parent.live!;
+  expect(actual).toHaveLength(3);
+  let transfers = 0;
+  function query(kind: "forward" | "reverse" | "unknown" | "empty") {
+    const current: HpsgCurrentDaughterQuery<{ amount: number }> = {
+      operation: {},
+      native: value => kind === "unknown" && value.span.start === 0 && value.synsem.head.dose!.value === 1
+        ? null : { amount: kind === "reverse" && value.span.start === 0
+          ? 4 - value.synsem.head.dose!.value! : value.synsem.head.dose!.value! },
+      classify: value => ({ key: String(value.amount) }),
+      compose: (_source, _active, left, right) =>
+        kind === "empty" && left.key === "1" && right.key === "100" ? undefined
+          : { key: String(Number(left.key) + Number(right.key)) },
+      transfer: (_source, _active, left, right) => { transfers++; return { amount: left.amount + right.amount }; },
+      project: (_source, _active, value) => value
+    };
+    return constraintCurrentQuery({ ...parent.producer!.plan, currentQuery: current });
+  }
+  const a = query("forward"), b = query("reverse"), unknown = query("unknown"), empty = query("empty");
+  const ar = a.rows(parent).rows, br = b.rows(parent).rows, ur = unknown.rows(parent).rows, er = empty.rows(parent).rows;
+  const a1 = ar.find(row => row.active?.key === "1101")!;
+  const b1 = br.find(row => row.active?.key === "1101")!, b3 = br.find(row => row.active?.key === "1103")!;
+  const u = ur.find(row => !row.active)!;
+  expect(a1.query).not.toBe(b1.query);
+  expect(a1.proofObservation).not.toBe(b1.proofObservation);
+  const selected: HpsgSign[][] = [[], [], [], [], []];
+  const domains = [
+    a.source(parent, [a1]).snapshot(),
+    b.source(parent, [b1]).snapshot(),
+    a.source(parent, [a1, b3]).snapshot(),
+    a.source(parent, [a1, b1]).snapshot(),
+    unknown.source(parent, [u]).snapshot()
+  ];
+  expect(domains[2].rows).toContain(a1);
+  expect(domains[2].rows).toContain(b3);
+  expect(Object.isFrozen(domains[2].rows)).toBe(true);
+  const readers = domains.map((domain, i) =>
+    forest.requestSources([{ node: parent, domain }], value => selected[i].push(value)));
+  expect(selected).toEqual([[actual[0].sign], [actual[2].sign], [actual[0].sign], [], [actual[0].sign]]);
+  for (const reader of readers) reader.close();
+
+  // Read only the actual Work's captured edge and daughters; no proof tree or
+  // constructed Sign is copied to exercise the pure observation.
+  type Proof = NonNullable<NonNullable<ConstraintNode["live"]>[number]["source"]>["left"];
+  const access: ConstraintProofAccess<Proof> = {
+    node: value => value.node, nativeIndex: value => value.nativeChoice,
+    edge: value => value.source?.edge, left: value => value.source?.left, right: value => value.source?.right
+  };
+  const before = a.stats.sourceProofObservations;
+  expect(a1.proofObservation.observe(actual[0], access)).toMatchObject({ key: "1101" });
+  const classified = a.stats.sourceProofObservations;
+  expect(classified).toBeGreaterThan(before);
+  expect(a1.proofObservation.observe(actual[0], access)).toMatchObject({ key: "1101" });
+  expect(a.stats.sourceProofObservations).toBe(classified);
+  expect(b1.proofObservation.observe(actual[0], access)).toMatchObject({ key: "1103" });
+  expect(u.proofObservation.observe(actual[0], access)).toBeNull();
+  expect(er[0].proofObservation.observe(actual[0], access)).toBe(false);
+  let native: Proof = actual[0];
+  while (native.nativeChoice === undefined) native = native.source!.left;
+  expect(native.nativeChoice).toBe(0);
+  expect(a1.proofObservation.observe(native, access)).toMatchObject({ key: "1" });
+  const otherAccess = { ...access };
+  a1.proofObservation.observe(actual[0], otherAccess);
+  expect(a.stats.sourceProofObservations).toBeGreaterThan(classified);
+  a1.proofObservation.releaseProofs(access);
+  const released = a.stats.sourceProofObservations;
+  a1.proofObservation.observe(actual[0], access);
+  expect(a.stats.sourceProofObservations).toBeGreaterThan(released);
+  a1.proofObservation.releaseProofs(access);
+  a1.proofObservation.releaseProofs(otherAccess);
+  b1.proofObservation.releaseProofs(access);
+  u.proofObservation.releaseProofs(access);
+  er[0].proofObservation.releaseProofs(access);
+  expect(transfers).toBe(0);
+  forest.all();
+  expect(made).toHaveLength(6);
+});
+
+it("keeps original source observer order across callback detach and re-attachment", () => {
+  const { forest, child, parent, group, made } = fixture(1);
+  group.include(child.edges[0]);
+  function domain() {
+    const query: HpsgCurrentDaughterQuery<object> = {
+      operation: {}, native: () => ({}), classify: () => ({ key: "same" }),
+      compose: () => ({ key: "same" }), transfer: () => null,
+      project: (_source, _active, value) => value
+    };
+    const observer = constraintCurrentQuery({ ...parent.producer!.plan, currentQuery: query });
+    return observer.source(parent, [observer.rows(parent).rows[0]]).snapshot();
+  }
+  const b = { node: parent, domain: domain() }, c = { node: parent, domain: domain() }, d = { node: parent, domain: domain() };
+  const seen: { name: string; value: HpsgSign }[] = [];
+  const added: ReturnType<typeof forest.requestSources>[] = [];
+  let prior: ReturnType<typeof forest.requestSources>;
+  const first = forest.requestSources([{ node: parent }], value => {
+    seen.push({ name: "first", value });
+    expect(prior.detach(b)).toBe(0);
+    added.push(forest.requestSources([b], value => seen.push({ name: "reattached", value })));
+    added.push(forest.requestSources([d], value => seen.push({ name: "appended", value })));
+  });
+  prior = forest.requestSources([b], value => seen.push({ name: "removed", value }));
+  const middle = forest.requestSources([c], value => seen.push({ name: "middle", value }));
+  const before = forest.stats.sourceReceiverCandidates;
+  while (first.take()) {}
+  expect(seen.map(value => value.name)).toEqual(["first", "reattached", "appended", "middle"]);
+  expect(new Set(seen.map(value => value.value)).size).toBe(1);
+  // The two newly attached observers prime immediately, then retain their
+  // appended outer-publication positions. Existing seen suppresses repeats.
+  expect(forest.stats.sourceReceiverCandidates - before).toBe(6);
+  for (const reader of [first, prior, middle, ...added]) reader.close();
+  forest.all();
+  expect(made).toHaveLength(2);
+});
 
 
 for (const width of [2, 8, 32]) {
@@ -316,3 +451,85 @@ for (const width of [2, 8, 32]) {
     expect(made).toEqual(originals);
   });
 }
+
+it("advances one native observer through previously built original values", () => {
+  const width = 8, { forest, child, parent, group, source, made } = fixture(width);
+  const handle = source.source(parent), cuts = [];
+  for (let i = 0; i < width; i++) {
+    group.include(child.edges[i]);
+    cuts.push(handle.snapshot());
+  }
+  const built: HpsgSign[] = [];
+  const builder = forest.requestSources([{ node: parent }], value => built.push(value));
+  while (builder.take()) { /* actual values exist before this observer opens its old cut */ }
+  builder.close();
+  expect(built).toHaveLength(width);
+  const beforeAttempts = forest.stats.sourceReceiverAttempts;
+  const beforeCandidates = forest.stats.sourceReceiverCandidates;
+  const values: HpsgSign[] = [], oldValues: HpsgSign[] = [];
+  let current = { node: parent, domain: cuts[0] };
+  const reader = forest.requestSources([{ node: child }, current], value => values.push(value));
+  const old = forest.requestSources([current], value => oldValues.push(value));
+  expect(values).toHaveLength(width + 1);
+  expect(oldValues).toHaveLength(1);
+  for (let i = 1; i < cuts.length; i++) {
+    const next = { node: parent, domain: cuts[i] };
+    reader.advance([{ previous: current, request: next }]);
+    current = next;
+    expect(values).toHaveLength(width + i + 1);
+    expect(oldValues).toHaveLength(1);
+  }
+  expect(values.filter(value => value.span.end === 3)).toEqual(built);
+  expect(forest.stats.sourceReceiverAttempts - beforeAttempts).toBe(2 * width + 1);
+  // Initial child/current/independent-old observations may each inspect one
+  // original posting. Later cuts must not rescan that same historical edge.
+  expect(forest.stats.sourceReceiverCandidates - beforeCandidates).toBeLessThanOrEqual(3 * width);
+  expect(reader.detach(current)).toBe(1); // the original child attachment survives
+  reader.close(); old.close();
+  expect(made).toHaveLength(2 * width);
+});
+
+it("reacquires old-support values built while its native observer was detached", () => {
+  const width = 4, { forest, child, parent, group, source, made } = fixture(width);
+  for (const edge of child.edges) group.include(edge);
+  const request = { node: parent, domain: source.source(parent).snapshot() };
+  const values: HpsgSign[] = [];
+  const reader = forest.requestSources([request], value => values.push(value));
+  while (!values.length && reader.take()) { /* stop at the first actual original parent */ }
+  expect(values).toHaveLength(1);
+  expect(reader.detach(request)).toBe(0);
+  const all: HpsgSign[] = [];
+  const peer = forest.requestSources([request], value => all.push(value));
+  while (peer.take()) { /* previously licensed original proofs finish during the gap */ }
+  expect(all).toHaveLength(width);
+  expect(values).toHaveLength(1);
+  // Naming an old cut is insufficient: it is no longer actually attached.
+  reader.advance([{ previous: request, request }]);
+  expect(values).toEqual(all);
+  expect(new Set(values).size).toBe(width);
+  expect(made).toHaveLength(2 * width);
+  reader.close(); peer.close();
+});
+
+
+it("stops priming a detached source while its native sibling remains attached", () => {
+  const width = 4, { forest, child, parent, group, source, made } = fixture(width);
+  for (const edge of child.edges) group.include(edge);
+  const builder = forest.requestSources([{ node: parent }], () => {});
+  while (builder.take()) { /* build original values before this new input observation */ }
+  builder.close();
+  const request = { node: parent, domain: source.source(parent).snapshot() };
+  const values: HpsgSign[] = [];
+  let reader: ReturnType<typeof forest.requestSources> | undefined;
+  reader = forest.requestSources([{ node: child }], value => {
+    values.push(value);
+    if (value.span.end === 3) expect(reader!.detach(request)).toBe(1);
+  });
+  expect(values).toHaveLength(width);
+  const before = forest.stats.sourceReceiverAttempts;
+  reader.advance([{ request }]);
+  expect(values.filter(value => value.span.end === 3)).toEqual([made[width]]);
+  expect(forest.stats.sourceReceiverAttempts - before).toBe(1);
+  expect(reader.detach({ node: child })).toBe(0);
+  reader.close();
+});
