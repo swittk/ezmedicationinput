@@ -672,8 +672,10 @@ export function materializeTypedContinueCourseDuration(clause: CanonicalSigClaus
 
 function hasTrailingCourseDurationEvidence(clause: CanonicalSigClause): boolean {
   const duration = scheduleGroupEvidenceBounds(clause, 'courseBounds');
-  const head = evidenceBounds(clause, 'dose') ?? scheduleGroupEvidenceBounds(clause, 'eventAnchor');
-  // An elliptic event daughter has no dose token, but its explicit timing
+  const head = evidenceBounds(clause, 'dose') ??
+    scheduleGroupEvidenceBounds(clause, 'eventAnchor') ??
+    scheduleGroupEvidenceBounds(clause, 'recurrence');
+  // An elliptic timing daughter has no dose token, but its event or clock
   // constituent still establishes where a following course bound attaches.
   return Boolean(duration && head && duration.start >= head.end);
 }
