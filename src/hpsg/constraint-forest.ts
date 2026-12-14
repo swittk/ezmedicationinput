@@ -5427,7 +5427,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       let fragmentLimit = limit + 1;
       function schedule(left: Operand, right: Operand, node: ConstraintNode | undefined, cursor?: Cursor,
         edge = cursor?.edge, incidence = cursor?.incidence): boolean {
-        if (incidence && !ownsIncidence(incidence, left.witness ?? left, right.witness ?? right)) return false;
+        if (incidence && !ownsIncidence(incidence, left.witness ?? left, right.witness ?? right))
+          throw new Error("Missing native incidence ownership projection before ordered nomination");
         const source = node?.producer ?? producer;
         const proof = source.prior?.(operandSign(left), operandSign(right));
         // A stable failed deduction has no mother, rank or continuation
