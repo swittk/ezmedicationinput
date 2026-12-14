@@ -1,10 +1,13 @@
 import { recordConditionSource } from "./condition-source";
 import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
-import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership, TimingEvidenceIndex } from "./evidence-history";
-import { materialize, phaseArray, foldPhaseRow, joinedTokens, joinedCoverage, JoinedVector, JoinedCoverage, motherSources, type SourceVector } from "./source-history";
+import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership,
+  routeHistoryMembership, TimingEvidenceIndex } from "./evidence-history";
+import { materialize, phaseArray, foldPhaseRow, joinedTokens, joinedCoverage, SourceCursor,
+  JoinedVector, JoinedCoverage, motherSources, type SourceVector } from "./source-history";
 import { weekdayListLabels } from "../instruction-action-locale-adapter";
-import { NativePortIndex, nativeDaughterPorts, observedOwners, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
+import { NativePacking, NativePortIndex, nativeDaughterPorts, observedOwners,
+  type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
 import { selectsWithholdingTime } from "./withholding-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
@@ -12817,6 +12820,10 @@ export interface MarkedIndependentActionSource extends IndependentActionSource {
   readonly producing: MarkedIndependentActionConstraint;
 }
 
+/** Actual source alternatives carried by the one registered native operation.
+ * A lexical marker retains its own native fields and has no Action placeholders. */
+export type NativeUnificationSource = IndependentActionSource | NativeMarkerSource;
+
 export function nativeMarkerSource(sign: HpsgSign, producing: HpsgActiveConstraint): NativeMarkerSource {
   if (sign.type !== "connector-sign" || !sign.tokens.length)
     throw new TypeError("A native marker source requires its actual lexical daughter");
@@ -12859,7 +12866,7 @@ export function leadingIndependentActionSource(
     warnings: appendUnique(marker.traits.warnings, body.traits.warnings)
   };
   let source: MarkedIndependentActionSource;
-  const selected = deferSelectedSynsem(() => independentSourceSynsem(source));
+  const selected = deferSelectedSynsem(() => independentSourceSynsem(source), () => source);
   const fs = combineSignFeatureStructures(marker.fs, body.fs, selection.motherType,
     selection.construction.headSide, selected);
   if (!fs) throw new TypeError("Native leading Action source did not unify its original typed graph");
@@ -12909,7 +12916,7 @@ function independentSourceSynsem(source: IndependentActionSource): HpsgSynsem {
   cont.eventSelections = independentSourceArray(source.events);
   const synsem = { head: source.head, valence, cont, nonlocal: EMPTY_UNIFIED_NONLOCAL };
   return source.terminal?.length
-    ? withSelectedInstructionRelations(synsem, [], source.terminal.slice()) : synsem;
+    ? withSelectedInstructionRelations(synsem, [], source.terminal) : synsem;
 }
 
 /** Native source operation for the existing independent Action declaration.
@@ -12917,7 +12924,7 @@ function independentSourceSynsem(source: IndependentActionSource): HpsgSynsem {
  * is qualified before the original plan binds this factory. An absent source
  * certificate is not a negative grammatical fact or permission to drop it. */
 export function independentActionPayload(_context: HpsgUnificationContext,
-  classify: (sign: HpsgSign) => IndependentActionConstraint | undefined
+  classify: (sign: HpsgSign) => IndependentActionConstraint | MarkedIndependentActionConstraint | undefined
 ): Omit<HpsgNativePayload<IndependentActionSource>, "compose"> & {
   compose(producing: HpsgActiveConstraint, left: IndependentActionSource, right: IndependentActionSource,
     start: number, split: number, end: number): IndependentActionSource;
@@ -12991,7 +12998,7 @@ export function independentActionPayload(_context: HpsgUnificationContext,
         warnings: appendUnique(left.traits.warnings, right.traits.warnings)
       };
       let source: IndependentActionSource;
-      const selected = deferSelectedSynsem(() => independentSourceSynsem(source));
+      const selected = deferSelectedSynsem(() => independentSourceSynsem(source), () => source);
       const fs = combineSignFeatureStructures(left.fs, right.fs, selection.motherType,
         selection.construction.headSide, selected);
       if (!fs) throw new TypeError("Certified native Action source did not unify its original typed graph");
@@ -13381,46 +13388,67 @@ function supportedMeaning(meaning: FinalizedCombinedSynsem, inputs: readonly Hps
 
 class UnificationPlan {
   private readonly sources = new NativePortIndex();
-  private readonly operands = new WeakMap<HpsgSign, NativePortClass>();
-  private readonly results = new WeakMap<HpsgSign, NativePortClass>();
+  private readonly packing = new NativePacking();
+  private readonly operands = new WeakMap<object, NativePortClass>();
+  private readonly results = new WeakMap<object, NativePortClass>();
   private readonly pairs = new WeakMap<object, WeakMap<object, UnificationCell[]>>();
 
   constructor(private readonly tokens: HpsgSign["tokens"] | undefined, private readonly timing: TimingEvidenceIndex) {}
 
-  port(sign: HpsgSign, left: boolean): NativePortClass {
+  port(input: HpsgSign | IndependentActionSource, left: boolean): NativePortClass {
+    if ("producing" in input && input.nativeSign) return this.port(input.nativeSign, left);
     // Only result complements have a side-dependent proof read. Route
     // evidence is consumed by the outer relation, outside this equation.
-    const seen = !left && resultComplement(sign) ? this.results : this.operands;
-    const prior = seen.get(sign);
+    const result = !left && !("producing" in input) && resultComplement(input);
+    const seen = result ? this.results : this.operands;
+    const prior = seen.get(input);
     if (prior) return prior;
-    const kind = sign.construction?.kind;
-    const start = sign.span.start, end = sign.span.end;
-    const consumed = sign.consumedTokenIndices;
+    const native = "producing" in input;
+    const traits = native ? input.traits : input;
+    const kind = traits.construction?.kind;
+    const start = input.span.start, end = input.span.end, width = end - start;
+    const consumed = native ? input.coverage : input.consumedTokenIndices;
+    const sourceTokens = input.tokens;
     // A dense ordinal interval has only one ordered token and coverage
     // sequence. Check both independently. External and gapped supports
     // retain their exact token identities and every consumption index.
-    let contiguous = sign.tokens.length > 0 && sign.tokens.length === end - start;
-    let complete = consumed.length === end - start;
-    for (let i = 0; (contiguous || complete) && i < end - start; i++) {
-      if (contiguous && this.tokens?.[start + i] !== sign.tokens[i]) contiguous = false;
-      if (complete && consumed[i] !== start + i) complete = false;
+    let contiguous = sourceTokens.length > 0 && sourceTokens.length === width;
+    let complete = consumed.length === width;
+    const tokenCursor = new SourceCursor(sourceTokens), coverageCursor = new SourceCursor(consumed);
+    for (let i = 0; (contiguous || complete) && i < width; i++) {
+      const token = tokenCursor.next(), coverage = coverageCursor.next();
+      if (contiguous && this.tokens?.[start + i] !== token) contiguous = false;
+      if (complete && coverage !== start + i) complete = false;
     }
+    const prohibited = native ? traits.prohibitedAlternative : input.prohibitedAlternative;
+    const selected = native ? undefined : input.selectedScheduleDaughters;
+    const clocks = native ? undefined : input.choiceClockStops;
+    const meaning = native ? input : input.synsem;
     const ports: NativeObservedPort[] = [
-      { kind: "value", value: [sign.type, start, end, !!kind, kind === "head-marker",
-        kind === "procedure-sequence", sign.tokens.length, !!sign.prohibitedAlternative, complete ? undefined : consumed,
-        sign.selectedScheduleDaughters, sign.choiceClockStops, adjacentEvidence(sign, left, this.timing)] },
-      { kind: "synsem", synsem: sign.synsem }
+      { kind: "value", value: [input.type, start, end, !!kind, kind === "head-marker",
+        kind === "procedure-sequence", sourceTokens.length, !!prohibited,
+        complete ? undefined : consumed, selected, clocks, adjacentEvidence(input, left, this.timing)] },
+      { kind: "synsem", synsem: meaning }
     ];
     if (!contiguous) {
       ports.push({ kind: "absent" });
-      for (const origin of sign.tokens) ports.push({ kind: "nominal", origin });
+      const cursor = new SourceCursor(sourceTokens);
+      for (let i = 0; i < sourceTokens.length; i++) {
+        const origin = cursor.next();
+        if (!origin) throw new TypeError("Incomplete native token source");
+        ports.push({ kind: "nominal", origin });
+      }
     }
-    if (sign.prohibitedAlternative) ports.push({ kind: "nominal", origin: sign.prohibitedAlternative });
-    for (const clock of sign.choiceClockStops ?? [])
+    if (prohibited) ports.push({ kind: "nominal", origin: prohibited });
+    for (const clock of clocks ?? [])
       ports.push(clock.owner ? { kind: "nominal", origin: clock.owner } : { kind: "absent" });
-    observedOwners(sign.synsem, ports);
+    observedOwners(meaning, ports);
+    // Keep the source/trait class in the same authority used by chart
+    // rank. This is exact for Signs and raw D and does not materialize D.
+    ports.push({ kind: "value", value: [this.packing.signSource(input),
+      this.packing.typedHash(input.type, native ? input : traits, 0)] });
     const state = this.sources.intern(ports);
-    seen.set(sign, state);
+    seen.set(input, state);
     return state;
   }
 
@@ -13435,6 +13463,7 @@ class UnificationPlan {
   }
 }
 
+
 function operandPlan(context: HpsgUnificationContext): UnificationPlan {
   return context[unificationPlan] ??= new UnificationPlan(context.sourceTokens, timingIndex(context));
 }
@@ -13443,14 +13472,28 @@ function operandPlan(context: HpsgUnificationContext): UnificationPlan {
  * operands as combineSigns. Context-specific reads refine that class.
  * Direct non-parser calls get an index confined to this relation. */
 export function unificationDaughterPorts(context: HpsgUnificationContext, routes: boolean,
-  extra?: (sign: HpsgSign, left: boolean) => unknown) {
-  const plan = canPlanNativeUnification(context) ? operandPlan(context) : new UnificationPlan(context.sourceTokens, timingIndex(context));
-  return nativeDaughterPorts((sign, left) => {
+  extra?: NativeDaughterObserver<unknown>) {
+  const plan = canPlanNativeUnification(context) ? operandPlan(context) :
+    new UnificationPlan(context.sourceTokens, timingIndex(context));
+  const observe = ((sign: HpsgSign, left: boolean) => {
     const local = extra?.(sign, left);
     // Timing ownership and result complements are already in plan.port.
     if (!routes || !sign.synsem.head.route?.code) return local;
     return [local, routeMembership(context, sign, left)];
-  }, !!extra, (sign, left) => plan.port(sign, left));
+  }) as NativeDaughterObserver<unknown>;
+  observe.native = (source, left) => {
+    if (!("head" in source)) return observe(source.nativeSign, left);
+    if (extra && !extra.native)
+      throw new TypeError("Native source requires the consuming evidence observer");
+    const local = extra?.native?.(source, left), route = source.head.route?.code;
+    if (!routes || !route) return local;
+    return [local, routeHistoryMembership(context, source.history, route,
+      source.span.start, source.span.end, left)];
+  };
+  const shared = ((sign: HpsgSign, left: boolean) => plan.port(sign, left)) as
+    NativeDaughterObserver<NativePortClass>;
+  shared.native = (source, left) => plan.port("head" in source ? source : source.nativeSign, left);
+  return nativeDaughterPorts(observe, !!extra, shared);
 }
 
 export function combineSigns(

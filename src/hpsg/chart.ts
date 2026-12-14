@@ -1,4 +1,4 @@
-import type { IndependentActionSource } from "./unification";
+import type { NativeUnificationSource } from "./unification";
 import { completeCoverage, consumedCount } from "./source-history";
 import { evidenceLength } from "./evidence-history";
 import { ObligationAgenda, ObligationBucket, ObligationCoverage, type ObligationLink } from "./obligation-agenda";
@@ -1686,15 +1686,19 @@ export const compareDerivation = Object.assign((
   consumed, score, evidence, existing.type, hasOpenActionDose(existing.synsem),
   existing.synsem.nonlocal?.scopeRequirements?.length ?? 0, consumedCount(existing),
   existing.score, evidenceLength(existing)), {
-  native(type: HpsgType, meaning: HpsgSynsem | IndependentActionSource, consumed: number,
-    score: number, evidence: number, existing: HpsgSign | IndependentActionSource): number {
+  native(type: HpsgType, meaning: HpsgSynsem | NativeUnificationSource, consumed: number,
+    score: number, evidence: number, existing: HpsgSign | NativeUnificationSource): number {
     const source = "producing" in meaning, prior = "producing" in existing;
-    // This actual closed family has no Dose binding or nonlocal scope. Its
-    // native classifier and original mother equation establish both facts.
-    return compareDerivationRank(type, source ? false : hasOpenActionDose(meaning),
-      source ? 0 : meaning.nonlocal?.scopeRequirements?.length ?? 0, consumed, score, evidence,
-      existing.type, prior ? false : hasOpenActionDose(existing.synsem),
-      prior ? 0 : existing.synsem.nonlocal?.scopeRequirements?.length ?? 0,
+    const current = source
+      ? meaning.nativeSign?.synsem ?? ("semantic" in meaning ? meaning.semantic : undefined) : meaning;
+    const previous = prior
+      ? existing.nativeSign?.synsem ?? ("semantic" in existing ? existing.semantic : undefined) : existing.synsem;
+    // Real leaf/scalar records use the original rank observations. The
+    // retained closed Action constructors have no Dose or nonlocal scope.
+    return compareDerivationRank(type, current ? hasOpenActionDose(current) : false,
+      current?.nonlocal?.scopeRequirements?.length ?? 0, consumed, score, evidence,
+      existing.type, previous ? hasOpenActionDose(previous) : false,
+      previous?.nonlocal?.scopeRequirements?.length ?? 0,
       prior ? existing.coverage.length : consumedCount(existing), existing.score,
       prior ? existing.history.proof.length : evidenceLength(existing));
   }
@@ -2896,6 +2900,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   function watchLiveProperty(read: Dependency, target: object, key: unknown): void {
     if (!reading) return;
+    observesProperties = true;
     let keys = properties.get(target);
     if (!keys) properties.set(target, keys = new Map());
     let observed = keys.get(key);
@@ -4643,6 +4648,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     return combineRule(rule, left, right, issuance);
   }
   if (!rankedStaging && lexicalClosure && (modifiers || lexicalClosure.pending?.(context))) {
+    const activeClosure = lexicalClosure;
     applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd,
       indexFor, (item, left, right) => {
         lexicalSlot = undefined;
@@ -4652,7 +4658,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       entries: entries => entries && factorView(entries, 1),
       row: (index, position) => factorView(index)[position],
       source: originalEntries,
-      get: key => observeRule(lexicalClosure.rule, key)
+      get: key => observeRule(activeClosure.rule, key)
     });
   }
 
@@ -5217,7 +5223,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     // A retained closed selection uses the same source owner as ordinary demand.
     deductions ??= new Map();
-    const sourceSections: LocalChartDomains | undefined = sections ?? evidence;
+    const sourceSections: Pick<LocalChartDomains, "provisional" | "owns" | "admitsStaged" | "deferred"> | undefined = sections ?? evidence;
     const deferred = demand?.defer(signs, sourceSections?.deferred) ?? sourceSections?.deferred;
     const scope = demand?.stagedScope();
     deductions?.graph?.bindNativeSource(deferred);

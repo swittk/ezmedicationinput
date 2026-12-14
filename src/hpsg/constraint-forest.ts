@@ -1,4 +1,4 @@
-import type { IndependentActionSource } from "./unification";
+import type { NativeUnificationSource } from "./unification";
 import { evidenceLength } from "./evidence-history";
 import { nativeDerivationReader, releaseBound, visitNativeSuccessor, type NativeDerivation, type NativeDerivationDomain, type NativeChoiceCut } from "./agenda-derivations";
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
@@ -74,8 +74,8 @@ export interface ConstraintPairAdmission<TContext> {
   /** A source-owned proof for every pair of this rule, including refusals.
    * Missing or invalidated proofs retain the current checks and full query. */
   unchanged?(rule: HpsgPhraseRule<TContext>): (() => boolean) | undefined;
-  native?(rule: HpsgPhraseRule<TContext>, left: IndependentActionSource,
-    right: IndependentActionSource, accept: HpsgMotherAcceptance): boolean;
+  native?(rule: HpsgPhraseRule<TContext>, left: NativeUnificationSource,
+    right: NativeUnificationSource, accept: HpsgMotherAcceptance): boolean;
   /** Bind this actual Work to the same complete read owner as the native
    * producer and admission. Omit when that owner has not proved its reads. */
   observe?(rule: HpsgPhraseRule<TContext>, work: object,
@@ -178,7 +178,7 @@ export interface ConstraintProducer {
   port(sign: HpsgSign, left: boolean): object;
   needsNativeLeft?(right: HpsgSign): boolean;
   realize(left: HpsgSign | Operand, right: HpsgSign | Operand, accept: HpsgMotherAcceptance,
-    pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | IndependentActionSource | undefined;
+    pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | NativeUnificationSource | undefined;
 }
 /** An immutable original-source request. Absence of a domain is explicit whole support. */
 export interface ConstraintRequest {
@@ -1829,7 +1829,7 @@ function fragmentComponents(leaves: readonly ConstraintNode[], limit: number) {
 interface Operand {
   sign?: HpsgSign; node: ConstraintNode; live: boolean; nativePrior?: boolean;
   /** The original producing operation owns this actual unmaterialized value. */
-  payload?: IndependentActionSource;
+  payload?: NativeUnificationSource;
   payloadOwner?: HpsgNativePayload;
   rank?: SignAgendaOrder;
   support?: DaughterFactor<Operand>;
@@ -1889,8 +1889,8 @@ export interface HpsgUnpackBound {
 }
 type CompareDerivation = ((type: HpsgType, synsem: HpsgSynsem, consumed: number,
   score: number, evidence: number, incumbent: HpsgSign) => number) & {
-  native?(type: HpsgType, meaning: HpsgSynsem | IndependentActionSource, consumed: number,
-    score: number, evidence: number, incumbent: HpsgSign | IndependentActionSource): number;
+  native?(type: HpsgType, meaning: HpsgSynsem | NativeUnificationSource, consumed: number,
+    score: number, evidence: number, incumbent: HpsgSign | NativeUnificationSource): number;
 };
 function push<T extends { order: AgendaOrder }>(queue: T[], value: T) {
   let index = queue.length; queue.push(value);
@@ -2823,7 +2823,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     prepared = true;
     preparing = false;
   }
-  function operandSource(value: Operand): HpsgSign | IndependentActionSource {
+  function operandSource(value: Operand): HpsgSign | NativeUnificationSource {
     const source = value.payload ?? value.sign;
     if (!source) throw new TypeError("Original operand has no native source");
     return source;
@@ -2835,7 +2835,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   }
   /** Only an actual ordinary consumer asks the owning operation for its Sign.
    * Publication preserves the accepted value, support and exact rank object. */
-  function payloadSign(payload: IndependentActionSource, owner: HpsgNativePayload): HpsgSign {
+  function payloadSign(payload: NativeUnificationSource, owner: HpsgNativePayload): HpsgSign {
     const known = payload.sign;
     const sign = owner.materialize(payload);
     if (!known) stats.payloadPublications++;
@@ -3402,14 +3402,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
    * the same ordered Work frontier used by complete/fragment consumers. */
   function requestSources(requests: readonly ConstraintRequest[], receive: (sign: HpsgSign) => void,
     onSourceChange?: (request: ConstraintRequest) => void) {
-    if (!requests.length) return {
-      peek(): AgendaOrder | undefined { return undefined; },
-      take(): boolean { return false; },
-      refresh(): void {},
-      detach(_request: ConstraintRequest): number { return 0; },
-      advance(_updates: readonly { previous?: ConstraintRequest; request: ConstraintRequest }[]): void {},
-      close(): void {}
-    };
     const receiver: SourceReceiver = { receive, seen: new WeakSet(), active: true };
     const attached = new Set<RequestedSource>();
     const attachments = new Map<ConstraintNode, Map<InputDomain | undefined, RequestedSource>>();
@@ -3455,7 +3447,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
     }
     for (const key of requests) attach(key);
-    activate(requests);
+    if (requests.length) activate(requests);
     function read(source: RequestedSource): void {
       const input = inputs.get(source);
       if (!input) return;
@@ -3502,10 +3494,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     return {
       refresh,
-      peek(): AgendaOrder | undefined { refresh(); return receiver.active ? firstWork()?.order : undefined; },
+      peek(): AgendaOrder | undefined { refresh(); return receiver.active && attached.size ? firstWork()?.order : undefined; },
       take(): boolean {
         refresh();
-        if (!receiver.active || !hasWork()) return false;
+        if (!receiver.active || !attached.size || !hasWork()) return false;
         stepWork();
         return true;
       },
@@ -4874,7 +4866,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return false;
     }
     function derive(leftSource: HpsgSign | Operand, rightSource: HpsgSign | Operand, accept: HpsgMotherAcceptance,
-      pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | IndependentActionSource | undefined {
+      pendingAccept?: { called: boolean }, order?: AgendaOrder): HpsgSign | NativeUnificationSource | undefined {
       const operation = binding?.nativePayload;
       if (operation && "node" in leftSource && "node" in rightSource) {
         // This registered operation has no retained dense deduction or
@@ -5000,10 +4992,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         state.replacementIndex = -1;
       }
       const prepareAccept = (type: HpsgType, start: number, end: number,
-          synsem: HpsgSynsem | IndependentActionSource, consumed: number, score: number, evidence: number,
+          synsem: HpsgSynsem | NativeUnificationSource, consumed: number, score: number, evidence: number,
           _view?: Parameters<HpsgMotherAcceptance>[7],
-          support?: Parameters<HpsgMotherAcceptance>[8] | IndependentActionSource,
-          traits?: Parameters<HpsgMotherAcceptance>[9] | IndependentActionSource, observed?: HpsgFeatureValue): boolean => {
+          support?: Parameters<HpsgMotherAcceptance>[8] | NativeUnificationSource,
+          traits?: Parameters<HpsgMotherAcceptance>[9] | NativeUnificationSource, observed?: HpsgFeatureValue): boolean => {
         if (!traits || !support && consumed !== end - start) return true;
         // Advance this source's original immutable prefix observations even
         // when its first meaning has no rival yet. Later competition must
@@ -5081,7 +5073,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const accept: HpsgMotherAcceptance = projectedFeatures ? () => true : prepareAccept;
       Object.assign(accept, {
         sharedDaughterDemand: true as const,
-        native(payload: IndependentActionSource): boolean {
+        native(payload: NativeUnificationSource): boolean {
           const operation = pendingAccept.producer.plan.constraint?.nativePayload;
           if (!operation) throw new TypeError("Native mother has no original producing operation");
           // An explicitly supplied opaque grammar projection is itself a real
@@ -6447,7 +6439,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     readonly observers: Set<(node: ConstraintNode, row: ConstraintQueryRow) => void>;
   }
   const ordinaryQueries = new Map<CompiledDaughterPlan, OrdinaryQuery>();
-  const ordinaryReaders = new Map<ForestSourceReader, () => void>();
   function ordinaryQuery(plan: CompiledDaughterPlan): OrdinaryQuery {
     let relation = ordinaryQueries.get(plan);
     if (relation) return relation;
@@ -6593,7 +6584,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           for (const [scope, batch] of batches) {
             if (!batch.requests.length) continue;
             if (!scope.reader) {
-              const reader = scope.reader = requestSources(batch.requests, sign => {
+              // Register the retained reader before its first original value
+              // can synchronously close this ordinary consumer.
+              const reader = scope.reader = requestSources([], sign => {
                 if (!active || !scope.request.live()) return;
                 const seen = scope.seen ??= new WeakSet();
                 if (seen.has(sign)) return;
@@ -6606,13 +6599,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
               });
               readers.add(reader);
               currentReader ??= reader;
-            } else {
-              const updates: { previous?: ConstraintRequest; request: ConstraintRequest }[] = [];
-              for (let index = 0; index < batch.sources.length; index++) {
-                updates.push({ previous: batch.sources[index].request, request: batch.requests[index] });
-              }
-              scope.reader.advance(updates);
             }
+            const updates: { previous?: ConstraintRequest; request: ConstraintRequest }[] = [];
+            for (let index = 0; index < batch.sources.length; index++) {
+              updates.push({ previous: batch.sources[index].request, request: batch.requests[index] });
+            }
+            scope.reader.advance(updates);
+            if (!active) return;
             for (let index = 0; index < batch.sources.length; index++)
               batch.sources[index].request = batch.requests[index];
           }
@@ -6637,10 +6630,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         pending.clear();
         const at = graphFeeds.indexOf(arrival);
         if (at >= 0) graphFeeds.splice(at, 1);
-        ordinaryReaders.delete(reader);
       }
     };
-    ordinaryReaders.set(reader, closeSources);
     flush();
     return reader;
   }

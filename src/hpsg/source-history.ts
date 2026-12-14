@@ -1,6 +1,6 @@
 import type { HpsgUtterance, HpsgUtteranceMember, HpsgUtteranceLink } from "./utterance-model";
 import type { HpsgSign } from "./signature";
-import type { IndependentActionSource } from "./unification";
+import type { NativeUnificationSource } from "./unification";
 
 // Keep source order on the same binary support as the proof. Reading
 // a root must not force the arrays of every intermediate prefix.
@@ -209,13 +209,13 @@ export const joinedCoverage = sourcePairs<Coverage, JoinedCoverage>((left, right
 export const motherSources = new WeakMap<HpsgSign, {
   tokens: JoinedVector<SourceToken>; coverage: JoinedCoverage;
   /** The one actual native source whose requested Sign this record owns. */
-  nativePayload?: IndependentActionSource;
+  nativePayload?: NativeUnificationSource;
 }>();
 
 /** Materializing one native source must not create a second table witness.
  * Ordinary/native leaf Signs retain their identity. The already-existing
  * source record binds a constructed payload to its one eventual actual Sign. */
-export function nativeSourceIdentity(value: HpsgSign | IndependentActionSource): HpsgSign | IndependentActionSource {
+export function nativeSourceIdentity(value: HpsgSign | NativeUnificationSource): HpsgSign | NativeUnificationSource {
   const sign = "synsem" in value ? value : value.nativeSign;
   return sign ? motherSources.get(sign)?.nativePayload ?? sign : value;
 }
@@ -233,11 +233,12 @@ export function consumedCount(sign: HpsgSign): number {
 
 // Ascending index vectors contain distinct token ordinals. The two
 // endpoints and cardinality therefore prove there are no holes.
-export function completeCoverage(sign: HpsgSign): boolean {
-  const coverage = motherSources.get(sign)?.coverage;
-  if (coverage) return coverage.ascending && coverage.first === sign.span.start &&
+export function completeCoverage(sign: HpsgSign | NativeUnificationSource): boolean {
+  const coverage = "producing" in sign ? sign.coverage :
+    motherSources.get(sign)?.coverage ?? sign.consumedTokenIndices;
+  if (coverage instanceof JoinedCoverage) return coverage.ascending && coverage.first === sign.span.start &&
     coverage.last + 1 === sign.span.end && coverage.length === sign.span.end - sign.span.start;
-  const { start, end } = sign.span, indices = sign.consumedTokenIndices;
+  const { start, end } = sign.span, indices = coverage;
   if (indices.length !== end - start) return false;
   for (let i = 0; i < indices.length; i++) if (indices[i] !== start + i) return false;
   return true;
@@ -273,8 +274,8 @@ export function canonicalSource(tokens: readonly SourceToken[]) {
     }
     return starts.get(source)!;
   }
-  return (sign: HpsgSign) => {
-    const source = motherSources.get(sign)?.tokens ?? sign.tokens;
+  return (sign: HpsgSign | NativeUnificationSource) => {
+    const source = "producing" in sign ? sign.tokens : motherSources.get(sign)?.tokens ?? sign.tokens;
     return source.length > 0 && source.length === sign.span.end - sign.span.start &&
       startOf(source) === sign.span.start && completeCoverage(sign);
   };

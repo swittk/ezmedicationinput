@@ -2,7 +2,7 @@ import type { HpsgUtterance, HpsgUtteranceMember, HpsgUtteranceLink, HpsgUtteran
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
-import { NativeRelationAdmissionHash, sourceDaughterPorts } from "../src/hpsg/native-relation-admission";
+import { NativePacking, NativeRelationAdmissionHash, nativeDaughterPorts, sourceDaughterPorts } from "../src/hpsg/native-relation-admission";
 import { PROCEDURE_DURATION_RULE } from "../src/hpsg/rules/instruction-rules";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import { type AdviceArgument, AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
@@ -24,6 +24,30 @@ it("factors closed source predicates while preserving coverage and actual proof 
     expect(project({ ...a, tokens: [tokens[0], tokens[2], tokens[1], tokens[3], tokens[4]] })).not.toBe(base);
     expect(project({ ...a, score: 7 })).not.toBe(base);
     expect(project({ ...a, evidence: [{ rule: "test.authored", lexicalCategory: "site", tokenIndices: [2] }] })).not.toBe(base);
+  }
+});
+
+it("keeps exact warning observations when native trait hashes collide", () => {
+  const tokens = tokenize("one");
+  const original = lexicalSign({ type: "instruction-sign", tokens, rule: "test.warning",
+    synsem: { head: {}, valence: {}, cont: {} } });
+  // These distinct strings collide under the original string hash. The trait
+  // bucket is shared, but each original warning remains an observed value.
+  const a = { ...original, warnings: ["warning-5593f92d"] };
+  const b = { ...original, warnings: ["warning-680c1fc2"] };
+  const packing = new NativePacking();
+  expect(packing.typedHash(a.type, a, 0)).toBe(packing.typedHash(b.type, b, 0));
+  expect(packing.sameTraits(a, b.type, b)).toBe(false);
+  for (const reverse of [false, true]) {
+    const first = reverse ? b : a, second = reverse ? a : b;
+    const ports = nativeDaughterPorts();
+    for (const project of [ports.left, ports.right]) {
+      const firstPort = project(first), secondPort = project(second);
+      expect(secondPort).not.toBe(firstPort);
+      expect(project(first)).toBe(firstPort);
+      expect(project({ ...first, warnings: first.warnings.slice() })).toBe(firstPort);
+      expect(project(second)).toBe(secondPort);
+    }
   }
 });
 

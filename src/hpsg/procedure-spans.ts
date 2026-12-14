@@ -637,6 +637,8 @@ interface SelectedRun {
 export interface SelectedProcedureRuns {
   /** An agenda rewind discards admissions made in the discarded suffix. */
   accept?: HpsgMotherAcceptance;
+  /** Publish through the current original chart, including nested charts. */
+  writeLiveProperty?(target: object, key: unknown, before: unknown, after: unknown): void;
   selected: Map<ProcedureOperand, SelectedRun | null>;
   /** This consumer's immutable source observations, independent of extent. */
   sourceRows?: {
@@ -800,15 +802,28 @@ function closedRunSource(source: ProcedureOperand, table: SelectedProcedureRuns)
 function fixedParts(table: SelectedProcedureRuns, value: ProcedureOperand): SelectedRun | null {
   const sign = nativeSourceIdentity(value);
   const known = table.selected.get(sign);
-  if (known !== undefined) return known;
+  if (known !== undefined) {
+    table.accept?.observeLive?.(() => table.selected.get(sign), table.selected, sign);
+    return known;
+  }
   const result = closedRunSource(sign, table) ? { prefix: {}, parts: [sign] } : null;
   if (result && "synsem" in sign && sign.type === "connector-sign") {
     const { coordinationMarker, instructionRelationMarkers: markers } = sign.synsem.cont;
     const marker = coordinationMarker ?? markers?.[0];
-    if (marker && !marker.implicit && !(coordinationMarker && markers) && (!markers || markers.length === 1))
-      (table.links ??= new Map()).set(marker, sign);
+    if (marker && !marker.implicit && !(coordinationMarker && markers) && (!markers || markers.length === 1)) {
+      let links = table.links;
+      if (!links) {
+        table.links = links = new Map();
+        table.writeLiveProperty?.(table, "links", undefined, links);
+      }
+      const previous = links.get(marker);
+      links.set(marker, sign);
+      table.writeLiveProperty?.(links, marker, previous, sign);
+    }
   }
   table.selected.set(sign, result);
+  table.writeLiveProperty?.(table.selected, sign, known, result);
+  table.accept?.observeLive?.(() => table.selected.get(sign), table.selected, sign);
   return result;
 }
 
@@ -910,27 +925,39 @@ function guardedPair(table: SelectedProcedureRuns, left: HpsgSign, right: HpsgSi
   if (!marker || marker.implicit || !marker.sourceRange || a && b ||
       a && marker.sourceRange.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
       b && marker.sourceRange.start !== right.tokens[0].sourceStart) return false;
-  const markers = table.markers ??= new Map();
-  let operands = markers.get(marker);
-  if (!mother && !operands) table.accept?.observeLive?.(() => markers.get(marker));
+  let markers = table.markers;
+  if (!markers) {
+    table.markers = markers = new Map();
+    table.writeLiveProperty?.(table, "markers", undefined, markers);
+  }
+  const markerRows = markers;
+  let operands = markerRows.get(marker);
+  if (!mother && !operands) table.accept?.observeLive?.(() => markerRows.get(marker), markerRows, marker);
   if (!operands) {
     if (!mother) return false;
-    markers.set(marker, operands = new GuardOperands());
+    markerRows.set(marker, operands = new GuardOperands());
+    table.writeLiveProperty?.(markerRows, marker, undefined, operands);
   }
   const first = operands.get(left);
   if (!first) return false;
-  if (!mother && !first.next) {
-    table.accept?.observeLive?.(() => first.next);
-    return false;
-  }
+  if (!mother) table.accept?.observeLive?.(() => first.next, first, "next");
+  if (!mother && !first.next) return false;
   const second = operands.get(right);
   if (!second) return false;
   if (mother) {
-    (first.next ??= new Map()).set(second, mother);
+    let next = first.next;
+    if (!next) {
+      first.next = next = new Map();
+      table.writeLiveProperty?.(first, "next", undefined, next);
+    }
+    const previous = next.get(second);
+    next.set(second, mother);
+    table.writeLiveProperty?.(next, second, previous, mother);
     return false;
   }
-  table.accept?.observeLive?.(() => first.next?.get(second));
-  const sign = first.next!.get(second);
+  const next = first.next!;
+  table.accept?.observeLive?.(() => next.get(second), next, second);
+  const sign = next.get(second);
   return !!sign && sign.score === left.score + right.score + 1 &&
     evidenceLength(sign) === evidenceLength(left) + evidenceLength(right) + 1 &&
     sign.consumedTokenIndices.length === left.consumedTokenIndices.length + right.consumedTokenIndices.length;
@@ -952,14 +979,29 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
   const action = actions[0], origin = selectedActionOrigin(action);
   const markers = cont.instructionRelationMarkers;
   if (!cont.coordinationMarker && !markers?.length) {
-    const endpoints = table.endpoints ??= new Map();
+    let endpoints = table.endpoints;
+    if (!endpoints) {
+      table.endpoints = endpoints = new Map();
+      table.writeLiveProperty?.(table, "endpoints", undefined, endpoints);
+    }
     let list = endpoints.get(origin);
-    if (!list) endpoints.set(origin, list = []);
+    if (!list) {
+      endpoints.set(origin, list = []);
+      table.writeLiveProperty?.(endpoints, origin, undefined, list);
+    }
+    const length = list.length;
     list.push(sign);
+    table.writeLiveProperty?.(list, "length", length, list.length);
     return;
   }
-  const links = table.links, list = table.endpoints?.get(origin);
-  if (!links || !list) return;
+  const observe = table.accept?.observeLive;
+  observe?.(() => table.links, table, "links");
+  observe?.(() => table.endpoints, table, "endpoints");
+  const links = table.links, endpoints = table.endpoints;
+  if (!links || !endpoints) return;
+  observe?.(() => endpoints.get(origin), endpoints, origin);
+  const list = endpoints.get(origin);
+  if (!list) return;
   const count = (markers?.length ?? 0) + (cont.coordinationMarker ? 1 : 0);
   // Only the two exterior positions can be factored. Internal links
   // or multiple markers on the same side need ordinary unification.
@@ -968,6 +1010,7 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
   let score = sign.score, evidence = evidenceLength(sign);
   for (let i = 0; i < count; i++) {
     const marker = markers && i < markers.length ? markers[i] : cont.coordinationMarker!;
+    observe?.(() => links.get(marker), links, marker);
     const link = links.get(marker);
     if (!link) return;
     if (!first && link.span.start === start) {
@@ -995,6 +1038,9 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
     else if (last) recordParts(table, sign, local, fixedParts(table, last)!.parts);
     return;
   }
+  // A later appended endpoint can satisfy only an exhausted search. An
+  // existing first match remains the same original witness after append.
+  observe?.(() => list.length, list, "length");
 }
 
 export function recordSelectedProcedure(table: SelectedProcedureRuns,
@@ -1037,17 +1083,25 @@ export function recordSelectedProcedure(table: SelectedProcedureRuns,
 }
 
 function selectedPrefix(
-  prefix: ProcedurePrefix, parts: SourceVector<ProcedureOperand>, create: boolean,
-  observe?: HpsgMotherAcceptance["observeLive"]
+  table: SelectedProcedureRuns, prefix: ProcedurePrefix,
+  parts: SourceVector<ProcedureOperand>, create: boolean
 ): ProcedurePrefix | undefined {
-  const reader = new SourceCursor(parts);
+  const reader = new SourceCursor(parts), observe = table.accept?.observeLive;
   for (let i = 0; i < parts.length; i++) {
     const part = nativeSourceIdentity(reader.next()!), parent = prefix;
-    if (!create) observe?.(() => parent.next?.get(part));
-    let next = parent.next?.get(part);
+    if (!create) observe?.(() => parent.next, parent, "next");
+    const known = parent.next;
+    if (!create && known) observe?.(() => known.get(part), known, part);
+    let next = known?.get(part);
     if (!next) {
       if (!create) return;
-      (parent.next ??= new Map()).set(part, next = {});
+      let rows = parent.next;
+      if (!rows) {
+        parent.next = rows = new Map();
+        table.writeLiveProperty?.(parent, "next", undefined, rows);
+      }
+      rows.set(part, next = {});
+      table.writeLiveProperty?.(rows, part, undefined, next);
     }
     prefix = next;
   }
@@ -1056,9 +1110,14 @@ function selectedPrefix(
 
 function recordParts(table: SelectedProcedureRuns, sign: ProcedureOperand, a: SelectedRun,
   tail: SourceVector<ProcedureOperand>): void {
-  const prefix = selectedPrefix(a.prefix, tail, true)!;
-  prefix.witness = nativeSourceIdentity(sign);
-  table.selected.set(nativeSourceIdentity(sign), { prefix, parts: new JoinedVector(a.parts, tail) });
+  const prefix = selectedPrefix(table, a.prefix, tail, true)!;
+  const witness = nativeSourceIdentity(sign), previousWitness = prefix.witness;
+  prefix.witness = witness;
+  table.writeLiveProperty?.(prefix, "witness", previousWitness, witness);
+  const previous = table.selected.get(witness);
+  const selected = { prefix, parts: new JoinedVector(a.parts, tail) };
+  table.selected.set(witness, selected);
+  table.writeLiveProperty?.(table.selected, witness, previous, selected);
 }
 
 export function admittedSelectedProcedure(table: SelectedProcedureRuns,
@@ -1066,23 +1125,23 @@ export function admittedSelectedProcedure(table: SelectedProcedureRuns,
   left = nativeSourceIdentity(left);
   right = nativeSourceIdentity(right);
   if ("synsem" in left && "synsem" in right && left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed) {
-    table.accept?.observeLive?.(() => table.markers);
+    table.accept?.observeLive?.(() => table.markers, table, "markers");
     if (table.markers && guardedPair(table, left, right)) return true;
   }
   const observe = table.accept?.observeLive;
-  observe?.(() => table.selected.get(left));
+  observe?.(() => table.selected.get(left), table.selected, left);
   const a = table.selected.get(left);
   if (!a) return false;
   if (!a.prefix.next) {
-    observe?.(() => a.prefix.next);
+    observe?.(() => a.prefix.next, a.prefix, "next");
     return false;
   }
-  observe?.(() => table.selected.get(right));
+  observe?.(() => table.selected.get(right), table.selected, right);
   const b = table.selected.get(right);
   // An unknown right daughter can still be the last indivisible source.
-  const prefix = selectedPrefix(a.prefix, b ? b.parts : [right], false, observe);
+  const prefix = selectedPrefix(table, a.prefix, b ? b.parts : [right], false);
   if (!prefix) return false;
-  observe?.(() => prefix.witness);
+  observe?.(() => prefix.witness, prefix, "witness");
   const sign = prefix.witness;
   if (!sign || sign.score !== left.score + right.score + 1 ||
       sourceEvidenceLength(sign) !== sourceEvidenceLength(left) + sourceEvidenceLength(right) + 1) return false;

@@ -8,7 +8,7 @@ import { constraintForest } from "../src/hpsg/constraint-forest";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 import { evidenceLength } from "../src/hpsg/evidence-history";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
-import { independentActionPayload, nativeMarkerSource, leadingIndependentActionSource } from "../src/hpsg/unification";
+import { independentActionPayload, nativeMarkerSource, leadingIndependentActionSource, type IndependentActionSource } from "../src/hpsg/unification";
 import { nonlocalConditionTarget, selectedFinalArgumentPeriod } from "../src/hpsg/condition-source";
 import { JoinedVector, motherSources, nativeSourceIdentity } from "../src/hpsg/source-history";
 import { tokenize } from "../src/parser";
@@ -21,8 +21,11 @@ import { nativeUnificationContext } from "../src/hpsg/native-unification-context
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { independentActionConstraint, markedIndependentActionConstraint } from "../src/hpsg/guarded-directive-domains";
-import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences } from "../src/hpsg/action-binding";
+import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences, selectedActionOrigin } from "../src/hpsg/action-binding";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
+import { signedMemberFactors, type SignedArgumentSpan } from "../src/hpsg/signed-member-factors";
+import { realizesClinicalDaughter, sourceHasActionOrigin, type ClinicalMemberInput } from "../src/hpsg/clinical-daughter-domains";
+import type { HpsgEventSelection } from "../src/hpsg/event-constituents";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import type { HpsgActiveConstraint, HpsgSign } from "../src/hpsg/signature";
 
@@ -363,6 +366,7 @@ it.each([4, 8])("publishes only requested roots through the actual %i-Action Wor
   }
   for (const root of roots) {
     const source = required(motherSources.get(root)?.nativePayload, "Work-owned source publication");
+    if (!("actions" in source)) throw new Error("The actual Action Work root must retain its Action source");
     expect(source.sign).toBe(root);
     const original = required(expected.find(value => value.score === root.score &&
       evidenceLength(value) === evidenceLength(root) &&
@@ -450,5 +454,292 @@ it("carries the original leading marker over both constructed Site-owner sources
     expect(result.synsem.cont.instructionRelationMarkers![0]).toBe(marker.synsem.cont.instructionRelationMarkers![0]);
     expect(motherSources.get(result)?.nativePayload).toBe(source);
     expect(factory.materialize(source)).toBe(result);
+  }
+});
+
+
+function composeFactorSource(context: HpsgClauseContext,
+  factory: ReturnType<typeof independentActionPayload>, left: IndependentActionSource, right: HpsgSign) {
+  const next = required(factory.native(right), "actual marked factor source");
+  const production = required(UNIFY_ADJACENT.restricted, "registered factor production");
+  const active = required(production.compose(context, left.producing, next.producing,
+    left.span.start, next.span.start, next.span.end), "original factor source interface");
+  return factory.compose(active, left, next, left.span.start, next.span.start, next.span.end);
+}
+
+function expectFactorSourceUnforced(source: IndependentActionSource) {
+  expect(source.sign).toBeUndefined();
+  for (const slot of slots) {
+    const vector = source[slot];
+    if (vector instanceof JoinedVector) expect(vector.values).toBeUndefined();
+  }
+}
+
+function factorOwnerStarts(fixture: ReturnType<typeof nativeIndependentOwnerReadings>) {
+  const starts: { sign: HpsgSign }[][] = [];
+  for (const body of fixture.bodies) for (const sign of
+    [body.word, body.bare, body.articleSite, body.event, body.absent, body.located])
+    (starts[sign.span.start] ??= []).push({ sign });
+  for (const sign of fixture.connectors) (starts[sign.span.start] ??= []).push({ sign });
+  return starts;
+}
+
+it("preserves actual Site and Event factor fulfillment before native payload realization", () => {
+  const fixture = nativeIndependentOwnerReadings();
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  // These are the actual adjacent word, article/Site, and Event daughters.
+  // The two native arms select different Site owners at the same source cuts.
+  const inputs: ClinicalMemberInput[] = fixture.bodies.map((body, i) => ({
+    start: body.word.span.start, end: body.event.span.end,
+    owner: selectedActionOrigin(required(body.located.synsem.valence.instructionActions, "located Actions")[0]),
+    marker: i ? fixture.connectors[i - 1] : undefined,
+    link: i ? "coordination" : undefined,
+    time: body.event, daughters: [body.word, body.articleSite, body.event]
+  }));
+  const factors = signedMemberFactors(fixture.context, inputs, factorOwnerStarts(fixture), () => undefined);
+  expect(factors.dependencies).toHaveLength(4);
+  for (const arm of fixture.arms) {
+    let payload = required(factory.native(arm.steps[0].left), "first actual factor source");
+    let terminal: ReturnType<typeof factors.project>;
+    for (let at = 0; at < arm.steps.length; at++) {
+      const step = arm.steps[at];
+      payload = composeFactorSource(fixture.context, factory, payload, step.right);
+      // The ordinary mother was constructed independently of payload materialization.
+      // Its identity is different, so a shared source-position cache cannot supply the oracle.
+      expect(nativeSourceIdentity(step.mother)).toBe(step.mother);
+      expect(nativeSourceIdentity(step.mother)).not.toBe(payload);
+      const expected = required(factors.project(step.mother), "ordinary factor projection");
+      terminal = factors.source(payload);
+      expect(terminal).toBe(expected);
+      if (!at) {
+        expect(expected.left).toBe(arm.owner === 1 ? undefined : factors.dependencies[1]);
+        expect(expected.right).toBeUndefined();
+      }
+      for (const native of [step.left, step.right, step.mother]) {
+        const wrapper = required(factory.native(native), "native factor delegation");
+        expect(factors.source(wrapper)).toBe(factors.project(native));
+      }
+      for (let i = 0; i < fixture.bodies.length; i++) {
+        const body = fixture.bodies[i];
+        const selectedSite = realizesClinicalDaughter(body.articleSite.synsem, step.mother.synsem,
+          undefined, true, false);
+        expect(selectedSite).toBe(i === arm.owner && i <= at + 1);
+        expect(realizesClinicalDaughter(body.articleSite.synsem, payload, undefined, true, false)).toBe(selectedSite);
+        const selectedEvent = realizesClinicalDaughter(body.absent.synsem, step.mother.synsem,
+          undefined, true, false);
+        expect(selectedEvent).toBe(i <= at + 1);
+        expect(realizesClinicalDaughter(body.absent.synsem, payload, undefined, true, false)).toBe(selectedEvent);
+      }
+      const events = required(step.mother.synsem.cont.eventSelections, "ordinary selected Events");
+      const owner = selectedActionOrigin(required(events[0].owner, "first actual Event owner"));
+      const other = selectedActionOrigin(required(events[1].owner, "second actual Event owner"));
+      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, step.mother.synsem, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, payload, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, step.mother.synsem, other, false, false)).toBe(false);
+      expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, payload, other, false, false)).toBe(false);
+      expect(sourceHasActionOrigin(payload, owner)).toBe(true);
+      expectFactorSourceUnforced(payload);
+    }
+    const selected = factory.materialize(payload);
+    const imported = required(factory.native(selected), "reimported actual factor source");
+    expect(nativeSourceIdentity(selected)).toBe(payload);
+    expect(nativeSourceIdentity(imported)).toBe(payload);
+    expect(factors.project(selected)).toBe(terminal);
+    expect(factors.source(imported)).toBe(terminal);
+  }
+});
+
+it("retains the nonempty original signed Action obligation on an interior native group", () => {
+  const fixture = nativeIndependentOwnerReadings();
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  const arguments_: SignedArgumentSpan[] = [];
+  for (const body of fixture.bodies) {
+    const owner = selectedActionOrigin(required(body.absent.synsem.valence.instructionActions, "actual Action")[0]);
+    arguments_.push({ start: body.bare.span.start, end: body.event.span.start, owner });
+    arguments_.push({ start: body.event.span.start, end: body.event.span.end, event: body.event, selectedBy: owner });
+  }
+  const factors = signedMemberFactors(fixture.context, [], factorOwnerStarts(fixture), () => undefined, arguments_);
+  const first = fixture.bodies[1].absent, right = fixture.arms[0].steps[1].right;
+  const ordinary = required(UNIFY_ADJACENT.combine(fixture.context, first, right), "ordinary interior group");
+  const payload = composeFactorSource(fixture.context, factory,
+    required(factory.native(first), "interior native input"), right);
+  const expected = required(factors.project(ordinary), "nonempty original factor projection");
+  expect(expected.left).toBe(arguments_[2]);
+  expect(expected.right).toBe(arguments_[2]);
+  expect(nativeSourceIdentity(ordinary)).toBe(ordinary);
+  expect(factors.source(payload)).toBe(expected);
+  expect(factors.source(required(factory.native(ordinary), "ordinary interior delegation"))).toBe(expected);
+  expectFactorSourceUnforced(payload);
+  const selected = factory.materialize(payload);
+  expect(nativeSourceIdentity(selected)).toBe(payload);
+  expect(factors.project(selected)).toBe(expected);
+  expect(factors.source(required(factory.native(selected), "interior reimport"))).toBe(expected);
+});
+
+it("keeps actual Event observations bounded across changing native prefix queries", () => {
+  function observe(n: number) {
+    const parts = ["wait for 30 seconds before rinsing with water"];
+    for (let i = 1; i < n; i++) parts.push("wait for 30 seconds after rinsing with warm water");
+    const fixture = sources(parts, "and", "en");
+    const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+    const leaves = [fixture.bodies[0][0], ...fixture.marked.slice(1).map(row => row[0])];
+    const prefixes: { payload: IndependentActionSource; ordinary: HpsgSign; reading: HpsgSign }[] = [];
+    let ordinary = leaves[0], payload = required(factory.native(ordinary), "first query source");
+    for (let i = 1; i < leaves.length; i++) {
+      ordinary = required(UNIFY_ADJACENT.combine(fixture.context, ordinary, leaves[i]), "ordinary growing prefix");
+      payload = composeFactorSource(fixture.context, factory, payload, leaves[i]);
+      // This actual two-Action mother has the next distinct Event at its front.
+      // No SYNSEM shell, replacement predicate, or synthetic Event is supplied.
+      const first = i === 1 ? leaves[0] : fixture.bodies[i - 1][0];
+      const reading = required(UNIFY_ADJACENT.combine(fixture.context, first, leaves[i]), "ordinary query mother");
+      expect(realizesClinicalDaughter(reading.synsem, ordinary.synsem, undefined, true, false)).toBe(true);
+      prefixes.push({ payload, ordinary, reading });
+    }
+    const early = prefixes[0], late = prefixes[prefixes.length - 1];
+    expect(realizesClinicalDaughter(late.reading.synsem, early.ordinary.synsem, undefined, true, false)).toBe(false);
+    const events = required(ordinary.synsem.cont.eventSelections, "original Event rows");
+    expect(events).toHaveLength(n);
+    for (let i = 0; i < n; i++)
+      expect(events[i]).toBe(required(leaves[i].synsem.cont.eventSelections, "original input Event")[0]);
+    const observed = new Set(events);
+    for (const row of prefixes)
+      observed.add(required(row.reading.synsem.cont.eventSelections, "actual query Event")[0]);
+    let reads = 0;
+    const restore: { event: HpsgEventSelection; key: "start" | "end"; descriptor: PropertyDescriptor }[] = [];
+    try {
+      // Only observation is instrumented. Original Event, daughter, owner and
+      // source identities and every returned property value remain unchanged.
+      for (const event of observed) for (const key of ["start", "end"] as const) {
+        const descriptor = required(Object.getOwnPropertyDescriptor(event, key), "actual Event extent property");
+        expect("value" in descriptor).toBe(true);
+        const value: number = descriptor.value;
+        restore.push({ event, key, descriptor });
+        Object.defineProperty(event, key, { configurable: true, enumerable: descriptor.enumerable,
+          get() { reads++; return value; } });
+      }
+      for (const row of prefixes) {
+        expect(realizesClinicalDaughter(row.reading.synsem, row.payload, undefined, true, false)).toBe(true);
+        const owner = selectedActionOrigin(row.payload.lastAction);
+        expect(sourceHasActionOrigin(row.payload, owner)).toBe(true);
+        expectFactorSourceUnforced(row.payload);
+      }
+      const growthReads = reads;
+      // Reusing an old prefix after the longest lookup must keep its old cut.
+      expect(realizesClinicalDaughter(late.reading.synsem, early.payload, undefined, true, false)).toBe(false);
+      expect(realizesClinicalDaughter(early.reading.synsem, early.payload, undefined, true, false)).toBe(true);
+      expect(sourceHasActionOrigin(early.payload, selectedActionOrigin(late.payload.lastAction))).toBe(false);
+      expectFactorSourceUnforced(early.payload);
+      return growthReads;
+    } finally {
+      for (const { event, key, descriptor } of restore) Object.defineProperty(event, key, descriptor);
+    }
+  }
+  const small = observe(8), large = observe(16);
+  // These count original Event extent reads, including candidate validation.
+  // A fresh prefix scan for each new terminal query exceeds the 16-row bound.
+  expect(small).toBeGreaterThan(0);
+  expect(small).toBeLessThanOrEqual(80);
+  expect(large).toBeLessThanOrEqual(160);
+  expect(large).toBeLessThanOrEqual(small * 2 + 16);
+});
+
+
+it("preserves original factor boundaries and clinical owners across a leading marker", () => {
+  const fixture = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets;");
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  const production = required(UNIFY_ADJACENT.restricted, "registered leading production");
+  const marker = required(connectorLexicalRule().match(fixture.context, fixture.starts[0] - 1)
+    .find(sign => sign.synsem.cont.instructionRelationMarkers?.some(value => value.implicit)),
+    "actual leading marker");
+  const markerI = required(production.classify(fixture.context, marker, 0), "actual marker interface");
+  const markerSource = nativeMarkerSource(marker, markerI);
+  const starts = factorOwnerStarts(fixture);
+  (starts[marker.span.start] ??= []).push({ sign: marker });
+  const arguments_: SignedArgumentSpan[] = [];
+  for (const body of fixture.bodies) {
+    const owner = selectedActionOrigin(required(body.absent.synsem.valence.instructionActions, "actual body Action")[0]);
+    arguments_.push({ start: body.bare.span.start, end: body.event.span.start, owner });
+    arguments_.push({ start: body.event.span.start, end: body.event.span.end, event: body.event, selectedBy: owner });
+  }
+  const factors = signedMemberFactors(fixture.context, [], starts, () => undefined, arguments_);
+  const markerProjection = required(factors.project(marker), "ordinary marker factor");
+  expect(markerSource.nativeSign).toBe(marker);
+  expect(markerSource.semantic).toBe(marker.synsem);
+  expect(nativeSourceIdentity(markerSource)).toBe(marker);
+  expect("actions" in markerSource).toBe(false);
+  expect("events" in markerSource).toBe(false);
+  expect(factors.source(markerSource)).toBe(markerProjection);
+  const firstOwner = selectedActionOrigin(required(fixture.bodies[0].absent.synsem.valence.instructionActions,
+    "first native owner")[0]);
+  expect(realizesClinicalDaughter(marker.synsem, marker.synsem, undefined, true, false)).toBe(true);
+  expect(realizesClinicalDaughter(marker.synsem, markerSource, undefined, true, false)).toBe(true);
+  expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, marker.synsem, firstOwner, false, false)).toBe(false);
+  expect(realizesClinicalDaughter(fixture.bodies[0].absent.synsem, markerSource, firstOwner, false, false)).toBe(false);
+  expect(sourceHasActionOrigin(markerSource, firstOwner)).toBe(false);
+
+  for (const arm of fixture.arms) {
+    let body = required(factory.native(arm.steps[0].left), "first actual unmarked source");
+    const prefixes: IndependentActionSource[] = [];
+    for (const step of arm.steps) {
+      body = composeFactorSource(fixture.context, factory, body, step.right);
+      prefixes.push(body);
+    }
+    const ordinary = required(UNIFY_ADJACENT.combine(fixture.context, marker, arm.root), "original leading mother");
+    const expectedI = required(markedIndependentActionConstraint(ordinary), "original marked source interface");
+    const producing = required(production.compose(fixture.context, markerI, body.producing,
+      marker.span.start, body.span.start, body.span.end), "actual leading source operation");
+    expect(producing).toStrictEqual(expectedI);
+    const source = leadingIndependentActionSource(expectedI, markerSource, body,
+      marker.span.start, body.span.start, body.span.end);
+
+    // Both oracles are actual native mothers, constructed before source
+    // materialization. Sharing their body vectors does not share their cuts.
+    const unmarked = required(factors.project(arm.root), "ordinary body factor");
+    const marked = required(factors.project(ordinary), "ordinary leading factor");
+    expect(unmarked.left).toBe(arguments_[0]);
+    expect(unmarked.right).toBe(arguments_[0]);
+    expect(marked.left).toBeUndefined();
+    expect(marked.right).toBeUndefined();
+    expect(marked).not.toBe(unmarked);
+    expect(nativeSourceIdentity(ordinary)).toBe(ordinary);
+    expect(nativeSourceIdentity(ordinary)).not.toBe(source);
+    expect(factors.source(body)).toBe(unmarked);
+    expect(factors.source(source)).toBe(marked);
+    expect(source.type).toBe("head-marker-phrase");
+    expect(source.span).toStrictEqual(ordinary.span);
+    expect(source.span.start).toBe(marker.span.start);
+    expect(source.span.start).not.toBe(body.span.start);
+    expect(source.terminal).toBe(marker.synsem.cont.instructionRelationMarkers);
+    expect(body.terminal).toBeUndefined();
+    for (const field of ["actions", "instructions", "events", "directives", "coordinations"] as const)
+      expect(source[field]).toBe(body[field]);
+    expect(source.site).toBe(body.site);
+    expect(source.siteIndices).toBe(body.siteIndices);
+
+    const events = required(ordinary.synsem.cont.eventSelections, "actual marked Events");
+    for (let i = 0; i < fixture.bodies.length; i++) {
+      const reading = fixture.bodies[i], event = events[i];
+      const owner = selectedActionOrigin(required(event.owner, "actual marked Event owner"));
+      const other = selectedActionOrigin(required(events[(i + 1) % events.length].owner, "different actual owner"));
+      const site = realizesClinicalDaughter(reading.articleSite.synsem, ordinary.synsem, owner, true, false);
+      expect(site).toBe(i === arm.owner);
+      expect(realizesClinicalDaughter(reading.articleSite.synsem, source, owner, true, false)).toBe(site);
+      expect(realizesClinicalDaughter(reading.absent.synsem, ordinary.synsem, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(reading.absent.synsem, source, owner, false, false)).toBe(true);
+      expect(realizesClinicalDaughter(reading.absent.synsem, ordinary.synsem, other, false, false)).toBe(false);
+      expect(realizesClinicalDaughter(reading.absent.synsem, source, other, false, false)).toBe(false);
+      expect(sourceHasActionOrigin(source, owner)).toBe(true);
+    }
+    expect(independentActionConstraint(ordinary)).toBeUndefined();
+    expectFactorSourceUnforced(source);
+    for (const prefix of prefixes) expectFactorSourceUnforced(prefix);
+
+    const selected = factory.materialize(source);
+    expectNativeResult(selected, ordinary);
+    expect(nativeSourceIdentity(selected)).toBe(source);
+    expect(factors.project(selected)).toBe(marked);
+    expect(markedIndependentActionConstraint(selected)).toStrictEqual(expectedI);
+    expect(independentActionConstraint(selected)).toBeUndefined();
+    expect(body.sign).toBeUndefined();
   }
 });

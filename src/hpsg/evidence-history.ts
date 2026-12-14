@@ -573,16 +573,22 @@ class RouteEvidenceIndex extends SourceEvidenceIndex<RouteOwnership> {
     return { boundaries: this.group(a.boundaries, b.boundaries) };
   }
 
-  read(sign: HpsgSign) {
-    const route = sign.synsem.head.route?.code;
-    if (!route) return;
-    const proof = source(sign).active;
-    if (!proof) return;
+  private selected(proof: Proof | undefined, route: NonNullable<HpsgEvidence["routeLexeme"]> | undefined, start: number, end: number) {
+    if (!route || !proof) return;
     const root = this.summarize(proof).boundaries;
     const code = this.codes.get(route);
     if (!root || code === undefined) return;
-    const boundary = exactGroup(root, this.left ? sign.span.end - 1 : sign.span.start);
+    const boundary = exactGroup(root, this.left ? end - 1 : start);
     return boundary && exactGroup(boundary.inner!, code);
+  }
+
+  read(sign: HpsgSign) {
+    return this.selected(source(sign).active, sign.synsem.head.route?.code,
+      sign.span.start, sign.span.end);
+  }
+
+  readHistory(history: ReturnType<typeof source>, route: NonNullable<HpsgEvidence["routeLexeme"]> | undefined, start: number, end: number) {
+    return this.selected(history.active, route, start, end);
   }
 }
 
@@ -598,6 +604,17 @@ function routeGroup(scope: object, sign: HpsgSign, left: boolean) {
 
 export function routeMembership(scope: object, sign: HpsgSign, left: boolean) {
   return routeGroup(scope, sign, left)?.tokens.id;
+}
+
+/** The native source retains the same ordered active proof and exact
+ * lexical route code. Read the existing RouteEvidenceIndex at its source
+ * boundary without manufacturing a Sign or flattening the proof. */
+export function routeHistoryMembership(scope: object, history: ReturnType<typeof source>,
+  route: NonNullable<HpsgEvidence["routeLexeme"]> | undefined, start: number, end: number, left: boolean) {
+  const plans = left ? prefixes : suffixes;
+  let index = plans.get(scope);
+  if (!index) plans.set(scope, index = new RouteEvidenceIndex(left));
+  return index.readHistory(history, route, start, end)?.tokens.id;
 }
 
 const emptyRanks: ReadonlyMap<number, number> = new Map();

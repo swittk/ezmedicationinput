@@ -1,4 +1,4 @@
-import type { IndependentActionSource } from "./unification";
+import type { NativeUnificationSource } from "./unification";
 import type { HpsgFeatureValue } from "./type-system";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgUtterance } from "./utterance-model";
@@ -1004,7 +1004,7 @@ export type HpsgMotherAcceptance = ((
    * the pure getter still decides whether the observed value changed. */
   readonly observeLive?: (current: () => unknown, target?: object, key?: unknown) => void;
   /** The same mother competition over an actual certified native source. */
-  readonly native?: (payload: IndependentActionSource) => boolean;
+  readonly native?: (payload: NativeUnificationSource) => boolean;
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
   /** Compare a licensed constituent against a previously admitted realization. */
@@ -1047,7 +1047,7 @@ export interface HpsgDaughterProjectionInputs {
  * graph retains the actual producing edge and correlated daughter proofs.
  * Payloads retain their original source, feature and evidence identities;
  * only an actual native consumer requests the final sign. */
-export interface HpsgNativePayload<TPayload extends object = IndependentActionSource> {
+export interface HpsgNativePayload<TPayload extends object = NativeUnificationSource> {
   /** Absence means this native source has no transport certificate. It is
    * not a negative grammatical fact or permission to discard the source. */
   native(sign: HpsgSign): TPayload | undefined;

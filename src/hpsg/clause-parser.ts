@@ -1,7 +1,7 @@
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { foldPhaseRow, JoinedVector, type SourceVector } from "./source-history";
-import type { IndependentActionSource } from "./unification";
+import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan, DaughterRelationIndex } from "./daughter-relation";
 import { uniqueIndependentMaximum } from "./chart";
@@ -20,7 +20,7 @@ import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomai
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
-import { guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -56,7 +56,7 @@ import { eventTimingExpressionAt } from "../event-timing-expression";
 import { doseAllocationForTargets } from "../body-site-target";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { independentActionPayload, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
+import { independentActionPayload, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsScopedHead, combineSigns, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, fixedCoordinationSource, measuredIndicationRelation } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed } from "./constructions";
 import {
   compactIntervalRule,
@@ -6084,10 +6084,11 @@ function independentSupportTime(context: HpsgClauseContext, starts: LexicalBound
       if (markers?.length !== 1 || !markers[0].implicit || markers[0].kind !== AdviceRelation.Then) return;
       first = at - 1;
     }
-    const owns = (source: HpsgSign) => {
-      const members = source.synsem.cont.utterance?.members;
+    const owns = (source: HpsgSign | HpsgSynsem) => {
+      const semantic = "synsem" in source ? source.synsem : source;
+      const members = semantic.cont.utterance?.members;
       const last = members?.[members.length - 1];
-      const s = last?.synsem ?? source.synsem;
+      const s = last?.synsem ?? semantic;
       return !last?.choice && !!s.head.method?.supportVerb && !!s.head.schedule &&
         selectedActionOwnsMethod(frame, s.head.method) && time.ownsSupport(s);
     };
@@ -13018,7 +13019,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const opening = measuredOpening(context, starts);
       if (opening) {
         context.clinicalCache.measuredOpening = opening;
-        context.clinicalCache.selectedProcedureRuns = { selected: new Map(), preserveHead: true };
+        const previous = context.clinicalCache.selectedProcedureRuns;
+        const selected = context.clinicalCache.selectedProcedureRuns = {
+          selected: new Map(), preserveHead: true,
+          writeLiveProperty: (target, key, before, after) => context.writeLiveProperty?.(target, key, before, after)
+        };
+        context.writeLiveProperty?.(context.clinicalCache, "selectedProcedureRuns", previous, selected);
       }
       const cover = requiredArgumentEnds(starts, context.limit, "first-time");
       if (cover.separateHeads && cover.ends[context.limit] !== undefined) {
@@ -16194,18 +16200,31 @@ function calendarArgumentRelation(bounds: ReadonlyMap<number, number>): HpsgDaug
  * ordinary consumer may request the resulting Sign. */
 function independentActionBoundPayload(context: HpsgClauseContext,
   ports: HpsgDaughterPorts | undefined, equations: readonly HpsgDaughterRelation[]): HpsgNativePayload {
-  const payload = independentActionPayload(context.deps, independentActionConstraint);
+  const payload = independentActionPayload(context.deps,
+    sign => independentActionConstraint(sign) ?? markedIndependentActionConstraint(sign));
+  const pendingOrigins = new WeakMap<object, WeakMap<object, number>>();
   const operation: HpsgNativePayload = {
-    native: payload.native,
-    materialize: payload.materialize,
+    native(sign) {
+      const source = payload.native(sign);
+      if (source) return source;
+      const marker = implicitThenConstraint(sign);
+      return marker ? nativeMarkerSource(sign, marker) : undefined;
+    },
+    materialize(source) {
+      return "actions" in source ? payload.materialize(source) : source.nativeSign;
+    },
     term(source, relation, left) {
       if (source.nativeSign) return left ? relation.left(source.nativeSign) : relation.right(source.nativeSign);
       if (!relation.sourceTerm) throw new Error("The original daughter equation is missing its Action source observation");
       return relation.sourceTerm(source, left);
     },
     compose(producing, left, right, start, split, end, accept) {
+      if (!("actions" in right))
+        throw new TypeError("The declared Action operation requires its actual right Action source");
+      const leftActions = "actions" in left ? left : undefined;
+      const leftMarker = "actions" in left ? undefined : left;
       const rightSign = right.nativeSign, leftSign = left.nativeSign;
-      if (!rightSign) throw new Error("An independent Action continuation must retain its original marked daughter");
+      const leftOperand = leftActions ?? leftMarker!.nativeSign;
       const cache = context.clinicalCache;
       const crossing = cache.crossesSelectedTime;
       if (crossing) {
@@ -16214,9 +16233,9 @@ function independentActionBoundPayload(context: HpsgClauseContext,
       }
       const proof = closedCoordinations.get(context);
       const cutPlan = proof?.membership.directiveBody ? undefined : proof;
-      if (cutPlan && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) &&
-          right.actions.length === 1 && redundantSignedRightSource(left.actions.length,
-            left.lastAction, right.firstAction, right.incoming!, right.firstToken.sourceStart, cutPlan.membership)) return;
+      if (cutPlan && leftActions && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) &&
+          right.actions.length === 1 && redundantSignedRightSource(leftActions.actions.length,
+            leftActions.lastAction, right.firstAction, right.incoming!, right.firstToken.sourceStart, cutPlan.membership)) return;
       if (cutPlan && left.span.start && cutPlan.targets[left.span.start] < right.span.end &&
           cutPlan.cuts[right.span.end] > cutPlan.cuts[left.span.start] + 1) return;
       const opening = cache.measuredOpening;
@@ -16231,15 +16250,26 @@ function independentActionBoundPayload(context: HpsgClauseContext,
         const pending = !extent || right.span.end < extent.end ? successor.origin :
           extent.cadence && right.span.end >= extent.cadence.start && right.span.end < extent.cadence.end
             ? extent.cadence.origin : undefined;
-        if (pending) for (const head of selectedDirectiveClosure(rightSign).heads)
-          if (selectedActionOrigin(head.frame) === pending) return;
+        if (pending) {
+          if (rightSign) {
+            for (const head of selectedDirectiveClosure(rightSign).heads)
+              if (selectedActionOrigin(head.frame) === pending) return;
+          } else {
+            // These actual source directives retain every selected native head.
+            // Reuse each immutable prefix for the same original pending origin.
+            let rows = pendingOrigins.get(pending);
+            if (!rows) pendingOrigins.set(pending, rows = new WeakMap());
+            if (foldPhaseRow(right.directives, rows,
+              (found, directive) => found || (selectedActionOrigin(directive.frame) === pending ? 1 : 0))) return;
+          }
+        }
       }
-      accept?.observeLive?.(() => cache.boundTemporalFragments?.has(rightSign) === true);
-      if (right.type === "site-sign")
+      accept?.observeLive?.(() => !!rightSign && cache.boundTemporalFragments?.has(rightSign) === true);
+      if (rightSign && right.type === "site-sign")
         accept?.observeLive?.(() => cache.localProcedureSites?.has(rightSign) === true);
       if (leftSign && leftDependentProcedure(context, leftSign, accept?.observeLive) ||
-          cache.boundTemporalFragments?.has(rightSign) ||
-          right.type === "site-sign" && cache.localProcedureSites?.has(rightSign)) return;
+          rightSign && (cache.boundTemporalFragments?.has(rightSign) ||
+          right.type === "site-sign" && cache.localProcedureSites?.has(rightSign))) return;
       if (leftSign?.type === "site-sign" && cache.preparationDestinations?.has(leftSign) &&
           right.type !== "connector-sign") return;
       // All writers of the two dependency sets require a native empty or
@@ -16251,23 +16281,34 @@ function independentActionBoundPayload(context: HpsgClauseContext,
       accept?.observeLive?.(() => {
         const current = cache.selectedProcedureRuns;
         return current && (!current.accept || current.accept === accept) ? current : undefined;
-      });
+      }, cache, "selectedProcedureRuns");
       let selected = cache.selectedProcedureRuns;
       if (selected) {
-        if (!selected.accept) selected.accept = accept;
-        if (!accept || selected.accept !== accept)
+        const current = selected;
+        accept?.observeLive?.(() => {
+          const current = cache.selectedProcedureRuns;
+          return current && (!current.accept || current.accept === accept) ? current : undefined;
+        }, current, "accept");
+        if (!selected.accept) {
+          const previous = selected.accept;
+          selected.accept = accept;
+          context.writeLiveProperty?.(selected, "accept", previous, accept);
+        }
+        if (!accept || selected.accept !== accept) {
+          const previous = selected;
           selected = cache.selectedProcedureRuns = undefined;
-        else if (admittedSelectedProcedure(selected, left, right)) return;
+          context.writeLiveProperty?.(cache, "selectedProcedureRuns", previous, undefined);
+        } else if (admittedSelectedProcedure(selected, leftOperand, right)) return;
       }
       accept?.observeLive?.(() => {
         const current = cache.procedureSpans;
-        return current?.accept === accept && !!leftSign && current?.offered?.get(leftSign)?.has(rightSign) === true;
+        return current?.accept === accept && !!leftSign && !!rightSign && current?.offered?.get(leftSign)?.has(rightSign) === true;
       });
       accept?.observeLive?.(() => {
         const current = cache.procedureSpans;
         return current?.accept === accept && current?.pending !== undefined;
       });
-      if (leftSign && (table?.offered?.get(leftSign)?.has(rightSign) ||
+      if (leftSign && rightSign && (table?.offered?.get(leftSign)?.has(rightSign) ||
           table?.pending && deferProcedurePair(table, leftSign, rightSign))) return;
       accept?.observeLive?.(() => {
         const current = cache.procedureSpans;
@@ -16278,7 +16319,7 @@ function independentActionBoundPayload(context: HpsgClauseContext,
         return current && current.accept === accept ? current.admitted.get(key)?.length : undefined;
       });
       const spans = table?.admitted.get(key);
-      if (table && spans && leftSign) {
+      if (table && spans && leftSign && rightSign) {
         const a = procedureRun(table, leftSign);
         if (a && (!a.tail || table.shareQualifiedEdges)) {
           const b = procedureRun(table, rightSign);
@@ -16289,12 +16330,18 @@ function independentActionBoundPayload(context: HpsgClauseContext,
       // completeSourceLimit changes only open PRN, prepared Amount, or
       // relative Schedule values. This declared source has none of them;
       // closedActionProgramHead changes only negative or Method ownership.
-      const result = payload.compose(producing, left, right, start, split, end);
+      // A leading marker has no Action governor. Its constructed body retains
+      // coordination rows, which the original procedureRun excludes. The live
+      // selected-procedure equation above and publication below still apply.
+      const result = leftMarker
+        ? leadingIndependentActionSource(producing as MarkedIndependentActionConstraint,
+            leftMarker, right, start, split, end)
+        : payload.compose(producing, leftActions!, right, start, split, end);
       if (accept) {
         if (!accept.native) throw new Error("The original Work acceptance has no Action source observation");
         if (!accept.native(result)) return;
       }
-      if (selected) recordSelectedProcedure(selected, left, right, result);
+      if (selected) recordSelectedProcedure(selected, leftOperand, right, result);
       // recordLocalArguments can write only an explicit prior relation, a
       // Before/After marker, or an unowned Event. None occurs on this source.
       return result;
@@ -16356,7 +16403,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       }) ?? empty;
     }
     return unificationDaughterPorts(context.deps, !!context.options?.routeMap, Object.assign(observe, {
-      native(payload: IndependentActionSource, left: boolean) {
+      native(payload: NativeUnificationSource, left: boolean) {
+        if (!("actions" in payload)) return observe(payload.nativeSign, left);
         if (payload.nativeSign) return observe(payload.nativeSign, left);
         let ports: SourceVector<number> = empty;
         function append(values: SourceVector<number>): void {
@@ -16421,9 +16469,9 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       return null;
     },
     constructedRoles(_context, producer) {
-      // Every successful AND equation consumes its incoming marker. A
-      // constructed result cannot be the marked right operand of this rule.
-      if (producer === UNIFY_ADJACENT.restricted) return { left: 1, right: 0 };
+      // Coordination consumes its incoming marker and can receive an actual
+      // leading implicit marker. The exact interface keeps those roles separate.
+      if (producer === UNIFY_ADJACENT.restricted) return { left: 1, right: 2 };
       // The one non-Utterance result mode belongs to the actual native seed,
       // so every constructed result of this bound producer is excluded.
       if (producer === UTTERANCE_RULE.restricted) return { left: 0, right: 0 };
@@ -16449,14 +16497,17 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       (choice.motherType === "clause-sign" || choice.motherType === "head-marker-phrase") &&
       paths.dominated(left, right, choice.motherType, true);
   }, {
-    native(context: HpsgClauseContext, left: IndependentActionSource, right: IndependentActionSource,
+    native(context: HpsgClauseContext, left: NativeUnificationSource, right: NativeUnificationSource,
       accept: HpsgMotherAcceptance) {
+      if (left.nativeSign && right.nativeSign)
+        return UNIFY_ADJACENT.dominated!.call(UNIFY_ADJACENT, context, left.nativeSign, right.nativeSign, accept);
       accept.observeLive?.(() => {
         const active = context.clinicalCache.scheduleConstituents;
         return active?.accept === accept && active.occupied(left.span.start, right.span.end);
       });
-      // This actual producing equation selects coordinate-actions. The
-      // original temporal domination rule accepts only operation unify.
+      // A retained Action source has nonempty instructionActions. Both
+      // original schedule path predicates exclude that valence field, so
+      // neither coordination nor its leading marker can be dominated here.
       return false;
     }
   }),
@@ -16529,11 +16580,15 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     // Use the same ordered daughter proof wherever distinct lexical
     // heads can meet. A changed selection is an indivisible new operand.
     // Nonlocal guards and transfers keep their original obligations.
-    if (!context.clinicalCache.measuredOpening && (separateHeads || local || guard || transfer))
-      context.clinicalCache.selectedProcedureRuns = {
+    if (!context.clinicalCache.measuredOpening && (separateHeads || local || guard || transfer)) {
+      const previous = context.clinicalCache.selectedProcedureRuns;
+      const selected = context.clinicalCache.selectedProcedureRuns = {
         selected: new Map(), terminalSites: !guard && transfer,
-        preserveHead: !(local || guard || transfer)
+        preserveHead: !(local || guard || transfer),
+        writeLiveProperty: (target, key, before, after) => context.writeLiveProperty?.(target, key, before, after)
       };
+      context.writeLiveProperty?.(context.clinicalCache, "selectedProcedureRuns", previous, selected);
+    }
     const interior = !guard && procedureInteriors(context, byStart);
     if (interior) context.clinicalCache.procedureInterior = interior;
     const cadence = !guard && scheduledSuccessor(context, byStart);
@@ -16604,7 +16659,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter,
     source(value) {
-      const source = value as IndependentActionSource;
+      const source = value as NativeUnificationSource;
+      if (!("actions" in source)) return unifyAdjacentDaughter(source.nativeSign);
       return source.nativeSign ? unifyAdjacentDaughter(source.nativeSign)
         : generalConstructionDaughter(source) && generalEventOperandClosed(source);
     }
@@ -16704,13 +16760,24 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     acceptMother?.observeLive?.(() => {
       const current = context.clinicalCache.selectedProcedureRuns;
       return current && (!current.accept || current.accept === acceptMother) ? current : undefined;
-    });
+    }, context.clinicalCache, "selectedProcedureRuns");
     let selected = context.clinicalCache.selectedProcedureRuns;
     if (selected) {
-      if (!selected.accept) selected.accept = acceptMother;
-      if (!acceptMother || selected.accept !== acceptMother)
+      const current = selected;
+      acceptMother?.observeLive?.(() => {
+        const current = context.clinicalCache.selectedProcedureRuns;
+        return current && (!current.accept || current.accept === acceptMother) ? current : undefined;
+      }, current, "accept");
+      if (!selected.accept) {
+        const previous = selected.accept;
+        selected.accept = acceptMother;
+        context.writeLiveProperty?.(selected, "accept", previous, acceptMother);
+      }
+      if (!acceptMother || selected.accept !== acceptMother) {
+        const previous = selected;
         selected = context.clinicalCache.selectedProcedureRuns = undefined;
-      else if (admittedSelectedProcedure(selected, left, right)) return undefined;
+        context.writeLiveProperty?.(context.clinicalCache, "selectedProcedureRuns", previous, undefined);
+      } else if (admittedSelectedProcedure(selected, left, right)) return undefined;
     }
     acceptMother?.observeLive?.(() => {
       const current = context.clinicalCache.procedureSpans;
@@ -16811,7 +16878,11 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   if (context.clinicalCache.accompanimentCounts) context.clinicalCache.accompanimentCounts = undefined;
   if (context.clinicalCache.procedureSpans) context.clinicalCache.procedureSpans = undefined;
   if (context.clinicalCache.procedureInterior) context.clinicalCache.procedureInterior = undefined;
-  if (context.clinicalCache.selectedProcedureRuns) context.clinicalCache.selectedProcedureRuns = undefined;
+  if (context.clinicalCache.selectedProcedureRuns) {
+    const previous = context.clinicalCache.selectedProcedureRuns;
+    context.clinicalCache.selectedProcedureRuns = undefined;
+    context.writeLiveProperty?.(context.clinicalCache, "selectedProcedureRuns", previous, undefined);
+  }
   if (context.clinicalCache.localProcedureArguments) context.clinicalCache.localProcedureArguments = undefined;
   if (context.clinicalCache.temporalEndpoints) context.clinicalCache.temporalEndpoints = undefined;
   if (context.clinicalCache.closedProcedureCover) context.clinicalCache.closedProcedureCover = undefined;

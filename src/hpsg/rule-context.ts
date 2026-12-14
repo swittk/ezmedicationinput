@@ -1,4 +1,4 @@
-import type { IndependentActionSource } from "./unification";
+import type { NativeUnificationSource } from "./unification";
 import { clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter, elapsedDurationInUnit, type ClinicalDurationMatch } from "./lexical-classes";
 import { selectedActionValenceAt } from "./procedural-context";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, type IntrinsicConditionMarker } from "./constructions";
@@ -101,7 +101,7 @@ type ChartGuard = ((left: HpsgSign, right: HpsgSign,
   observe?: (current: () => unknown) => void) => boolean) & {
   readonly sources?: readonly (readonly { readonly sign?: HpsgSign }[])[];
   /** Same live guard on the original closed Action source representation. */
-  native?(left: IndependentActionSource, right: IndependentActionSource,
+  native?(left: NativeUnificationSource, right: NativeUnificationSource,
     observe?: (current: () => unknown) => void): boolean;
 };
 

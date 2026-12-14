@@ -1,6 +1,6 @@
 import { containingRanges } from "./source-ranges";
 import { nativeSourceIdentity } from "./source-history";
-import type { IndependentActionSource } from "./unification";
+import type { NativeUnificationSource } from "./unification";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
 import { orderedIntervals } from "./closed-native-product";
 import type { EventOffsetQuantity } from "./event-lexicon";
@@ -15,8 +15,8 @@ import { equalEventComplement } from "./native-relation-admission";
 
 export type ActivityPair = { right: AdviceFrame; event: TextRange; marker: TextRange };
 
-type ActualMeaning = HpsgSynsem | IndependentActionSource;
-type ActualSource = HpsgSign | IndependentActionSource;
+type ActualMeaning = HpsgSynsem | NativeUnificationSource;
+type ActualSource = HpsgSign | NativeUnificationSource;
 
 /** A materialized source and its actual Sign name the same original witness. */
 function sameSource(value: ActualSource, sign: HpsgSign | undefined): boolean {
@@ -28,11 +28,13 @@ function sameSource(value: ActualSource, sign: HpsgSign | undefined): boolean {
 // Site, overt conjunct and Event source on that same signed member.
 export function conjunctEvent(s: ActualMeaning, owner: AdviceFrame, start: number, end: number,
   pair?: ActivityPair, alternative?: { right: AdviceFrame; marker: TextRange }): boolean {
-  // Only this constructed independent-Action source has the V9 certificate:
-  // every retained Event has its current Action owner. Native wrappers retain
-  // the complete original observation, including unowned Events.
-  if ("producing" in s)
-    return s.nativeSign ? conjunctEvent(s.nativeSign.synsem, owner, start, end, pair, alternative) : false;
+  if ("producing" in s) {
+    if (s.nativeSign) return conjunctEvent(s.nativeSign.synsem, owner, start, end, pair, alternative);
+    if ("semantic" in s) return conjunctEvent(s.semantic, owner, start, end, pair, alternative);
+    // The independent Action source and its marked transport retain the V9
+    // certificate: every Event has its current Action owner.
+    return false;
+  }
   const site = s.valence.site?.actionOwner, binding = s.head.dose?.actionBinding;
   if (!site || selectedActionOrigin(site) !== owner) return false;
   const joined = s.valence.instructionCoordinations?.some(link => {
@@ -159,7 +161,10 @@ function referencedActions(root: HpsgSynsem) {
 }
 
 function realizes(dep: SignedMemberDependency, actual: ActualMeaning, timePosition?: number): boolean {
-  if ("producing" in actual && actual.nativeSign) return realizes(dep, actual.nativeSign.synsem, timePosition);
+  if ("producing" in actual) {
+    if (actual.nativeSign) return realizes(dep, actual.nativeSign.synsem, timePosition);
+    if ("semantic" in actual) return realizes(dep, actual.semantic, timePosition);
+  }
   const source = "producing" in actual ? actual : undefined;
   const synsem = "producing" in actual ? undefined : actual;
   const { input, course } = dep;
@@ -254,7 +259,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
   observed: readonly ClinicalMemberInput[], starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
   courseAt: (start: number) => HpsgSign | undefined,
   prefix?: readonly SignedArgumentSpan[],
-  independentTime?: (after: number) => { first: number; owns(s: HpsgSign): boolean } | undefined): SignedMemberFactors {
+  independentTime?: (after: number) => { first: number; owns(s: HpsgSign | HpsgSynsem): boolean } | undefined): SignedMemberFactors {
   const prepared = new Map<ClinicalMemberInput, HpsgSign>();
   let extended: ClinicalMemberInput[] | undefined;
   for (let i = 0; i < observed.length; i++) {
@@ -831,6 +836,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
   function bears(s: ActualMeaning, arg: SignedArgumentSpan): boolean {
     if ("producing" in s) {
       if (s.nativeSign) return bears(s.nativeSign.synsem, arg);
+      if ("semantic" in s) return bears(s.semantic, arg);
       // V9 retains only positive Actions. The remaining predicates use the
       // same exact Event/owner index for every dependency at this source.
       if (arg.slots) return false;
@@ -852,8 +858,9 @@ export function signedMemberFactors(context: HpsgClauseContext,
     const incoming = arg.incoming?.span.start;
     if (s.span.end !== arg.end || incoming === undefined ||
         s.span.start && s.span.start !== incoming && s.span.start !== arg.start) return false;
-    const frames = "synsem" in s ? s.synsem.valence.instructionActions : undefined;
-    const frame = "synsem" in s ? frames && frames[frames.length - 1] : s.lastAction;
+    const meaning = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : s;
+    const frames = "producing" in meaning ? undefined : meaning.valence.instructionActions;
+    const frame = "producing" in meaning ? meaning.lastAction : frames && frames[frames.length - 1];
     return !!frame && selectedActionOrigin(frame) === arg.owner;
   }
 
@@ -861,13 +868,14 @@ export function signedMemberFactors(context: HpsgClauseContext,
   // Inspect only the incident member. An interior prefix was checked at
   // its own join, and is revalidated at final selection.
   function fulfilled(s: ActualSource, dep: SignedMemberDependency, first: boolean) {
-    const synsem = "synsem" in s ? s.synsem : undefined;
-    const u = synsem?.cont.utterance;
-    const actual = u ? u.members[first ? 0 : u.members.length - 1]?.synsem : synsem ?? (s as IndependentActionSource);
+    const meaning = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : s;
+    const u = "producing" in meaning ? undefined : meaning.cont.utterance;
+    const actual = u ? u.members[first ? 0 : u.members.length - 1]?.synsem : meaning;
     return !!actual && realizes(dep, actual);
   }
   function pending(s: ActualSource, dep: SignedMemberDependency) {
-    const p = "synsem" in s ? s.synsem.cont.utterance?.pending : undefined;
+    const synsem = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : undefined;
+    const p = synsem?.cont.utterance?.pending;
     const span = dep.mark!.span;
     return p && p.kind === dep.kind && !p.condition &&
       p.sourceRange.start === context.tokens[span.start].sourceStart &&
@@ -880,6 +888,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
   function selectedReference(s: ActualMeaning, dep: SignedMemberDependency): boolean {
     if ("producing" in s) {
       if (s.nativeSign) return selectedReference(s.nativeSign.synsem, dep);
+      if ("semantic" in s) return selectedReference(s.semantic, dep);
       return sourceEventMatches(s, dep.start, dep.end, event =>
         event.daughters.some(d => d.nominal?.action && selectedActionOrigin(d.nominal.action) === dep.owner));
     }
@@ -913,8 +922,8 @@ export function signedMemberFactors(context: HpsgClauseContext,
     const identity = nativeSourceIdentity(s);
     const known = positions.get(identity);
     if (known) return known;
-    const source = "synsem" in s ? undefined : s;
-    const synsem = "synsem" in s ? s.synsem : undefined;
+    const source = "synsem" in s || "semantic" in s ? undefined : s;
+    const synsem = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : undefined;
     const actual = source ?? synsem!;
     const actions = source ? source.actions : synsem!.valence.instructionActions;
     const site = source ? source.site : synsem!.valence.site;
@@ -963,7 +972,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
     // Reuse the independent Method's terminal Time and Warning
     // obligations. Selection checks the resulting member again.
     if (support) {
-      if (start === last.end && (end !== context.limit || (!("synsem" in s) || !support.owns(s)))) right = last;
+      if (start === last.end && (end !== context.limit || !synsem || !support.owns(synsem))) right = last;
       if (end === last.end && start) left = last;
       if (start < last.end && end > last.end) left = right = last;
     }
@@ -1460,6 +1469,6 @@ export function signedMemberFactors(context: HpsgClauseContext,
       return true;
     },
     project,
-    source(payload) { return project(payload as IndependentActionSource); },
+    source(payload) { return project(payload as NativeUnificationSource); },
     conflict, missing: root => scan(root), unmet(root, visit) { scan(root, visit); } };
 }

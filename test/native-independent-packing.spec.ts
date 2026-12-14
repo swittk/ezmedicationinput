@@ -1,7 +1,7 @@
 import "../src/index";
 import { expect, it } from "vitest";
-import { NativePacking, NativePortIndex, equalSynsemMeaning } from "../src/hpsg/native-relation-admission";
-import { independentActionPayload, type IndependentActionSource } from "../src/hpsg/unification";
+import { NativePacking, NativePortIndex, equalSynsemMeaning, nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
+import { independentActionPayload, unificationDaughterPorts, type IndependentActionSource } from "../src/hpsg/unification";
 import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { JoinedVector } from "../src/hpsg/source-history";
@@ -17,7 +17,7 @@ function unforced(source: IndependentActionSource) {
   expect(source.sign).toBeUndefined();
   for (const field of vectors) {
     const vector = source[field];
-    if (vector instanceof JoinedVector) expect(vector.values).toBeUndefined();
+    if (vector instanceof JoinedVector) expect(vector.values, field).toBeUndefined();
   }
 }
 
@@ -26,6 +26,10 @@ it("uses the same exact packing and port namespace for retained sources and actu
   const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
   const production = required(UNIFY_ADJACENT.restricted);
   const packing = new NativePacking(), ports = new NativePortIndex();
+  const directPorts = nativeDaughterPorts();
+  const reverseDirectPorts = nativeDaughterPorts();
+  const daughterPorts = unificationDaughterPorts(fixture.context.deps, false);
+  const reverseDaughterPorts = unificationDaughterPorts(fixture.context.deps, false);
   const roots: IndependentActionSource[] = [];
   for (const arm of fixture.arms) {
     let left = required(factory.native(arm.steps[0].left));
@@ -48,7 +52,31 @@ it("uses the same exact packing and port namespace for retained sources and actu
         .toBe(packing.typedHash(actual.type, actual, packing.packingHash(actual.synsem)));
       expect(ports.intern([{ kind: "synsem", synsem: source }]))
         .toBe(ports.intern([{ kind: "synsem", synsem: actual.synsem }]));
+      const directSourceLeft = directPorts.source!(source, true);
       unforced(source);
+      const directActualLeft = directPorts.left(actual);
+      unforced(source);
+      expect(directSourceLeft).toBe(directActualLeft);
+      const sourceLeft = daughterPorts.source!(source, true);
+      unforced(source);
+      const actualLeft = daughterPorts.left(actual);
+      unforced(source);
+      expect(sourceLeft).toBe(actualLeft);
+      const sourceRight = daughterPorts.source!(source, false);
+      unforced(source);
+      const actualRight = daughterPorts.right(actual);
+      unforced(source);
+      expect(sourceRight).toBe(actualRight);
+      const reverseDirectActual = reverseDirectPorts.left(actual);
+      unforced(source);
+      const reverseDirectSource = reverseDirectPorts.source!(source, true);
+      unforced(source);
+      expect(reverseDirectSource).toBe(reverseDirectActual);
+      const reverseActual = reverseDaughterPorts.left(actual);
+      unforced(source);
+      const reverseSource = reverseDaughterPorts.source!(source, true);
+      unforced(source);
+      expect(reverseSource).toBe(reverseActual);
       left = source;
     }
     roots.push(left);

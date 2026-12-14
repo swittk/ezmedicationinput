@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { compileDaughterPlan, DaughterRelationIndex, overlapKeys, retireDaughter } from "../src/hpsg/daughter-relation";
 import { NativePortIndex, nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
-import { JoinedVector, phaseArray } from "../src/hpsg/source-history";
+import { JoinedCoverage, JoinedVector, phaseArray } from "../src/hpsg/source-history";
 import { hashStructuredValue } from "../src/stable-structure";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { featureNode } from "../src/hpsg/type-system";
@@ -503,4 +503,185 @@ it("retains numeric source value equality in the original meaning and variant pa
   expect(index.lookup(reading(2, [10, 150]))).toBe(second);
   expect(index.lookup(reading(1, [78, 0]))).toBe(collision);
   expect(index.lookup(reading(3, [10, 150]))).toBeUndefined();
+});
+
+
+it("bounds numeric source value hash and exact equality reads across retained prefixes", () => {
+  function observe(n: number, longFirst: boolean) {
+    const left = [new JoinedVector<number>([], [])], right = [new JoinedVector<number>([], [])];
+    const leaves: number[][] = [];
+    for (let i = 0; i < n; i++) {
+      const value = (i * 7) % 13, a = [value], b = [value];
+      leaves.push(a, b);
+      left.push(new JoinedVector(left[i], a));
+      right.push(new JoinedVector(right[i], b));
+    }
+    // Both independent source chains already exist. Their constructors read
+    // lengths; only the original index's scalar observations are counted here.
+    let reads = 0;
+    const restore: { leaf: number[]; descriptor: PropertyDescriptor }[] = [];
+    try {
+      for (const leaf of leaves) {
+        const descriptor = Object.getOwnPropertyDescriptor(leaf, "0")!;
+        expect("value" in descriptor).toBe(true);
+        const value: number = descriptor.value;
+        restore.push({ leaf, descriptor });
+        Object.defineProperty(leaf, "0", { configurable: true, enumerable: descriptor.enumerable,
+          get() { reads++; return value; } });
+      }
+      const index = new NativePortIndex(), first = longFirst ? n / 2 : 1;
+      let priorWidth = 0;
+      for (let width = first; width <= n; width++) {
+        const before = reads;
+        const state = index.intern(numericPort(numericExtra(left[width])));
+        expect(index.intern(numericPort(numericExtra(right[width])))).toBe(state);
+        expect(index.lookup(numericPort(numericExtra(left[width])))).toBe(state);
+        expect(index.lookup(numericPort(numericExtra(right[width])))).toBe(state);
+        // Hash both new suffixes and compare their exact numbers. A fresh
+        // scan of an earlier prefix on every extension exceeds this budget.
+        expect(reads - before).toBeLessThanOrEqual(6 * (width - priorWidth));
+        priorWidth = width;
+        if (longFirst && width === first) {
+          const retained = reads;
+          for (let earlier = 1; earlier < first; earlier++) {
+            const original = index.intern(numericPort(numericExtra(left[earlier])));
+            expect(index.intern(numericPort(numericExtra(right[earlier])))).toBe(original);
+          }
+          // The initial long-root proof retained the actual prefix rows and
+          // exact pairs; observing those shorter cuts needs no scalar reread.
+          expect(reads).toBe(retained);
+        }
+      }
+      for (const chain of [left, right]) for (const source of chain)
+        expect(source.values).toBeUndefined();
+      expect(reads).toBeLessThanOrEqual(6 * n);
+      return reads;
+    } finally {
+      for (const { leaf, descriptor } of restore) Object.defineProperty(leaf, "0", descriptor);
+    }
+  }
+  for (const longFirst of [false, true]) {
+    const small = observe(32, longFirst), large = observe(64, longFirst);
+    expect(small).toBeGreaterThan(0);
+    expect(large).toBeGreaterThan(small);
+    expect(large).toBeLessThanOrEqual(small * 2 + 12);
+  }
+});
+
+it("observes published numeric coverage values after overlap or nonascending input", () => {
+  const cases = [
+    { left: [0, 1], right: [1, 2], values: [0, 1, 2] },
+    { left: [3, 1], right: [1, 2], values: [3, 1, 2] },
+    { left: [4, 2], right: [1, 3], values: [4, 2, 1, 3] },
+    { left: [2, 2, 0], right: [0, 1, 1], values: [2, 0, 1] },
+    { left: [2, 2, 2], right: [2], values: [2] }
+  ];
+  for (const sourceFirst of [false, true]) for (const item of cases) {
+    const left = item.left.slice(), right = item.right.slice();
+    const coverage = new JoinedCoverage(left, right), published = coverage.values;
+    expect(coverage.disjoint).toBe(false);
+    expect(published).toEqual(item.values);
+    expect(coverage.length).toBe(item.values.length);
+    const index = new NativePortIndex();
+    const dense = numericPort(numericExtra(item.values.slice()));
+    const source = numericPort(numericExtra(coverage));
+    const first = index.intern(sourceFirst ? source : dense);
+    expect(index.intern(sourceFirst ? dense : source)).toBe(first);
+    expect(index.lookup(numericPort(numericExtra(coverage)))).toBe(first);
+    expect(index.lookup(numericPort(numericExtra(item.values.slice())))).toBe(first);
+    if (item.values.length !== left.length + right.length)
+      expect(index.intern(numericPort(numericExtra(left.concat(right))))).not.toBe(first);
+    expect(coverage.left).toBe(left);
+    expect(coverage.right).toBe(right);
+    expect(coverage.values).toBe(published);
+  }
+});
+
+it("retains unforced numeric parents around an already published coverage row", () => {
+  for (const childFirst of [false, true]) {
+    const index = new NativePortIndex();
+    const coverage = new JoinedCoverage([2, 3], [3, 4]), published = coverage.values;
+    const after = new JoinedCoverage(coverage, [5, 6]);
+    const before = new JoinedCoverage([0, 1], coverage);
+    const repeated = new JoinedVector(coverage, coverage);
+    expect(after.disjoint).toBe(true);
+    expect(before.disjoint).toBe(true);
+    if (childFirst) index.intern(numericPort(numericExtra(coverage)));
+    expect(index.intern(numericPort(numericExtra(after))))
+      .toBe(index.intern(numericPort(numericExtra([2, 3, 4, 5, 6]))));
+    expect(index.intern(numericPort(numericExtra(before))))
+      .toBe(index.intern(numericPort(numericExtra([0, 1, 2, 3, 4]))));
+    expect(index.intern(numericPort(numericExtra(repeated))))
+      .toBe(index.intern(numericPort(numericExtra([2, 3, 4, 2, 3, 4]))));
+    expect(index.intern(numericPort(numericExtra(coverage))))
+      .toBe(index.intern(numericPort(numericExtra([2, 3, 4]))));
+    expect(coverage.values).toBe(published);
+    expect(after.values).toBeUndefined();
+    expect(before.values).toBeUndefined();
+    expect(repeated.values).toBeUndefined();
+  }
+});
+
+it("preserves published coverage phase-array aliases without changing raw child rows", () => {
+  for (const sourceFirst of [false, true]) {
+    const rawLeft = [1, 1], coverage = new JoinedCoverage(rawLeft, [2]);
+    const published = coverage.values, alias = phaseArray(coverage);
+    expect(alias).toBe(published);
+    expect(alias).toEqual([1, 2]);
+    const publishedParent = new JoinedVector(coverage, [3]);
+    const parentAlias = phaseArray(publishedParent);
+    const retained = new JoinedVector(publishedParent, [4]);
+    const index = new NativePortIndex();
+    // Observe the actual phaseArray alias before its published source
+    // rows have been seen. Its numeric fold must stop at coverage.values.
+    const independent = numericSource([1, 2, 3]);
+    const ordinaryAlias = numericPort(numericExtra(parentAlias));
+    const retainedAlias = numericPort(numericExtra(independent));
+    const aliasState = index.intern(sourceFirst ? retainedAlias : ordinaryAlias);
+    expect(index.intern(sourceFirst ? ordinaryAlias : retainedAlias)).toBe(aliasState);
+    // The published [1,2] row must not seed the raw [1,1] child cache.
+    const raw = new JoinedVector<number>(rawLeft, []);
+    expect(index.intern(numericPort(numericExtra(raw))))
+      .toBe(index.intern(numericPort(numericExtra([1, 1]))));
+    const source = numericPort(numericExtra(retained));
+    const dense = numericPort(numericExtra([1, 2, 3, 4]));
+    const first = index.intern(sourceFirst ? source : dense);
+    expect(index.intern(sourceFirst ? dense : source)).toBe(first);
+    expect(index.intern(numericPort(numericExtra(coverage))))
+      .toBe(index.intern(numericPort(numericExtra(alias))));
+    expect(index.intern(numericPort(numericExtra(publishedParent))))
+      .toBe(index.intern(numericPort(numericExtra(parentAlias))));
+    expect(index.intern(numericPort(numericExtra(raw))))
+      .not.toBe(index.intern(numericPort(numericExtra(coverage))));
+    expect(rawLeft).toEqual([1, 1]);
+    expect(coverage.values).toBe(published);
+    expect(publishedParent.values).toBe(parentAlias);
+    expect(retained.values).toBeUndefined();
+    expect(independent.values).toBeUndefined();
+    expect(raw.values).toBeUndefined();
+  }
+});
+
+it("uses published numeric coverage identity and original NaN and zero value semantics", () => {
+  for (const sourceFirst of [false, true]) {
+    const index = new NativePortIndex();
+    const coverage = new JoinedCoverage([NaN, NaN], [NaN, 1]);
+    const alias = phaseArray(coverage);
+    expect(alias).toEqual([NaN, 1]);
+    const source = numericPort(numericExtra(coverage)), ordinary = numericPort(numericExtra(alias));
+    const first = index.intern(sourceFirst ? source : ordinary);
+    expect(index.intern(sourceFirst ? ordinary : source)).toBe(first);
+    expect(index.intern(numericPort(numericExtra([NaN, 1])))).not.toBe(first);
+    const left = new JoinedVector(coverage, [2]), right = new JoinedVector(coverage, [2]);
+    expect(index.intern(numericPort(numericExtra(left))))
+      .not.toBe(index.intern(numericPort(numericExtra(right))));
+    expect(left.values).toBeUndefined();
+    expect(right.values).toBeUndefined();
+    const zero = new JoinedCoverage([-0], [0]);
+    const publishedZero = phaseArray(zero);
+    expect(publishedZero).toHaveLength(1);
+    expect(Object.is(publishedZero[0], 0)).toBe(true);
+    expect(index.intern(numericPort(numericExtra(zero))))
+      .toBe(index.intern(numericPort(numericExtra([-0]))));
+  }
 });

@@ -860,3 +860,31 @@ it.each([false, true])("continues an ordinary source with its batch sibling and 
   expect(made).toHaveLength(2 * width);
   for (const value of received) expect(made).toContain(value);
 });
+
+
+it("closes the original ordinary source before synchronous priming continues", () => {
+  const f = ordinarySourceFixture(4);
+  const first = f.request(0), second = f.request(1);
+  const built: HpsgSign[] = [];
+  const builder = f.forest.ordinary([first, second], (_request, value) => built.push(value));
+  while (builder.take()) { /* build the registered original sources */ }
+  builder.close();
+  expect(built).toHaveLength(3);
+
+  // This existing ordinary consumer receives a new original head after its
+  // registration. Its first original source value closes that same consumer.
+  const requests: ForestOrdinaryRequest<object>[] = [];
+  const values: HpsgSign[] = [];
+  const reader = f.forest.ordinary(requests, (_request, value) => {
+    values.push(value);
+    reader.close();
+  });
+  requests.push(first, second);
+  const before = f.forest.stats.sourceReceiverAttempts;
+  expect(reader.peek()).toBeUndefined();
+  expect(values).toEqual([built[0]]);
+  expect(values[0]).toBe(built[0]);
+  expect(f.forest.stats.sourceReceiverAttempts - before).toBe(1);
+  expect(reader.take()).toBe(false);
+  expect(f.forest.stats.sourceReceiverAttempts - before).toBe(1);
+});

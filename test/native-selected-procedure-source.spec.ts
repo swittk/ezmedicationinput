@@ -20,11 +20,19 @@ const production = required(UNIFY_ADJACENT.restricted);
 
 function observedTable(preserveHead: boolean) {
   const reads: (() => unknown)[] = [];
+  const observed: { read: () => unknown; target?: object; key?: unknown }[] = [];
+  const writes: { target: object; key: unknown; before: unknown; after: unknown }[] = [];
   const accept: HpsgMotherAcceptance = Object.assign(() => true, {
-    observeLive: (read: () => unknown) => { reads.push(read); }
+    observeLive: (read: () => unknown, target?: object, key?: unknown) => {
+      reads.push(read);
+      observed.push({ read, target, key });
+    }
   });
-  const table: SelectedProcedureRuns = { selected: new Map(), preserveHead, accept };
-  return { table, reads };
+  const table: SelectedProcedureRuns = {
+    selected: new Map(), preserveHead, accept,
+    writeLiveProperty: (target, key, before, after) => { writes.push({ target, key, before, after }); }
+  };
+  return { table, reads, observed, writes };
 }
 
 const fields = ["tokens", "coverage", "actions", "instructions", "events", "directives", "coordinations"] as const;
@@ -61,10 +69,19 @@ it.each([false, true])("preserves original admission and live reads without forc
       const before = admittedSelectedProcedure(ordinary.table, step.left, step.right);
       expect(admittedSelectedProcedure(retained.table, left, right)).toBe(before);
       const watched = retained.reads.slice(), prior = watched.map(read => read());
+      const observed = retained.observed.slice(), writeStart = retained.writes.length;
       recordSelectedProcedure(ordinary.table, step.left, step.right, step.mother);
       recordSelectedProcedure(retained.table, left, right, mother);
       const after = admittedSelectedProcedure(ordinary.table, step.left, step.right);
       expect(admittedSelectedProcedure(retained.table, left, right)).toBe(after);
+      for (let i = 0; i < observed.length; i++) {
+        const entry = observed[i];
+        if (Object.is(entry.read(), prior[i])) continue;
+        expect(entry.target, "changed original procedure read has an actual slot").toBeDefined();
+        expect(retained.writes.slice(writeStart).some(write =>
+          write.target === entry.target && write.key === entry.key && !Object.is(write.before, write.after)),
+        "changed original procedure slot publishes through the chart callback").toBe(true);
+      }
       if (after) {
         accepted++;
         if (!before) expect(watched.some((read, i) => read() !== prior[i])).toBe(true);

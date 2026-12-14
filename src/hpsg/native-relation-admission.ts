@@ -3,6 +3,7 @@ import { ArgumentEvidenceIndex, evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
 import type { HpsgDaughterPorts, HpsgMotherSource, HpsgMotherTraits, HpsgSign } from "./signature";
 import { equalFeatureGraphs, type HpsgFeatureNode, type HpsgFeatureValue } from "./type-system";
+import { selectedFeatureSource } from "./feature-structure";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import type {
   AdviceArgument,
@@ -16,7 +17,7 @@ import type {
 } from "../types";
 import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { IndependentActionSource } from "./unification";
+import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import type {
   HpsgAdministrationTargetFeature,
   HpsgAdministrationTechnique,
@@ -1372,10 +1373,14 @@ function equalContentLocal(ec: HpsgSynsem["cont"], cc: HpsgSynsem["cont"]): bool
   return ec.siteRestriction === cc.siteRestriction || equalStructuredValues(ec.siteRestriction, cc.siteRestriction);
 }
 
-type NativeMeaning = HpsgSynsem | IndependentActionSource;
+type NativeMeaning = HpsgSynsem | NativeUnificationSource;
+type ActualNativeMeaning = HpsgSynsem | IndependentActionSource;
 
-function actualMeaning(value: NativeMeaning): NativeMeaning {
-  return "producing" in value && value.nativeSign ? value.nativeSign.synsem : value;
+function actualMeaning(value: NativeMeaning): ActualNativeMeaning {
+  if (!("producing" in value)) return value;
+  // The marker variant owns a mandatory original Sign and no Action columns.
+  if (!("actions" in value)) return value.nativeSign.synsem;
+  return value.nativeSign ? value.nativeSign.synsem : value;
 }
 
 function equalSourceDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective): boolean {
@@ -1393,7 +1398,7 @@ function equalSourceEvent(a: HpsgEventSelection, b: HpsgEventSelection): boolean
 
 /** Compare the original retained Action vectors with the ordinary typed
  * predicates. Positional reference shortcuts only omit already equal facts. */
-function equalActionSource(a: IndependentActionSource, b: NativeMeaning): boolean {
+function equalActionSource(a: IndependentActionSource, b: ActualNativeMeaning): boolean {
   if (!equalHead(a.head, b.head)) return false;
   const native = "producing" in b;
   const v = native ? { site: b.site } : b.valence;
@@ -1437,6 +1442,55 @@ export function equalSynsemMeaning(existing: NativeMeaning, candidate: NativeMea
   }
   return equalContentNonProjected(ec, cc,
     existing.valence, candidate.valence);
+}
+
+function sameFeatureInput(a: unknown, b: unknown): boolean {
+  return a === b;
+}
+
+function sameDirectiveFeatureInputs(a: HpsgInstructionDirective, b: HpsgInstructionDirective): boolean {
+  return a.frame === b.frame;
+}
+
+function sameCoordinationFeatureInputs(a: HpsgInstructionCoordination, b: HpsgInstructionCoordination): boolean {
+  return a.left === b.left && a.right === b.right;
+}
+
+/** A sufficient equality proof for one original selected feature root. The
+ * constructor supplies its actual input; an arbitrary graph has no such
+ * provenance. Equal inputs retain the same cached Action/Event descendants,
+ * including nested Event, nominal, quantity and SYNSEM sharing. All remaining
+ * wrappers are fresh at corresponding positions and the finite shape nodes
+ * come from the same original cache. False requests ordinary graph comparison;
+ * it never declares the graphs unequal. This proof cannot replace the joint
+ * comparison of multiple typed slots, whose roots may alias each other. */
+function sameSelectedFeatureInputs(a: HpsgFeatureValue, b: HpsgFeatureValue): boolean {
+  const left = selectedFeatureSource(a), right = selectedFeatureSource(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const nativeLeft = "producing" in left, nativeRight = "producing" in right;
+  if (!nativeLeft && !nativeRight || !equalSynsemMeaning(left, right)) return false;
+  if (left.head.method !== right.head.method || left.head.dose !== right.head.dose ||
+      left.head.route !== right.head.route || left.head.schedule !== right.head.schedule) return false;
+  const leftSite = nativeLeft ? left.site : left.valence.site;
+  const rightSite = nativeRight ? right.site : right.valence.site;
+  if (leftSite !== rightSite) return false;
+  const leftPath = nativeLeft ? left.path : left.cont.administrationTechnique;
+  const rightPath = nativeRight ? right.path : right.cont.administrationTechnique;
+  if (leftPath !== rightPath && (!leftPath || !rightPath ||
+      leftPath.head !== rightPath.head || leftPath.complement !== rightPath.complement ||
+      leftPath.continuation !== rightPath.continuation)) return false;
+  return equalPhaseList(nativeLeft ? left.actions : left.valence.instructionActions,
+      nativeRight ? right.actions : right.valence.instructionActions, sameFeatureInput) &&
+    equalPhaseList(nativeLeft ? left.events : left.cont.eventSelections,
+      nativeRight ? right.events : right.cont.eventSelections, sameFeatureInput) &&
+    equalPhaseList(nativeLeft ? left.directives : left.valence.instructionDirectives,
+      nativeRight ? right.directives : right.valence.instructionDirectives, sameDirectiveFeatureInputs) &&
+    equalPhaseList(nativeLeft ? left.coordinations : left.valence.instructionCoordinations,
+      nativeRight ? right.coordinations : right.valence.instructionCoordinations, sameCoordinationFeatureInputs) &&
+    equalPhaseList(nativeLeft ? left.terminal?.length ? left.terminal : undefined : left.cont.instructionRelationMarkers,
+      nativeRight ? right.terminal?.length ? right.terminal : undefined : right.cont.instructionRelationMarkers,
+      sameFeatureInput);
 }
 
 /** The view is the candidate's actual two fields, including undefined empties.
@@ -2723,6 +2777,7 @@ function equalPortBindings(a: readonly NativeObservedPort[], b: readonly NativeO
         }
     }
   }
+  if (!left && first && second && sameSelectedFeatureInputs(first, second)) return true;
   return equalFeatureGraphs(left ?? first, right ?? second);
 }
 
@@ -2776,6 +2831,11 @@ interface NumericValuePiece {
  * original array and offset; they never copy or reconstruct a prefix. */
 function splitNumericValue(parts: NumericValuePiece[]): boolean {
   const part = parts[parts.length - 1], source = part.source;
+  if (source instanceof JoinedVector && source.values) {
+    // Published coverage can deduplicate its original operands.
+    parts[parts.length - 1] = { source: source.values, start: part.start, length: part.length };
+    return true;
+  }
   if (part.start !== 0 || part.length !== source.length) return false;
   const prefix = source instanceof JoinedVector ? source.left :
     phasePrefixes.get(source) as PhaseList<number> | undefined;
@@ -2809,11 +2869,32 @@ export class NativePortIndex {
   }
 
   private numericRow(source: PhaseList<number>): NumericValueRow | undefined {
-    return foldPhaseRow(source, this.numericRows, (prior, item) => ({
+    const append = (prior: NumericValueRow | undefined, item: number): NumericValueRow => ({
       rawHash: Math.imul((prior?.rawHash ?? 0x517cc1b7) ^
         hashStructuredValue(item, this.values), 0x01000193),
       noNaN: (prior?.noNaN ?? true) && item === item
-    }));
+    });
+    // A published coverage row need not concatenate its original children.
+    // Prime that exact row before the fold follows a left/phaseArray prefix
+    // through it. Existing rows stop this walk on subsequent extensions.
+    const published: { source: JoinedVector<number>; values: readonly number[] }[] = [];
+    let prefix: PhaseList<number> | undefined = source;
+    while (prefix && !this.numericRows.has(prefix)) {
+      if (prefix instanceof JoinedVector) {
+        if (prefix.values) {
+          published.push({ source: prefix, values: prefix.values });
+          prefix = prefix.values;
+        } else prefix = prefix.left;
+      } else prefix = phasePrefixes.get(prefix) as PhaseList<number> | undefined;
+    }
+    while (published.length) {
+      const current = published.pop()!;
+      const row = foldPhaseRow(current.values, this.numericRows, append) ??
+        { rawHash: 0x517cc1b7, noNaN: true };
+      this.numericRows.set(current.source, row);
+      this.numericRows.set(current.values, row);
+    }
+    return foldPhaseRow(source, this.numericRows, append);
   }
 
   /** The native extra tuple contains numeric source lists. Prime their
@@ -2831,8 +2912,9 @@ export class NativePortIndex {
     let source = false;
     if (value instanceof JoinedVector) {
       const row = this.numericRow(value as JoinedVector<number>);
-      this.values.set(value, Math.imul((row?.rawHash ?? 0x517cc1b7) ^
-        value.length, 0x01000193) >>> 0);
+      const hash = Math.imul((row?.rawHash ?? 0x517cc1b7) ^ value.length, 0x01000193) >>> 0;
+      this.values.set(value, hash);
+      if (value.values) this.values.set(value.values, hash);
       source = true;
     } else if (Array.isArray(value)) {
       for (const item of value) if (this.prepareValue(item)) source = true;
@@ -2857,6 +2939,8 @@ export class NativePortIndex {
   }
 
   private equalNumbers(left: PhaseList<number>, right: PhaseList<number>): boolean {
+    if (left instanceof JoinedVector && left.values) left = left.values;
+    if (right instanceof JoinedVector && right.values) right = right.values;
     if (left === right) return true;
     if (left.length !== right.length) return false;
     if (this.knownValues(left, right)) return true;
@@ -3173,10 +3257,10 @@ function equalSourceIndex(left: number, right: number): boolean {
   return left === right;
 }
 
-function equalSelectedIndices(a: HpsgMotherTraits | IndependentActionSource,
-  b: HpsgMotherTraits | IndependentActionSource): boolean {
-  const x = "producing" in a && !a.nativeSign ? a : undefined;
-  const y = "producing" in b && !b.nativeSign ? b : undefined;
+function equalSelectedIndices(a: HpsgMotherTraits | NativeUnificationSource,
+  b: HpsgMotherTraits | NativeUnificationSource): boolean {
+  const x = "producing" in a && "actions" in a && !a.nativeSign ? a : undefined;
+  const y = "producing" in b && "actions" in b && !b.nativeSign ? b : undefined;
   const left = x ? x.siteIndices?.length ? x.siteIndices : undefined :
     ("producing" in a ? a.nativeSign ?? a.traits : a).siteTokenIndices;
   const right = y ? y.siteIndices?.length ? y.siteIndices : undefined :
@@ -3198,7 +3282,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
   /** Omitted schedule slots and their exact token support can select
    * different partners even at the same width. Zero names the ordinary
    * contiguous interval, already fixed by the chart cell. */
-  source(start: number, end: number, source?: HpsgMotherSource | IndependentActionSource): number {
+  source(start: number, end: number, source?: HpsgMotherSource | NativeUnificationSource): number {
     if (!source) return 0;
     // Native admission certifies contiguous coverage, and the source
     // operation joins adjacent admitted operands.
@@ -3219,7 +3303,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
     return key;
   }
 
-  signSource(sign: HpsgSign | IndependentActionSource): number {
+  signSource(sign: HpsgSign | NativeUnificationSource): number {
     if ("producing" in sign) return this.source(sign.span.start, sign.span.end, sign);
     if (!sign.selectedScheduleDaughters && sign.ownedScheduleDaughterStart === undefined &&
         (sign.type === "utterance-phrase" || sign.type === "utterance-coordination-tail") &&
@@ -3230,7 +3314,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
   /** Partition by the same observable traits before comparing the full
    * meaning. A prohibited alternative is the actual selected frame.
    * Hash matches still require sameTraits and exact source equality. */
-  typedHash(type: HpsgSign["type"], source: HpsgMotherTraits | IndependentActionSource, meaning: number): number {
+  typedHash(type: HpsgSign["type"], source: HpsgMotherTraits | NativeUnificationSource, meaning: number): number {
     const native = "producing" in source ? source : undefined;
     const traits = native ? native.nativeSign ?? native.traits : source as HpsgMotherTraits;
     const { construction, prohibitedAlternative, warnings, siteTokenIndices } = traits;
@@ -3241,7 +3325,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
       key = Math.imul(key ^ owner.id, 0x01000193);
     }
     if (warnings) key = Math.imul(key ^ hashStringList(warnings), 0x01000193);
-    const indices = native && !native.nativeSign
+    const indices = native && "actions" in native && !native.nativeSign
       ? native.siteIndices?.length ? native.siteIndices : undefined : siteTokenIndices;
     if (indices) key = Math.imul(key ^ selectedIndexHash(indices, this.siteIndexRows), 0x01000193);
     return key;
@@ -3249,8 +3333,8 @@ export class NativePacking extends NativeRelationAdmissionHash {
 
   // Rank cannot retire the only eligible input to a later production.
   // Use the same construction distinctions on proposals and live signs.
-  sameTraits(a: HpsgSign | IndependentActionSource, type: HpsgSign["type"],
-    b: HpsgMotherTraits | IndependentActionSource): boolean {
+  sameTraits(a: HpsgSign | NativeUnificationSource, type: HpsgSign["type"],
+    b: HpsgMotherTraits | NativeUnificationSource): boolean {
     const left = "producing" in a ? a.nativeSign ?? a.traits : a;
     const right = "producing" in b ? b.nativeSign ?? b.traits : b;
     return a.type === type && observedConstruction(type, left.construction) === observedConstruction(type, right.construction) &&
@@ -3381,10 +3465,14 @@ function observedConstruction(type: HpsgSign["type"], c: HpsgSign["construction"
 /** Native unification reads FS type and SYNSEM. LEFT_DTR, RIGHT_DTR
  * and the headed daughter links belong to the actual support edge.
  * The evidence projection is specific to the consuming construction. */
+export type NativeDaughterObserver<T> = ((sign: HpsgSign, left: boolean) => T) & {
+  native?: (source: NativeUnificationSource, left: boolean) => T;
+};
+
 export function nativeDaughterPorts(
-  observeEvidence?: (sign: HpsgSign, left: boolean) => unknown,
+  observeEvidence?: NativeDaughterObserver<unknown>,
   separateRank = false,
-  shared?: (sign: HpsgSign, left: boolean) => NativePortClass,
+  shared?: NativeDaughterObserver<NativePortClass>,
   inventory?: readonly HpsgSign["tokens"][number][]
 ): HpsgDaughterPorts {
   const canonical = inventory && canonicalSource(inventory);
@@ -3393,68 +3481,142 @@ export function nativeDaughterPorts(
   // sign shell, or side. Distinct vectors still compare by every token
   // identity. Scope obligations stay open on the enclosing port.
   let parts: NativePortIndex | undefined;
-  let sources: WeakMap<HpsgSign["tokens"], NativePortClass> | undefined;
-  let owners: WeakMap<HpsgSynsem, NativePortClass> | undefined;
+  let sources: WeakMap<object, NativePortClass> | undefined;
+  let owners: WeakMap<object, NativePortClass> | undefined;
+  const tokenRows = new WeakMap<object, number>();
+  const ownerRows = new WeakMap<object, number>();
 
-  function source(tokens: HpsgSign["tokens"]) {
-    const known = sources?.get(tokens);
+  function source(tokens: PhaseList<HpsgSign["tokens"][number]>) {
+    const known = sources?.get(tokens as object);
     if (known) return known;
-    const row: NativeObservedPort[] = [];
-    for (const origin of tokens) row.push({ kind: "nominal", origin });
-    const key = (parts ??= new NativePortIndex()).intern(row);
-    (sources ??= new WeakMap()).set(tokens, key);
+    const index = parts ??= new NativePortIndex();
+    const row = foldPhaseRow(tokens, tokenRows, (prior, origin) =>
+      index.intern([{ kind: "value", value: prior ?? 0 }, { kind: "nominal", origin }]).id);
+    const key = index.intern([{ kind: "value", value: row ?? 0 }]);
+    (sources ??= new WeakMap()).set(tokens as object, key);
     return key;
   }
 
-  function ownerPort(synsem: HpsgSynsem): NativeObservedPort {
-    let key = owners?.get(synsem);
+  function ownerPort(value: NativeMeaning): NativeObservedPort {
+    let key = owners?.get(value as object);
     if (!key) {
       const row: NativeObservedPort[] = [];
-      observedOwners(synsem, row);
-      key = (parts ??= new NativePortIndex()).intern(row);
-      (owners ??= new WeakMap()).set(synsem, key);
+      const index = parts ??= new NativePortIndex();
+      observedOwners(value, row, undefined, (list, append) => {
+        const column = foldPhaseRow(list, ownerRows, (prior, item) => {
+          let next = prior ?? 0;
+          append(item, origin => {
+            if (origin) next = index.intern([{ kind: "value", value: next },
+              { kind: "nominal", origin }]).id;
+          });
+          return next;
+        });
+        if (column) row.push({ kind: "value", value: column });
+      });
+      key = index.intern(row);
+      (owners ??= new WeakMap()).set(value as object, key);
     }
     return key.open ? { kind: "open", obligation: key } : { kind: "nominal", origin: key };
   }
 
   const meanings = separateRank ? new WeakMap<object, object>() : undefined;
   function side(left: boolean) {
-    const index = new NativePortIndex(), ranked = meanings && new NativePortIndex();
-    return (sign: HpsgSign): NativePortClass => {
+    const ordinary = new NativePortIndex();
+    const ranked = meanings && new NativePortIndex();
+    function finish(base: NativePortClass, score: number, proof: number): NativePortClass {
+      if (!ranked) return base;
+      const port = ranked.intern([
+        base.open ? { kind: "open", obligation: base } : { kind: "nominal", origin: base },
+        { kind: "value", value: [score, proof] }
+      ]);
+      meanings!.set(port, base);
+      return port;
+    }
+
+    // Both representations retain the same original typed slot. The selected
+    // feature constructor owns a lazy source observation, so this index never
+    // substitutes a previously seen graph for the actual daughter graph.
+    function typedClass(core: NativeObservedPort[], feature: HpsgFeatureValue | undefined,
+      score: number, proof: number): NativePortClass {
+      core.push(feature ? { kind: "typed", feature } : { kind: "absent" });
+      return finish(ordinary.intern(core), score, proof);
+    }
+
+    const signPort = (sign: HpsgSign): NativePortClass => {
       const feature = sign.fs.features.SYNSEM;
       // An operand already interned by the consumer carries its own
       // source, meaning, and observed owner dependencies. The outer
       // relation adds only its remaining syntactic and witness reads.
       const operand = shared?.(sign, left);
       const contiguous = !operand && canonical?.(sign);
-      const ports: NativeObservedPort[] = operand ? [
+      const proof = evidenceLength(sign);
+      const core: NativeObservedPort[] = operand ? [
         operand.open ? { kind: "open", obligation: operand } : { kind: "nominal", origin: operand },
         { kind: "value", value: [sign.fs.type, observedConstruction(sign.type, sign.construction),
           sign.ownedScheduleDaughterStart, sign.siteTokenIndices, sign.warnings,
-          separateRank ? undefined : sign.score, separateRank ? undefined : evidenceLength(sign)] },
-        feature ? { kind: "typed", feature } : { kind: "absent" },
+          separateRank ? undefined : sign.score, separateRank ? undefined : proof] },
         { kind: "value", value: observeEvidence?.(sign, left) }
       ] : [
         { kind: "value", value: [sign.type, sign.span.start, sign.span.end, sign.fs.type,
           observedConstruction(sign.type, sign.construction), sign.ownedScheduleDaughterStart,
-          sign.selectedScheduleDaughters, contiguous ? undefined : sign.consumedTokenIndices, sign.siteTokenIndices, sign.warnings,
-          separateRank ? undefined : sign.score, separateRank ? undefined : evidenceLength(sign)] },
+          sign.selectedScheduleDaughters, contiguous ? undefined : sign.consumedTokenIndices,
+          sign.siteTokenIndices, sign.warnings,
+          separateRank ? undefined : sign.score, separateRank ? undefined : proof] },
         // Keep meaning comparison behind the complete source tuple.
         { kind: "synsem", synsem: sign.synsem },
         ownerPort(sign.synsem), contiguous ? { kind: "absent" } : { kind: "nominal", origin: source(sign.tokens) },
-        feature ? { kind: "typed", feature } : { kind: "absent" },
-        { kind: "value", value: observeEvidence ? observeEvidence(sign, left) : (evidence ??= new ArgumentEvidenceIndex()).read(sign) },
+        { kind: "value", value: observeEvidence ? observeEvidence(sign, left) :
+          (evidence ??= new ArgumentEvidenceIndex()).read(sign) },
         sign.prohibitedAlternative ? { kind: "nominal", origin: sign.prohibitedAlternative } : { kind: "absent" }
       ];
-      const meaning = index.intern(ports);
-      if (!ranked) return meaning;
-      const port = ranked.intern([
-        meaning.open ? { kind: "open", obligation: meaning } : { kind: "nominal", origin: meaning },
-        { kind: "value", value: [sign.score, evidenceLength(sign)] }
-      ]);
-      meanings!.set(port, meaning);
-      return port;
+      return typedClass(core, feature, sign.score, proof);
     };
+
+    const sourcePort = (input: NativeUnificationSource): NativePortClass => {
+      if (input.nativeSign) return signPort(input.nativeSign);
+      const sharedNative = shared?.native;
+      if (shared && !sharedNative)
+        throw new TypeError("Native source requires the consuming port observer");
+      const observedNative = observeEvidence?.native;
+      if (observeEvidence && !observedNative)
+        throw new TypeError("Native source requires the consuming evidence observer");
+      const operand = sharedNative?.(input, left);
+      const contiguous = !operand && canonical?.(input);
+      const traits = input.traits;
+      const owned = "ownedScheduleDaughterStart" in input ? input.ownedScheduleDaughterStart : undefined;
+      const slots = "selectedScheduleDaughters" in input ? input.selectedScheduleDaughters : undefined;
+      const indices = input.siteIndices?.length ? input.siteIndices : undefined;
+      const proof = input.history.proof.length;
+      const core: NativeObservedPort[] = operand ? [
+        operand.open ? { kind: "open", obligation: operand } : { kind: "nominal", origin: operand },
+        { kind: "value", value: [input.fs.type, observedConstruction(input.type, traits.construction),
+          owned, indices, traits.warnings,
+          separateRank ? undefined : input.score, separateRank ? undefined : proof] },
+        { kind: "value", value: observedNative?.(input, left) }
+      ] : [
+        { kind: "value", value: [input.type, input.span.start, input.span.end, input.fs.type,
+          observedConstruction(input.type, traits.construction), owned,
+          slots, contiguous ? undefined : input.coverage, indices, traits.warnings,
+          separateRank ? undefined : input.score, separateRank ? undefined : proof] },
+        { kind: "synsem", synsem: input },
+        ownerPort(input), contiguous ? { kind: "absent" } : { kind: "nominal", origin: source(input.tokens) },
+        { kind: "value", value: observedNative ? observedNative(input, left) :
+          (evidence ??= new ArgumentEvidenceIndex()).read(input.history) },
+        traits.prohibitedAlternative ? { kind: "nominal", origin: traits.prohibitedAlternative } : { kind: "absent" }
+      ];
+      return typedClass(core, input.fs.features.SYNSEM, input.score, proof);
+    };
+    return { signPort, sourcePort };
   }
-  return { left: side(true), right: side(false), meaning: meanings && (port => meanings.get(port)!) };
+  const left = side(true), right = side(false);
+  return {
+    left: left.signPort,
+    right: right.signPort,
+    source(payload, first) {
+      if (!("producing" in payload)) throw new TypeError("Unknown native source payload");
+      const input = payload as NativeUnificationSource;
+      return first ? left.sourcePort(input) : right.sourcePort(input);
+    },
+    meaning: meanings && (port => meanings.get(port)!)
+  };
 }

@@ -1,6 +1,6 @@
 import "../src/index";
 import { expect, it } from "vitest";
-import { NativePacking } from "../src/hpsg/native-relation-admission";
+import { NativePacking, nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
 import { independentActionPayload } from "../src/hpsg/unification";
 import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
@@ -9,6 +9,7 @@ import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import type { IndependentActionSource } from "../src/hpsg/unification";
 import type { HpsgSign } from "../src/hpsg/signature";
+import { equalFeatureGraphs, featureNode, type HpsgFeatureNode } from "../src/hpsg/type-system";
 
 function required<T>(value: T | undefined, name: string): T {
   if (value === undefined) throw new TypeError("Missing original " + name);
@@ -111,6 +112,41 @@ it("packs actual native sources and both Site owners without realizing intermedi
     expect(observe(() => packing.sameTraits(left.source, right.source.type, right.source))).toBe(traits);
     expect(observe(() => packing.sameTraits(left.source, right.original.type, right.original))).toBe(traits);
     expect(observe(() => packing.sameTraits(left.original, right.source.type, right.source))).toBe(traits);
+  }
+
+  // The original port observes typed-variable sharing independently of the
+  // semantic tuple. Split one existing Site owner occurrence while preserving
+  // every typed value, using the original daughter-port graph contract.
+  const root = roots[0];
+  const graph = root.original.fs.features.SYNSEM as HpsgFeatureNode;
+  const valence = graph.features.VALENCE as HpsgFeatureNode;
+  const site = valence.features.SITE as HpsgFeatureNode;
+  const owner = site.features.OWNER as HpsgFeatureNode;
+  const distinctOwner = featureNode(owner.type, { ...owner.features });
+  const distinctGraph = featureNode(graph.type, {
+    ...graph.features,
+    VALENCE: featureNode(valence.type, {
+      ...valence.features,
+      SITE: featureNode(site.type, { ...site.features, OWNER: distinctOwner })
+    })
+  });
+  expect(equalFeatureGraphs(owner, distinctOwner)).toBe(true);
+  expect(equalFeatureGraphs(graph, distinctGraph)).toBe(false);
+  const distinct = {
+    ...root.original,
+    fs: featureNode(root.original.fs.type, { ...root.original.fs.features, SYNSEM: distinctGraph })
+  };
+  for (const sourceFirst of [true, false]) {
+    const ports = nativeDaughterPorts();
+    const native = () => observe(() => ports.source!(root.source, true));
+    const alternate = () => observe(() => ports.left(distinct));
+    const first = sourceFirst ? native() : alternate();
+    const nativeClass = native(), alternateClass = alternate();
+    expect(nativeClass).not.toBe(alternateClass);
+    expect(observe(() => ports.left(root.original))).toBe(nativeClass);
+    expect(sourceFirst ? native() : alternate()).toBe(first);
+    expect(native()).toBe(nativeClass);
+    expect(alternate()).toBe(alternateClass);
   }
 
   // Request only the final outputs. Earlier prefixes must remain unforced,

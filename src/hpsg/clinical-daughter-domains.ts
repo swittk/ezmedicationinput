@@ -1,6 +1,6 @@
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow } from "./source-history";
-import type { IndependentActionSource } from "./unification";
+import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
@@ -97,21 +97,24 @@ function someSourceEvents(bucket: SourceEventBucket | undefined, accepts: (event
 
 /** Exact original Event-extent query on the constructed independent source.
  * Native wrappers still observe their complete original Sign. */
-export function sourceEventMatches(source: IndependentActionSource, start: number, end: number,
+export function sourceEventMatches(source: NativeUnificationSource, start: number, end: number,
   accepts?: (event: HpsgEventSelection) => unknown): boolean {
   const matches = (event: HpsgEventSelection) => event.start === start && event.end === end &&
     (!accepts || accepts(event));
   if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
+  if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
   const row = sourceEventRow(source);
   return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
 }
 
 /** The V9 source pairs every current Action with its one actual owned Event.
  * Numeric origin bounds narrow lookup; exact original identity decides it. */
-export function sourceHasActionOrigin(source: IndependentActionSource, owner: AdviceFrame | undefined): boolean {
+export function sourceHasActionOrigin(source: NativeUnificationSource, owner: AdviceFrame | undefined): boolean {
   if (!owner) return false;
   if (source.nativeSign)
     return !!source.nativeSign.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
+  if ("semantic" in source)
+    return !!source.semantic.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
   const row = sourceEventRow(source);
   return someSourceEvents(sourceValue(row?.owners, owner.span.start),
     event => selectedActionOrigin(event.owner!) === owner);
@@ -156,10 +159,14 @@ function realizesWeekdays(schedule: NonNullable<HpsgSynsem["head"]["schedule"]>,
       schedule.sourceRanges?.some(r => c.sourceRange.start <= r.start && r.end <= c.sourceRange.end)));
 }
 
-function realizes(reading: HpsgSynsem, actual: HpsgSynsem | IndependentActionSource, owner: AdviceFrame | undefined,
+function realizes(reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSource, owner: AdviceFrame | undefined,
   local: boolean, requireTypedNominal: boolean, jointField?: "timeOfDay" | "dayOfWeek", timePosition?: number): boolean {
-  if ("producing" in actual && actual.nativeSign)
-    return realizes(reading, actual.nativeSign.synsem, owner, local, requireTypedNominal, jointField, timePosition);
+  if ("producing" in actual) {
+    if (actual.nativeSign)
+      return realizes(reading, actual.nativeSign.synsem, owner, local, requireTypedNominal, jointField, timePosition);
+    if ("semantic" in actual)
+      return realizes(reading, actual.semantic, owner, local, requireTypedNominal, jointField, timePosition);
+  }
   const source = "producing" in actual ? actual : undefined;
   const synsem = "producing" in actual ? undefined : actual;
   const head = source ? source.head : synsem!.head;
@@ -683,7 +690,7 @@ function accompanyingArgument(starts: Daughters, time: HpsgSign) {
   return other;
 }
 
-export function ownsAccompaniment(member: ClinicalMemberInput, d: HpsgSign, actual: HpsgSynsem | IndependentActionSource): boolean {
+export function ownsAccompaniment(member: ClinicalMemberInput, d: HpsgSign, actual: HpsgSynsem | NativeUnificationSource): boolean {
   const other = member.accompaniment;
   return !!other && member.time === d && other.span.start === d.span.start && !!member.owner &&
     realizes(other.synsem, actual, member.owner, false, true);

@@ -701,7 +701,7 @@ it("activates independent original supports without comparing compatible source 
           compose: (_producer, active, _left, _right, start, split, end) => {
             // Every scope has the same current key, but selects a different
             // genuine child proof through its exact original producing I.
-            if (start === 0 && split === 1 && end === 2 && active.key !== wanted)
+            if (start === 0 && split === 1 && end === 2 && active?.key !== wanted)
               return undefined;
             // Unknown current I still retains that singleton typed support.
             if (unknown && start === 0 && split === 2 && end === 3) return null;
