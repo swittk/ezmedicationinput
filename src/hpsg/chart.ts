@@ -4482,6 +4482,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       return true;
     },
     writeLiveProperty: context.writeLiveProperty,
+    observe(rule: HpsgPhraseRule<TContext>, work: object, changedWork: () => void) {
+      // Ordinary sign-producing Work keeps its original admission lifetime.
+      return rule.restricted?.nativePayload ? observeWork(rule, work, changedWork) : undefined;
+    },
     bindSpan: bindStagedSpan, observeSpan,
     unchanged(rule: HpsgPhraseRule<TContext>) {
       // With no live predicate, only the immutable typed pair remains.
