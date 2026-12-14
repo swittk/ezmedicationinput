@@ -1878,7 +1878,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   relations?: ForestDaughterRelations<TContext>,
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
-  const newStats = () => ({ topologyReuses: 0, boundaryNativeVisits: 0, boundaryGoalExpansions: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
+  const newStats = () => ({ topologyReuses: 0, graphGoalActivations: 0, graphGoalSourceVisits: 0, graphPrefixPredictions: 0, graphGoalDependencyVisits: 0, deferredSpanProbes: 0, deferredPairWakes: 0, deferredEndpointVisits: 0, nativeGoalWakeVisits: 0, boundaryNativeVisits: 0, boundaryGoalExpansions: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
       ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinarySourceReplays: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, inputIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, inputSourceIndexVisits: 0, inputSupportRechecks: 0, sourceReceiverCandidates: 0, sourceReceiverAttempts: 0, sourceReceiverDeliveries: 0, sourceObservationReads: 0, sourceValueIndexVisits: 0, sourceReceiverQueryVisits: 0, sourceReceiverIndexVisits: 0, sourceReceiverAppendVisits: 0, sourceReceiverOrderComparisons: 0, sourceInputDeltaVisits: 0, sourceInputChangedVisits: 0, sourceInputAnchorVisits: 0, sourceInputAdvanceVisits: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, excludedEdges: 0, excludedRuns: 0, excludedPartners: 0, retainedFailures: 0, retainedVisits: 0, goalNodes: 0, restarts: 0,
@@ -1933,6 +1933,62 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   const pendingBoundaryRequests = new Set<BoundaryState>();
   let boundaryThrough = 0;
 
+
+
+  interface GoalInput { readonly node: ConstraintNode; readonly left: number; readonly at: number }
+  interface GraphGoal {
+    readonly family: number;
+    readonly start: number;
+    end: number;
+    readonly partial: boolean;
+    readonly prefix: boolean;
+    leftThrough: number;
+    rightThrough: number;
+    granted: number;
+    predicted: boolean;
+    queued: boolean;
+    readonly children: Map<GraphGoal, number>;
+    readonly pending: GoalInput[];
+  }
+  type GraphGoals = Set<number> & {
+    readonly known: Set<number>;
+    readonly byStart: Map<number, GraphGoal[]>;
+    readonly byEnd: Map<number, GraphGoal[]>;
+    readonly prefixes: Map<number, GraphGoal>;
+  };
+  const completeGoalStarts = new Map<number, GraphGoal[]>(), completeGoalEnds = new Map<number, GraphGoal[]>();
+  const newCompleteStarts: number[] = [], newCompleteEnds: number[] = [];
+  function graphGoals(): GraphGoals {
+    return Object.assign(new Set<number>(), {
+      known: new Set<number>(), byStart: new Map<number, GraphGoal[]>(), byEnd: new Map<number, GraphGoal[]>(),
+      prefixes: new Map<number, GraphGoal>()
+    });
+  }
+  function holdGoalInput(heap: GoalInput[], input: GoalInput): void {
+    let at = heap.length;
+    heap.push(input);
+    while (at) {
+      const parent = (at - 1) >> 1;
+      if (heap[parent].node.end <= input.node.end) break;
+      heap[at] = heap[parent]; at = parent;
+    }
+    heap[at] = input;
+  }
+  function takeGoalInput(heap: GoalInput[]): GoalInput {
+    const first = heap[0], last = heap.pop()!;
+    if (heap.length) {
+      let at = 0;
+      while (at * 2 + 1 < heap.length) {
+        let child = at * 2 + 1;
+        if (child + 1 < heap.length && heap[child + 1].node.end < heap[child].node.end) child++;
+        if (last.node.end <= heap[child].node.end) break;
+        heap[at] = heap[child]; at = child;
+      }
+      heap[at] = last;
+    }
+    return first;
+  }
+
   interface CarrierSeed {
     production: object;
     owner: ConstraintProducer;
@@ -1940,15 +1996,15 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     byEnd: (ConstraintNode[] | undefined)[];
     roles(node: ConstraintNode): { left: number; right: number };
     constructedRoles?: (producer: object) => { left: number; right: number } | undefined;
-    goals?: Set<number>;
-    boundaryGoals?: Set<number>;
+    goals?: GraphGoals;
+    boundaryGoals?: GraphGoals;
+    grant(start: number, end: number, partial: boolean, shape?: "inside" | "prefix", after?: number): void;
+    reach(starts: readonly number[], ends: readonly number[]): void;
     boundary(nodes: Iterable<ConstraintNode>): void;
     seed(): void;
-    advance(expanded: boolean): void;
-    fragments(): void;
+    advance(): void;
   }
   const graphSeeds: CarrierSeed[] = [];
-  let expandCompleteGraph = false;
   let carrierPaths: { prefix: Uint8Array; suffix: Uint8Array } | undefined;
 
   function contributesPath(leaf: ConstraintNode): ConstraintNode | undefined {
@@ -1982,6 +2038,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     for (let through = 0; through < ends.length; through++)
       for (const seed of graphSeeds)
         for (const leaf of seed.byEnd[ends[through]] ?? []) backward(leaf);
+    for (const at of starts) newCompleteStarts.push(at);
+    for (const at of ends) newCompleteEnds.push(at);
+    for (const seed of graphSeeds) seed.reach(starts, ends);
     return !!(starts.length || ends.length);
   }
 
@@ -2051,9 +2110,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     let bounded = false;
     const sources = graphSeeds.map(receiver => graphSeeds.map(source => {
       const roles = receiver.constructedRoles?.(source.production);
-      if (roles) bounded = true;
+      if (!roles) throw new TypeError("Missing native constructed-role bounds between original producers");
+      bounded = true;
       // Copy actual answers: a provider may return the same mutable object.
-      return roles ? { left: roles.left, right: roles.right } : { left: -1, right: -1 };
+      return { left: roles.left, right: roles.right };
     }));
     return { bounded, sources };
   }
@@ -2069,27 +2129,32 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   let boundaryMaxEnd: Uint32Array | undefined, boundaryMinStart: Uint32Array | undefined;
   let completeSubspans = false;
   function requestedSpan(seed: CarrierSeed, start: number, end: number, partial: boolean): boolean {
-    if (partial) return boundaryMaxEnd ? end <= boundaryMaxEnd[start] || start >= boundaryMinStart![end]
-      : !!seed.boundaryGoals?.has(start * (limit + 1) + end);
-    if (completeSubspans) return !!(carrierPaths!.prefix[start] && carrierPaths!.suffix[end]);
-    return !seed.goals || seed.goals.has(start * (limit + 1) + end);
+    if (partial && boundaryMaxEnd) return end <= boundaryMaxEnd[start] || start >= boundaryMinStart![end];
+    if (!partial && (!carrierPaths!.prefix[start] || !carrierPaths!.suffix[end])) return false;
+    if (!partial && completeSubspans) return true;
+    const row = partial ? seed.boundaryGoals : seed.goals;
+    return !!row && (row.has(start * (limit + 1) + end) || end <= (row.prefixes.get(start)?.end ?? start));
   }
+
+
 
   function requestGraphGoals(roots: Iterable<{ start: number; end: number; neighborsOnLeft?: boolean }>, partial = false,
     additions: Iterable<ConstraintNode> = []): boolean {
-
     const stride = limit + 1;
-    const { bounded, sources } = graphGoalBounds ??= readGoalBounds();
-    if (!partial) for (const roles of sources) {
+    const { sources } = graphGoalBounds ??= readGoalBounds();
+    if (!partial && !completeSubspans) for (const roles of sources) {
       let left = 0, right = 0;
       for (const role of roles) { left |= role.left; right |= role.right; }
       if (roles.every(role => (role.left & right) && (role.right & left))) {
-        // Complete reach renewal keeps all prior original local grants.
         boundaryMaxEnd ??= new Uint32Array(stride);
         boundaryMinStart ??= new Uint32Array(stride).fill(limit);
-        completeSubspans = bounded;
-        return false;
+        completeSubspans = true;
+        break;
       }
+    }
+    if (!partial && completeSubspans) {
+      newCompleteStarts.length = newCompleteEnds.length = 0;
+      return false;
     }
     if (partial && boundaryMaxEnd) {
       let changed = false;
@@ -2102,103 +2167,176 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           for (let i = start; i < end && boundaryMaxEnd[i] < end; i++)
             boundaryMaxEnd[i] = end;
         }
+        for (const seed of graphSeeds) seed.grant(start, end, true, "inside");
         changed = true;
       }
-      // New native child implications are already included in these exact
-      // all-subspan grants. Their original operands are still registered.
       return changed;
     }
-    // MUST_REMOVE_BEFORE_033_MERGE (ALGO): unknown constructed roles still permit
-    // whole viable closure; replace with source-proved native receiving bounds.
-    if (!bounded && !partial) return false;
-    const requests: { family: number; start: number; end: number }[] = [];
-    const leftRanges: (number[] | undefined)[] = [], rightRanges: (number[] | undefined)[] = [];
-    const visited = graphSeeds.map(() => new Set<number>());
-    for (const seed of graphSeeds) {
-      if (partial) seed.boundaryGoals ??= new Set();
-      else seed.goals = new Set();
+    const requests: GraphGoal[] = [];
+    function goals(family: number, local: boolean): GraphGoals {
+      const seed = graphSeeds[family];
+      return local ? seed.boundaryGoals ??= graphGoals() : seed.goals ??= graphGoals();
     }
-    function request(family: number, start: number, end: number) {
-      if (start >= end || !partial && (!carrierPaths!.prefix[start] || !carrierPaths!.suffix[end])) return;
-      const seed = graphSeeds[family], goals = (partial ? seed.boundaryGoals : seed.goals)!;
-      const span = start * stride + end;
-      if (partial ? goals.has(span) : visited[family].has(span)) return;
-      visited[family].add(span);
-      goals.add(span);
-      requests.push({ family, start, end });
-      if (partial) stats.boundaryGoalExpansions++;
+    function record(family: number, start: number, end: number, local: boolean, prefix: boolean): GraphGoal {
+      return { family, start, end, partial: local, prefix, leftThrough: 0, rightThrough: 0,
+        granted: start, predicted: false, queued: false, children: new Map(), pending: [] };
     }
-    // MUST_REMOVE_BEFORE_033_MERGE (ALGO): overlapping known constructed-role
-    // bounds can still open every interior span. Replace these broad ranges
-    // with sufficient native transition/goal relations on this same carrier.
-    // Each source/start and source/end range advances only over new goals.
-    function leftRange(family: number, start: number, end: number) {
-      const ranges = leftRanges[family] ??= [];
-      const before = ranges[start] ?? start;
-      if (end <= before) return;
-      ranges[start] = end;
-      for (let split = before + 1; split <= end; split++) request(family, start, split);
+    function queue(goal: GraphGoal): void {
+      if (!goal.queued) { goal.queued = true; requests.push(goal); }
     }
-    function rightRange(family: number, start: number, end: number) {
-      const ranges = rightRanges[family] ??= [];
-      const before = ranges[end] ?? end;
-      if (start >= before) return;
-      ranges[end] = start;
-      for (let split = before - 1; split >= start; split--) request(family, split, end);
+    function index(goal: GraphGoal): void {
+      const row = goals(goal.family, goal.partial);
+      let starts = row.byStart.get(goal.start);
+      if (!starts) row.byStart.set(goal.start, starts = []);
+      starts.push(goal);
+      if (!goal.prefix) {
+        let ends = row.byEnd.get(goal.end);
+        if (!ends) row.byEnd.set(goal.end, ends = []);
+        ends.push(goal);
+      }
+      queue(goal);
+      stats.graphGoalActivations++;
+      if (goal.partial) stats.boundaryGoalExpansions++;
+    }
+    function activate(goal: GraphGoal): void {
+      const { family, start, end, partial: local } = goal;
+      if (!local) {
+        const wait = !carrierPaths!.prefix[start] ? completeGoalStarts :
+          !carrierPaths!.suffix[end] ? completeGoalEnds : undefined;
+        if (wait) {
+          const at = wait === completeGoalStarts ? start : end;
+          let row = wait.get(at);
+          if (!row) wait.set(at, row = []);
+          row.push(goal);
+          return;
+        }
+      }
+      goals(family, local).add(start * stride + end);
+      index(goal);
+      graphSeeds[family].grant(start, end, local);
+    }
+    function request(family: number, start: number, end: number, local = partial): void {
+      if (start >= end) return;
+      const row = goals(family, local), span = start * stride + end;
+      if (row.known.has(span)) return;
+      row.known.add(span);
+      activate(record(family, start, end, local, false));
+    }
+    function prefix(family: number, start: number, end: number, local: boolean): GraphGoal {
+      const row = goals(family, local);
+      let goal = row.prefixes.get(start);
+      if (!goal) {
+        goal = record(family, start, end, local, true);
+        row.prefixes.set(start, goal);
+        index(goal);
+      } else if (end > goal.end) { goal.end = end; queue(goal); }
+      return goal;
+    }
+    function imply(parent: GraphGoal, family: number, start: number, trim: number): void {
+      const child = prefix(family, start, parent.end - trim, parent.partial);
+      if (child !== parent) {
+        const prior = parent.children.get(child);
+        if (prior === undefined || trim < prior) parent.children.set(child, trim);
+      }
+    }
+    function roles(family: number, node: ConstraintNode): { left: number; right: number } | undefined {
+      stats.graphGoalSourceVisits++;
+      const seed = graphSeeds[family];
+      if (isNativeNode(node)) return node.producer === seed.owner ? seed.roles(node) : undefined;
+      const source = graphSeeds.findIndex(value => value.owner === node.producer);
+      if (source < 0) throw new TypeError("Constructed goal input has no original producer");
+      return sources[family][source];
+    }
+    function leftInput(goal: GraphGoal, input: GoalInput): void {
+      const masks = sources[goal.family];
+      for (let source = 0; source < masks.length; source++) if (input.left & masks[source].right) {
+        if (goal.prefix) imply(goal, source, input.node.end, 0);
+        else request(source, input.node.end, goal.end, goal.partial);
+      }
+    }
+    if (!partial) for (const [positions, waiting] of [
+      [newCompleteStarts, completeGoalStarts], [newCompleteEnds, completeGoalEnds]
+    ] as const) {
+      for (const at of positions) {
+        const row = waiting.get(at);
+        waiting.delete(at);
+        for (const goal of row ?? []) activate(goal);
+      }
+      positions.length = 0;
     }
     for (const { start, end } of roots)
       for (let family = 0; family < graphSeeds.length; family++) request(family, start, end);
-
-    if (partial) for (const leaf of additions) {
-      const family = graphSeeds.findIndex(seed => seed.owner === leaf.producer);
-      if (family < 0) throw new TypeError("Native boundary source has no original producer");
-      const seed = graphSeeds[family], goals = seed.boundaryGoals!, masks = sources[family];
-      const native = seed.roles(leaf);
-      if (native.right) for (let start = 0; start < leaf.start; start++) {
-        if (!goals.has(start * stride + leaf.end)) continue;
-        for (let source = 0; source < masks.length; source++)
-          if (masks[source].left & native.right) request(source, start, leaf.start);
-      }
-      if (native.left) for (let end = leaf.end + 1; end <= limit; end++) {
-        if (!goals.has(leaf.start * stride + end)) continue;
-        for (let source = 0; source < masks.length; source++)
-          if (native.left & masks[source].right) request(source, leaf.end, end);
-      }
+    for (const node of additions) for (let family = 0; family < graphSeeds.length; family++) {
+      const row = partial ? graphSeeds[family].boundaryGoals : graphSeeds[family].goals;
+      for (const goal of row?.byStart.get(node.start) ?? []) queue(goal);
+      for (const goal of row?.byEnd.get(node.end) ?? []) queue(goal);
     }
-
     for (let through = 0; through < requests.length; through++) {
-      const { family, start, end } = requests[through], seed = graphSeeds[family];
-      const roles = sources[family];
-      // Native children retain their actual source boundaries. A receiving
-      // family can demand a foreign interval beginning after token zero.
-      for (const leaf of seed.byEnd[end] ?? []) {
-        if (leaf.start <= start) continue;
-        const right = seed.roles(leaf).right;
-        if (right) for (let source = 0; source < roles.length; source++)
-          if (roles[source].left & right) request(source, start, leaf.start);
+      const goal = requests[through], { family, start, end, partial: local } = goal;
+      goal.queued = false;
+      if (start >= end) continue;
+      const masks = sources[family];
+      if (!goal.predicted) {
+        goal.predicted = true;
+        let right = 0;
+        if (!goal.prefix) for (const mask of masks) right |= mask.right;
+        // A left constructed child starts at the actual parent start.
+        // Its end is supplied by a published original source node, never
+        // by an integer split range. The matching right child is then exact.
+        for (let source = 0; source < masks.length; source++)
+          if (goal.prefix ? !!masks[source].left : !!(masks[source].left & right)) {
+            stats.graphPrefixPredictions++;
+            if (goal.prefix) imply(goal, source, start, 1);
+            else prefix(source, start, end - 1, local);
+          }
       }
-      for (const leaf of seed.byStart[start] ?? []) {
-        if (leaf.end >= end) continue;
-        const left = seed.roles(leaf).left;
-        if (left) for (let source = 0; source < roles.length; source++)
-          if (left & roles[source].right) request(source, leaf.end, end);
+      if (goal.prefix && end > goal.granted) {
+        const previous = goal.granted;
+        goal.granted = end;
+        graphSeeds[family].grant(start, end, local, "prefix", previous);
+        for (const [child, trim] of goal.children) {
+          stats.graphGoalDependencyVisits++;
+          if (end - trim > child.end) { child.end = end - trim; queue(child); }
+        }
       }
-      let left = 0, right = 0;
-      for (const role of roles) { left |= role.left; right |= role.right; }
-      for (let source = 0; source < roles.length; source++) {
-        if (roles[source].left & right) leftRange(source, start, end - 1);
-        if (left & roles[source].right) rightRange(source, start + 1, end);
+      if (!goal.prefix) {
+        const values = boundaryEnds[end] ?? [];
+        for (; goal.rightThrough < values.length; goal.rightThrough++) {
+          const node = values[goal.rightThrough], right = roles(family, node)?.right;
+          if (node.start <= start || !right) continue;
+          for (let source = 0; source < masks.length; source++)
+            if (masks[source].left & right) request(source, start, node.start, local);
+        }
       }
+      const ready: GoalInput[] = [];
+      while (goal.pending.length && goal.pending[0].node.end < end) ready.push(takeGoalInput(goal.pending));
+      const values = boundaryStarts[start] ?? [];
+      for (; goal.leftThrough < values.length; goal.leftThrough++) {
+        const node = values[goal.leftThrough], left = roles(family, node)?.left;
+        if (!left) continue;
+        const input = { node, left, at: goal.leftThrough };
+        if (node.end < end) ready.push(input);
+        else if (goal.prefix) holdGoalInput(goal.pending, input);
+      }
+      ready.sort((a, b) => a.at - b.at);
+      for (const input of ready) leftInput(goal, input);
     }
     return requests.length > 0;
   }
+
   let fragmentsOpen = false;
   function openCarrierFragments() {
     if (fragmentsOpen) return;
     fragmentsOpen = true;
-    // MUST_REMOVE_BEFORE_033_MERGE (ALGO): narrow viable fragment reopening
-    // to requested component/span goals in this same carrier.
-    for (const seed of graphSeeds) seed.fragments();
+    // This explicit all-fragment consumer requests every original native
+    // start. The same endpoint DAG grants only its actual reachable spans.
+    for (const leaf of carrierLeaves) {
+      const state = boundaryState(leaf.start, false);
+      if (!state.requested) {
+        state.requested = true;
+        pendingBoundaryRequests.add(state);
+      }
+    }
     drainCarrier(true);
   }
   let completeInterfaces = true;
@@ -3333,18 +3471,125 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return term;
     }
     let graphSeed: CarrierSeed | undefined;
-    let deferredPairs: { left: ConstraintNode; right: ConstraintNode }[] | undefined;
-    function openFragments() {
-      graphSeed!.goals = undefined;
-      const pending = deferredPairs;
-      deferredPairs = undefined;
-      for (const edge of pending ?? []) pair(edge.left, edge.right, true);
+
+    interface DeferredPair { readonly left: ConstraintNode; readonly right: ConstraintNode; readonly at: number }
+    interface DeferredSpan {
+      readonly start: number;
+      readonly end: number;
+      readonly pairs: DeferredPair[];
+      active: boolean;
+    }
+    interface DeferredBranch {
+      end: number;
+      last: number;
+      left?: DeferredBranch;
+      right?: DeferredBranch;
+      span?: DeferredSpan;
+    }
+    let deferredRoot: DeferredBranch | undefined, deferredSequence = 0;
+    const deferredSpans = new Map<number, DeferredSpan>();
+    const deferredStarts = new Map<number, DeferredSpan[]>(), deferredEnds = new Map<number, DeferredSpan[]>();
+    const waitingStarts = new Map<number, ConstraintNode[]>(), waitingEnds = new Map<number, ConstraintNode[]>();
+    const waitingNodes = new WeakSet<ConstraintNode>();
+    const lastSpan = spanStride * spanStride - 1;
+    function indexDeferred(branch: DeferredBranch | undefined, low: number, high: number,
+      key: number, span?: DeferredSpan): DeferredBranch | undefined {
+      stats.deferredSpanProbes++;
+      if (!branch && !span) return;
+      branch ??= { end: Infinity, last: -Infinity };
+      if (low === high) {
+        if (!span) return;
+        branch.span = span;
+        branch.end = branch.last = span.end;
+        return branch;
+      }
+      const middle = Math.floor((low + high) / 2);
+      if (key <= middle) branch.left = indexDeferred(branch.left, low, middle, key, span);
+      else branch.right = indexDeferred(branch.right, middle + 1, high, key, span);
+      branch.end = Math.min(branch.left?.end ?? Infinity, branch.right?.end ?? Infinity);
+      branch.last = Math.max(branch.left?.last ?? -Infinity, branch.right?.last ?? -Infinity);
+      return branch.end === Infinity ? undefined : branch;
+    }
+    function deferPair(left: ConstraintNode, right: ConstraintNode): void {
+      const key = left.start * spanStride + right.end;
+      let span = deferredSpans.get(key);
+      if (!span) {
+        span = { start: left.start, end: right.end, pairs: [], active: true };
+        deferredSpans.set(key, span);
+        let starts = deferredStarts.get(span.start), ends = deferredEnds.get(span.end);
+        if (!starts) deferredStarts.set(span.start, starts = []);
+        if (!ends) deferredEnds.set(span.end, ends = []);
+        starts.push(span); ends.push(span);
+        deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, key, span);
+      }
+      span.pairs.push({ left, right, at: ++deferredSequence });
+    }
+    function releaseDeferred(start: number, end: number, partial: boolean,
+      shape?: "inside" | "prefix", after = -1): void {
+      const ready: DeferredPair[] = [];
+      function release(span: DeferredSpan) {
+        span.active = false;
+        deferredSpans.delete(span.start * spanStride + span.end);
+        for (const edge of span.pairs) ready.push(edge);
+        span.pairs.length = 0;
+      }
+      function select(branch: DeferredBranch | undefined, low: number, high: number): DeferredBranch | undefined {
+        stats.deferredSpanProbes++;
+        if (!branch || branch.end > end || branch.last <= after || high < start * spanStride ||
+            low >= (shape === "prefix" ? start + 1 : end) * spanStride) return branch;
+        if (low === high) {
+          const span = branch.span!;
+          if (!partial && !requestedSpan(graphSeed!, span.start, span.end, false)) return branch;
+          release(span); return;
+        }
+        const middle = Math.floor((low + high) / 2);
+        branch.left = select(branch.left, low, middle);
+        branch.right = select(branch.right, middle + 1, high);
+        branch.end = Math.min(branch.left?.end ?? Infinity, branch.right?.end ?? Infinity);
+        branch.last = Math.max(branch.left?.last ?? -Infinity, branch.right?.last ?? -Infinity);
+        return branch.end === Infinity ? undefined : branch;
+      }
+      if (shape) deferredRoot = select(deferredRoot, 0, lastSpan);
+      else {
+        const key = start * spanStride + end, span = deferredSpans.get(key);
+        if (!span) return;
+        release(span);
+        deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, key);
+      }
+      // The index chooses an original-list subsequence; retain that list's
+      // activation order when several newly granted spans become ready.
+      if (shape) ready.sort((a, b) => a.at - b.at);
+      for (const edge of ready) {
+        stats.deferredPairWakes++;
+        pair(edge.left, edge.right, partial);
+      }
+    }
+    function wakeComplete(starts: readonly number[], ends: readonly number[]): void {
+      for (const [positions, rows, waiting] of [
+        [starts, deferredStarts, waitingStarts], [ends, deferredEnds, waitingEnds]
+      ] as const) for (const position of positions) {
+        const nodes = waiting.get(position);
+        waiting.delete(position);
+        for (const node of nodes ?? []) {
+          stats.nativeGoalWakeVisits++;
+          waitingNodes.delete(node);
+          register(node, false);
+        }
+        const spans = rows.get(position);
+        rows.delete(position);
+        for (const span of spans ?? []) {
+          stats.deferredEndpointVisits++;
+          if (span.active && carrierPaths!.prefix[span.start] && carrierPaths!.suffix[span.end] &&
+              requestedSpan(graphSeed!, span.start, span.end, false))
+            releaseDeferred(span.start, span.end, false);
+        }
+      }
     }
     const pair = (left: ConstraintNode, right: ConstraintNode, partial = false) => {
       if (!permitsSpan(left.start, right.end) ||
           permitsScope && !permitsScope(left.start, right.end)) return;
-      if (!fragmentsOpen && !requestedSpan(graphSeed!, left.start, right.end, partial)) {
-        (deferredPairs ??= []).push({ left, right });
+      if (!requestedSpan(graphSeed!, left.start, right.end, partial)) {
+        deferPair(left, right);
         return;
       }
       // This domain proved the actual consequent supplies the external
@@ -3528,7 +3773,16 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // A full source interval has no adjacent positive-width daughter.
       if (node.start === 0 && node.end === limit) return;
       if (!partial && carrierPaths &&
-          (!carrierPaths.prefix[node.start] || !carrierPaths.suffix[node.end])) return;
+          (!carrierPaths.prefix[node.start] || !carrierPaths.suffix[node.end])) {
+        if (!waitingNodes.has(node)) {
+          const rows = !carrierPaths.prefix[node.start] ? waitingStarts : waitingEnds;
+          const at = rows === waitingStarts ? node.start : node.end;
+          let values = rows.get(at);
+          if (!values) rows.set(at, values = []);
+          values.push(node); waitingNodes.add(node);
+        }
+        return;
+      }
       if (registered.has(node)) return;
       registered.add(node);
       // A foreign source needs only its necessary roles in these postings.
@@ -3564,7 +3818,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       suffix = carrierPaths!.suffix;
       const initial = widths ? leaves : nodes;
       for (const node of initial) {
-        if (!prefix || prefix[node.start] && suffix![node.end]) register(node, false);
+        register(node, false);
       }
       if (widths) for (let width = 2; width < widths.length; width++) {
         for (const node of widths[width] ?? []) register(node, false);
@@ -3575,35 +3829,15 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       production: transition.production, owner: producer, byStart, byEnd,
       // An absent native-role declaration cannot exclude any constructed role.
       roles: roles ? operandRoles : () => ({ left: -1, right: -1 }),
-      constructedRoles: transition.constructedRoles, seed: seedGraph, fragments: openFragments,
-      advance(expanded) {
-        if (expanded) {
-          // MUST_REMOVE_BEFORE_033_MERGE (ALGO): a changed complete goal still
-          // revisits prior deferred pairs and native postings. Advance only
-          // newly admitted goal/endpoint buckets on this original carrier.
-          const pending = deferredPairs;
-          deferredPairs = undefined;
-          for (const edge of pending ?? []) {
-            if (carrierPaths!.prefix[edge.left.start] && carrierPaths!.suffix[edge.right.end] &&
-                requestedSpan(graphSeed!, edge.left.start, edge.right.end, false)) pair(edge.left, edge.right);
-            else (deferredPairs ??= []).push(edge);
-          }
-          seedGraph();
-        } else for (; seededLeaves < leaves.length; seededLeaves++) {
+      constructedRoles: transition.constructedRoles, seed: seedGraph,
+      grant: releaseDeferred, reach: wakeComplete,
+      advance() {
+        for (; seededLeaves < leaves.length; seededLeaves++) {
           const node = leaves[seededLeaves];
           if (node.roles!.left || node.roles!.right) register(node, false);
         }
       },
       boundary(native) {
-        // MUST_REMOVE_BEFORE_033_MERGE (ALGO): local goal growth still scans
-        // prior deferred pairs; index these original obligations by goal span.
-        const pending = deferredPairs;
-        deferredPairs = undefined;
-        for (const edge of pending ?? []) {
-          if (fragmentsOpen || requestedSpan(graphSeed!, edge.left.start, edge.right.end, true))
-            pair(edge.left, edge.right, true);
-          else (deferredPairs ??= []).push(edge);
-        }
         for (const node of native) if (node.producer === producer) register(node, true);
       }
     });
@@ -3655,25 +3889,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           // native choice cell still rebuild; advance original immutable
           // choice cuts without copying their prefix when this is replaced.
           if (getCell(start, end, nativeKey(active))) return false;
-          if (mask.left || mask.right) {
-            // Each family approves its new original native cells before any
-            // posting advances. Complete reach/goal changes are prepared below.
-            if (!carrierPaths || fragmentsOpen) return false;
-            const { prefix: incoming, suffix: outgoing } = carrierPaths;
-            // Check exact new native-to-constructed goal implications.
-            // Existing parents never gain a new viable span unnoticed.
-            const goals = graphSeed?.goals;
-            if (goals) for (const source of graphSeeds) {
-              const constructed = graphSeed!.constructedRoles?.(source.production) ?? {left: -1, right: -1};
-              const children = source.goals!;
-              if (mask.right & constructed.left) for (let outer = 0; outer < start; outer++)
-                if (goals.has(outer * spanStride + end) && incoming[outer] && outgoing[start] &&
-                    !children.has(outer * spanStride + start)) expandCompleteGraph = true;
-              if (mask.left & constructed.right) for (let outer = end + 1; outer <= limit; outer++)
-                if (goals.has(start * spanStride + outer) && incoming[end] && outgoing[outer] &&
-                    !children.has(end * spanStride + outer)) expandCompleteGraph = true;
-            }
-          }
           (incomingNative ??= []).push({ sign, term: { active, roles: mask, identity: identity++ } });
         }
         return true;
@@ -4215,24 +4430,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       let fragmentLimit = limit + 1;
       function schedule(left: Operand, right: Operand, node: ConstraintNode | undefined, cursor?: Cursor,
         edge = cursor?.edge, incidence = cursor?.incidence): boolean {
-        if (incidence) {
-          // Distinct original source scopes can overlap. Ownership follows
-          // the first actual activation of this paired support, including
-          // when an earlier clause later grows over a newer clause's input.
-          const a = left.witness ?? left, b = right.witness ?? right;
-          // MUST_REMOVE_BEFORE_033_MERGE (Cutover/SW): qualify the remaining
-          // comparisons across distinct source scopes. Repeated revisions
-          // within a scope already share one original activation history.
-          const clauses = incidenceRequests.get(incidence.edge)!;
-          if (clauses.length > 1) {
-            const own = licensedAt(incidence, a, b);
-            for (const prior of clauses) {
-              if (prior === incidence || prior.history[0].at >= own) continue;
-              stats.requestOverlapChecks++;
-              if (licensedAt(prior, a, b) < own) return false;
-            }
-          }
-        }
         const source = node?.producer ?? producer;
         const previous = source.previous;
         const proof = previous ? source.prior(left.sign, right.sign) : undefined;
@@ -4272,22 +4469,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         push(queue, { producer: source, left, right, node, edge, incidence, order, cursor }); stats.queuedConstructions++;
         if (cursor?.resumed) { stats.deferredConstructions++; stats.releasedConstructions++; }
         return true;
-      }
-      function licensedAt(incidence: IncidenceRequest, left: Operand, right: Operand): number {
-        const history = incidence.history;
-        function includes(index: number): boolean {
-          const inputs = history[index].inputs;
-          return (!inputs.left || domainIncludes(inputs.left, left)) &&
-            (!inputs.right || domainIncludes(inputs.right, right));
-        }
-        if (!includes(history.length - 1)) return Infinity;
-        let low = 0, high = history.length - 1;
-        while (low < high) {
-          const mid = Math.floor((low + high) / 2);
-          if (includes(mid)) high = mid;
-          else low = mid + 1;
-        }
-        return history[low].at;
       }
       interface DomainRow {
         values: Operand[];
@@ -5503,6 +5684,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // Every mixed binary proof tiles the same source with native leaves.
     // Use their union, not a receiving family's incomplete local inventory.
     carrierPaths = completeSpanPaths(limit, starts, ends, contributesPath);
+    for (const node of carrierNodes) {
+      (boundaryStarts[node.start] ??= []).push(node);
+      (boundaryEnds[node.end] ??= []).push(node);
+    }
+    boundaryThrough = carrierNodes.length;
     requestGraphGoals([{ start: 0, end: limit }]);
     for (const seed of graphSeeds) seed.seed();
     drainCarrier();
@@ -5536,19 +5722,25 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
   }
   function advanceBoundaries() {
-    if (!boundaryStates[0].size && !boundaryStates[1].size) return;
-    const added: ConstraintNode[] = [], needed = new Set<ConstraintNode>();
+    const arrivals: ConstraintNode[] = [], added: ConstraintNode[] = [], needed = new Set<ConstraintNode>();
     for (; boundaryThrough < carrierNodes.length; boundaryThrough++) {
       const node = carrierNodes[boundaryThrough];
       (boundaryStarts[node.start] ??= []).push(node);
       (boundaryEnds[node.end] ??= []).push(node);
+      arrivals.push(node);
       if (!isNativeNode(node)) continue;
       added.push(node);
+      if (fragmentsOpen) {
+        const state = boundaryState(node.start, false);
+        if (!state.requested) { state.requested = true; pendingBoundaryRequests.add(state); }
+      }
       const right = boundaryStates[1].get(node.start), left = boundaryStates[0].get(node.end);
       if (right) pendingBoundaryScans.add(right);
       if (left) pendingBoundaryScans.add(left);
     }
-    if (!added.length && !pendingBoundaryScans.size &&
+    if (arrivals.length || newCompleteStarts.length || newCompleteEnds.length)
+      requestGraphGoals([], false, arrivals);
+    if (!arrivals.length && !pendingBoundaryScans.size &&
         !pendingBoundaryChanges.size && !pendingBoundaryRequests.size) return;
     for (const state of pendingBoundaryScans) {
       pendingBoundaryScans.delete(state);
@@ -5596,7 +5788,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     pendingBoundaryRequests.clear();
     // An actual new native alternative can add a sparse child implication
     // even when neither endpoint nor the compact extent changes.
-    const goalsChanged = requestGraphGoals(roots, true, added);
+    const goalsChanged = requestGraphGoals(roots, true, arrivals);
     if (goalsChanged || needed.size) for (const seed of graphSeeds) seed.boundary(needed);
   }
   function prepareBoundary(boundary: number, neighborsOnLeft: boolean): Iterable<ConstraintNode> {
@@ -5871,7 +6063,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // Reuse the original goal proof only while the actual bound role
       // answers still agree. No source/function identity certifies them.
       if (!sameGoalBounds(readGoalBounds())) return false;
-      expandCompleteGraph = false;
       for (const family of families) if (!family.canReopen(nextNative, nextRelations)) return false;
       for (let index = graphSource.length; index < nextNative.length; index++) graphSource.push(nextNative[index]);
       native = nextNative;
@@ -5915,14 +6106,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       const nativeCut = carrierLeaves.length;
       for (const family of families) family.reopen();
-      const expanded = advanceCarrierPaths(nativeCut) || expandCompleteGraph;
-      if (expanded) {
-        // MUST_REMOVE_BEFORE_033_MERGE (ALGO): changed exterior/child goals
-        // still revisit the existing backward plan. Queue only the affected
-        // original parent-to-child implications when this is narrowed.
-        requestGraphGoals([{ start: 0, end: limit }]);
-      }
-      for (const seed of graphSeeds) seed.advance(expanded);
+      advanceCarrierPaths(nativeCut);
+      for (const seed of graphSeeds) seed.advance();
       drainCarrier();
       return true;
     },
