@@ -51,7 +51,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -162,9 +162,6 @@ function nativeProcedureMapGet<T>(values: ReadonlyMap<HpsgSign, T> | undefined, 
   const sign = nativeProcedureSign(source);
   return sign ? values?.get(sign) : undefined;
 }
-
-// The same immutable directive prefix is read once for each pending origin.
-const nativeProcedurePendingOrigins = new WeakMap<AdviceFrame, WeakMap<object, number>>();
 
 function nativeProcedureSynsem(source: NativeProcedureOperand): HpsgSynsem | undefined {
   const meaning = nativeSourceMeaning(source);
@@ -1742,8 +1739,8 @@ function codedActivity(start: number, starts: LexicalBoundaries) {
  * same coded Activity as its lexical noun. Keep the Method production
  * live, including its registered reads. Defer the parallel nominal
  * products only at a closed edge, subject to a signed witness below. */
-function supportProjections(starts: LexicalBoundaries, from: number, limit: number) {
-  let pending: Map<HpsgSign, NonNullable<ReturnType<typeof selectedActivity>>> | undefined;
+function supportProjections(context: HpsgClauseContext, starts: LexicalBoundaries, from: number, limit: number) {
+  let pending: Map<HpsgSign, (sign: HpsgSign) => boolean> | undefined;
   for (let at = from; at < limit; at++) {
     const row = starts[at];
     if (!row || row.length < 2) continue;
@@ -1759,33 +1756,32 @@ function supportProjections(starts: LexicalBoundaries, from: number, limit: numb
           end !== limit && !starts[end]?.some(edge => edge.sign?.type === "connector-sign") ||
           !starts[nominal.start]?.some(edge => edge.sign?.type === "method-sign" &&
             edge.sign.span.end === end && edge.sign.synsem.head.method?.supportVerb)) continue;
-      (pending ??= new Map()).set(phrase, selected);
+      (pending ??= new Map()).set(phrase, (sign: HpsgSign) => {
+        if (sign.span.end !== phrase.span.end || sign.score <= phrase.score ||
+            sign.construction?.rightType !== "method-sign") return false;
+        const other = selectedActivity(head, sign);
+        const action = other?.nominal.actionSynsem, range = action?.head.method?.sourceRange;
+        const frame = action?.valence.instructionActions?.[0];
+        if (!other || !action?.head.method?.supportVerb || !range || !frame || frame.args.length ||
+            frame.modality || frame.polarity || action.valence.instructionActions!.length !== 1 ||
+            other.nominal.argument?.span?.start !== range.start || other.nominal.argument.span.end !== range.end)
+          return false;
+        const projected = { ...nominal, actionSynsem: action, siteValence: undefined,
+          specificity: 1, argument: { ...nominal.argument, span: range } };
+        return equalStructuredValues(other.event, { ...event, daughters: [{ ...event.daughters[0], nominal: projected }] });
+      });
     }
   }
   if (!pending) return;
+  const hasLiveSign = context.hasLiveSign;
+  if (!hasLiveSign) throw new TypeError("Missing original live support inventory query");
   return {
     deferred: pending,
-    witnessed() {
-      // Check the actual live projection, not the existence of a verb
-      // in the lexicon. Keep all other features, including the exact
-      // relation, Activity, Timing, instruction arguments and coding.
-      for (const { head, event, nominal, phrase } of pending!.values()) {
-        const found = starts[phrase.span.start]?.some(({ sign }) => {
-          if (!sign || sign.span.end !== phrase.span.end || sign.score <= phrase.score ||
-              sign.construction?.rightType !== "method-sign") return false;
-          const other = selectedActivity(head, sign);
-          const action = other?.nominal.actionSynsem, range = action?.head.method?.sourceRange;
-          const frame = action?.valence.instructionActions?.[0];
-          if (!other || !action?.head.method?.supportVerb || !range || !frame || frame.args.length ||
-              frame.modality || frame.polarity || action.valence.instructionActions!.length !== 1 ||
-              other.nominal.argument?.span?.start !== range.start || other.nominal.argument.span.end !== range.end)
-            return false;
-          const projected = { ...nominal, actionSynsem: action, siteValence: undefined,
-            specificity: 1, argument: { ...nominal.argument, span: range } };
-          return equalStructuredValues(other.event, { ...event, daughters: [{ ...event.daughters[0], nominal: projected }] });
-        });
-        if (!found) return false;
-      }
+    witnessed(observe?: HpsgMotherAcceptance["observeLive"]) {
+      // The original predicate is fixed per selected Activity. The existing
+      // chart query observes its live witness and consumes row publications.
+      for (const [phrase, predicate] of pending!)
+        if (!hasLiveSign(starts, phrase.span.start, predicate, observe)) return false;
       return true;
     }
   };
@@ -8403,7 +8399,6 @@ function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts
   if (!local || local.synsem.valence.prn || !local.synsem.valence.instructionActions?.some(owns)) return undefined;
   const ranks = new WeakMap<object, number>();
   const sourceRanks = new WeakMap<object, number | false>();
-  const sourceOwners = new WeakMap<object, 1 | false>();
   const sourceLeft = new WeakMap<object, 1 | false>();
   const readRank = (root: HpsgSign | NativeUnificationSource): number => {
     const rootMeaning = nativeSourceMeaning(root);
@@ -8483,7 +8478,7 @@ function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts
       if (leftSign === chosenQualifier && rightSign === marker) return true;
       if (right.span.start === chosenQualifier.span.start && left.span.start === localStart &&
           ("producing" in leftSignMeaning
-            ? foldPhaseRow(("procedure" in leftSignMeaning ? leftSignMeaning.procedure.actions : leftSignMeaning.actions), sourceOwners, (_row, frame) => selectedActionOrigin(frame) === owner ? false : 1, (left, right) => left === false || right === false ? false : 1) === false
+            ? sourceHasActionOrigin(leftSignMeaning, owner)
             : leftSignMeaning.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === owner))) return true;
       return right.span.start >= localStart && rankLeft(right);
 
@@ -8502,8 +8497,7 @@ function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts
 
   function retainsOwner(left: HpsgSign | NativeUnificationSource): boolean {
     const leftMeaning = nativeSourceMeaning(left);
-    if ("producing" in leftMeaning) return foldPhaseRow(("procedure" in leftMeaning ? leftMeaning.procedure.actions : leftMeaning.actions), sourceOwners,
-      (_row, frame) => selectedActionOrigin(frame) === owner ? false : 1, (left, right) => left === false || right === false ? false : 1) === false;
+    if ("producing" in leftMeaning) return sourceHasActionOrigin(leftMeaning, owner);
     const members = leftMeaning.cont.utterance?.members;
     for (let i = 0; i < (members?.length ?? 1); i++) {
       const s = members?.[i].synsem ?? leftMeaning;
@@ -12281,16 +12275,12 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries,
     if ("event" in edge) (eventsAt[edge.event.span.start] ??= []).push(edge);
     for (let i = edge.head + 1; i < edge.end; i++) (interior[i] ??= []).push(edge);
   }
-  const crossedActions = new WeakMap<ActivityPair, WeakMap<object, 1 | false>>();
   const crossedEvents = new WeakMap<ActivityPair, WeakMap<object, 1 | false>>();
   function carriesPairOwner(source: HpsgSign | NativeUnificationSource, pair: ActivityPair) {
     const sourceMeaning = nativeSourceMeaning(source);
     if (!("producing" in sourceMeaning))
       return sourceMeaning.valence.instructionActions?.some(a => selectedActionOrigin(a) === pair.right);
-    let rows = crossedActions.get(pair);
-    if (!rows) crossedActions.set(pair, rows = new WeakMap());
-    return foldPhaseRow("procedure" in sourceMeaning ? sourceMeaning.procedure.actions : sourceMeaning.actions, rows,
-      (_row, action) => selectedActionOrigin(action) === pair.right ? false : 1, (left, right) => left === false || right === false ? false : 1) === false;
+    return sourceHasActionOrigin(sourceMeaning, pair.right);
   }
   function carriesPairEvent(source: HpsgSign | NativeUnificationSource, pair: ActivityPair) {
     const sourceMeaning = nativeSourceMeaning(source);
@@ -12803,7 +12793,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       rank.additive || withHeads[context.limit] ? "arguments" : "recipients");
     if (!owners && !activities) return;
     const projections = from === undefined || !owners && !activities?.compound
-      ? undefined : supportProjections(starts, from, context.limit);
+      ? undefined : supportProjections(context, starts, from, context.limit);
     function continues(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource) {
       const leftCount = "synsem" in left ? left.consumedTokenIndices.length : left.coverage.length;
       const rightCount = "synsem" in right ? right.consumedTokenIndices.length : right.coverage.length;
@@ -12899,9 +12889,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         return {
           admits: () => true,
           admitsDaughters: Object.assign(admitsDaughters, { native: admitsDaughters }),
-          owns(result) {
-            return projections?.witnessed() !== false && rank.owns(result) &&
-              owners.owns(result, undefined, true) && activities?.owns(result) !== false &&
+          owns(result, observe) {
+            return projections?.witnessed(observe) !== false && rank.owns(result) &&
+              owners.owns(result, observe, true) && activities?.owns(result) !== false &&
               time?.owns(result) !== false;
           }
         };
@@ -12916,8 +12906,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         return context.clinicalCache.explicitConjunction ? coordinatedPreparation({ synsem }, true) : 0;
       },
       admits: Object.assign(admits, { native: admits }),
-      owns(root) {
-        return projections?.witnessed() !== false && (!owners || (phase ?? rank).owns(root) && owners.owns(root)) &&
+      owns(root, observe) {
+        return projections?.witnessed(observe) !== false && (!owners || (phase ?? rank).owns(root) && owners.owns(root, observe)) &&
           time?.owns(root) !== false && activities?.owns(root) !== false;
       }
     };
@@ -17276,13 +17266,7 @@ function combineAdjacentNativeOperands<T extends NativeProcedureOperand>(
         const heads = new SourceCursor(selectedDirectiveClosure(right).heads);
         for (let head = heads.next(); head !== undefined; head = heads.next())
           if (selectedActionOrigin(head.frame) === pending) return undefined;
-      } else {
-        let rows = nativeProcedurePendingOrigins.get(pending);
-        if (!rows) nativeProcedurePendingOrigins.set(pending, rows = new WeakMap());
-        const directives = "procedure" in r ? r.procedure.directives : r.directives;
-        if (foldPhaseRow(directives, rows,
-          (found, directive) => found || (selectedActionOrigin(directive.frame) === pending ? 1 : 0), (left, right) => left || right)) return;
-      }
+      } else if (sourceHasActionOrigin(r, pending)) return;
     }
   }
   const bounds = context.clinicalCache.calendarArguments;

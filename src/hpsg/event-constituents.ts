@@ -47,7 +47,7 @@ import {
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
 import {
   lexicalSign, type HpsgInstructionDirective, type HpsgDaughterJoin, type HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgMotherAcceptance,
-  type HpsgCurrentDaughterQuery, type HpsgSynsem, type HpsgClockDaughter, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
+  type HpsgCurrentDaughterQuery, type HpsgDaughterDeduction, type HpsgSynsem, type HpsgClockDaughter, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
@@ -1004,10 +1004,14 @@ function eventInstruction(context: HpsgClauseContext, selection: HpsgEventSelect
   }] };
 }
 
-function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelection,
-  distinctOffsets = false): HpsgSynsem {
+interface EventSelectionProposal {
+  synsem: HpsgSynsem;
+  material?: AdviceArgument;
+}
+function selectionProposal(context: HpsgClauseContext, selection: HpsgEventSelection,
+  distinctOffsets = false): EventSelectionProposal {
   if (selection.representation === "condition")
-    return { head: {}, valence: {}, cont: { eventSyntax: { kind: "phrase", selection } } };
+    return { synsem: { head: {}, valence: {}, cont: { eventSyntax: { kind: "phrase", selection } } } };
   const cont: HpsgSynsem["cont"] = { clauseKind: "administration",
     eventSyntax: { kind: "phrase", selection }, eventSelections: [selection] };
   const activity = selectedActivityTiming(selection);
@@ -1067,11 +1071,11 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
       selection.arguments = arguments_;
       selection.instruction = selection.timing.instruction;
     }
-    return { head: { schedule: needsAdministration ? { ...schedule, attachmentClass: "procedure" } : schedule }, valence: {
+    return { synsem: { head: { schedule: needsAdministration ? { ...schedule, attachmentClass: "procedure" } : schedule }, valence: {
       ...(needsAdministration ? { instructions: [selection.timing.instruction] } : {}), temporal: {
       ...(selection.daughters.some(daughter => daughter.recurring) ? { recurrenceRanges: [selection.source] } : {}),
       ...(anchors ? { eventAnchors: anchors } : {})
-    } }, cont };
+    } }, cont } };
   }
   selection.representation = "instruction";
   if (!registered) selection.arguments = selectedEventArguments(context, selection);
@@ -1079,26 +1083,33 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
   // head selects it. Only that head can determine the governed polarity.
   if (!registered && selection.daughters.every(daughter => daughter.relation === "without" &&
       daughter.nominal.action && daughter.nominal.actionSynsem))
-    return { head: {}, valence: {}, cont };
+    return { synsem: { head: {}, valence: {}, cont } };
   selection.instruction = eventInstruction(context, selection, selection.arguments, registered);
-  // A dictionary sign and its Action projection can both select the
-  // very same Material. Realize each demand before sharing the occurrence.
-  const inventory = context.clinicalCache.eventDaughters;
-  const material = selection.arguments?.length === 1 && selection.arguments[0];
-  if (inventory && !registered && material && material.relation === AdviceRelation.With &&
-      (material.role === AdviceArgumentRole.Material || material.role === AdviceArgumentRole.Substance) &&
-      selection.kind === "complement" && selection.daughters.length === 1 &&
-      selection.daughters[0].nominal.argument === material && canPlanNativeUnification(context.deps)) {
+  const material = selection.arguments?.length === 1 ? selection.arguments[0] : undefined;
+  const occurrence = !registered && material && material.relation === AdviceRelation.With &&
+    (material.role === AdviceArgumentRole.Material || material.role === AdviceArgumentRole.Substance) &&
+    selection.kind === "complement" && selection.daughters.length === 1 &&
+    selection.daughters[0].nominal.argument === material ? material : undefined;
+  return { synsem: { head: {}, valence: { instructions: [selection.instruction] }, cont }, material: occurrence };
+}
+function currentSelection(context: HpsgClauseContext, proposal: EventSelectionProposal): HpsgSynsem {
+  const { synsem, material } = proposal, inventory = context.clinicalCache.eventDaughters;
+  // Each actual demand still reads and publishes the current material occurrence.
+  if (inventory && material && canPlanNativeUnification(context.deps)) {
+    const selection = synsem.cont.eventSelections![0];
     const occurrences = inventory.materials ??= new Map();
     const prior = occurrences.get(material);
-    if (prior?.context === context && equalStructuredValues(prior.selection, selection)) {
-      cont.eventSyntax = { kind: "phrase", selection: prior.selection };
-      cont.eventSelections = [prior.selection];
-      return { head: {}, valence: { instructions: [prior.selection.instruction!] }, cont };
-    }
+    if (prior?.context === context && equalStructuredValues(prior.selection, selection))
+      return { head: {}, valence: { instructions: [prior.selection.instruction!] }, cont: {
+        ...synsem.cont, eventSyntax: { kind: "phrase", selection: prior.selection }, eventSelections: [prior.selection]
+      } };
     occurrences.set(material, { context, selection });
   }
-  return { head: {}, valence: { instructions: [selection.instruction] }, cont };
+  return synsem;
+}
+function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelection,
+  distinctOffsets = false): HpsgSynsem {
+  return currentSelection(context, selectionProposal(context, selection, distinctOffsets));
 }
 
 type EventResult = HpsgEventSyntax |
@@ -1171,36 +1182,49 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, type: HpsgType,
   return { type, syntax, headSide };
 }
 
-// Realization, current admission, FS and evidence belong to the supporting
-// daughters. A private selection receives the wording and temporal features.
-function realizeEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
-  fact: EventConclusion, acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined {
+// Keep immutable selections on the actual supported offer; resolve live material ownership on every attempt.
+function eventProposal(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign, fact: EventConclusion) {
   const { type, headSide } = fact;
-  const syntax = fact.syntax.kind === "offset-groups" ? {
-    kind: "positions" as const,
-    modifiers: fact.syntax.groups.map(group => selectionSynsem(context, { ...group })),
-    shared: selectionSynsem(context, { ...fact.syntax.shared }, true), link: fact.syntax.link
-  } : fact.syntax;
-  const synsem: HpsgSynsem = syntax.kind === "measured-clock" ? {
-    ...right.synsem,
-    // A displaced limit contributes its selected clock valence, never
-    // the unshifted clock as a free administration point or shared cadence.
-    head: {},
-    valence: { ...right.synsem.valence, temporal: { ...right.synsem.valence.temporal, clocks: [syntax.clock] } }
-  } : syntax.kind === "meal-qualifier" ? {
-    head: left.synsem.head, cont: { ...left.synsem.cont, eventSyntax: undefined },
-    valence: { ...left.synsem.valence, instructions: [{ attachment: "administration",
-      text: source(context, syntax.nominal.start, syntax.nominal.end) }] }
-  } : syntax.kind === "phrase" ? selectionSynsem(context, { ...syntax.selection })
-    : { head: {}, valence: {}, cont: { eventSyntax: syntax } };
-  const requirements = [...(left.synsem.nonlocal?.scopeRequirements ?? []),
-    ...(right.synsem.nonlocal?.scopeRequirements ?? [])];
-  if (requirements.length) synsem.nonlocal = { scopeRequirements: [...new Set(requirements)] };
-  const construction: HpsgSign["construction"] = {
-    kind: syntax.kind === "meal-qualifier" ? "head-adjunct"
-      : type === "event-coordination-phrase" ? "coordination" : "head-complement",
-    operation: "unify", headSide, leftType: left.type, rightType: right.type
+  const groups = fact.syntax.kind === "offset-groups" ? {
+    modifiers: fact.syntax.groups.map(group => selectionProposal(context, { ...group })),
+    shared: selectionProposal(context, { ...fact.syntax.shared }, true)
+  } : undefined;
+  const phrase = fact.syntax.kind === "phrase" ? selectionProposal(context, { ...fact.syntax.selection }) : undefined;
+  return () => {
+    const syntax = fact.syntax.kind === "offset-groups" ? {
+      kind: "positions" as const,
+      modifiers: groups!.modifiers.map(group => currentSelection(context, group)),
+      shared: currentSelection(context, groups!.shared), link: fact.syntax.link
+    } : fact.syntax;
+    let synsem: HpsgSynsem = syntax.kind === "measured-clock" ? {
+      ...right.synsem,
+      // A displaced limit contributes its selected clock valence, never
+      // the unshifted clock as a free administration point or shared cadence.
+      head: {},
+      valence: { ...right.synsem.valence, temporal: { ...right.synsem.valence.temporal, clocks: [syntax.clock] } }
+    } : syntax.kind === "meal-qualifier" ? {
+      head: left.synsem.head, cont: { ...left.synsem.cont, eventSyntax: undefined },
+      valence: { ...left.synsem.valence, instructions: [{ attachment: "administration",
+        text: source(context, syntax.nominal.start, syntax.nominal.end) }] }
+    } : syntax.kind === "phrase" ? currentSelection(context, phrase!)
+      : { head: {}, valence: {}, cont: { eventSyntax: syntax } };
+    const requirements = [...(left.synsem.nonlocal?.scopeRequirements ?? []),
+      ...(right.synsem.nonlocal?.scopeRequirements ?? [])];
+    if (requirements.length) synsem = { ...synsem, nonlocal: { scopeRequirements: [...new Set(requirements)] } };
+    const construction: HpsgSign["construction"] = {
+      kind: syntax.kind === "meal-qualifier" ? "head-adjunct"
+        : type === "event-coordination-phrase" ? "coordination" : "head-complement",
+      operation: "unify", headSide, leftType: left.type, rightType: right.type
+    };
+    return { syntax, synsem, construction };
   };
+}
+type EventProposal = ReturnType<typeof eventProposal>;
+
+// Current admission, FS, rank and evidence still use the supporting daughters.
+function realizeEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  fact: EventConclusion, proposal: EventProposal, acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined {
+  const { type, headSide } = fact, { syntax, synsem, construction } = proposal();
   if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem,
       left.tokens.length + right.tokens.length, left.score + right.score + 8,
       evidenceLength(left) + evidenceLength(right) + 1, undefined, undefined, { construction })) return undefined;
@@ -3052,13 +3076,26 @@ function eventEquations(context: HpsgClauseContext) {
     }
     return typeof fact === "object" ? supportedEvent(fact, left, right) : fact;
   }
+  let proposals: WeakMap<HpsgDaughterDeduction, {
+    left: HpsgSign; right: HpsgSign; value: EventProposal
+  }> | undefined;
+  function proposal(left: HpsgSign, right: HpsgSign, fact: EventConclusion, deduction?: HpsgDaughterDeduction): EventProposal {
+    if (!deduction) return eventProposal(context, left, right, fact);
+    const offers = proposals ??= new WeakMap();
+    let current = offers.get(deduction);
+    if (!current || current.left !== left || current.right !== right) {
+      current = { left, right, value: eventProposal(context, left, right, fact) };
+      offers.set(deduction, current);
+    }
+    return current.value;
+  }
   // Nominated lexical daughters use the registered producer through the
   // same compiled contract. Its lifetime follows this lexical inventory.
   let invocation: CompiledDaughterPlan | undefined;
   function combine(left: HpsgSign, right: HpsgSign, accept?: HpsgMotherAcceptance): HpsgSign | undefined {
     return (invocation ??= compileDaughterPlan(EVENT_CONSTITUENT_PHRASE_RULE, context)).combine(left, right, accept, "ordinal");
   }
-  return { inventory: cache.eventDaughters, deduce, evidence, combine,
+  return { inventory: cache.eventDaughters, deduce, evidence, combine, proposal,
     left: (s: HpsgSign) => leftSide().offer(s), right: (s: HpsgSign) => rightSide().offer(s),
     meaning: (port: object) => semantics.get(port) ?? port };
 }
@@ -3391,17 +3428,17 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
       right: sign => sign.type === "schedule-sign" && !sign.construction &&
         sign.synsem.valence.temporal?.clocks?.length === 1 }
   ],
-  combine(context, left, right, acceptMother) {
+  combine(context, left, right, acceptMother, deduction) {
     const l = left.synsem.cont.eventSyntax;
     if (!l) return;
     const r = right.synsem.cont.eventSyntax;
     // This veto reads the current winner, never a permanent failure.
     if (l.kind === "head" && r?.kind === "nominal" && r.nominal.kind === "opaque" &&
         r.nominal.adjuncts?.length && activityOwnsOpaqueNominal(context, left, right, r.nominal, acceptMother?.observeLive)) return;
-    const fact = eventPlan(context).deduce(left, right);
+    const plan = eventPlan(context), fact = plan.deduce(left, right);
     if (!fact) return;
     return typeof fact === "string" ? eventMarker(context, left, right, fact, acceptMother?.observeLive)
-      : realizeEvent(context, left, right, fact, acceptMother);
+      : realizeEvent(context, left, right, fact, plan.proposal(left, right, fact, deduction), acceptMother);
   }
 };
 

@@ -58,9 +58,21 @@ it("rechecks literal Action coverage on new source and a replacement with differ
     { rule: "test.clock", tokenIndices: [1], scheduleFields: ["timeOfDay" as const] }] };
   expect(proof!.sameInput(partial, extended)).toBe(false);
   expect(family(context, [signs[0], extended], 7)).toBe(11);
-  signs.push(word(1, 1, 8));
-  expect(proof!.unchanged(2)).toBe(true);
-  signs.push(word(1, 8, 10));
-  expect(proof!.unchanged(3)).toBe(false);
-  expect(family(context, signs, 7)).toBe(9);
+  const first = signs[0], overlap = word(1, 1, 8), growth = word(1, 8, 10);
+  for (let index = 0; index < signs.length; index++) Object.defineProperty(signs, index, {
+    get() { throw new Error("Re-read an original source-bound inventory slot"); }
+  });
+  signs.push(overlap);
+  proof!.publish(overlap);
+  expect(proof!.bound).toBe(8);
+  signs.push(growth);
+  proof!.publish(growth);
+  expect(proof!.bound).toBe(9);
+  expect(family(context, [first, partial, overlap, growth], 7)).toBe(9);
+  // A replacement publishes its actual new source. The complete original
+  // support remains an upper bound after older support is retired.
+  proof!.publish(extended);
+  expect(proof!.bound).toBe(11);
+  proof!.publish(growth);
+  expect(proof!.bound).toBe(11);
 });

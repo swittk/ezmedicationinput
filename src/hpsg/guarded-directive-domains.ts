@@ -2119,22 +2119,39 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     },
     ranking: {
       memberFeatures(context, signs, retain) {
-        let bound: number | undefined;
-        for (const sign of signs) {
-          const features = input(context, sign)?.features;
-          if (features !== undefined && (bound === undefined || features > bound)) bound = features;
+        const tokens = context.tokens;
+        const width = tokens.length ? tokens[tokens.length - 1].sourceEnd - tokens[0].sourceStart : 0;
+        // The current scalar union has at most 2*T+9 features. A real
+        // Action occupies a nonempty disjoint integer source range, so
+        // its native input has at most 2*width+2 features. Constructed
+        // nodes retain their exact original featureBound below.
+        const maximum = Math.max(2 * tokens.length + 9, 2 * width + 2);
+        let eligible = 0;
+        for (const sign of signs) if (input(context, sign) !== undefined) {
+          eligible++;
+          if (!retain) return maximum;
         }
-        retain?.(from => {
-          for (let index = from; index < signs.length; index++) {
-            const features = input(context, signs[index])?.features;
-            if (features !== undefined && (bound === undefined || features > bound)) return false;
+        if (!retain) return undefined;
+        const bound = eligible ? maximum : undefined;
+        const source = {
+          get bound() { return eligible ? maximum : undefined; },
+          publish(previous: HpsgSign | undefined, next: HpsgSign | undefined): void {
+            if (previous === next) return;
+            if (previous && input(context, previous) !== undefined) eligible--;
+            if (next && input(context, next) !== undefined) eligible++;
           }
+        };
+        retain(from => {
+          if (source.bound !== bound) return false;
+          if (bound !== undefined) return true;
+          for (let index = from; index < signs.length; index++)
+            if (input(context, signs[index]) !== undefined) return false;
           return true;
-        });
+        }, source);
         return bound;
       },
       sameMemberRankInput(prior, next, context) {
-        return input(context, prior)?.features === input(context, next)?.features;
+        return (input(context, prior) !== undefined) === (input(context, next) !== undefined);
       },
       memberCount: active => (active as IndependentActionInput).members,
       featureBound: active => (active as IndependentActionInput).features,

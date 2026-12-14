@@ -4,9 +4,10 @@ import { clauseProjectionDependencies, tokenize } from "../src/parser";
 import { eventContext } from "./helpers/event-chart";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
 import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
-import { timingLexicalRule, dayRangeLexicalRule, timeOfDayRule, eventTimingPhraseRule } from "../src/hpsg/rules/timing-rules";
+import { timingLexicalRule, dayRangeLexicalRule, timeOfDayRule, eventTimingPhraseRule, countFrequencyRule, cadenceFirstFrequencyRule, countAndDurationRule } from "../src/hpsg/rules/timing-rules";
 import { parseHpsgClause, UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { daughterAlternatives } from "../src/hpsg/daughter-relation";
+import { prnLexicalRule } from "../src/hpsg/rules/prn-rules";
 
 function required<T>(value: T | undefined | null, label: string): T {
   if (value === undefined || value === null) throw new Error("Missing actual " + label);
@@ -254,4 +255,159 @@ it.each([
     checked++;
   }
   expect(checked).toBeGreaterThan(0);
+});
+
+
+it.each([
+  { locale: "en", text: "Take 1 tablet once daily as needed", starts: [3, 5], kinds: ["cadence", "prn"], frequency: 1 },
+  { locale: "en", text: "Take 1 tablet as needed once daily", starts: [3, 5], kinds: ["prn", "cadence"], frequency: 1 },
+  { locale: "th", text: "กิน 1 เม็ด วันละ 2 ครั้ง prn", starts: [3, 6], kinds: ["cadence", "prn"], frequency: 2 },
+  { locale: "th", text: "กิน 1 เม็ด prn วันละ 2 ครั้ง", starts: [3, 4], kinds: ["prn", "cadence"], frequency: 2 },
+  { locale: "en", text: "once daily as needed", starts: [0, 2], kinds: ["cadence", "prn"], frequency: 1 },
+  { locale: "en", text: "as needed once daily", starts: [0, 2], kinds: ["prn", "cadence"], frequency: 1 },
+  { locale: "th", text: "วันละ 2 ครั้ง prn", starts: [0, 3], kinds: ["cadence", "prn"], frequency: 2 },
+  { locale: "th", text: "prn วันละ 2 ครั้ง", starts: [0, 1], kinds: ["prn", "cadence"], frequency: 2 }
+])("retains original Cadence and PRN receiving observations: $text", ({ locale, text, starts, kinds, frequency }) => {
+  const context = eventContext(tokenize(text), undefined, { locale }, text);
+  context.deps = clauseProjectionDependencies(context.state, context.options);
+  prepareInstructionCandidates(context);
+  const production = UNIFY_ADJACENT.restricted!, receiver = UTTERANCE_RULE.restricted!;
+  const current = required(UTTERANCE_RULE.currentQuery!(context), "original current query");
+  const declared = UNIFY_ADJACENT.daughterRelation!(context);
+  const relations = [...("admits" in declared ? [declared] : declared), daughterAlternatives(UNIFY_ADJACENT.daughterKeys!)];
+  const factory = production.nativePayload!(context, UNIFY_ADJACENT.daughterPorts(context), relations);
+  const leaves = kinds.map((kind, index) => {
+    const rule = kind === "prn" ? prnLexicalRule() : locale === "th" ? cadenceFirstFrequencyRule() : countFrequencyRule();
+    return required(rule.match(context, starts[index]).find(sign => sign.span.end === (starts[index + 1] ?? context.limit) &&
+      (kind === "prn" ? !!sign.synsem.valence.prn?.enabled && !sign.synsem.valence.instructionCondition
+        : sign.synsem.head.schedule?.frequency === frequency)), "registered " + kind + " daughter");
+  });
+  const left = leaves[0], right = leaves[1];
+  const ls = required(factory.native(left), "original left scalar source"), rs = required(factory.native(right), "original right scalar source");
+  const state = required(production.compose(context, required(ls.producing, "left producer"), required(rs.producing, "right producer"),
+    left.span.start, right.span.start, right.span.end), "original Cadence/PRN producing equation");
+  const lc = required(current.native(left), "left scalar current"), rc = required(current.native(right), "right scalar current");
+  const lq = required(current.classify(lc), "left scalar query"), rq = required(current.classify(rc), "right scalar query");
+  const pure = required(current.compose(production, state, lq, rq, left.span.start, right.span.start, right.span.end),
+    "original Cadence/PRN current equation");
+  const transferred = required(current.transfer(production, state, lc, rc, left.span.start, right.span.start, right.span.end),
+    "original Cadence/PRN current transfer");
+  const ordinary = required(UNIFY_ADJACENT.combine(context, left, right), "original Cadence/PRN constructor");
+  expect(ordinary.synsem.head.schedule?.frequency).toBe(frequency);
+  expect(ordinary.synsem.valence.prn?.enabled).toBe(true);
+  const observed = receiver.classify(context, ordinary, 0) as { nativeConstraints?: unknown };
+  const declaredReceiver = UTTERANCE_RULE.daughterRelation!(context);
+  const roles = "admits" in declaredReceiver ? declaredReceiver : declaredReceiver[0];
+  for (const [sign, sourceState, query] of [[left, ls.producing!, lq], [right, rs.producing!, rq]] as const) {
+    const projectedLeaf = required(current.project(production, sourceState, query, sign.span.start, sign.span.end),
+      "original scalar leaf receiver");
+    expect(receiver.daughterRoles!(projectedLeaf)).toStrictEqual({ left: roles.left(sign), right: roles.right(sign) });
+    expect((projectedLeaf as { nativeConstraints?: unknown }).nativeConstraints)
+      .toStrictEqual((receiver.classify(context, sign, 0) as { nativeConstraints?: unknown }).nativeConstraints);
+  }
+  const projection = required(current.project(production, state, pure, left.span.start, right.span.end), "Cadence/PRN receiver");
+  expect(receiver.daughterRoles!(projection)).toStrictEqual({ left: roles.left(ordinary), right: roles.right(ordinary) });
+  expect((projection as { nativeConstraints?: unknown }).nativeConstraints).toStrictEqual(observed.nativeConstraints);
+  expect(Number.isFinite((projection as { featureBound?: number }).featureBound)).toBe(true);
+  expect(required(current.classify(transferred), "transferred current interface").key).toBe(pure.key);
+  expect(required(current.classify(required(current.native(ordinary), "ordinary current")), "ordinary interface").key).toBe(pure.key);
+  const source = required(factory.compose(state, ls, rs, left.span.start, right.span.start, right.span.end), "original Cadence/PRN native factory");
+  expect(source.sign).toBeUndefined();
+  for (const relation of relations) {
+    expect(factory.term!(source, relation, true)).toStrictEqual(relation.left(ordinary));
+    expect(factory.term!(source, relation, false)).toStrictEqual(relation.right(ordinary));
+  }
+  expect(factory.materialize(source).synsem).toStrictEqual(ordinary.synsem);
+});
+
+
+it.each([
+  { locale: "en", text: "Take 1 tablet once daily as needed at 08:00", starts: [3, 5, 7],
+    kinds: ["cadence", "prn", "clock"], time: { timeOfDay: ["08:00:00"] } },
+  { locale: "en", text: "Take 1 tablet morning as needed once daily", starts: [3, 4, 6],
+    kinds: ["event", "prn", "cadence"], time: { when: ["MORN"] } },
+  { locale: "th", text: "กิน 1 เม็ด วันละ 1 ครั้ง prn เวลา 08:00", starts: [3, 6, 7],
+    kinds: ["cadence", "prn", "clock"], time: { timeOfDay: ["08:00:00"] } },
+  { locale: "th", text: "กิน 1 เม็ด เช้า prn วันละ 1 ครั้ง", starts: [3, 4, 5],
+    kinds: ["event", "prn", "cadence"], time: { when: ["MORN"] } },
+  { locale: "en", text: "Take 1 tablet once daily as needed for 7 days", starts: [3, 5, 7],
+    kinds: ["cadence", "prn", "course"], time: { duration: 7, durationUnit: "d" } },
+  { locale: "th", text: "กิน 1 เม็ด วันละ 1 ครั้ง prn นาน 7 วัน", starts: [3, 6, 7],
+    kinds: ["cadence", "prn", "course"], time: { duration: 7, durationUnit: "d" } },
+  { locale: "en", text: "Take 1 tablet once daily as needed at 08:00 for 7 days", starts: [3, 5, 7, 9],
+    kinds: ["cadence", "prn", "clock", "course"], time: { timeOfDay: ["08:00:00"], duration: 7, durationUnit: "d" } },
+  { locale: "th", text: "กิน 1 เม็ด เวลา 08:00 prn วันละ 1 ครั้ง นาน 7 วัน", starts: [3, 5, 6, 9],
+    kinds: ["clock", "prn", "cadence", "course"], time: { timeOfDay: ["08:00:00"], duration: 7, durationUnit: "d" } }
+])("retains original scalar modifier receiver through either composition: $text", ({ locale, text, starts, kinds, time }) => {
+  const context = eventContext(tokenize(text), undefined, { locale }, text);
+  context.deps = clauseProjectionDependencies(context.state, context.options);
+  prepareInstructionCandidates(context);
+  const production = UNIFY_ADJACENT.restricted!, receiver = UTTERANCE_RULE.restricted!;
+  const current = required(UTTERANCE_RULE.currentQuery!(context), "original current query");
+  const declared = UNIFY_ADJACENT.daughterRelation!(context);
+  const relations = [...("admits" in declared ? [declared] : declared), daughterAlternatives(UNIFY_ADJACENT.daughterKeys!)];
+  const factory = production.nativePayload!(context, UNIFY_ADJACENT.daughterPorts(context), relations);
+  const declaredReceiver = UTTERANCE_RULE.daughterRelation!(context);
+  const roles = "admits" in declaredReceiver ? declaredReceiver : declaredReceiver[0];
+  const leaves = kinds.map((kind, index) => {
+    const rule = kind === "prn" ? prnLexicalRule() : kind === "clock" ? timeOfDayRule() :
+      kind === "event" ? timingLexicalRule() : kind === "course" ? countAndDurationRule() :
+      locale === "th" ? cadenceFirstFrequencyRule() : countFrequencyRule();
+    return required(rule.match(context, starts[index]).find(sign =>
+      sign.span.end === (starts[index + 1] ?? context.limit) &&
+      (kind === "prn" ? !!sign.synsem.valence.prn?.enabled && !sign.synsem.valence.instructionCondition :
+        kind === "clock" ? !!sign.synsem.head.schedule?.timeOfDay?.length :
+        kind === "event" ? !!sign.synsem.head.schedule?.when?.length :
+        kind === "course" ? sign.synsem.head.schedule?.duration === 7 : sign.synsem.head.schedule?.frequency === 1)),
+    "registered scalar modifier " + kind);
+  });
+  function leaf(sign: typeof leaves[number]) {
+    const source = required(factory.native(sign), "native scalar leaf");
+    const state = required(source.producing, "leaf producing equation");
+    const value = required(current.native(sign), "leaf current");
+    const query = required(current.classify(value), "leaf current interface");
+    return { sign, source, state, value, query };
+  }
+  function combine(left: ReturnType<typeof leaf>, right: ReturnType<typeof leaf>): ReturnType<typeof leaf> {
+    const start = left.sign.span.start, split = right.sign.span.start, end = right.sign.span.end;
+    const state = required(production.compose(context, left.state, right.state, start, split, end),
+      "original scalar modifier producing equation");
+    const query = required(current.compose(production, state, left.query, right.query, start, split, end),
+      "original scalar modifier current equation");
+    const value = required(current.transfer(production, state, left.value, right.value, start, split, end),
+      "original scalar modifier current transfer");
+    const projected = required(current.project(production, state, query, start, end), "composed scalar modifier receiver");
+    const sign = required(UNIFY_ADJACENT.combine(context, left.sign, right.sign), "original scalar modifier constructor");
+    const observed = receiver.classify(context, sign, 0, 8) as { nativeConstraints?: unknown; position?: unknown };
+    expect(receiver.daughterRoles!(projected)).toStrictEqual({ left: roles.left(sign), right: roles.right(sign) });
+    const declaredRoles = required(receiver.constructedRoles!(context, production), "constructed receiver role bound");
+    const receivedRoles = required(receiver.daughterRoles!(projected), "composed scalar receiver roles");
+    expect(receivedRoles.left & ~declaredRoles.left).toBe(0);
+    expect(receivedRoles.right & ~declaredRoles.right).toBe(0);
+    expect((projected as { nativeConstraints?: unknown }).nativeConstraints).toStrictEqual(observed.nativeConstraints);
+    expect((projected as { position?: unknown }).position).toStrictEqual(observed.position);
+    expect(Number.isFinite((projected as { featureBound?: number }).featureBound)).toBe(true);
+    expect(required(current.classify(value), "transferred scalar interface").key).toBe(query.key);
+    expect(required(current.classify(required(current.native(sign), "native modifier current")), "native modifier interface").key)
+      .toBe(query.key);
+    const source = required(factory.compose(state, left.source, right.source, start, split, end), "original scalar modifier factory");
+    expect(source.sign).toBeUndefined();
+    for (const relation of relations) {
+      expect(factory.term!(source, relation, true)).toStrictEqual(relation.left(sign));
+      expect(factory.term!(source, relation, false)).toStrictEqual(relation.right(sign));
+    }
+    expect(factory.materialize(source).synsem).toStrictEqual(sign.synsem);
+    return { sign, source, state, value, query };
+  }
+  const nodes = leaves.map(leaf);
+  let leftAssociated = nodes[0];
+  for (let at = 1; at < nodes.length; at++) leftAssociated = combine(leftAssociated, nodes[at]);
+  let rightAssociated = nodes[nodes.length - 1];
+  for (let at = nodes.length - 2; at >= 0; at--) rightAssociated = combine(nodes[at], rightAssociated);
+  for (const result of [leftAssociated, rightAssociated]) {
+    expect(result.sign.synsem.head.schedule).toMatchObject({ frequency: 1, ...time });
+    expect(result.sign.synsem.valence.prn?.enabled).toBe(true);
+  }
+  expect(leftAssociated.sign.synsem).toStrictEqual(rightAssociated.sign.synsem);
+  expect(leftAssociated.query.key).toBe(rightAssociated.query.key);
 });

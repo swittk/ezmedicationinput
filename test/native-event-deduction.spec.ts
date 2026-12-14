@@ -1,7 +1,8 @@
+import { combineSignFeatureStructures } from "../src/hpsg/feature-structure";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
 import { recordProcedureDependency } from "../src/hpsg/rule-context";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
-import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
+import { connectorLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
 import { bareSiteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
@@ -243,9 +244,13 @@ it("renews an actual lexical Event offer after selected Activity changes", () =>
     rule: event, pending: () => true,
     apply(_m, _n, _s, _e, offer) {
       receipts.push(offer(head, right));
+      const priorComplements = context.clinicalCache.activityComplements;
       context.clinicalCache.activityComplements = new Map([[head, candidate]]);
+      context.writeLiveProperty?.(context.clinicalCache, "activityComplements",
+        priorComplements, context.clinicalCache.activityComplements);
       receipts.push(offer(head, right));
       context.clinicalCache.activityComplements.delete(head);
+      context.writeLiveProperty?.(context.clinicalCache.activityComplements, head, candidate, undefined);
       receipts.push(offer(head, right));
     }
   };
@@ -406,6 +411,110 @@ it("rebinds a shared nominal graph to the current native occurrence", () => {
     expect(selected.adjuncts[0].nominal).toBe(selected.adjuncts[1].nominal);
     expect(selected.adjuncts[0].nominal).toBe(copies.get(original.adjuncts![0].nominal));
   }
+});
+
+it("keeps actual nominal bindings within a shared complete Event offer", () => {
+  const { context, noun } = sharedNativeEventNominal(3, true);
+  const head = eventConstituentLexicalRule().match(context, 0).find(sign =>
+    sign.synsem.cont.eventSyntax?.kind === "head" && sign.span.end === 1)!;
+  const syntax = noun.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "nominal") throw Error("missing nominal");
+  const nominal = { ...syntax.nominal };
+  const synsem = { ...noun.synsem, cont: { ...noun.synsem.cont,
+    eventSyntax: { kind: "nominal" as const, nominal } } };
+  const leftDaughter = noun.fs.features.LEFT_DTR, rightDaughter = noun.fs.features.RIGHT_DTR;
+  const headDaughter = noun.fs.features.HEAD_DTR;
+  if (leftDaughter?.kind !== "node" || rightDaughter?.kind !== "node" ||
+      (headDaughter !== leftDaughter && headDaughter !== rightDaughter))
+    throw Error("missing original nominal phrase daughters");
+  const fs = combineSignFeatureStructures(leftDaughter, rightDaughter, noun.type,
+    headDaughter === leftDaughter ? "left" : "right", synsem);
+  expect(fs).toBeDefined();
+  const current = { ...noun, synsem, fs: fs! };
+  const ports = event.daughterPorts(context);
+  expect(ports.right(current)).toBe(ports.right(noun));
+  const plan = compileDaughterPlan(event, context);
+  const first = plan.combine(head, noun, undefined, "ordinal")!;
+  const rebound = plan.combine(head, current, undefined, "ordinal")!;
+  expect(first.synsem.cont.eventSelections![0].daughters[0].nominal).toBe(syntax.nominal);
+  expect(rebound.synsem.cont.eventSelections![0].daughters[0].nominal).toBe(nominal);
+  const repeated = plan.combine(head, noun, undefined, "ordinal")!;
+  expect(repeated.synsem.cont.eventSelections![0]).toBe(first.synsem.cont.eventSelections![0]);
+  const canonical = compileDaughterPlan(event, context);
+  const canonicalFirst = canonical.combine(head, noun)!;
+  const canonicalRebound = canonical.combine(head, current)!;
+  expect(canonicalFirst.synsem.cont.eventSelections![0].daughters[0].nominal).toBe(syntax.nominal);
+  expect(canonicalRebound.synsem.cont.eventSelections![0].daughters[0].nominal).toBe(nominal);
+  const restored = canonical.combine(head, noun)!;
+  expect(restored.synsem.cont.eventSelections![0].daughters[0].nominal).toBe(syntax.nominal);
+  expect(canonical.combine(head, noun)!.synsem.cont.eventSelections![0])
+    .toBe(restored.synsem.cont.eventSelections![0]);
+  let approvals = 0;
+  expect(canonical.combine(head, noun, () => { approvals++; return false; })).toBeUndefined();
+  expect(approvals).toBe(1);
+});
+
+it("refreshes the current material occurrence on each retained native Event demand", () => {
+  const text = "wait for 30 seconds before rinsing with water";
+  const context = eventContext(lexInput(text), undefined, { locale: "en" }, text);
+  context.deps = nativeUnificationContext({ ...context.deps, sourceTokens: context.tokens });
+  prepareInstructionCandidates(context);
+  const inventory: NonNullable<typeof context.clinicalCache.eventDaughters> = { words: [] };
+  context.clinicalCache.eventDaughters = inventory;
+  const methodStart = context.tokens.findIndex(token => token.original === "rinsing");
+  const materialStart = context.tokens.findIndex(token => token.original === "with");
+  const methods = methodLexicalRule().match(context, methodStart)
+    .filter(sign => sign.type === "method-sign" && sign.span.end === materialStart);
+  expect(methods).toHaveLength(1);
+  const lexical = eventConstituentLexicalRule();
+  const head = lexical.match(context, materialStart)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+  const noun = lexical.match(context, materialStart + 1).find(sign => {
+    const syntax = sign.synsem.cont.eventSyntax;
+    return sign.span.end === context.limit && syntax?.kind === "nominal" &&
+      syntax.nominal.argument?.relation === AdviceRelation.With &&
+      (syntax.nominal.argument.role === AdviceArgumentRole.Material ||
+       syntax.nominal.argument.role === AdviceArgumentRole.Substance);
+  })!;
+  expect(head).toBeDefined();
+  expect(noun).toBeDefined();
+  const other: typeof context = { ...context, clinicalCache: { eventDaughters: inventory } };
+  const plan = compileDaughterPlan(event, context);
+  const selected = (sign: HpsgSign | undefined) => {
+    expect(sign).toBeDefined();
+    expect(sign!.synsem.cont.eventSelections).toHaveLength(1);
+    const selection = sign!.synsem.cont.eventSelections![0];
+    expect(sign!.synsem.valence.instructions?.[0]).toBe(selection.instruction);
+    return selection;
+  };
+  const first = selected(plan.combine(head, noun, undefined, "ordinal"));
+  expect(first.arguments).toHaveLength(1);
+  const material = first.arguments![0];
+  expect(material.relation).toBe(AdviceRelation.With);
+  expect([AdviceArgumentRole.Material, AdviceArgumentRole.Substance]).toContain(material.role);
+  expect(first.daughters[0].nominal.argument).toBe(material);
+  const expectCurrent = (owner: typeof context, selection: typeof first) => {
+    expect(selection.arguments).toHaveLength(1);
+    expect(selection.arguments![0]).toBe(material);
+    const occurrence = inventory.materials?.get(material);
+    expect(occurrence?.context).toBe(owner);
+    expect(occurrence?.selection).toBe(selection);
+  };
+  expectCurrent(context, first);
+  const foreign = selected(event.combine(other, head, noun));
+  expect(foreign).not.toBe(first);
+  expectCurrent(other, foreign);
+  const resumed = selected(plan.combine(head, noun, undefined, "ordinal"));
+  expect(resumed).toBe(first);
+  expectCurrent(context, first);
+  const secondForeign = selected(event.combine(other, head, noun));
+  expectCurrent(other, secondForeign);
+  const fresh = selected(event.combine(context, head, noun));
+  expect(fresh).not.toBe(first);
+  expectCurrent(context, fresh);
+  const reused = selected(plan.combine(head, noun, undefined, "ordinal"));
+  expect(reused).toBe(fresh);
+  expectCurrent(context, fresh);
 });
 
 it("shares the nominal body across separately realized Event headers", () => {

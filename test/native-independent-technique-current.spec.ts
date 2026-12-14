@@ -13,7 +13,7 @@ import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule, type HpsgEv
 import { UNIFY_ADJACENT, procedureEventBoundPayload, procedureMethodBoundPayload, procedureSequenceBoundPayload } from "../src/hpsg/clause-parser";
 import { independentActionConstraint, procedureEventInputConstraint, composeProcedureEventConstraint } from "../src/hpsg/guarded-directive-domains";
 import { commandRole, independentActionPayload, procedureMethodPayload, detachedProcedureActivity } from "../src/hpsg/unification";
-import type { BoundProcedureMethodSource, NativeMarkerSource, NativeProcedureSequenceSource } from "../src/hpsg/unification";
+import type { BoundProcedureMethodSource, IndependentActionSource, NativeMarkerSource, NativeProcedureSequenceSource } from "../src/hpsg/unification";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, procedureSequenceConstraintFromAtom,
   composeProcedureSequenceConstraint, type ProcedureSequenceInputConstraint } from "../src/hpsg/procedure-sequence-domains";
 import * as selectedGraph from "../src/hpsg/feature-structure";
@@ -21,6 +21,7 @@ import { canonicalFeatureStructure, equalFeatureGraphs } from "../src/hpsg/type-
 import { composeProcedureMethodConstraint, procedureMethodConstraint, procedureMethodInputConstraint } from "../src/hpsg/procedure-method-domains";
 import { materializeProcedureMethodSource } from "../src/hpsg/procedure-method-source";
 import { EvidenceHistory } from "../src/hpsg/evidence-history";
+import { NativePacking, NativePortIndex, nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
 import { directiveDaughterRelation } from "../src/hpsg/directive-relation";
 import { materialize, nativeSourceIdentity, nativeSourceMeaning, motherSources, JoinedVector, sourceLast, SourceCursor,
   type PhaseList } from "../src/hpsg/source-history";
@@ -38,6 +39,19 @@ import type { AdviceFrame, TextRange } from "../src/types";
 function required<T>(value: T | null | undefined, name: string): T {
   if (value === null || value === undefined) throw new TypeError("Missing actual " + name);
   return value;
+}
+
+function expectDirectiveOriginMembership(
+  source: IndependentActionSource | NativeProcedureSequenceSource, queries: readonly AdviceFrame[]
+) {
+  const directives = "procedure" in source ? source.procedure.directives : source.directives;
+  const origins = new Set<AdviceFrame>(), cursor = new SourceCursor(directives);
+  for (let directive = cursor.next(); directive !== undefined; directive = cursor.next())
+    origins.add(selectedActionOrigin(directive.frame));
+  for (const query of queries) {
+    const origin = selectedActionOrigin(query);
+    expect(sourceHasActionOrigin(source, origin)).toBe(origins.has(origin));
+  }
 }
 
 // Same actual lexical Method and two material Event readings as
@@ -247,6 +261,11 @@ describe("actual independent Action technique source and current query", () => {
     expect(left.sign).toBeUndefined();
     expect(source.fs.features.LEFT_DTR).toBe(left.fs);
     expect(source.fs.features.RIGHT_DTR).toBe(marked.fs);
+
+    const originQueries = [left.firstAction, right.firstAction];
+    expectDirectiveOriginMembership(left, originQueries);
+    expectDirectiveOriginMembership(right, originQueries);
+    expectDirectiveOriginMembership(source, originQueries);
 
     const ordinary = required(UNIFY_ADJACENT.combine(fixture.context, first.mother, marked),
       "original ordinary Procedure coordination");
@@ -732,9 +751,13 @@ function compareSparseProcedure(
         ? join(result, join(markers[i - 1], leaves[i]))
         : join(join(result, markers[i - 1]), leaves[i]);
     }
+    const originQueries: AdviceFrame[] = [];
+    for (const body of bodies)
+      for (const action of body.valence.instructionActions ?? []) originQueries.push(action);
     expect(deferred).toHaveBeenCalled();
     expect(publications).toEqual([]);
     for (const source of constructions) {
+      expectDirectiveOriginMembership(source, originQueries);
       expect(source.sign).toBeUndefined();
       expectUnpublishedProcedureColumns(source);
     }
@@ -941,6 +964,66 @@ describe("actual sparse Before/After procedure source", () => {
       Array.from({ length: count }, (_, i) => i % 2 ? "rinsing with water" : "wait for 30 seconds"),
       Array.from({ length: count - 1 }, (_, i) => i % 2 ? "after" : "before"));
     compareSparseProcedure(fixture, 0, "right", features);
+  });
+
+  it("bounds owner interning while prepending actual Procedure suffixes", () => {
+    const work: number[] = [];
+    for (const [count, features] of [[2, 5], [4, 8], [8, 14]]) {
+      const fixture = nativeSparseProcedureReadings(
+        Array.from({ length: count }, (_, i) => i % 2 ? "rinsing with water" : "wait for 30 seconds"),
+        Array.from({ length: count - 1 }, (_, i) => i % 2 ? "after" : "before"));
+      const packing = new NativePacking();
+      const ports = nativeDaughterPorts(undefined, false, undefined, fixture.tokens);
+      const sourcePort = required(ports.source, "original source port observer");
+      const intern = vi.spyOn(NativePortIndex.prototype, "intern");
+      let calls = 0, observed = 0;
+      let lastPort: unknown;
+      try {
+        const observe = (source: NativeProcedureSequenceSource, ordinary?: HpsgSign): void => {
+          function read<T>(operation: () => T): T {
+            const value = operation();
+            expect(source.sign).toBeUndefined();
+            expectUnpublishedProcedureColumns(source);
+            expectUnmaterializedVector(source.tokens);
+            expectUnmaterializedVector(source.coverage);
+            return value;
+          }
+          if (!ordinary) {
+            // Count only the original observers' interning, excluding fixture
+            // construction, ordinary controls and the final publication.
+            const before = intern.mock.calls.length;
+            read(() => packing.packingHash(source));
+            read(() => packing.signSource(source));
+            lastPort = read(() => sourcePort(source, true));
+            calls += intern.mock.calls.length - before;
+            observed++;
+            return;
+          }
+          const meaning = read(() => packing.packingHash(source));
+          expect(meaning).toBe(read(() => packing.packingHash(ordinary.synsem)));
+          expect(read(() => packing.equal(source, ordinary.synsem))).toBe(true);
+          expect(read(() => packing.equal(ordinary.synsem, source))).toBe(true);
+          expect(read(() => packing.signSource(source))).toBe(read(() => packing.signSource(ordinary)));
+          expect(read(() => packing.sameTraits(source, ordinary.type, ordinary))).toBe(true);
+          expect(read(() => packing.sameTraits(ordinary, source.type, source))).toBe(true);
+          expect(lastPort).toBe(read(() => ports.left(ordinary)));
+        };
+        const result = compareSparseProcedure(fixture, 0, "prepend", features,
+          observe, undefined, observe);
+        expect(observed).toBe(2 * (count - 1));
+        expect(lastPort).toBe(ports.left(result.published));
+        expect(packing.equal(result.source, result.published.synsem)).toBe(true);
+        expect(calls).toBeGreaterThan(0);
+        work.push(calls);
+      } finally {
+        intern.mockRestore();
+      }
+    }
+    // A prepend visits the same growing suffix under a different prior.
+    // The old owner-row fold re-interned that suffix at every step. Allow
+    // linear setup/marker overhead while rejecting that quadratic growth.
+    expect(work[1], "Owner interning 2/4/8: " + work.join(", ")).toBeLessThanOrEqual(3 * work[0]);
+    expect(work[2], "Owner interning 2/4/8: " + work.join(", ")).toBeLessThanOrEqual(3 * work[1]);
   });
 
   it.each(["before", "after"] as const)("retains the original positive %s technique through both marker associations", relation => {

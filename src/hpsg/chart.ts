@@ -4486,7 +4486,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // Ordinary sign-producing Work keeps its original admission lifetime.
       return rule.restricted?.nativePayload ? observeWork(rule, work, changedWork) : undefined;
     },
-    bindSpan: bindStagedSpan, observeSpan,
+    bindSpan: bindStagedSpan, observeSpan, observeScope: observeWork,
     unchanged(rule: HpsgPhraseRule<TContext>) {
       // With no live predicate, only the immutable typed pair remains.
       // A later local restriction or active dominance invalidates the proof.

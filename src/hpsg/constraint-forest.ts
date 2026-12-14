@@ -1,12 +1,12 @@
+import { ObligationAgenda } from "./obligation-agenda";
 import type { NativeUnificationSource } from "./unification";
 import { evidenceLength } from "./evidence-history";
-import { ObligationAgenda } from "./obligation-agenda";
 import { nativeDerivationReader, releaseBound, visitNativeSuccessor, type NativeDerivation, type NativeDerivationDomain, type NativeChoiceCut } from "./agenda-derivations";
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { NativeDemandLedger, NativePostingOrder, type PostingPairs } from "./native-demand";
 import { NativeIncidenceOwnership } from "./native-incidence-ownership";
 import { compileDaughterPlan, DaughterRelationIndex, type CompiledDaughterPlan, type DaughterFactor, retireDaughter } from "./daughter-relation";
-import type { HpsgActiveConstraint, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgGrammar, HpsgMotherAcceptance, HpsgNativePayload, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
+import type { HpsgActiveConstraint, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgGrammar, HpsgMotherAcceptance, HpsgNativePayload, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import type { DeferredLeaves } from "./daughter-demand";
 import { NativePacking } from "./native-relation-admission";
 import { equalFeatureGraphs, HPSG_TYPE_SYSTEM, type HpsgFeatureValue } from "./type-system";
@@ -89,6 +89,10 @@ export interface ConstraintPairAdmission<TContext> {
   bindSpan?(source: ForestSpanAdmission | undefined): void;
   observeSpan?(rule: HpsgPhraseRule<TContext>, owner: object, start: number, end: number,
     changed: () => void): ConstraintSpanObservation;
+  /** A retained native scope query owns both accepted and refused source reads.
+   * This does not enable unqualified observation of producing Work. */
+  observeScope?(rule: HpsgPhraseRule<TContext>, owner: object,
+    changed: () => void): ConstraintWorkObservation;
   native?(rule: HpsgPhraseRule<TContext>, left: NativeUnificationSource,
     right: NativeUnificationSource, accept: HpsgMotherAcceptance): boolean;
   /** Bind this actual Work to the same complete read owner as the native
@@ -1998,11 +2002,12 @@ export interface ForestRankEnvelope<TContext> {
   scope?: {
     bodyStart?: number; bodyEnd: number; complete: number;
     witnesses?: readonly HpsgSign[];
-    certifyEffects?: (sign: HpsgSign) => boolean;
+    certifyEffects?: (sign: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]) => boolean;
     witnessedRoots?: readonly HpsgSign[];
     completeScope?: (modifier: HpsgSign) => HpsgSign | undefined;
     certifyBody?: (sign: HpsgSign) => boolean;
-    chooseObserved?: (sign: HpsgSign, previous: HpsgSign | undefined, body: HpsgSign) => boolean;
+    chooseObserved?: (sign: HpsgSign, previous: HpsgSign | undefined, body: HpsgSign,
+      observe?: HpsgMotherAcceptance["observeLive"]) => boolean;
   };
   localRankHeads?: ReadonlySet<HpsgSign>;
 }
@@ -3776,11 +3781,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return published;
     }
     let unchangedRank: ((from: number) => boolean) | undefined;
+    let nativeRankSource: HpsgNativeRankSource | undefined;
     const rankInventory = native;
     let rankThrough = native.length;
-    const features = production.ranking?.memberFeatures(context, envelope?.localRankHeads?.size
+    let features = production.ranking?.memberFeatures(context, envelope?.localRankHeads?.size
       ? native.filter(sign => !envelope.localRankHeads!.has(sign)) : native,
-      !envelope ? check => { unchangedRank = check; } : undefined);
+      !envelope ? (check, source) => { unchangedRank = check; nativeRankSource = source; } : undefined);
     // Both planned and live cells observe the same family. A count
     // requested at a parent also distinguishes its interior operands.
     function cellKey(active: HpsgActiveConstraint): string {
@@ -4091,10 +4097,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // that relaxed weighted cover as an upper bound independent of
     // binary association. An authored witness at the upper bound need
     // not build unrelated subspans to prove that the bound is tight.
-    function witnessedCover(): { sign: HpsgSign; bound: HpsgUnpackBound } | undefined {
+    function witnessedCover(observe?: HpsgMotherAcceptance["observeLive"]):
+      { sign: HpsgSign; bound: HpsgUnpackBound } | undefined {
       const rootWitness = scope?.witnessedRoots?.[0];
       const nativeRanks = production.ranking;
-      if (prefix && suffix && rootWitness && scope?.certifyEffects?.(rootWitness) && envelope &&
+      if (prefix && suffix && rootWitness && scope?.certifyEffects?.(rootWitness, observe) && envelope &&
           nativeRanks && Number.isSafeInteger(nativeRanks.scoreIncrement) && nativeRanks.scoreIncrement >= 0 &&
           Number.isSafeInteger(nativeRanks.evidenceIncrement) && nativeRanks.evidenceIncrement >= 0 &&
           production.nativeConstraintEdges?.(context) && production.daughterRoles &&
@@ -4134,7 +4141,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           // Keep the source order of members, links and choice assignments.
           let direct: HpsgSign | undefined;
           for (const candidate of scope.witnessedRoots!) {
-            if (!reaches(candidate) || !scope.certifyEffects(candidate)) continue;
+            if (!reaches(candidate) || !scope.certifyEffects(candidate, observe)) continue;
             if (direct && !sameSign(direct, candidate)) return;
             direct = candidate;
           }
@@ -4158,7 +4165,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             const candidate = scope.completeScope(choice);
             if (candidate && candidate.span.start === 0 && candidate.span.end === limit &&
                 candidate.consumedTokenIndices.length === limit && reaches(candidate) &&
-                scope.certifyEffects(candidate)) proved = candidate;
+                scope.certifyEffects(candidate, observe)) proved = candidate;
           }
         }
         if (order && integral && best[limit] > -Infinity && reaches(proved)) {
@@ -4798,8 +4805,19 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         publications?: readonly NativePublication[]) {
         if ((nextRelations?.get(rule) ?? plan) !== plan ||
             Boolean(production.nativeConstraintEdges?.(context)) !== direct) return false;
-        const ranking = production.ranking;
+        const ranking = production.ranking, changes = publications ?? nativePublications;
+        if (ranking && (input !== rankInventory || sharedSources && changes.length))
+          throw new TypeError("Missing original native rank-delta proof for " + rule.id);
+        finished?.advanceSourceBounds(changes);
         if (!ranking) return true;
+        if (nativeRankSource) {
+          for (const change of changes) nativeRankSource.publish(change.previous, change.next);
+          const previous = features;
+          features = nativeRankSource.bound;
+          if (previous === undefined && features !== undefined) stats.rankEligible++;
+          rankThrough = input.length;
+          return true;
+        }
         // A gate retains the inventory, but the original proof must still
         // observe any scalar premise on which its rank conclusion depends.
         if (publications && publications.length === 0) {
@@ -4807,8 +4825,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             throw new TypeError("Changed native rank premise requires its original provider delta for " + rule.id);
           return true;
         }
-        const changes = publications ?? nativePublications;
-        if (input !== rankInventory || !unchangedRank || sharedSources && changes.length)
+        if (!unchangedRank)
           throw new TypeError("Missing original native rank-delta proof for " + rule.id);
         for (const change of changes) {
           if (!change.previous) continue;
@@ -4892,6 +4909,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         incomingNative = undefined;
       },
       enrollRoots() { finished?.enrollRoots(); },
+      closeScopeQueries() { finished?.closeScopeQueries(); },
       wakeScope,
       prepare() { finish().prepare(); },
       start() { finish().start(); },
@@ -4900,6 +4918,39 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       },
       fragments() { return finish().fragments(); }
     };
+
+    // These are observations of the original scope queries, not another
+    // producing Work lifetime. A changed source invalidates only the query's
+    // own conclusion; existing cells, incidences and accepted Work remain.
+    function observeScopeQuery(owner: object, invalidated: () => void = () => {}) {
+      let binding = currentPair;
+      let observation: ConstraintWorkObservation | undefined;
+      const acceptance: HpsgMotherAcceptance = () => true;
+      function close(): void {
+        observation?.close();
+        observation = undefined;
+        invalidated();
+      }
+      return {
+        read<T>(compute: (observe?: HpsgMotherAcceptance["observeLive"]) => T): T | undefined {
+          if (!scope) return compute();
+          if (binding !== currentPair) { close(); binding = currentPair; }
+          if (currentPair && !observation) {
+            observation = currentPair.observeScope?.(rule, owner, invalidated);
+            if (!observation) throw new TypeError("Missing original native scope-query observation for " + rule.id);
+          }
+          // Re-evaluation replaces this query's previous conclusion only.
+          invalidated();
+          if (!observation) return compute();
+          const result = observation.run(() => compute(acceptance.observeLive), acceptance);
+          if (observation.current()) return result;
+          // A publication during the query cannot certify its old witness.
+          invalidated();
+        },
+        current: () => !observation || observation.current(),
+        close
+      };
+    }
 
     function finishFamily() {
     realizeSource = derive;
@@ -4910,18 +4961,44 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const featureBound = (node: ConstraintNode) => Math.min(originalFeatureBound(node), envelope?.features ?? Infinity);
     const nodeOwnedSourceBound = production.ranking?.ownedSourceBound;
     let retainedSource: HpsgSourceBoundProof | undefined;
-    const familyOwnedSourceBound = envelope?.ownedSource ?? production.ranking?.familyOwnedSourceBound?.(
-      context, native, features, inventory && !envelope ? proof => { retainedSource = proof; } : undefined);
-    const ownedSourceBound = familyOwnedSourceBound === undefined ? nodeOwnedSourceBound
-      : (active: HpsgActiveConstraint): number => {
-        const bound = nodeOwnedSourceBound?.(active);
-        return bound === undefined ? familyOwnedSourceBound : Math.min(bound, familyOwnedSourceBound);
-      };
+    let familyOwnedSourceBound = envelope?.ownedSource ?? production.ranking?.familyOwnedSourceBound?.(
+      context, native, features, !envelope ? proof => { retainedSource = proof; } : undefined);
+    const sourceBoundRoots = new Set<ConstraintNode>();
+    function ownedSourceBound(active: HpsgActiveConstraint): number | undefined {
+      const bound = nodeOwnedSourceBound?.(active);
+      return familyOwnedSourceBound === undefined ? bound :
+        bound === undefined ? familyOwnedSourceBound : Math.min(bound, familyOwnedSourceBound);
+    }
+    function rootOwnedSourceBound(root: ConstraintNode): number | undefined {
+      const bound = nodeOwnedSourceBound?.(root.active);
+      if (familyOwnedSourceBound !== undefined && (bound === undefined || familyOwnedSourceBound < bound))
+        sourceBoundRoots.add(root);
+      else sourceBoundRoots.delete(root);
+      return ownedSourceBound(root.active);
+    }
+    function advanceSourceBounds(changes: readonly NativePublication[]): void {
+      if (!retainedSource) {
+        if (changes.length && !envelope && production.ranking?.familyOwnedSourceBound)
+          throw new TypeError("Missing original native source-bound publication for " + rule.id);
+        return;
+      }
+      for (const change of changes) if (change.next) retainedSource.publish(change.next);
+      const next = retainedSource.bound;
+      if (next === familyOwnedSourceBound) return;
+      familyOwnedSourceBound = next;
+      extendClosed = undefined;
+      // Only roots whose actual rank read used this source cap are notified.
+      // Their original tier/deferred consumer owns the rank update.
+      for (const root of sourceBoundRoots) {
+        rootOwnedSourceBound(root);
+        root.rootRankChanged?.();
+      }
+    }
     const isPending = production.ranking?.isPending;
     const roots: ConstraintNode[] = [];
     const closedRoots: ConstraintNode[] = [];
     let arrivingRoots: ConstraintNode[] = [];
-    const changedRootRanks = new Map<ConstraintNode, { requested: boolean }>();
+    const changedRootRanks = new Map<ConstraintNode, { requested: boolean; projected?: ProjectedRoot }>();
     rootCreated = node => {
       if (node.producer === producer && !isNativeNode(node) && node.start === 0 && node.end === limit && limit > 0)
         arrivingRoots.push(node);
@@ -4932,7 +5009,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (isPending?.(node.active)) continue;
       closedRoots.push(node);
       if (node.active.countFreeKey !== undefined) countFreeRoots++;
-      if (features !== undefined) {
+      if (features !== undefined || nativeRankSource) {
         const fb = featureBound(node);
         if (fb > maximumFeatures) maximumFeatures = fb;
       }
@@ -4955,7 +5032,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     let guarded = false;
     let observations: { left: HpsgSign; right: HpsgSign; eligible: boolean }[] | undefined;
     let immutable = true;
-    let failedGoals: Set<ConstraintNode> | undefined;
+    const coverScopeQuery = observeScopeQuery(witnessedCover);
+    const nativeScopeQuery = { failed: undefined as Set<ConstraintNode> | undefined };
+    const nativeScopeReads = observeScopeQuery(tryFirstNative, () => { nativeScopeQuery.failed = undefined; });
     // Only a source-owned current-pair proof can retain this closure.
     // Opaque predicates still use the same forest with fresh live checks.
     if ((!currentPair || unchangedPair) && inventory && roles && prefix && suffix && !envelope &&
@@ -4980,9 +5059,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         // fold can advance independently only if no staged root can enter
         // between its readings. Edges created below invalidate this proof.
         if (nativeOnly && roots.length) return false;
-        if (!unchangedRank || !unchangedRank(through) || sharedSources ||
-            (retainedSource ? !retainedSource.unchanged(through) :
-              production.ranking!.familyOwnedSourceBound?.(context, native, features) !== familyOwnedSourceBound))
+        if ((nativeRankSource ? nativeRankSource.bound !== features
+            : !unchangedRank || !unchangedRank(through)) || sharedSources ||
+            production.ranking!.familyOwnedSourceBound && !retainedSource ||
+            retainedSource && retainedSource.bound !== familyOwnedSourceBound)
           return false;
         // A changed source invalidates this selected result. Reopen advances
         // the same carrier from its original publication events before ranking.
@@ -5071,8 +5151,19 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // score or evidence. Demand that source tier in the original agenda
     // order, so a later, higher-scoring alias cannot preempt its first slot.
     let sourceTiers = maximumFeatures === Infinity && countFreeRoots === closedRoots.length;
-    interface ProjectedRoot { root: ConstraintNode; own: number; feat: number }
-    let deferredRanks: ProjectedRoot[] | undefined;
+    interface ProjectedRoot { root: ConstraintNode; own: number; feat: number; requested?: boolean }
+    let deferredRanks: Set<ProjectedRoot> | undefined;
+    function watchProjectedRoot(item: ProjectedRoot): void {
+      item.root.rootRankChanged = () => {
+        item.own = rootOwnedSourceBound(item.root) ?? Infinity;
+        item.feat = featureBound(item.root);
+        // Move only this original pending rank row into the existing update
+        // queue. Later publications can still update this same row in place.
+        if (!deferredRanks?.delete(item)) return;
+        if (!deferredRanks.size) deferredRanks = undefined;
+        changedRootRanks.set(item.root, { requested: !!item.requested, projected: item });
+      };
+    }
     function appendTiers(scored: (ProjectedRoot & { score: number; evidence: number })[],
       alreadyRequested = false): RootTier | undefined {
       scored.sort((a, b) =>
@@ -5089,7 +5180,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const queued = tier.pending.size > 0;
         if (rankBefore(rank, tier)) { tier.score = rank.score; tier.evidence = rank.evidence; }
         tier.roots.add(item.root);
-        if (!alreadyRequested) tier.pending.add(item.root);
+        if (!alreadyRequested && !item.requested) tier.pending.add(item.root);
         watchRootTier(tier, item.root);
         if (tier.pending.size) {
           tiers.set(tier, tier);
@@ -5107,13 +5198,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     function scoreRoot(item: ProjectedRoot) {
       const b = bound(item.root);
-      return { root: item.root, own: item.own, feat: item.feat, score: b.score, evidence: b.evidence };
+      return { root: item.root, own: item.own, feat: item.feat, requested: item.requested,
+        score: b.score, evidence: b.evidence };
     }
-    if (features !== undefined && closedRoots.length) {
+    if ((features !== undefined || nativeRankSource) && closedRoots.length) {
       if (!projectRootRanks || closedRoots.length === 1) {
         appendTiers(closedRoots.map(root => {
           const b = bound(root);
-          const own = ownedSourceBound?.(root.active);
+          const own = rootOwnedSourceBound(root);
           return { root, own: own ?? Infinity, feat: featureBound(root), score: b.score, evidence: b.evidence };
         }));
       } else {
@@ -5121,7 +5213,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         // leading block's score proofs; retain every other root for release.
         let maxOwned = -Infinity, maxFeatures = -Infinity;
         const projected = closedRoots.map(root => {
-          const own = ownedSourceBound?.(root.active) ?? Infinity, feat = featureBound(root);
+          const own = rootOwnedSourceBound(root) ?? Infinity, feat = featureBound(root);
           if (own > maxOwned || (own === maxOwned && feat > maxFeatures)) {
             maxOwned = own; maxFeatures = feat;
           }
@@ -5130,7 +5222,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const leading = [];
         for (const item of projected) {
           if (item.own === maxOwned && item.feat === maxFeatures) leading.push(scoreRoot(item));
-          else (deferredRanks ??= []).push(item);
+          else {
+            (deferredRanks ??= new Set()).add(item);
+            watchProjectedRoot(item);
+          }
         }
         appendTiers(leading);
       }
@@ -5156,6 +5251,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           collectOutputNodes(next.pending, false, preferred ?? requested, additional);
           takeTier(next);
         }
+      } else if (nativeRankSource && features === undefined) {
+        // An unranked request has taken every original root. Keep their
+        // rank rows, but never request that Work again when eligibility grows.
+        for (let next = tiers.first(); next; next = tiers.first()) takeTier(next);
+        if (deferredRanks) for (const item of deferredRanks) item.requested = true;
       }
       if (prepared) {
         lastEvent = undefined;
@@ -5163,14 +5263,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       } else for (const request of additional) initialRequests.push(request);
     }
     let earliestNative: AgendaOrder | undefined;
-    if (features !== undefined) for (const node of leaves) {
+    if (features !== undefined || nativeRankSource) for (const node of leaves) {
       for (const sign of nativeSigns(node)!) {
         const order = orders.get(sign)!.first;
         if (!earliestNative || compareAgendaOrder(order, earliestNative) < 0) earliestNative = order;
       }
     }
     nativeOrderAdded = sign => {
-      if (features === undefined) return;
+      if (features === undefined && !nativeRankSource) return;
       const order = orders.get(sign)!.first;
       if (!earliestNative || compareAgendaOrder(order, earliestNative) < 0) earliestNative = order;
     };
@@ -5183,6 +5283,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       takeTier(tier);
     }
     function enrollRoots(): void {
+      if (nativeRankSource && features !== undefined)
+        stats.maximumFeatures = Math.max(stats.maximumFeatures, maximumFeatures);
       if (!arrivingRoots.length && !changedRootRanks.size) return;
       const arrivals = arrivingRoots;
       arrivingRoots = [];
@@ -5193,25 +5295,28 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const first = !closedRoots.length;
         closedRoots.push(node);
         if (node.active.countFreeKey !== undefined) countFreeRoots++;
-        if (features !== undefined) {
+        if (features !== undefined || nativeRankSource) {
           const feat = featureBound(node);
           maximumFeatures = Math.max(maximumFeatures, feat);
           sourceTiers = maximumFeatures === Infinity && countFreeRoots === closedRoots.length;
           stats.maximumFeatures = Math.max(stats.maximumFeatures, maximumFeatures);
-          const tier = appendTiers([scoreRoot({ root: node, own: ownedSourceBound?.(node.active) ?? Infinity, feat })])!;
-          openArrivingTier(tier, additional);
-        } else if (completeRequested) {
-          collectOutputNodes([node], false, preferred ?? requested, additional);
+          const tier = appendTiers([scoreRoot({ root: node, own: rootOwnedSourceBound(node) ?? Infinity, feat })],
+            features === undefined && (completeRequested || fragmentRootsRequested))!;
+          if (features !== undefined) openArrivingTier(tier, additional);
         }
+        if (features === undefined && completeRequested)
+          collectOutputNodes([node], false, preferred ?? requested, additional);
         if (first) canContinue = production.prepareContinuation?.(context, native, features);
         if (fragmentRootsRequested && (features === undefined || leadingTier?.roots.has(node)))
           collectTierNodes([{ node }], preferred ?? requested, additional);
       }
       for (const [node, change] of changedRootRanks) {
         changedRootRanks.delete(node);
-        const tier = appendTiers([scoreRoot({ root: node, own: ownedSourceBound?.(node.active) ?? Infinity,
-          feat: featureBound(node) })], change.requested)!;
-        if (!change.requested) openArrivingTier(tier, additional);
+        const item = change.projected ?? {
+          root: node, own: rootOwnedSourceBound(node) ?? Infinity, feat: featureBound(node)
+        };
+        const tier = appendTiers([scoreRoot(item)], change.requested)!;
+        if (!change.requested && features !== undefined) openArrivingTier(tier, additional);
         if (fragmentRootsRequested && leadingTier?.roots.has(node))
           collectTierNodes([{ node }], preferred ?? requested, additional);
       }
@@ -5544,7 +5649,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const mother = edge ? edge.mother : target as ConstraintNode | undefined;
         const source = mother?.producer ?? producer;
         const delivery = source.delivery, failures = source.failures;
-        if (mother && failedGoals?.has(mother)) return;
+        if (mother && nativeScopeQuery.failed?.has(mother)) return;
         if (failures && through === entries.length) {
           const port = delivery.port(value, !onLeft);
           if (failures.row(port, !onLeft)) {
@@ -6369,7 +6474,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         fragments
       };
     }
-    function tryFirstNative(dominatesCandidate: (sign: HpsgSign, upper: HpsgUnpackBound) => boolean): HpsgSign | undefined {
+    function tryFirstNative(dominatesCandidate: (sign: HpsgSign, upper: HpsgUnpackBound) => boolean,
+      observeOwnership?: HpsgMotherAcceptance["observeLive"]): HpsgSign | undefined {
       // A failed rank proof leaves its exact deductions available for
       // ordinary admission, with all competing obligations intact.
       if (!completeInterfaces || !direct || !envelope?.scope || features === undefined ||
@@ -6690,7 +6796,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             // Every port of the unrestricted closed roots was exhausted.
             // Partial requests still consume their own supported children,
             // but cannot make these same immutable failures productive.
-            failedGoals = new Set(closedRoots);
+            nativeScopeQuery.failed = new Set(closedRoots);
           }
           return observed;
         }
@@ -6702,7 +6808,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           // Only the independent suffix observes this sealed subject. Its
           // real native analyses still compete; none can replace the choice.
           orders.set(sign, { created: plan.order, first: plan.order });
-          if (chooseObserved(sign, observed, selected)) { observed = sign; observedPlan = plan; }
+          if (chooseObserved(sign, observed, selected, observeOwnership)) { observed = sign; observedPlan = plan; }
           continue;
         }
         // On a signed priority stream the current event is already a
@@ -6717,7 +6823,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         orders.set(sign, { created: plan.order, first: plan.order });
         for (const root of closedRoots) {
           const b = bound(root);
-          if (!dominatesCandidate(sign, { rule, ...b, ownedSource: ownedSourceBound?.(root.active),
+          if (!dominatesCandidate(sign, { rule, ...b, ownedSource: rootOwnedSourceBound(root),
               features: featureBound(root), maximumFeatures, first: unseen ?? plan.order })) return;
         }
         // A priority witness has been built by the actual typed
@@ -6735,7 +6841,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const activeAgenda = () => { const current = prepare(); prepareFrontier(); return current; };
     let reader: ReturnType<ReturnType<typeof execute>["fragments"]> | undefined;
     return { output, publishOutput,
-      prepare, enrollRoots,
+      prepare, enrollRoots, advanceSourceBounds,
+      closeScopeQueries() { coverScopeQuery.close(); nativeScopeReads.close(); },
       start() { prepare().start(); },
       receive(value: LiveValue) { activeAgenda().receive(value); },
       receiveEdge(edge: ConstraintEdge, arrival?: LiveValue, inputs?: ReadonlySet<InputWake>) {
@@ -6749,14 +6856,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         canStop?: (ownedSourceUpper: number | undefined) => boolean,
         dominatesCandidate?: (sign: HpsgSign, upper: HpsgUnpackBound) => boolean): RootSelection | undefined {
         requestCompleteRoots();
-        const cover = dominatesCandidate && witnessedCover();
-        if (cover && completeInterfaces && dominatesCandidate!(cover.sign, cover.bound)) {
+        const cover = dominatesCandidate && coverScopeQuery.read(observe => witnessedCover(observe));
+        if (cover && completeInterfaces && dominatesCandidate!(cover.sign, cover.bound) && coverScopeQuery.current()) {
           stats.skippedRootDomains++;
           visit(cover.sign);
           return;
         }
         if (direct && features !== undefined && !closedRoots.length) return;
-        const early = dominatesCandidate && tryFirstNative(dominatesCandidate);
+        const early = dominatesCandidate && nativeScopeReads.read(observe => tryFirstNative(dominatesCandidate, observe));
         if (early) { visit(early); return; }
         const current = activeAgenda();
         let expanded = false;
@@ -6764,7 +6871,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           certified: () => current.certified(dominates, canStop),
           advance() {
             if (deferredRanks) {
-              appendTiers(deferredRanks.map(scoreRoot));
+              appendTiers(Array.from(deferredRanks, scoreRoot));
               deferredRanks = undefined;
             }
             for (let tier = tiers.first(); tier; tier = tiers.first()) {
@@ -7210,7 +7317,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (nextContext !== context || nextGrammar !== grammar || nextLimit !== limit ||
           nextCompare !== compare || nextOrders !== orders || !completeInterfaces ||
           nextRules.size !== graphRules.length || graphRules.some(rule => !nextRules.has(rule)) ||
-          rankEnvelope || nextEnvelope || carrierPending.length) return false;
+          carrierPending.length) return false;
+      if (rankEnvelope || nextEnvelope)
+        throw new TypeError("Missing original native rank-envelope source delta");
       bindNativeSource(nextDeferred);
       if ((admits || nextAdmits) && (!currentPair?.observeSpan || nextCurrentPair !== currentPair))
         throw new TypeError("Missing original staged-span source observation");
@@ -7223,6 +7332,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       projectRootRanks = nextProjectRootRanks;
       admits = nextAdmits;
       const replacedAdmission = currentPair !== nextCurrentPair;
+      if (replacedAdmission) for (const family of families) family.closeScopeQueries();
       currentPair = nextCurrentPair;
       stats = newStats();
       stats.topologyReuses++;

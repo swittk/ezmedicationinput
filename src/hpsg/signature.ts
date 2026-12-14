@@ -1030,7 +1030,10 @@ export interface HpsgActiveConstraint {
 /** A family source bound observes both appended leaves and any
  * replacement inside the prefix already measured by this reader. */
 export interface HpsgSourceBoundProof {
-  unchanged(from: number): boolean;
+  /** Current upper bound over the complete original source support. */
+  readonly bound: number | undefined;
+  /** Consume one actual source publication; retirement cannot widen support. */
+  publish(next: HpsgSign): void;
   sameInput(prior: HpsgSign, next: HpsgSign): boolean;
 }
 /** Premises of this exact original producing incidence for one bound
@@ -1041,6 +1044,15 @@ export interface HpsgDaughterProjectionInputs {
   readonly right: HpsgActiveConstraint;
   readonly leftCurrent?: HpsgActiveConstraint | null;
   readonly rightCurrent?: HpsgActiveConstraint | null;
+}
+
+/** The original inventory's authoritative native rank reduction. This
+ * provider certifies that publication changes preserve existing open
+ * interfaces and exact per-node bounds. It receives each actual original
+ * publication once; gates retain the inventory and publish no rank change. */
+export interface HpsgNativeRankSource {
+  readonly bound: number | undefined;
+  publish(previous: HpsgSign | undefined, next: HpsgSign | undefined): void;
 }
 
 /** The original native operation on one certified source family. The
@@ -1116,7 +1128,7 @@ export interface HpsgRestrictedProduction<TContext> {
      * A failed check identifies a changed rank bound for the original provider
      * to update; it never licenses a source-prefix replay or graph rebuild. */
     memberFeatures(context: TContext, signs: readonly HpsgSign[],
-      retain?: (unchanged: (from: number) => boolean) => void): number | undefined;
+      retain?: (unchanged: (from: number) => boolean, source?: HpsgNativeRankSource) => void): number | undefined;
     /** A retained suffix proof may outlive a blocked replacement only
      * when its previous member contribution is unchanged. */
     sameMemberRankInput?(prior: HpsgSign, next: HpsgSign, context: TContext, bound: number): boolean;

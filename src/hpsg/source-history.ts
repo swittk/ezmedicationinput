@@ -132,19 +132,19 @@ export function foldPhaseRow<T, R extends object | number | false>(
       }
     } else if (row === undefined) {
       const list = source as readonly T[];
-      let prefix = phasePrefixes.get(list);
-      let pending: SourceVector<unknown>[] | undefined;
+      const prefix = phasePrefixes.get(list) as SourceVector<T> | undefined;
       let index = 0;
-      while (prefix?.length) {
+      if (prefix?.length) {
         row = rows.get(prefix) ?? (!Array.isArray(prefix) && prefix.values ? rows.get(prefix.values) : undefined);
-        if (row !== undefined) { index = prefix.length; break; }
-        (pending ??= []).push(prefix);
-        prefix = Array.isArray(prefix) ? undefined : prefix.left;
+        if (row === undefined) {
+          // This is the certified actual prefix. Its published values may
+          // differ from raw children, so resolve it on the same work stack.
+          work.push(prefix);
+          continue;
+        }
+        index = prefix.length;
       }
-      for (; row !== false && index < list.length; index++) {
-        row = append(row, list[index]);
-        if (pending?.length && pending[pending.length - 1].length === index + 1) rows.set(pending.pop()!, row);
-      }
+      for (; row !== false && index < list.length; index++) row = append(row, list[index]);
     }
     if (row !== undefined) {
       rows.set(source, row);
