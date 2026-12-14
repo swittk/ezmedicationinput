@@ -782,8 +782,19 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     // The explicit consumer can select the projecting Time while
     // later positions take it as a complete measured head. Each other
     // Time has its own nominal. Reject competing lexical heads below.
-    const seed = members[0].timeRange;
-    const selected = preparedTimes?.some(range => range.start >= seed.start && range.end === seed.end);
+    const first = members[0], seed = first.timeRange;
+    // A selected Day can introduce this same local Time. Its source
+    // still belongs to the first position, so the following conjunction
+    // separates that position from a later Clock or Event.
+    const day = first.daySign.span.end === first.time.span.start ? first.dayRange : undefined;
+    let selected = false;
+    if (preparedTimes) for (const range of preparedTimes) {
+      if (range.start >= seed.start && range.end === seed.end ||
+          day && range.start >= day.start && range.end === day.end) {
+        selected = true;
+        break;
+      }
+    }
     const projection = (m: typeof members[number]) => ({
       day: m.day, time: m.when ?? m.clock, event: m.when,
       following: administration && (directAmount || selected) && !indication ? m.link : undefined, timeEnd: m.timeRange.end,

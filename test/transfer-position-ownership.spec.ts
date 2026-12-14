@@ -13,6 +13,14 @@ it.each([
   {
     positions: "at 18:00 on Friday and in the evening on Saturday",
     times: ["2027-01-08T18:00:00+00:00", "2027-01-09T19:45:00+00:00"]
+  },
+  {
+    positions: "on Monday in the morning and on Friday at 08:00",
+    times: ["2027-01-04T07:15:00+00:00", "2027-01-08T08:00:00+00:00"]
+  },
+  {
+    positions: "on Friday at 18:00 and on Saturday in the evening",
+    times: ["2027-01-08T18:00:00+00:00", "2027-01-09T19:45:00+00:00"]
   }
 ])("keeps the transfer destination distinct from the site of both applications $positions", ({ positions, times }) => {
   const source = "Pour 2 mL into your palm and rub onto your scalp " + positions + ".";

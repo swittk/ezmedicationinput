@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { constraintForest, type ForestDaughterRelations, type ForestOrdinaryRequest } from "../src/hpsg/constraint-forest";
+import { constraintCurrentQuery, constraintForest, type ForestDaughterRelations, type ForestOrdinaryRequest } from "../src/hpsg/constraint-forest";
 import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
 import { emptySynsem, type HpsgActiveConstraint, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
@@ -757,4 +757,105 @@ it("wakes an original ordinary boundary when local source reach grows without gl
   expect(automatic.map(value => value.synsem.head.dose!.value)).toEqual([5, 9]);
   for (const value of seen) expect(made).toContain(value);
   reader.close();
+});
+
+it("releases only a superseded ordinary cut while its batch sibling and an old observer stay live", () => {
+  const width = 8, made: HpsgSign[] = [];
+  function amount(start: number, value: number) {
+    const result = sign(start);
+    result.synsem.head.dose = { value };
+    result.fs = signFeatureStructure(result.type, result.synsem);
+    return result;
+  }
+  const native = [amount(0, 0)];
+  for (let i = 0; i < width; i++) native.push(amount(1, i + 1));
+  native.push(amount(2, 100), amount(3, 1000));
+  const source: HpsgPhraseRule<object> = {
+    id: "test.ordinary-original-observer-lifetime", admission: "join", immutableDaughters: true,
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: value => value, right: value => value }),
+    restricted: {
+      nativeConstraintEdges: () => true,
+      classify: (_context, value) => value.span.start === 0 ? undefined : ({
+        key: value.span.start === 1 ? "left:" + value.synsem.head.dose!.value
+          : value.span.start === 2 ? "separator" : "tail"
+      }),
+      daughterRoles: active => active.key.startsWith("left:") ? { left: 1, right: 0 }
+        : active.key === "separator" ? { left: 0, right: 1 }
+        : active.key.startsWith("body:") ? { left: 2, right: 0 }
+        : active.key === "tail" ? { left: 0, right: 2 } : { left: 0, right: 0 },
+      compose: (_context, left, _right, start, split, end) =>
+        start === 1 && split === 2 && end === 3
+          ? { key: "body:" + left.key, countFreeKey: "body" }
+          : start === 1 && split === 3 && end === 4
+            ? { key: "complete", countFreeKey: "complete" } : undefined
+    },
+    combine(_context, left, right) {
+      const synsem = emptySynsem();
+      synsem.head.dose = { value: left.synsem.head.dose!.value! + right.synsem.head.dose!.value! };
+      const consumedTokenIndices: number[] = [];
+      for (let i = left.span.start; i < right.span.end; i++) consumedTokenIndices.push(i);
+      const result: HpsgSign = { type: "phrase-sign",
+        span: { start: left.span.start, end: right.span.end }, synsem,
+        fs: signFeatureStructure("phrase-sign", synsem), tokens: [], evidence: [],
+        score: consumedTokenIndices.length, consumedTokenIndices };
+      made.push(result);
+      return result;
+    }
+  };
+  const receiver: HpsgPhraseRule<object> = {
+    id: "test.ordinary-observer-head", admission: "exhaustive", combine: () => undefined,
+    currentQuery: () => ({
+      operation: receiver.combine,
+      native: () => ({}), classify: () => ({ key: "same-current" }),
+      compose: () => ({ key: "same-current" }), transfer: () => null,
+      project: (_producer, active) => active
+    })
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source, receiver] };
+  const relations: ForestDaughterRelations<object> = new Map();
+  for (const rule of grammar.phraseRules) relations.set(rule, compileDaughterPlan(rule, context));
+  const forest = constraintForest(context, grammar, new Set([source]), native, 4,
+    () => 0, ordersFor(native), true, undefined, undefined, relations);
+  const nodes = Array.from(forest.prepareBoundary(1, false));
+  const child = nodes.find(node => node.start === 1 && node.end === 3 && node.producer)!;
+  const parent = nodes.find(node => node.start === 1 && node.end === 4 && node.producer)!;
+  expect(child.edges).toHaveLength(width);
+  expect(parent.edges).toHaveLength(1);
+  // This is the original receiving plan and actual producing edge. Its
+  // source handle opens original support before any native Work executes.
+  const query = constraintCurrentQuery(relations.get(receiver)!);
+  const group = query.group(query.source(child), "ordinary-observed-input");
+  parent.edges[0].leftSource = group;
+  group.include(child.edges[0]);
+  let checks = 0;
+  const request: ForestOrdinaryRequest<object> = {
+    rule: receiver, plan: relations.get(receiver)!, current: native[0],
+    neighborsOnLeft: false, boundary: 1, live: () => { checks++; return true; }
+  };
+  const received: HpsgSign[] = [], oldReceived: HpsgSign[] = [];
+  const ordinary = forest.ordinary([request], (_request, value) => received.push(value));
+  const oldCut = query.source(parent).snapshot();
+  const old = forest.requestSources([{ node: parent, domain: oldCut }], value => oldReceived.push(value));
+  for (let i = 1; i < width; i++) {
+    group.include(child.edges[i]);
+    ordinary.peek();
+  }
+  expect(made).toEqual([]);
+  checks = 0;
+  while (ordinary.take()) { /* original child and parent Work, including the static batch sibling */ }
+  expect(received).toHaveLength(2 * width);
+  expect(new Set(received).size).toBe(received.length);
+  expect(received.filter(value => value.span.end === 3)).toHaveLength(width);
+  expect(received.filter(value => value.span.end === 4)).toHaveLength(width);
+  expect(oldReceived).toHaveLength(1);
+  expect(received).toContain(oldReceived[0]);
+  expect(oldReceived[0].synsem.head.dose!.value).toBe(1101);
+  // Every native callback observes the actual head once. Old cut callbacks
+  // would repeat prefix outputs despite the consumer's identity dedup.
+  expect(checks).toBe(2 * width);
+  ordinary.close(); old.close();
+  forest.all();
+  expect(made).toHaveLength(2 * width);
+  for (const value of received) expect(made).toContain(value);
 });

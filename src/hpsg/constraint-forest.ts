@@ -148,7 +148,7 @@ export interface ConstraintProducer {
    * The caller captures immutable cuts after the carrier drains; self-input
    * projection is not a proof about this output's existence. */
   currentSources?(node: ConstraintNode, partial?: boolean): readonly ConstraintSourceHandle[];
-  receive(value: LiveValue, incidence?: ConstraintIncidence): void;
+  receive(value: LiveValue): void;
   receiveEdge(edge: ConstraintEdge): void;
   discover(node: ConstraintNode): void;
   request(requests: readonly ConstraintRequest[]): void;
@@ -1809,7 +1809,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
   const newStats = () => ({ topologyReuses: 0, boundaryNativeVisits: 0, boundaryGoalExpansions: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
-      ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinarySourceReplays: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, inputSourceIndexVisits: 0, inputSupportRechecks: 0, sourceReceiverCandidates: 0, sourceReceiverAttempts: 0, sourceReceiverDeliveries: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
+      ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinarySourceReplays: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, inputIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, inputSourceIndexVisits: 0, inputSupportRechecks: 0, sourceReceiverCandidates: 0, sourceReceiverAttempts: 0, sourceReceiverDeliveries: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, excludedEdges: 0, excludedRuns: 0, excludedPartners: 0, retainedFailures: 0, retainedVisits: 0, goalNodes: 0, restarts: 0,
     fragmentTiers: 0, fragmentKeys: 0, skippedFragmentKeys: 0, resumptions: 0, deferredConstructions: 0, deferredCohorts: 0, deferredCohortUpper: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 });
@@ -2281,13 +2281,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   function publishValue(value: LiveValue): void {
     (value.node.live ??= []).push(value);
     const owner = value.node.producer!, incidence = value.node.incidence;
+    owner.receive(value);
     if (incidence instanceof Map) {
-      owner.receive(value, incidence.get(owner));
-      for (const [consumer, heads] of incidence) if (consumer !== owner) consumer.receive(value, heads);
-    } else if (incidence && incidence.producer !== owner) {
-      owner.receive(value);
-      incidence.producer.receive(value, incidence);
-    } else owner.receive(value, incidence);
+      for (const consumer of incidence.keys()) if (consumer !== owner) consumer.receive(value);
+    } else if (incidence && incidence.producer !== owner) incidence.producer.receive(value);
     for (const request of originalRequests.get(value.node)?.receiving ?? []) {
       stats.sourceReceiverCandidates++;
       if (request.domain && !domainIncludes(request.domain, value)) continue;
@@ -2979,7 +2976,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       currentSources: receivingQuery ? (node, partial) => producingSources(node, !!partial) : undefined,
       get delivery() { return delivery; },
       get previous() { return previous; },
-      receive(value, incidence) { finish().receive(value, incidence); },
+      receive(value) { finish().receive(value); },
       receiveEdge(edge) { finish().receiveEdge(edge); },
       discover(node) { finish().discover(node); },
       request(requests) { finish().request(requests); },
@@ -4288,12 +4285,26 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           requestNodes(additional);
         }
       }
+      interface InputSubscriptions {
+        readonly whole: Set<IncidenceRequest>;
+        readonly edges: Map<ConstraintEdge, Set<IncidenceRequest>>;
+      }
+      const inputSubscriptions = new WeakMap<ConstraintNode, InputSubscriptions>();
+      function subscribeInput(node: ConstraintNode, incidence: IncidenceRequest, edge?: ConstraintEdge): void {
+        let subscriptions = inputSubscriptions.get(node);
+        if (!subscriptions) inputSubscriptions.set(node,
+          subscriptions = { whole: new Set(), edges: new Map() });
+        if (!edge) { subscriptions.whole.add(incidence); return; }
+        let requests = subscriptions.edges.get(edge);
+        if (!requests) subscriptions.edges.set(edge, requests = new Set());
+        requests.add(incidence);
+      }
       // Each directional row belongs to the original node and exact source
       // relation. Immutable query snapshots share only their declared scope.
       // Native domains address original indexes before input objects or orders
       // are read; constructed arrivals carry their actual accepted source proof.
-      function primeInput(node: ConstraintNode, left: boolean, domain?: InputDomain,
-        incidence?: IncidenceRequest, arrival?: LiveValue): DomainRow | undefined {
+      function primeInput(node: ConstraintNode, left: boolean, domain: InputDomain | undefined,
+        incidence: IncidenceRequest, arrival?: LiveValue): DomainRow | undefined {
         if (isNativeNode(node)) {
           if (!node.nativeDemanded) return;
           const row = domainRow(node, left, producer, domain, incidence);
@@ -4308,6 +4319,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         const row = domainRow(node, left, producer, domain, incidence);
         if (!domain) {
+          subscribeInput(node, incidence);
           const inputs = node.live ?? [], end = inputs.length;
           stats.inputPrimingVisits += end - row.inputThrough;
           while (row.inputThrough < end) {
@@ -4351,6 +4363,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         function visit(edge: ConstraintEdge) {
           if (edge.mother !== node) throw new TypeError("Input source changed its original producing edge");
           const entries = index.edges.get(edge) ?? [], before = through.get(edge) ?? 0;
+          if (!through.has(edge)) subscribeInput(node, incidence, edge);
           through.set(edge, entries.length);
           for (let i = before; i < entries.length; i++) {
             const value = entries[i];
@@ -4366,7 +4379,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           if (revision === undefined) {
             const stop = support.onChange(() => {
               (row.supportPending ??= new Set()).add(value);
-              if (incidence) notifyCarrier(incidence.edge.mother!, carrierPartial, incidence.edge);
+              notifyCarrier(incidence.edge.mother!, carrierPartial, incidence.edge);
             });
             (row.supportWaiting ??= new WeakMap()).set(value, stop);
           } else if (revision <= domain!.revision) posted(value, left, producer, row);
@@ -4385,6 +4398,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       const incidenceThrough = new WeakMap<IncidenceRequest, { left: number; right: number }>();
       function receiveIncidence(incidence: IncidenceRequest, arrival?: LiveValue): void {
+        stats.inputIncidenceVisits++;
         const { edge } = incidence;
         const a = primeInput(edge.left, true, incidence.left, incidence, arrival);
         const b = primeInput(edge.right, false, incidence.right, incidence, arrival);
@@ -4420,20 +4434,31 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         stats.deliveryIncidenceVisits++;
         for (const incidence of incidenceRequests.get(edge) ?? []) receiveIncidence(incidence, arrival);
       }
-      function deliver(value: LiveValue, incidence?: ConstraintIncidence) {
-        const node = value.node;
-        // Live source output fills already captured cuts. Only original
-        // source-support notifications can recapture a requested input cut.
-        for (let edge = incidence?.asRight; edge; edge = edge.nextRight) fillInputEdge(edge, value);
-        for (let edge = incidence?.asLeft; edge; edge = edge.nextLeft) fillInputEdge(edge, value);
+      function deliver(value: LiveValue) {
+        const node = value.node, subscriptions = inputSubscriptions.get(node);
+        // Activation primes each original source edge and subscribes its
+        // consuming incidence. A value cannot change a cut that does not
+        // contain its producing edge. Source growth still primes old values
+        // through receiveEdge before subscribing newly supported edges.
+        if (subscriptions) {
+          for (const incidence of subscriptions.whole) {
+            stats.deliveryIncidenceVisits++;
+            receiveIncidence(incidence, value);
+          }
+          const edge = value.source!.edge!;
+          for (const incidence of subscriptions.edges.get(edge) ?? []) {
+            stats.deliveryIncidenceVisits++;
+            receiveIncidence(incidence, value);
+          }
+        }
         // A later fragment can introduce its first consuming incidence.
         // Its native source will be opened by that original request.
         if (detached && byEnd[node.start] && (!roles || operandRoles(node).right)) posted(value, false, producer);
         if (detached && byStart[node.end] && (!roles || operandRoles(node).left)) posted(value, true, producer);
       }
-      function admit(value: LiveValue, incidence?: ConstraintIncidence) {
+      function admit(value: LiveValue) {
         const { start, end } = value.sign.span;
-        if (domains) { deliver(value, incidence); return; }
+        if (domains) { deliver(value); return; }
         const nativeOnly = !!(start && !isNativeNode(value.node) && needsNativeLeft?.(value.sign));
         const role = roles && operandRoles(value.node);
         const left = role?.left ?? 1, right = role?.right ?? 1;
@@ -5150,7 +5175,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     return { output,
       prepare,
       start() { prepare().start(); },
-      receive(value: LiveValue, incidence?: ConstraintIncidence) { activeAgenda().receive(value, incidence); },
+      receive(value: LiveValue) { activeAgenda().receive(value); },
       receiveEdge(edge: ConstraintEdge) { activeAgenda().receiveEdge(edge); },
       discover(node: ConstraintNode) { activeAgenda().discover(node); },
       request(requests: readonly ConstraintRequest[]) { activeAgenda().request(requests); },
@@ -5388,7 +5413,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       readonly request: TRequest;
       readonly relation: OrdinaryQuery;
       readonly nodes: WeakSet<ConstraintNode>;
-      readonly sources: Map<ConstraintSourceHandle, Source>;
+      readonly sources: Map<object, Source>;
       seen?: WeakSet<HpsgSign>;
     }
     interface Source {
@@ -5396,19 +5421,22 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       readonly handle: ConstraintSourceHandle;
       readonly ready: () => void;
       cut?: ConstraintQueryDomain;
+      observer?: { reader: SourceReader; request: ConstraintRequest };
     }
     const starting = new Map<number, Scope[]>(), ending = new Map<number, Scope[]>();
     const pending = new Set<Source>(), activated = new Set<Source>(), unsubscribe: (() => void)[] = [];
-    const readers: ForestSourceReader[] = [];
+    type SourceReader = ReturnType<typeof requestSources>;
+    const readers = new Set<SourceReader>();
+    let currentReader: SourceReader | undefined;
     const observed = new Set<OrdinaryQuery>();
     let active = true, flushing = false, requestThrough = 0;
 
     function addRow(scope: Scope, row: ConstraintQueryRow) {
       if (!active || !scope.request.live()) return;
       const handle = ordinaryRow(scope.relation, row);
-      if (!handle || scope.sources.has(handle)) return;
+      if (!handle || scope.sources.has(handle.scope)) return;
       const source: Source = { scope, handle, ready: () => { if (active) pending.add(source); } };
-      scope.sources.set(handle, source);
+      scope.sources.set(handle.scope, source);
       unsubscribe.push(handle.onChange(source.ready));
       pending.add(source);
       stats.ordinaryQueryRows++;
@@ -5462,7 +5490,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         appendRequests();
         drainCarrier();
         while (pending.size) {
-          const batches = new Map<Scope, ConstraintRequest[]>();
+          const batches = new Map<Scope, { sources: Source[]; requests: ConstraintRequest[] }>();
           for (const source of pending) {
             pending.delete(source);
             if (!source.scope.request.live() || !source.handle.whenNonempty(source.ready)) continue;
@@ -5472,19 +5500,34 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             source.cut = cut;
             activated.add(source);
             let batch = batches.get(source.scope);
-            if (!batch) batches.set(source.scope, batch = []);
-            batch.push({ node: source.handle.node, domain: cut });
+            if (!batch) batches.set(source.scope, batch = { sources: [], requests: [] });
+            batch.sources.push(source);
+            batch.requests.push({ node: source.handle.node, domain: cut });
             stats.ordinarySourceCuts++;
           }
           for (const [scope, batch] of batches) {
-            readers.push(requestSources(batch, sign => {
+            const reader = requestSources(batch.requests, sign => {
               if (!active || !scope.request.live()) return;
               const seen = scope.seen ??= new WeakSet();
               if (seen.has(sign)) return;
               seen.add(sign);
               stats.ordinaryDeliveries++;
               receive(scope.request, sign);
-            }));
+            });
+            readers.add(reader);
+            currentReader ??= reader;
+            // One consuming scope advances its own original handle. Install
+            // the complete new batch before releasing any superseded cut;
+            // other sources in that old batch and other consumers stay live.
+            for (let index = 0; index < batch.sources.length; index++) {
+              const source = batch.sources[index], prior = source.observer;
+              source.observer = { reader, request: batch.requests[index] };
+              if (prior && prior.reader.detach(prior.request) === 0) {
+                prior.reader.close();
+                readers.delete(prior.reader);
+                if (currentReader === prior.reader) currentReader = readers.values().next().value;
+              }
+            }
           }
           drainCarrier();
         }
@@ -5492,7 +5535,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     function closeSources() {
       for (const current of readers) current.close();
-      readers.length = 0;
+      readers.clear();
+      currentReader = undefined;
     }
     function resetSources() {
       closeSources();
@@ -5501,13 +5545,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // current admission before replacing this loop with source changes only.
       for (const source of activated) {
         source.cut = undefined;
+        source.observer = undefined;
         source.scope.seen = undefined;
         pending.add(source);
       }
     }
     const reader: ForestSourceReader = {
-      peek() { flush(); return readers[0]?.peek(); },
-      take() { flush(); return readers[0]?.take() ?? false; },
+      peek() { flush(); return currentReader?.peek(); },
+      take() { flush(); return currentReader?.take() ?? false; },
       close() {
         if (!active) return;
         active = false;

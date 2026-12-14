@@ -272,3 +272,47 @@ for (const width of [1, 2, 4, 8, 16, 32]) {
     for (let i = 0; i < width; i++) expect(made[width + i]).toBe(values[i][0]);
   });
 }
+
+
+for (const width of [2, 8, 32]) {
+  it("delivers " + width + " independent live sources only to their original consumers", () => {
+    const { forest, child, parent, group, made } = fixture(width);
+    for (const edge of child.edges) group.include(edge);
+    const query: HpsgCurrentDaughterQuery<{ amount: number }> = {
+      operation: {},
+      native: value => ({ amount: value.synsem.head.dose!.value! }),
+      classify: value => ({ key: String(value.amount) }),
+      compose: (_source, _active, left, right) => ({ key: String(Number(left.key) + Number(right.key)) }),
+      transfer: (_source, _active, left, right) => ({ amount: left.amount + right.amount }),
+      project: (_source, _active, value) => value
+    };
+    const observer = constraintCurrentQuery({ ...parent.producer!.plan, currentQuery: query });
+    const rows = observer.rows(parent).rows;
+    expect(rows).toHaveLength(width);
+    const received: HpsgSign[][] = [];
+    const requests: ReturnType<typeof forest.requestSources>[] = [];
+    for (let i = 0; i < width; i++) {
+      const values: HpsgSign[] = [];
+      received.push(values);
+      const domain = observer.source(parent, [rows[i]]).snapshot();
+      requests.push(forest.requestSources([{ node: parent, domain }], value => values.push(value)));
+    }
+    expect(made).toHaveLength(0);
+    const before = forest.stats.inputIncidenceVisits;
+    while (requests[0].take()) {}
+    const visits = forest.stats.inputIncidenceVisits - before;
+    expect(made).toHaveLength(width * 2);
+    for (let i = 0; i < width; i++) {
+      expect(received[i]).toHaveLength(1);
+      expect(received[i][0].synsem.head.dose!.value).toBe(Number(rows[i].active!.key));
+      expect(made).toContain(received[i][0]);
+      requests[i].close();
+    }
+    // Increasing independent source clauses must not broadcast every
+    // published child across all unrelated requested parent scopes.
+    expect(visits).toBeLessThanOrEqual(width * 2);
+    const originals = made.slice();
+    forest.all();
+    expect(made).toEqual(originals);
+  });
+}
