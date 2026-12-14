@@ -4950,6 +4950,10 @@ export function cycleSchedulesForContext(context: CycleClauseContext): readonly 
 }
 /** Finite cycles emit exact events; recurring active/rest cycles emit their
  * typed active duration and whole-course repeat interval on the same sign. */
+export function cycleScheduleWarning(reason: string): string {
+  return `Unresolved schedule: cycle day offsets cannot execute (${reason}); confirm or correct the cycle while retaining the prescribed dose.`;
+}
+
 export function cycleScheduleRule() {
   return lexicalRule('hpsg.lex.schedule.finiteCycle', (context, start) => {
     const first = context.tokens[start];
@@ -4987,9 +4991,7 @@ export function cycleScheduleRule() {
           cont: { clauseKind: 'administration' }
         },
         scheduleFields: ['cycleDayConstraint'],
-        warnings: [
-`Unresolved schedule: cycle day offsets cannot execute (${cycle.error}); confirm or correct the cycle while retaining the prescribed dose.`
-        ],
+        warnings: [cycleScheduleWarning(cycle.error)],
         score: 30 + tokens.length
       })];
     }

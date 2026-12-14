@@ -145,7 +145,7 @@ import {
   DOSAGE_DOSE_ALLOCATION_EXTENSION_URL,
   buildConditionAllocationUnresolvedExtension, conditionAllocationTargetFromExtension,
   ANCHORED_COURSE_DURATION_EXTENSION_URL,
-  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
+  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL,
 } from "../fhir";
 import {
   getQuantityComparator,
@@ -705,6 +705,7 @@ function administrationModifiers(
     delayMarker: FhirR6Extension | undefined;
   let conditionTarget: CanonicalAdministration["conditionTarget"];
   let doseAllocation: CanonicalAdministration["doseAllocation"];
+  let provisionalTiming = false;
   // Classify modifiers once. Specialized codecs see only their own retained
   // field rather than repeatedly traversing the whole imported marker list.
   if (raw.modifierExtension) for (let index = 0; index < raw.modifierExtension.length; index++) {
@@ -766,6 +767,9 @@ function administrationModifiers(
       case DOSAGE_EXCLUDED_DATES_R5_URL:
         if (!datesMarker) datesMarker = e;
         break;
+      case PROVISIONAL_TIMING_EXTENSION_URL:
+        if (e.valueBoolean === true) provisionalTiming = true;
+        break;
       case CYCLE_DAY_ELIGIBILITY_EXTENSION_URL:
         if (!cycleMarker) cycleMarker = e;
         break;
@@ -783,7 +787,7 @@ function administrationModifiers(
   return {
     phaseOrigin, phaseStart, phaseEnd, phaseOriginIssue, sourceMember, phasePredecessors,
     onsetReference, onsetDays, missingContexts, contextIssue, anchored, choiceMarker, predicateMarker,
-    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation
+    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation, provisionalTiming
   };
 }
 
@@ -867,7 +871,7 @@ function baseAdministration(
   const {
     phaseOrigin, phaseStart, phaseEnd, phaseOriginIssue, sourceMember, phasePredecessors,
     onsetReference, onsetDays, missingContexts, contextIssue, anchored, choiceMarker, predicateMarker,
-    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation
+    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation, provisionalTiming
   } = raw.modifierExtension?.length ? administrationModifiers(raw, format) : NO_ADMINISTRATION_MODIFIERS;
   const conditionInput = predicateMarker
     ? { modifierExtension: [predicateMarker], condition: input.condition }
@@ -958,6 +962,10 @@ function baseAdministration(
     cycleDays: cycleMarker ? getCycleDayConstraint({ modifierExtension: [cycleMarker] }) : undefined,
     provenance: { format, data: record(raw) },
   };
+  if (provisionalTiming && schedule) {
+    output.provisionalSchedule = schedule;
+    delete output.schedule;
+  }
   if (doseAllocation !== undefined || (output.targetCount ?? 1) > 1)
     output.doseAllocation = doseAllocation ?? "total";
   if (conditionTarget) {
@@ -1425,7 +1433,7 @@ function updateNativeTimingAnnotations(
   // Native compositions own their typed annotations without an imported source.
   const nativeOwnsAnnotations = !a.provenance || a.provenance.format === "r6";
   const raw = (a.provenance?.data ?? {}) as FhirR6Dosage;
-  const live = a.schedule?.recurrence;
+  const live = (a.schedule ?? a.provisionalSchedule)?.recurrence;
   const original = raw.timing?.repeat;
   // The R5 boundary normally owns its annotations. Surviving duration
   // markers and superseded exact offsets still need shared reconciliation.
@@ -1540,7 +1548,8 @@ function updateNativeTimingAnnotations(
   // Ratio denominator while retaining a distinct authored timing duration.
   const clinicalQuantity = currentClause.clinicalQuantity ?? (raw.doseAndRate?.[0]?.rateRatio
     ? clinicalCarrierQuantityFromFhir(raw as FhirDosage) : undefined);
-  const generated = serializeCanonicalSchedule(currentClause.schedule, undefined, clinicalQuantity, currentClause.prn?.enabled);
+  const generated = serializeCanonicalSchedule(currentClause.schedule ?? currentClause.provisionalSchedule,
+    undefined, clinicalQuantity, currentClause.prn?.enabled);
   if (durationMarker && changes.has(TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)) {
     const marker = generated.timing?.repeat?.extension?.find(item =>
       item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
@@ -1782,7 +1791,8 @@ function administrationToWire(
       ? clauseForAdministration(a)
       : undefined);
   const context = clause ? serializeCanonicalContext(clause, options) : undefined;
-  const scheduleMetadata = clause ? serializeCanonicalSchedule(clause.schedule, options, clause.clinicalQuantity, clause.prn?.enabled) : undefined;
+  const scheduleMetadata = clause ? serializeCanonicalSchedule(clause.schedule ?? clause.provisionalSchedule,
+    options, clause.clinicalQuantity, clause.prn?.enabled) : undefined;
   const output: Record<string, unknown> = clause
     ? Object.assign({}, context)
     : Object.assign({}, a.provenance?.data, a.provenance?.retained);
@@ -1815,12 +1825,13 @@ function administrationToWire(
     if (target === "r6") delete output._sequence;
   }
   delete output.sequence;
-  let wireTiming = timingToWire(a.schedule, target);
+  const retainedTiming = a.schedule ?? a.provisionalSchedule;
+  let wireTiming = timingToWire(retainedTiming, target);
   if (clause && wireTiming) {
     const annotations = scheduleMetadata?.timing;
     const r = wireTiming.repeat;
     if (r) {
-      const source = a.schedule?.recurrence;
+      const source = retainedTiming?.recurrence;
       const annotationsRepeat = annotations?.repeat;
       wireTiming.repeat = {
         ...r,
@@ -1854,7 +1865,7 @@ function administrationToWire(
     assign(wireTiming.repeat as Record<string, unknown>, "offset", scheduleMetadata.timing.repeat.offset);
   }
   if (!clause || a.provenance) wireTiming = updateNativeTimingAnnotations(a, output, wireTiming);
-  if (wireTiming?.repeat && (a.schedule?.recurrence?.clocks !== undefined ||
+  if (wireTiming?.repeat && (retainedTiming?.recurrence?.clocks !== undefined ||
       wireTiming.repeat._timeOfDay?.some(Boolean))) {
     const sourceRepeat = (a.provenance?.data as FhirDosage | FhirR6Dosage | undefined)?.timing?.repeat;
     const repeat = projectTimingClocks(wireTiming.repeat, sourceRepeat, target);
@@ -2255,6 +2266,11 @@ function administrationToWire(
       ...((output.extension as FhirDosage["extension"]) ?? []),
       infusionCarrierMaterialExtension(carrierMaterial),
     ];
+  }
+  if (!a.schedule && a.provisionalSchedule) {
+    const modifiers = output.modifierExtension as FhirR6Extension[] | undefined;
+    if (!modifiers?.some(marker => marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueBoolean === true))
+      output.modifierExtension = [...(modifiers ?? []), { url: PROVISIONAL_TIMING_EXTENSION_URL, valueBoolean: true }];
   }
   if (a.cycleDays || (source && getCycleDayConstraint(source as FhirDosage))) {
     const previous = output.modifierExtension as FhirDosage["modifierExtension"];

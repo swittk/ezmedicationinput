@@ -283,6 +283,8 @@ export interface CanonicalReference {
 export interface CanonicalAdministration {
   kind: "administration";
   schedule?: CanonicalTiming;
+  /** Recognized timing retained for display/interchange while eligibility is unresolved. Never executable. */
+  provisionalSchedule?: CanonicalTiming;
   amounts?: CanonicalAmount[];
   /** Independently authored vehicle volume, separate from active dose and rate. */
   carrierVolume?: CanonicalMeasure;

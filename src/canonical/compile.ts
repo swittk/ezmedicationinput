@@ -161,7 +161,7 @@ export function administrationFromClause(
   phaseStart?: CanonicalBoundary,
   nativeDefaultText = false
 ): CanonicalAdministration {
-  const s = clause.schedule;
+  const s = clause.schedule ?? clause.provisionalSchedule;
   // This selected HPSG constituent owns a relative course ending but has no
   // resolved clock. Keep it as the existing unresolved boundary, so numerical
   // execution cannot turn the retained ending words into an unbounded course.
@@ -308,6 +308,10 @@ export function administrationFromClause(
     ...(limits?.length ? { safety: { maximaDeclared: true, ...(unresolvedLimits ? { requiresReview: true } : {}) } } : {}),
     limits,
   });
+  if (!clause.schedule && clause.provisionalSchedule) {
+    administration.provisionalSchedule = administration.schedule;
+    delete administration.schedule;
+  }
   const doseAllocation = doseAllocationForTargets(
     clause.dose?.unitIdentity ?? clause.dose?.unit, targetCount, clause.dose?.allocation);
   if (doseAllocation !== undefined) administration.doseAllocation = doseAllocation;
@@ -559,10 +563,11 @@ export function courseFromPartialParallel(
 /** An unchanged source date keeps its calendar/provenance. Edited native
  * ISO dates supply their own date parts; a source calendar must not reinterpret
  * a replacement date. This is a structural display view, not a date parser. */
-function calendarEventsForAdministration(a: CanonicalAdministration): CanonicalCalendarEventExpr[] | undefined {
-  const current = a.schedule?.explicitEvents;
+function calendarEventsForAdministration(
+  timing: NonNullable<CanonicalAdministration["schedule"]>, source?: CanonicalCalendarEventExpr[]
+): CanonicalCalendarEventExpr[] | undefined {
+  const current = timing.explicitEvents;
   if (!current?.length) return undefined;
-  const source = a.syntax?.schedule?.calendarEvents;
   let unchanged = source?.length === current.length;
   if (unchanged) {
     for (let index = 0; index < current.length; index++)
@@ -734,12 +739,16 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
   if(a.schedule){
-    result.schedule = scheduleForAdministration(a, a.schedule);
+    result.schedule = scheduleForAdministration(a, a.schedule, base?.schedule);
+  } else if (a.provisionalSchedule) {
+    result.schedule = undefined;
   } else {
     // Cycle eligibility is a modifier in its own right, even without a Timing.
     result.schedule = a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
     if (a.cycleDays) (result.schedule ??= {}).cycleDayConstraint = a.cycleDays;
   }
+  result.provisionalSchedule = a.provisionalSchedule
+    ? scheduleForAdministration(a, a.provisionalSchedule, base?.provisionalSchedule) : undefined;
   result.clinicalAdjuncts=base?.clinicalAdjuncts?Object.assign({},base.clinicalAdjuncts):{};
   result.clinicalAdjuncts.condition=a.predicate;
   result.clinicalAdjuncts.calendarDayCondition=a.calendarPredicate;
@@ -790,9 +799,9 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
 /** Recover the display recurrence only for a member that supplies timing.
  * Leave the no-Timing delay and cycle-day modifiers with the caller. */
 function scheduleForAdministration(
-  a: CanonicalAdministration, timing: NonNullable<CanonicalAdministration["schedule"]>
+  a: CanonicalAdministration, timing: NonNullable<CanonicalAdministration["schedule"]>,
+  source?: CanonicalSigClause["schedule"]
 ): NonNullable<CanonicalSigClause["schedule"]> {
-  const base = a.syntax;
   const r = timing.recurrence ?? {};
   const length=r.courseLength??a.anchoredLength?.quantity;
   const range=r.courseLengthRange??a.anchoredLength?.range;
@@ -845,23 +854,23 @@ function scheduleForAdministration(
       : displayOnly,
     timingTextIsLiteral: literalTimingText ? true : undefined
   };
-  const calendar = timing.explicitEvents?.length || base?.schedule?.calendarEvents;
+  const calendar = timing.explicitEvents?.length || source?.calendarEvents;
   let schedule = fields;
   if (r.sharedCount || r.frequencyWithinDay || calendar || administrationLimits) {
     // Conditional fields belong at their original positions for provider callbacks.
-    schedule = Object.assign({}, base?.schedule);
+    schedule = Object.assign({}, source);
     const copy = <K extends keyof ClauseSchedule>(key: K) => { schedule[key] = fields[key]; };
     for (const key of Object.keys(fields) as (keyof ClauseSchedule)[]) {
       copy(key);
       if (key === "countMax" && r.sharedCount) schedule.sharedCount = r.sharedCount;
       if (key === "frequencyMax" && r.frequencyWithinDay) schedule.frequencyWithinDay = true;
-      if (key === "boundsEnd" && calendar) schedule.calendarEvents = calendarEventsForAdministration(a);
+      if (key === "boundsEnd" && calendar) schedule.calendarEvents = calendarEventsForAdministration(timing, source?.calendarEvents);
       if (key === "maxDosePerPeriod" && administrationLimits) schedule.maxDosePerAdministration = administrationLimits;
     }
-  } else if (base?.schedule) {
-    schedule = Object.assign({}, base.schedule, fields);
+  } else if (source) {
+    schedule = Object.assign({}, source, fields);
   }
-  if (base?.schedule) {
+  if (source) {
     if (!r.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
     if (!r.frequencyWithinDay && schedule.frequencyWithinDay) delete schedule.frequencyWithinDay;
     if (!administrationLimits) delete schedule.maxDosePerAdministration;

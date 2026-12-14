@@ -1,3 +1,5 @@
+import { clauseForAdministration as c38ClauseForAdministration } from "../src/canonical/compile";
+import type { FhirDosage as C38FhirDosage } from "../src";
 import type { ParseOptions as C38ParseOptions } from "../src";
 import { compileMedicationDateLexicon as c38CompileDates } from "../src/date-interpretation";
 import { findMedicationDateListSpans as c38DateSpans, parseMedicationDateListAt as c38DateAt, AdviceRelation as C38Relation } from "../src";
@@ -5150,18 +5152,31 @@ describe("C38 unresolved temporal constituents", () => {
     });
     expect(parsed.meta.canonical.clauses[0].provisionalSchedule)
       .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    const step = parsed.fhirNext.step?.[0];
+    expect(step).toBeDefined();
+    if (!step) throw new Error("Expected the selected R6 administration step");
+    for (const row of [toFhirR5Dosages(parsed.fhir, parsed.course)[0], step.component[0]]) {
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(row.modifierExtension).toContainEqual({
+        url: "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing", valueBoolean: true
+      });
+    }
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
       expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1,
         durationUnit: FhirPeriodUnit.Day })).toThrow(/timing|frequency/i);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("once daily");
       expect(en).toContain("30"); expect(en).toContain("breakfast with milk");
+      expect(th).toContain("วันละครั้ง");
       expect(th).toContain("30"); expect(th).toContain("breakfast with milk");
-      console.info("C38-M20-qualified", en, th);
+      console.info("C38-M20-qualified", { en, th, provisional: member.provisionalSchedule });
     }
   });
 
@@ -5182,6 +5197,58 @@ describe("C38 unresolved temporal constituents", () => {
       expect(calculateTotalUnits({ dosage: input, ...configured, durationValue: 1,
         durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/avoid alcohol/i);
+    }
+  });
+});
+
+
+describe("C38 selected PRN allowance beside a medication instruction", () => {
+  it.each([
+    "Take 1 tablet at 08:00 daily as needed; drink the medicine at bedtime",
+    "Take 1 tablet as needed daily at 08:00; drink the medicine at bedtime"
+  ])("keeps the selected daily PRN allowance in %s", source => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      console.info("C38-M03-PRN", source, members.map(member => ({ asNeeded: member.asNeeded, timing: member.schedule })));
+      expect(members).toHaveLength(1);
+      expect(members[0].asNeeded).toBe(true);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        eventClock: { HS: "22:00" }, limit: 2 };
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+  });
+});
+
+describe("C38 provisional Timing modifier ownership", () => {
+  it("keeps supplied recognized timing modifiers inside the provisional schedule", () => {
+    const row: C38FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: ["2027-01-01T08:00:00Z"], repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      modifierExtension: [
+        { url: "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing", valueBoolean: true },
+        { url: "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+          valueQuantity: { value: 15, unit: "min", system: "http://unitsofmeasure.org", code: "min" } }
+      ]
+    };
+    const course = importCanonicalCourse([row]), projected = projectCanonicalCourse(course);
+    for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      const clause = c38ClauseForAdministration(member);
+      expect(clause.schedule).toBeUndefined();
+      expect(clause.provisionalSchedule?.administrationOffsetMinutes).toBe(15);
+      expect(member.provisionalSchedule?.explicitEvents).toEqual(["2027-01-01T08:00:00Z"]);
+      expect(clause.provisionalSchedule?.calendarEvents).toMatchObject([
+        { isoDate: "2027-01-01", fhirDateTime: "2027-01-01T08:00:00Z" }
+      ]);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("once daily");
+      expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 1 })).toEqual([]);
     }
   });
 });

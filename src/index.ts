@@ -1,3 +1,4 @@
+import { cycleScheduleWarning } from "./hpsg/rules/timing-rules";
 import { deserializeCanonicalContext } from "./fhir";
 import { nativeTargetVocabulary } from "./body-site-target";
 import { normalizedPrnReasonText } from "./prn";
@@ -2366,6 +2367,9 @@ function buildSemanticLintIssues(
       resolveSigLocalization(options?.locale, options?.i18n))),
     text: trimmedText, tokens: [], range
   });
+
+  const cycleReason = result.meta.canonical.administration?.cycleDays?.reason ?? clause?.schedule?.cycleDayConstraint?.reason;
+  if (cycleReason) issues.push({ message: cycleScheduleWarning(cycleReason), text: trimmedText, tokens: [], range });
 
   for (const warning of result.warnings) {
     if (!warning.startsWith("Incomplete sig:")) {

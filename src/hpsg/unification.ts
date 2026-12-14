@@ -1690,7 +1690,8 @@ function bindDailyPositions(
       schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return mother;
   const positions = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
   const marker = mother.cont.coordinationMarker;
-  if (positions < 2 || schedule.frequency === positions ||
+  const asNeeded = mother.valence.prn?.enabled === true;
+  if (positions < 2 || schedule.frequency === positions && !asNeeded ||
       marker && marker.coordination !== "conjunction") return mother;
 
   // A selected later medication action owns its own position. The source
@@ -1741,7 +1742,13 @@ function bindDailyPositions(
       }
     }
   }
-  if (!daily || selected !== positions) return mother;
+  if (!daily) return mother;
+  // A bare daily PRN cadence is one allowance across its opportunities. PRN
+  // can attach after positions were combined, so restore that selected default
+  // here; the evidence check above keeps authored counts and codes authoritative.
+  if (asNeeded) return schedule.frequency === 1 ? mother :
+    { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, 1) } };
+  if (selected !== positions) return mother;
   return { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, positions) } };
 }
 

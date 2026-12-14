@@ -4488,6 +4488,10 @@ describe("C37 selected clinical identity and source wording", () => {
       console.info("C37-M02", qualified, member.schedule, label(input), label(input, "th"));
       expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       if (qualified) {
+        expect(member.provisionalSchedule?.recurrence)
+          .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+        expect(label(input).toLowerCase()).toContain("once daily");
+        expect(label(input, "th")).toContain("วันละครั้ง");
         expect(label(input).toLowerCase()).toContain(tail);
         expect(label(input, "th")).toContain(tail);
         expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
