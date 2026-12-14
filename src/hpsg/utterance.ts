@@ -8455,7 +8455,7 @@ function splitEventCadence(source: HpsgSynsem, event: HpsgEventSelection): boole
   const schedule = source.head.schedule, binding = source.head.dose?.actionBinding;
   const clocks = schedule?.timeOfDay ?? [], fixed = schedule?.when ?? [], options = schedule?.eventAlternatives;
   const positions = clocks.length + fixed.length;
-  if (!binding || !event.owner || event.owner !== (binding.administration ?? binding.frame) ||
+  if (source.valence.prn?.enabled || !binding || !event.owner || event.owner !== (binding.administration ?? binding.frame) ||
       (source.valence.instructionActions?.indexOf(event.owner) ?? -1) < 0 ||
       !schedule || !positions || !options?.length || !schedule.frequency ||
       schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
@@ -8580,8 +8580,10 @@ function refineEventCalendarMembers(
     const event = adjustmentChoice && schedule?.eventAlternatives?.length && !item.choice
       ? item.synsem.cont.eventSelections?.find(selected => selected.representation === "schedule" &&
           selected.timing?.schedule.eventAlternatives === schedule.eventAlternatives) : undefined;
+    const asNeeded = item.synsem.valence.prn?.enabled === true;
     const projections = event && eventAlternativeScheduleProjections(schedule!,
-      item.administrationGroup ?? "administration-" + item.sourceRange.start + "-" + item.sourceRange.end);
+      item.administrationGroup ?? "administration-" + item.sourceRange.start + "-" + item.sourceRange.end,
+      undefined, asNeeded);
     const split = targets?.some(target => target.when?.length && !disjointChoiceWeekdays(target, item)) &&
       (schedule?.when?.length ?? 0) > 1;
     const clocks = targets?.some(target => target.timeOfDay?.length || target.clockRanges?.length) &&
@@ -8606,7 +8608,7 @@ function refineEventCalendarMembers(
         item = selectedProcedureCalendar(item, context);
       const groupId = event ? eventChoiceGroup(event) : undefined;
       const partition = projections && event && splitEventCadence(item.synsem, event);
-      const clockPartition = countedDailyPositions(schedule!) && (!!mixedPositions ||
+      const clockPartition = !asNeeded && countedDailyPositions(schedule!) && (!!mixedPositions ||
         splitClocks && !schedule!.when?.length && !schedule!.eventAlternatives?.length &&
         !schedule!.activityTiming?.length && clocks!.every((clock, i) => clocks!.indexOf(clock) === i));
       for (const projection of projections ?? [{ schedule: schedule!, alternativeIndex: undefined }]) {
@@ -8627,7 +8629,7 @@ function refineEventCalendarMembers(
         // Direct anchors and the daughters of an Event phrase can share
         // one daily count. Keep unaffected positions together so a later
         // timing fusion cannot mistake two shares for one frequency.
-        const eventPartition = anchors && !mixedPositions && !projections &&
+        const eventPartition = !asNeeded && anchors && !mixedPositions && !projections &&
           !current.eventAlternatives?.length && !current.activityTiming?.length &&
           !current.frequencyWithinDay && !current.eventWindow && !current.clockWindow &&
           dailyEventDomain(item.synsem, true);
@@ -12714,7 +12716,7 @@ function sharedAllowance(
   const schedule = donor.synsem.head.schedule;
   const count = shareCount ? schedule?.count : previous?.count;
   const countMax = shareCount ? schedule?.countMax : previous?.countMax;
-  if (count === undefined && countMax === undefined && !previous &&
+  if (count === undefined && countMax === undefined && !previous && !donor.synsem.valence.prn?.enabled &&
       !LIMITS.some(key => schedule?.[key] !== undefined)) return undefined;
   return { groupId, ...(count !== undefined ? { count } : {}),
     ...(countMax !== undefined ? { countMax } : {}), sameAdministration: true };

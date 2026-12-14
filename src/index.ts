@@ -746,7 +746,8 @@ function projectCanonicalMembers(
   const selected = state.eventAlternativeProjection;
   const schedule = state.primaryClause.schedule;
   const alternatives = !selected && schedule?.eventAlternatives?.length ? eventAlternativeScheduleProjections(schedule,
-    `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause)) : undefined;
+    `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause),
+    state.primaryClause.prn?.enabled === true) : undefined;
   const projections: CanonicalMemberProjection[] = [];
   for (let index = 0; index < (alternatives?.length || 1); index++) {
     const alternative = alternatives?.[index];

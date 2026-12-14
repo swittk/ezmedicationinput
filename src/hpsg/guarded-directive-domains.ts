@@ -1183,6 +1183,9 @@ export function independentActionConstraint(sign: HpsgSign): IndependentActionCo
 /** Existing native factor declaration. compose receives only open
  * constraints. Realization still invokes the registered ordinary rule on
  * its selected actual daughter edge; it never constructs from this key. */
+// MUST_REMOVE_BEFORE_033_MERGE: Principal/Semantic own completing the
+// native Action/Event source induction for this sufficient interface. The
+// technique contradiction49199 is corrected by the shared native operation.
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   return {
     nativeConstraintEdges: () => true,

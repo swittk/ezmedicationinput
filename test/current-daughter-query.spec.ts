@@ -43,7 +43,8 @@ function fixture() {
   }
   return { leaf, join, proofs, orders };
 }
-function view(parity = false, changed?: Parameters<typeof constraintCurrentQuery>[1], operation: object = view) {
+function view(parity = false, changed?: Parameters<typeof constraintCurrentQuery>[1], operation: object = view,
+  sourceChanged?: Parameters<typeof constraintCurrentQuery>[2]) {
   let transfers = 0;
   const query: HpsgCurrentDaughterQuery<Current> = {
     operation,
@@ -59,7 +60,7 @@ function view(parity = false, changed?: Parameters<typeof constraintCurrentQuery
     },
     project: (_source, _active, current) => current
   };
-  const relation = constraintCurrentQuery({ currentQuery: query } as unknown as CompiledDaughterPlan, changed);
+  const relation = constraintCurrentQuery({ currentQuery: query } as unknown as CompiledDaughterPlan, changed, sourceChanged);
   return { relation, query, transfers: () => transfers };
 }
 
@@ -425,4 +426,181 @@ it("advances required source support through an unchanged parent with immutable 
   expect(q.relation.stats.native).toBe(0);
   expect(q.relation.stats.pairs).toBe(0);
   expect(q.relation.stats.rows).toBe(0);
+});
+
+it("retains a selected plain source group and reopens an existing proof on inclusion", () => {
+  const f = fixture(), q = view(true), binder = view(true);
+  const a = f.leaf(0, [0]), b = f.leaf(1, [0]), child = f.join(a, b);
+  const required = f.join(a, b).edges[0];
+  required.leftQuery = binder.relation.rows(a).rows[0]; required.mother = child; child.edges.push(required);
+  const late = f.join(f.leaf(0, [2]), b).edges[0];
+  late.mother = child; child.edges.push(late);
+  const base = q.relation.source(child, [], "plain");
+  expect(q.relation.source(child, [], "plain")).toBe(base);
+  const group = q.relation.group(base, "plain-I");
+  expect(q.relation.group(base, "plain-I")).toBe(group);
+  expect(group.include(child.edges[0])).toBe(true);
+  expect(group.include(child.edges[0])).toBe(false);
+  const parent = f.join(child, f.leaf(2, [0])), edge = parent.edges[0];
+  edge.leftSource = group;
+  const row = q.relation.rows(parent).rows[0];
+  const old = q.relation.domain([row]), oldChild = Array.from(old.daughters(edge))[0].left;
+  expect(Array.from(oldChild.originalEdges())).toEqual([child.edges[0]]);
+  expect(q.relation.intersects([row], "required")).toBe(false);
+  expect(Array.from(q.relation.sourceDomain(parent, "required").originalEdges())).toHaveLength(0);
+  const proofs = f.proofs(parent), original = proofs.find(proof => proof.left!.edge === child.edges[0])!;
+  const later = proofs.find(proof => proof.left!.edge === late)!;
+  const prohibited = proofs.find(proof => proof.left!.edge === required)!;
+  expect(q.relation.accepts(row, original)).toBe(true);
+  expect(q.relation.accepts(row, later)).toBe(false);
+  expect(q.relation.accepts(row, prohibited)).toBe(false);
+  const before = q.relation.stats.pairs;
+  expect(group.include(late)).toBe(true);
+  const next = q.relation.domain([row]), nextChild = Array.from(next.daughters(edge))[0].left;
+  expect(next.scope).toBe(old.scope);
+  expect(Array.from(nextChild.originalEdges())).toEqual([child.edges[0], late]);
+  expect(Array.from(oldChild.originalEdges())).toEqual([child.edges[0]]);
+  expect(q.relation.accepts(row, later)).toBe(true);
+  expect(q.relation.accepts(row, prohibited)).toBe(false);
+  expect(q.relation.stats.pairs).toBe(before);
+});
+
+it("applies originating source restrictions before unknown in a different current operation", () => {
+  const f = fixture(), operationA = {}, operationB = {};
+  const origin = view(true, undefined, operationA), receiver = view(true, undefined, operationB);
+  const first = f.leaf(0, [0]), last = f.leaf(1, [0]), child = f.join(first, last);
+  const other = f.leaf(0, [1]), marked = f.join(other, last).edges[0];
+  marked.leftQuery = origin.relation.rows(other).rows[0]; marked.mother = child; child.edges.push(marked);
+  const group = origin.relation.group(origin.relation.source(child, [], "plain"), "ordinary-I");
+  group.include(child.edges[0]);
+  const parent = f.join(child, f.leaf(2, [0])); parent.edges[0].leftSource = group;
+  const native = receiver.query.native;
+  receiver.query.native = sign => Number(sign.synsem.head.dose!.value) === 1 ? null : native(sign);
+  const rows = receiver.relation.rows(parent);
+  expect(rows.unresolved).toBe(false);
+  expect(rows.rows.map(row => row.active?.key)).toEqual(["0"]);
+  const domain = receiver.relation.domain([rows.rows[0]]);
+  expect(Array.from(Array.from(domain.daughters(parent.edges[0]))[0].left.originalEdges())).toEqual([child.edges[0]]);
+  expect(Array.from(receiver.relation.sourceDomain(parent, "required").originalEdges())).toHaveLength(0);
+});
+
+it("wakes source readiness once when required support appears under the same semantic row", () => {
+  const f = fixture(), binder = view(true), q = view(true);
+  const a = f.leaf(0, [0]), b = f.leaf(1, [0]), child = f.join(a, b);
+  const parent = f.join(child, f.leaf(2, [0])), rows = q.relation.rows(parent), row = rows.rows[0];
+  const source = q.relation.source(parent, [row], "required"), old = source.snapshot();
+  let ready = 0;
+  const admit = () => {
+    ready++;
+    expect(Array.from(source.snapshot().originalEdges())).toEqual([parent.edges[0]]);
+  };
+  expect(source.whenNonempty(admit)).toBe(false);
+  expect(source.whenNonempty(admit)).toBe(false);
+  expect(q.relation.source(parent, [row], "plain").whenNonempty(admit)).toBe(true);
+  expect(ready).toBe(0);
+  const plain = f.join(f.leaf(0, [2]), b).edges[0];
+  plain.mother = child; child.edges.push(plain); q.relation.sourceEdge(child);
+  expect(ready).toBe(0);
+  const before = q.relation.stats.pairs;
+  const required = f.join(f.leaf(0, [4]), b).edges[0];
+  required.leftQuery = binder.relation.rows(required.left).rows[0];
+  required.mother = child; child.edges.push(required); q.relation.sourceEdge(child);
+  expect(ready).toBe(1);
+  expect(rows.rows).toEqual([row]);
+  expect(q.relation.stats.pairs).toBe(before);
+  expect(Array.from(old.originalEdges())).toHaveLength(0);
+  expect(source.whenNonempty(admit)).toBe(true);
+  q.relation.sourceEdge(child);
+  expect(ready).toBe(1);
+  expect(q.relation.stats.witnesses).toBe(0);
+  expect(q.relation.stats.transfers).toBe(0);
+});
+
+it("publishes group-only source growth to an existing foreign query frontier", () => {
+  const f = fixture(), receiver = view(true, undefined, {});
+  const published: ConstraintNode[] = [];
+  const origin = view(true, undefined, {}, node => {
+    published.push(node); receiver.relation.sourceEdge(node);
+  });
+  const child = f.join(f.leaf(0, [0]), f.leaf(1, [0]));
+  const group = origin.relation.group(origin.relation.source(child, [], "plain"), "selected-I");
+  const parent = f.join(child, f.leaf(2, [0])); parent.edges[0].leftSource = group;
+  const rows = receiver.relation.rows(parent), source = receiver.relation.source(parent), old = source.snapshot();
+  let ready = 0;
+  expect(source.whenNonempty(() => ready++)).toBe(false);
+  expect(rows.rows).toHaveLength(0);
+  expect(group.include(child.edges[0])).toBe(true);
+  expect(published).toEqual([child]);
+  expect(rows.rows.map(row => row.active?.key)).toEqual(["0"]);
+  expect(ready).toBe(1);
+  expect(Array.from(old.originalEdges())).toHaveLength(0);
+  expect(group.include(child.edges[0])).toBe(false);
+  expect(published).toEqual([child]);
+  expect(ready).toBe(1);
+  expect(receiver.relation.stats.witnesses).toBe(0);
+  expect(receiver.transfers()).toBe(0);
+});
+
+it("invalidates only requested original source scopes and coalesces until their next cut", () => {
+  const f = fixture(), q = view();
+  const right = f.leaf(1, [0]), child = f.join(f.leaf(0, [0]), right);
+  for (let i = 1; i <= 3; i++) {
+    const edge = f.join(f.leaf(0, [2 * i]), right).edges[0];
+    edge.mother = child; child.edges.push(edge);
+  }
+  const base = q.relation.source(child, [], "plain");
+  const selected = q.relation.group(base, "selected"), other = q.relation.group(base, "other");
+  selected.include(child.edges[0]); other.include(child.edges[0]);
+  const parent = f.join(child, f.leaf(2, [0])), untouched = f.join(child, f.leaf(2, [0]));
+  parent.edges[0].leftSource = selected; untouched.edges[0].leftSource = other;
+  const source = q.relation.source(parent), unrelated = q.relation.source(untouched);
+  const old = source.snapshot(), prior = unrelated.snapshot();
+  let queued = 0, crossed = 0;
+  const stop = source.onChange(() => queued++), stopOther = unrelated.onChange(() => crossed++);
+  selected.include(child.edges[1]); selected.include(child.edges[2]);
+  expect(queued).toBe(1);
+  expect(crossed).toBe(0);
+  const next = source.snapshot();
+  expect(next.scope).toBe(old.scope);
+  const currentChild = Array.from(next.daughters(parent.edges[0]))[0].left;
+  const oldChild = Array.from(old.daughters(parent.edges[0]))[0].left;
+  expect(Array.from(currentChild.originalEdges())).toEqual(child.edges.slice(0, 3));
+  expect(Array.from(oldChild.originalEdges())).toEqual([child.edges[0]]);
+  expect(unrelated.snapshot()).toBe(prior);
+  selected.include(child.edges[3]);
+  expect(queued).toBe(2);
+  source.snapshot();
+  stop(); stopOther();
+  const late = f.join(f.leaf(0, [8]), right).edges[0];
+  late.mother = child; child.edges.push(late); selected.include(late);
+  expect(queued).toBe(2);
+  expect(crossed).toBe(0);
+  expect(q.relation.stats.native).toBe(0);
+  expect(q.relation.stats.pairs).toBe(0);
+});
+
+it("does not invalidate queried source groups for an excluded original edge", () => {
+  const f = fixture(), q = view(true);
+  const right = f.leaf(1, [0]), child = f.join(f.leaf(0, [0]), right);
+  const row = q.relation.rows(child).rows[0];
+  const base = q.relation.source(child, [row], "plain");
+  const selected = q.relation.group(base, "selected"), other = q.relation.group(base, "other");
+  selected.include(child.edges[0]); other.include(child.edges[0]);
+  const selectedCut = selected.snapshot(), otherCut = other.snapshot();
+  let selectedChanges = 0, otherChanges = 0;
+  selected.onChange(() => selectedChanges++); other.onChange(() => otherChanges++);
+  const edge = f.join(f.leaf(0, [2]), right).edges[0];
+  edge.mother = child; child.edges.push(edge);
+  q.relation.sourceEdge(child);
+  expect(q.relation.rows(child).rows).toEqual([row]);
+  expect(selectedChanges).toBe(0);
+  expect(otherChanges).toBe(0);
+  expect(selected.snapshot()).toBe(selectedCut);
+  expect(other.snapshot()).toBe(otherCut);
+  selected.include(edge);
+  expect(selectedChanges).toBe(1);
+  expect(otherChanges).toBe(0);
+  expect(Array.from(selected.snapshot().originalEdges())).toEqual(child.edges);
+  expect(Array.from(selectedCut.originalEdges())).toEqual([child.edges[0]]);
+  expect(other.snapshot()).toBe(otherCut);
 });

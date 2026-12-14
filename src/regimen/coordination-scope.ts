@@ -2,7 +2,7 @@ import type { CanonicalScheduleExpr } from "../types";
 
 /** Project alternatives already selected by the grammar; no clause scope is inferred here. */
 export function eventAlternativeScheduleProjections(
-  schedule: CanonicalScheduleExpr, allowanceSourceId: string, targetIndex?: number
+  schedule: CanonicalScheduleExpr, allowanceSourceId: string, targetIndex?: number, asNeeded = false
 ): Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> | undefined {
   const alternatives = schedule.eventAlternatives;
   if (!alternatives?.length) return undefined;
@@ -20,7 +20,7 @@ export function eventAlternativeScheduleProjections(
     // A selected option may already own its finite NEXT-position count.
     // Independently located positions keep their own counts in that case.
     if (independent && alternatives[alternativeIndex].count === undefined)
-      sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex);
+      sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex, asNeeded);
     projections.push({ schedule: selected, alternativeIndex });
   }
   return projections;
@@ -28,9 +28,9 @@ export function eventAlternativeScheduleProjections(
 
 function sharePartitionedAdministrationAllowance(
   owner: CanonicalScheduleExpr, daughter: CanonicalScheduleExpr,
-  sourceId: string, targetIndex?: number
+  sourceId: string, targetIndex?: number, asNeeded = false
 ): void {
-  if (owner.count === undefined && owner.countMax === undefined && !owner.sharedCount &&
+  if (!asNeeded && owner.count === undefined && owner.countMax === undefined && !owner.sharedCount &&
       !owner.occurrenceCap && !owner.maxDosePerPeriod?.length && !owner.maxDosePerAdministration?.length) return;
   let shared = owner.sharedCount ?? {
     groupId: targetIndex === undefined ? sourceId : `${sourceId}:target:${targetIndex}`,

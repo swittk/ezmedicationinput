@@ -16438,7 +16438,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     return result;
   }
 };
-const UTTERANCE_RULE = { ...utterancePhraseRule(UNIFY_ADJACENT.restricted), outside: outsideBindings };
+export const UTTERANCE_RULE = { ...utterancePhraseRule(UNIFY_ADJACENT.restricted), outside: outsideBindings };
 const MARKED_ADJUNCT_RULE = markedAdjunctRule();
 const PHRASE_RULES: ClauseGrammar["phraseRules"] = [MARKED_ADJUNCT_RULE, UTTERANCE_RULE, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,

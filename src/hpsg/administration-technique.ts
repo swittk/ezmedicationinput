@@ -186,6 +186,8 @@ function rinseTransition(
 interface ClosedTechniquePath {
   readonly kind: HpsgAdministrationTechnique["kind"];
   readonly head: RinseAction;
+  readonly headUnqualified: boolean;
+  readonly complementUnqualified: boolean;
   readonly starts: boolean;
   readonly ends: boolean;
 }
@@ -202,25 +204,50 @@ export interface IndependentActionTechnique {
 function techniqueState(first: TechniqueBoundary, last: TechniqueBoundary,
   value?: ClosedTechniquePath): IndependentActionTechnique {
   const key = first + "/" + last + (value
-    ? "/" + value.kind + "/" + value.head + "/" + Number(value.starts) + "/" + Number(value.ends) : "/none");
+    ? "/" + value.kind + "/" + value.head + "/" + Number(value.starts) + "/" + Number(value.ends) +
+      "/" + Number(value.headUnqualified) + "/" + Number(value.complementUnqualified) : "/none");
   return { first, last, value, key };
 }
 
 /** Called only after the independent Action source has proved empty heads,
  * no scopes, positive disjoint ordered owners and complete local links. */
 export function independentActionTechnique(synsem: HpsgSynsem): IndependentActionTechnique | undefined {
+  const path = synsem.cont.administrationTechnique;
+  if (path && !compatible(path, synsem)) return;
+  return observeIndependentActionTechnique(synsem, path);
+}
+
+function observeIndependentActionTechnique(synsem: HpsgSynsem,
+  path: HpsgAdministrationTechnique | undefined): IndependentActionTechnique | undefined {
   const actions = synsem.valence.instructionActions;
   if (!actions?.length) return;
   const boundary = (frame: AdviceFrame): TechniqueBoundary =>
     unqualified(frame, synsem) && !independentTablet(frame) ? rinseAction(frame) : "blocked";
   const first = actions[0], last = actions[actions.length - 1];
-  const path = synsem.cont.administrationTechnique;
-  if (path && (!compatible(path, synsem) || path.continuation && !selectedFrame(synsem, path.continuation))) return;
+  const head = path && selectedFrame(synsem, path.head), complement = path && selectedFrame(synsem, path.complement);
+  if (path && (!head || !complement || path.continuation && !selectedFrame(synsem, path.continuation))) return;
   return techniqueState(boundary(first), boundary(last), path ? {
     kind: path.kind, head: rinseAction(path.head),
+    headUnqualified: unqualified(head!, synsem),
+    complementUnqualified: unqualified(complement!, synsem, path.kind === "occlusive-dressing"),
     starts: sameHead(path.head, first),
     ends: sameHead(path.continuation ?? path.complement, last)
   } : undefined);
+}
+
+/** The binder may change current arguments/qualification while preserving
+ * original origins. Keep the original path even when its current head or
+ * complement became qualified: native selection may replace that complement.
+ * Both inputs are actual native stages; callers still establish empty heads,
+ * no scope operands and local unchanged Action membership for this equation. */
+export function independentActionTechniqueBinding(original: HpsgSynsem,
+  selected: HpsgSynsem): IndependentActionTechnique | undefined {
+  return observeIndependentActionTechnique(selected, original.cont.administrationTechnique);
+}
+
+function compatibleIndependentTechnique(path: ClosedTechniquePath | undefined): path is ClosedTechniquePath {
+  return !!path && path.headUnqualified && path.complementUnqualified &&
+    path.kind !== "occlusive-dressing" && path.kind !== "swish-swallow";
 }
 
 /** Inherited links have both endpoints in one original daughter. The only
@@ -232,11 +259,13 @@ export function composeIndependentActionTechnique(
   left: IndependentActionTechnique, right: IndependentActionTechnique,
   leftMembers: number, rightMembers: number
 ): IndependentActionTechnique {
-  const a = left.value, b = right.value;
-  let value: ClosedTechniquePath | undefined = a ? { ...a, ends: false } : b ? { ...b, starts: false } : undefined;
+  const a = left.value, b = right.value, previous = a ?? b;
+  let value: ClosedTechniquePath | undefined = compatibleIndependentTechnique(previous)
+    ? a ? { ...a, ends: false } : { ...b!, starts: false } : undefined;
   const step = independentRinseTransition(left, right);
   if (step) value = {
     kind: step.next.kind, head: step.prefix?.head ?? step.first,
+    headUnqualified: true, complementUnqualified: true,
     starts: step.prefix ? step.prefix.starts : leftMembers === 1,
     ends: step.suffix ? step.suffix.ends : rightMembers === 1
   };
@@ -252,7 +281,10 @@ function independentRinseTransition(left: IndependentActionTechnique, right: Ind
   const next = rinseTransition(first, last, prefix?.kind, prefix?.head, suffix?.kind);
   // The original compatible() requires a measured liquid Dose for this
   // result. Independent Action sources have no Dose or Method.
-  return next && next.kind !== "swish-swallow" ? { first, prefix, suffix, next } : undefined;
+  if (!next || next.kind === "swish-swallow" || prefix && !prefix.headUnqualified) return;
+  const retained = next.retainComplement ? prefix : suffix;
+  if (retained && !retained.complementUnqualified) return;
+  return { first, prefix, suffix, next };
 }
 
 /** Select original native references after the disposition equation. */
@@ -274,8 +306,9 @@ export function composeIndependentActionTechniquePayload(
   leftPath?: HpsgAdministrationTechnique, rightPath?: HpsgAdministrationTechnique
 ): HpsgAdministrationTechnique | undefined {
   const step = independentRinseTransition(left, right);
-  return step ? selectedRinsePath(first, last, step.prefix ? leftPath : undefined,
-    step.suffix ? rightPath : undefined, step.next) : leftPath ?? rightPath;
+  if (step) return selectedRinsePath(first, last, step.prefix ? leftPath : undefined,
+    step.suffix ? rightPath : undefined, step.next);
+  return compatibleIndependentTechnique(left.value ?? right.value) ? leftPath ?? rightPath : undefined;
 }
 
 /** Close the actual daughter edge. A Hold/Wait suffix carries its selected

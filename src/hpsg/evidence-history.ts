@@ -1,11 +1,27 @@
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import type { HpsgEvidence, HpsgSign } from "./signature";
+import { materialize } from "./source-history";
+import type { JoinedCoverage } from "./source-history";
 
-type Proof = HpsgEvidence[] | Branch;
+// The native rule contributes one plain item, not lexical or scheduling
+// evidence. Its token vector is the exact original selected coverage.
+class NativeRuleTail {
+  readonly length = 1;
+  private observed?: HpsgEvidence;
+
+  constructor(readonly rule: string, private readonly coverage: JoinedCoverage) {}
+
+  read(): HpsgEvidence {
+    return this.observed ??= { rule: this.rule, tokenIndices: materialize(this.coverage) };
+  }
+}
+
+type Tail = HpsgEvidence[] | NativeRuleTail;
+type Proof = Tail | Branch;
 interface Branch {
   readonly left: Proof;
   readonly right: Proof;
-  readonly tail?: HpsgEvidence[];
+  readonly tail?: Tail;
   readonly length: number;
 }
 
@@ -18,7 +34,8 @@ function flatten(proof: Proof): HpsgEvidence[] {
     const item = stack.pop()!;
     if (Array.isArray(item)) {
       for (const entry of item) result[at++] = entry;
-    } else {
+    } else if (item instanceof NativeRuleTail) result[at++] = item.read();
+    else {
       if (item.tail) stack.push(item.tail);
       stack.push(item.right, item.left);
     }
@@ -37,10 +54,10 @@ function contributes(proof: HpsgEvidence[]): boolean {
 }
 
 class EvidenceLeaf {
-  readonly first?: HpsgEvidence;
+  readonly firstItem?: HpsgEvidence;
   readonly active?: HpsgEvidence[];
   constructor(readonly proof: HpsgEvidence[]) {
-    this.first = proof[0];
+    this.firstItem = proof[0];
     if (contributes(proof)) this.active = proof;
   }
   read(): HpsgEvidence[] { return this.proof; }
@@ -71,17 +88,23 @@ export { source as evidenceHistory };
 export class EvidenceHistory {
   readonly proof: Branch;
   readonly active?: Proof;
-  readonly first?: HpsgEvidence;
+  readonly firstItem?: HpsgEvidence | NativeRuleTail;
   private materialized?: HpsgEvidence[];
 
-  constructor(left: HpsgSign | EvidenceSource, right: HpsgSign | EvidenceSource, tail: HpsgEvidence[]) {
+  static withRule(left: HpsgSign | EvidenceSource, right: HpsgSign | EvidenceSource,
+    rule: string, coverage: JoinedCoverage): EvidenceHistory {
+    return new EvidenceHistory(left, right, new NativeRuleTail(rule, coverage));
+  }
+
+  constructor(left: HpsgSign | EvidenceSource, right: HpsgSign | EvidenceSource, tail: Tail) {
     const l = "proof" in left ? left : source(left);
     const r = "proof" in right ? right : source(right);
     const a = l.proof, b = r.proof;
-    this.first = a.length ? l.first : b.length ? r.first : tail[0];
+    this.firstItem = a.length ? l.firstItem : b.length ? r.firstItem :
+      Array.isArray(tail) ? tail[0] : tail;
     this.proof = { left: a, right: b, tail, length: a.length + b.length + tail.length };
     const x = l.active, y = r.active;
-    const z = contributes(tail) ? tail : undefined;
+    const z = Array.isArray(tail) && contributes(tail) ? tail : undefined;
     if (x && y) this.active = { left: x, right: y, tail: z, length: x.length + y.length + (z?.length ?? 0) };
     else {
       const prior = x ?? y;
@@ -108,21 +131,24 @@ export function evidenceLength(sign: HpsgSign): number {
 export function evidenceAt(sign: HpsgSign, index: number): HpsgEvidence | undefined {
   const history = histories.get(sign);
   if (!history) return sign.evidence[index];
-  if (!index) return history.first;
+  if (!index) {
+    const first = history.firstItem;
+    return first instanceof NativeRuleTail ? first.read() : first;
+  }
   if (index < 0 || index >= history.proof.length) return;
   let part: Proof = history.proof;
-  while (!Array.isArray(part)) {
+  while (!Array.isArray(part) && !(part instanceof NativeRuleTail)) {
     if (index < part.left.length) part = part.left;
     else {
       index -= part.left.length;
       if (index < part.right.length) part = part.right;
       else {
         index -= part.right.length;
-        return part.tail?.[index];
+        part = part.tail!;
       }
     }
   }
-  return part[index];
+  return part instanceof NativeRuleTail ? index === 0 ? part.read() : undefined : part[index];
 }
 
 // Adjunct equations observe membership, not derivation order. A compressed
@@ -156,6 +182,9 @@ abstract class ProofIndex<T extends object> {
   protected abstract local(entries: HpsgEvidence[]): T;
   protected abstract combine(a: T, b: T): T;
 
+  // Lexical/route/temporal indices observe no fields on a plain rule.
+  protected plainRule(_rule: string): T { return this.local([]); }
+
   protected summarize(root: Proof): T {
     const prior = this.observed.get(root);
     if (prior) return prior;
@@ -169,6 +198,7 @@ abstract class ProofIndex<T extends object> {
     while (stack.length) {
       const item = stack[stack.length - 1];
       if (Array.isArray(item)) this.observed.set(item, this.local(item));
+      else if (item instanceof NativeRuleTail) this.observed.set(item, this.plainRule(item.rule));
       else {
         const left = this.observed.get(item.left), right = this.observed.get(item.right);
         if (!left) { stack.push(item.left); continue; }
@@ -221,8 +251,8 @@ function argumentEvidence(item: HpsgEvidence): boolean {
 
 interface Observation {
   length: number;
-  first?: HpsgEvidence;
-  second?: HpsgEvidence;
+  first?: Pick<HpsgEvidence, "rule" | "lexicalCategory">;
+  second?: Pick<HpsgEvidence, "rule" | "lexicalCategory">;
   ordered: boolean;
   args?: Arguments;
 }
@@ -258,6 +288,10 @@ export class ArgumentEvidenceIndex extends ProofIndex<Observation> {
       if (item.rule === "hpsg.cx.utterance.ordered-administration-point") ordered = true;
     }
     return { length: entries.length, first: entries[0], second: entries[1], ordered, args };
+  }
+
+  protected plainRule(rule: string): Observation {
+    return { length: 1, first: { rule }, ordered: rule === "hpsg.cx.utterance.ordered-administration-point" };
   }
 
   protected combine(a: Observation, b: Observation): Observation {

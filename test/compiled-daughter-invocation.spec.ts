@@ -520,27 +520,6 @@ it("keeps primary totality separate from a sparse observation of the same equati
 });
 
 
-it("shares immutable ports while each reader retains its own live supports", () => {
-  let reads = 0;
-  const plan = compileDaughterPlan({
-    id: "test.shared-port-support", admission: "join",
-    daughterPorts: () => ({ left(sign) { reads++; return sign; }, right: sign => sign }),
-    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
-    combine: () => undefined
-  }, undefined);
-  const sign = make(0, 1, 1);
-  const early = { sign, live: true }, late = { sign, live: true };
-  const a = new DaughterRelationIndex<typeof early>(plan).factor(early, true);
-  const b = new DaughterRelationIndex<typeof late>(plan).factor(late, true);
-  expect(a.port).toBe(b.port);
-  expect(a).not.toBe(b);
-  early.live = false;
-  expect(a.current()).toBeUndefined();
-  expect(b.current()).toBe(late);
-  expect(reads).toBe(1);
-});
-
-
 it("preserves exact own-edge current obligations through compiled projection", () => {
   const context = { tokens }, active = { key: "source" };
   const left = { key: "left" }, right = { key: "right" }, current = { key: "current" };
@@ -571,4 +550,25 @@ it("preserves exact own-edge current obligations through compiled projection", (
     expect(project(rule.restricted!, active, 0, 2, inputs)).toBe(inputs === plain ? active : null);
     expect(seen[seen.length - 1]).toBe(inputs);
   }
+});
+
+
+it("shares immutable ports while each reader retains its own live supports", () => {
+  let reads = 0;
+  const plan = compileDaughterPlan({
+    id: "test.shared-port-support", admission: "join",
+    daughterPorts: () => ({ left(sign) { reads++; return sign; }, right: sign => sign }),
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    combine: () => undefined
+  }, undefined);
+  const sign = make(0, 1, 1);
+  const early = { sign, live: true }, late = { sign, live: true };
+  const a = new DaughterRelationIndex<typeof early>(plan).factor(early, true);
+  const b = new DaughterRelationIndex<typeof late>(plan).factor(late, true);
+  expect(a.port).toBe(b.port);
+  expect(a).not.toBe(b);
+  early.live = false;
+  expect(a.current()).toBeUndefined();
+  expect(b.current()).toBe(late);
+  expect(reads).toBe(1);
 });

@@ -2360,8 +2360,13 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       return first && last >= first ? last - first + 1 : undefined;
     } };
   }
-  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
-    sections?.admitsStaged ?? signedScope, deferred, relations, envelope, deductions, currentPair);
+  const currentAdmits = sections?.admitsStaged ?? signedScope;
+  const previousForest = deductions?.graph;
+  const forest = previousForest?.reopen(context, grammar, stagedRules, signs, limit, compareDerivation, orders,
+    projectRootRanks, currentAdmits, deferred, relations, envelope, currentPair) ? previousForest
+    : constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
+      currentAdmits, deferred, relations, envelope, deductions, currentPair);
+  if (deductions) deductions.graph = forest;
   let sourceUpper: number | undefined;
   const dominatesFrom = (best: HpsgSign | undefined, upper: HpsgUnpackBound) => {
     if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||

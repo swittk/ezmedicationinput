@@ -394,7 +394,7 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
     const indices = domain?.leafChoices();
     if (indices?.length || !domain && leaf) {
       const choices = leaf && "kind" in leaf ? [leaf] : leaf;
-      const selector = indices?.slice();
+      const selector = indices;
       const count = selector?.length ?? choices!.length;
       const scoped = domain && source.nativeOrder ? slotsFor(node) : undefined;
       const orderAt = (index: number): AgendaOrder | undefined => {
@@ -421,11 +421,10 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
       }
       let orderIndices = selector;
       if (unsorted) {
-        if (!orderIndices) {
-          orderIndices = [];
-          for (let i = 0; i < count; i++) orderIndices.push(i);
-        }
-        orderIndices.sort((a, b) => compare(orderAt(a)!, orderAt(b)!) || a - b);
+        const ordered = selector ? selector.slice() : [];
+        if (!selector) for (let i = 0; i < count; i++) ordered.push(i);
+        ordered.sort((a, b) => compare(orderAt(a)!, orderAt(b)!) || a - b);
+        orderIndices = ordered;
       }
       const choice = (i: number) => orderIndices ? orderIndices[i] : i;
       const bands = new Map<number, Band>();

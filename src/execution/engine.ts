@@ -618,8 +618,9 @@ function prepareExecutionCadence(dosage: CanonicalAdministration): CanonicalAdmi
   const repeat = timing?.recurrence;
   // With no separate count, the daily period distributes over the
   // named positions. A qualifying clock refines one Event. Generic
-  // meals supply opportunities under the original allowance instead.
+  // meals and an already selected shared administration retain the original allowance instead.
   if (dosage.asNeeded && repeat?.frequency === 1 && repeat.period === 1 &&
+      !repeat.sharedCount?.sameAdministration &&
       repeat.periodUnit === DurationUnit.Day && repeat.frequencyMax === undefined &&
       repeat.periodMax === undefined && !repeat.frequencyUnresolved && !repeat.frequencyWithinDay && !repeat.clockQualifier &&
       !timing?.code && !timing?.explicitEvents?.length && repeat.anchors?.length &&
@@ -1105,7 +1106,7 @@ function expandWhenCodes(
   whenCodes: string[],
   config: NextDueDoseConfig,
   repeat: CanonicalRecurrence,
-  allowFallback = false, capture = false, requirePositions = false
+  allowFallback = false, capture = false, requirePositions = false, coverage?: DailyPositionCoverage
 ): ExpandedTime[] {
   const entries: ExpandedTime[] = [];
   const seen = new Set<string>();
@@ -1119,7 +1120,10 @@ function expandWhenCodes(
     if (!expansions.length && allowFallback) expansions = inferWhenFallbackEntries(code, repeat, capture);
     // A coincident position has a resolved time and will merge below.
     // An unresolved independent position cannot give a definite supply.
-    if (!expansions.length && requirePositions) missingPosition = true;
+    if (!expansions.length && requirePositions) {
+      missingPosition = true;
+      if (coverage) coverage.missing = true;
+    }
     for (const expansion of expansions) {
       const key = expansion.eventTime === undefined ? `${expansion.dayShift}|${expansion.time}`
         : `${expansion.dayShift}|${expansion.time}|${expansion.eventTime}|${expansion.elapsedOffsetMinutes}`;
@@ -1138,7 +1142,7 @@ function expandWhenCodes(
   }
   // A wholly unresolved event list without clocks can still use
   // the ordinary cadence. A partially resolved list cannot.
-  if (missingPosition && (entries.length || repeat.clocks?.length)) incompleteDailyPositions();
+  if (missingPosition && !coverage && (entries.length || repeat.clocks?.length)) incompleteDailyPositions();
   return entries.sort((a, b) => {
     if (a.dayShift !== b.dayShift) {
       return a.dayShift - b.dayShift;
@@ -4731,6 +4735,14 @@ interface CalendarFrequencyAllowances {
   events: Map<number, CalendarPeriodAllowance>;
   periods: Map<number, CalendarPeriodAllowance>;
   actualPeriods?: Map<number, Set<number>>;
+  /** One administration's daily PRN allowance, shared by its selected slices. */
+  daily?: {
+    maximum: number;
+    recordedDays?: Map<number, number>;
+    /** Civil-day policy shared by cycles that do not prescribe an overlap. */
+    sharedHistory?: true;
+    repeated?: true;
+  };
 }
 interface SharedCycleCountAllowance extends CycleCountAllowance {
   key: string;
@@ -4787,12 +4799,13 @@ function hasContinuingUntimedAllowance(course: CanonicalCourse): boolean {
   return false;
 }
 /** An unrelated stage cut cannot reopen one authored member's cap. */
-function hasContinuingCap(course: CanonicalCourse, kind: "rolling" | "lifetime"): boolean {
+function hasContinuingCap(course: CanonicalCourse, kind: "rolling" | "lifetime" | "daily"): boolean {
   if (course.stages.length < 2) return false;
   let stagesBySource: Map<number, number> | undefined;
   for (let index = 0; index < course.stages.length; index++) {
     for (const member of course.stages[index].administrations) {
       if (member.sourceMember === undefined || !(kind === "lifetime" ? hasLifetimeLimit(member)
+        : kind === "daily" ? member.asNeeded && exactPrnDailyFrequency(member.schedule)
         : hasPeriodLimits(member) || getTimingOccurrenceCap(member.schedule?.recurrence))) continue;
       const priorStage = stagesBySource?.get(member.sourceMember);
       if (priorStage !== undefined && priorStage !== index) return true;
@@ -4808,25 +4821,19 @@ type EmitCycleOpportunity = (
 /** Only a strictly longer course in the same time domain proves an
  * intended overlap. An elapsed cycle can revisit a civil day at a clock
  * change without authorizing another PRN administration. */
-function repeatedPrnLimit(
+function hasIndependentDailyCycle(
   member: CanonicalAdministration, cycle?: CanonicalMeasure
-): number | undefined {
-  if (!member.asNeeded || !cycle) return undefined;
-  const repeat = member.schedule?.recurrence;
-  const limit = exactPrnDailyFrequency(member.schedule);
-  if (!limit || !repeat || !repeat.clocks?.length && !repeat.anchors?.length &&
-      !member.schedule?.explicitEvents?.length) return undefined;
-  const length = repeat.courseLength;
-  if (length && !length.comparator && !cycle.comparator &&
-      durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle)) return undefined;
-  return limit;
+): boolean {
+  const length = member.schedule?.recurrence?.courseLength;
+  return !!(cycle && length && !length.comparator && !cycle.comparator &&
+    durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle));
 }
 
-function hasRollingCycleLimit(course: CanonicalCourse, cycle?: CanonicalMeasure): boolean {
+function hasRollingCycleLimit(course: CanonicalCourse): boolean {
   for (const stage of course.stages)
     for (const component of stage.administrations)
       if (hasPeriodLimits(component) || getTimingOccurrenceCap(component.schedule?.recurrence) ||
-          repeatedPrnLimit(component, cycle))
+          component.asNeeded && exactPrnDailyFrequency(component.schedule))
         return true;
   return false;
 }
@@ -5110,6 +5117,7 @@ function scheduleTreatmentRelativeCourse(
   const doses: Occurrence[] = [];
   let through: number | undefined;
   let sharedCounts: Map<string, SharedCycleCountAllowance> | undefined;
+  let dailyOwners: Map<string, CalendarFrequencyAllowances> | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect),
     capContext, eventCycleEnd, undefined, undefined, !collect && !rollingUsage ? detail : undefined, false, !collect);
@@ -5128,6 +5136,7 @@ function scheduleTreatmentRelativeCourse(
       // Only genuinely finite counted members can resolve a deferred end;
       // an unbounded member remains unbounded, not a fabricated transition.
       const dependencies = window.dependencies;
+      let completeDailyGroups: Set<string> | undefined;
       let pending = dependencies?.pending ?? 0,
         canComplete = Boolean(!appointment && collect && (window.completionPending || !window.end));
       let latest: AcceptedStageCompletion | undefined;
@@ -5238,6 +5247,19 @@ function scheduleTreatmentRelativeCourse(
           quota.shared = allowance;
           allowance.members.push(quota);
         }
+        const dailyMaximum = collect && original.asNeeded ? exactPrnDailyFrequency(original.schedule) : undefined;
+        if (dailyMaximum !== undefined) {
+          // This invocation owns one course cycle. An unrelated stage boundary
+          // or selected timing daughter cannot open another daily allowance.
+          const identity = shared?.sameAdministration ? quota.shared!.key : key;
+          let owner = dailyOwners?.get(identity);
+          if (!owner) {
+            owner = { events: new Map(), periods: new Map(), daily: { maximum: dailyMaximum,
+              ...(stageRepeatsSharedAllowance(stage) ? { repeated: true as const } : {}) } };
+            (dailyOwners ??= new Map()).set(identity, owner);
+          }
+          quota.calendarAllowances = owner;
+        }
         // Actual use owns this resolved phase's history, including an
         // uncounted member whose opportunity repeats in each cycle.
         if (collect && (cycleCountAllowance(quota).remaining !== undefined || options.priorDoseTimes?.length)) {
@@ -5250,6 +5272,25 @@ function scheduleTreatmentRelativeCourse(
           quota.historyEnd = effectiveEnd?.getTime();
         }
         const localOptions = Object.assign({}, options) as PhaseCountOptions;
+        if (dailyMaximum !== undefined && shared?.sameAdministration && requiresCompleteSupplyTiming(options)) {
+          if (!completeDailyGroups?.has(shared.groupId)) {
+            // The selected window contains the actual alternatives after choice
+            // resolution. Resolve their source positions through the same clock
+            // reader before any daughter can discharge the whole frequency.
+            const positions: DailyPositionCoverage = { required: 0, independentFrequency: 0, declared: 0, resolved: 0, missing: false };
+            const config = resolveExecutionConfig(options, timeZone);
+            for (const sibling of window.administrations) {
+              const candidate = sibling.administration, repeat = candidate.schedule?.recurrence;
+              const owner = repeat?.sharedCount;
+              if (!candidate.asNeeded || !owner?.sameAdministration || owner.groupId !== shared.groupId || !repeat) continue;
+              resolveExplicitClockEntries(candidate, repeat, config, Boolean(repeat.dayOfWeek?.length),
+                "supply", false, undefined, undefined, false, positions);
+            }
+            requireDailyPositionCoverage(positions);
+            (completeDailyGroups ??= new Set()).add(shared.groupId);
+          }
+          localOptions.completeDailyPositions = true;
+        }
         localOptions.from = effectiveFrom;
         localOptions.orderedAt = member.recurrenceOrigin;
         localOptions.clinicalOpeningKnown = member.clinicalOpeningKnown;
@@ -5312,7 +5353,8 @@ function scheduleTreatmentRelativeCourse(
         if (eventStatus) localOptions.explicitEventStatus = eventStatus;
         if (collect) {
           localOptions.priorDoseTimes = undefined;
-          if (originalRepeat && (originalRepeat.periodUnit === DurationUnit.Week ||
+          if (quota.calendarAllowances?.daily) localOptions.deferredCalendarAllowances = quota.calendarAllowances;
+          else if (originalRepeat && (originalRepeat.periodUnit === DurationUnit.Week ||
               originalRepeat.periodUnit === DurationUnit.Month || originalRepeat.periodUnit === DurationUnit.Year) &&
               (originalRepeat.frequency !== undefined || originalRepeat.period !== undefined)) {
             localOptions.deferredCalendarAllowances = quota.calendarAllowances = { events: new Map(), periods: new Map() };
@@ -6254,9 +6296,51 @@ function chronologicalRepeatedEvents(
   let explicitQuotas: Map<CycleEventQuota, number> | undefined;
   // Per-member allowances retain independent concurrent prescriptions.
   // Share the same calendar quota with the chronological range planner.
-  let dailyByMember: Map<string, Map<number, CycleCountAllowance>> | undefined;
+  let dailyByMember: Map<string, CalendarFrequencyAllowances> | undefined;
   let recordedByDay: Map<number, number> | undefined;
+  const dailyAllowance = (quota: CycleEventQuota, at: number): CalendarPeriodAllowance | undefined => {
+    const calendar = quota.calendarAllowances, daily = calendar?.daily;
+    if (!calendar || !daily) return undefined;
+    const day = getLocalDayNumber(new Date(at), zone);
+    let allowance = calendar.periods.get(day);
+    if (!allowance) {
+      if (daily.sharedHistory && prior.length && !recordedByDay) {
+        recordedByDay = new Map();
+        for (const stamp of prior) {
+          const local = getLocalDayNumber(new Date(stamp), zone);
+          recordedByDay.set(local, (recordedByDay.get(local) ?? 0) + 1);
+        }
+      }
+      allowance = { remaining: Math.max(0, daily.maximum -
+        (daily.sharedHistory ? recordedByDay?.get(day) ?? 0 : 0)) };
+      calendar.periods.set(day, allowance);
+    }
+    return allowance;
+  };
+  const claimCycleActual = (quota: CycleEventQuota, key: string, at: number): boolean => {
+    const unmatched = memberActualHistory(actualReplay!, quota.shared?.key ?? key, prior);
+    const daily = quota.calendarAllowances?.daily;
+    if (!daily || daily.sharedHistory) return claimActualHistory(unmatched, at);
+    const day = getLocalDayNumber(new Date(at), zone), used = daily.recordedDays?.get(day) ?? 0;
+    if (used >= daily.maximum || !claimActualHistory(unmatched, at)) return false;
+    (daily.recordedDays ??= new Map()).set(day, used + 1);
+    return true;
+  };
   const emit: EmitCycleOpportunity = (iso, key, member, quota, occurrence) => {
+    const daily = quota.calendarAllowances?.daily;
+    if (daily && (daily.repeated || course.cycleCount === 1 ||
+        !hasIndependentDailyCycle(member, course.cycleInterval))) {
+      // A civil-day overlap caused only by the cycle grid (including DST)
+      // retains the same policy. Intentionally overlapping courses keep
+      // their own per-cycle owner and reserve actual use once below.
+      const identity = member.schedule?.recurrence?.sharedCount?.sameAdministration ? quota.shared!.key : key;
+      const shared = dailyByMember?.get(identity);
+      if (shared) quota.calendarAllowances = shared;
+      else {
+        daily.sharedHistory = true;
+        (dailyByMember ??= new Map()).set(identity, quota.calendarAllowances!);
+      }
+    }
     if (quota.explicitEventStatus && !explicitQuotas?.has(quota))
       (explicitQuotas ??= new Map()).set(quota, 0);
     const at = iso === undefined ? undefined : Date.parse(iso);
@@ -6279,12 +6363,12 @@ function chronologicalRepeatedEvents(
         const recorded = quota.recordedTimes[quota.recordedIndex!++];
         // Only queued records are guaranteed to be spent. A finite phase
         // may finish after one; leave its other candidates for the next phase.
-        if (!claimActualHistory(actualReplay!.get(quota.shared?.key ?? key)!, recorded)) continue;
+        if (!claimCycleActual(quota, key, recorded)) continue;
         quota.hasActualHistory = true;
         if (quota.shared) quota.shared.hasActualHistory = true;
         available--;
         queue.push({ at: recorded, iso: formatZonedIso(new Date(recorded), zone),
-          key, member, quota, recorded: true, serial: serial++ });
+          key, member, quota, calendarAllowance: dailyAllowance(quota, recorded), recorded: true, serial: serial++ });
         // Deferred phases resume after the actual timestamp. Earlier unrecorded
         // PRN clocks did not happen and must not complete the phase or spend uses.
         queuedActual = true;
@@ -6295,26 +6379,7 @@ function chronologicalRepeatedEvents(
     if (at !== undefined && iso !== undefined && (!until || at < until.getTime())) {
       const event: UncommittedCycleEvent = { at, iso, key, member, quota, serial: serial++ };
       if (occurrence) event.occurrence = occurrence;
-      if (quota.calendarAllowances) event.calendarAllowance = quota.calendarAllowances.events.get(at);
-      const daily = course.cycleCount !== 1 && repeatedPrnLimit(member, course.cycleInterval);
-      if (daily) {
-        const day = getLocalDayNumber(new Date(at), zone);
-        let days = (dailyByMember ??= new Map()).get(key);
-        if (!days) dailyByMember.set(key, days = new Map());
-        let allowance = days.get(day);
-        if (!allowance) {
-          if (prior.length && !recordedByDay) {
-            recordedByDay = new Map();
-            for (const stamp of prior) {
-              const local = getLocalDayNumber(new Date(stamp), zone);
-              recordedByDay.set(local, (recordedByDay.get(local) ?? 0) + 1);
-            }
-          }
-          allowance = { remaining: Math.max(0, daily - (recordedByDay?.get(day) ?? 0)) };
-          days.set(day, allowance);
-        }
-        event.calendarAllowance = allowance;
-      }
+      event.calendarAllowance = dailyAllowance(quota, at) ?? quota.calendarAllowances?.events.get(at);
       queue.push(event);
     }
     return queuedActual;
@@ -6398,7 +6463,7 @@ function chronologicalRepeatedEvents(
       }
       if (!actual && actualReplay && event.at < from.getTime() &&
           (allowance.remaining === undefined || allowance.remaining > 0)) {
-        actual = claimActualHistory(memberActualHistory(actualReplay, event.quota.shared?.key ?? event.key, prior), event.at);
+        actual = claimCycleActual(event.quota, event.key, event.at);
       }
       // A recorded administration already occupies the rolling ledger. Its
       // matching replay spends its finite phase count, never another amount.
@@ -6437,7 +6502,12 @@ function chronologicalRepeatedEvents(
       if (atLimit) { next = queue.first(); continue; }
       const accepted = actual || eligibleOpportunity && conditionEligible && accept(event);
       if (shared && accepted && !actual) shared.lastAccepted = event;
-      if (actual) (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
+      if (actual) {
+        (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
+        const daily = event.quota.calendarAllowances?.daily;
+        if (daily && !daily.sharedHistory && event.calendarAllowance?.remaining !== undefined)
+          event.calendarAllowance.remaining = Math.max(0, event.calendarAllowance.remaining - 1);
+      }
       if (actual && identifiedPriorCount === undefined &&
           allowance.remaining !== undefined && allowance.remaining > 0) allowance.remaining--;
       if (event.quota.shared && allowance.remaining === 0) {
@@ -6545,7 +6615,7 @@ function scheduleRepeatedCourse(
   if (!Number.isFinite(limit) || limit <= 0) return [];
   const results: Occurrence[] = [];
   const singleCycle = { ...course, cycleInterval: undefined };
-  const rollingUsage = hasRollingCycleLimit(singleCycle, course.cycleCount === 1 ? undefined : course.cycleInterval) ? new Map<string, string[]>() : undefined;
+  const rollingUsage = hasRollingCycleLimit(singleCycle) ? new Map<string, string[]>() : undefined;
   if (hasSharedAdministrationCount(singleCycle) || rollingUsage && !definitelyNonOverlappingCycle(singleCycle, course.cycleInterval)) {
     // An elapsed phase can outlast a later civil cycle after a clock change,
     // even when the first cycle fits. Only structural clipping proves that
@@ -6928,6 +6998,8 @@ function hasClinicalOrder(options?: PhaseCountOptions): boolean {
  * eligible administration. This never becomes public options or FHIR state. */
 type PhaseCountOptions = NextDueDoseOptions & {
   clockReview?: { coincident?: true };
+  /** All positions of this selected same-administration group were resolved together. */
+  completeDailyPositions?: true;
   /** Internal orderedAt can denote only a query-derived recurrence origin. */
   clinicalOpeningKnown?: false;
   unlocatedVisitDate?: boolean;
@@ -7460,7 +7532,8 @@ function scheduleDue(
       const doses = scheduleDue(single, options, detail);
       return detail ? doses.map(value => ownOccurrence(value, dueOwner(detail, single))) : doses;
     }
-    if (zone && (hasSharedAdministrationCount(course) || hasRepeatedStep(course) && hasRollingCycleLimit(course))) {
+    if (zone && (hasSharedAdministrationCount(course) || hasContinuingCap(course, "daily") ||
+        hasRepeatedStep(course) && hasRollingCycleLimit(course))) {
       const events = chronologicalRepeatedEvents(course, options, zone, undefined, options.limit ?? 10, undefined, undefined, detail);
       return events.map(event => event.occurrence ?? event.iso);
     }
@@ -8321,7 +8394,8 @@ function nextDueDosesSingle(
   // A range resolved for execution supplies neither an authored cap
   // nor exact daily clocks to a date. Keep its original selection.
   const datedSource = dosage;
-  const datedDaily = dosage.asNeeded && dosage.schedule?.explicitEvents?.length
+  const datedDaily = dosage.asNeeded && dosage.schedule?.explicitEvents?.length &&
+      !(options as PhaseCountOptions).deferredCalendarAllowances?.daily
     ? exactPrnDailyFrequency(dosage.schedule) : undefined;
   dosage = prepareBestEffortTiming(dosage);
   const capContext = (options as Partial<CanonicalSupplyOptions>).context;
@@ -8612,7 +8686,8 @@ function nextDueDosesSingle(
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
     const expanded = rounds ?? resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter,
       requiresCompleteSupplyTiming(options) ? "supply" : "query", !!detail, clockOrigins?.derived,
-      dosage.asNeeded ? undefined : (options as PhaseCountOptions).clockReview);
+      dosage.asNeeded ? undefined : (options as PhaseCountOptions).clockReview,
+      (options as PhaseCountOptions).completeDailyPositions);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
       const immediateOrder = orderedAt ? effectiveOrderedAt : null;
@@ -9623,7 +9698,7 @@ function visitClockOccurrences(
   // An exact daily PRN frequency limits the admitted doses on a
   // source day. One anchor can expand to several clinic clocks. Use
   // the resolved opportunities and history in this same period ledger.
-  const daily = asNeeded ? exactDailyFrequency(repeat) : undefined;
+  const daily = asNeeded && !deferredCalendarAllowances?.daily ? exactDailyFrequency(repeat) : undefined;
   const frequency = (repeat.periodUnit === DurationUnit.Week || wholeWeeks !== undefined || frequencyPeriodMonths !== undefined) &&
     calendarAllowanceApplies
     ? positiveInteger(repeat.frequency ?? (defaultForPeriod ? 1 : undefined)) : undefined;
@@ -12209,7 +12284,8 @@ function calculateCourseTotalUnits(
   const continuingTimedRange = !capacityOnly && !course.cycleInterval &&
     course.stages.length > 1 && hasTimedRangedCaps(course) &&
     hasContinuingCap(course, "rolling");
-  if (!capacityOnly && !course.cycleInterval && (hasSharedAdministrationCount(course) || continuingTimedRange || repeatedStep &&
+  if (!capacityOnly && !course.cycleInterval && (hasSharedAdministrationCount(course) ||
+      hasContinuingCap(course, "daily") || continuingTimedRange || repeatedStep &&
       (hasRollingCycleLimit(course) || hasTimedRangedCaps(course)))) {
     return qualifyCourseSupply(course,
       maximumChronologicalCourseUnits(course, options, zone, queryStart, queryEnd, anchor, lifetimeUsage, unitResult));
@@ -12229,7 +12305,7 @@ function calculateCourseTotalUnits(
     const entries: SupplyEntry[] = [];
     const transitions = cycleTransitions ?? (!capacityOnly ? clippedSupplyTracker(course) : undefined);
     const singleCycle = { ...course, cycleInterval: undefined };
-    const priorCycleUsage = hasRollingCycleLimit(singleCycle, course.cycleCount === 1 ? undefined : course.cycleInterval)
+    const priorCycleUsage = hasRollingCycleLimit(singleCycle)
       ? new Map<string, string[]>() : undefined;
     // Lifetime consumption before this requested supply plan belongs to
     // supplied ACTUAL administrations, exactly as in the single-cycle API.
@@ -12683,6 +12759,19 @@ function selectDailyMealClockEntries(
   }
   return entries;
 }
+interface DailyPositionCoverage {
+  required: number;
+  independentFrequency: number;
+  declared: number;
+  resolved: number;
+  missing: boolean;
+}
+function requireDailyPositionCoverage(coverage: DailyPositionCoverage): void {
+  const unresolvedIndependent = coverage.missing && coverage.independentFrequency >= coverage.declared;
+  if (coverage.resolved && (unresolvedIndependent ||
+      coverage.required > coverage.declared && coverage.required > coverage.resolved))
+    incompleteDailyPositions();
+}
 function incompleteDailyPositions(): never {
   throw new MedicationQuantityCalculationError("timing-required",
     "The available dosing times do not resolve every position of the prescribed daily frequency.");
@@ -12698,12 +12787,14 @@ function qualifiesDailyPosition(repeat: CanonicalRecurrence, event: TimingEvent)
  * their own positions. */
 function expandRecurrenceClocks(
   repeat: SupplyRecurrence, config: NextDueDoseConfig, allowFallback: boolean,
-  capture: boolean, dailyPrn: number | undefined, derived?: ClockOrigins, requirePositions = false
+  capture: boolean, dailyPrn: number | undefined, derived?: ClockOrigins, requirePositions = false,
+  completeDailyPositions = false, coverage?: DailyPositionCoverage
 ): ExpandedTime[] {
   const when = repeat.anchors ?? [], clocks = repeat.clocks ?? [];
   if (!derived && when.length === 1 && qualifiesDailyPosition(repeat, when[0])) {
     const entry = clockEntry(clocks[0], capture);
     entry.origins?.unshift(timingAnchorOrigin(when[0]));
+    if (coverage) { coverage.declared++; coverage.resolved++; }
     return [entry];
   }
   // A named meal coordinated with a fixed time retains its own position.
@@ -12718,14 +12809,24 @@ function expandRecurrenceClocks(
     repeat.period === 1 && repeat.periodUnit === DurationUnit.Day && repeat.frequency !== undefined &&
     repeat.frequency >= when.length + clocks.length;
   const entries = selectDailyMealClockEntries(repeat,
-    expandWhenCodes(when, config, repeat, allowFallback || independentMeals, capture, independent), dailyPrn);
+    expandWhenCodes(when, config, repeat, allowFallback || independentMeals, capture, independent && !completeDailyPositions, coverage), dailyPrn);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
   // Use the number of selected sources before coalescing equal
   // instants. Generic meals can contribute several resolved slots.
-  // A count of one already bounds the entire course.
-  if (independent && entries.length && repeat.frequency! > when.length + clocks.length &&
-      repeat.frequency! > entries.length && repeatOccurrenceCap(repeat) !== 1 &&
-      !arrayIncludes(when, TimingEvent.Immediate)) incompleteDailyPositions();
+  // A count of one already bounds the entire course. A selected shared
+  // administration discharges this same obligation across its actual daughters.
+  const required = independent && repeatOccurrenceCap(repeat) !== 1 &&
+    !arrayIncludes(when, TimingEvent.Immediate) ? repeat.frequency! : 0;
+  if (coverage) {
+    coverage.required = Math.max(coverage.required, required);
+    if (independent) coverage.independentFrequency = Math.max(coverage.independentFrequency, repeat.frequency!);
+    coverage.declared += when.length + clocks.length;
+    coverage.resolved += entries.length;
+  } else if (!completeDailyPositions) {
+    requireDailyPositionCoverage({
+      required, independentFrequency: 0, declared: when.length + clocks.length, resolved: entries.length, missing: false
+    });
+  }
   return entries;
 }
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
@@ -12736,7 +12837,8 @@ function resolveExplicitClockEntries(
   dayFiltered: boolean,
   purpose: "query" | "history" | "supply" = "history",
   capture = false, derived?: ClockOrigins,
-  clockReview?: PhaseCountOptions["clockReview"]
+  clockReview?: PhaseCountOptions["clockReview"],
+  completeDailyPositions = false, coverage?: DailyPositionCoverage
 ): ClockEntry[] {
   const when = repeat.anchors ?? [],
     clocks = repeat.clocks ?? [];
@@ -12757,7 +12859,8 @@ function resolveExplicitClockEntries(
   const allowFallback = calendarPositions || !clocks.length && (dayFiltered || dailyBedtime || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
   const dailyPrn = dosage.asNeeded && !repeat[upperFrequencyPlan] ? exactDailyFrequency(repeat) : undefined;
-  const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, dailyPrn, derived, purpose === "supply");
+  const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, dailyPrn, derived, purpose === "supply",
+    completeDailyPositions, coverage);
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
   // The visitor merges coincident times. An exact independent daily
   // count makes this loss of a distinct position relevant to supply.

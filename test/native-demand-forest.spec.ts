@@ -15,7 +15,7 @@ function sign(start: number, end: number, amount: number, score: number): HpsgSi
   };
 }
 
-it.each([2, 16, 32])("retains %i cohorts instead of a Cartesian set of undemanded events", width => {
+it.each([2, 16, 32])("keeps %i native choices structural until their source incidence is requested", width => {
   const native: HpsgSign[] = [];
   for (let i = 0; i < width; i++) native.push(sign(0, 1, 100 * (i + 1), 1));
   native.push(sign(1, 2, 0, 1));
@@ -55,9 +55,9 @@ it.each([2, 16, 32])("retains %i cohorts instead of a Cartesian set of undemande
   forest.selectComplete(result => complete.push(result), upper => !!complete.length && upper.features < 10);
   expect(complete).toHaveLength(width * width);
   expect(calls.some(key => key.startsWith("0/2/4"))).toBe(false);
-  expect(forest.stats.deferredCohorts).toBeGreaterThan(0);
-  expect(forest.stats.deferredCohorts).toBeLessThanOrEqual(2 * width);
-  expect(forest.stats.deferredCohortUpper).toBe(width * width);
+  // Undemanded original edges retain source support without opening native rows.
+  expect(forest.stats.deferredCohorts).toBe(0);
+  expect(forest.stats.deferredCohortUpper).toBe(0);
   expect(forest.stats.deferredConstructions).toBe(0);
   const partial = () => calls.some(key => key.startsWith("0/2/4"));
   forest.selectFragments(partial);
@@ -65,7 +65,8 @@ it.each([2, 16, 32])("retains %i cohorts instead of a Cartesian set of undemande
   expect(forest.stats.releasedConstructions).toBeLessThanOrEqual(2);
   forest.all();
   expect(calls.filter(key => key.startsWith("0/2/4"))).toHaveLength(width * width);
-  expect(forest.stats.releasedConstructions).toBeGreaterThan(0);
+  // These later native pairs were first licensed by the explicit request.
+  expect(forest.stats.releasedConstructions).toBe(0);
 });
 
 it("keeps stable derivations but rechecks competition as support changes", () => {

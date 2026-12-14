@@ -241,3 +241,55 @@ it.each([false, true])("retains the shorter proof when parent addition rounds di
     expect(record!.left === lower || record!.left === higher).toBe(true);
   }
 });
+
+it.each([false, true])("primes a shared original input once per direction (many on left %s)", manyOnLeft => {
+  const width = 192, incidenceCount = 16;
+  const left: HpsgSign[] = [], right: HpsgSign[] = [];
+  for (let i = 1; i <= (manyOnLeft ? width : incidenceCount); i++) left.push(native(0, 1, i));
+  for (let i = 1; i <= (manyOnLeft ? incidenceCount : width); i++) right.push(native(1, 2, i));
+  const leaves = manyOnLeft ? left.concat(right) : right.concat(left);
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let i = 0; i < leaves.length; i++) {
+    const order = { kind: "lexical" as const, index: i };
+    orders.set(leaves[i], { created: order, first: order });
+  }
+  const constructed: Construction[] = [];
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.native-directional-priming", admission: "join",
+    daughterRelation: () => ({
+      left: quantity, right: quantity,
+      admits: (a,b) => a === b,
+      keys(value, _left, emit) { emit(value); }
+    }),
+    daughterPorts: () => ({ left: sign => sign, right: sign => sign }),
+    restricted: {
+      nativeConstraintEdges: () => true,
+      daughterRoles: () => ({ left: 1, right: 1 }),
+      classify: (_context, sign) => ({
+        key: sign.span.start === (manyOnLeft ? 0 : 1) ? "shared" : "counterpart:" + quantity(sign)
+      }),
+      compose: (_context, _left, _right, start, split, end) => start === 0 && split === 1 && end === 2
+        ? { key: "selected" } : undefined
+    },
+    combine(_context, a, b) {
+      const mother = native(0, 2, quantity(a) + quantity(b));
+      constructed.push({ left: a, right: b, mother });
+      return mother;
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    leaves, 2, () => 0, orders, true);
+  forest.all();
+  expect(forest.stats.edges).toBe(incidenceCount);
+  expect(forest.stats.indexedNativeChoices).toBe(width + incidenceCount);
+  expect(constructed).toHaveLength(incidenceCount);
+  for (let i = 0; i < constructed.length; i++) {
+    expect(constructed[i].left).toBe(left[i]);
+    expect(constructed[i].right).toBe(right[i]);
+    expect(constructed[i].mother.synsem.head.dose?.value).toBe(2 * (i + 1));
+    expect(compareAgendaOrder(orders.get(constructed[i].mother)!.created,
+      pairAgendaOrder(orders.get(left[i])!.created, orders.get(right[i])!.created, 0))).toBe(0);
+  }
+  expect(forest.stats.inputPrimingVisits).toBe(width + incidenceCount);
+  expect(forest.stats.inputCohortSeedVisits).toBe(incidenceCount);
+});
