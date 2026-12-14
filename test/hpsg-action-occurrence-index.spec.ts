@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { preserveSelectedActionOrigin, selectActionArguments, selectedActionOccurrences, selectedActionOwnsMethod } from "../src/hpsg/action-binding";
+import { orderedActionMembers, preserveSelectedActionOrigin, selectActionArguments, selectedActionOccurrences, selectedActionOwnsMethod } from "../src/hpsg/action-binding";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 
 it("retains exact precedence, current aliases and ordered origin fibers", () => {
@@ -82,5 +82,66 @@ it("keeps explicit Method and current-owner membership exact through long branch
       expect(selected.current(owner)).toBe(expected ? frame : undefined);
       expect(selected.get(owner)).toBe(expected ? 0 : undefined);
     }
+  }
+});
+
+it("retains every owner relation on certified ordered Action sources", () => {
+  for (const count of [2, 4, 8, 16]) {
+    const roots: AdviceFrame[] = [], current: AdviceFrame[] = [], siblings: AdviceFrame[] = [];
+    const owners: AdviceFrame[] = [];
+    const parents = new Map<AdviceFrame, AdviceFrame>();
+    const derive = (prior: AdviceFrame): AdviceFrame => {
+      const frame = preserveSelectedActionOrigin(prior, { ...prior });
+      parents.set(frame, prior);
+      return frame;
+    };
+    for (let i = 0; i < count; i++) {
+      const root: AdviceFrame = {
+        predicate: { lemma: "use", semanticClass: "administration" },
+        args: [], force: AdviceForce.Sequence, sourceText: "use",
+        span: { start: i * 10, end: i * 10 + 3 }
+      };
+      const ancestor = derive(root), selected = derive(ancestor), sibling = derive(root);
+      roots.push(root); current.push(selected); siblings.push(sibling);
+      owners.push(root, ancestor, selected, sibling, { ...root });
+    }
+    const verify = (actions: AdviceFrame[]) => {
+      const index = selectedActionOccurrences(actions);
+      for (const owner of owners) {
+        const exact: number[] = [], inherited: number[] = [];
+        for (let i = 0; i < actions.length; i++) {
+          if (actions[i] === owner) exact.push(i);
+          for (let parent = parents.get(actions[i]); parent; parent = parents.get(parent))
+            if (parent === owner) inherited.push(i);
+        }
+        const positions = exact.length ? exact : inherited;
+        const unique = positions.length === 1 ? positions[0] : undefined;
+        let selected = positions.length ? actions[positions[0]] : undefined;
+        for (const at of positions) if (actions[at] !== selected) selected = undefined;
+        expect(index.get(owner)).toBe(unique);
+        expect(index.has(owner)).toBe(unique !== undefined);
+        expect(index.current(owner)).toBe(selected);
+      }
+      return index;
+    };
+    let prefix = [current[0]];
+    for (let length = 2; length <= count; length++) {
+      prefix = orderedActionMembers(prefix, [current[length - 1]]);
+      const index = verify(prefix);
+      // Explicit enumeration still exposes every demanded original group.
+      expect(index.origins.size).toBe(length);
+      for (let i = 0; i < length; i++) {
+        expect(index.origins.get(roots[i])).toHaveLength(1);
+        expect(index.origins.get(roots[i])![0]).toBe(current[i]);
+      }
+    }
+    let suffix = [current[count - 1]];
+    for (let i = count - 2; i >= 0; i--) suffix = orderedActionMembers([current[i]], suffix);
+    verify(suffix);
+    // These actual readings cannot carry the unique ordered certificate.
+    verify([current[0], current[0], current[1]]);
+    verify([current[0], siblings[0]]);
+    verify([roots[0], current[0], current[1]]);
+    verify(prefix.slice());
   }
 });

@@ -21,7 +21,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { refineSelectedEvent, ActionArgumentIndex, selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, hasOrderedActionOrigins, orderedOriginPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -341,10 +341,9 @@ export function selectedMethodScopePair(
   otherMethod?: HpsgMethodFeature, sourceTokens?: HpsgSign["tokens"]
 ): HpsgMethodFeature | undefined {
   if (!method?.sourceRange || !actions?.length) return method;
-  const origins = orderedActionOrigins(actions);
-  const position = methodOwnerPosition(actions, origins, method);
+  const position = methodOwnerPosition(actions, method);
   const action = position >= 0 ? actions[position] : undefined;
-  const actionOrigin = action ? origins?.[position] ?? selectedActionOrigin(action) : undefined;
+  const actionOrigin = action ? selectedActionOrigin(action) : undefined;
   if (!action) {
     const ranges = method.sourceRanges;
     const single = method.sourceRange;
@@ -972,10 +971,10 @@ export function selectedActionScope(
   // All three owner tests agree on one column only when the named
   // origin is itself stable. The argument may extend beyond that Action,
   // so a range by itself cannot restrict the owner search.
-  const origins = expectedOrigin && orderedActionOrigins(actions);
-  const at = origins && expectedOrigin &&
+  const ordered = expectedOrigin && hasOrderedActionOrigins(actions);
+  const at = ordered && expectedOrigin &&
     (expectedOrigin === expectedOwner || selectedActionOrigin(expectedOrigin) === expectedOrigin)
-    ? originPosition(origins, expectedOrigin) : undefined;
+    ? orderedOriginPosition(actions, expectedOrigin) : undefined;
   if (at === -1) return { attachmentClass: "procedure" };
   const limit = at === undefined ? actions.length : at + 1;
   for (let i = at ?? 0; i < limit; i++) {

@@ -291,45 +291,61 @@ export function independentApplicationChoice(left: HpsgSynsem, right: HpsgSynsem
     right.head.method?.applicationVerb && selectedActionOwnsMethod(second, right.head.method));
 }
 
-/** An ordered native factor has two parallel terminals per position, the
- * current Action and its original lexical Action. Both spans are positive
- * and disjoint in their respective columns. Index only the original
- * identities, never the result of an owner, scope or admission query. */
-const factorOrigins = new WeakMap<readonly AdviceFrame[], readonly AdviceFrame[]>();
+/** The native factor certifies positive, disjoint Action and origin spans.
+ * Origin identity is already retained by the immutable Action binding. Keep
+ * the certificate on the actual ordered members, without copying a parallel
+ * origin column at every prefix. */
+const orderedActionSources = new WeakSet<readonly AdviceFrame[]>();
 
 export function orderedActionMembers(left: AdviceFrame[], right: AdviceFrame[]): AdviceFrame[] {
   const actions = left.concat(right);
-  const origins = new Array<AdviceFrame>(actions.length);
-  for (let i = 0; i < actions.length; i++) origins[i] = selectedActionOrigin(actions[i]);
-  factorOrigins.set(actions, origins);
+  orderedActionSources.add(actions);
   return actions;
 }
 
-export function orderedActionOrigins(actions: readonly AdviceFrame[]): readonly AdviceFrame[] | undefined {
-  return factorOrigins.get(actions);
+export function hasOrderedActionOrigins(actions: readonly AdviceFrame[]): boolean {
+  return orderedActionSources.has(actions);
 }
 
+// The original origin array operator is also used by directive source proofs.
 export function originPosition(origins: readonly AdviceFrame[], target: AdviceFrame): number {
   const index = firstActionPast(origins, target.span.start, 0);
   return origins[index] === target ? index : -1;
 }
 
+function firstOrderedOriginPast(actions: readonly AdviceFrame[], position: number): number {
+  const highEnd = actions.length;
+  if (!highEnd || selectedActionOrigin(actions[0]).span.end > position) return 0;
+  if (highEnd === 1 || selectedActionOrigin(actions[1]).span.end > position) return 1;
+  let low = 2, high = highEnd;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (selectedActionOrigin(actions[middle]).span.end <= position) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** Exact original occurrence lookup on a certified ordered Action source. */
+export function orderedOriginPosition(actions: readonly AdviceFrame[], target: AdviceFrame): number {
+  const index = firstOrderedOriginPast(actions, target.span.start);
+  return index < actions.length && selectedActionOrigin(actions[index]) === target ? index : -1;
+}
+
 /** A single nonempty Method range fits at most one ordered origin.
  * Explicit owners still require exact predecessor lookup. A compound
  * Method still selects the first frame covering any of its ranges. */
-export function methodOwnerPosition(
-  actions: readonly AdviceFrame[], origins: readonly AdviceFrame[] | undefined, method: HpsgMethodFeature
-): number {
-  if (!origins || method.actionOwner) {
+export function methodOwnerPosition(actions: readonly AdviceFrame[], method: HpsgMethodFeature): number {
+  if (!hasOrderedActionOrigins(actions) || method.actionOwner) {
     for (let i = 0; i < actions.length; i++) if (selectedActionOwnsMethod(actions[i], method)) return i;
     return -1;
   }
   const range = method.sourceRange;
   if (!method.sourceRanges && range && range.start < range.end) {
-    const i = firstActionPast(origins, range.start, 0);
-    return i < origins.length && originOwnsSourceRange(origins[i], range) ? i : -1;
+    const i = firstOrderedOriginPast(actions, range.start);
+    return i < actions.length && originOwnsSourceRange(selectedActionOrigin(actions[i]), range) ? i : -1;
   }
-  for (let i = 0; i < origins.length; i++) if (originOwnsMethod(origins[i], method)) return i;
+  for (let i = 0; i < actions.length; i++) if (originOwnsMethod(selectedActionOrigin(actions[i]), method)) return i;
   return -1;
 }
 
@@ -1067,6 +1083,13 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
     if (actions.length === 1) {
       const action = actions[0];
       return selectedActionDescendsFrom(action, frame) ? 0 : undefined;
+    }
+    // The existing ordered source proves one current occurrence per origin.
+    // Retrieve that candidate directly; only its exact constructor lineage
+    // establishes membership. A point query does not need a prefix map.
+    if (hasOrderedActionOrigins(actions)) {
+      const at = orderedOriginPosition(actions, selectedActionOrigin(frame));
+      return at >= 0 && selectedActionDescendsFrom(actions[at], frame) ? at : undefined;
     }
     if (!exact) {
       exact = new Map();
@@ -4212,8 +4235,7 @@ export function hasOpenActionDose(synsem: HpsgSynsem): boolean {
   const actions = synsem.valence.instructionActions;
   if (!actions?.length) return true;
   const owner = selectedActionOrigin(binding.administration ?? binding.frame);
-  const origins = orderedActionOrigins(actions);
-  return origins ? originPosition(origins, owner) < 0 :
+  return hasOrderedActionOrigins(actions) ? orderedOriginPosition(actions, owner) < 0 :
     !actions.some(frame => selectedActionOrigin(frame) === owner);
 }
 
