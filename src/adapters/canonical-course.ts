@@ -1238,6 +1238,14 @@ function boundaryConceptForWire(label: CanonicalBoundary["contextCode"]): FhirR6
       mergeTranslationPrimitiveElement(clonePrimitiveElement(wire._text), i18n), "r6") };
 }
 
+function anchoredBoundaryConcept(
+  label: CanonicalBoundary["contextCode"], anchor: { system: string; code: string; display?: string }
+): FhirR6RelativeTime["contextCode"] {
+  const concept = boundaryConceptForWire(label);
+  return concept?.coding?.some(coding => coding.system === anchor.system && coding.code === anchor.code)
+    ? concept : { ...concept, coding: [...(concept?.coding ?? []), anchor] };
+}
+
 export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6RelativeTime | undefined {
   if (!b) return undefined;
   const output = { ...b.provenance };
@@ -1248,15 +1256,10 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     delete output.contextPath;
     delete output.contextCode;
     if (b.anchor === "treatment-start")
-      output.contextCode = {
-        ...boundaryConceptForWire(b.contextCode),
-        coding: [{ system: TREATMENT_START_SYSTEM, code: "treatment-start", display: "Start of Treatment" }],
-      };
+      output.contextCode = anchoredBoundaryConcept(b.contextCode,
+        { system: TREATMENT_START_SYSTEM, code: "treatment-start", display: "Start of Treatment" });
     else if (isPreviousPhaseAnchor(b.anchor) || b.anchor === "treatment-day-start")
-      output.contextCode = {
-        ...boundaryConceptForWire(b.contextCode),
-        coding: [{ system: COURSE_PHASE_EVENT_SYSTEM, code: b.anchor }],
-      };
+      output.contextCode = anchoredBoundaryConcept(b.contextCode, { system: COURSE_PHASE_EVENT_SYSTEM, code: b.anchor });
   }
   // Understood external anchor types stay typed, including in native edits.
   // These are preserved but not considered executable without an event/source resolver.

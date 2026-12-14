@@ -2220,6 +2220,12 @@ describe("FULL623425 complete locale and preview owners", () => {
   const completeCallGuard = new RegExp(
     "(?:^|[.;])\\s*(?:" + threshold + ",?\\s+" + hold + call + "|" + call + ",?\\s+" + threshold + ")(?=\\s*(?:[.;]|$))", "iu"
   );
+  const thaiThreshold = /(?:ถ้า|หาก|เมื่อ)\s*(?:ค่า)?(?:ความดัน(?:โลหิต)?(?:ตัวบน|ซิสโตลิก)|systolic\s*(?:BP|blood pressure)|SBP)\s*(?:มากกว่า|สูงกว่า|เกิน|>)\s*100(?!\d|\.\d)/.source;
+  const thaiCall = /(?:ให้\s*)?(?:โทร(?:หา|ติดต่อ)|ติดต่อ)\s*คลินิก/.source;
+  const completeThaiCallGuard = new RegExp(
+    "(?:^|[.;:(])\\s*(?:" + thaiThreshold + "\\s*,?\\s*(?:งด[^.;]*?และ\\s*)?" + thaiCall +
+    "|" + thaiCall + "\\s*,?\\s*" + thaiThreshold + ")(?=\\s*(?:จากนั้น\\s*กลืนทั้งเม็ด\\s*)?(?:[.;)]|$))", "iu"
+  );
   const completeBothMeals = {
     en: /(?<![\d.])30\s+minutes\s+before\s+(?:breakfast\s+and\s+(?:(?<![\d.])30\s+minutes\s+before\s+)?dinner|dinner\s+and\s+(?:(?<![\d.])30\s+minutes\s+before\s+)?breakfast)\b/iu,
     th: /(?:ก่อนอาหารเช้า\s*(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเย็น\s*(?<![\d.])30\s*นาที|ก่อนอาหารเย็น\s*(?<![\d.])30\s*นาที\s*และ\s*ก่อนอาหารเช้า\s*(?<![\d.])30\s*นาที|ก่อนอาหาร(?:เช้า\s*และ\s*อาหารเย็น|เย็น\s*และ\s*อาหารเช้า)\s*(?<![\d.])30\s*นาที)/u
@@ -2345,6 +2351,11 @@ describe("FULL623425 complete locale and preview owners", () => {
           const callText = release623425.formatSig(single, "long", { locale: "en", realizationMode: "normalized" });
           expect(callText.match(/\bcall\b/giu)).toHaveLength(1);
           expect(callText).toMatch(completeCallGuard);
+          const thaiCallText = release623425.formatSig(single, "long", { locale: "th", realizationMode: "normalized" });
+          expect(thaiCallText, thaiCallText).toMatch(completeThaiCallGuard);
+          expect("ถ้าความดันตัวบนมากกว่า 100 ห้ามโทรหาคลินิก.").not.toMatch(completeThaiCallGuard);
+          expect("ถ้าความดันตัวบนมากกว่า 100 งดขนาดก่อนอาหารเช้า. โทรหาคลินิก.").not.toMatch(completeThaiCallGuard);
+          expect("โทรหาคลินิก.").not.toMatch(completeThaiCallGuard);
         }
       } else if (fixture.finding === "B17") {
         expect(course.stages[0].administrations.map(m => Boolean(m.predicate))).toEqual([false, false, true, true]);

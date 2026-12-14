@@ -2069,6 +2069,8 @@ export interface CanonicalActivityTimingExpr {
   relation: "before" | "after";
   activity: {
     text: string;
+    /** Explicit original language of this label, independent of graph prose. */
+    sourceLocale?: string;
     i18n?: Record<string, string>;
     coding?: FhirCoding;
   };

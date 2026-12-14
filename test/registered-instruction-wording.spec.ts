@@ -122,9 +122,11 @@ describe("FULL623865 complete Release wording and identity", () => {
           expect(member.doseAllocation).toBe(expected.allocation);
           expect(member.target?.coding).toEqual(fixture.r5![0].site!.coding);
           for (const style of ["short", "long"] as const) {
-            expect(texts.en[style]).toMatch(/(?<![\d.])1\s*(?:to|[–-])\s*2(?![\d.])/u);
+            const englishUnit = typeof expected.display === "string"
+              ? expected.display.replace(/[.*+?^{}()|[\]\\$]/gu, "\\$&") : "drops?";
+            expect(texts.en[style]).toMatch(new RegExp(
+              "(?<![\\d.])1\\s*(?:to|[–-])\\s*2\\s*" + englishUnit + "(?=\\s|[.;,]|$)", "iu"));
             expect(texts.th[style]).toMatch(/(?<![\d.])1\s*(?:ถึง|[–-])\s*2\s*หยด/u);
-            if (typeof expected.display === "string") expect(texts.en[style]).toContain(expected.display);
           }
           if (expected.allocation === "per-target") {
             expect(texts.en.short).toMatch(/each eye/i);
@@ -7632,5 +7634,472 @@ describe("qualification of symptoms sharing a coding", () => {
       i18n: { en: "Severe incision itching", th: label } } };
     const result = parseSig("Take 1 tablet as needed for incision itching", { symptomMap });
     expect(formatSig(result.meta.canonical.course!, "long", th)).toContain(label);
+  });
+});
+
+
+// Moved O01 safety cases retain their original full titles and assertion runner.
+import * as Release627484 from "../src";
+type Release627484Fixture = {
+  id: string; finding: string; kind: string;
+  r6?: Release627484.FhirR6DosageInstruction; r5?: Release627484.FhirDosage;
+  condition?: Parameters<typeof Release627484.setDosageCondition>[1];
+  options: Release627484.FormatOptions; callbackDefaults?: boolean;
+  expected: { contains: string[]; absent?: string[]; once?: string[]; quantities?: number[];
+    roleWording?: string[]; ordinaryQuery?: boolean; noAmounts?: boolean; audit?: boolean };
+};
+const release627484Clinical: Release627484Fixture[] = [
+  {
+    "id": "O01-header-companion-safety",
+    "finding": "O01",
+    "kind": "safety",
+    "r6": {
+      "renderedInstruction": "Use the blue bottle",
+      "_renderedInstruction": {
+        "id": "header-translation",
+        "extension": [
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+            "extension": [
+              {
+                "url": "lang",
+                "valueCode": "th"
+              },
+              {
+                "url": "content",
+                "valueString": "ใช้ขวดสีฟ้า"
+              }
+            ]
+          }
+        ]
+      },
+      "safety": {
+        "id": "course-safety",
+        "_ifExceeded": {
+          "id": "safety-translation",
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+              "extension": [
+                {
+                  "url": "lang",
+                  "valueCode": "th"
+                },
+                {
+                  "url": "content",
+                  "valueString": "หากเกินขนาดให้ติดต่อคลินิก"
+                }
+              ]
+            }
+          ]
+        },
+        "extension": [
+          {
+            "url": "urn:clinic:safety-owner",
+            "valueString": "keep"
+          }
+        ]
+      }
+    },
+    "options": {
+      "locale": "th",
+      "realizationMode": "roundtrip"
+    },
+    "expected": {
+      "contains": [
+        "ใช้ขวดสีฟ้า",
+        "หากเกินขนาดให้ติดต่อคลินิก"
+      ],
+      "once": [
+        "หากเกินขนาดให้ติดต่อคลินิก"
+      ],
+      "noAmounts": true
+    }
+  },
+  {
+    "id": "O01-regional-safety-override",
+    "finding": "O01",
+    "kind": "safety",
+    "r6": {
+      "renderedInstruction": "Use the blue bottle",
+      "_renderedInstruction": {
+        "id": "header-translation",
+        "extension": [
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+            "extension": [
+              {
+                "url": "lang",
+                "valueCode": "th"
+              },
+              {
+                "url": "content",
+                "valueString": "ใช้ขวดสีฟ้า"
+              }
+            ]
+          }
+        ]
+      },
+      "safety": {
+        "_ifExceeded": {
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+              "extension": [
+                {
+                  "url": "lang",
+                  "valueCode": "en-GB"
+                },
+                {
+                  "url": "content",
+                  "valueString": "Contact the clinic if the limit is exceeded."
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "options": {
+      "locale": "en-US",
+      "i18n": {
+        "locale": "en-GB"
+      },
+      "realizationMode": "roundtrip"
+    },
+    "expected": {
+      "contains": [
+        "Use the blue bottle",
+        "Contact the clinic if the limit is exceeded"
+      ],
+      "once": [
+        "Contact the clinic if the limit is exceeded"
+      ],
+      "noAmounts": true
+    }
+  },
+  {
+    "id": "O01-unmatched-safety-translation-control",
+    "finding": "O01",
+    "kind": "safety",
+    "r6": {
+      "renderedInstruction": "Use the blue bottle",
+      "_renderedInstruction": {
+        "id": "header-translation",
+        "extension": [
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+            "extension": [
+              {
+                "url": "lang",
+                "valueCode": "th"
+              },
+              {
+                "url": "content",
+                "valueString": "ใช้ขวดสีฟ้า"
+              }
+            ]
+          }
+        ]
+      },
+      "safety": {
+        "_ifExceeded": {
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+              "extension": [
+                {
+                  "url": "lang",
+                  "valueCode": "ja"
+                },
+                {
+                  "url": "content",
+                  "valueString": "上限を超えたら連絡"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "options": {
+      "locale": "th",
+      "realizationMode": "roundtrip"
+    },
+    "expected": {
+      "contains": [
+        "ใช้ขวดสีฟ้า",
+        "上限を超えたら連絡"
+      ],
+      "noAmounts": true,
+      "once": [
+        "上限を超えたら連絡"
+      ]
+    }
+  },
+  {
+    "id": "O01-empty-safety-companion-control",
+    "finding": "O01",
+    "kind": "safety",
+    "r6": {
+      "renderedInstruction": "Use the blue bottle",
+      "_renderedInstruction": {
+        "id": "header-translation",
+        "extension": [
+          {
+            "url": "http://hl7.org/fhir/StructureDefinition/translation",
+            "extension": [
+              {
+                "url": "lang",
+                "valueCode": "th"
+              },
+              {
+                "url": "content",
+                "valueString": "ใช้ขวดสีฟ้า"
+              }
+            ]
+          }
+        ]
+      },
+      "safety": {
+        "_ifExceeded": {
+          "extension": [
+            {
+              "url": "http://hl7.org/fhir/StructureDefinition/translation",
+              "extension": [
+                {
+                  "url": "lang",
+                  "valueCode": "th"
+                },
+                {
+                  "url": "content",
+                  "valueString": ""
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "options": {
+      "locale": "th",
+      "realizationMode": "roundtrip"
+    },
+    "expected": {
+      "contains": [
+        "ใช้ขวดสีฟ้า"
+      ],
+      "noAmounts": true
+    }
+  }
+];
+const release627484Query = {"orderedAt":"2027-01-01T00:00:00Z","from":"2027-01-01T00:00:00Z","timeZone":"UTC","limit":2} as const;
+function release627484Views(fixture: Release627484Fixture) {
+  if (fixture.r6) {
+    const source = structuredClone(fixture.r6);
+    const values = [
+      { form: "native", input: Release627484.importCanonicalCourse(source) },
+      { form: "R5", input: structuredClone(Release627484.toFhirR5Dosages(source)) },
+      { form: "R6", input: structuredClone(source) }
+    ];
+    return values;
+  }
+  const row = structuredClone(fixture.r5!);
+  if (fixture.condition) Release627484.setDosageCondition(row, fixture.condition);
+  const course = Release627484.importCanonicalCourse([row]);
+  const projected = Release627484.projectCanonicalCourse(course);
+  return [
+    { form: "native", input: course },
+    { form: "R5", input: structuredClone(projected.fhir) },
+    { form: "R6", input: structuredClone(projected.fhirNext) }
+  ];
+}
+describe("FULL6274849664 Release selected role safety boundary and locale", () => {
+  for (const fixture of release627484Clinical) it(fixture.id, () => {
+    for (const { input } of release627484Views(fixture)) {
+      const options = fixture.options;
+      const course = Release627484.importCanonicalCourse(input);
+      const texts = {
+        short: Release627484.formatSig(input, "short", options),
+        long: Release627484.formatSig(input, "long", options)
+      };
+      // The compact dose/clock preview does not render additional instructions.
+      if (fixture.kind === "temporal-label") {
+        expect(texts.short).toMatch(/(?:^|\s)1\s*เม็ด(?=\s|$)/u);
+        expect(texts.short).toContain("08:00");
+      }
+      for (const text of fixture.kind === "temporal-label" ? [texts.long] : [texts.short, texts.long]) {
+        if (fixture.id === "B08-whole-translation")
+          expect(text).not.toContain("หากลืมยาให้กลับมาใช้ตามเวลาปกติในวันถัดไป");
+        for (const part of fixture.expected.contains) expect(text).toContain(part);
+        for (const part of fixture.expected.absent ?? []) expect(text).not.toContain(part);
+        for (const part of fixture.expected.once ?? []) expect(text.split(part).length - 1).toBe(1);
+        if (fixture.id === "B07-later-translation-source-order" || fixture.id === "B07-later-translation-reversed") {
+          expect(text).toMatch(/(?:หลังการถอดสายสวน\s*(?<![\d.,−-])2\s*ชั่วโมง|(?<![\d.,−-])2\s*ชั่วโมง\s*หลังการถอดสายสวน)/u);
+          expect(text).not.toMatch(/[-−]\s*2\s*ชั่วโมง/u);
+          expect(text).toMatch(/(?<![\d.,-])1\s*เม็ด\s+วันละครั้ง\s+(?:เวลา\s+)?08:00(?!\d)/u);
+          expect(text.match(/เม็ด/gu)).toHaveLength(1);
+          expect(text.match(/\b\d{1,2}:\d{2}\b/gu)).toEqual(["08:00"]);
+        }
+        if (fixture.kind === "role" && fixture.expected.quantities?.length === 1) {
+          // A primary dose owns its adjacent qualifier. A labelled dose carries the role in its label.
+          expect(text.match(/เม็ด/gu)).toHaveLength(1);
+          if (fixture.id === "I02-no-applicable-role-translation-control") {
+            expect(text).toMatch(/^(?:รับประทานครั้งละ\s*)?2\s*เม็ด\s+วันละครั้ง\s+(?:เวลา\s+)?08:00\.?$/u);
+          } else expect(text).toMatch(fixture.id === "I02-calculated-role-control"
+            ? /(?:^|;\s*)ขนาดยา\s*\(ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น\):\s*(?:ครั้งละ\s*)?2\s*เม็ด\.?$/u
+            : /^(?:รับประทานครั้งละ\s*)?2\s*เม็ด\s+วันละครั้ง\s+(?:เวลา\s+)?08:00;\s*ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น\.?$/u);
+        }
+        if (fixture.id === "I02-multiple-labelled-amounts-control") {
+          const doses = text.split(";").filter(part => part.includes("เม็ด")).map(part => part.trim());
+          expect(doses).toHaveLength(2);
+          expect(doses).toEqual(expect.arrayContaining([
+            expect.stringMatching(/^ขนาดยา\s*\(ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น\):\s*(?:ครั้งละ\s*)?2\s*เม็ด$/u),
+            expect.stringMatching(/^ขนาดยา\s*\(ขนาดยาต่อเนื่อง\):\s*(?:ครั้งละ\s*)?1\s*เม็ด$/u)
+          ]));
+        }
+      }
+      const projected = Release627484.projectCanonicalCourse(course);
+      if (fixture.kind === "role") {
+        const amounts = course.stages[0].administrations[0].amounts!;
+        expect(amounts.map(amount => amount.quantity?.value)).toStrictEqual(fixture.expected.quantities);
+        expect(amounts.map(amount => amount.role)).toStrictEqual(
+          fixture.r6!.step![0].component[0].doseAndRate!.map(amount => amount.type));
+        expect(projected.fhirNext.step![0].component[0].doseAndRate!.map(amount => amount.type))
+          .toStrictEqual(fixture.r6!.step![0].component[0].doseAndRate!.map(amount => amount.type));
+      } else if (fixture.kind === "safety") {
+        expect(projected.fhirNext.safety).toStrictEqual(fixture.r6!.safety);
+        expect(Object.prototype.hasOwnProperty.call(projected.fhirNext.safety!, "ifExceeded"))
+          .toBe(Object.prototype.hasOwnProperty.call(fixture.r6!.safety!, "ifExceeded"));
+        expect(projected.fhirNext.safety!._ifExceeded).toStrictEqual(fixture.r6!.safety!._ifExceeded);
+        for (const stage of course.stages) for (const member of stage.administrations)
+          expect(member.amounts?.length ?? 0).toBe(0);
+      } else if (fixture.kind === "boundary") {
+        expect(projected.fhirNext.step![0].start).toStrictEqual(fixture.r6!.step![0].start);
+        expect(() => Release627484.nextDueDoses(input, release627484Query)).toThrow();
+      } else if (fixture.kind === "temporal-label") {
+        expect(projected.fhirNext.step![0].component[0].additionalInstruction)
+          .toStrictEqual(fixture.r6!.step![0].component[0].additionalInstruction);
+        if (fixture.id === "B08-different-qualifier")
+          expect(Release627484.hasUntranslatedText(input, "th")).toBe(true);
+        if (fixture.id === "B08-whole-translation")
+          expect(Release627484.hasUntranslatedText(input, "th")).toBe(false);
+      } else if (fixture.kind === "condition-locale") {
+        if (fixture.id === "B09-independent-advice") {
+          expect(texts.long).toContain("clinic-selected light-headedness");
+          expect(texts.long).toMatch(/use the blue bottle/iu);
+        }
+        expect(Release627484.getDosageCondition(projected.fhir[0])).toMatchObject(fixture.condition!);
+        expect(Release627484.nextDueDoses(input, {
+          ...release627484Query, evaluateCondition: () => false
+        })).toStrictEqual([]);
+      }
+      if (fixture.expected.audit !== undefined)
+        expect(Release627484.hasUntranslatedText(input, options.i18n?.locale ?? options.locale ?? "en"))
+          .toBe(fixture.expected.audit);
+      if (fixture.expected.ordinaryQuery) {
+        expect(Release627484.nextDueDoses(input, release627484Query)).toStrictEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(Release627484.nextDueDosesDetailed(input, release627484Query).map(value => value.time))
+          .toStrictEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        const amount = fixture.expected.quantities?.[0] ?? 1;
+        expect(Release627484.calculateTotalUnits({
+          dosage: input, ...release627484Query, durationValue: 2, durationUnit: Release627484.FhirPeriodUnit.Day
+        }).totalUnits).toBe(2 * amount);
+      }
+      if (fixture.callbackDefaults) for (const style of ["short", "long"] as const)
+        for (const returned of ["", "Clinic-selected complete instruction."]) {
+          let calls = 0;
+          const callback = function(this: unknown, context:
+            Parameters<NonNullable<NonNullable<Release627484.FormatOptions["i18n"]>["formatLong"]>>[0] |
+            Parameters<NonNullable<NonNullable<Release627484.FormatOptions["i18n"]>["formatShort"]>>[0]) {
+              calls++;
+              expect(arguments.length).toBe(1);
+              expect(this).toEqual(expect.objectContaining({
+                [style === "short" ? "formatShort" : "formatLong"]: callback
+              }));
+              expect(context.style).toBe(style);
+              expect(context.realizationMode).toBe(options.realizationMode);
+              expect(context.defaultText).toBe(texts[style]);
+              const clause = context.clause;
+              for (const target of ["short", "long", "short", "long"] as const)
+                expect(context.formatDefault(target)).toBe(texts[target]);
+              expect(context.clause).toBe(clause);
+              return returned;
+            };
+          const custom: Release627484.FormatOptions = {
+            ...options, i18n: { ...options.i18n, ...(style === "short" ? { formatShort: callback } : { formatLong: callback }) }
+          };
+          expect(Release627484.formatSig(input, style, custom)).toBe(returned);
+          expect(calls).toBe(1);
+        }
+    }
+  });
+});
+
+describe("Independent course safety responses in roundtrip", () => {
+  const english = "Contact the clinic if the limit is exceeded";
+  const japanese = "上限を超えたら連絡";
+  const thai = "หากเกินขนาดให้ติดต่อคลินิก";
+  const header = "Use the blue bottle", translatedHeader = "ใช้ขวดสีฟ้า";
+  const translations = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+
+  it.each(["en", "ja", "th", "empty"])("preserves an independent response with and without a header (%s)", language => {
+    const response = language === "en" ? english : language === "ja" ? japanese : language === "th" ? thai : "";
+    for (const withHeader of [false, true]) {
+      const safety = { id: "independent-safety",
+        _ifExceeded: language === "empty" ? { id: "response-metadata" } : translations(language, response),
+        extension: [{ url: "urn:clinic:external-safety-policy", valueString: "retain independent response" }] };
+      const wire = { ...(withHeader ? { renderedInstruction: header,
+        _renderedInstruction: withPrimitiveTranslation(translations("en", header), "th", translatedHeader) } : {}), safety };
+      const course = importCanonicalCourse(structuredClone(wire));
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhirNext.safety).toEqual(safety);
+      expect(projected.fhirNext.renderedInstruction).toBe(wire.renderedInstruction);
+      expect(projected.fhirNext._renderedInstruction).toEqual(wire._renderedInstruction);
+      const inputs = [structuredClone(wire), course,
+        structuredClone(toFhirR5Dosages(wire)), structuredClone(projected.fhirNext)];
+      for (const input of inputs) {
+        const native = importCanonicalCourse(input);
+        expect(native.stages.every(stage => stage.administrations.length === 0)).toBe(true);
+        expect(native.safety?.limits?.length ?? 0).toBe(0);
+        for (const locale of ["en", "th"]) {
+          expect(hasUntranslatedText(input, locale)).toBe(Boolean(response) && language !== locale);
+          for (const style of ["short", "long"] as const) {
+            for (const realizationMode of [undefined, "normalized", "roundtrip"] as const) {
+              const text = formatSig(input, style, { locale, ...(realizationMode ? { realizationMode } : {}) });
+              if (response) expect(text.split(response), JSON.stringify({ language, withHeader, locale, realizationMode, text })).toHaveLength(2);
+              else expect(text).toBe(withHeader ? locale === "th" ? translatedHeader : header : "");
+              if (withHeader) {
+                expect(text.split(locale === "th" ? translatedHeader : header)).toHaveLength(2);
+                expect(text).not.toContain(locale === "th" ? header : translatedHeader);
+              }
+              expect(text).not.toMatch(/undefined|NaN/u);
+            }
+            if (response) expect(formatSig(input, style).split(response)).toHaveLength(2);
+          }
+        }
+      }
+    }
+  });
+
+  it("selects an available response translation in every mode without dropping its source record", () => {
+    const _ifExceeded = withPrimitiveTranslation(translations("en", english), "th", thai);
+    const wire = { renderedInstruction: header, _renderedInstruction: withPrimitiveTranslation(translations("en", header), "th", translatedHeader),
+      safety: { id: "translated-safety", _ifExceeded } };
+    const course = importCanonicalCourse(wire), projected = projectCanonicalCourse(course);
+    expect(projected.fhirNext.safety).toEqual(wire.safety);
+    for (const input of [wire, course, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      for (const locale of ["en", "th"]) {
+        expect(hasUntranslatedText(input, locale)).toBe(false);
+        for (const style of ["short", "long"] as const)
+          for (const realizationMode of [undefined, "normalized", "roundtrip"] as const) {
+            const text = formatSig(input, style, { locale, ...(realizationMode ? { realizationMode } : {}) });
+            expect(text.split(locale === "th" ? thai : english)).toHaveLength(2);
+            expect(text).not.toContain(locale === "th" ? english : thai);
+          }
+      }
+    }
   });
 });

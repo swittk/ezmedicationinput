@@ -1,4 +1,5 @@
 import { completeProductMethod } from "./locale-realization";
+import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { extendsInstructionWording } from "./instruction-action-locale-adapter";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { CanonicalMeasure } from "./canonical/course";
@@ -75,7 +76,8 @@ function includesMethodHead(
     if (!head) return false;
     const key = head.toLowerCase();
     for (let i = lower.indexOf(key); i >= 0; i = lower.indexOf(key, i + 1)) {
-      if (i && !/[\s,;:()]/u.test(label[i - 1])) continue;
+      if (i && !/[\s,;:()]/u.test(label[i - 1]) &&
+          !shouldJoinAdjacentSourceTokens(label[i - 1], key)) continue;
       if (i + head.length === label.length || extendsInstructionWording(label.slice(i), head)) return true;
     }
     return false;
@@ -228,7 +230,7 @@ export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean 
 export function alternativeClockTimes(schedule: CanonicalScheduleExpr, asNeeded?: boolean): boolean {
   return singleWeeklyAllowance(schedule) || !!asNeeded &&
     (schedule.frequency === 1 && schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
-      schedule.timingCode === "QD" && (schedule.frequency ?? 1) === 1 && (schedule.period ?? 1) === 1 &&
+      schedule.timingCode?.toUpperCase() === "QD" && (schedule.frequency ?? 1) === 1 && (schedule.period ?? 1) === 1 &&
       (schedule.periodUnit ?? FhirPeriodUnit.Day) === FhirPeriodUnit.Day) &&
     (schedule.frequencyMax ?? 1) === 1 && (schedule.periodMax ?? 1) === 1;
 }

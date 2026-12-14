@@ -41,6 +41,7 @@ import {
   hasRelativeActivityRealization,
   realizeTimeArgument,
   stockConditionalActionWording, stockProhibitionWording,
+  hasSelectedActionWording, matchesNativeNegatedWording,
   conditionWordingCoversTime, extendsInstructionWording,
   qualifiedPointSource, qualifiedPointWording, selectedConditionTimeWording,
   realizeDurationArgument,
@@ -2975,10 +2976,18 @@ function realizeAction(
   if (retainedMeasuredSource)
     complete = (adapter.withAuthoredDirections ?? getInstructionActionLocaleAdapter("en").withAuthoredDirections!)(complete, retainedMeasuredSource);
   // Providers consume selected wording; graph conditions retain their owner.
-  return registeredWording &&
+  const rendered = registeredWording &&
       (hasRegisteredAdviceWording(locale, "realize") || hasRegisteredAdviceWording(locale, "finalize"))
     ? realizeAdviceFramesText([frame], locale, { text: complete, argumentText }) ?? complete
     : complete;
+  // Preserve unrepresented warning text only after observing this action's
+  // actual wording. Unrelated registrations still produce the native head;
+  // a selected label or a distinct complete provider response keeps priority.
+  const unresolved = unresolvedConditionSource(frame, sourceLocale ?? inferMedicationLocale(frame.sourceText, "en"));
+  return unresolved && !hasSelectedActionWording(frame, locale) &&
+      normalizedInstructionSurface(rendered) === normalizedInstructionSurface(complete) &&
+      matchesNativeNegatedWording(input, realized)
+    ? unresolved : rendered;
 }
 
 /** Realize one selected action with its existing external graph scope, when supplied. */
@@ -4057,6 +4066,21 @@ function inlineConditionHasWording(argument: AdviceArgument): boolean {
       coding?.i18n && Object.keys(coding.i18n).some(locale => conditionDisplayTranslation(argument, locale))));
 }
 
+/** An independent unknown trigger cannot erase other authored warning text.
+ * A complete bare directive still uses the selected locale's action wording. */
+function unresolvedConditionSource(frame: AdviceFrame, sourceLocale: string): string | undefined {
+  if (frame.polarity !== AdvicePolarity.Negate || !frame.args.some(argument =>
+      argument.role === AdviceArgumentRole.Condition && !inlineConditionHasWording(argument) &&
+      relationHasGrammarFeature(argument.relation ?? frame.relation, "conditionScope")) ||
+      !sourceTextCoversFrameMeaning(frame, sourceLocale)) return undefined;
+  const source = trimSemanticText(frame.sourceText);
+  const definition = instructionActionDefinitionForRealization(frame);
+  const heads = [frame.predicate.lemma, frame.predicate.display,
+    localizedValue(frame.predicate.i18n, sourceLocale), definition?.display,
+    ...(definition?.aliases ?? [])].filter((text): text is string => Boolean(text));
+  return instructionDirectivePrefixCoversSource(source, heads, frame, sourceLocale) ? undefined : source;
+}
+
 function sourceCoversAction(frame: AdviceFrame, sourceLocale?: string): boolean {
   // A bare head or a row naming only windows supplies no frequency.
   if (selectedProhibitionCadence(frame)) {
@@ -4068,7 +4092,8 @@ function sourceCoversAction(frame: AdviceFrame, sourceLocale?: string): boolean 
   // Unknown codes and conflicting displays cannot replace authored wording.
   return sourceTextCoversFrameMeaning(frame, sourceLocale) &&
     !(frame.polarity === AdvicePolarity.Negate && frame.args.some(arg =>
-      arg.role === AdviceArgumentRole.Condition && !arg.text.trim() && inlineConditionHasWording(arg)));
+      arg.role === AdviceArgumentRole.Condition && !arg.text.trim() &&
+      (inlineConditionHasWording(arg) || relationHasGrammarFeature(arg.relation ?? frame.relation, "conditionScope"))));
 }
 
 /** The selected inline occurrence groups are shared by realization and audit. */
@@ -4081,7 +4106,7 @@ function inlineInstructionConditionGroups(
   let arguments_: AdviceArgument[] | undefined;
   for (const argument of frame.args) {
     if (argument.role === AdviceArgumentRole.Free && argument.text.trim() ||
-        argument.role === AdviceArgumentRole.Condition && inlineConditionHasWording(argument)) (arguments_ ??= []).push(argument);
+        argument.role === AdviceArgumentRole.Condition) (arguments_ ??= []).push(argument);
   }
   if (!arguments_) return undefined;
   const groups: InlineInstructionConditionGroup[] = [];
@@ -4112,10 +4137,14 @@ function inlineInstructionConditionGroups(
 /** An authored connector without a selected Boolean tree keeps source wording. */
 export function instructionFrameRetainsAuthoredCondition(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
-  actionIndex?: number, sourceText?: string, sourceLocale?: string
+  actionIndex?: number, sourceText?: string, sourceLocale?: string, targetLocale?: string
 ): boolean {
-  return inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale)
-    ?.some(group => group.authoredBody !== undefined) ?? false;
+  const sourceLanguage = sourceLocale ?? inferMedicationLocale(frame.sourceText, "en");
+  const unresolved = unresolvedConditionSource(frame, sourceLanguage);
+  return Boolean(unresolved && (!targetLocale ||
+      realizeAction(frame, targetLocale, sourceLanguage) === unresolved)) ||
+    (inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale)
+      ?.some(group => group.authoredBody !== undefined) ?? false);
 }
 
 /** A negated action's inline condition uses the same condition realizer as edges.
@@ -4140,8 +4169,9 @@ function inlineInstructionConditions(
       if (selectedBodies.every(value => Boolean(value)) || group.some(argument => !argument.text.trim())) {
         const parts: string[] = [];
         for (let i = 0; i < group.length; i++) {
-          const part = selectedBodies[i] || group[i].text.trim();
-          if (part) parts.push(part);
+          const part = selectedBodies[i] || group[i].text.trim() ||
+            resolveCourseLanguage(targetLocale).unspecified;
+          parts.push(part);
         }
         if (parts.length) body = getAdviceLocaleAdapter(targetLocale).joinArguments(parts);
         if (body?.trim()) wordingLocale = targetLocale;
@@ -5404,7 +5434,9 @@ function realizeInstructionGraphInternal(
               localizedOwner.actionIndices.indexOf(relation.toActionIndex) >= 0) {
             // The stock label covers the action. Independent qualifiers
             // still have to appear on the clause that owns the guard.
-            if (relation.conditionTiming || relation.condition &&
+            const qualifier = instructionConditionRetainsAuthoredQualifier(relation, sourceLocale)
+              ? relation.text?.trim() : undefined;
+            if (qualifier || relation.conditionTiming || relation.condition &&
                 (instructionConditionHasAspect(relation.condition) || instructionConditionHasMeasurement(relation.condition))) {
               const slot = localizedStockGuardClause(localizedOwner.instruction.coding!, locale, text, relation.kind);
               if (!slot) continue;
@@ -5412,10 +5444,6 @@ function realizeInstructionGraphInternal(
               // A stock predicate may cover the leaf but not a longer
               // authored qualification. Count any comparison it already
               // supplies before adding the live measurement.
-              const condition = relation.condition;
-              const qualifier = !relation.conditionTiming && condition && !("operator" in condition) &&
-                condition.measurement && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale)
-                ? relation.text?.trim() : undefined;
               const body = qualifier && conditionRelationBody(qualifier, relation.kind);
               const extra = coveredConditionSupplement(relation, graph.actions[relation.toActionIndex],
                 sourceLocale, locale, body ? sourceLocale : locale, true, body ?? clause);
@@ -5561,7 +5589,8 @@ function realizeInstructionGraphInternal(
         text: direct.trim().replace(/[.!?]+$/u, ""), understood: false, rowIndex: binding.rowIndex });
       direct = undefined;
     }
-    let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, sourceLocale, options?.roundtripSafe === true);
+    let graphText = direct ? undefined : sourceFaithful ||
+      realizeAction(frame, actionLocale, sourceLocale, options?.roundtripSafe === true);
     if (graphText && !sourceFaithful) {
       const inline = inlineInstructionConditions(frame, sourceLocale, actionLocale, graph.relations, actionIndex, graph.sourceText);
       if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, inline, actionLocale);

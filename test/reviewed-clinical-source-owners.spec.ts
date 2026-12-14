@@ -824,6 +824,8 @@ describe("FULL6271593562 elapsed indication and alternative consequent", () => {
           expect(member.asNeeded).toBe(true);
           const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
           expect(english).toMatch(/\botherwise\s*[,;:]?\s*(?:please\s+)?call\s+your\s+doctor\b/iu);
+          const rinse = english.split(/\botherwise\b/iu)[0];
+          expect(rinse).toMatch(/\brinse\b(?:(?![.;]|\bcall\b).)*\b(?:if|when|as needed for)\s+(?:a\s+)?sore\s+throat\b/iu);
         } else expect(member.asNeeded).not.toBe(true);
         expect(input).toStrictEqual(before);
       }
@@ -4141,5 +4143,93 @@ describe("C34 paired anatomical and registered distribution evidence", () => {
           .toMatchObject({ totalUnits: 8, unit: "drop" });
       }
     } finally { review629334.registerMedicationLexerLocalePack(previous); }
+  });
+});
+
+import * as review632361 from "../src";
+
+describe("FULL6323613952 root wording and condition comparison", () => {
+  const tr = (language: string, text: string) => review632361.withPrimitiveTranslation(undefined, language, text);
+  const daily632361 = { frequency: 1, period: 1, periodUnit: review632361.FhirPeriodUnit.Day };
+  const dose632361 = [{ doseQuantity: { value: 1, unit: "mL" } }];
+  const normalized632361 = { locale: "en-GB", realizationMode: "normalized" as const };
+
+  function r5Views632361(rows: review632361.FhirDosage[]) {
+    const native = review632361.importCanonicalCourse(rows);
+    const projected = review632361.projectCanonicalCourse(native);
+    const detached = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    return [native, detached(rows), detached(projected.fhirNext)] as const;
+  }
+
+  function compound632361(label: string) {
+    const text = "dizziness and nausea";
+    const graph: review632361.CanonicalInstructionGraph = {
+      sourceText: "Do not drive if " + text, sourceLocale: "en",
+      actions: [{ force: review632361.AdviceForce.Instruction, polarity: review632361.AdvicePolarity.Negate,
+        predicate: { lemma: "drive", display: "Drive", semanticClass: "activity" }, args: [],
+        span: { start: 0, end: 12 }, sourceText: "Do not drive" }],
+      relations: [{ kind: review632361.AdviceRelation.If, toActionIndex: 0, text: "if " + text,
+        span: { start: 13, end: 16 + text.length },
+        condition: { operator: "all", text, span: { start: 16, end: 16 + text.length },
+          operands: [{ role: review632361.AdviceArgumentRole.Condition, text: "dizziness", span: { start: 16, end: 25 } },
+            { role: review632361.AdviceArgumentRole.Condition, text: "nausea", span: { start: 30, end: 36 } }],
+          sourceExtensions: [{ url: "text", valueString: text, _valueString: tr("en-GB", label) }] } }]
+    };
+    return r5Views632361([{ method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: daily632361 }, extension: [review632361.buildInstructionGraphExtension(graph)!] }]);
+  }
+
+  it.each([0, 1, 2])("I11 compares independent compound qualifiers in view %s", view => {
+    const standing = compound632361("dizziness while standing and nausea")[view];
+    const seated = compound632361("dizziness while seated and nausea")[view];
+    const identical = compound632361("dizziness while standing and nausea")[view];
+    expect(review632361.formatSig(standing, "long", normalized632361)).toContain("dizziness while standing and nausea");
+    expect(review632361.formatSig(seated, "long", normalized632361)).toContain("dizziness while seated and nausea");
+    for (const [a, b] of [[standing, seated], [seated, standing]] as const)
+      expect(review632361.compareDosages(a, b, { mode: "clinical" }).status).toBe("indeterminate");
+    expect(review632361.compareDosages(standing, identical, { mode: "clinical" }).status).toBe("equivalent");
+  });
+
+  it.each(["bare", "complete", "stock"] as const)("I12 retains a scalar method qualification for %s translations", kind => {
+    const scalar = kind === "stock" ? "ฉีด" : "ค่อยๆฉีด";
+    const label = kind === "complete" ? "Inject slowly" : "Inject";
+    const method = { text: scalar, _text: tr("en", label) };
+    for (const input of r5Views632361([{ method, doseAndRate: dose632361, timing: { repeat: daily632361 } }])) {
+      const wording = review632361.formatSig(input, "long", normalized632361);
+      expect(wording).toContain(kind === "bare" ? scalar : label);
+      expect(review632361.hasUntranslatedText(input, "en-GB")).toBe(kind === "bare");
+      expect(review632361.importCanonicalCourse(input).stages[0].administrations[0].method?.text).toBe(scalar);
+    }
+  });
+
+  it.each([false, true])("I13 retains translation-only local route technique with scalar display %s", display => {
+    const technique = "ฉีดเข้าทางหลอดเลือดดำช้า ๆ";
+    const coding = { system: "urn:clinic:routes", code: "slow-intravenous-push",
+      ...(display ? { display: technique } : {}), _display: tr("th", technique) };
+    const route = { _text: tr("th", "ทางหลอดเลือดดำ"), coding: [coding] };
+    for (const input of r5Views632361([{ route, method: { text: "Inject" }, doseAndRate: dose632361,
+      timing: { repeat: daily632361 } }])) {
+      expect(review632361.formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(technique);
+      expect(review632361.importCanonicalCourse(input).stages[0].administrations[0].route?.coding)
+        .toContainEqual(coding);
+    }
+  });
+
+  it.each(["en-first", "fr-first", "unrelated"] as const)("M08 matches every supplied route technique for %s", order => {
+    const en = "slow intravenous push", fr = "injection intraveineuse lente", th = "ฉีดเข้าทางหลอดเลือดดำช้า ๆ";
+    const entries = order === "fr-first" ? [["fr", fr], ["en", en]] : [["en", en], ["fr", fr]];
+    let companion = tr("th", "ทางหลอดเลือดดำ");
+    for (const [language, label] of entries)
+      companion = review632361.withPrimitiveTranslation(companion, language, label);
+    const route = { text: "Intravenous route", _text: companion, coding: [{
+      system: "http://snomed.info/sct", code: "47625008", display: order === "unrelated" ? "independent central line technique" : fr,
+      _display: tr("th", th)
+    }] };
+    for (const input of r5Views632361([{ route, method: { text: "Inject" }, doseAndRate: dose632361,
+      timing: { repeat: daily632361 } }])) {
+      const text = review632361.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain(order === "unrelated" ? en : th);
+      if (order === "unrelated") expect(text).not.toContain(th);
+    }
   });
 });

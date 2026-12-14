@@ -5,7 +5,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
   ALTERNATE_INTERVAL_QUANTITY, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
-  compactFrequencyParts, compactIntervalParts, mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
@@ -360,7 +360,7 @@ function oralTakeEvidence(frame: AdviceFrame, definition: MedicationInstructionA
 }
 
 /** Only stock action wording belongs to the inherited English casing rules. */
-function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
+export function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
   const definition = getMedicationInstructionAction(frame.predicate.lemma);
   const selected = localizedValue(frame.predicate.i18n, locale);
   return selected !== undefined
@@ -656,45 +656,59 @@ function timeQualifierStart(tokens: readonly LexToken[], start: number, limit: n
     ? start + 1 : start;
 }
 
-/** The whole remainder must be one recurrence or a distributive weekday list. */
-function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
+type SuppliedCadenceEvidence = { frequency: number; period: number; periodMax?: number; unit: string };
+
+/** The complete qualifier is licensed by the existing lexical vocabulary.
+ * Numeric recurrence evidence also lets translated labels prove equal scope;
+ * a bare true result licenses wording without asserting that equivalence. */
+function suppliedCadenceQualifier(
+  tokens: readonly LexToken[], start: number, limit: number, lead: string
+): SuppliedCadenceEvidence | true | undefined {
   if (start + 1 === limit) {
-    if (FREQUENCY_ADVERB_UNITS_DATA.has(lead)) return true;
-    const interval = compactIntervalParts(lead);
-    return !!interval && !!mapIntervalUnit(interval.unitSurface);
+    const adverb = FREQUENCY_ADVERB_UNITS_DATA.get(lead);
+    if (adverb) return { frequency: 1, period: 1, unit: mapPeriodUnitLabel(adverb)! };
+    if (weeklyWeekdayFromSurface(lead)) return true;
+    const interval = compactIntervalParts(lead), unit = interval && mapIntervalUnit(interval.unitSurface);
+    return interval && unit ? { frequency: 1, period: interval.period, periodMax: interval.periodMax, unit } : undefined;
   }
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) {
     // Only a complete registered frequency phrase can extend this label.
     // Recognition of the label does not construct or select a schedule.
-    let cursor = start + 1;
-    if (!FREQUENCY_SIMPLE_WORDS_DATA[lead]) {
+    let cursor = start + 1, count = FREQUENCY_SIMPLE_WORDS_DATA[lead];
+    if (!count) {
       const token = tokens[start];
-      const count = token.kind === LexKind.Number ? token.value : FREQUENCY_NUMBER_WORDS_DATA[lead];
+      count = token.kind === LexKind.Number ? token.value! : FREQUENCY_NUMBER_WORDS_DATA[lead];
       if (!count || count < 0 || cursor >= limit ||
-          !FREQUENCY_TIMES_WORDS_DATA.has(normalizeTokenLower(tokens[cursor++]))) return false;
+          !FREQUENCY_TIMES_WORDS_DATA.has(normalizeTokenLower(tokens[cursor++]))) return undefined;
     }
     if (cursor + 2 === limit && FREQUENCY_CONNECTOR_WORDS_DATA.has(normalizeTokenLower(tokens[cursor]))) cursor++;
-    if (cursor + 1 !== limit) return false;
-    const unit = normalizeTokenLower(tokens[cursor]);
-    return FREQUENCY_ADVERB_UNITS_DATA.has(unit) || !!mapIntervalUnit(unit);
+    if (cursor + 1 !== limit) return undefined;
+    const surface = normalizeTokenLower(tokens[cursor]), adverb = FREQUENCY_ADVERB_UNITS_DATA.get(surface);
+    const unit = adverb ? mapPeriodUnitLabel(adverb) : mapIntervalUnit(surface);
+    return unit ? { frequency: count, period: 1, unit } : undefined;
   }
-  // The selected label may qualify the anchor with a registered interval.
-  // Consume the entire qualifier so an additional instruction stays intact.
-  if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
+  // Consume the entire qualifier so a later instruction stays independent.
+  const singleUnit = start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]));
+  if (singleUnit) return { frequency: 1, period: 1, unit: singleUnit };
   const alternate = normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY;
-  if (start + 3 === limit && alternate && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]))) return true;
-  if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
-  // The same alternate interval marker also modifies a complete weekday list.
+  const alternateUnit = start + 3 === limit && alternate && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]));
+  if (alternateUnit) return { frequency: 1, period: 2, unit: alternateUnit };
+  if (start + 2 < limit) {
+    const duration = clinicalDurationAt({ tokens, limit }, start + 1, true);
+    if (duration?.end === limit) return duration.comparator ? true
+      : { frequency: 1, period: duration.value, periodMax: duration.maximum, unit: duration.unit };
+  }
+  // A complete weekday list retains its own ordered connective wording.
   for (let cursor = start + (alternate ? 2 : 1); cursor < limit;) {
     const day = tokens[cursor++];
-    if (!hasDayOfWeekMeaning(day) && !WEEKDAY_ARGUMENTS.has(normalizeTokenLower(day))) return false;
+    if (!hasDayOfWeekMeaning(day) && !WEEKDAY_ARGUMENTS.has(normalizeTokenLower(day))) return undefined;
     if (cursor === limit) return true;
     const comma = tokens[cursor].original === ",";
     if (comma) cursor++;
     if (cursor < limit && ACTION_COORDINATION_CONNECTORS.has(normalizeTokenLower(tokens[cursor]))) cursor++;
-    else if (!comma) return false;
+    else if (!comma) return undefined;
   }
-  return false;
+  return undefined;
 }
 
 function suppliedEventAnchorStart(tokens: readonly LexToken[], relation?: AdviceRelation): number {
@@ -1037,6 +1051,22 @@ export function qualifiedPointSource(
   return qualifiedPointWording(selected, selected.text, relation);
 }
 
+/** Compare only complete numeric cadence constituents after the same anchor.
+ * Other qualifiers remain authored source, including an unmatched restrictor. */
+function translatedCadenceCoversSource(
+  source: ReturnType<typeof suppliedTimeContext>, start: number,
+  suppliedPoint: string, selected: AdviceArgument, locale: string
+): boolean {
+  const label = suppliedTimeContext(suppliedPoint, locale);
+  const labelEnd = selectedTimeAnchorEnd(label, suppliedPoint, 0, selected, locale, false);
+  if (labelEnd === undefined || labelEnd === label.limit) return false;
+  const left = suppliedCadenceQualifier(source.tokens, start, source.limit, normalizeTokenLower(source.tokens[start]));
+  const right = suppliedCadenceQualifier(label.tokens, labelEnd, label.limit, normalizeTokenLower(label.tokens[labelEnd]));
+  return !!left && left !== true && !!right && right !== true &&
+    left.frequency === right.frequency && left.period === right.period && left.periodMax === right.periodMax &&
+    left.unit === right.unit;
+}
+
 /** A translated point alone does not replace restrictions attached to a
  * measured source Time. Require the same measure, relation and exact point. */
 function qualifiedMeasuredSource(
@@ -1067,7 +1097,8 @@ function qualifiedMeasuredSource(
       const start = suppliedEventAnchorStart(context.tokens, relation);
       const end = selectedTimeAnchorEnd(context, source, start, selected, sourceLocale, false);
       if (end !== undefined && end < context.limit &&
-          suppliedTimeAnchor(source, selected.normalized, sourceLocale, selected.quantity, relation) !== undefined)
+          suppliedTimeAnchor(source, selected.normalized, sourceLocale, selected.quantity, relation) !== undefined &&
+          (!suppliedPoint || !translatedCadenceCoversSource(context, end, suppliedPoint, selected, locale)))
         return source;
     }
     const relative = eventRelativeTimeAt(context, 0, true);
@@ -1079,7 +1110,8 @@ function qualifiedMeasuredSource(
       resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) !== relation)
     return undefined;
   const end = selectedTimeAnchorEnd(context, source, duration.end + 1, selected, sourceLocale, false);
-  return end !== undefined && end < context.limit ? source : undefined;
+  return end !== undefined && end < context.limit &&
+    (!suppliedPoint || !translatedCadenceCoversSource(context, end, suppliedPoint, selected, locale)) ? source : undefined;
 }
 
 /** Only the retained condition wording can cover its independently typed Time. */
@@ -1277,6 +1309,16 @@ export function stockProhibitionWording(locale: string): boolean {
   const stock = adapter.locale === "th" ? TH_ADAPTER : adapter.locale === "en" ? EN_ADAPTER : undefined;
   return Boolean(stock && adapter.renderNegated === stock.renderNegated && adapter.render === stock.render &&
     adapter.directTime === stock.directTime && adapter.selectLexicalRealization === stock.selectLexicalRealization);
+}
+
+/** Compare only this already realized action against its native lexical wording.
+ * A registration for another action does not provide a different warning label. */
+export function matchesNativeNegatedWording(
+  input: InstructionActionRealizationInput, wording: string
+): boolean {
+  const language = baseLanguageTag(input.locale) ?? input.locale.toLowerCase();
+  const native = language === "th" ? TH_ADAPTER : language === "en" ? EN_ADAPTER : undefined;
+  return !!native && wording === native.renderNegated(native.selectLexicalRealization?.(input) ?? input, undefined);
 }
 
 /** A text-only relative lead must keep the same anchor in either polarity. */

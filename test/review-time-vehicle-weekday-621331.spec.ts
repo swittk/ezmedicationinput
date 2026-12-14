@@ -1405,6 +1405,8 @@ describe("FULL624627 clinical offset, denominator and wording boundaries", () =>
           "(?:^|[.;\\n])\\s*(?:If|When)\\b[^.;\\n]*" + expected.english +
           "(?:(?!\\b(?:not|unless)\\b)[^.;\\n])*\\bTake\\b", "iu"));
         expect(en.toLowerCase()).toContain(expected.english); expect(th).toContain(expected.thai);
+        expect(en).toMatch(/(?:^|[.;\n])\s*Take\b[^.;\n]*\b1\s+tablets?\b[^.;\n]*\b(?:once daily|daily|once a day)\b/iu);
+        expect(th).toMatch(/(?:^|[.;\n])\s*รับประทาน(?:(?!ห้าม|อย่า|งด|ไม่|[.;\n]).)*?1\s*เม็ด(?:(?![.;\n]).)*?(?:วันละครั้ง|วันละ\s*1\s*ครั้ง)/u);
         expect(en).toMatch(new RegExp(
           "(?:^|[.;\\n])\\s*(?:Take\\b[^.;\\n]*\\bunless|Do not take\\b[^.;\\n]*\\bif)\\s+(?:you have )?" +
           expected.english + "\\s*(?:[.;\\n]|$)", "iu"));
@@ -4569,7 +4571,7 @@ describe("Selected Call and Drive qualifiers across instruction views", () => {
     const condition = { role: AdviceArgumentRole.Condition, relation: AdviceRelation.If, text: "" };
     const translated = { ...coding, i18n: { en: "dizziness on standing" } };
     for (const input of drive({ ...condition, coding }))
-      expect.soft(preview(input)).toBe("Do not drive.");
+      expect.soft(preview(input)).toBe("Do not drive if unspecified.");
     for (const input of drive({ ...condition, coding: translated, i18n: { en: "lightheaded when standing" } }))
       expect.soft(preview(input)).toBe("Do not drive if lightheaded when standing.");
     for (const input of drive({ ...condition, coding: translated }))

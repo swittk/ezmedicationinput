@@ -424,7 +424,7 @@ function untranslatedFrame(
   graph?: CanonicalInstructionGraph, actionIndex?: number
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
-  if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText, graph?.sourceLocale)) return true;
+  if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText, graph?.sourceLocale, locale)) return true;
   const predicate = frame.predicate;
   const definition = getMedicationInstructionAction(predicate.lemma);
   if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
@@ -635,7 +635,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       Boolean(siteCode?.code && (getBodySiteText(siteCode) ?? siteCode.display) !== undefined) ||
       Boolean(a.target?.coding?.some(coding => coding.display));
     if (!targetSuppliesWording && (reference.display?.trim()
-      ? untranslatedWording({ text: reference.display, _text: reference._display }, locale, "site", undefined, sourceLocale)
+      ? untranslatedWording({ text: reference.display, _text: reference._display }, locale, "site")
       : missingCompanionWording(reference._display, locale))) return true;
   }
 
@@ -727,7 +727,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   }
   const repeat = a.schedule?.recurrence;
   if (repeat && (untranslatedCourseUnit(repeat.startOffset, locale) && !measureUnitTranslation(repeat.startOffset, locale) ||
-      untranslatedCourseUnit(repeat.endOffset, locale) && !measureUnitTranslation(repeat.endOffset, locale))) return true;
+      untranslatedPeriodQualifier(repeat.startOffset, locale) ||
+      untranslatedCourseUnit(repeat.endOffset, locale) && !measureUnitTranslation(repeat.endOffset, locale) ||
+      untranslatedPeriodQualifier(repeat.endOffset, locale))) return true;
   const length = repeat?.courseLength ?? a.anchoredLength?.quantity;
   const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
   if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedCourseUnit(range?.high, locale)) return true;
@@ -737,7 +739,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },
-        locale, "activity", activity.i18n, sourceLocale)) return true;
+        locale, "activity", activity.i18n, activity.sourceLocale ?? sourceLocale)) return true;
   }
   if (a.cycleDays) {
     const words = resolveCourseLanguage(locale);

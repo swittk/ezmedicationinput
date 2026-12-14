@@ -1233,7 +1233,10 @@ function excludedDoseNominal(
     const governed = selected.eventStart !== undefined &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After || relation === AdviceRelation.With)
       ? relatedEventTimingExpression(words.slice(selected.eventStart), relation)?.timing : undefined;
-    if (relation && !governed) return own(count, { allocationUnresolved: true });
+    // A registered locative point governor does not displace its event.
+    // Keep the bare daypart selector, including its actual clock range.
+    if (relation && !governed && !relationHasGrammarFeature(relation, "directTimeRealization"))
+      return own(count, { allocationUnresolved: true });
     const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
     const range = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
     return own(count, { when: exact ? [exact] : [...doseTargetEventFamily(event)],

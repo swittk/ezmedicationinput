@@ -65,6 +65,8 @@ export class ParserState {
     alternativeCount: number;
     /** Recurrence before a targeted weekday hold partitions its options. */
     sourceDays?: CanonicalScheduleExpr["dayOfWeek"];
+    /** A selected replacement changes these treatment days; a temporary hold does not. */
+    replacementDays?: CanonicalScheduleExpr["dayOfWeek"];
   };
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;

@@ -5980,6 +5980,14 @@ describe("Interval coverage and replacement weekdays", () => {
         expect(due.map(row => [row.time, row.administration.amounts?.[0].quantity?.value])).toEqual(expected);
         expect(calculateTotalUnits({ dosage, ...settings, durationValue: 14, durationUnit: day }).totalUnits)
           .toBe(dates.length * (before ? 2 : 1));
+        const final = { ...settings, from: "2027-02-01T00:00:00Z" };
+        const finalDates = before && change ? [2, 9] : [1, 3, 5, 8, 10, 12];
+        const finalTimes = finalDates.map(date => "2027-02-" + (date < 10 ? "0" : "") + date +
+          (before ? "T07:30" : "T09:00") + ":00+00:00");
+        expect(nextDueDosesDetailed(dosage, { ...final, limit: finalDates.length }).map(row =>
+          [row.time, row.administration.amounts?.[0].quantity?.value])).toEqual(finalTimes.map(time => [time, 3]));
+        expect(calculateTotalUnits({ dosage, ...final, durationValue: 14, durationUnit: day }).totalUnits)
+          .toBe(finalDates.length * 3);
       }
     });
   });

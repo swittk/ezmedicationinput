@@ -442,6 +442,11 @@ export const FREQUENCY_ALTERNATIVE_CONNECTORS = setOf(source.frequencyAlternativ
 export const SINGLE_OCCURRENCE_PHRASES = (source.singleOccurrencePhrases ?? [])
   .map((parts) => [...parts])
   .sort((left, right) => right.length - left.length);
+/** The locale provider's already selected recurring weekday atom. */
+export function weeklyWeekdayFromSurface(surface: string): FhirDayOfWeek | undefined {
+  return surface.match(/^weekly-(mon|tue|wed|thu|fri|sat|sun)$/u)?.[1] as FhirDayOfWeek | undefined;
+}
+
 export const FREQUENCY_ADVERB_UNITS_DATA = periodUnitRecord(source.frequencyAdverbUnits);
 export const INTERVAL_UNIT_TOKENS_DATA = periodUnitRecord(source.intervalUnitTokens);
 

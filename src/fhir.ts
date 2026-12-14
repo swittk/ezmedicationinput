@@ -37,7 +37,8 @@ import {
   clonePrimitiveElement,
   getPrimitiveTranslation,
   getPrimitiveTranslations,
-  mergeTranslationPrimitiveElement
+  mergeTranslationPrimitiveElement,
+  getPrimitiveLanguage, withPrimitiveLanguage
 } from "./fhir-translations";
 import { formatCanonicalClause } from "./format";
 import {
@@ -1028,8 +1029,10 @@ function buildActivityTimingExtension(
   item: CanonicalActivityTimingExpr,
   options?: FhirProjectionOptions
 ) {
-  const translation = options?.includeTranslationExtensions
+  const suppliedTranslation = options?.includeTranslationExtensions
     ? buildTranslationPrimitiveElement(item.activity.i18n) : undefined;
+  const translation = item.activity.sourceLocale
+    ? withPrimitiveLanguage(suppliedTranslation, item.activity.sourceLocale) : suppliedTranslation;
   const children = [
     { url: "relation", valueCode: item.relation },
     {
@@ -1176,10 +1179,13 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     // the optional base primitive is absent. Keep every locale on that label.
     text ??= i18n.en ?? i18n[Object.keys(i18n)[0]];
     if ((relation !== "before" && relation !== "after") || !text) continue;
+    const sourceLocale = getPrimitiveLanguage(activityConcept?.text !== undefined
+      ? activityConcept._text : coding?._display ?? activityConcept?._text);
     result.push({
       relation,
       activity: {
         text,
+        ...(sourceLocale ? { sourceLocale } : {}),
         i18n: Object.keys(i18n).length ? i18n : undefined,
         coding: coding ? { ...coding } as FhirCoding : undefined
       },

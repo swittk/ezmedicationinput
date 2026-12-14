@@ -185,7 +185,9 @@ export function routePrimitiveQualification(
   const specific = firstTranslationContent(element, label => !code || !stockRouteLabel(code, label));
   if (!specific) return undefined;
   // Only a Coding that supplies this same technique may translate it.
-  const matches = (label: string) => normalizeLoosePhraseKey(label) === normalizeLoosePhraseKey(specific);
+  const matches = (label: string) => Boolean(firstTranslationContent(element, candidate =>
+    (!code || !stockRouteLabel(code, candidate)) &&
+    normalizeLoosePhraseKey(label) === normalizeLoosePhraseKey(candidate)));
   for (const coding of codings ?? []) {
     if (!coding._display) continue;
     const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
@@ -216,7 +218,8 @@ export function routeDisplayForFormat(
     ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code : undefined);
   // A qualified clinic label may have only a stock translation. Use it
   // to classify wording, without assigning a standard code to the order.
-  if (!labelCode && translated && coding?.display) {
+  if (!labelCode && translated && coding &&
+      (coding.display || routeCodingTranslation(coding, locale) || firstTranslationContent(coding._display))) {
     const key = normalizeLoosePhraseKey(translated);
     labelCode = DEFAULT_ROUTE_SYNONYMS[key]?.code;
     if (!labelCode) for (const route in lexicalVocabulary.routeLexicon.labels) {

@@ -3664,7 +3664,7 @@ function hasDeclaredAdministrationCompletion(a: CanonicalAdministration): boolea
  * use an existing eligibility floor without establishing a phase start. */
 function firstExplicitOpening(
   events: readonly string[], zone: string, displacement: number, acceptDate: boolean,
-  allowLaterPartial = false, visitFloor?: Date
+  allowLaterPartial = false, visitFloor?: Date, expiredBefore = visitFloor
 ): { instant: Date; clinicalOpeningKnown: boolean; unlocatedVisitDate?: true } | null {
   let start: Date | null = null;
   let earliestPartial: Date | null = null;
@@ -3676,9 +3676,9 @@ function firstExplicitOpening(
       const floor = calendarBoundaryDate(zone, Number(event.slice(0, 4)),
         event.length === 4 ? 1 : Number(event.slice(5)), 1, 0, 0, 0);
       if (!floor) return null;
-      if (visitFloor) {
+      if (expiredBefore) {
         const end = resolveRepeatBoundsEndExclusive({ calendarWindow: { end: event } }, zone);
-        if (end && end.getTime() + displacement <= visitFloor.getTime()) continue;
+        if (end && end.getTime() + displacement <= expiredBefore.getTime()) continue;
       }
       earliestPartial = earlierDate(earliestPartial,
         displacement ? new Date(floor.getTime() + displacement) : floor);
@@ -3782,7 +3782,7 @@ function independentAppointmentOpening(
     return located && { instant: visitFloor, clinicalOpeningKnown: false, unlocatedVisitDate: true };
   }
   const first = firstExplicitOpening(events, zone, Math.min(0, displacement), false,
-    !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor && nominalCutoff);
+    !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor && nominalCutoff, nominalCutoff);
   return !visitFloor && first && nominalCutoff && first.instant < nominalCutoff ? null : first;
 }
 
@@ -4630,6 +4630,8 @@ interface CycleEventQuota extends CycleCountAllowance {
   historyEnd?: number;
   recordedTimes?: number[];
   recordedIndex?: number;
+  /** Reservation precedes replay; excess daily uses remain for another eligible cycle. */
+  recordedDays?: Map<number, number>;
   /** Source calendar allowances travel with opportunities to the shared acceptor. */
   calendarAllowances?: CalendarFrequencyAllowances;
   /** Actual history replaces inferred past opportunities for this resolved phase. */
@@ -5837,8 +5839,10 @@ function chronologicalCapAcceptor(
       const day = getLocalDayNumber(new Date(event.at), zone);
       const owner = perCycle ? event.quota : policy;
       if (owner.daily?.day !== day) {
-        let counts = policy.priorDays;
-        if (!counts && prior.length) {
+        // An independent cycle is debited by its already-owned actual replay.
+        // Other daily policies continue to share all recorded use.
+        let counts = perCycle ? undefined : policy.priorDays;
+        if (!perCycle && !counts && prior.length) {
           counts = new Map<number, number>();
           for (const time of prior) {
             const key = getLocalDayNumber(new Date(time), zone);
@@ -5846,10 +5850,7 @@ function chronologicalCapAcceptor(
           }
           policy.priorDays = counts;
         }
-        // Reserve actual use once, in order of eligible windows. Any
-        // excess belongs to the next independent allowance on that day.
         const used = counts?.get(day) ?? 0;
-        if (perCycle && used) counts!.set(day, Math.max(0, used - dailyMax));
         owner.daily = { day, remaining: Math.max(0, dailyMax - used) };
       }
       event.calendarAllowance = owner.daily;
@@ -6087,6 +6088,17 @@ function chronologicalRepeatedEvents(
   if (prior.length > 1) prior.sort((a, b) => a - b);
   let serial = 0;
   const actualReplay = prior.length ? new Map<string, Map<number, number>>() : undefined;
+  const claimCycleActual = (
+    key: string, member: CanonicalAdministration, quota: CycleEventQuota, at: number
+  ): boolean => {
+    const unmatched = memberActualHistory(actualReplay!, quota.shared?.key ?? key, prior);
+    const maximum = (member as PrnCycleMember)[cycleDailyMaximum];
+    if (maximum === undefined) return claimActualHistory(unmatched, at);
+    const day = getLocalDayNumber(new Date(at), zone), used = quota.recordedDays?.get(day) ?? 0;
+    if (used >= maximum || !claimActualHistory(unmatched, at)) return false;
+    (quota.recordedDays ??= new Map()).set(day, used + 1);
+    return true;
+  };
   let explicitQuotas: Map<CycleEventQuota, number> | undefined;
   const emit: EmitCycleOpportunity = (iso, key, member, quota, occurrence) => {
     if (quota.explicitEventStatus && !explicitQuotas?.has(quota))
@@ -6111,7 +6123,7 @@ function chronologicalRepeatedEvents(
         const recorded = quota.recordedTimes[quota.recordedIndex!++];
         // Only queued records are guaranteed to be spent. A finite phase
         // may finish after one; leave its other candidates for the next phase.
-        if (!claimActualHistory(actualReplay!.get(quota.shared?.key ?? key)!, recorded)) continue;
+        if (!claimCycleActual(key, member, quota, recorded)) continue;
         quota.hasActualHistory = true;
         if (quota.shared) quota.shared.hasActualHistory = true;
         available--;
@@ -6202,7 +6214,7 @@ function chronologicalRepeatedEvents(
       }
       if (!actual && actualReplay && event.at < from.getTime() &&
           (allowance.remaining === undefined || allowance.remaining > 0)) {
-        actual = claimActualHistory(memberActualHistory(actualReplay, event.quota.shared?.key ?? event.key, prior), event.at);
+        actual = claimCycleActual(event.key, event.member, event.quota, event.at);
       }
       // A recorded administration already occupies the rolling ledger. Its
       // matching replay spends its finite phase count, never another amount.
@@ -6221,7 +6233,16 @@ function chronologicalRepeatedEvents(
           !actual && eligibleOpportunity && conditionEligible)
         requireResolvedConditionAllocation(event.member, options, event.iso);
       const accepted = actual || eligibleOpportunity && conditionEligible && accept(event);
-      if (actual) (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
+      if (actual) {
+        (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
+        const dailyMax = (event.member as PrnCycleMember)[cycleDailyMaximum];
+        if (dailyMax !== undefined) {
+          const day = getLocalDayNumber(new Date(event.at), zone);
+          const quota = event.quota;
+          if (quota.daily?.day !== day) quota.daily = { day, remaining: dailyMax };
+          quota.daily.remaining = Math.max(0, quota.daily.remaining - 1);
+        }
+      }
       if (actual && identifiedPriorCount === undefined &&
           allowance.remaining !== undefined && allowance.remaining > 0) allowance.remaining--;
       if (event.quota.shared && allowance.remaining === 0) {
@@ -7238,12 +7259,12 @@ function prnMemberForExecution(
   } else {
     max = repeat.frequency !== undefined && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day
       ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);
-    // A text-only QD on positioned PRN clocks is the alternative-clock
-    // allowance shown in the preview. It does not generate a clock.
+    // Use the same case-insensitive QD identity as the timing preview.
+    // This positioned PRN allowance does not generate a clock.
     if (!max && repeat.clocks?.length && !repeat.frequencyUnresolved &&
         (repeat.frequency ?? 1) === 1 && (repeat.period ?? 1) === 1 &&
         (repeat.periodUnit ?? DurationUnit.Day) === DurationUnit.Day &&
-        timing.code?.text === "QD" && !executionTimingCoding(timing)) max = 1;
+        timing.code?.text?.toUpperCase() === "QD" && !executionTimingCoding(timing)) max = 1;
   }
   // A fixed list bounds generated opportunities only. Recorded administrations
   // may already have consumed today's allowance away from those positions.
@@ -7281,8 +7302,10 @@ function prnExecutionInput(
   if (Array.isArray(input)) input = courseFromCanonicalRows(input);
   if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, Boolean(priorDoseTimes?.length), detail, false, maximumSupply);
   let stages: CanonicalStage[] | undefined;
-  const repeatedTrack = input.trackCycles?.some(track => track.count !== 1);
-  const cycle = input.cycleCount !== 1 ? input.cycleInterval : undefined;
+  const trackOwners = input.trackCycles?.length
+    ? new Map<number, NonNullable<CanonicalCourse["trackCycles"]>[number]>() : undefined;
+  if (trackOwners) for (const track of input.trackCycles!)
+    for (const member of track.members) trackOwners.set(member, track);
   for (let i = 0; i < input.stages.length; i++) {
     const step = input.stages[i];
     let members: CanonicalAdministration[] | undefined;
@@ -7292,10 +7315,13 @@ function prnExecutionInput(
       // A prescribed course longer than its cycle explicitly overlaps
       // independent administrations. Only compare like duration scales.
       // A civil day vs 24 hours may overlap solely at a clock change.
+      const track = item.sourceMember === undefined ? undefined : trackOwners?.get(item.sourceMember);
+      const cycle = trackOwners ? track && track.count !== 1 ? track.interval : undefined
+        : input.cycleCount !== 1 ? input.cycleInterval : undefined;
       const length = item.schedule?.recurrence?.courseLength;
       const independent = cycle && length && !length.comparator && !cycle.comparator &&
         durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle);
-      const sharedDay = repeatedTrack || (step.count ?? 1) > 1 || Boolean(cycle && !independent);
+      const sharedDay = (step.count ?? 1) > 1 || Boolean(cycle && !independent);
       const prepared = prnMemberForExecution(item, sharedDay || !!priorDoseTimes?.length,
         detail, !!independent && !sharedDay, maximumSupply);
       if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;

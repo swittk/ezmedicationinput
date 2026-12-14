@@ -1396,11 +1396,16 @@ function daypartEventAdjunctSynsem(
   daypartSign: HpsgSign, eventSign: HpsgSign, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const daypart = daypartSign.synsem.head.schedule, event = eventSign.synsem.head.schedule;
-  if (daypart?.when?.length !== 1 || event?.when?.length !== 1 ||
+  if (daypart?.when?.length !== 1 || !event?.when?.length ||
       !context.sourceText || daypart.offset !== undefined ||
       daypart.offsetMin !== undefined || daypart.offsetMax !== undefined ||
       (daypartSign.synsem.head.dose && eventSign.synsem.head.dose)) return undefined;
-  const broad = daypart.when[0], specific = event.when[0];
+  // A generic meal qualifier can accompany one specific meal event.
+  // Its existing meal normalization still owns that qualifier; it does not
+  // prevent the specific event from refining this adjacent broad daypart.
+  const specifics = event.when.filter(value => value !== EventTiming.Meal);
+  if (specifics.length !== 1) return undefined;
+  const broad = daypart.when[0], specific = specifics[0];
   if (broad === specific ||
       !(broad === EventTiming.Night && specific === EventTiming["Before Sleep"] ||
         (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0)) return undefined;
@@ -1414,7 +1419,7 @@ function daypartEventAdjunctSynsem(
       if (!indices.has(token.index)) continue;
       start = Math.min(start, token.sourceStart);
       end = Math.max(end, token.sourceEnd);
-      coordinated ||= token.canonical !== undefined && coordinationConnectorKind(token.canonical) !== "unknown";
+      coordinated ||= coordinationConnectorKind(token.canonical ?? token.lower) !== "unknown";
     }
     return { start, end, coordinated };
   };
@@ -1424,7 +1429,7 @@ function daypartEventAdjunctSynsem(
   const start = daypartRange.end <= specificRange.start ? daypartRange.end : specificRange.end;
   const end = daypartRange.end <= specificRange.start ? specificRange.start : daypartRange.start;
   if (start > end) return undefined;
-  if (!/^\s*$/u.test(context.sourceText(start, end))) {
+  if (!/^\s*,?\s*$/u.test(context.sourceText(start, end))) {
     // A selected meal-state instruction can intervene within the same dose.
     // Its existing frame owns the words; grammar particles do not add an event.
     const mealStateSpans: AdviceFrame["span"][] = [];

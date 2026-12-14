@@ -386,7 +386,11 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
     // Inflect the licensed verb for this daughter. Keep the selected
     // verb family (persist, continue, remain, worsen, get worse).
     sharedAspectName(subject, suffix) {
-      const plural = /\b(?:[a-z]*aches|pains|cramps|chills|spasms|seizures|hallucinations|palpitations|stools|eyes|breasts|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
+      // Regular plural nouns keep their number even when the symptom is
+      // not in the stock vocabulary. Singular s-endings remain singular.
+      const plural = /\b[a-z]+s$/iu.test(subject) &&
+        !/(?:ss|us|is)$/iu.test(subject) &&
+        !/\b(?:gas|diabetes|herpes|measles|mumps|rabies|news)$/iu.test(subject);
       return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
         (_, verb) => " " + verb + (plural ? "" : "s"));
     },

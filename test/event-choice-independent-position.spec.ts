@@ -1,3 +1,4 @@
+import { getDosageCondition as c35GetCondition, DOSAGE_CONDITION_R6_LOGIC_URL as c35ConditionLogic } from "../src/dosage-course";
 import { timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph-ownership";
 import { preservesAdviceFrameFacts } from "../src/advice";
 import {
@@ -4734,6 +4735,9 @@ describe("local dose exceptions and complete timing complements", () => {
   it.each(["after 8 PM", "at 8 PM before surgery"])("does not use %s as a complete point exclusion", qualifier => {
     const result = parseSig("Take 1 tablet at 8 AM and 8 PM, except the dose " + qualifier);
     expect(result.meta.canonical.clauses[0].schedule?.timeOfDay).not.toEqual(["08:00:00"]);
+    const clause = result.meta.canonical.clauses[0];
+    expect(clause.schedule?.timeOfDay ?? clause.provisionalSchedule?.timeOfDay)
+      .toEqual(["08:00:00", "20:00:00"]);
   });
 
   it("distinguishes a Thai clock range from a list when the connector touches the minutes", () => {
@@ -4750,4 +4754,185 @@ describe("local dose exceptions and complete timing complements", () => {
     expect(counted(" day")).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     expect(counted("")?.period).toBeUndefined();
   });
+});
+
+describe("C35 typed condition and occurrence refinements", () => {
+  const query = {
+    orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+    eventClock: { MORN: "08:00", ACM: "07:30", CM: "08:00", HS: "22:00" },
+    frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } }
+  };
+  const amount = (input: Parameters<typeof importCanonicalCourse>[0]) =>
+    importCanonicalCourse(input).stages.reduce<CanonicalCourse["stages"][number]["administrations"]>((members, stage) => members.concat(stage.administrations), [])
+      .map(member => member.amounts?.[0]?.quantity);
+
+  it.each([
+    ["heavy periods or cramps persist", "heavy periods persist"],
+    ["heavy periods persist or cramps persist", "heavy periods persist"],
+    ["gas or cramps persist", "gas persists"]
+  ])("keeps the selected persistent-state key in %s", (condition, state) => {
+    const parsed = parseSig("Take 1 tablet daily only when " + condition);
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "any", conditions: [
+        { kind: "state", name: state, expected: true },
+        { kind: "state", name: "cramps persist", expected: true }
+      ] });
+      for (const allowed of [true, false]) {
+        const options = { ...query, limit: 1,
+          evaluateCondition: (predicate: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(predicate, { [state]: allowed, "cramps persist": false })
+        };
+        expect(nextDueDoses(input, options)).toEqual(allowed ? ["2027-01-04T08:00:00+00:00"] : []);
+        expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
+          .toEqual(allowed ? ["2027-01-04T08:00:00+00:00"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: allowed ? 1 : 0, unit: "tab" });
+      }
+    }
+  });
+
+  it.each(["the morning dose", "the dose in the morning"])(
+    "keeps Monday evening after excluding %s", target => {
+      const parsed = parseSig("Take 1 tablet at 8 am and 8 pm every Monday except " + target);
+      for (const input of views(parsed)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ clocks: ["20:00:00"], dayOfWeek: ["mon"] });
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+          "2027-01-04T20:00:00+00:00", "2027-01-11T20:00:00+00:00"
+        ]);
+        expect(nextDueDosesDetailed(input, { ...query, limit: 2 }).map(dose => dose.time)).toEqual([
+          "2027-01-04T20:00:00+00:00", "2027-01-11T20:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 1, unit: "tab" });
+        expect(amount(input)).toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+      }
+    });
+
+  it("retains both clocks when the excluded dose has an unresolved directional event", () => {
+    const parsed = parseSig("Take 1 tablet at 8 am and 8 pm every Monday except the dose after bedtime");
+    const clause = parsed.meta.canonical.clauses[0];
+    expect(clause.schedule?.timeOfDay ?? clause.provisionalSchedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+    for (const input of views(parsed)) {
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    }
+  });
+
+  it.each(["เวลา ๘.๓๐", "เวลา 08.30", "เวลา ๘.๓๐ น."])(
+    "preserves the exact dotted clock and tablet amount in %s", clock => {
+      for (const input of views(parseSig("รับประทาน 1 เม็ด " + clock))) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.clocks)
+          .toEqual(["08:30:00"]);
+        expect(amount(input)).toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+        expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2027-01-04T08:30:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 1, unit: "tab" });
+        for (const locale of ["en", "th"])
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+            .toContain(locale === "en" ? "8:30 am" : "08:30");
+      }
+    });
+
+  it("keeps an unled dotted Thai decimal as a dose quantity", () => {
+    for (const input of views(parseSig("รับประทาน ๘.๓๐ มก. วันละครั้ง"))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 8.3, unit: "mg" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2027-01-04T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 8.3, unit: "mg" });
+    }
+  });
+
+  it.each(["in the morning before breakfast", "in the morning, before breakfast"])(
+    "uses one specific event for the once-daily qualifier %s", timing => {
+      for (const input of views(parseSig("Take 1 tablet once daily " + timing))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM"] });
+        expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2027-01-04T07:30:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 1, unit: "tab" });
+      }
+    });
+
+  it("preserves the independent morning AND pre-breakfast positions and their daily-count conflict", () => {
+    for (const input of views(parseSig("Take 1 tablet once daily in the morning and before breakfast"))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, anchors: ["ACM", "MORN"] });
+      expect(() => nextDueDoses(input, { ...query, limit: 2 })).toThrow(/frequency-clock-count-conflict/u);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/frequency-clock-count-conflict/u);
+    }
+  });
+
+  it("keeps the meal-qualified morning and independent bedtime doses at three tablets per day", () => {
+    const parsed = parseSig("Take 1 tablet by mouth every morning before breakfast with food take 2 tablets at bedtime");
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.reduce<CanonicalCourse["stages"][number]["administrations"]>((members, stage) => members.concat(stage.administrations), []);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["HS"]]);
+      expect(amount(input)).toEqual([expect.objectContaining({ value: 1, unit: "tab" }),
+        expect.objectContaining({ value: 2, unit: "tab" })]);
+      const due = nextDueDosesDetailed(input, { ...query, limit: 2 });
+      expect(due.map(dose => dose.time)).toEqual(["2027-01-04T07:30:00+00:00", "2027-01-04T22:00:00+00:00"]);
+      expect(due.map(dose => dose.administration.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "tab" });
+    }
+  });
+
+  it("retains an explicit morning AND meal occurrence before a closed bedtime dose", () => {
+    const parsed = parseSig("Take 1 tablet by mouth every morning and before breakfast with food; take 2 tablets at bedtime");
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.reduce<CanonicalCourse["stages"][number]["administrations"]>((members, stage) => members.concat(stage.administrations), []);
+      expect(members).toHaveLength(2);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["ACM", "MORN"], ["HS"]]);
+      expect(nextDueDosesDetailed(input, { ...query, limit: 3 }).map(dose => dose.time)).toEqual([
+        "2027-01-04T07:30:00+00:00", "2027-01-04T08:00:00+00:00", "2027-01-04T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+  });
+
+  it.each([{ label: "predicate", reasons: ["มีไข้"] }, { label: "duplicate", reasons: ["มีไข้", "ไข้"] }])(
+    "keeps caller fever first in the Thai noun slot for $label", ({ reasons }) => {
+      expect(suggestSig("รับประทาน 1 เม็ด เมื่อมีอาการ", {
+        locale: "th", prnReasons: reasons, limit: 1
+      })).toEqual(["รับประทาน 1 เม็ด เมื่อมีอาการไข้"]);
+      expect(suggestSig("รับประทาน 1 เม็ด เมื่อ", {
+        locale: "th", prnReasons: reasons, limit: 1
+      })).toEqual(["รับประทาน 1 เม็ด เมื่อมีไข้"]);
+    });
+});
+
+describe("C35 native finding identity", () => {
+  const condition = (name: string, expected = true): Parameters<typeof c35GetCondition>[0] => ({
+    condition: [{
+      code: { coding: [{ system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" }] },
+      details: { coding: [{ system: "http://snomed.info/sct", code: "418363000", display: "Itch" }] },
+      operation: "eq", valueBoolean: true,
+      extension: [{ url: c35ConditionLogic, extension: [{ url: "predicate", extension: [
+        { url: "kind", valueCode: "state" }, { url: "name", valueString: name },
+        { url: "text", valueString: name }, { url: "expected", valueBoolean: expected }
+      ] }] }]
+    }]
+  });
+
+  it.each(["Itch", "itching"])("retains the supplied finding for the equivalent predicate %s", name => {
+    expect(c35GetCondition(condition(name))).toMatchObject({
+      kind: "state", name, expected: true,
+      finding: { system: "http://snomed.info/sct", code: "418363000", display: "Itch" }
+    });
+  });
+
+  it.each([["nausea", true], ["itching", false]] as const)(
+    "keeps a different observation or polarity independent for %s %s", (name, expected) => {
+      const result = c35GetCondition(condition(name, expected));
+      expect(result).toMatchObject({ kind: "state", name, expected });
+      expect(result?.kind === "state" ? result.finding : undefined).toBeUndefined();
+    });
 });

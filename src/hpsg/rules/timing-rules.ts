@@ -7,7 +7,7 @@ import { getInstructionActionLocaleAdapter } from "../../instruction-action-loca
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
-import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt } from "../lexical-classes";
+import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt, weeklyWeekdayFromSurface } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -3112,10 +3112,6 @@ const DAY_ORDER = [
   "sat",
   "sun"
 ] as const;
-
-function weeklyWeekdayFromSurface(surface: string): FhirDayOfWeek | undefined {
-  return surface.match(/^weekly-(mon|tue|wed|thu|fri|sat|sun)$/u)?.[1] as FhirDayOfWeek | undefined;
-}
 
 function dayFromSurface(surface: string): FhirDayOfWeek | undefined {
   const normalized = surface.toLowerCase().replace(/[.]/g, "");

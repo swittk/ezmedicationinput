@@ -1,3 +1,4 @@
+import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { alternativeDoseClock, timedMedicationActivityAt, parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
@@ -15,7 +16,8 @@ import {
   hasTimingAbbreviationMeaning
 } from '../lexer/meaning';
 import { LexKind, type LexToken } from '../lexer/token-types';
-import { BODY_SITE_LATERALITIES, EVENT_TIMING_TOKENS } from '../maps';
+import { BODY_SITE_LATERALITIES, EVENT_TIMING_TOKENS, normalizeBodySiteKey } from '../maps';
+import { resolveBodySiteAnatomyDefinition } from '../body-site-grammar';
 import { lateralBodySiteDefinition, uncodedLateralSiteHead } from '../body-site-target';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, plainClinicalNumberAt, parseClockToken } from '../hpsg/rule-context';
 import { contextualDoseLexicalEnd, explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
@@ -31,6 +33,7 @@ import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQ
   HARD_SEGMENT_BOUNDARY_TOKENS, RANGE_CONNECTORS, isClockListSeparator, sequenceConnectorEnd, parseClockAt,
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
+  INSTRUCTION_NOMINAL_ARTICLES, EVERY_INTERVAL_TOKENS_DATA, PRN_STANDALONE_REASON_LEADS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
 import { AdviceArgumentRole, AdviceRelation, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type CanonicalSiteExpr, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
@@ -41,7 +44,7 @@ import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGra
   isSupplementalHydrationInstruction } from '../instruction-graph';
 import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
-  isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod } from '../instruction-action-terminology';
+  isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod, actionPhraseSpan } from '../instruction-action-terminology';
 import { isFirstAdministrationReference } from '../instruction-concept-terminology';
 import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
@@ -424,13 +427,14 @@ function withAlternativeBoundary(
 function hasSiteCoordinationCue(
   tokens: Token[], start: number, end: number, customSiteHints?: Set<string>
 ): boolean {
-  return tokens.some(token => token.sourceStart >= start && token.sourceEnd <= end && (
-    hasSiteMeaningCandidate(token) ||
-    customSiteHints?.has(lexeme(token)) ||
-    SITE_ANCHORS.has(lexeme(token)) ||
-    LATERAL_MODIFIER_WORDS.has(lexeme(token)) ||
-    SITE_MULTIPLICITY_WORDS.has(lexeme(token))
-  ));
+  return tokens.some(token => token.sourceStart >= start && token.sourceEnd <= end &&
+    hasSiteCoordinationLead(token, customSiteHints));
+}
+
+function hasSiteCoordinationLead(token: Token, customSiteHints?: Set<string>): boolean {
+  const word = lexeme(token);
+  return hasSiteMeaningCandidate(token) || !!customSiteHints?.has(word) ||
+    SITE_ANCHORS.has(word) || LATERAL_MODIFIER_WORDS.has(word) || SITE_MULTIPLICITY_WORDS.has(word);
 }
 
 function inheritedSiteKey(site: CanonicalSiteExpr): string {
@@ -1372,6 +1376,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           connectorKind(head)) break;
       const seam = head.sourceStart;
       if (owners.owner(seam)) continue;
+      const word = lexeme(head);
+      // Nominate possible constituent starts before parsing another prefix.
+      // The ordinary complete left/right probes still decide the ownership.
+      if (!actionPhraseSpan(word, options, tokens, tokenIndex, candidate.rightIndex, false) &&
+          !hasSiteCoordinationLead(head, customSiteHints) &&
+          !resolveBodySiteAnatomyDefinition(normalizeBodySiteKey(word), options?.siteCodeMap) &&
+          !getDayOfWeekMeaning(head)?.length &&
+          !INSTRUCTION_NOMINAL_ARTICLES.has(word) && !EVERY_INTERVAL_TOKENS_DATA.has(word) &&
+          !PRN_STANDALONE_REASON_LEADS.has(word) && !isExplicitPrnClauseLead(tokens, tokenIndex) &&
+          !hasFrontedGuardLead(seam, end)) continue;
       const left = evidence.probe(start, seam);
       if (!left.complete || !left.hasDose) continue;
       const indicated = hasFrontedPrnDose(left);

@@ -1013,7 +1013,7 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
           compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) return false;
       // The whole phrase can qualify the operands even when the two source
       // labels coincide. Compare only translations of the current wording.
-      if (a && b && compareLabels) {
+      if (compareLabels) {
         const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
           field.url === "text" && field.valueString === node.text)?._valueString);
         const first = labels(left), second = labels(right);

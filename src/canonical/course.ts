@@ -12,7 +12,7 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { completeClockWindow, durationIsActivityOffset, inheritedFrameTimeRelation } from "../instruction-graph-ownership";
+import { completeClockWindow, durationIsActivityOffset, inheritedFrameTimeRelation, primaryInstructionOwnership } from "../instruction-graph-ownership";
 export { completeClockWindow } from "../instruction-graph-ownership";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -39,11 +39,19 @@ import type {
   FhirDayOfWeek as Weekday,
 } from "../types";
 
+/** An explicit binding is authoritative. Older native graphs retain only
+ * the documented source-span fallback, without inferring from equal amounts. */
+function primaryProcedure(graph: CanonicalSigClause["instructionGraph"]) {
+  const owner = graph?.primaryOwnership ??
+    (graph?.primaryAdministrationSpan ? primaryInstructionOwnership(graph, {}) : undefined);
+  const index = owner?.administrationActionIndex;
+  return index !== undefined ? graph?.actions[index] : undefined;
+}
+
 /** A measured Activity can belong to the primary instruction even when
  * the recurrence carries only the Activity and no numeric offset. */
 export function primaryMeasuresActivity(graph: CanonicalSigClause["instructionGraph"]): boolean {
-  const index = graph?.primaryOwnership?.administrationActionIndex;
-  const primary = index !== undefined && graph?.actions[index];
+  const primary = primaryProcedure(graph);
   return !!primary && primary.args.some(activity => activity.role === AdviceArgumentRole.Activity &&
     primary.args.some(duration => duration.role === AdviceArgumentRole.Duration &&
       durationIsActivityOffset(duration, activity.relation ?? primary.relation)));
@@ -53,8 +61,7 @@ export function primaryMeasuresActivity(graph: CanonicalSigClause["instructionGr
  * A relative clock on a separate instruction belongs to that instruction. */
 export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]):
     { before?: AdviceClockLimit[]; after?: AdviceClockLimit[]; choices?: NonNullable<AdviceArgument["clockAlternatives"]>[] } | undefined {
-  const primary = graph?.primaryOwnership?.administrationActionIndex;
-  const action = primary !== undefined && graph?.actions[primary];
+  const action = primaryProcedure(graph);
   if (!action) return undefined;
   let before: AdviceClockLimit[] | undefined, after: AdviceClockLimit[] | undefined;
   let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;

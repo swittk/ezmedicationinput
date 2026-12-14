@@ -9,7 +9,7 @@ import {projectNativeR5Course} from "./adapters/r5-course";
 /** FHIR R5/R6 bridging uses typed extension children exclusively. Source,
  * course, condition and edit metadata remain structured and independently editable. */
 import { cloneStructuredValue, equalStructuredValues } from "./stable-structure";
-import { findSymptomDefinitionByCoding } from "./symptom-terminology";
+import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import { getDoseQuantityUnit } from "./maps";
 import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions, retainField, readRetainedField, restoreRetainedField } from "./fhir-quantity-operator";
 export { retainField, readRetainedField } from "./fhir-quantity-operator";
@@ -945,7 +945,15 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
       // The logic can add wording while the same observation carries its
       // finding only in native details. Keep the decoded predicate intact.
       if (state) {
-        if (finding && state.name === stateName && state.expected === expected) state.finding = finding;
+        if (finding && state.expected === expected) {
+          const observedFinding = finding;
+          const sameFinding = (label: string) => {
+            const coded = resolveSymptomDefinition(label)?.coding;
+            return coded?.system === observedFinding.system && coded.code === observedFinding.code;
+          };
+          if (state.name === stateName || sameFinding(state.name) && sameFinding(stateName))
+            state.finding = finding;
+        }
         return state;
       }
       return {

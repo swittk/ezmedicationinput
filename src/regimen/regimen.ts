@@ -1120,13 +1120,17 @@ function inheritSequentialPhases(
         !clause.prn?.enabled && prior.length === 1 && schedule && !hadRecurrence &&
         (shared?.count !== 1 || cadenceKeys.some(key => cadence[key] !== undefined)) &&
         (hasPhaseRecurrence(shared) || Boolean(shared?.activityTiming?.length));
-      const split = completeProjectedChoice && separateOffsets;
+      const replacedDays = completeProjectedChoice && prior.some(member => {
+        const projection = states[member].eventAlternativeProjection!;
+        return projection.replacementDays !== undefined && !sameSet(projection.replacementDays, projection.sourceDays);
+      });
+      const split = completeProjectedChoice && (separateOffsets || replacedDays);
       // A named omission can reduce inherited positions, never a count
       // explicitly supplied by the successor, including split options.
       const countedSuccessor = schedule?.frequency !== undefined || schedule?.frequencyMax !== undefined;
       // Only an explicit, resolved reference licenses splitting this successor.
       // A repeated event in the same option cannot be assigned two offsets.
-      if (split && (schedule?.timingReference !== "previous" || !sharedAnchors || !sharedCadence ||
+      if (split && (!canProject || schedule?.timingReference !== "previous" || !sharedAnchors || !sharedCadence ||
           !matchesSuccessorCadence || !sameAlternativeAnchorCount || !disjointPositions ||
           countedSuccessor && clause.clinicalAdjuncts?.conditionTarget?.localException ||
           !projectedDaily && successorFrequency === undefined && cadence.frequency !== undefined)) continue;
@@ -1359,7 +1363,10 @@ function expandSelectedAdjustments(
     replacement.productFormKey = current.productFormKey;
     replacement.relativeAdministrationInterval = current.relativeAdministrationInterval;
     replacement.relativePhaseStart = current.relativePhaseStart;
-    replacement.eventAlternativeProjection = projection;
+    const days = current.primaryClause.regimenAdjustment === "replace-target"
+      ? current.primaryClause.schedule?.dayOfWeek : undefined;
+    replacement.eventAlternativeProjection = days?.length
+      ? { ...projection, replacementDays: [...days] } : projection;
     replacement.primaryClause.sourceProjectionVerified = false;
     const origin = graphOrigins?.get(current);
     if (origin !== undefined) graphOrigins!.set(replacement, origin);
@@ -1576,6 +1583,22 @@ function expandSelectedAdjustments(
         Boolean(replacedClockValue && previous.some(state =>
           state.primaryClause.schedule?.timeOfDay?.some(clock => normalizeClock(clock) === replacedClockValue)));
       if (continuesPredecessor) {
+        if (replacedClockValue) {
+          const donors = previous.filter(state => state.primaryClause.schedule?.timeOfDay?.some(
+            clock => normalizeClock(clock) === replacedClockValue));
+          if (donors.length === 1) {
+            const donor = donors[0], alternatives = donor.primaryClause.schedule?.eventAlternatives;
+            // The named clock is concurrent with this actual selected choice.
+            // It keeps its unindexed role when its dose is replaced.
+            const projection = alternatives?.length ? {
+              source: donor.eventAlternativeSource ?? alternatives[0], alternativeCount: alternatives.length,
+              sourceDays: donor.primaryClause.schedule?.dayOfWeek
+            } : donor.eventAlternativeProjection?.alternativeIndex === undefined
+              ? donor.eventAlternativeProjection : undefined;
+            if (projection) states[adjustments[0]].eventAlternativeProjection = target.schedule?.dayOfWeek?.length
+              ? { ...projection, replacementDays: [...target.schedule.dayOfWeek] } : projection;
+          }
+        }
         for (const donorIndex of prior.members) {
           const donor = outputStates[donorIndex];
           const removedEvent = (matchesReplacementOffset(donor.primaryClause.schedule) ? replacedEvent : undefined) ??
@@ -1719,6 +1742,7 @@ function expandSelectedAdjustments(
     }
     if (pending?.size && prior) for (const index of members.slice()) {
       const current = outputStates[index];
+      const localCalendar = hasCalendarSelection(current.primaryClause.schedule);
       const positions = pending.get(current)?.(outputStates, outputSegments, prior.members, index);
       if (!positions) continue;
       // Reuse the branch identity and current event anchors only. Dose, duration,
@@ -1731,7 +1755,8 @@ function expandSelectedAdjustments(
         const donor = outputStates[member], anchor = retained ? retained[ordinal] : donor.primaryClause.schedule;
         if (!anchor) continue;
         const daughter = cloneProjectedReplacement(current, {
-          ...donor.eventAlternativeProjection!, sourceDays: schedule.dayOfWeek
+          ...donor.eventAlternativeProjection!, sourceDays: schedule.dayOfWeek,
+          ...(localCalendar ? { replacementDays: undefined } : {})
         });
         const local = daughter.primaryClause.schedule!;
         delete local.eventAlternatives;
@@ -1740,6 +1765,11 @@ function expandSelectedAdjustments(
         local.offset = anchor.offset;
         local.offsetMin = anchor.offsetMin;
         local.offsetMax = anchor.offsetMax;
+        if (!localCalendar) {
+          const projection = donor.eventAlternativeProjection!;
+          const days = projection.replacementDays ?? projection.sourceDays;
+          local.dayOfWeek = days && [...days];
+        }
         if (local.frequency !== undefined && local.period === 1 && local.periodUnit === FhirPeriodUnit.Day) {
           local.frequency = (local.when?.length ?? 0) + (local.timeOfDay?.length ?? 0);
           if (local.frequencyMax !== undefined) local.frequencyMax = local.frequency;

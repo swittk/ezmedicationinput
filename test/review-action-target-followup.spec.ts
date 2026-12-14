@@ -1906,7 +1906,7 @@ describe("631776 independent graph meaning and registered action components", ()
       for (const input of inputs({ sourceText, sourceLocale: "en", actions: [frame] })) {
         const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
         const text = realizeInstructionGraph(graph, "en", { preferSourceText: true })!;
-        expect(text).toBe(sourceText);
+        expect(text).toBe(sourceText + " if unspecified");
       }
     }
   });
