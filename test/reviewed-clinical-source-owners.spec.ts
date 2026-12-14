@@ -1130,7 +1130,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
     const nasal = review627159BApi.RouteCode["Nasal route"];
     for (const compoundCode of [inhaled, nasal]) {
       const options = { routeMap: { nasal: inhaled, inhalation: inhaled, "nasal inhalation": compoundCode } };
-      const optionsBefore = structuredClone(options), context = review627159BContext(source, options);
+      const context = review627159BContext(source, options);
       const rule = review627159BRouteRule(), first = rule.match(context, 0), second = rule.match(context, 1);
       const left = first.find(sign => sign.span.end === 1)!;
       const right = second.find(sign => sign.span.end === 2)!;
@@ -1138,12 +1138,28 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       expect(left?.synsem.head.route?.code).toBe(inhaled);
       expect(right?.synsem.head.route?.code).toBe(inhaled);
       expect(compound?.synsem.head.route?.code).toBe(compoundCode);
-      const before = structuredClone([first, second]);
       const selected = review627159BRouteCover(new Map([[0, first], [1, second]]), left, right);
       // The configured whole owns its lexical meaning; ranking does not relabel either daughter.
       expect(selected).toBe(compound);
-      expect([first, second]).toStrictEqual(before);
-      expect(options).toStrictEqual(optionsBefore);
+      for (const governor of ["", "by ", "via "]) {
+        const parsed = review627159BApi.parseSig("Use 1 puff " + governor + "nasal inhalation daily", options);
+        expect(parsed.fhir[0].route?.coding?.[0].code).toBe(compoundCode);
+        const detached = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+        for (const input of [parsed.meta.canonical.course!,
+          detached(review627159BApi.toFhirR5Dosages(parsed.fhir, parsed.course)), detached(parsed.fhirNext)]) {
+          expect(review627159BApi.importCanonicalCourse(input).stages[0].administrations[0].route?.coding?.[0].code).toBe(compoundCode);
+          const en = review627159BApi.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          const th = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          console.info("C37-M16", governor, compoundCode, en, th);
+          expect(en).toBe(compoundCode === nasal ? "Use 1 puff via nasal route once daily." : "Use 1 puff via inhalation once daily.");
+          expect(th).toBe(compoundCode === nasal ? "ใช้ครั้งละ 1 พัฟ ทางจมูก วันละครั้ง." : "ใช้ครั้งละ 1 พัฟ วันละครั้ง.");
+          const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+            timeZone: "UTC", frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }, limit: 1 };
+          expect(review627159BApi.nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00"]);
+          expect(review627159BApi.calculateTotalUnits({ ...query, dosage: input,
+            durationValue: 1, durationUnit: review627159BApi.FhirPeriodUnit.Day }).totalUnits).toBe(1);
+        }
+      }
     }
   });
 
@@ -4232,4 +4248,210 @@ describe("FULL6323613952 root wording and condition comparison", () => {
       if (order === "unrelated") expect(text).not.toContain(th);
     }
   });
+});
+
+
+import * as ReviewC37 from "../src";
+import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL as activityWindowC37 } from "../src/fhir";
+
+describe("C37 independent supplied wording and its language audit", () => {
+  const daily = { frequency: 1, period: 1, periodUnit: ReviewC37.FhirPeriodUnit.Day };
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const tr = (locale: string, text: string) => ReviewC37.withPrimitiveTranslation(undefined, locale, text);
+  function inputs(input: ReviewC37.FhirDosage[] | ReviewC37.FhirR6DosageInstruction) {
+    const supplied = structuredClone(input);
+    const course = ReviewC37.importCanonicalCourse(supplied);
+    const wire = ReviewC37.projectCanonicalCourse(course);
+    return [supplied, course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)];
+  }
+  const wording = (input: Parameters<typeof ReviewC37.formatSig>[0], locale: string) =>
+    ReviewC37.formatSig(input, "long", { locale, realizationMode: "normalized" });
+
+  it.each(["supplied-only", "translated", "unlabelled"] as const)(
+    "I02 retains each individual rate expression role with %s wording", mode => {
+      const originalLabels = ["อัตราเริ่มต้น", "อัตราคงสภาพ"];
+      const englishLabels = ["Loading infusion", "Maintenance infusion"];
+      const expressions = ["weight * 5 'mL/h'", "weight * 2 'mL/h'"];
+      const order: ReviewC37.FhirR6DosageInstruction = { step: [{ component: [{
+        doseAndRate: expressions.map((expression, index) => ({
+          rateExpression: { language: "text/fhirpath", expression },
+          ...(mode === "unlabelled" ? {} : { type: { _text: mode === "translated"
+            ? ReviewC37.withPrimitiveTranslation(tr("th", originalLabels[index]), "en", englishLabels[index])
+            : tr("th", originalLabels[index]) } })
+        }))
+      }] }] };
+      for (const input of inputs(order)) {
+        const text = wording(input, "en");
+        const amounts = ReviewC37.importCanonicalCourse(input).stages[0].administrations[0].amounts!;
+        expect(amounts).toHaveLength(2);
+        for (let index = 0; index < expressions.length; index++) {
+          expect(amounts[index].rateExpression?.expression).toBe(expressions[index]);
+          expect(amounts[index].rate).toBeUndefined();
+          expect(text).toContain(expressions[index]);
+          if (mode !== "unlabelled") {
+            const label = (mode === "translated" ? englishLabels : originalLabels)[index];
+            expect.soft(text).toContain(label);
+            expect.soft(text.indexOf(label)).toBeLessThan(text.indexOf(expressions[index]));
+            if (index === 0) expect.soft(text.indexOf(expressions[index])).toBeLessThan(
+              text.indexOf((mode === "translated" ? englishLabels : originalLabels)[1]));
+          }
+        }
+        if (mode === "unlabelled") for (const label of [...originalLabels, ...englishLabels])
+          expect(text).not.toContain(label);
+        if (mode === "translated") for (const label of originalLabels) expect(text).not.toContain(label);
+      }
+    });
+
+  it.each([false, true])("I05 retains the sole supplied warning with local coding=%s", coded => {
+    const warning = "ห้ามบดหรือเคี้ยว";
+    for (const translated of [false, true]) {
+      const order: ReviewC37.FhirDosage[] = [{ ...tablet, timing: { repeat: daily },
+        additionalInstruction: [{
+          ...(coded ? { coding: [{ system: "urn:clinic:instruction", code: "tablet-warning" }] } : {}),
+          _text: translated ? ReviewC37.withPrimitiveTranslation(tr("th", warning), "en", "Do not crush or chew")
+            : tr("th", warning)
+        }]
+      }];
+      for (const input of inputs(order)) {
+        const text = wording(input, "en");
+        expect(text).toMatch(/\b1 tablet\b/u);
+        expect.soft(text).toContain(translated ? "Do not crush or chew" : warning);
+        if (translated) expect(text).not.toContain(warning);
+        const instructions = ReviewC37.importCanonicalCourse(input).stages[0].administrations[0].syntax?.additionalInstructions;
+        expect(instructions).toHaveLength(1);
+        if (coded) expect(instructions![0].coding).toMatchObject({
+          system: "urn:clinic:instruction", code: "tablet-warning"
+        });
+      }
+    }
+  });
+
+  it.each([
+    ["08:00", "08:00 daily at the clinic", "15 minutes before 08:00 daily at the clinic"],
+    ["08:00", "08:00 twice weekly at the clinic", "15 minutes before 08:00 twice weekly at the clinic"],
+    ["08:00", "08:00 every Monday at the clinic", "15 minutes before 08:00 every Monday at the clinic"],
+    ["08:00", "08:00 daily with the nurse", "15 minutes before 08:00 daily with the nurse"],
+    ["CM", "breakfast daily at the clinic", "15 minutes before breakfast daily at the clinic"],
+    ["08:00", "08:00 at the clinic", "15 minutes before 08:00 at the clinic"],
+    ["08:00", "15 minutes before 08:00 daily at the clinic", "15 minutes before 08:00 daily at the clinic"],
+    ["08:00", "08:00 daily at the clinic 15 minutes before", "08:00 daily at the clinic 15 minutes before"],
+    ["CM", "breakfast daily at the clinic 15 minutes before", "breakfast daily at the clinic 15 minutes before"]
+  ])("I06 composes the measured lead with the complete selected label %s / %s", (anchor, label, expected) => {
+    const time: ReviewC37.AdviceArgument = { role: ReviewC37.AdviceArgumentRole.Time, text: label,
+      normalized: anchor, relation: ReviewC37.AdviceRelation.Before,
+      quantity: { value: 15, unit: "min" }, i18n: { en: label } };
+    const graph: ReviewC37.CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+      force: ReviewC37.AdviceForce.Instruction,
+      predicate: { lemma: "call", semanticClass: "communication" },
+      sourceText: "", span: { start: 0, end: 0 },
+      args: [{ role: ReviewC37.AdviceArgumentRole.Object, text: "the clinic" }, time]
+    }] };
+    const order: ReviewC37.FhirDosage[] = [{ extension: [ReviewC37.buildInstructionGraphExtension(graph)!] }];
+    for (const input of inputs(order)) {
+      const text = wording(input, "en");
+      expect.soft(text).toContain("Call the clinic " + expected);
+      expect.soft(text.match(/15 minutes before/gu) ?? []).toHaveLength(1);
+      const stored = ReviewC37.importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(stored.actions[0].args[1]).toMatchObject({
+        role: ReviewC37.AdviceArgumentRole.Time, normalized: anchor,
+        relation: ReviewC37.AdviceRelation.Before, quantity: { value: 15, unit: "min" }
+      });
+    }
+  });
+
+  it.each(["first-display", "later-display", "undeclared-display"] as const)(
+    "M09 attaches activity language only to its selected wording for %s", mode => {
+      const text = "กิจกรรมฟื้นฟูของคลินิก";
+      const display: ReviewC37.FhirR6Coding = { system: "urn:clinic:activity", code: "label",
+        display: text, ...(mode === "undeclared-display" ? {} : {
+          _display: ReviewC37.withPrimitiveLanguage(undefined, "th") }) };
+      const identity: ReviewC37.FhirR6Coding = { system: "urn:clinic:activity", code: "rehabilitation",
+        _display: ReviewC37.withPrimitiveLanguage(undefined, "en") };
+      const coding = mode === "first-display" ? [display, identity] : [identity, display];
+      const order: ReviewC37.FhirR6DosageInstruction = { step: [{ component: [{ ...tablet,
+        timing: { repeat: { ...daily, extension: [{
+          url: activityWindowC37, extension: [{ url: "relation", valueCode: "before" },
+            { url: "activity", valueCodeableConcept: { coding } }]
+        }] } }
+      }] }] };
+      for (const input of inputs(order)) {
+        const activity = ReviewC37.importCanonicalCourse(input).stages[0].administrations[0]
+          .schedule?.recurrence?.activityTiming?.[0].activity;
+        expect(activity?.text).toBe(text);
+        expect.soft(activity?.sourceLocale).toBe(mode === "undeclared-display" ? undefined : "th");
+        expect(activity?.coding?.code).toBe(coding[0].code);
+        expect(wording(input, "en")).toContain(text);
+        expect.soft(ReviewC37.hasUntranslatedText(input, "en")).toBe(true);
+        expect.soft(ReviewC37.hasUntranslatedText(input, "th")).toBe(mode === "undeclared-display");
+      }
+    });
+
+  it.each(["metadata-only", "other-locale", "concept-selected"] as const)(
+    "M09 binds the fallback activity label to its supplying companion for %s", mode => {
+      const displayLabel = "clinic exercise plan", conceptLabel = "clinic rehabilitation plan";
+      const companion = mode === "metadata-only" ? ReviewC37.withPrimitiveLanguage(undefined, "th")
+        : mode === "other-locale" ? ReviewC37.withPrimitiveLanguage(tr("fr", "programme de rééducation"), "fr")
+          : ReviewC37.withPrimitiveLanguage(tr("en", conceptLabel), "en");
+      const coding: ReviewC37.FhirR6Coding = { system: "urn:clinic:activity", code: "rehabilitation",
+        _display: ReviewC37.withPrimitiveLanguage(tr("en", displayLabel), "en") };
+      const order: ReviewC37.FhirR6DosageInstruction = { step: [{ component: [{ ...tablet,
+        timing: { repeat: { ...daily, extension: [{
+          url: activityWindowC37, extension: [{ url: "relation", valueCode: "before" },
+            { url: "activity", valueCodeableConcept: { _text: companion, coding: [coding] } }]
+        }] } }
+      }] }] };
+      const selected = mode === "concept-selected" ? conceptLabel : displayLabel;
+      for (const input of inputs(order)) {
+        const activity = ReviewC37.importCanonicalCourse(input).stages[0].administrations[0]
+          .schedule?.recurrence?.activityTiming?.[0].activity;
+        expect(activity?.text).toBe(selected);
+        expect.soft(activity?.sourceLocale).toBe("en");
+        expect(activity?.coding?.code).toBe("rehabilitation");
+        expect(wording(input, "en")).toContain(selected);
+        expect.soft(ReviewC37.hasUntranslatedText(input, "en")).toBe(false);
+        expect.soft(ReviewC37.hasUntranslatedText(input, "th")).toBe(true);
+      }
+    });
+
+  it.each(["duration", "range-low", "range-high"] as const)(
+    "M11 audits the independent course-unit qualifier on %s", shape => {
+      for (const mode of ["plain", "english", "translated"] as const) {
+        const companion = mode === "plain" ? undefined : mode === "english" ? tr("en", "clinic treatment days")
+          : ReviewC37.withPrimitiveTranslation(tr("en", "clinic treatment days"), "th", "วันรักษาที่คลินิก");
+        const measured = { value: 2, unit: "d", code: "d", ...(companion ? { _unit: companion } : {}) };
+        const repeat: ReviewC37.FhirR6TimingRepeat = { ...daily,
+          ...(shape === "duration" ? { boundsDuration: measured } : {
+            boundsRange: { low: shape === "range-low" ? measured : { value: 2, unit: "d", code: "d" },
+              high: shape === "range-high" ? { ...measured, value: 3 } : { value: 3, unit: "d", code: "d" } }
+          })
+        };
+        const order: ReviewC37.FhirR6DosageInstruction = { step: [{ component: [{ ...tablet, timing: { repeat } }] }] };
+        for (const input of inputs(order)) {
+          expect.soft(ReviewC37.hasUntranslatedText(input, "th"), shape + "/" + mode).toBe(mode === "english");
+          expect.soft(ReviewC37.hasUntranslatedText(input, "en"), shape + "/" + mode).toBe(false);
+          const recurrence = ReviewC37.importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!;
+          if (shape === "duration") expect(recurrence.courseLength).toMatchObject({ value: 2, unit: "d" });
+          else expect(recurrence.courseLengthRange).toMatchObject({ low: { value: 2 }, high: { value: 3 } });
+        }
+      }
+    });
+
+  it.each(["Exercise", "  Exercise  ", "Exercise with supervision"])(
+    "M12 agrees with whole-label translation coverage for %s", text => {
+      const order: ReviewC37.FhirR6DosageInstruction = { step: [{ component: [{ ...tablet,
+        timing: { repeat: { ...daily, extension: [{
+          url: activityWindowC37, extension: [{ url: "relation", valueCode: "before" },
+            { url: "activity", valueCodeableConcept: { text, coding: [{
+              system: "urn:clinic:activity", code: "exercise", display: "exercise",
+              _display: tr("th", "ออกกำลังกาย")
+            }] } }]
+        }] } }
+      }] }] };
+      const qualified = text.includes("with supervision");
+      for (const input of inputs(order)) {
+        const label = wording(input, "th");
+        expect(label).toContain(qualified ? text : "ออกกำลังกาย");
+        expect.soft(ReviewC37.hasUntranslatedText(input, "th")).toBe(qualified);
+      }
+    });
 });

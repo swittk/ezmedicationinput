@@ -3922,8 +3922,14 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
           expect(text.split(prefix + clinic[2])).toHaveLength(2);
         }
         for (const [slot, hour] of [["early", "10"], ["late", "16"]]) {
-          expect(nextDueDoses(input, { ...query, alternativeChoices: { plan: "clinic", slot } }))
-            .toEqual(Array(2).fill("2027-01-01T" + hour + ":00:00+00:00"));
+          const at = "2027-01-01T" + hour + ":00:00+00:00";
+          const due = nextDueDosesDetailed(input, { ...query, alternativeChoices: { plan: "clinic", slot } });
+          expect(due).toHaveLength(2);
+          expect(due.map(item => [item.time, item.administration.choice?.groupId,
+            item.administration.choice?.branchId, item.administration.choice?.nested?.groupId,
+            item.administration.choice?.nested?.branchId])).toEqual(expect.arrayContaining([
+            [at, "slot", slot, undefined, undefined], [at, "plan", "clinic", "slot", slot]
+          ]));
           expect(nextDueDoses(input, { ...query, alternativeChoices: { plan: "standard", slot } }))
             .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T" + hour + ":00:00+00:00"]);
         }
@@ -4345,6 +4351,8 @@ describe("Independent label coverage across imported orders", () => {
     const seen: string[] = [];
     const view = formatSig(order, "long", { ...english, i18n: { locale: "en-GB", inherit: "en",
       formatLong: ({ clause, defaultText }) => {
+        expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
+        expect(defaultText).toMatch(/\b1 tablet\b/u);
         seen.push(defaultText);
         return clause.patientInstruction ?? "missing";
       }
@@ -4976,6 +4984,7 @@ describe("C35 independent Time, warning and primitive wording", () => {
         for (const realizationMode of ["normalized", "roundtrip"] as const) {
           const text = ReviewC35.formatSig(input, "long", { locale: "th", realizationMode });
           expect.soft(text, label).toMatch(/15\s*นาที/u);
+          expect.soft(text, label).toMatch(/15\s*นาที\s*ก่อน\s*08:00/u);
           expect.soft(text.match(/15\s*นาที/gu) ?? [], label).toHaveLength(1);
           expect.soft(text).toContain("08:00");
           if (label.includes("วันจันทร์")) expect.soft(text).toContain("วันจันทร์");
@@ -4993,6 +5002,7 @@ describe("C35 independent Time, warning and primitive wording", () => {
         const text = ReviewC35.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         if (label.endsWith("ทุกวัน")) {
           expect.soft(text).toMatch(/15\s*นาที/u);
+          expect.soft(text).toMatch(/15\s*นาที\s*ก่อน\s*08:00/u);
           expect.soft(text).toContain("ทุกวัน");
           expect.soft(text).not.toContain("every day");
         } else expect.soft(text).toContain(source);

@@ -3688,6 +3688,13 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
         for (const input of views(parsed)) {
           expect(nextDueDoses(input, { ...temporalQuery, limit: 2 }).map(time => time.slice(8, 16)))
             .toEqual(["01T" + first, "02T" + first]);
+          if (tail === "once daily before breakfast and dinner") {
+            const afterBreakfast = { ...temporalQuery, from: "2027-01-01T12:00:00Z", limit: 1,
+              eventClock: { ACM: "07:30", ACV: "17:30" } };
+            expect(nextDueDoses(input, afterBreakfast)).toEqual(["2027-01-01T17:30:00+00:00"]);
+            expect(nextDueDoses(input, { ...afterBreakfast, priorDoseTimes: ["2027-01-01T07:30:00+00:00"] }))
+              .toEqual(["2027-01-02T07:30:00+00:00"]);
+          }
           expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/as needed(?! for)/i);
         }
       }

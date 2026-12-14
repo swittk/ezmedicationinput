@@ -1,3 +1,4 @@
+import type { FhirCoding } from "./types";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
@@ -3988,8 +3989,18 @@ function inlineConditionRelationCoversArgument(
   relation: CanonicalInstructionRelation, argument: AdviceArgument, kind: AdviceRelation | undefined
 ): boolean {
   if (kind === undefined || relation.kind !== kind) return false;
-  if (relation.text?.trim()) return conditionRelationBody(relation.text, kind) === argument.text.trim();
   const condition = relation.condition;
+  if (condition && !("operator" in condition)) {
+    const inline = [argument.coding, ...(argument.codings ?? [])].filter((coding): coding is FhirCoding => Boolean(coding?.code));
+    const selected = [condition.coding, ...(condition.codings ?? [])].filter((coding): coding is FhirCoding => Boolean(coding?.code));
+    // Equal wording cannot substitute one independently coded finding for another.
+    // Wording without competing typed identities keeps its established fallback.
+    const same = (left: FhirCoding, right: FhirCoding) => codingEquivalent(left, right) &&
+      (!left.version || !right.version || left.version === right.version);
+    if (inline.length && selected.length && (!inline.every(code => selected.some(other => same(code, other))) ||
+        !selected.every(code => inline.some(other => same(code, other))))) return false;
+  }
+  if (relation.text?.trim()) return conditionRelationBody(relation.text, kind) === argument.text.trim();
   return argument.role === AdviceArgumentRole.Condition && condition !== undefined &&
     // The selected edge can add an aspect to that same finding.
     !("operator" in condition) && !condition.measurement &&
@@ -4245,9 +4256,9 @@ function coveredConditionSupplement(
   const timing = relation.conditionTiming;
   const selected = relation.condition;
   if (selected && ("operator" in selected
-      ? instructionConditionHasAspect(selected) && !instructionConditionHasMeasurement(selected) &&
+      ? instructionConditionHasAspect(selected) &&
         (!body || !compoundGuardCoverage(selected, body, wordingLocale).aspects)
-      : selected.aspect && !selected.measurement && (!body || !conditionBodyHasAspect(body, selected.aspect, wordingLocale)))) {
+      : selected.aspect && (!body || !conditionBodyHasAspect(body, selected.aspect, wordingLocale)))) {
     // Replay owns the supplied action. Its source span alone cannot cover
     // persistence or deterioration asserted independently on the finding.
     const condition = "operator" in selected ? { ...selected, text: undefined } : selected;
@@ -4317,11 +4328,15 @@ function coveredConditionSupplement(
       const coverage = body && compoundGuardCoverage(condition, body, wordingLocale, false, true);
       if (!coverage || !coverage.wording || !coverage.aspects)
         measured = realizeCodedCondition(condition, targetLocale);
-    } else if (!body || !measurementConditionWordingCovered(condition, wordingLocale, body))
-      measured = measurementTextTranslation(condition, targetLocale)
-        ? realizeCodedCondition(condition, targetLocale)
-        : uncoveredGuardMeasurement(getInstructionActionLocaleAdapter(targetLocale),
-          condition.measurement!, condition.normalized);
+    } else {
+      const comparisonBody = body && condition.aspect === "persists"
+        ? getInstructionActionLocaleAdapter(wordingLocale).parseConditionPersistence(body).body : body;
+      if (!comparisonBody || !measurementConditionWordingCovered(condition, wordingLocale, comparisonBody))
+        measured = measurementTextTranslation(condition, targetLocale)
+          ? realizeCodedCondition(condition, targetLocale)
+          : uncoveredGuardMeasurement(getInstructionActionLocaleAdapter(targetLocale),
+            condition.measurement!, condition.normalized);
+    }
   }
   const comparison = measured && measured !== body ? "(" + measured + ")" : undefined;
   const time = needsTiming ? realizeConditionTiming(needsTiming, targetLocale) : undefined;

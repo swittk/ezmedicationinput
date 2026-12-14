@@ -5466,7 +5466,8 @@ function referenceClocksAt(
     (args ??= []).push({
       // Only lexical clock tokens are in this range. Retain punctuation
       // owned by a registered suffix so its text still proves the clock.
-      role: AdviceArgumentRole.Time, text: sourceFor(parts, clockStart, end, input), normalized: clock.value,
+      role: AdviceArgumentRole.Time, text: sourceFor(parts, measured ? next : clockStart, end, input),
+      normalized: clock.value,
       relation, span: rangeFor(parts, measured ? next : bounds.start, extent, offset),
       ...(initialMeasure ? { quantity: { ...initialMeasure } } : {})
     });

@@ -33,6 +33,7 @@ import {
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
   EVENT_PREPOSITIONS,
+  MEAL_RELATION_BY_TOKEN,
   INSTRUCTION_START_WORDS,
   MAXIMUM_COUNT_LEAD_TOKENS,
   PRN_BREAKING_COORDINATORS,
@@ -1036,7 +1037,9 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       }
       // Keep a preposition with its complete administration event. Only
       // a selected indication spanning that event can take precedence.
-      if (reasonTokens.length && cursor >= selectedReasonEnd && EVENT_PREPOSITIONS.has(normalizeTokenLower(candidate))) {
+      if (reasonTokens.length && cursor >= selectedReasonEnd &&
+          (EVENT_PREPOSITIONS.has(normalizeTokenLower(candidate)) ||
+            MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(candidate)))) {
         const event = eventTimingPhraseRule().match(context, cursor).find(sign =>
           sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure");
         if (event) {

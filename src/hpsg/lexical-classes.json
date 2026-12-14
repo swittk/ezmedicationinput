@@ -25,7 +25,7 @@
     "cycles",
     "รอบ"
   ],
-  "measurementUnitAliases": { "มม.ปรอท": "mmHg", "mm[Hg]": "mmHg", "mmhg": "mmHg" },
+  "measurementUnitAliases": { "มม.ปรอท": "mmHg", "mm[Hg]": "mmHg", "mmhg": "mmHg", "Cel": "Cel", "°C": "Cel" },
   "measurementNameAliases": {
     "systolic blood pressure": "sbp",
     "systolic bp": "sbp",
@@ -263,7 +263,7 @@
     "via",
     "do"
   ],
-  "routeGovernors": ["via"],
+  "routeGovernors": ["via", "by"],
   "routeSitePrepositions": [
     "per"
   ],

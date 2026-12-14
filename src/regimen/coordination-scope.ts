@@ -1812,6 +1812,21 @@ export function sharePartitionedAdministrationAllowance(
   delete daughter.count; delete daughter.countMax;
 }
 
+/** A copied target retains the donor's source coordinates inside the
+ * recipient segment until the ordinary final projection rebases that segment. */
+function conditionTargetInSegment(
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
+  delta: number
+): typeof target {
+  return {
+    ...target,
+    ...(target.sourceActionRanges ? { sourceActionRanges: target.sourceActionRanges.map(range => ({
+      ...range, start: range.start + delta, end: range.end + delta
+    })) } : {}),
+    ...(target.members ? { members: target.members.map(member => conditionTargetInSegment(member, delta)) } : {})
+  };
+}
+
 function partitionConditionTargetStates(
   states: ParserState[], segments: HpsgSigSegment[], plan: BoundaryPlan,
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>,
@@ -1852,7 +1867,7 @@ function partitionConditionTargetStates(
             const clinical = state.primaryClause.clinicalAdjuncts ??
               (state.primaryClause.clinicalAdjuncts = {});
             clinical.conditionTarget = {
-              ...sourceTarget,
+              ...conditionTargetInSegment(sourceTarget, segments[donorIndex].start - segments[index].start),
               condition: sourceTarget.condition ?? donorClinical?.condition,
               allocationUnresolved: true
             };

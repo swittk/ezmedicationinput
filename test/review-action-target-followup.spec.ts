@@ -4305,8 +4305,9 @@ describe("Selected clinical wording and temporal complements", () => {
   it("keeps both independent meal limits when the coordinator is additive", () => {
     const [action] = parseInstructionActions("Reinsert the ring after breakfast and after dinner");
     expect(action.args.find(argument => argument.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
-    expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Time).map(time => time.text))
-      .toEqual(["breakfast", "dinner"]);
+    expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Time)
+      .map(time => [time.text, time.relation]))
+      .toEqual([["breakfast", AdviceRelation.After], ["dinner", AdviceRelation.After]]);
   });
   it("recognizes a supplied Celsius comparison without inventing a second threshold", () => {
     const wording = "temperature greater than 38 Cel";
@@ -4323,4 +4324,239 @@ describe("Selected clinical wording and temporal complements", () => {
       expect(hasUntranslatedText(input, "en")).toBe(false);
     }
   });
+});
+
+import { getDosageCondition as c37Condition, DOSAGE_CONDITION_R6_LOGIC_URL as c37Logic } from "../src/dosage-course";
+import { coversClockWindows as c37CoversClockWindows } from "../src/instruction-graph-ownership";
+import { measurementUnitIdentity as c37UnitIdentity } from "../src/medication-condition";
+
+describe("C37 selected clinical identity and source wording", () => {
+  const A = AdviceArgumentRole, R = AdviceRelation;
+  const label = (input: Parameters<typeof formatSig>[0], locale = "en") =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+  function inputs(graph: CanonicalInstructionGraph, direct?: string, translated = false) {
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!],
+      ...(direct ? { additionalInstruction: [{ text: direct,
+        ...(translated ? { _text: withPrimitiveTranslation(undefined, "en", direct) } : {}) }] } : {}) };
+    return [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([row]))];
+  }
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }, limit: 1 };
+  const call = (sourceText = ""): AdviceFrame => ({
+    force: AdviceForce.Instruction, sourceText, span: { start: 0, end: sourceText.length },
+    predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+    args: [{ role: A.Object, text: "the clinic", i18n: { th: "คลินิก" } }]
+  });
+  it.each([[true, false], [true, true], [false, false]] as const)(
+    "I07 keeps coded eye triggers distinct when different=%s translated=%s", (different, translated) => {
+    const coding = (side: string) => ({ system: "urn:clinic:findings", code: side + "-eye-pain" });
+    const inline = { role: A.Condition, relation: R.If, text: "eye pain", coding: coding("right"),
+      i18n: { en: "right eye pain", th: "ปวดตาขวา" } };
+    const condition = { role: A.Condition, text: "eye pain", coding: {
+      ...coding(different ? "left" : "right"), display: different ? "left eye pain" : "right eye pain",
+      _display: withPrimitiveTranslation(undefined, "th", different ? "ปวดตาซ้าย" : "ปวดตาขวา")
+    }, ...(translated ? { i18n: { en: "left eye pain", th: "ปวดตาซ้าย" } } : {}) };
+    const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "",
+      actions: [{ force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+        sourceText: "Do not drive", span: { start: 0, end: 12 },
+        predicate: { lemma: "drive", display: "Drive", semanticClass: "activity" }, args: [inline] }],
+      relations: [{ kind: R.If, text: "If eye pain", toActionIndex: 0, condition }] };
+    for (const input of inputs(graph)) {
+      const en = label(input), th = label(input, "th");
+      console.info("C37-I07", different, en, th);
+      expect(en).toContain("right eye pain");
+      expect(th).toContain("ปวดตาขวา");
+      if (different && translated) {
+        expect(en).toContain("If eye pain");
+        expect(th).toContain("ปวดตาซ้าย");
+      } else if (different) {
+        // The independent edge retains its authored text and Coding. The
+        // right-eye translation cannot label the distinct left-eye finding.
+        expect(en).toContain("If eye pain");
+        expect(th).toContain("ถ้าeye pain");
+        expect(en.match(/eye pain/g)).toHaveLength(2);
+      }
+      expect(en.match(/right eye pain/g)).toHaveLength(1);
+      expect(th.match(/ปวดตาขวา/g)).toHaveLength(1);
+      const saved = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(saved.actions[0].args[0].coding?.code).toBe("right-eye-pain");
+      expect(saved.relations![0].condition).toMatchObject({ coding: coding(different ? "left" : "right") });
+    }
+  });
+  it.each([
+    ["SBP < 90 mmHg", false], ["SBP stays below 90 mmHg", false],
+    ["SBP < 90 mmHg", true], ["SBP stays below 90 mmHg", true]
+  ] as const)("I08 keeps persistence beside the direct comparison %s translated=%s", (body, translated) => {
+    const head = "Call the clinic", source = head + " if " + body;
+    const condition = { role: A.Condition, text: "SBP < 90 mmHg", aspect: "persists" as const,
+      measurement: { kind: "measurement", name: "SBP", operation: "lt", value: 90, unit: "mmHg",
+        text: "SBP < 90 mmHg" } as const };
+    const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: source, actions: [call(source)],
+      relations: [{ kind: R.If, text: "if " + body, toActionIndex: 0,
+        span: { start: head.length + 1, end: source.length }, condition }] };
+    for (const input of inputs(graph, source, translated)) {
+      const en = label(input), th = label(input, "th");
+      console.info("C37-I08", body, en, th);
+      expect(en).toContain(source);
+      expect(en.match(/\b(?:persists|stays)\b/gi)).toHaveLength(1);
+      if (body.includes("stays")) {
+        expect(en.match(/90/g)).toHaveLength(1);
+        expect(en).toBe(source + ".");
+      }
+      expect(th).toMatch(/ต่อเนื่อง|ยัง|persists|stays/);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.relations![0].condition)
+        .toMatchObject({ aspect: "persists", measurement: { value: 90, unit: "mmHg", operation: "lt" } });
+    }
+  });
+  it("M01 recognizes Celsius aliases without changing the supplied threshold", () => {
+    expect(c37UnitIdentity("Cel")).toBe(c37UnitIdentity("°C"));
+    expect(c37UnitIdentity("Cel")).not.toBe(c37UnitIdentity("°F"));
+    const wording = "temperature below 38 °C";
+    const condition = { role: A.Condition, text: wording, measurement: {
+      kind: "measurement", name: "temperature", operation: "lt", value: 38, unit: "Cel", text: wording
+    } as const, i18n: { en: wording } };
+    expect(coversReading(condition, "en", wording)).toBe(true);
+    expect(coversReading(condition, "en", "temperature below 38 °F")).toBe(false);
+    for (const input of inputs({ sourceLocale: "en", sourceText: "", actions: [call()],
+      relations: [{ kind: R.If, toActionIndex: 0, condition }] })) {
+      expect(label(input)).toContain(wording);
+      expect(label(input).match(/38/g)).toHaveLength(1);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.relations![0].condition)
+        .toMatchObject({ measurement: { value: 38, unit: "Cel" } });
+    }
+  });
+  it.each([60, 90])("M06 compares the wording against an authored %s minute lead", minutes => {
+    const text = "1 hour before 8 am or after 8 pm";
+    const options: NonNullable<AdviceFrame["args"][number]["clockAlternatives"]> = [
+      { relation: R.Before, time: "08:00:00", quantity: { value: minutes, unit: "min" } },
+      { relation: R.After, time: "20:00:00" }];
+    expect(c37CoversClockWindows(text, options, "en")).toBe(minutes === 60);
+    expect(c37CoversClockWindows(text, [{ ...options[0], quantity: { value: minutes, unit: "min", comparator: "~" } },
+      options[1]], "en")).toBe(false);
+    for (const input of inputs({ sourceLocale: "en", sourceText: "", actions: [{
+      force: AdviceForce.Instruction, predicate: { lemma: "reinsert", display: "Reinsert", semanticClass: "manipulate" },
+      sourceText: "", span: { start: 0, end: 0 }, args: [
+        { role: A.Object, text: "the ring", i18n: { th: "วงแหวน" } },
+        { role: A.Time, text, clockAlternatives: options }
+      ] }] })) {
+      const en = label(input); console.info("C37-M06", minutes, en, label(input, "th"));
+      if (minutes === 60) expect(en).toBe("Reinsert the ring " + text + ".");
+      else expect(en).toContain("90 minutes");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args[1].clockAlternatives![0].quantity)
+        .toEqual({ value: minutes, unit: "min" });
+    }
+  });
+  it.each(["absent", "matching", "conflicting", "opposite", "ambiguous"])("M08 retains an unlabelled local finding only when supported: %s", mode => {
+    const name = "neuropathic pain", finding = { system: "urn:clinic:findings", code: "neuropathic-pain" };
+    const component: NonNullable<Parameters<typeof c37Condition>[0]> = {
+      condition: [{ code: { coding: [{ system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" }] },
+        details: { coding: [finding, ...(mode === "ambiguous" ? [{ system: "urn:clinic:findings", code: "nausea" }] : [])],
+          ...(mode === "matching" ? { text: name } : mode === "conflicting" ? { text: "nausea" } : {}) },
+        operation: "eq", valueBoolean: true,
+        extension: [{ url: c37Logic, extension: [{ url: "predicate", extension: [
+          { url: "kind", valueCode: "state" }, { url: "name", valueString: name },
+          { url: "text", valueString: name }, { url: "expected", valueBoolean: mode !== "opposite" }
+        ] }] }] }]
+    };
+    const predicate = c37Condition(component);
+    console.info("C37-M08", mode, predicate);
+    expect(predicate).toMatchObject({ kind: "state", name, expected: mode !== "opposite" });
+    if (mode === "absent" || mode === "matching") expect(predicate).toMatchObject({ finding });
+    else expect(predicate?.kind === "state" ? predicate.finding : undefined).toBeUndefined();
+    if (mode !== "absent") return;
+    const wire = { step: [{ component: [{ ...component,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } }] }] };
+    for (const input of [wire, fresh(toFhirR5Dosages(wire)), importCanonicalCourse(wire)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ finding });
+      expect(label(input)).toContain(name);
+      expect(evaluateMedicationCondition(member.predicate!, { [name]: true })).toBe(true);
+      expect(evaluateMedicationCondition(member.predicate!, { [name]: false })).toBe(false);
+    }
+  });
+  it.each([true, false])("M02 retains the full trailing offset with a qualified meal=%s", qualified => {
+    const nominal = "breakfast with milk";
+    const tail = "before " + (qualified ? nominal : "breakfast") + " and dinner 30 minutes";
+    const parsed = parseSig("Take 1 tablet every day " + tail, qualified ? {
+      instructionConceptMap: { [nominal]: { code: "qualified-meal", display: nominal, role: A.MealState } }
+    } : undefined);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      console.info("C37-M02", qualified, member.schedule, label(input), label(input, "th"));
+      expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (qualified) {
+        expect(label(input).toLowerCase()).toContain(tail);
+        expect(label(input, "th")).toContain(tail);
+        expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
+      } else {
+        expect(nextDueDoses(input, { ...query, eventClock: { CM: "08:00", CV: "18:00" }, limit: 2 })
+          .map(value => value.slice(11, 16))).toEqual(["07:30", "17:30"]);
+        expect(calculateTotalUnits({ ...query, dosage: input, eventClock: { CM: "08:00", CV: "18:00" },
+          durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      }
+    }
+  });
+  it.each([true, false])("M03 selects the complete registered indication=%s before a meal event", registered => {
+    const text = "pain after meals";
+    const parsed = parseSig("Take 1 tablet as needed for " + text, registered ? {
+      prnReasonMap: { [text]: { text, coding: { system: "urn:clinic:findings", code: "post-meal-pain", display: text } } }
+    } : undefined);
+    console.info("C37-M03", registered, parsed.meta.canonical.clauses[0].prn, parsed.meta.canonical.clauses[0].schedule);
+    expect(parsed.meta.canonical.clauses[0].prn?.reason?.text).toBe(registered ? text : "pain");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.asNeeded).toBe(true);
+      if (registered) {
+        expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(label(input)).toContain("as needed for pain after meals");
+      } else expect(member.schedule?.recurrence?.anchors).toContain("PC");
+    }
+  });
+  it.each(["approximately half of a 5 mg tablet", "approximately half a 5 mg tablet", "half of a 5 mg tablet"])(
+    "M04 keeps the counted presentation and comparator in %s", dose => {
+      const parsed = parseSig("Take " + dose + " daily");
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const quantity = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0]?.quantity;
+        console.info("C37-M04", dose, quantity, label(input), label(input, "th"));
+        expect(quantity).toMatchObject({ value: 0.5, unit: "tab" });
+        expect(quantity?.comparator).toBe(dose.startsWith("approximately") ? "~" : undefined);
+        expect(label(input)).toContain("0.5");
+      }
+    });
+  it.each([true, false])("M05 keeps the selected source extent of a later measured clock=%s", measured => {
+    const source = "Gargle 5 mL for 30 seconds twice daily before 8 am and " +
+      (measured ? "15 minutes " : "") + "before 8 pm";
+    const action = parseInstructionActions(source)[0];
+    const times = action.args.filter(argument => argument.role === A.Time);
+    console.info("C37-M05", measured, times);
+    expect(times[times.length - 1]).toMatchObject({ text: measured ? "15 minutes before 8 pm" : "8 pm",
+      normalized: "20:00:00", relation: R.Before });
+    if (measured) expect(times[times.length - 1].quantity).toMatchObject({ value: 15, unit: "min" });
+    for (const input of inputs({ sourceLocale: "en", sourceText: source, actions: [action] })) {
+      const saved = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+      expect(saved.args.filter(argument => argument.role === A.Time).slice(-1)[0].text)
+        .toBe(measured ? "15 minutes before 8 pm" : "8 pm");
+    }
+  });
+  it.each(["Take 1 tablet by mouth daily.", "Apply 1 g by gentle massage daily."])(
+    "M16 retains the ordinary stock route or independent manner: %s", source => {
+      const parsed = parseSig(source);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0], en = label(input), th = label(input, "th");
+        console.info("C37-M16-control", source, member.route, en, th);
+        if (source.startsWith("Take")) {
+          expect(member.route?.coding?.[0].code).toBe("26643006");
+          expect(en).toMatch(/orally|by mouth/);
+        } else {
+          expect(en).toContain("gentle");
+          expect(en).toContain("massage");
+          expect(member.route?.coding?.[0].code).not.toBe("46713006");
+          expect(member.route?.coding?.[0].code).not.toBe("447694001");
+        }
+        expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1,
+          durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+      }
+    });
+
 });

@@ -164,7 +164,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
       suppliedTranslation(locale, coding?._display, coding?.i18n) &&
         (kind !== "prn" || prnReasonCodingCoversText({ text, coding }, prnWhole))) return false;
   // A display translation belongs to the complete display, never to an added qualifier.
-  if (displaySelected && (!text || text === coding?.display) &&
+  if (displaySelected && (kind === "activity" ? codingDisplayCoversWording(text, coding) : !text || text === coding?.display) &&
       suppliedTranslation(locale, coding?._display, coding?.i18n)) return false;
   return Boolean(text || coding?.display?.trim() || kind === "route" && complete ||
     missingCompanionWording(value._text, locale) || missingCompanionWording(coding?._display, locale));
@@ -732,7 +732,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedPeriodQualifier(repeat.endOffset, locale))) return true;
   const length = repeat?.courseLength ?? a.anchoredLength?.quantity;
   const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
-  if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedCourseUnit(range?.high, locale)) return true;
+  if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedPeriodQualifier(length ?? range?.low, locale) ||
+      untranslatedCourseUnit(range?.high, locale) || untranslatedPeriodQualifier(range?.high, locale)) return true;
   const occurrenceDuration = repeat?.occurrenceDurationRange;
   if (untranslatedVerbatimMeasure(occurrenceDuration?.low, locale) ||
       untranslatedVerbatimMeasure(occurrenceDuration?.high, locale)) return true;

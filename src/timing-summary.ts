@@ -15,26 +15,20 @@ function civilClockPosition(time: string): number {
   return ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds;
 }
 
+export type DailyPositionConflict = "clocks" | "events" | "mixed";
+
 /** A clock may qualify an event or resolve to the same civil position.
  * A PRN ceiling or event list need not use every opportunity. */
 export function dailyClockConflict(
   member: CanonicalAdministration | undefined, resolveEvent?: DailyEventClock
-): string | undefined {
-  if (!member || member.asNeeded) return undefined;
-  const excess = excessDailyPositions(member, resolveEvent);
-  if (excess === "clocks")
-    return "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.";
-  if (excess === "mixed")
-    return "Unresolved schedule (frequency-clock-count-conflict). More independent clocks and events than prescribed daily doses. Confirm the times and events before execution.";
-  if (excess === "events")
-    return "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.";
-  return undefined;
+): DailyPositionConflict | undefined {
+  return !member || member.asNeeded ? undefined : excessDailyPositions(member, resolveEvent);
 }
 
-function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: DailyEventClock): "clocks" | "events" | "mixed" | undefined {
+function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: DailyEventClock): DailyPositionConflict | undefined {
   const timing = member.schedule, repeat = timing?.recurrence;
   if (!repeat?.frequency || (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) <= repeat.frequency ||
-      repeat.period !== 1 || repeat.periodUnit !== "d" ||
+      (repeat.period ?? 1) !== 1 || repeat.periodUnit !== "d" ||
       repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
       timing?.explicitEvents?.length) return undefined;

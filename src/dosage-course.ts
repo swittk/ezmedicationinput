@@ -910,6 +910,7 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     problem = definition?.text ?? definition?.coding?.display;
     if (problem !== undefined) break;
   }
+  const findingLabel = problem;
   problem ??= value.code?.text;
   // Exact measurement names/displays and an authored observation coding label
   // identify the observation before details such as posture. A generic or
@@ -951,7 +952,11 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
             const coded = resolveSymptomDefinition(label)?.coding;
             return coded?.system === observedFinding.system && coded.code === observedFinding.code;
           };
-          if (state.name === stateName || sameFinding(state.name) && sameFinding(stateName))
+          // An absent optional label does not contradict the logic's wording.
+          // Only one native finding can supply this otherwise missing identity.
+          const unlabelledFinding = findingLabel === undefined &&
+            value.details?.coding?.filter(detail => detail.system && detail.code).length === 1;
+          if (unlabelledFinding || state.name === stateName || sameFinding(state.name) && sameFinding(stateName))
             state.finding = finding;
         }
         return state;

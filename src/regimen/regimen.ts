@@ -1208,6 +1208,12 @@ function inheritSequentialPhases(
             if (!inheritsReference) fields.push(key);
           }
         }
+        if (selectedWeeks && inheritsReference && inheritedRecurrence && !hasLocalAnchor &&
+            schedule.timeOfDay?.length && !schedule.when?.length && !schedule.eventAlternatives?.length) {
+          // The selected weekday interval supplied no independent count. The
+          // resolved reference now supplies each clock dose on its eligible day.
+          schedule.frequency = schedule.dayOfWeek!.length * schedule.timeOfDay.length;
+        }
         if (inheritsReference) {
           // A selected recurrence supersedes the unowned single-dose default.
           // A count with its own source daughter remains an independent bound.

@@ -163,7 +163,8 @@ export function alternateDayEvent(
  */
 export function hasDailyRecurrenceAcrossClocks(schedule: CanonicalScheduleExpr | undefined): boolean {
   if (!schedule || schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
-      schedule.frequency !== undefined && schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
+      schedule.frequency !== undefined && (schedule.period === undefined || schedule.period === 1) &&
+        schedule.periodUnit === FhirPeriodUnit.Day ||
       (schedule.period !== undefined && schedule.period !== 1)) return false;
   const daily = schedule.frequency === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
     schedule.timingCode === "QD" &&

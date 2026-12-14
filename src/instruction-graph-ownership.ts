@@ -1152,6 +1152,19 @@ function sameClockBound(left: string, right: string): boolean {
   catch { return false; }
 }
 
+/** Presentation coverage may compare elapsed units without rewriting either
+ * authored quantity. Unknown units and independently bounded values stay distinct. */
+function sameClockLeadQuantity(left: Pick<AdviceArgument, "quantity">, right: Pick<AdviceArgument, "quantity">): boolean {
+  if (sameArgumentQuantity(left, right)) return true;
+  const a = left.quantity, b = right.quantity;
+  if (!a || !b || a.comparator !== b.comparator) return false;
+  const au = getQuantityDurationUnit(a), bu = getQuantityDurationUnit(b);
+  if (!au || !bu) return false;
+  const equal = (value: number | undefined, other: number | undefined) =>
+    value === undefined || other === undefined ? value === other : elapsedDurationInUnit(value, au, bu) === other;
+  return equal(a.value, b.value) && equal(a.range?.low, b.range?.low) && equal(a.range?.high, b.range?.high);
+}
+
 export function coversClockWindows(
   label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale?: string
 ): boolean {
@@ -1167,7 +1180,7 @@ export function coversClockWindows(
       const left = j ? word.and![j - 1] : word;
       const right = j ? option.and![j - 1] : option;
       if (!sameClockBound(left.time, right.time) || left.relation !== right.relation ||
-          !!left.quantity !== !!right.quantity || !sameArgumentQuantity(left, right)) return false;
+          !!left.quantity !== !!right.quantity || !sameClockLeadQuantity(left, right)) return false;
     }
   }
   return true;

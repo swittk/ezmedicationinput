@@ -1250,9 +1250,10 @@ function comparativeDoseAt(
   if (rawUnit && !compactUnit) return undefined;
   // A selected product strength modifies the presentation after the count.
   // The preceding comparator still governs that count, never the strength.
-  const modifier = !compactUnit && context.tokens[numericIndex + 1]?.productStrength === "attributive"
-    ? context.tokens[numericIndex + 1] : undefined;
-  const unitStart = numericIndex + (modifier ? 2 : 1);
+  const strengthIndex = compactUnit ? undefined : doseUnitIndexAfter(context, numericIndex + 1);
+  const modifier = strengthIndex !== undefined && context.tokens[strengthIndex]?.productStrength === "attributive"
+    ? context.tokens[strengthIndex] : undefined;
+  const unitStart = modifier && strengthIndex !== undefined ? strengthIndex + 1 : numericIndex + 1;
   const unit = compactUnit ? undefined : unitAfter(context, unitStart);
   if (modifier && !unit) return undefined;
   if (!compactUnit && !unit && isClockDoseContext(context, numericIndex,

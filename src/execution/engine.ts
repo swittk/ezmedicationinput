@@ -1,3 +1,5 @@
+import { formatDailyPositionConflict } from "../i18n";
+import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod } from "../instruction-action-terminology";
 import type { AdviceClockLimit } from "../types";
 import { dailyClockConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
@@ -1856,7 +1858,7 @@ function requireConsistentPositions(member: CanonicalAdministration, options?: N
         if (entry.elapsedOffsetMinutes && !Number.isInteger(entry.elapsedOffsetMinutes * SECONDS_PER_MINUTE)) return undefined;
         return entry.time;
       } : undefined);
-  if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", conflict);
+  if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", formatDailyPositionConflict(conflict));
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
@@ -7245,6 +7247,10 @@ function prnMemberForExecution(
   // The exact daily allowance is independent of the number of displayed
   // positions. A clinic event can expand to several actual opportunities.
   if (!repeat || repeat.periodMax !== undefined && repeat.periodMax !== repeat.period) return member;
+  // A declared day unit with an explicit frequency has the same unit-period
+  // default as the daily preview. Keep the supplied recurrence intact;
+  // this local value only selects its existing admission allowance.
+  const period = repeat.period ?? 1;
   // Preserve the range on the order. Admission must spend the same
   // allowance as the concrete due plan or the upper supply plan.
   const upper = positiveInteger(repeat.frequencyMax);
@@ -7252,12 +7258,12 @@ function prnMemberForExecution(
   let max: number | undefined;
   if (ranged) {
     if (!upper || upper < (repeat.frequency ?? 0) || repeat.frequencyUnresolved ||
-        repeat.period !== 1 || repeat.periodUnit !== DurationUnit.Day) return member;
+        period !== 1 || repeat.periodUnit !== DurationUnit.Day) return member;
     const selected = maximumSupply ? undefined : prepareBestEffortTiming(member).schedule?.recurrence;
-    if (selected && (selected.periodUnit !== DurationUnit.Day || selected.period !== 1)) return member;
+    if (selected && (selected.periodUnit !== DurationUnit.Day || (selected.period ?? 1) !== 1)) return member;
     max = positiveInteger(selected?.frequency) ?? upper;
   } else {
-    max = repeat.frequency !== undefined && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day
+    max = repeat.frequency !== undefined && period === 1 && repeat.periodUnit === DurationUnit.Day
       ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);
     // Use the same case-insensitive QD identity as the timing preview.
     // This positioned PRN allowance does not generate a clock.
@@ -9289,7 +9295,7 @@ function measuredDailyLimit(dosage: CanonicalAdministration): { count: number; r
   const reason = dailyClockConflict(recurrence.frequency !== undefined ? dosage : {
     ...dosage, schedule: { ...timing, recurrence: { ...recurrence, frequency: count, period: 1, periodUnit: DurationUnit.Day } }
   });
-  return reason ? { count, reason } : undefined;
+  return reason ? { count, reason: formatDailyPositionConflict(reason) } : undefined;
 }
 /** Walk the selected clock opportunities once. The consumer owns representation
  * and deduplication, and stops only after its accepted result limit is reached. */
@@ -10669,6 +10675,15 @@ function remainingLifetimeSupply(
   }
   return remaining;
 }
+/** An identified non-dose procedure has an appointment but no medication
+ * quantity. Unknown or administration methods still require an authored dose. */
+function isQuantityFreeProcedure(member: CanonicalAdministration): boolean {
+  if (member.amounts?.length || member.carrierVolume) return false;
+  const coding = selectMedicationInstructionMethodCoding(member.method?.coding);
+  const action = resolveMedicationInstructionActionByMethod(coding);
+  return action?.procedural === true && action.definesDose !== true;
+}
+
 function calculateTotalUnitsSingle(
   options: Omit<CanonicalSupplyOptions, "dosage"> & {
     dosage: CanonicalAdministration;
@@ -10747,6 +10762,7 @@ function calculateTotalUnitsSingle(
   // Validate single-dosage horizons exactly like whole-course horizons,
   // before unrelated dose details can mask an invalid dispensing window.
   let endDay = calculationHorizon(options, timeZone);
+  if (isQuantityFreeProcedure(sourceDosage)) return { totalUnits: 0, quantityKind: "scheduled" };
   const maximalTiming = prepareMaximumSupplyTiming(sourceDosage, true);
   const strength = measuredStrengthRatio(context);
   const dosage = prepareMeasuredDose(maximalTiming.dosage, options, strength);

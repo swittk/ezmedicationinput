@@ -2531,6 +2531,10 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
       const sides = ["left", "left", "right", "right"];
       for (let i = 0; i < 4; i++) {
         expect(parsed!.items[i].shortText).toContain(sides[i] + " eye");
+        const timing = i % 2 === 0 ? /\b30 minutes before breakfast\b/iu
+          : /\b(?:60 minutes|1 hour) after breakfast\b/iu;
+        expect(parsed!.items[i].shortText).toMatch(timing);
+        expect(parsed!.items[i].shortText.match(/\bbreakfast\b/giu)).toHaveLength(1);
         const exception = /\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu;
         if (sides[i] === "right") expect(parsed!.items[i].shortText).toMatch(exception);
         else expect(parsed!.items[i].shortText).not.toMatch(exception);

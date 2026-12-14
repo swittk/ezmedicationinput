@@ -2900,7 +2900,11 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
     const relation = mealRelationFromToken(normalizeTokenLower(relationToken));
     if (relation !== "before" && relation !== "after") return [];
 
-    const events = relatedEventSpanAt(context, start + 1, relation, true);
+    const qualifiedEndAt = (index: number): number | undefined => {
+      const end = qualifiedMealStateNominalEnd(context.tokens, index, context.options, context.state.input);
+      return end !== undefined && tokensAvailable(context, index, end - index) ? end : undefined;
+    };
+    const events = relatedEventSpanAt(context, start + 1, relation, true, 1, undefined, qualifiedEndAt);
     if (!events) return [];
     const { timings, members: eventTokens, next: offsetStart } = events;
     const immediate = context.tokens[offsetStart];
@@ -2908,6 +2912,8 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
         EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] === EventTiming.Immediate &&
         sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) !== "procedure") {
       const tokens = [relationToken, ...eventTokens, immediate];
+      if (events.hasQualifiedNominal) return [authoredEventOffset(context, tokens,
+        "hpsg.lex.instruction.eventOffset.qualifiedNominal")];
       const sign = lexicalSign({
         type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",
         tokens, synsem: { head: { schedule: { when: timings, offset: 0 } },
@@ -2930,6 +2936,8 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
       ...eventTokens,
       ...context.tokens.slice(offsetStart, quantity.next)
     ];
+    if (events.hasQualifiedNominal) return [authoredEventOffset(context, tokens,
+      "hpsg.lex.instruction.eventOffset.qualifiedNominal")];
     if (quantity.minutes === undefined) return [authoredEventOffset(context, tokens,
       quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison")];
     const { minutes } = quantity;

@@ -178,7 +178,7 @@ import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingTe
 import { dailyClockConflict, preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
-import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
+import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
   applyPrnReasonCoding,
@@ -2180,7 +2180,8 @@ function buildParseResult(
     fhir,
     shortText,
     longText,
-    warnings: clockConflict ? [...state.warnings, clockConflict] : state.warnings,
+    warnings: clockConflict ? [...state.warnings, formatDailyPositionConflict(clockConflict,
+      resolveCourseLanguage(options?.locale, options?.i18n, localization))] : state.warnings,
     meta: {
       consumedTokens,
       leftoverText: leftoverParts.length ? leftoverParts.join(" ") : undefined,

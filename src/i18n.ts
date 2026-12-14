@@ -5,7 +5,7 @@ import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { joinLocalizedList } from "./utils/text";
-import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
+import { signedTimingEventOffset, timingEventHasDirectionalRelation, type DailyPositionConflict } from "./timing-summary";
 import { classifyLexKind } from "./lexer/surface";
 import type { CourseLanguage } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "./locales/course/en";
@@ -424,6 +424,12 @@ registerSigLocalization({
 });
 REGISTERED_LOCALIZATIONS.get("en")!.native = ENGLISH_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("en")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = ENGLISH_NATIVE_RENDERING;
+
+/** Diagnostic kinds are shared clinical facts; their wording belongs to the
+ * selected language provider, with the ordinary default-provider fallback. */
+export function formatDailyPositionConflict(kind: DailyPositionConflict, words = resolveCourseLanguage()): string {
+  return (words.dailyPositionConflict ?? ENGLISH_COURSE.dailyPositionConflict!)(kind);
+}
 
 /** Resolve the course facet once at a public formatting boundary. Reuse the
  * existing registry and inheritance contract; no new pack registry or parser. */

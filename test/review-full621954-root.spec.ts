@@ -6072,7 +6072,7 @@ describe("Bedtime exceptions and mixed clock bounds", () => {
           { relation: "after", normalized: "06:00:00" }
         ]);
         expect(limits[0].quantity).toBeUndefined();
-        expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain(phrase);
+        expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain(phrase + " and after 06:00");
       }
     });
   });

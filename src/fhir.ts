@@ -1158,8 +1158,10 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     const relation = child("relation")?.valueCode;
     const activityConcept = child("activity")?.valueCodeableConcept;
     let coding = activityConcept?.coding?.find((candidate) => Boolean(candidate.code));
-    let text = activityConcept?.text ?? coding?.display ??
-      activityConcept?.coding?.find((candidate) => Boolean(candidate.display))?.display;
+    const displayCoding = coding?.display !== undefined ? coding :
+      activityConcept?.coding?.find((candidate) => Boolean(candidate.display));
+    let text = activityConcept?.text ?? displayCoding?.display;
+    let wordingElement = activityConcept?.text !== undefined ? activityConcept._text : displayCoding?._display;
     if (text === undefined) {
       for (const candidate of activityConcept?.coding ?? []) {
         const definition = candidate.code && codingSystemWithSnomedDefault(candidate) !== undefined
@@ -1171,16 +1173,22 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
         }
       }
     }
-    const i18n = {
-      ...(activityConcept?.text === undefined ? getPrimitiveTranslations(coding?._display) : undefined),
-      ...getPrimitiveTranslations(activityConcept?._text)
-    };
+    const displayTranslations = activityConcept?.text === undefined
+      ? getPrimitiveTranslations((displayCoding ?? coding)?._display) : undefined;
+    const conceptTranslations = getPrimitiveTranslations(activityConcept?._text);
+    const i18n = { ...displayTranslations, ...conceptTranslations };
     // A supplied translated label still identifies the authored activity when
     // the optional base primitive is absent. Keep every locale on that label.
-    text ??= i18n.en ?? i18n[Object.keys(i18n)[0]];
+    if (text === undefined) {
+      const labelLocale = i18n.en !== undefined ? "en" : Object.keys(i18n)[0];
+      text = i18n[labelLocale];
+      wordingElement = conceptTranslations?.[labelLocale] !== undefined
+        ? activityConcept?._text : (displayCoding ?? coding)?._display;
+    }
     if ((relation !== "before" && relation !== "after") || !text) continue;
-    const sourceLocale = getPrimitiveLanguage(activityConcept?.text !== undefined
-      ? activityConcept._text : coding?._display ?? activityConcept?._text);
+    // Coding identity and wording can come from different array members.
+    // Only the primitive supplying the selected label declares its language.
+    const sourceLocale = getPrimitiveLanguage(wordingElement);
     result.push({
       relation,
       activity: {

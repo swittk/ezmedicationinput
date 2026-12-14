@@ -27,6 +27,11 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   pulse: "ชีพจร", ชีพจร: "ชีพจร",
 };
 export const THAI_COURSE: CourseLanguage = {
+  dailyPositionConflict: kind => ({
+    clocks: "ตารางเวลายังไม่ชัดเจน (frequency-clock-count-conflict) มีเวลารับยาที่ต่างกันมากกว่าจำนวนครั้งต่อวันที่กำหนด โปรดยืนยันเวลาหรือจำนวนครั้งต่อวันก่อนคำนวณ",
+    mixed: "ตารางเวลายังไม่ชัดเจน (frequency-clock-count-conflict) มีเวลารับยาและเหตุการณ์อิสระมากกว่าจำนวนครั้งต่อวันที่กำหนด โปรดยืนยันเวลาและเหตุการณ์ก่อนคำนวณ",
+    events: "ตารางเวลายังไม่ชัดเจน (frequency-clock-count-conflict) มีเหตุการณ์ในแต่ละวันมากกว่าจำนวนครั้งที่กำหนด โปรดยืนยันเหตุการณ์หรือจำนวนครั้งต่อวันก่อนคำนวณ",
+  })[kind],
   conditionFindingName: (fallback, translations) => translations?.th ?? fallback,
   cycleDayOneDefinition: event => `นับ${event}เป็นวันที่ 1`,
   namedCycleTiming: (cycle, days, startDay, maximum) => {

@@ -1299,7 +1299,11 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   }
   // A shared primary role qualifies the entire dose/rate pair.
   if (roleAlreadyCovered && (amount.quantity || amount.range) && kind !== "dose") return ordinary;
-  const text = translated ?? source;
+  // A companion-only role remains attached to this amount even when the
+  // requested language has no translation. Do not drop loading/maintenance
+  // wording or use one amount's role to label another expression.
+  const text = translated ?? source ??
+    firstTranslationContent((role as typeof role & { _text?: FhirR6PrimitiveElement })._text);
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 

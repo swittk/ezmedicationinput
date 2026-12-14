@@ -29,6 +29,11 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
+  dailyPositionConflict: kind => ({
+    clocks: "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.",
+    mixed: "Unresolved schedule (frequency-clock-count-conflict). More independent clocks and events than prescribed daily doses. Confirm the times and events before execution.",
+    events: "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.",
+  })[kind],
   conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,
   negateConditionFinding(name, words) {
     // Inheriting a different finding renderer or prefix leaves that wording

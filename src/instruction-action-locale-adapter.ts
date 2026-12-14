@@ -250,7 +250,7 @@ export function selectedInstructionTranslation(instruction: CanonicalAdditionalI
 /** A primitive-only direction may be the only available clinical wording. */
 export function retainedInstructionWording(instruction: CanonicalAdditionalInstructionExpr): string | undefined {
   const labels = instruction.i18n;
-  if (labels && !instruction.text?.trim() && !instruction.coding && !instruction.frames?.length) {
+  if (labels && !instruction.text?.trim() && !instruction.frames?.length) {
     for (const locale of Object.keys(labels)) {
       const text = labels[locale]?.trim();
       if (text) return text;
@@ -711,6 +711,37 @@ function suppliedCadenceQualifier(
   return undefined;
 }
 
+/** A complete cadence and its following registered place/accompaniment
+ * qualify the same supplied anchor. This only establishes label coverage;
+ * it neither creates a schedule nor changes the selected measured lead. */
+function suppliedTimeAnchorQualifier(
+  tokens: readonly LexToken[], start: number, limit: number, lead: string
+): boolean {
+  let qualified = !!suppliedCadenceQualifier(tokens, start, limit, lead);
+  for (let boundary = start; !qualified && boundary + 1 < limit; boundary++) {
+    const relation = resolveActionRelationSurface(normalizeTokenLower(tokens[boundary]));
+    if (!relationHasSemanticClass(relation, "locative") && !relationHasSemanticClass(relation, "accompaniment")) continue;
+    qualified = boundary === start || !!suppliedCadenceQualifier(tokens, start, boundary, lead);
+  }
+  if (!qualified) return false;
+  const context = { tokens, limit };
+  // A trailing displacement makes the supplied label complete Time wording.
+  // The same distinction applies to clock and registered event anchors.
+  for (let index = start + 1; index < limit; index++) {
+    const offset = resolveEventOffsetRelationSurface(tokens[index].canonical);
+    if ((offset === AdviceRelation.Before || offset === AdviceRelation.After) &&
+        clinicalDurationAt(context, index + 1, true)) return false;
+    const duration = clinicalDurationAt(context, index, true);
+    const trailing = duration && duration.end < limit
+      ? resolveEventOffsetRelationSurface(tokens[duration.end].canonical) ??
+        (duration.end + 1 === limit
+          ? resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) : undefined)
+      : undefined;
+    if (trailing === AdviceRelation.Before || trailing === AdviceRelation.After) return false;
+  }
+  return true;
+}
+
 function suppliedEventAnchorStart(tokens: readonly LexToken[], relation?: AdviceRelation): number {
   const lead = tokens[0] && normalizeTokenLower(tokens[0]);
   return lead && (CLOCK_LEAD_TOKENS.has(lead) ||
@@ -747,7 +778,7 @@ function suppliedTimeAnchor(
     if (tokens[qualifierStart]?.lower === "(" && tokens[limit]?.lower === ")") qualifierStart++;
     qualifierStart = timeQualifierStart(tokens, qualifierStart, limit);
     const qualifierLead = normalizeTokenLower(tokens[qualifierStart]);
-    if (quantity && suppliedCadenceQualifier(tokens, qualifierStart, limit, qualifierLead)) return anchorLabel;
+    if (quantity) return suppliedTimeAnchorQualifier(tokens, qualifierStart, limit, qualifierLead) ? anchorLabel : undefined;
     const qualifier = resolveActionRelationSurface(qualifierLead);
     return qualifierStart + 1 < limit &&
       (relationHasSemanticClass(qualifier, "locative") || relationHasSemanticClass(qualifier, "accompaniment"))
@@ -779,27 +810,7 @@ function suppliedTimeAnchor(
     if (!quantity || qualifierStart >= clockContext.limit) return undefined;
     qualifierStart = timeQualifierStart(clockTokens, qualifierStart, clockContext.limit);
     const qualifierLead = normalizeTokenLower(clockTokens[qualifierStart]);
-    const qualifier = resolveActionRelationSurface(qualifierLead);
-    if (!suppliedCadenceQualifier(clockTokens, qualifierStart, clockContext.limit, qualifierLead) &&
-        (qualifierStart + 1 >= clockContext.limit || !relationHasSemanticClass(qualifier, "locative") &&
-          !relationHasSemanticClass(qualifier, "accompaniment"))) return undefined;
-    // A registered displacement operator can follow the complete qualified
-    // clock. An ordinary relation inside the qualifier can instead govern
-    // its own duration, as in “on the day before 24 hours of observation”.
-    for (let index = qualifierStart + 1; index < clockContext.limit; index++) {
-      const offset = resolveEventOffsetRelationSurface(clockTokens[index].canonical);
-      if ((offset === AdviceRelation.Before || offset === AdviceRelation.After) &&
-          clinicalDurationAt(clockContext, index + 1, true)) return undefined;
-      const duration = clinicalDurationAt(clockContext, index, true);
-      // A terminal “15 minutes before” is a complete displacement. Inside
-      // “24 hours before observation” the relation governs its own object.
-      const trailing = duration && duration.end < clockContext.limit
-        ? resolveEventOffsetRelationSurface(clockTokens[duration.end].canonical) ??
-          (duration.end + 1 === clockContext.limit
-            ? resolveActionRelationSurface(normalizeTokenLower(clockTokens[duration.end])) : undefined)
-        : undefined;
-      if (trailing === AdviceRelation.Before || trailing === AdviceRelation.After) return undefined;
-    }
+    if (!suppliedTimeAnchorQualifier(clockTokens, qualifierStart, clockContext.limit, qualifierLead)) return undefined;
   }
   // Equivalent clock precision does not turn an anchor into complete Time wording.
   const expected = normalized.split(":");
