@@ -4,7 +4,7 @@ import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
 import { bindTreatmentSiteDaughters, scopeSelectedSite } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { selectedActionOrigin, selectedActionDescendsFrom, selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgInstructionRelationMarker } from "./signature";
 
 /** Per-chart actual, contiguous directive projections. A chain can be
@@ -61,9 +61,7 @@ function procedureTail(table: ProcedureSpans, sign: HpsgSign): HpsgSign {
 function ownsProcedureEndpoint(action: AdviceFrame, endpoint?: AdviceFrame): boolean {
   if (action === endpoint) return true;
   if (!endpoint || selectedActionOrigin(action) !== selectedActionOrigin(endpoint)) return false;
-  for (let prior = selectedActionPredecessor(action); prior; prior = selectedActionPredecessor(prior))
-    if (prior === endpoint) return true;
-  return false;
+  return selectedActionDescendsFrom(action, endpoint);
 }
 
 /** A lexical Directive can still point at its unrefined Time arguments.

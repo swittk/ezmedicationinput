@@ -4231,7 +4231,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         settleEarlier()) {
       if (retired?.has(left) || retired?.has(right)) return;
       const item = (rule.selectedDaughters ? selectedRules : daughterRetrievals).find(entry => entry.rule === rule)!;
-      return offer(item, left, right);
+      return offer(item, left, right, lexical);
     }
     if (owned >= 0) {
       // Commit the bound only after feature unification and admission.
