@@ -998,8 +998,11 @@ export type HpsgMotherAcceptance = ((
 ) => boolean) & {
   /** During overlapping signed grants, identify an exact live input.
    * The reader must be pure and return a stable identity or scalar.
-   * Never rebuild a sign, invoke a provider or run admission here. */
-  readonly observeLive?: (current: () => unknown) => void;
+   * Never rebuild a sign, invoke a provider or run admission here.
+   * An actual mutable slot may declare its original object/key. Its
+   * writer then publishes that slot through context.writeLiveProperty;
+   * the pure getter still decides whether the observed value changed. */
+  readonly observeLive?: (current: () => unknown, target?: object, key?: unknown) => void;
   /** The same mother competition over an actual certified native source. */
   readonly native?: (payload: IndependentActionSource) => boolean;
   /** Only these consumers compare deferred native relation fields exactly. */

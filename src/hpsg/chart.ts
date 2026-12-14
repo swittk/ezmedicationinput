@@ -35,6 +35,8 @@ import { equalFeatureGraphs, HPSG_TYPE_SYSTEM, type HpsgFeatureValue } from "./t
 
 export interface HpsgChartContext {
   tokens: Token[];
+  /** Original live slot publication, installed only while this chart runs. */
+  writeLiveProperty?(target: object, key: unknown, before: unknown, after: unknown): void;
 }
 
 interface LiveDaughter {
@@ -2086,7 +2088,9 @@ function populateUnparsedGaps(
 
 interface ChartObservation {
   current(): boolean;
-  run<T>(compute: () => T): T;
+  run<T>(compute: () => T, acceptance?: HpsgMotherAcceptance): T;
+  onChange(changed: () => void): () => void;
+  close(): void;
 }
 interface ChartObservations {
   entries(entries: ChartEntry[] | undefined): ChartEntry[] | undefined;
@@ -2784,6 +2788,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   lexicalClosure: HpsgLexicalClosure<TContext> | undefined, projectRootRanks: boolean,
   inventory: ReturnType<typeof nativeLexicon<TContext>> | undefined
 ): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
+  const priorLivePublication = context.writeLiveProperty;
+  try {
   const observe = grammar.observedFeatureStructure;
   let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
   if (observe) {
@@ -2865,8 +2871,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // retained from this input observe the exact property they later use.
   const views = new WeakMap<object, object>();
   const sources = new WeakMap<object, object>();
-  const properties = new WeakMap<object, Map<PropertyKey, Dependency>>();
-  const presence = new WeakMap<object, Map<PropertyKey, Dependency>>();
+  type PropertyObservation = { read?: Dependency; signal: Signal };
+  const properties = new WeakMap<object, Map<unknown, PropertyObservation>>();
+  const presence = new WeakMap<object, Map<unknown, PropertyObservation>>();
   type Keys = { version: number; read: Dependency };
   const keySets = new WeakMap<object, Keys>();
   let observesKeys = false;
@@ -2875,13 +2882,27 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     const index = has ? presence : properties;
     let keys = index.get(target);
     if (!keys) index.set(target, keys = new Map());
-    let read = keys.get(key);
-    if (!read) {
-      read = has ? () => Reflect.has(target, key) : () => Reflect.get(target, key);
-      keys.set(key, read);
-      signal(read);
+    let observed = keys.get(key);
+    if (!observed) keys.set(key, observed = {
+      signal: { version: 0, poll: false, listeners: new Set() }
+    });
+    if (!observed.read) {
+      observed.read = has ? () => Reflect.has(target, key) : () => Reflect.get(target, key);
+      signals.set(observed.read, observed.signal);
       observesProperties = true;
     }
+    const read = observed.read;
+    if (!reading.has(read)) reading.set(read, read());
+  }
+  function watchLiveProperty(read: Dependency, target: object, key: unknown): void {
+    if (!reading) return;
+    let keys = properties.get(target);
+    if (!keys) properties.set(target, keys = new Map());
+    let observed = keys.get(key);
+    if (!observed) keys.set(key, observed = {
+      signal: { version: 0, poll: false, listeners: new Set() }
+    });
+    signals.set(read, observed.signal);
     if (!reading.has(read)) reading.set(read, read());
   }
   function factorView<T extends object>(target: T, depth = 0): T {
@@ -2926,13 +2947,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   function acknowledge(read: Dependency | undefined, before: unknown, after: unknown) {
     if (read && ownReads?.has(read) && Object.is(ownReads.get(read), before)) ownReads.set(read, after);
   }
-  function writeProperty(target: object, key: PropertyKey, before: unknown, after: unknown,
+  function writeProperty(target: object, key: unknown, before: unknown, after: unknown,
     presentBefore = true, presentAfter = true) {
     const value = properties.get(target)?.get(key), present = presence.get(target)?.get(key);
-    acknowledge(value, before, after);
-    acknowledge(present, presentBefore, presentAfter);
-    changedProperty(value, before, after);
-    changedProperty(present, presentBefore, presentAfter);
+    acknowledge(value?.read, before, after);
+    acknowledge(present?.read, presentBefore, presentAfter);
+    if (value && !Object.is(before, after)) changed(value.signal);
+    if (present && presentBefore !== presentAfter) changed(present.signal);
   }
   function publishRow(index: (ChartEntry[] | undefined)[], at: number, entry: ChartEntry) {
     if (!ownReads && !observesKeys && !observesProperties) {
@@ -2954,18 +2975,22 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     changedProperty(keys?.read, priorKeys, keys?.version);
   }
 
+  context.writeLiveProperty = (target, key, before, after) => {
+    writeProperty(target, key, before, after);
+    priorLivePublication?.(target, key, before, after);
+  };
   const observedRules = new WeakMap<HpsgPhraseRule<TContext>, WeakMap<object, ChartObservation>>();
   function observation(): ChartObservation {
     let reads: Grant | undefined, active = false, dirty = false;
     let checked: Grant = new Map();
-    const subscribed = new Set<Signal>();
+    const subscribed = new Map<Signal, { reads: Grant; changed: () => void }>();
     const revision = () => {
       refresh();
       return state.version;
     };
     const state = signal(revision);
     function unsubscribe() {
-      for (const source of subscribed) source.listeners.delete(invalidate);
+      for (const [source, subscription] of subscribed) source.listeners.delete(subscription.changed);
       subscribed.clear();
     }
     function invalidate() {
@@ -2992,10 +3017,19 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         const source = signals.get(read);
         if (source) {
           if (source === state) continue;
-          if (!subscribed.has(source)) {
-            source.listeners.add(invalidate);
-            subscribed.add(source);
+          let subscription = subscribed.get(source);
+          if (!subscription) {
+            const sourceReads: Grant = new Map();
+            subscription = { reads: sourceReads, changed() {
+              for (const [current, value] of sourceReads) if (!Object.is(current(), value)) {
+                invalidate();
+                return;
+              }
+            } };
+            subscribed.set(source, subscription);
+            source.listeners.add(subscription.changed);
           }
+          subscription.reads.set(read, before);
           if (source.poll) checked.set(read, before);
         } else checked.set(read, before);
         if (!Object.is(read(), before)) dirty = true;
@@ -3014,18 +3048,29 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         if (reading && !reading.has(revision)) reading.set(revision, now);
         return !dirty;
       },
-      run<T>(compute: () => T): T {
+      onChange(notify) {
+        const listener = () => { if (dirty) notify(); };
+        state.listeners.add(listener);
+        return () => state.listeners.delete(listener);
+      },
+      close() {
+        unsubscribe();
+        reads = undefined;
+        checked.clear();
+      },
+      run<T>(compute: () => T, acceptance: HpsgMotherAcceptance = acceptMother): T {
         if (active) return compute();
-        const previous = reading, previousOwn = ownReads, previousObserve = acceptMother.observeLive;
+        const previous = reading, previousOwn = ownReads, previousObserve = acceptance.observeLive;
         const before = state.version, next: Grant = new Map();
         let succeeded = false;
         unsubscribe();
         active = true;
         reading = next;
         ownReads = undefined;
-        acceptMother.observeLive = read => {
-          if (reading && !reading.has(read)) reading.set(read, read());
-        };
+        Object.assign(acceptance, { observeLive(read: () => unknown, target?: object, key?: unknown) {
+          if (target !== undefined) watchLiveProperty(read, target, key);
+          else if (reading && !reading.has(read)) reading.set(read, read());
+        } });
         try {
           const result = compute();
           succeeded = true;
@@ -3038,7 +3083,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
             previous.set(revision, state.version);
           reading = previous;
           ownReads = previousOwn;
-          acceptMother.observeLive = previousObserve;
+          Object.assign(acceptance, { observeLive: previousObserve });
         }
       }
     };
@@ -4225,6 +4270,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         domains.admitsDaughters?.(left, right, byStart) === false) ||
       paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
       rule.outside && outside?.get(rule)?.(left, right, acceptance) === false));
+  function observeWork(rule: HpsgPhraseRule<TContext>, work: object, changedWork: () => void) {
+    const record = observeRule(rule, work);
+    const unsubscribe = record.onChange(changedWork);
+    return {
+      current: () => record.current(),
+      run<T>(compute: () => T, acceptance: HpsgMotherAcceptance) { return record.run(compute, acceptance); },
+      close() { unsubscribe(); record.close(); }
+    };
+  }
   const currentPair: ConstraintPairAdmission<TContext> = Object.assign(
     (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, acceptance: HpsgMotherAcceptance) =>
       canCombine(rule, left, right) && admitDaughters(rule, left, right, acceptance, true) &&
@@ -5229,5 +5283,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         closed = { sections, best, ranked: roots.length, cut: !!deferred, extend, through, replaceBlocked,
           observedOwner: !!lexicalClosure?.compareOwnedRoots, fixed, domain, neutral: admitted(0) };
       } : undefined, currentPair, receiver);
+  }
+  } finally {
+    context.writeLiveProperty = priorLivePublication;
   }
 }
