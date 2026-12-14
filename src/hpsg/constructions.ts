@@ -607,6 +607,32 @@ export function generalEventOperandClosed(sign: HpsgSign | IndependentActionSour
   return !sign.synsem.cont.eventSyntax || sign.synsem.cont.eventSyntax.kind === "phrase";
 }
 
+/** The original closed-Action source observation, shared by the existing
+ * construction equation and a constructor that retains the same source. */
+function independentActionSourceTraits(source: IndependentActionSource): number {
+  let traits = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["instruction-action"] |
+    SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["scope-target"];
+  if (source.site) traits |= SIGN_TRAIT_BITS.complement | SIGN_TRAIT_BITS.site;
+  if (source.incoming) traits |= SIGN_TRAIT_BITS["marked-action"];
+  if (source.traits.construction?.kind === "procedure-sequence" ||
+      source.coverage.length === source.span.end - source.span.start && source.tokens.length &&
+      source.firstToken.sourceStart <= source.firstAction.span.start &&
+      source.firstAction.span.end <= source.lastToken.sourceEnd)
+    traits |= SIGN_TRAIT_BITS.procedure;
+  if (source.traits.construction?.kind === "head-marker" && source.type !== "site-relative-clause")
+    traits |= SIGN_TRAIT_BITS.marked;
+  return traits;
+}
+
+/** Select from the original ordered schemas without requesting the body's
+ * concrete Sign. The producing interface owns the marker/source premises. */
+export function selectLeadingActionMarkerConstruction(
+  marker: HpsgSign, body: IndependentActionSource
+): HpsgConstructionSelection | undefined {
+  return selectSchema(signTraits(marker),
+    body.nativeSign ? signTraits(body.nativeSign) : independentActionSourceTraits(body));
+}
+
 export function selectHpsgConstruction(left: HpsgSign, right: HpsgSign): HpsgConstructionSelection | undefined {
   if (left.synsem.valence.instructionSiteEllipsis || right.synsem.valence.instructionSiteEllipsis) return undefined;
   // Event heads and nominal daughters discharge their valence in dedicated
@@ -771,17 +797,7 @@ export function constructionDaughterJoin(
   function sourceTerm(value: object): ConstructionOperand {
     const source = value as IndependentActionSource;
     if (source.nativeSign) return project(source.nativeSign);
-    let traits = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["instruction-action"] |
-      SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["scope-target"];
-    if (source.site) traits |= SIGN_TRAIT_BITS.complement | SIGN_TRAIT_BITS.site;
-    if (source.incoming) traits |= SIGN_TRAIT_BITS["marked-action"];
-    if (source.traits.construction?.kind === "procedure-sequence" ||
-        source.coverage.length === source.span.end - source.span.start && source.tokens.length &&
-        source.firstToken.sourceStart <= source.firstAction.span.start &&
-        source.firstAction.span.end <= source.lastToken.sourceEnd)
-      traits |= SIGN_TRAIT_BITS.procedure;
-    if (source.traits.construction?.kind === "head-marker" && source.type !== "site-relative-clause")
-      traits |= SIGN_TRAIT_BITS.marked;
+    const traits = independentActionSourceTraits(source);
     // Closed Actions have no Condition, indication, Dose binding, or incoming
     // marker. Their actual lexical punctuation still constrains a later scope.
     return intern(traits, traits, 0, false, false, false, false, false,

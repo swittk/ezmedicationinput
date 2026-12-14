@@ -74,8 +74,8 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
 import { refineSelectedAction, selectedCalendarArgument } from "./action-binding";
-import { selectHpsgConstruction } from "./constructions";
-import type { IndependentActionConstraint } from "./guarded-directive-domains";
+import { selectHpsgConstruction, selectLeadingActionMarkerConstruction } from "./constructions";
+import type { IndependentActionConstraint, MarkedIndependentActionConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
 import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
 
@@ -12802,28 +12802,92 @@ export interface IndependentActionSource extends NativePayloadSource {
   readonly selected?: () => HpsgSynsem;
 }
 
+/** A real lexical marker has source/history but no Action members. Its
+ * semantic record is the actual terminal record, never a constructed Sign. */
+export interface NativeMarkerSource extends NativePayloadSource {
+  readonly kind: "marker";
+  readonly nativeSign: HpsgSign;
+  readonly semantic: HpsgSynsem;
+}
+
+/** The original head-marker operation still carries the body's real Actions.
+ * The distinct kind keeps its marker operation out of Action coordination. */
+export interface MarkedIndependentActionSource extends IndependentActionSource {
+  readonly kind: "marked-independent-actions";
+  readonly producing: MarkedIndependentActionConstraint;
+}
+
+export function nativeMarkerSource(sign: HpsgSign, producing: HpsgActiveConstraint): NativeMarkerSource {
+  if (sign.type !== "connector-sign" || !sign.tokens.length)
+    throw new TypeError("A native marker source requires its actual lexical daughter");
+  return {
+    kind: "marker", producing, nativeSign: sign, sign, semantic: sign.synsem,
+    type: sign.type, span: sign.span, tokens: sign.tokens,
+    firstToken: sign.tokens[0], lastToken: sign.tokens[sign.tokens.length - 1],
+    coverage: sign.consumedTokenIndices, fs: sign.fs, history: evidenceHistory(sign), score: sign.score,
+    traits: { construction: sign.construction, siteTokenIndices: sign.siteTokenIndices, warnings: sign.warnings }
+  };
+}
+
+/** The same native head-marker schema applies to the declared leading source.
+ * Its left daughter supplies no relation endpoint. The original marker and
+ * all right-body payload vectors therefore remain available to later scope. */
+export function leadingIndependentActionSource(
+  producing: MarkedIndependentActionConstraint, marker: NativeMarkerSource, body: IndependentActionSource,
+  start: number, split: number, end: number
+): MarkedIndependentActionSource {
+  if (marker.span.start !== start || marker.span.end !== split || body.span.start !== split || body.span.end !== end)
+    throw new TypeError("Native leading marker requires its original adjacent source support");
+  const terminal = marker.semantic.cont.instructionRelationMarkers;
+  if (marker.semantic.cont.coordinationMarker || terminal?.length !== 1 ||
+      terminal[0].kind !== AdviceRelation.Then || !terminal[0].implicit ||
+      body.incoming || body.terminal?.length)
+    throw new TypeError("Native leading Action source requires its declared implicit marker");
+  const selection = selectLeadingActionMarkerConstruction(marker.nativeSign, body);
+  if (!selection || selection.motherType !== "head-marker-phrase" ||
+      selection.construction.kind !== "head-marker" || selection.construction.operation !== "unify" ||
+      selection.construction.headSide !== "right")
+    throw new TypeError("Native leading Action source lost its original head-marker schema");
+  const tokens = joinedTokens(marker.tokens, body.tokens);
+  const coverage = joinedCoverage(marker.coverage, body.coverage);
+  const history = EvidenceHistory.withRule(marker.history, body.history, "hpsg.phrase.unify-adjacent", coverage);
+  const traits: HpsgMotherTraits = {
+    construction: {
+      kind: selection.construction.kind, operation: selection.construction.operation,
+      headSide: selection.construction.headSide, leftType: marker.type, rightType: body.type
+    },
+    warnings: appendUnique(marker.traits.warnings, body.traits.warnings)
+  };
+  let source: MarkedIndependentActionSource;
+  const selected = deferSelectedSynsem(() => independentSourceSynsem(source));
+  const fs = combineSignFeatureStructures(marker.fs, body.fs, selection.motherType,
+    selection.construction.headSide, selected);
+  if (!fs) throw new TypeError("Native leading Action source did not unify its original typed graph");
+  source = {
+    kind: "marked-independent-actions", producing, type: selection.motherType,
+    span: { start, end }, tokens, coverage, firstToken: marker.firstToken, lastToken: body.lastToken,
+    fs, history, score: marker.score + body.score + 1, traits, selection,
+    head: scopeDirectiveHead(body.head), clause: body.clause,
+    actions: body.actions, instructions: body.instructions, events: body.events,
+    directives: body.directives, coordinations: body.coordinations,
+    firstAction: body.firstAction, lastAction: body.lastAction,
+    firstDirective: body.firstDirective, lastDirective: body.lastDirective,
+    incoming: undefined, terminal, site: body.site, siteIndices: body.siteIndices,
+    technique: body.technique, path: body.path, selected
+  };
+  return source;
+}
+
 function independentSourceArray<T>(source: SourceVector<T>): T[] {
   return source instanceof JoinedVector ? phaseArray(source) : source;
 }
 
-/** appendUnique's exact first-occurrence order, observed only at the
- * requested native result. No retained prefix array is forced. */
+/** Each original Site ordinal belongs to its leaf's source interval.
+ * Native composition preserves distinct adjacent intervals, so their
+ * ordered join already is the original appendUnique result. Only the
+ * selected output requests the retained array. */
 function selectedSourceIndices(source: SourceVector<number> | undefined): number[] | undefined {
-  if (!source?.length) return undefined;
-  const values = materialize(source), seen = new Set<number>();
-  let result: number[] | undefined;
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-    // Native indices are integers. Keeping NaN distinct also retains the
-    // original strict-equality rule if this helper receives arbitrary input.
-    if (value === value && seen.has(value)) {
-      result ??= values.slice(0, i);
-      continue;
-    }
-    if (value === value) seen.add(value);
-    if (result) result.push(value);
-  }
-  return result ?? values;
+  return source?.length ? materialize(source) : undefined;
 }
 
 function independentSourceSynsem(source: IndependentActionSource): HpsgSynsem {

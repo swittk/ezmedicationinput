@@ -1,9 +1,9 @@
 import { preparedRecipientDomains } from "./procedure-sequence-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin, selectedActionOccurrences, intrinsicActionDirective } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, intrinsicActionDirective } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
-import { selectedDirectiveClosure } from "./unification";
+import { commandRole, BoundaryRole, selectedDirectiveClosure } from "./unification";
 import { scopeSelectedSite } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
@@ -1055,16 +1055,28 @@ export interface IndependentActionConstraint extends HpsgActiveConstraint {
   readonly clause: HpsgSynsem["cont"]["clauseKind"];
   readonly features: number;
   readonly owned: number;
+  readonly commandRole: BoundaryRole;
+  readonly eventsInherited: boolean;
 }
+
+export interface ImplicitThenConstraint extends HpsgActiveConstraint {
+  readonly kind: "implicit-then-marker";
+  readonly type: "connector-sign";
+  readonly members: 0;
+  readonly features: 0;
+  readonly owned: 0;
+}
+
+type IndependentActionInput = IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint;
 
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
   clause: IndependentActionConstraint["clause"], owned: number, amountFree: boolean, preparation: boolean, treatment: boolean,
-  technique: IndependentActionTechnique): IndependentActionConstraint {
+  technique: IndependentActionTechnique, commandRole: BoundaryRole, eventsInherited: boolean): IndependentActionConstraint {
   const features = members * 2 + Number(site) + Number(!!clause);
   // Member/source rank is an actual coupled observation until the rank
   // fold discharges it. Neither key names a semantic payload or a proof.
-  const key = ["independent-actions", type, members, Number(site), Number(incoming), Number(terminal), clause, owned, Number(amountFree), Number(preparation), Number(treatment), technique.key].join("|");
-  return { key, countFreeKey: key, kind: "independent-actions", type, members, site, incoming, terminal, clause, features, owned, amountFree, preparation, treatment, technique };
+  const key = ["independent-actions", type, members, Number(site), Number(incoming), Number(terminal), clause, owned, Number(amountFree), Number(preparation), Number(treatment), technique.key, commandRole, Number(eventsInherited)].join("|");
+  return { key, countFreeKey: key, kind: "independent-actions", type, members, site, incoming, terminal, clause, features, owned, amountFree, preparation, treatment, technique, commandRole, eventsInherited };
 }
 
 function onlyProcedureFields(value: object, fields: readonly string[]): boolean {
@@ -1090,8 +1102,53 @@ export function markedIndependentActionConstraint(sign: HpsgSign): MarkedIndepen
   if (sign.type !== "head-marker-phrase") return;
   const source = independentActionSource(sign, "marked");
   if (!source) return;
-  const key = "marked:" + source.key;
-  return { ...source, kind: "marked-independent-actions", key, countFreeKey: key };
+  return markedActionConstraint(source);
+}
+
+function markedActionConstraint(source: IndependentActionConstraint): MarkedIndependentActionConstraint {
+  const value = actionConstraint("head-marker-phrase", source.members, source.site, false, false, source.clause,
+    source.owned, source.amountFree, source.preparation, source.treatment, source.technique,
+    source.commandRole, source.eventsInherited);
+  const key = "marked:" + value.key;
+  return { ...value, kind: "marked-independent-actions", key, countFreeKey: key };
+}
+
+export function implicitThenConstraint(sign: HpsgSign): ImplicitThenConstraint | undefined {
+  const s = sign.synsem, relations = s.cont.instructionRelationMarkers;
+  if (sign.type !== "connector-sign" || sign.fs.type !== sign.type || !sign.fs.features.SYNSEM ||
+      !sign.tokens.length || !onlyProcedureFields(s.head, []) || !onlyProcedureFields(s.valence, []) ||
+      !onlyProcedureFields(s.cont, ["instructionRelationMarkers"]) ||
+      s.nonlocal && !onlyProcedureFields(s.nonlocal, []) ||
+      relations?.length !== 1 || relations[0].kind !== AdviceRelation.Then || !relations[0].implicit ||
+      relations[0].sourceRange.start !== sign.tokens[0].sourceStart ||
+      relations[0].sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      sign.tokens.length !== sign.span.end - sign.span.start ||
+      sign.consumedTokenIndices.length !== sign.tokens.length) return;
+  for (let i = 0; i < sign.tokens.length; i++)
+    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
+  const range = relations[0].sourceRange;
+  const key = "implicit-then:" + sign.span.start + ":" + sign.span.end + ":" + range.start + ":" + range.end;
+  return { kind: "implicit-then-marker", type: "connector-sign", key, countFreeKey: key,
+    members: 0, features: 0, owned: 0 };
+}
+
+/** The original leading-marker operation keeps the current native source.
+ * This declared family is separate from Action coordination. Other native
+ * operations still require their own sufficient producing interface. */
+export function leadingImplicitActionConstraint(source: IndependentActionConstraint): MarkedIndependentActionConstraint | undefined {
+  if (source.incoming || source.terminal || source.members < 2 || !source.amountFree ||
+      source.commandRole !== BoundaryRole.Open || !source.eventsInherited) return;
+  return markedActionConstraint(source);
+}
+
+function independentActionInput(sign: HpsgSign): IndependentActionInput | undefined {
+  const source = independentActionConstraint(sign);
+  if (source) return source;
+  const marker = implicitThenConstraint(sign);
+  if (marker) return marker;
+  const marked = markedIndependentActionConstraint(sign);
+  return marked && marked.members >= 2 && marked.amountFree && marked.commandRole === BoundaryRole.Open &&
+    marked.eventsInherited ? marked : undefined;
 }
 
 /** Observe a real Amount-bearing member through the same native Action
@@ -1243,7 +1300,7 @@ function independentActionSource(
   const technique = independentActionTechnique(sign.synsem);
   if (!technique) return;
   return actionConstraint(sign.type, actions.length, !!site, !!marker, !leading && !!tails?.length, c.clauseKind, owned, amountFree, preparation,
-    !!site?.treatmentLocus, technique);
+    !!site?.treatmentLocus, technique, commandRole(sign, false), inheritedOrderedEvents(actions, events));
 }
 
 /** Existing native factor declaration. compose receives only open
@@ -1256,14 +1313,19 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   return {
     nativeConstraintEdges: () => true,
     daughterRoles(active) {
-      const state = active as IndependentActionConstraint;
-      return { left: !state.incoming && !state.terminal ? 1 : 0, right: state.incoming ? 1 : 0 };
+      const state = active as IndependentActionInput;
+      if (state.kind === "implicit-then-marker") return { left: 2, right: 0 };
+      if (state.kind === "marked-independent-actions") return { left: 0, right: 0 };
+      const marked = !state.incoming && !state.terminal && state.members >= 2 && state.amountFree &&
+        state.commandRole === BoundaryRole.Open && state.eventsInherited;
+      return { left: !state.incoming && !state.terminal ? 1 : 0,
+        right: (state.incoming ? 1 : 0) | (marked ? 2 : 0) };
     },
     ranking: {
       memberFeatures(_context, signs) {
         let bound: number | undefined;
         for (const sign of signs) {
-          const state = independentActionConstraint(sign);
+          const state = independentActionInput(sign);
           if (state && (bound === undefined || state.features > bound)) bound = state.features;
         }
         return bound;
@@ -1274,14 +1336,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       scoreIncrement: 1,
       evidenceIncrement: 1
     },
-    classify(_context, sign) { return independentActionConstraint(sign); },
+    classify(_context, sign) { return independentActionInput(sign); },
     compose(_context, left, right) {
-      const a = left as IndependentActionConstraint, b = right as IndependentActionConstraint;
+      const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      if (a.kind === "implicit-then-marker" && b.kind === "independent-actions")
+        return leadingImplicitActionConstraint(b);
       if (a.kind !== "independent-actions" || b.kind !== "independent-actions" ||
           a.incoming || a.terminal || !b.incoming || a.site && b.site || a.clause !== b.clause) return;
       return actionConstraint("coordination-phrase", a.members + b.members, a.site || b.site, false, b.terminal, a.clause, a.owned + b.owned,
         a.amountFree && b.amountFree, a.preparation && b.preparation, a.treatment || b.treatment,
-        composeIndependentActionTechnique(a.technique, b.technique, a.members, b.members));
+        composeIndependentActionTechnique(a.technique, b.technique, a.members, b.members),
+        a.commandRole | b.commandRole, a.eventsInherited && b.eventsInherited);
     }
   };
 }

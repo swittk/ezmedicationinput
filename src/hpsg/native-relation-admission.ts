@@ -1162,33 +1162,82 @@ function equalUtteranceLink(a: HpsgUtteranceLink, b: HpsgUtteranceLink): boolean
   return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
 }
 
+// Each pure semantic predicate records its own exact ordered pair results.
+// Source vectors and their grammar leaf arrays are immutable. A joined pair
+// is recorded only after its children, so later appends reuse proved prefixes.
+const phaseListEqualities = new WeakMap<object, WeakMap<object, WeakMap<object, boolean>>>();
+
 function equalPhaseList<T>(a: PhaseList<T> | undefined, b: PhaseList<T> | undefined,
     equal: (left: T, right: T) => boolean): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  const prefix = a instanceof JoinedVector ? a.left : phasePrefixes.get(a);
-  if (prefix && prefix.length + 1 === a.length &&
-      prefix === (b instanceof JoinedVector ? b.left : phasePrefixes.get(b))) {
-    const x = a instanceof JoinedVector ? a.right : a;
-    const y = b instanceof JoinedVector ? b.right : b;
-    if (Array.isArray(x) && Array.isArray(y)) return equal(x[x.length - 1], y[y.length - 1]);
-  }
-  if (!(a instanceof JoinedVector) && !(b instanceof JoinedVector)) {
-    for (let i = 0; i < a.length; i++) if (!equal(a[i], b[i])) return false;
-    return true;
-  }
-  const pending: [PhaseList<T>, PhaseList<T>][] = [[a, b]];
+  let operation = phaseListEqualities.get(equal);
+  if (!operation) phaseListEqualities.set(equal, operation = new WeakMap());
+  const pairs = operation;
+  const remember = (left: PhaseList<T>, right: PhaseList<T>, result: boolean): void => {
+    let row = pairs.get(left);
+    if (!row) pairs.set(left, row = new WeakMap());
+    row.set(right, result);
+  };
+  const pending: [PhaseList<T>, PhaseList<T>, boolean][] = [[a, b, false]];
+  const reject = (left: PhaseList<T>, right: PhaseList<T>): false => {
+    remember(left, right, false);
+    // Only completion frames are ancestors; unvisited siblings have no result.
+    for (const [parentLeft, parentRight, complete] of pending) {
+      if (complete) remember(parentLeft, parentRight, false);
+    }
+    return false;
+  };
   while (pending.length) {
-    const [left, right] = pending.pop()!;
-    if (left === right || left instanceof JoinedVector && left.values === right ||
-        right instanceof JoinedVector && right.values === left) continue;
-    if (left instanceof JoinedVector && right instanceof JoinedVector &&
-        left.left.length === right.left.length) {
-      pending.push([left.right, right.right], [left.left, right.left]);
+    const [left, right, complete] = pending.pop()!;
+    if (complete) {
+      remember(left, right, true);
       continue;
     }
-    const x = new SourceCursor(left), y = new SourceCursor(right);
-    for (let i = 0; i < left.length; i++) if (!equal(x.next()!, y.next()!)) return false;
+    if (left === right) continue;
+    if (left instanceof JoinedVector && left.values === right ||
+        right instanceof JoinedVector && right.values === left) {
+      remember(left, right, true);
+      continue;
+    }
+    const known = pairs.get(left)?.get(right);
+    if (known !== undefined) {
+      if (!known) return reject(left, right);
+      continue;
+    }
+    const prefix = left instanceof JoinedVector ? left.left : phasePrefixes.get(left);
+    const otherPrefix = right instanceof JoinedVector ? right.left : phasePrefixes.get(right);
+    if (prefix && otherPrefix && prefix.length === otherPrefix.length &&
+        pairs.get(prefix)?.get(otherPrefix) === false) return reject(left, right);
+    if (prefix && otherPrefix && prefix.length === otherPrefix.length &&
+        (prefix === otherPrefix || pairs.get(prefix)?.get(otherPrefix) === true)) {
+      if (left instanceof JoinedVector && right instanceof JoinedVector) {
+        pending.push([left, right, true], [left.right, right.right, false]);
+        continue;
+      }
+      // Dense provenance certifies the whole prefix, including grouped appends.
+      const x = left instanceof JoinedVector ? new SourceCursor(left.right) : left;
+      const y = right instanceof JoinedVector ? new SourceCursor(right.right) : right;
+      for (let i = prefix.length; i < left.length; i++) {
+        if (!equal(x instanceof SourceCursor ? x.next()! : x[i],
+                   y instanceof SourceCursor ? y.next()! : y[i])) return reject(left, right);
+      }
+      remember(left, right, true);
+      continue;
+    }
+    if (left instanceof JoinedVector && right instanceof JoinedVector &&
+        left.left.length === right.left.length) {
+      pending.push([left, right, true], [left.right, right.right, false], [left.left, right.left, false]);
+      continue;
+    }
+    if (!(left instanceof JoinedVector) && !(right instanceof JoinedVector)) {
+      for (let i = 0; i < left.length; i++) if (!equal(left[i], right[i])) return reject(left, right);
+    } else {
+      // A differently bracketed or dense pair still needs its full exact proof.
+      const x = new SourceCursor(left), y = new SourceCursor(right);
+      for (let i = 0; i < left.length; i++) if (!equal(x.next()!, y.next()!)) return reject(left, right);
+    }
+    remember(left, right, true);
   }
   return true;
 }
@@ -1329,6 +1378,19 @@ function actualMeaning(value: NativeMeaning): NativeMeaning {
   return "producing" in value && value.nativeSign ? value.nativeSign.synsem : value;
 }
 
+function equalSourceDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective): boolean {
+  return equalDirective(a, b, undefined, undefined, 0);
+}
+
+function equalSourceCoordination(a: HpsgInstructionCoordination, b: HpsgInstructionCoordination): boolean {
+  return equalCoordination(a, b, undefined, undefined, 0);
+}
+
+const sourceEventValence: HpsgSynsem["valence"] = {};
+function equalSourceEvent(a: HpsgEventSelection, b: HpsgEventSelection): boolean {
+  return equalEventSelection(a, b, sourceEventValence, sourceEventValence, 0);
+}
+
 /** Compare the original retained Action vectors with the ordinary typed
  * predicates. Positional reference shortcuts only omit already equal facts. */
 function equalActionSource(a: IndependentActionSource, b: NativeMeaning): boolean {
@@ -1345,12 +1407,10 @@ function equalActionSource(a: IndependentActionSource, b: NativeMeaning): boolea
   if (!equalPhaseList(a.actions, native ? b.actions : b.valence.instructionActions, equalAdviceFrame) ||
       !equalPhaseList(a.instructions, native ? b.instructions : b.valence.instructions, equalInstructionExpr)) return false;
   if (!equalPhaseList(a.directives, native ? b.directives : b.valence.instructionDirectives,
-        (x, y) => equalDirective(x, y, undefined, undefined, 0)) ||
+        equalSourceDirective) ||
       !equalPhaseList(a.coordinations, native ? b.coordinations : b.valence.instructionCoordinations,
-        (x, y) => equalCoordination(x, y, undefined, undefined, 0))) return false;
-  const empty: HpsgSynsem["valence"] = {};
-  return equalPhaseList(a.events, native ? b.events : b.cont.eventSelections,
-    (x, y) => equalEventSelection(x, y, empty, empty, 0));
+        equalSourceCoordination)) return false;
+  return equalPhaseList(a.events, native ? b.events : b.cont.eventSelections, equalSourceEvent);
 }
 
 /** Direct typed comparison for non-projected synsems matching equalStructuredValues exactly. */
@@ -2636,7 +2696,8 @@ interface PortBinding {
 
 /** One graph comparison preserves reentrancies across feature slots.
  * In particular, a shared slot and two equal but separate slots differ. */
-function equalPortBindings(a: readonly NativeObservedPort[], b: readonly NativeObservedPort[]): boolean {
+function equalPortBindings(a: readonly NativeObservedPort[], b: readonly NativeObservedPort[],
+  equalValues: (left: unknown, right: unknown) => boolean): boolean {
   if (a.length !== b.length) return false;
   let first: HpsgFeatureValue | undefined, second: HpsgFeatureValue | undefined;
   let left: HpsgFeatureNode | undefined, right: HpsgFeatureNode | undefined;
@@ -2647,7 +2708,7 @@ function equalPortBindings(a: readonly NativeObservedPort[], b: readonly NativeO
       case "absent": break;
       case "nominal": if (y.kind !== "nominal" || x.origin !== y.origin) return false; break;
       case "open": if (y.kind !== "open" || x.obligation !== y.obligation) return false; break;
-      case "value": if (y.kind !== "value" || !equalStructuredValues(x.value, y.value)) return false; break;
+      case "value": if (y.kind !== "value" || !equalValues(x.value, y.value)) return false; break;
       case "synsem": if (y.kind !== "synsem" || !equalSynsemMeaning(x.synsem, y.synsem)) return false; break;
       case "typed":
         if (y.kind !== "typed") return false;
@@ -2700,12 +2761,43 @@ function featurePartition(ports: readonly NativeObservedPort[], values: WeakMap<
   return hash;
 }
 
+interface NumericValueRow {
+  rawHash: number;
+  noNaN: boolean;
+}
+
+interface NumericValuePiece {
+  source: PhaseList<number>;
+  start: number;
+  length: number;
+}
+
+/** Split only at an actual source boundary. Array suffixes retain their
+ * original array and offset; they never copy or reconstruct a prefix. */
+function splitNumericValue(parts: NumericValuePiece[]): boolean {
+  const part = parts[parts.length - 1], source = part.source;
+  if (part.start !== 0 || part.length !== source.length) return false;
+  const prefix = source instanceof JoinedVector ? source.left :
+    phasePrefixes.get(source) as PhaseList<number> | undefined;
+  if (!prefix || !(source instanceof JoinedVector) && prefix.length === 0) return false;
+  parts.pop();
+  const right = source instanceof JoinedVector ? source.right : source;
+  const start = source instanceof JoinedVector ? 0 : prefix.length;
+  const length = part.length - prefix.length;
+  if (length) parts.push({ source: right, start, length });
+  if (prefix.length) parts.push({ source: prefix, start: 0, length: prefix.length });
+  return true;
+}
+
 /** Scoped to one rule, side and parse. Only observations are retained.
  * A matched tuple never stands in for a live derivation or its evidence. */
 export class NativePortIndex {
   private readonly cells = new Map<number, PortBinding>();
   private readonly names = new WeakMap<object, number>();
   private readonly values = new WeakMap<object, number>();
+  private readonly numericRows = new WeakMap<object, NumericValueRow>();
+  private readonly sourceValues = new WeakMap<object, boolean>();
+  private readonly equalValues = new WeakMap<object, WeakSet<object>>();
   private readonly meanings = new NativeRelationAdmissionHash();
   private nextName = 0;
   private nextState = 0;
@@ -2715,6 +2807,126 @@ export class NativePortIndex {
     if (id === undefined) this.names.set(value, id = ++this.nextName);
     return id;
   }
+
+  private numericRow(source: PhaseList<number>): NumericValueRow | undefined {
+    return foldPhaseRow(source, this.numericRows, (prior, item) => ({
+      rawHash: Math.imul((prior?.rawHash ?? 0x517cc1b7) ^
+        hashStructuredValue(item, this.values), 0x01000193),
+      noNaN: (prior?.noNaN ?? true) && item === item
+    }));
+  }
+
+  /** The native extra tuple contains numeric source lists. Prime their
+   * array hashes in the original immutable-value cache before the original
+   * structured hash visits the enclosing tuple. Ordinary object leaves
+   * keep their existing value semantics. */
+  private prepareValue(value: unknown): boolean {
+    if (value === null || typeof value !== "object") return false;
+    const known = this.sourceValues.get(value);
+    if (known !== undefined) return known;
+    if (this.values.has(value)) {
+      this.sourceValues.set(value, false);
+      return false;
+    }
+    let source = false;
+    if (value instanceof JoinedVector) {
+      const row = this.numericRow(value as JoinedVector<number>);
+      this.values.set(value, Math.imul((row?.rawHash ?? 0x517cc1b7) ^
+        value.length, 0x01000193) >>> 0);
+      source = true;
+    } else if (Array.isArray(value)) {
+      for (const item of value) if (this.prepareValue(item)) source = true;
+    }
+    this.sourceValues.set(value, source);
+    return source;
+  }
+
+  private valueHash(value: unknown): number {
+    this.prepareValue(value);
+    return hashStructuredValue(value, this.values);
+  }
+
+  private knownValues(left: object, right: object): boolean {
+    return !!(this.equalValues.get(left)?.has(right) || this.equalValues.get(right)?.has(left));
+  }
+
+  private rememberValues(left: object, right: object): void {
+    let row = this.equalValues.get(left);
+    if (!row) this.equalValues.set(left, row = new WeakSet());
+    row.add(right);
+  }
+
+  private equalNumbers(left: PhaseList<number>, right: PhaseList<number>): boolean {
+    if (left === right) return true;
+    if (left.length !== right.length) return false;
+    if (this.knownValues(left, right)) return true;
+    if (left.length === 0) {
+      this.rememberValues(left, right);
+      return true;
+    }
+    // A shared prefix containing NaN is not evidence that two distinct
+    // flattened arrays compare equal under the original scalar === rule.
+    if (this.numericRow(left)?.noNaN === false || this.numericRow(right)?.noNaN === false) return false;
+    const a: NumericValuePiece[] = [{ source: left, start: 0, length: left.length }];
+    const b: NumericValuePiece[] = [{ source: right, start: 0, length: right.length }];
+    const proofs: { left: PhaseList<number>; right: PhaseList<number>; end: number }[] = [];
+    let position = 0;
+    while (a.length && b.length) {
+      const x = a[a.length - 1], y = b[b.length - 1];
+      if (x.length !== y.length) {
+        const parts = x.length > y.length ? a : b;
+        if (!splitNumericValue(parts)) {
+          const part = parts.pop()!, length = Math.min(x.length, y.length);
+          parts.push({ source: part.source, start: part.start + length, length: part.length - length },
+            { source: part.source, start: part.start, length });
+        }
+        continue;
+      }
+      const whole = x.start === 0 && x.length === x.source.length &&
+        y.start === 0 && y.length === y.source.length;
+      const known = whole && (x.source === y.source || this.knownValues(x.source, y.source));
+      if (!known) {
+        if (whole) proofs.push({ left: x.source, right: y.source, end: position + x.length });
+        const splitLeft = splitNumericValue(a), splitRight = splitNumericValue(b);
+        if (splitLeft || splitRight) continue;
+        // Only original array slices remain. A cursor reads a whole leaf;
+        // a suffix addresses that same array at its certified offset.
+        const first = x.start === 0 ? new SourceCursor(x.source) : undefined;
+        const second = y.start === 0 ? new SourceCursor(y.source) : undefined;
+        for (let i = 0; i < x.length; i++) {
+          const p = first ? first.next() : (x.source as readonly number[])[x.start + i];
+          const q = second ? second.next() : (y.source as readonly number[])[y.start + i];
+          if (p !== q) return false;
+        }
+      }
+      a.pop(); b.pop();
+      position += x.length;
+      while (proofs.length && proofs[proofs.length - 1].end === position) {
+        const proof = proofs.pop()!;
+        this.rememberValues(proof.left, proof.right);
+      }
+    }
+    this.rememberValues(left, right);
+    return true;
+  }
+
+  private readonly equalValue = (left: unknown, right: unknown): boolean => {
+    if (left === right) return true;
+    if (left instanceof JoinedVector || right instanceof JoinedVector) {
+      if (!(left instanceof JoinedVector || Array.isArray(left)) ||
+          !(right instanceof JoinedVector || Array.isArray(right))) return false;
+      return this.equalNumbers(left as PhaseList<number>, right as PhaseList<number>);
+    }
+    if (Array.isArray(left) && Array.isArray(right) &&
+        (this.sourceValues.get(left) || this.sourceValues.get(right))) {
+      if (left.length !== right.length) return false;
+      if (this.knownValues(left, right)) return true;
+      for (let i = 0; i < left.length; i++) if (!this.equalValue(left[i], right[i])) return false;
+      this.rememberValues(left, right);
+      return true;
+    }
+    return equalStructuredValues(left, right);
+  };
 
   intern(ports: readonly NativeObservedPort[]): NativePortClass {
     return this.resolve(ports, true)!;
@@ -2747,7 +2959,7 @@ export class NativePortIndex {
         case "nominal": key = this.identity(port.origin); break;
         case "open": key = ~this.identity(port.obligation); open = true; break;
         case "absent": key = 0; break;
-        case "value": key = hashStructuredValue(port.value, this.values); break;
+        case "value": key = this.valueHash(port.value); break;
         case "synsem": hasMeaning = true; key = 1; break;
         case "typed":
           // The graph may be cyclic or lazy. Only its root is needed for
@@ -2763,7 +2975,7 @@ export class NativePortIndex {
     let cell = cells.get(hash);
     if (cell && hasMeaning) {
       if (!cell.meanings) {
-        if (equalPortBindings(cell.ports, ports)) return cell.state;
+        if (equalPortBindings(cell.ports, ports, this.equalValue)) return cell.state;
         if (!insert) return;
         cell.meanings = new Map([[this.meaningKey(cell.ports), cell]]);
       }
@@ -2773,13 +2985,13 @@ export class NativePortIndex {
     }
     let variants: PortBinding[] | undefined;
     if (cell) {
-      if (equalPortBindings(cell.ports, ports)) return cell.state;
+      if (equalPortBindings(cell.ports, ports, this.equalValue)) return cell.state;
       if (!insert && !cell.variants) return;
       const key = featurePartition(ports, this.values);
       const groups = cell.variants ??= new Map();
       variants = groups.get(key);
       if (variants) {
-        for (const item of variants) if (equalPortBindings(item.ports, ports)) return item.state;
+        for (const item of variants) if (equalPortBindings(item.ports, ports, this.equalValue)) return item.state;
       } else if (insert) groups.set(key, variants = []);
     }
     if (!insert) return;
@@ -2947,30 +3159,18 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
   for (const item of s.nonlocal?.scopeRequirements ?? []) ports.push({ kind: "open", obligation: item });
 }
 
-/** Exact selected Site index order, without forcing source vectors. */
-function selectedIndexReader(source: PhaseList<number>, unique: boolean) {
-  const cursor = new SourceCursor(source), seen = unique ? new Set<number>() : undefined;
-  return (): number | undefined => {
-    for (;;) {
-      const value = cursor.next();
-      if (value === undefined) return;
-      if (seen && value === value) {
-        if (seen.has(value)) continue;
-        seen.add(value);
-      }
-      return value;
-    }
-  };
+/** Lexical Site ordinals are distinct and local to their actual Sign.
+ * Native composition joins adjacent disjoint supports, so the retained
+ * vector already is appendUnique's exact selected order. Fold the same
+ * numeric recurrence once per retained prefix, without rescanning it. */
+function selectedIndexHash(source: PhaseList<number>, rows: WeakMap<object, number>): number {
+  const hash = foldPhaseRow(source, rows, (prior, value) =>
+    Math.imul((prior ?? 0x517cc1b7) ^ hashNumber(value), 0x01000193)) ?? 0x517cc1b7;
+  return Math.imul(hash ^ source.length, 0x01000193) >>> 0;
 }
 
-function selectedIndexHash(source: PhaseList<number>): number {
-  const next = selectedIndexReader(source, true);
-  let hash = 0x517cc1b7, count = 0;
-  for (let value = next(); value !== undefined; value = next()) {
-    hash = Math.imul(hash ^ hashNumber(value), 0x01000193);
-    count++;
-  }
-  return Math.imul(hash ^ count, 0x01000193) >>> 0;
+function equalSourceIndex(left: number, right: number): boolean {
+  return left === right;
 }
 
 function equalSelectedIndices(a: HpsgMotherTraits | IndependentActionSource,
@@ -2981,15 +3181,7 @@ function equalSelectedIndices(a: HpsgMotherTraits | IndependentActionSource,
     ("producing" in a ? a.nativeSign ?? a.traits : a).siteTokenIndices;
   const right = y ? y.siteIndices?.length ? y.siteIndices : undefined :
     ("producing" in b ? b.nativeSign ?? b.traits : b).siteTokenIndices;
-  if (!x && !y) return left === right || equalStructuredValues(left, right);
-  if (left === right && Boolean(x) === Boolean(y)) return true;
-  if (!left || !right) return left === right;
-  const first = selectedIndexReader(left, Boolean(x)), second = selectedIndexReader(right, Boolean(y));
-  for (;;) {
-    const one = first(), two = second();
-    if (one !== two) return false;
-    if (one === undefined) return true;
-  }
+  return equalPhaseList(left, right, equalSourceIndex);
 }
 
 /** A chart may compare weights only after proving that subsequent
@@ -3000,6 +3192,7 @@ export class NativePacking extends NativeRelationAdmissionHash {
   private readonly owners = new NativePortIndex();
   private readonly ownerClasses = new WeakMap<NativeMeaning, number>();
   private readonly ownerRows = new WeakMap<object, number>();
+  private readonly siteIndexRows = new WeakMap<object, number>();
   private readonly sources = new WeakMap<HpsgMotherSource, number>();
 
   /** Omitted schedule slots and their exact token support can select
@@ -3048,9 +3241,9 @@ export class NativePacking extends NativeRelationAdmissionHash {
       key = Math.imul(key ^ owner.id, 0x01000193);
     }
     if (warnings) key = Math.imul(key ^ hashStringList(warnings), 0x01000193);
-    if (native && !native.nativeSign) {
-      if (native.siteIndices?.length) key = Math.imul(key ^ selectedIndexHash(native.siteIndices), 0x01000193);
-    } else if (siteTokenIndices) key = Math.imul(key ^ hashNumberList(siteTokenIndices), 0x01000193);
+    const indices = native && !native.nativeSign
+      ? native.siteIndices?.length ? native.siteIndices : undefined : siteTokenIndices;
+    if (indices) key = Math.imul(key ^ selectedIndexHash(indices, this.siteIndexRows), 0x01000193);
     return key;
   }
 

@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import { compileDaughterPlan, DaughterRelationIndex, overlapKeys, retireDaughter } from "../src/hpsg/daughter-relation";
 import { NativePortIndex, nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
+import { JoinedVector, phaseArray } from "../src/hpsg/source-history";
+import { hashStructuredValue } from "../src/stable-structure";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { featureNode } from "../src/hpsg/type-system";
 import { LexKind } from "../src/lexer/token-types";
@@ -325,4 +327,180 @@ it("does not promote a port witness beyond the licensed original prefix", () => 
     expect(read(3)).toEqual(["older independent rank"]);
     expect(read(4)).toEqual(["older independent rank", "later alias"]);
   }
+});
+
+function numericSource(values: readonly number[]): JoinedVector<number> {
+  let source = new JoinedVector<number>([], []);
+  for (const value of values) source = new JoinedVector(source, [value]);
+  return source;
+}
+
+function numericExtra(source: readonly number[] | JoinedVector<number>) {
+  return [source, false, false, false, false] as const;
+}
+
+function numericPort(value: unknown) {
+  return [{ kind: "value", value }] as const;
+}
+
+it("interns numeric source value tuples with ordinary arrays in either insertion order", () => {
+  for (const denseFirst of [false, true]) {
+    for (const values of [[], [0], [4, 2, 4], [-0, 0], [Infinity, -Infinity],
+      [0.5, -2.25, Number.MAX_SAFE_INTEGER]]) {
+      const index = new NativePortIndex(), source = numericSource(values), dense = values.slice();
+      const original = numericPort(numericExtra(dense)), retained = numericPort(numericExtra(source));
+      const first = index.intern(denseFirst ? original : retained);
+      expect(index.intern(denseFirst ? retained : original)).toBe(first);
+      expect(index.lookup(numericPort(numericExtra(dense)))).toBe(first);
+      expect(index.lookup(numericPort(numericExtra(source)))).toBe(first);
+      expect(source.values).toBeUndefined();
+    }
+  }
+});
+
+it("preserves numeric source value order, multiplicity, container boundaries, and nominal owners", () => {
+  const index = new NativePortIndex(), owner = {};
+  const source = numericSource([1, 2, 1]);
+  const observe = (value: unknown, origin = owner) =>
+    index.intern([{ kind: "nominal", origin }, ...numericPort(value)]);
+  const first = observe(numericExtra(source));
+  expect(observe(numericExtra([1, 2, 1]))).toBe(first);
+  for (const values of [[1, 1, 2], [2, 1, 1], [1, 2], [1, 2, 1, 1]]) {
+    expect(observe(numericExtra(numericSource(values)))).not.toBe(first);
+  }
+  expect(observe(numericExtra([1, 2, 1]), {})).not.toBe(first);
+  expect(observe(source)).not.toBe(first);
+  expect(observe([source])).not.toBe(first);
+  expect(observe([[1], [2], [1], false, false, false, false])).not.toBe(first);
+  expect(observe([source, false, false, true, false])).not.toBe(first);
+  const shared = { label: "same", absent: undefined };
+  const structured = observe([shared, shared, numericExtra(source)]);
+  expect(observe([{ label: "same" }, { label: "same" }, numericExtra([1, 2, 1])])).toBe(structured);
+  expect(source.values).toBeUndefined();
+});
+
+it("keeps the original numeric source value NaN and signed-zero equality rules", () => {
+  const index = new NativePortIndex();
+  const source = numericSource([NaN]), dense = [NaN];
+  const own = index.intern(numericPort(numericExtra(source)));
+  expect(index.intern(numericPort(numericExtra(source)))).toBe(own);
+  expect(index.intern(numericPort(numericExtra(numericSource([NaN]))))).not.toBe(own);
+  const ordinary = index.intern(numericPort(numericExtra(dense)));
+  expect(ordinary).not.toBe(own);
+  expect(index.intern(numericPort(numericExtra(dense)))).toBe(ordinary);
+  expect(index.intern(numericPort(numericExtra([NaN])))).not.toBe(ordinary);
+  const sharedPrefix = [NaN];
+  const a = new JoinedVector(sharedPrefix, [1]), b = new JoinedVector(sharedPrefix, [1]);
+  expect(index.intern(numericPort(numericExtra(a)))).not.toBe(index.intern(numericPort(numericExtra(b))));
+  expect(index.intern(numericPort(numericExtra(numericSource([-0, 0])))))
+    .toBe(index.intern(numericPort(numericExtra([0, -0]))));
+  expect(source.values).toBeUndefined();
+  expect(a.values).toBeUndefined();
+  expect(b.values).toBeUndefined();
+});
+
+it("checks exact numeric source values after a real structured-hash collision", () => {
+  const a = [10, 150], b = [78, 0];
+  expect(hashStructuredValue(a)).toBe(2477460558);
+  expect(hashStructuredValue(b)).toBe(hashStructuredValue(a));
+  expect(hashStructuredValue(numericExtra(a))).toBe(hashStructuredValue(numericExtra(b)));
+  for (const sourceFirst of [false, true]) {
+    const index = new NativePortIndex();
+    const sourceA = numericSource(a), sourceB = numericSource(b);
+    const first = index.intern(numericPort(numericExtra(sourceFirst ? sourceA : a)));
+    const second = index.intern(numericPort(numericExtra(sourceFirst ? b : sourceB)));
+    expect(second).not.toBe(first);
+    expect(index.lookup(numericPort(numericExtra(sourceA)))).toBe(first);
+    expect(index.lookup(numericPort(numericExtra(a)))).toBe(first);
+    expect(index.lookup(numericPort(numericExtra(sourceB)))).toBe(second);
+    expect(index.lookup(numericPort(numericExtra(b)))).toBe(second);
+    expect(sourceA.values).toBeUndefined();
+    expect(sourceB.values).toBeUndefined();
+  }
+});
+
+it("retains numeric source value prefix observations after first reading a long root", () => {
+  const index = new NativePortIndex();
+  const left = [new JoinedVector<number>([], [])], right = [new JoinedVector<number>([], [])];
+  const values: number[] = [];
+  for (let i = 0; i < 64; i++) {
+    values.push(i % 11);
+    left.push(new JoinedVector(left[left.length - 1], [i % 11]));
+    right.push(new JoinedVector(right[right.length - 1], [i % 11]));
+  }
+  const root = index.intern(numericPort(numericExtra(left[64])));
+  expect(index.intern(numericPort(numericExtra(right[64])))).toBe(root);
+  for (let i = 64; i >= 0; i--) {
+    const state = index.intern(numericPort(numericExtra(left[i])));
+    expect(index.intern(numericPort(numericExtra(right[i])))).toBe(state);
+    expect(index.intern(numericPort(numericExtra(values.slice(0, i))))).toBe(state);
+    expect(left[i].values).toBeUndefined();
+    expect(right[i].values).toBeUndefined();
+  }
+});
+
+it("aligns different numeric source value rope shapes and reuses their exact retained pair", () => {
+  const index = new NativePortIndex();
+  const values = Array.from({ length: 48 }, (_, i) => (i * 7) % 13);
+  let left = numericSource(values), right = new JoinedVector<number>([], []);
+  for (let i = values.length - 1; i >= 0; i--) right = new JoinedVector([values[i]], right);
+  const first = index.intern(numericPort(numericExtra(left)));
+  expect(index.intern(numericPort(numericExtra(right)))).toBe(first);
+  for (let i = 0; i < 16; i++) {
+    left = new JoinedVector(left, [i, -i]);
+    right = new JoinedVector(right, new JoinedVector([i], [-i]));
+    const observed = index.intern(numericPort(numericExtra(left)));
+    expect(index.intern(numericPort(numericExtra(right)))).toBe(observed);
+    expect(left.values).toBeUndefined();
+    expect(right.values).toBeUndefined();
+  }
+  const cachedRight = new JoinedVector([7], [11, 13]);
+  index.intern(numericPort(numericExtra(cachedRight)));
+  const joined = new JoinedVector([2, 3], cachedRight);
+  expect(index.intern(numericPort(numericExtra(joined))))
+    .toBe(index.intern(numericPort(numericExtra([2, 3, 7, 11, 13]))));
+  expect(cachedRight.values).toBeUndefined();
+  expect(joined.values).toBeUndefined();
+});
+
+it("compares numeric source values with an actual ordinary phase-array prefix alias", () => {
+  const index = new NativePortIndex();
+  for (const values of [[], [1]]) {
+    const nativeEmptyLeft = new JoinedVector<number>([], values);
+    const exportedEmptyLeft = phaseArray(nativeEmptyLeft);
+    const retainedEmptyLeft = new JoinedVector<number>([], values.slice());
+    expect(index.intern(numericPort(numericExtra(exportedEmptyLeft))))
+      .toBe(index.intern(numericPort(numericExtra(retainedEmptyLeft))));
+    expect(retainedEmptyLeft.values).toBeUndefined();
+  }
+  const native = numericSource([3, 1, 4]);
+  // This is the ordinary export, not an observation performed by the index.
+  const exported = phaseArray(native);
+  const retained = numericSource([3, 1, 4]);
+  const first = index.intern(numericPort(numericExtra(exported)));
+  expect(index.intern(numericPort(numericExtra(retained)))).toBe(first);
+  const nextNative = new JoinedVector(native, [1, 5]);
+  const nextExported = phaseArray(nextNative);
+  const nextRetained = new JoinedVector(retained, new JoinedVector([1], [5]));
+  expect(index.intern(numericPort(numericExtra(nextRetained))))
+    .toBe(index.intern(numericPort(numericExtra(nextExported))));
+  expect(retained.values).toBeUndefined();
+  expect(nextRetained.values).toBeUndefined();
+});
+
+it("retains numeric source value equality in the original meaning and variant partitions", () => {
+  const index = new NativePortIndex();
+  const reading = (value: number, numbers: number[] | JoinedVector<number>) => [
+    ...numericPort(numericExtra(numbers)),
+    { kind: "synsem", synsem: { ...proof("meaning").sign.synsem, head: { dose: { value } } } }
+  ] as const;
+  const first = index.intern(reading(1, [10, 150]));
+  expect(index.intern(reading(1, numericSource([10, 150])))).toBe(first);
+  const second = index.intern(reading(2, numericSource([10, 150])));
+  const collision = index.intern(reading(1, numericSource([78, 0])));
+  expect(new Set([first, second, collision]).size).toBe(3);
+  expect(index.lookup(reading(1, numericSource([10, 150])))).toBe(first);
+  expect(index.lookup(reading(2, [10, 150]))).toBe(second);
+  expect(index.lookup(reading(1, [78, 0]))).toBe(collision);
+  expect(index.lookup(reading(3, [10, 150]))).toBeUndefined();
 });

@@ -3,11 +3,12 @@ import { expect, it } from "vitest";
 import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import { compareDerivation } from "../src/hpsg/chart";
 import { daughterAlternatives } from "../src/hpsg/daughter-relation";
+import { NativePacking } from "../src/hpsg/native-relation-admission";
 import { constraintForest } from "../src/hpsg/constraint-forest";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 import { evidenceLength } from "../src/hpsg/evidence-history";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
-import { independentActionPayload } from "../src/hpsg/unification";
+import { independentActionPayload, nativeMarkerSource, leadingIndependentActionSource } from "../src/hpsg/unification";
 import { nonlocalConditionTarget, selectedFinalArgumentPeriod } from "../src/hpsg/condition-source";
 import { JoinedVector, motherSources, nativeSourceIdentity } from "../src/hpsg/source-history";
 import { tokenize } from "../src/parser";
@@ -19,7 +20,7 @@ import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
-import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
+import { independentActionConstraint, markedIndependentActionConstraint } from "../src/hpsg/guarded-directive-domains";
 import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences } from "../src/hpsg/action-binding";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
@@ -367,5 +368,87 @@ it.each([4, 8])("publishes only requested roots through the actual %i-Action Wor
       evidenceLength(value) === evidenceLength(root) &&
       value.synsem.valence.instructionActions?.[0] === source.firstAction), "same native selected proof");
     expectNativeResult(root, original);
+  }
+});
+
+it("matches native source traits before publication when no Site indices exist", () => {
+  const fixture = sources(["wait for 30 seconds before rinsing with water",
+    "wait for 30 seconds after rinsing with warm water"], "and", "en");
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  const production = required(UNIFY_ADJACENT.restricted, "registered production");
+  const packing = new NativePacking();
+  for (const first of fixture.bodies[0]) {
+    const left = required(factory.native(first), "original left source");
+    const rightSign = fixture.marked[1][0];
+    const right = required(factory.native(rightSign), "original right source");
+    const active = required(production.compose(fixture.context, left.producing, right.producing,
+      left.span.start, right.span.start, right.span.end), "original producing interface");
+    const source = factory.compose(active, left, right, left.span.start, right.span.start, right.span.end);
+    const actual = required(UNIFY_ADJACENT.combine(fixture.context, first, rightSign), "original mother");
+    expect(source.siteIndices).toBeUndefined();
+    expect(actual.siteTokenIndices).toBeUndefined();
+    expect(packing.sameTraits(source, actual.type, actual)).toBe(true);
+    expect(packing.sameTraits(actual, source.type, source)).toBe(true);
+    expect(source.sign).toBeUndefined();
+    for (const field of slots) if (source[field] instanceof JoinedVector)
+      expect((source[field] as JoinedVector<unknown>).values).toBeUndefined();
+  }
+});
+
+
+it("carries the original leading marker over both constructed Site-owner sources", () => {
+  const fixture = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets;");
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  const production = required(UNIFY_ADJACENT.restricted, "registered production");
+  const marker = required(connectorLexicalRule().match(fixture.context, fixture.starts[0] - 1)
+    .find(sign => sign.synsem.cont.instructionRelationMarkers?.some(value => value.implicit)),
+    "actual leading punctuation");
+  const markerI = required(production.classify(fixture.context, marker, 0), "original marker interface");
+  const markerSource = nativeMarkerSource(marker, markerI);
+  expect(markerSource.nativeSign).toBe(marker);
+  expect(markerSource.semantic).toBe(marker.synsem);
+  expect("firstAction" in markerSource).toBe(false);
+  for (const arm of fixture.arms) {
+    let body = required(factory.native(arm.steps[0].left), "original left source");
+    const prefixes: typeof body[] = [];
+    for (const step of arm.steps) {
+      const next = required(factory.native(step.right), "original marked Action");
+      const active = required(production.compose(fixture.context, body.producing, next.producing,
+        body.span.start, next.span.start, next.span.end), "Action producing interface");
+      body = factory.compose(active, body, next, body.span.start, next.span.start, next.span.end);
+      prefixes.push(body);
+    }
+    const original = required(UNIFY_ADJACENT.combine(fixture.context, marker, arm.root), "native marked body");
+    const expectedI = required(markedIndependentActionConstraint(original), "native marked interface");
+    const producing = required(production.compose(fixture.context, markerI, body.producing,
+      marker.span.start, body.span.start, body.span.end), "leading producer");
+    expect(producing).toStrictEqual(expectedI);
+    const source = leadingIndependentActionSource(expectedI, markerSource, body,
+      marker.span.start, body.span.start, body.span.end);
+    expect(source.producing).toBe(expectedI);
+    expect(source.nativeSign).toBeUndefined();
+    expect(source.sign).toBeUndefined();
+    expect(body.sign).toBeUndefined();
+    for (const slot of ["actions", "instructions", "events", "directives", "coordinations"] as const)
+      expect(source[slot]).toBe(body[slot]);
+    expect(source.site).toBe(body.site);
+    expect(source.siteIndices).toBe(body.siteIndices);
+    expect(source.terminal).toBe(marker.synsem.cont.instructionRelationMarkers);
+    for (const prefix of prefixes) for (const slot of slots) {
+      const vector = prefix[slot];
+      if (vector instanceof JoinedVector) expect(vector.values).toBeUndefined();
+    }
+    const result = factory.materialize(source);
+    expectNativeResult(result, original);
+    expect(markedIndependentActionConstraint(result)).toStrictEqual(expectedI);
+    expect(result.fs.features.LEFT_DTR).toBe(marker.fs);
+    expect(result.fs.features.RIGHT_DTR).toBe(body.fs);
+    expect(result.fs.features.HEAD_DTR).toBe(body.fs);
+    expect(result.fs.features.NON_HEAD_DTR).toBe(marker.fs);
+    expect(synsemFeatureStructure(result.synsem)).toBe(result.fs.features.SYNSEM);
+    expect(result.synsem.valence.site).toBe(arm.root.synsem.valence.site);
+    expect(result.synsem.cont.instructionRelationMarkers![0]).toBe(marker.synsem.cont.instructionRelationMarkers![0]);
+    expect(motherSources.get(result)?.nativePayload).toBe(source);
+    expect(factory.materialize(source)).toBe(result);
   }
 });
