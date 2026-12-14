@@ -9,7 +9,38 @@ import { selectedActionOrigin, selectedActionOwnsMethod, intrinsicActionDirectiv
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgActiveConstraint, HpsgSign } from "./signature";
+import { independentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
+import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
+import { ProcedureMethodInterfaceIndex, type ProcedureMethodInterface } from "./procedure-method-interface";
+import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMethodFeature, HpsgSign } from "./signature";
+
+/** Constant-size native occurrence facts used after the local material Event
+ * has closed. Actual Action/Directive/row objects remain in the source. */
+export interface ProcedureMethodOccurrence {
+  readonly method: ProcedureMethodInterface;
+  readonly spanStart: number;
+  readonly spanEnd: number;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly actionStart: number;
+  readonly actionEnd: number;
+  readonly originStart: number;
+  readonly originEnd: number;
+  readonly headStart: number;
+  readonly headEnd: number;
+  readonly activityForm: HpsgInstructionDirective["activityForm"];
+  readonly technique: IndependentActionTechnique;
+  readonly traits: number;
+}
+
+const methodInterfaces = new WeakMap<HpsgClauseContext, ProcedureMethodInterfaceIndex>();
+/** Native leaves and their pure producing operations share one parse-local
+ * scalar congruence. No prefix Method or source-range list is interned. */
+export function procedureMethodInterfaceIndex(context: HpsgClauseContext): ProcedureMethodInterfaceIndex {
+  let index = methodInterfaces.get(context);
+  if (!index) methodInterfaces.set(context, index = new ProcedureMethodInterfaceIndex());
+  return index;
+}
 
 export interface ProcedureMethodConstraint extends HpsgActiveConstraint {
   readonly kind: "procedure-method";
@@ -21,6 +52,7 @@ export interface ProcedureMethodConstraint extends HpsgActiveConstraint {
   readonly argumentStart: number;
   readonly argumentEnd: number;
   readonly actionEnd: number;
+  readonly sequence?: ProcedureMethodOccurrence;
   readonly methodVerb: string;
   readonly nonfinite: boolean;
   readonly cleansing: boolean;
@@ -34,9 +66,15 @@ export interface ProcedureMaterialConstraint extends HpsgActiveConstraint {
   readonly argumentValue: NativePortClass;
   readonly argumentStart: number;
   readonly argumentEnd: number;
+  readonly spanStart: number;
+  readonly spanEnd: number;
+  readonly sourceStart: number;
   readonly sourceEnd: number;
+  readonly traits: number;
 }
 export interface ProcedureAtomConstraint extends HpsgActiveConstraint {
+  readonly type: "head-adjunct-phrase";
+  readonly sequence?: ProcedureMethodOccurrence;
   readonly kind: "procedure-atom";
   readonly members: 1;
   readonly rows: 1;
@@ -47,6 +85,10 @@ export interface ProcedureAtomConstraint extends HpsgActiveConstraint {
   readonly cleansing: boolean;
 }
 export type ProcedureMethodInputConstraint = ProcedureMethodConstraint | ProcedureMaterialConstraint;
+
+type ProcedureMaterialShape = Pick<ProcedureMaterialConstraint,
+  "owned" | "argumentStart" | "argumentEnd" | "spanStart" | "spanEnd" | "sourceStart" | "sourceEnd" | "traits"> &
+  { readonly argument: object };
 
 const argumentValues = new WeakMap<HpsgClauseContext, NativePortIndex>();
 function argumentValue(context: HpsgClauseContext, argument: object): NativePortClass {
@@ -115,12 +157,34 @@ export function procedureMethodConstraint(context: HpsgClauseContext, sign: Hpsg
   if (!rendered || rendered.toLowerCase() === action.sourceText.toLowerCase()) return;
   const value = argumentValue(context, argument);
   const nonfinite = directive.activityForm === "nonfinite", cleansing = action.predicate.semanticClass === "cleanse";
-  const key = ["procedure-method", method.verb, Number(nonfinite), Number(cleansing), owned, action.span.end, argument.span.start, argument.span.end, value.id].join("|");
-  return { kind: "procedure-method", members: 1, rows: 0, features: 3, owned, argumentValue: value, argumentStart: argument.span.start, argumentEnd: argument.span.end,
-    actionEnd: action.span.end, methodVerb: method.verb, nonfinite, cleansing, key, countFreeKey: key };
+  // The original finite Method/material operation remains admitted above.
+  // Only its separate growing-source observation needs an unrebound Method,
+  // an implicit single range and a complete singleton technique observation.
+  const technique = independentActionTechnique(sign.synsem);
+  const sequence: ProcedureMethodOccurrence | undefined = !method.actionOwner &&
+    method.sourceRanges === undefined && origin.span.start < origin.span.end && technique && !technique.value ? {
+      method: procedureMethodInterfaceIndex(context).native(method),
+      actionStart: action.span.start, actionEnd: action.span.end,
+      originStart: origin.span.start, originEnd: origin.span.end,
+      headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
+      spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: low, sourceEnd: high,
+      traits: signTraits(sign), technique
+    } : undefined;
+  const key = ["procedure-method", method.verb, Number(nonfinite), Number(cleansing), owned,
+    action.span.end, argument.span.start, argument.span.end, value.id, procedureMethodOccurrenceKey(sequence)].join("|");
+  return { kind: "procedure-method", members: 1, rows: 0, features: 3, owned,
+    argumentValue: value, argumentStart: argument.span.start, argumentEnd: argument.span.end,
+    actionEnd: action.span.end, sequence, methodVerb: method.verb, nonfinite, cleansing, key, countFreeKey: key };
 }
 
-export function procedureMaterialConstraint(context: HpsgClauseContext, sign: HpsgSign): ProcedureMaterialConstraint | undefined {
+function procedureMethodOccurrenceKey(value: ProcedureMethodOccurrence | undefined): string {
+  if (!value) return "";
+  return [value.method.key, value.traits, value.spanStart, value.spanEnd, value.sourceStart, value.sourceEnd,
+    value.actionStart, value.actionEnd, value.originStart, value.originEnd, value.headStart, value.headEnd,
+    value.activityForm, value.technique.key].join("|");
+}
+
+function procedureMaterialShape(sign: HpsgSign): ProcedureMaterialShape | undefined {
   const { head, valence: v, cont: c } = sign.synsem;
   if (sign.type !== "event-complement-phrase" || !completeSupport(sign) || !only(head, []) ||
       !only(v, ["instructions"]) || !only(c, ["clauseKind", "eventSyntax", "eventSelections"]) ||
@@ -145,12 +209,21 @@ export function procedureMaterialConstraint(context: HpsgClauseContext, sign: Hp
       local.span.start !== low || local.span.end !== high || local.args.length !== 1) return;
   const span = instructionOccurrenceSpan(row);
   if (!span || span.start !== low || span.end !== high) return;
-  const value = argumentValue(context, argument);
   const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
   if (owned !== sourceLength([event.source], sign.tokens)) return;
-  const key = ["procedure-material", owned, high, argument.span.start, argument.span.end, value.id].join("|");
-  return { kind: "procedure-material", members: 0, rows: 1, features: 2, owned, argumentValue: value, argumentStart: argument.span.start, argumentEnd: argument.span.end,
-    sourceEnd: high, key, countFreeKey: key };
+  return { owned, argument, argumentStart: argument.span.start, argumentEnd: argument.span.end,
+    spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: low, sourceEnd: high, traits: signTraits(sign) };
+}
+
+export function procedureMaterialConstraint(context: HpsgClauseContext, sign: HpsgSign): ProcedureMaterialConstraint | undefined {
+  const shape = procedureMaterialShape(sign);
+  if (!shape) return;
+  const { argument, ...fields } = shape;
+  const value = argumentValue(context, argument);
+  const key = ["procedure-material", fields.owned, fields.traits, fields.spanStart, fields.spanEnd,
+    fields.sourceStart, fields.sourceEnd, fields.argumentStart, fields.argumentEnd, value.id].join("|");
+  return { ...fields, kind: "procedure-material", members: 0, rows: 1, features: 2,
+    argumentValue: value, key, countFreeKey: key };
 }
 
 export function procedureMethodInputConstraint(context: HpsgClauseContext, sign: HpsgSign):
@@ -162,9 +235,23 @@ export function composeProcedureMethodConstraint(left: HpsgActiveConstraint, rig
   ProcedureAtomConstraint | undefined {
   const a = left as ProcedureMethodInputConstraint, b = right as ProcedureMethodInputConstraint;
   if (a.kind !== "procedure-method" || b.kind !== "procedure-material" ||
-      a.argumentValue !== b.argumentValue || a.argumentStart !== b.argumentStart || a.argumentEnd !== b.argumentEnd || a.actionEnd !== b.sourceEnd) return;
+      a.argumentValue !== b.argumentValue || a.argumentStart !== b.argumentStart ||
+      a.argumentEnd !== b.argumentEnd || a.actionEnd !== b.sourceEnd) return;
+  // These are observations for the later growing sequence, not additional
+  // admission conditions on the original fixed Method/material operation.
+  let sequence: ProcedureMethodOccurrence | undefined;
+  const occurrence = a.sequence;
+  if (occurrence && occurrence.spanEnd === b.spanStart && occurrence.sourceEnd <= b.sourceStart) {
+    const selection = selectSchema(occurrence.traits, b.traits, undefined, undefined, false);
+    if (selection?.construction.kind === "head-adjunct" && selection.construction.operation === "unify" &&
+        selection.construction.headSide === "left" && selection.motherType === "head-adjunct-phrase") {
+      sequence = { ...occurrence, spanEnd: b.spanEnd, sourceEnd: b.sourceEnd,
+        traits: (occurrence.traits | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS.procedure) & ~SIGN_TRAIT_BITS.marked };
+    }
+  }
   const owned = a.owned + b.owned;
-  const key = ["procedure-atom", a.methodVerb, Number(a.nonfinite), Number(a.cleansing), owned].join("|");
-  return { kind: "procedure-atom", members: 1, rows: 1, features: 4, owned,
-    methodVerb: a.methodVerb, nonfinite: a.nonfinite, cleansing: a.cleansing, key, countFreeKey: key };
+  const key = ["procedure-atom", a.methodVerb, Number(a.nonfinite), Number(a.cleansing), owned,
+    procedureMethodOccurrenceKey(sequence)].join("|");
+  return { kind: "procedure-atom", type: "head-adjunct-phrase", members: 1, rows: 1, features: 4, owned,
+    sequence, methodVerb: a.methodVerb, nonfinite: a.nonfinite, cleansing: a.cleansing, key, countFreeKey: key };
 }

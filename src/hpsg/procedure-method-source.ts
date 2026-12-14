@@ -76,11 +76,28 @@ export type ProcedureMethodSource = ProcedureMethodRangeSource & (
     readonly right: ProcedureMethodSource; method?: HpsgMethodFeature }
 );
 
+// A published Method keeps the identity of the original selected source.
+// This is provenance for that actual record, never a value-equivalence alias.
+const nativeMethodSources = new WeakMap<HpsgMethodFeature, ProcedureMethodSource>();
+
+export function procedureMethodRecordIdentity(method: HpsgMethodFeature | undefined): object | undefined {
+  if (!method) return;
+  const source = nativeMethodSources.get(method);
+  return source?.kind === "merged-method" ? source : method;
+}
+
+export function procedureMethodSourceIdentity(source: ProcedureMethodSource | undefined): object | undefined {
+  if (!source) return;
+  return source.kind === "native-method" ? procedureMethodRecordIdentity(source.method) : source;
+}
+
 /** Certify the actual ordered range contribution once at a native leaf.
  * The producing procedure declaration separately proves positive unmeasured
  * Actions and the Method's original owner. An absent certificate leaves that
  * field obligation open; it is not an incompatible Method judgment. */
 export function procedureMethodSource(method: HpsgMethodFeature): ProcedureMethodSource | undefined {
+  const existing = nativeMethodSources.get(method);
+  if (existing) return existing;
   const primary = method.sourceRange;
   if (!primary || primary.start >= primary.end) return;
   const ranges = method.sourceRanges ?? [primary];
@@ -92,8 +109,10 @@ export function procedureMethodSource(method: HpsgMethodFeature): ProcedureMetho
     previous = range;
   }
   if (!includesPrimary) return;
-  return { kind: "native-method", method, fields: method, ranges,
+  const source: ProcedureMethodSource = { kind: "native-method", method, fields: method, ranges,
     firstRange: ranges[0], lastRange: ranges[ranges.length - 1] };
+  nativeMethodSources.set(method, source);
+  return source;
 }
 
 /** The producing interface must prove that every retained range belongs to
@@ -124,5 +143,8 @@ export function joinDisjointProcedureMethodSources(
  * final source materializes that range vector once, never each prefix. */
 export function materializeProcedureMethodSource(source: ProcedureMethodSource): HpsgMethodFeature {
   if (source.kind === "native-method") return source.method;
-  return source.method ??= methodWithSourceRanges(source.fields, materialize(source.ranges));
+  if (source.method) return source.method;
+  const method = methodWithSourceRanges(source.fields, materialize(source.ranges));
+  nativeMethodSources.set(method, source);
+  return source.method = method;
 }

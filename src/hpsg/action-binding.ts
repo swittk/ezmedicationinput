@@ -21,10 +21,12 @@ import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
-import type { HpsgUnificationContext, IndependentActionSource, NativeUnificationSource } from "./unification";
+import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
-import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, foldPhaseRow } from "./source-history";
+import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+
+type RetainedClinicalSource = IndependentActionSource | NativeProcedureSequenceSource;
 
 /** An immutable numeric lookup row. Branches retain actual values; growing
  * one source copies only its search paths, never the earlier Event prefix. */
@@ -71,21 +73,27 @@ interface SourceEventBucket {
 }
 interface SourceEventRow {
   readonly extents: SourceKeyIndex<SourceKeyIndex<SourceEventBucket>>;
-  readonly owners: SourceKeyIndex<SourceEventBucket>;
+  readonly owners: SourceKeyIndex<SourceEventBucket> | undefined;
 }
-// One fixed observational namespace for the original immutable Event vector.
-// In this constructor events[i].owner is exactly actions[i]; no origin or
-// source identity registry is needed. Numeric keys only locate candidates.
+// One fixed observational namespace for each original immutable Event vector.
+// Numeric keys only locate actual candidates. Only the independent producer
+// proves that this Event owner index also contains every current Action.
 const sourceEventRows = new WeakMap<object, SourceEventRow>();
-function sourceEventRow(source: IndependentActionSource): SourceEventRow | undefined {
-  return foldPhaseRow(source.events, sourceEventRows, (prior, event) => {
-    const start = event.start, end = event.end, origin = selectedActionOrigin(event.owner!);
+export function retainedEvents(source: RetainedClinicalSource) {
+  return "procedure" in source ? source.procedure.events : source.events;
+}
+function sourceEventRow(source: RetainedClinicalSource): SourceEventRow | undefined {
+  const events = retainedEvents(source);
+  if (!events) return;
+  return foldPhaseRow(events, sourceEventRows, (prior, event) => {
+    const start = event.start, end = event.end;
+    const origin = event.owner && selectedActionOrigin(event.owner);
     const ends = sourceValue(prior?.extents, start);
     return {
       extents: withSourceValue(prior?.extents, start,
         withSourceValue(ends, end, { event, previous: sourceValue(ends, end) })),
-      owners: withSourceValue(prior?.owners, origin.span.start,
-        { event, previous: sourceValue(prior?.owners, origin.span.start) })
+      owners: origin ? withSourceValue(prior?.owners, origin.span.start,
+        { event, previous: sourceValue(prior?.owners, origin.span.start) }) : prior?.owners
     };
   });
 }
@@ -99,7 +107,7 @@ function someSourceEvents(bucket: SourceEventBucket | undefined, accepts: (event
   return false;
 }
 
-/** Exact original Event-extent query on the constructed independent source.
+/** Exact original Event-extent query on either retained Event column.
  * Native wrappers still observe their complete original Sign. */
 export function sourceEventMatches(source: NativeUnificationSource, start: number, end: number,
   accepts?: (event: HpsgEventSelection) => unknown): boolean {
@@ -111,26 +119,59 @@ export function sourceEventMatches(source: NativeUnificationSource, start: numbe
   return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
 }
 
-/** The original Event row retains current Action identity separately from
- * its lexical origin. A predecessor with the same origin is not membership. */
-export function sourceHasAction(source: IndependentActionSource, frame: AdviceFrame): boolean {
-  if (source.nativeSign) {
-    const actions = source.nativeSign.synsem.valence.instructionActions;
+interface SourceActionBucket {
+  readonly action: AdviceFrame;
+  readonly previous?: SourceActionBucket;
+}
+type SourceActionRow = SourceKeyIndex<SourceKeyIndex<SourceActionBucket>>;
+const sourceActionRows = new WeakMap<object, SourceActionRow>();
+
+/** Procedure Actions are an independent column: duration Actions can have no
+ * Event. Index its actual records once per immutable prefix, using both origin
+ * endpoints only to locate candidates; the original object identity decides. */
+function procedureActionMatches(source: NativeProcedureSequenceSource, origin: AdviceFrame,
+  accepts: (action: AdviceFrame) => boolean): boolean {
+  const row = foldPhaseRow(source.procedure.actions, sourceActionRows, (prior, action) => {
+    const range = selectedActionOrigin(action).span;
+    const ends = sourceValue(prior, range.start);
+    return withSourceValue(prior, range.start,
+      withSourceValue(ends, range.end, { action, previous: sourceValue(ends, range.end) }));
+  });
+  const bucket = sourceValue(sourceValue(row, origin.span.start), origin.span.end);
+  if (!bucket) return false;
+  if (!bucket.previous) return accepts(bucket.action);
+  const pending: SourceActionBucket[] = [];
+  for (let item: SourceActionBucket | undefined = bucket; item; item = item.previous) pending.push(item);
+  while (pending.length) if (accepts(pending.pop()!.action)) return true;
+  return false;
+}
+
+/** Exact current Action membership, separately from lexical-origin equality.
+ * Ordinary semantics keep their original occurrence index. A retained
+ * Procedure reads Actions directly, never an inferred Event/Action pairing. */
+export function sourceHasAction(source: HpsgSynsem | NativeUnificationSource, frame: AdviceFrame): boolean {
+  const actual = nativeSourceMeaning(source);
+  if (!("producing" in actual)) {
+    const actions = actual.valence.instructionActions;
     return !!actions && selectedActionOccurrences(actions).current(frame) === frame;
   }
-  const row = sourceEventRow(source);
+  if ("procedure" in actual)
+    return procedureActionMatches(actual, selectedActionOrigin(frame), action => action === frame);
+  const row = sourceEventRow(actual);
   return someSourceEvents(sourceValue(row?.owners, selectedActionOrigin(frame).span.start),
     event => event.owner === frame);
 }
 
-/** The V9 source pairs every current Action with its one actual owned Event.
- * Numeric origin bounds narrow lookup; exact original identity decides it. */
+/** The independent producer pairs every Action with one owned Event. The
+ * Procedure producer instead retains its own complete Action column. */
 export function sourceHasActionOrigin(source: NativeUnificationSource, owner: AdviceFrame | undefined): boolean {
   if (!owner) return false;
   if (source.nativeSign)
     return !!source.nativeSign.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
   if ("semantic" in source)
     return !!source.semantic.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
+  if ("procedure" in source)
+    return procedureActionMatches(source, owner, action => selectedActionOrigin(action) === owner);
   const row = sourceEventRow(source);
   return someSourceEvents(sourceValue(row?.owners, owner.span.start),
     event => selectedActionOrigin(event.owner!) === owner);

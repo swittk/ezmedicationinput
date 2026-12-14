@@ -1,7 +1,8 @@
 import { bareConditionOperand, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
-import { nativeSourceMeaning } from "./source-history";
-import { foldPhaseRow } from "./source-history";
-import { preparedRecipientDomains } from "./procedure-sequence-domains";
+import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
+import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
+  procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint,
+  type ProcedureSequenceConstraint, type ProcedureSequenceInputConstraint } from "./procedure-sequence-domains";
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
@@ -15,7 +16,7 @@ import { scopeSelectedSite } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgActiveConstraint, HpsgInstructionFeature, HpsgInstructionWithholdingDaughter, HpsgRestrictedProduction, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgMotherAcceptance, HpsgActiveConstraint, HpsgInstructionFeature, HpsgInstructionWithholdingDaughter, HpsgRestrictedProduction, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 interface Port { start: number; end: number; origin: AdviceFrame; quantity?: { value: number; unit: string } }
@@ -447,50 +448,45 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       return meaning.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === owner);
     let rows = sourceOwners.get(owner);
     if (!rows) sourceOwners.set(owner, rows = new WeakMap());
-    return foldPhaseRow(meaning.actions, rows,
+    return foldPhaseRow("procedure" in meaning ? meaning.procedure.actions : meaning.actions, rows,
       (first, frame) => first || (selectedActionOrigin(frame) === owner ? frame : 0)) || undefined;
   }
-  function localDaughterClosed(sign: HpsgSign | NativeUnificationSource, port: Port): boolean {
+  function localDaughterClosed(sign: HpsgSign | NativeUnificationSource, port: Port,
+    observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     const meaning = nativeSourceMeaning(sign);
-    if ("producing" in meaning) {
-      // The original independent source certificate excludes polarity and
-      // modality. Keep the actual first selected owner and nominal port.
-      if (meaning.actions.length < 2 || meaning.head.dose) return true;
-      const actual = selectedSourceOwner(sign, port.origin);
-      if (!actual || sign.span.end <= port.end || !temporal[port.end]) return true;
-      const headEnd = starts[port.end]?.find(e => {
-        const syntax = e.sign?.synsem.cont.eventSyntax;
-        return syntax?.kind === "head" && syntax.heads.length === 1 &&
-          (syntax.heads[0].relation === "before" || syntax.heads[0].relation === "after");
-      })?.sign?.span.end;
-      if (headEnd === undefined) return true;
-      const argumentSource = tokens[headEnd]?.sourceStart;
-      if (argumentSource === undefined) return true;
-      let positions = otherArguments.get(actual);
-      if (!positions) otherArguments.set(actual, positions = new Map());
-      let rows = positions.get(argumentSource);
-      if (!rows) positions.set(argumentSource, rows = new WeakMap());
-      return foldPhaseRow(meaning.actions, rows, (_row, frame) =>
-        frame !== actual && frame.span.start === argumentSource ? false : 1) !== false;
-    }
-    const { valence, cont, head } = meaning;
-    const frames = valence.instructionActions;
-    if (!frames?.length || head.dose || frames.some(f => f.polarity || f.modality)) return true;
-    if (frames.length === 1) return true;
-    const actual = frames.find(f => selectedActionOrigin(f) === port.origin);
+    const frames = "valence" in meaning ? meaning.valence.instructionActions : undefined;
+    const count = "valence" in meaning ? frames?.length ?? 0 : "procedure" in meaning ? meaning.procedure.actions.length : meaning.actions.length;
+    // Procedure Method and duration-Action constructors reject polarity and
+    // modality; both retained source publishers also exclude Dose.
+    if (count < 2 || "valence" in meaning && meaning.head.dose || frames?.some(f => f.polarity || f.modality)) return true;
+    const actual = selectedSourceOwner(sign, port.origin);
     if (!actual || sign.span.end <= port.end || !temporal[port.end]) return true;
-    // An independent recipient cannot be donated as part of this closed
-    // controlled domain. A truly selected extra Action stays live unless
-    // it begins exactly at the selected lexical Event's open nominal port.
-    const headEnd = starts[port.end]?.find(e => {
-      const s = e.sign?.synsem.cont.eventSyntax;
-      return s?.kind === "head" && s.heads.length === 1 &&
-        (s.heads[0].relation === "before" || s.heads[0].relation === "after");
-    })?.sign?.span.end;
-    if (headEnd === undefined) return true;
+    const at = port.end;
+    observe?.(() => starts[at], starts, String(at));
+    const row = starts[at];
+    let headEnd: number | undefined;
+    for (const entry of row ?? []) {
+      observe?.(() => entry.sign, entry, "sign");
+      const syntax = entry.sign?.synsem.cont.eventSyntax;
+      if (syntax?.kind === "head" && syntax.heads.length === 1 &&
+          (syntax.heads[0].relation === "before" || syntax.heads[0].relation === "after")) {
+        headEnd = entry.sign!.span.end;
+        break;
+      }
+    }
+    if (headEnd === undefined) {
+      if (row) observe?.(() => row.length, row, "length");
+      return true;
+    }
     const argumentSource = tokens[headEnd]?.sourceStart;
     if (argumentSource === undefined) return true;
-    return !frames.some(f => f !== actual && f.span.start === argumentSource);
+    if ("valence" in meaning) return !frames!.some(f => f !== actual && f.span.start === argumentSource);
+    let positions = otherArguments.get(actual);
+    if (!positions) otherArguments.set(actual, positions = new Map());
+    let rows = positions.get(argumentSource);
+    if (!rows) positions.set(argumentSource, rows = new WeakMap());
+    return foldPhaseRow("procedure" in meaning ? meaning.procedure.actions : meaning.actions, rows, (_row, frame) =>
+      frame !== actual && frame.span.start === argumentSource ? false : 1) !== false;
   }
   // The Event's Activity may be a lexical nominal or an Action
   // with its own filled complement. Demand each actual source range
@@ -557,10 +553,12 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       owns(sign: HpsgSign | NativeUnificationSource): boolean {
         const meaning = nativeSourceMeaning(sign);
         if ("producing" in meaning) {
+          const selectedEvents = "procedure" in meaning ? meaning.procedure.events : meaning.events;
+          if (!selectedEvents) return false;
           for (const event of events) {
             let rows = ownedSources.get(event);
             if (!rows) ownedSources.set(event, rows = new WeakMap());
-            if (foldPhaseRow(meaning.events, rows, (_row, selected) => selected.owner &&
+            if (foldPhaseRow(selectedEvents, rows, (_row, selected) => selected.owner &&
                 selectedActionOrigin(selected.owner) === port.origin &&
                 selected.source.start === event.low && selected.source.end === event.high ? false : 1) !== false)
               return false;
@@ -598,21 +596,23 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
         if (at[l.span.start] === index) {
           const expected = selection[r.span.start];
           if (expected?.start !== r.span.start || l.span.start !== members[index].boundary) return true;
-          const count = "producing" in right ? right.events.length : right.cont.eventSelections?.length;
+          const selectedEvents = "producing" in right
+            ? "procedure" in right ? right.procedure.events : right.events : right.cont.eventSelections;
+          const count = selectedEvents?.length;
           if (count !== 1) return false;
-          const event = "producing" in right ? foldPhaseRow(right.events, sourceFirstEvents, (first, event) => first ?? event) :
+          const event = "producing" in right ? foldPhaseRow(selectedEvents!, sourceFirstEvents, (first, event) => first ?? event) :
             right.cont.eventSelections![0];
           return event!.daughters.length === 1 && event!.daughters[0].nominal.actionSynsem === expected.argument;
         }
-        const count = "producing" in right ? right.actions.length : right.valence.instructionActions?.length;
-        const first = "producing" in right ? right.firstAction : right.valence.instructionActions?.[0];
-        const events = "producing" in right ? right.events.length : right.cont.eventSelections?.length;
+        const count = "producing" in right ? "procedure" in right ? right.procedure.actions.length : right.actions.length : right.valence.instructionActions?.length;
+        const first = "producing" in right ? "procedure" in right ? right.procedure.firstAction : right.firstAction : right.valence.instructionActions?.[0];
+        const events = "producing" in right ? "procedure" in right ? right.procedure.events?.length : right.events.length : right.cont.eventSelections?.length;
         if (r.span.start !== members[index].boundary || count !== 1 ||
             selectedActionOrigin(first!) !== members[index].port.origin ||
             events !== locals[index].events.length) return false;
         const prior = "producing" in left ? undefined : left.valence.instructionActions;
-        const priorCount = "producing" in left ? left.actions.length : prior?.length;
-        const last = "producing" in left ? left.lastAction : prior?.[index - 1];
+        const priorCount = "producing" in left ? "procedure" in left ? left.procedure.actions.length : left.actions.length : prior?.length;
+        const last = "producing" in left ? "procedure" in left ? left.procedure.lastAction : left.lastAction : prior?.[index - 1];
         return priorCount === index && selectedActionOrigin(last!) === members[index - 1].port.origin;
 
     };
@@ -657,7 +657,8 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     };
   }
   if (requireLocal && !second) return;
-  const admitsGuardedDaughters = (l: HpsgSign | NativeUnificationSource, r: HpsgSign | NativeUnificationSource): boolean => {
+  const admitsGuardedDaughters = (l: HpsgSign | NativeUnificationSource, r: HpsgSign | NativeUnificationSource,
+    _inventory?: Daughters, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
       const a = nativeSourceMeaning(l), b = nativeSourceMeaning(r);
       const leftSemantic = "producing" in a ? undefined : a;
       const rightSemantic = "producing" in b ? undefined : b;
@@ -691,11 +692,12 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
           !leftSemantic?.nonlocal?.scopeRequirements?.length && !rightSemantic?.nonlocal?.scopeRequirements?.length)
         return false;
       if (l.span.start < seam && localBoundary[r.span.end] && (middle === seam || middle === seamEnd))
-        return localDaughterClosed(l, left) && localDaughterClosed(r, successor);
+        return localDaughterClosed(l, left, observe) && localDaughterClosed(r, successor, observe);
       if (firstGuard && l.span.start === 0 && middle === left.start && r.span.end === limit &&
           leftSemantic?.valence.instructionCondition?.sourceEnd === firstGuard.high) {
-        const count = "producing" in b ? b.actions.length : b.valence.instructionActions?.length;
-        return count === undefined || count < 3 || localDaughterClosed(r, left) && localDaughterClosed(r, successor);
+        const count = "valence" in b ? b.valence.instructionActions?.length :
+          ("procedure" in b ? b.procedure.actions : b.actions).length;
+        return count === undefined || count < 3 || localDaughterClosed(r, left, observe) && localDaughterClosed(r, successor, observe);
       }
       return true;
 
@@ -1647,9 +1649,11 @@ type PreparedUnificationInput = (PreparedTransferConstraint | PreparedConjunctio
   readonly scalar?: ScalarScopeConstraint;
 };
 
+type ProcedureActionInput = ProcedureActionConstraint & { readonly sequence?: ProcedureSequenceConstraint };
+
 type IndependentActionInput = IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint |
-  PreparedUnificationInput | ScalarScopeConstraint | ProcedureEventInputConstraint |
-  ProcedureMethodInputConstraint | ProcedureAtomConstraint;
+  PreparedUnificationInput | ScalarScopeConstraint | ProcedureActionInput | ProcedureEventConstraint |
+  ProcedureMethodInputConstraint | ProcedureAtomConstraint | ProcedureSequenceInputConstraint;
 
 function sharedPreparedInput(prepared: PreparedTransferConstraint | PreparedConjunctionConstraint,
   scalar: ScalarScopeConstraint | undefined): PreparedUnificationInput {
@@ -1662,6 +1666,20 @@ function scalarInput(active: IndependentActionInput): ScalarScopeConstraint | un
   if (active.kind === "scalar-unification" || active.kind === "guarded-scalar" || active.kind === "scope-predicate") return active;
   if (active.kind === "prepared-transfer") return active.scalar ?? preparedScalarUnificationConstraint(active);
   if (active.kind === "conjunction-marker") return active.scalar;
+}
+
+function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputConstraint | undefined {
+  if (active.kind === "procedure-sequence" || active.kind === "procedure-sequence-marker") return active;
+  if (active.kind === "procedure-action") return active.sequence;
+  if (active.kind === "procedure-atom") return procedureSequenceConstraintFromAtom(active);
+}
+
+function sequenceRoles(value: ProcedureSequenceInputConstraint | undefined): { left: number; right: number } {
+  if (!value) return { left: 0, right: 0 };
+  if (value.kind === "procedure-sequence-marker") return { left: 256, right: 256 };
+  if (value.markerSide === "leading") return { left: 0, right: 512 };
+  if (value.markerSide === "trailing") return { left: 512, right: 0 };
+  return { left: 256 | 512, right: 256 | 512 };
 }
 
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
@@ -1959,9 +1977,12 @@ function completeProcedureOccurrence(sign: HpsgSign): boolean {
   return true;
 }
 
-/** A complete duration-bearing native Action can select an opaque workflow
- * Event. Its actual predicate and arguments remain in the source payload. */
-export function procedureActionConstraint(sign: HpsgSign): ProcedureActionConstraint | undefined {
+/** Observe one actual closed, positive native Action occurrence. The
+ * original duration Action/Event producer and the argumentless sequence
+ * leaf share these source and closure predicates, but keep distinct argument
+ * obligations and producing roles. No row, Event or semantic head is supplied. */
+export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: "duration" | "empty"):
+  Pick<ProcedureActionConstraint, "features" | "owned" | "technique"> | undefined {
   const { valence: v, cont: c } = sign.synsem;
   if (sign.type !== "instruction-sign" || !completeProcedureOccurrence(sign) ||
       !onlyProcedureFields(v, ["instructionActions", "instructionDirectives"]) ||
@@ -1972,7 +1993,8 @@ export function procedureActionConstraint(sign: HpsgSign): ProcedureActionConstr
   const origin = selectedActionOrigin(action);
   if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
       action.predicate.semanticClass === "cleanse" || action.predicate.semanticClass === "repeat" ||
-      !action.args.length || intrinsicActionDirective(action)?.terminalMethodManner ||
+      (argumentShape === "duration" ? !action.args.length : action.args.length !== 0) ||
+      intrinsicActionDirective(action)?.terminalMethodManner ||
       action.span.start !== low || action.span.end !== high || low >= high ||
       origin.span.start < low || origin.span.end > high ||
       directive.frame !== action || !onlyProcedureFields(directive, ["frame", "head"]) ||
@@ -1987,10 +2009,21 @@ export function procedureActionConstraint(sign: HpsgSign): ProcedureActionConstr
   if (!technique) return;
   const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
   if (owned !== sourceLength([action.span], sign.tokens)) return;
+  return { features: 2, owned, technique };
+}
+
+/** The existing Action/opaque-Event declaration still requires a nonempty
+ * Duration argument. A zero-argument native procedure does not acquire its
+ * role or its output prediction merely by sharing the closed leaf checks. */
+export function procedureActionConstraint(sign: HpsgSign): ProcedureActionConstraint | undefined {
+  const observed = closedProcedureActionObservation(sign, "duration");
+  if (!observed) return;
+  const { features, owned, technique } = observed;
+  const action = sign.synsem.valence.instructionActions![0];
   const preparation = action.predicate.semanticClass === "prepare" || action.predicate.semanticClass === "prepare_device";
   const boundary = commandRole(sign, false);
   const key = ["procedure-action", owned, Number(preparation), technique.key, boundary].join("|");
-  return { kind: "procedure-action", members: 1, features: 2, owned, preparation, technique, commandRole: boundary, key, countFreeKey: key };
+  return { kind: "procedure-action", members: 1, features, owned, preparation, technique, commandRole: boundary, key, countFreeKey: key };
 }
 
 /** The row and Event must be the same actual native occurrence. An equal
@@ -2042,16 +2075,30 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 // native Action/Event source induction for this sufficient interface. The
 // technique contradiction49199 is corrected by the shared native operation.
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
-  const input = (context: HpsgClauseContext, sign: HpsgSign) =>
-    independentActionInput(sign) ?? procedureMethodInputConstraint(context, sign);
+  const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
+    const value = independentActionInput(sign) ?? procedureMethodInputConstraint(context, sign);
+    // Preserve every existing native producer choice. Only a still
+    // unclassified actual leaf can enter the separate sequence-only ingress.
+    if (!value) return procedureSequenceMarkerConstraint(sign) ?? procedureSequenceConstraint(context, sign);
+    if (value.kind === "procedure-action") {
+      const sequence = procedureSequenceConstraint(context, sign);
+      if (sequence) {
+        const key = value.key + "|" + sequence.key;
+        return { ...value, sequence, key, countFreeKey: key };
+      }
+    }
+    return value;
+  };
   return {
     nativeConstraintEdges: () => true,
     daughterRoles(active) {
       const state = active as IndependentActionInput;
+      const sparse = sequenceRoles(sequenceInput(state));
+      if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
-      if (state.kind === "procedure-atom") return { left: 0, right: 0 };
-      if (state.kind === "procedure-action") return { left: 16, right: 0 };
+      if (state.kind === "procedure-atom") return sparse;
+      if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
@@ -2104,6 +2151,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (procedure) return procedure;
       const method = composeProcedureMethodConstraint(a, b);
       if (method) return method;
+      const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
+      if (leftSequence && rightSequence) return composeProcedureSequenceConstraint(context, leftSequence, rightSequence);
       if (a.kind === "prepared-transfer" &&
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||
            a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))

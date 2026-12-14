@@ -906,8 +906,8 @@ export function configuredRouteCoveringSplit(
   left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource, scope: object = routes
 ): HpsgSign | undefined {
   const first = nativeSourceMeaning(left), second = nativeSourceMeaning(right);
-  const route = first.head.route;
-  const other = second.head.route;
+  const route = ("procedure" in first ? first.procedure.head : first.head)?.route;
+  const other = ("procedure" in second ? second.procedure.head : second.head)?.route;
   const boundary = right.span.start;
   if (!route || route.code !== other?.code || route.attachmentClass !== other.attachmentClass ||
       left.span.end !== boundary) return undefined;

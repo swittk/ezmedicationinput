@@ -544,6 +544,22 @@ function materializeNativeEndpoint(value: NativeRelationEndpoint): HpsgInstructi
     : { sourceRange: value, administration: true };
 }
 
+/** Original constructor for one already selected boundary edge. Callers
+ * supply actual current Action occurrences or already published endpoints,
+ * not alternative readings sharing an origin. Endpoint and marker ranges
+ * retain their original source identities. */
+export function selectedInstructionBoundaryRelation(
+  marker: HpsgInstructionRelationMarker,
+  from: AdviceFrame | HpsgInstructionRelationEndpoint,
+  to: AdviceFrame | HpsgInstructionRelationEndpoint
+): HpsgInstructionRelation {
+  const selectedFrom = "span" in from ? materializeNativeEndpoint(from) : from;
+  const selectedTo = "span" in to ? materializeNativeEndpoint(to) : to;
+  return marker.implicit
+    ? { kind: marker.kind, from: selectedFrom, to: selectedTo, sourceRange: marker.sourceRange, implicit: true }
+    : { kind: marker.kind, from: selectedFrom, to: selectedTo, sourceRange: marker.sourceRange };
+}
+
 function actionCoversRange(sign: HpsgConditionInput, range: TextRange): boolean {
   const actions = sign.synsem.valence.instructionActions;
   if (actions) for (const action of actions) if (contains(selectedActionOrigin(action).span, range)) return true;
@@ -608,7 +624,7 @@ function nativeBoundaryEndpoint(sign: HpsgConditionInput, boundary: number, befo
 /** Original relation-result constructor. Retain the selected containers and
  * their actual relation and marker records without a publication-only copy. */
 export function withSelectedInstructionRelations(
-  synsem: HpsgSynsem, relations: HpsgInstructionRelation[], markers: readonly HpsgInstructionRelationMarker[]
+  synsem: HpsgSynsem, relations: readonly HpsgInstructionRelation[], markers: readonly HpsgInstructionRelationMarker[]
 ): HpsgSynsem {
   return { ...synsem, cont: { ...synsem.cont,
     instructionRelations: relations.length ? relations : undefined,
@@ -747,9 +763,7 @@ export function prepareInstructionRelationView(
         ownsAdministrationAmount(left, fromEndpoint) && ownsAdministrationAmount(right, toEndpoint)) return null;
     if (duplicate < 0 || relations![duplicate].implicit && !marker.implicit) {
       const selectedFrom = publishedEndpoint(fromEndpoint, actions), selectedTo = publishedEndpoint(toEndpoint, actions);
-      edge = marker.implicit
-        ? { kind: marker.kind, from: selectedFrom, to: selectedTo, sourceRange: marker.sourceRange, implicit: true }
-        : { kind: marker.kind, from: selectedFrom, to: selectedTo, sourceRange: marker.sourceRange };
+      edge = selectedInstructionBoundaryRelation(marker, selectedFrom, selectedTo);
       replaced = duplicate;
     }
   }

@@ -1,3 +1,4 @@
+import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
 import { evidenceLength } from "./evidence-history";
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
@@ -800,12 +801,20 @@ function closedRunMember(sign: ProcedureOperand, table: SelectedProcedureRuns, s
   return true;
 }
 
-function sourceHead(source: ProcedureOperand): HpsgSynsem["head"] {
-  return nativeSourceMeaning(source).head;
+type ProcedureHeadObservation = Pick<HpsgSynsem["head"], "dose" | "route" | "schedule"> & {
+  readonly method: object | undefined;
+};
+// These original run readers compare Method identity; they do not read its
+// scalar fields or ranges. Retained Method identity stays stable at publication.
+function sourceHead(source: ProcedureOperand): ProcedureHeadObservation {
+  const meaning = nativeSourceMeaning(source);
+  if ("procedure" in meaning) return { method: procedureMethodSourceIdentity(meaning.procedure.method) };
+  return { method: procedureMethodRecordIdentity(meaning.head.method),
+    dose: meaning.head.dose, route: meaning.head.route, schedule: meaning.head.schedule };
 }
 function sourceSite(source: ProcedureOperand): HpsgSynsem["valence"]["site"] {
   const meaning = nativeSourceMeaning(source);
-  return "valence" in meaning ? meaning.valence.site : meaning.site;
+  return "valence" in meaning ? meaning.valence.site : "procedure" in meaning ? undefined : meaning.site;
 }
 function sourceEvidenceLength(source: ProcedureOperand): number {
   return "synsem" in source ? evidenceLength(source) : source.history.proof.length;
@@ -813,17 +822,27 @@ function sourceEvidenceLength(source: ProcedureOperand): number {
 function sourceMembers(source: ProcedureOperand, field: "instructionActions" | "instructionDirectives" | "instructions"): PhaseList<unknown> | undefined {
   const meaning = nativeSourceMeaning(source);
   if ("valence" in meaning) return meaning.valence[field];
-  return field === "instructionActions" ? meaning.actions :
-    field === "instructionDirectives" ? meaning.directives : meaning.instructions;
+  const columns = "procedure" in meaning ? meaning.procedure : meaning;
+  return field === "instructionActions" ? columns.actions :
+    field === "instructionDirectives" ? columns.directives : columns.instructions;
 }
 function sourceEvents(source: ProcedureOperand): PhaseList<unknown> | undefined {
   const meaning = nativeSourceMeaning(source);
-  return "valence" in meaning ? meaning.cont.eventSelections : meaning.events;
+  return "valence" in meaning ? meaning.cont.eventSelections :
+    "procedure" in meaning ? meaning.procedure.events : meaning.events;
 }
 
 function closedRunSource(source: ProcedureOperand, table: SelectedProcedureRuns): boolean {
   const meaning = nativeSourceMeaning(source);
   if ("valence" in meaning) return closedRunMember(source, table, meaning);
+  if ("procedure" in meaning) {
+    // This source's native leaf and boundary equations prove the same closed
+    // member conditions: positive complete Actions/directives, local arguments,
+    // actual owned material Events, neighbour-selected edges, no Site, scoped
+    // condition or timing. The original consumer separately excludes a
+    // selected technique path. Marker attachment changes none of these fields.
+    return meaning.procedure.path === undefined;
+  }
   // This original consumer excludes a defined technique path. The source
   // constructor otherwise preserves the certified closed field set, ordered
   // current Actions/directives and exact Site ownership. Its final native

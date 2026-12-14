@@ -1,6 +1,7 @@
 import { guardNominalCount, withoutGuardNominals } from "./guard-support";
 import { JoinedVector, SourceCursor, type PhaseList } from "./source-history";
-import type { IndependentActionSource } from "./unification";
+import type { IndependentActionSource, NativeProcedureSequenceSource } from "./unification";
+type NativeSelectedSource = IndependentActionSource | NativeProcedureSequenceSource;
 import type { AdviceArgument, AdviceFrame } from "../types";
 import type { HpsgEventSyntax, HpsgEventSelection, HpsgEventHead, HpsgEventComplement, HpsgEventNominal } from "./event-constituents";
 import type { EventOffsetQuantity } from "./event-lexicon";
@@ -32,11 +33,11 @@ const LAZY_SYNSEM_SOURCE = Symbol("lazySynsemSource");
 const LAZY_SYNSEM_FEATURES = Symbol("lazySynsemFeatures");
 const NATIVE_SYNSEM_SOURCE = Symbol("nativeSynsemSource");
 const selectedFeatureSources = new WeakMap<HpsgFeatureValue,
-  HpsgSynsem | IndependentActionSource | (() => IndependentActionSource)>();
+  HpsgSynsem | NativeSelectedSource | (() => NativeSelectedSource)>();
 
 /** The actual constructor inputs of a selected typed graph. Reading this
  * provenance never asks a deferred semantic source to materialize. */
-export function selectedFeatureSource(node: HpsgFeatureValue): HpsgSynsem | IndependentActionSource | undefined {
+export function selectedFeatureSource(node: HpsgFeatureValue): HpsgSynsem | NativeSelectedSource | undefined {
   const source = selectedFeatureSources.get(node);
   if (typeof source !== "function") return source;
   const value = source();
@@ -49,7 +50,7 @@ type LazySynsemSource = HpsgSynsem | (() => HpsgSynsem);
 interface LazySynsemFeatureNode extends HpsgFeatureNode {
   [LAZY_SYNSEM_SOURCE]: LazySynsemSource | undefined;
   [LAZY_SYNSEM_FEATURES]: Record<string, HpsgFeatureValue> | undefined;
-  [NATIVE_SYNSEM_SOURCE]: (() => IndependentActionSource) | undefined;
+  [NATIVE_SYNSEM_SOURCE]: (() => NativeSelectedSource) | undefined;
 }
 
 class LazySynsemNode implements LazySynsemFeatureNode {
@@ -57,9 +58,9 @@ class LazySynsemNode implements LazySynsemFeatureNode {
   readonly type = "synsem" as const;
   [LAZY_SYNSEM_SOURCE]: LazySynsemSource | undefined;
   [LAZY_SYNSEM_FEATURES]: Record<string, HpsgFeatureValue> | undefined;
-  [NATIVE_SYNSEM_SOURCE]: (() => IndependentActionSource) | undefined;
+  [NATIVE_SYNSEM_SOURCE]: (() => NativeSelectedSource) | undefined;
 
-  constructor(synsem: LazySynsemSource, native?: () => IndependentActionSource) {
+  constructor(synsem: LazySynsemSource, native?: () => NativeSelectedSource) {
     this[LAZY_SYNSEM_SOURCE] = synsem;
     this[LAZY_SYNSEM_FEATURES] = undefined;
     this[NATIVE_SYNSEM_SOURCE] = native;
@@ -225,7 +226,9 @@ function instructionSourceComplementFeature(
   return "frame" in item ? instructionDirectiveFeature(item) : instructionCoordinationFeature(item);
 }
 
-function instructionComplementsFeature(synsem: HpsgSynsem | IndependentActionSource): HpsgFeatureNode {
+function instructionComplementsFeature(synsem: HpsgSynsem | NativeSelectedSource): HpsgFeatureNode {
+  if ("procedure" in synsem)
+    return sourceFeatureList("instruction-complement-list", synsem.procedure.directives, instructionDirectiveFeature);
   if ("producing" in synsem) {
     // This native declaration admits closed frame/head directives only.
     // Its columns preserve the ordinary directives-then-coordinations order.
@@ -493,21 +496,28 @@ function instructionEndpointFeature(endpoint: HpsgInstructionRelationEndpoint): 
   });
 }
 
-function instructionRelationsFeature(
-  values: readonly (HpsgInstructionRelation | HpsgInstructionRelationMarker)[]
+function instructionRelationFeature(
+  value: HpsgInstructionRelation | HpsgInstructionRelationMarker
 ): HpsgFeatureNode {
+  return featureNode("from" in value ? "instruction-relation-feature" : "instruction-relation-marker-feature", {
+    KIND: featureAtom(value.kind, "string"),
+    SOURCE_START: featureAtom(value.sourceRange.start, "number"),
+    SOURCE_END: featureAtom(value.sourceRange.end, "number"),
+    ...(value.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
+    ...("from" in value ? { FROM: instructionEndpointFeature(value.from), TO: instructionEndpointFeature(value.to) } : {})
+  });
+}
+
+function instructionRelationsFeature(
+  values: PhaseList<HpsgInstructionRelation | HpsgInstructionRelationMarker>
+): HpsgFeatureNode {
+  if (values instanceof JoinedVector)
+    return sourceFeatureList("instruction-relation-list", values, instructionRelationFeature);
   let members = featureNode("instruction-relation-list-end");
-  for (let index = values.length - 1; index >= 0; index--) {
-    const value = values[index];
-    const item = featureNode("from" in value ? "instruction-relation-feature" : "instruction-relation-marker-feature", {
-      KIND: featureAtom(value.kind, "string"),
-      SOURCE_START: featureAtom(value.sourceRange.start, "number"),
-      SOURCE_END: featureAtom(value.sourceRange.end, "number"),
-      ...(value.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
-      ...("from" in value ? { FROM: instructionEndpointFeature(value.from), TO: instructionEndpointFeature(value.to) } : {})
+  for (let index = values.length - 1; index >= 0; index--)
+    members = featureNode("instruction-relation-list-cell", {
+      FIRST: instructionRelationFeature(values[index]), REST: members
     });
-    members = featureNode("instruction-relation-list-cell", { FIRST: item, REST: members });
-  }
   return members;
 }
 
@@ -815,17 +825,22 @@ function guardNominalComplementsFeature(
 }
 
 /** Expand the existing selected AVM only when its feature values are read. */
-function selectedSynsemFeatures(synsem: HpsgSynsem | IndependentActionSource): HpsgFeatureNode["features"] {
+function selectedSynsemFeatures(synsem: HpsgSynsem | NativeSelectedSource): HpsgFeatureNode["features"] {
   const native = "producing" in synsem ? synsem : undefined;
-  const ordinary = native ? undefined : synsem as HpsgSynsem;
-  const head = synsem.head;
+  const procedure = "procedure" in synsem ? synsem.procedure : undefined;
+  const coordinate = "producing" in synsem && !("procedure" in synsem) ? synsem : undefined;
+  const ordinary = "producing" in synsem ? undefined : synsem;
+  // The original AVM observes Method presence, head class and actual owner.
+  // Its head projection never reads sourceRanges; retain those on the source.
+  const head: HpsgSynsem["head"] = "procedure" in synsem ? { method: synsem.procedure.method?.fields } : synsem.head;
   const inputValence: HpsgSynsem["valence"] = ordinary?.valence ?? {};
   const inputContent: HpsgSynsem["cont"] = ordinary?.cont ?? {};
-  const site = native ? native.site : inputValence.site;
-  const actions = native ? native.actions : inputValence.instructionActions;
-  const events = native ? native.events : inputContent.eventSelections;
+  const site = coordinate ? coordinate.site : inputValence.site;
+  const actions = procedure ? procedure.actions : coordinate ? coordinate.actions : inputValence.instructionActions;
+  const events = procedure ? procedure.events : coordinate ? coordinate.events : inputContent.eventSelections;
   const markers = native ? native.terminal : inputContent.instructionRelationMarkers;
-  const technique = native ? native.path : inputContent.administrationTechnique;
+  const relations = procedure ? procedure.relations : inputContent.instructionRelations;
+  const technique = procedure ? procedure.path : coordinate ? coordinate.path : inputContent.administrationTechnique;
   const predicateDaughters: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>[] = [];
   for (const scope of inputContent.scopedAdministrations ?? [])
     if (scope.condition.predicateDaughter) predicateDaughters.push(scope.condition.predicateDaughter);
@@ -847,14 +862,15 @@ function selectedSynsemFeatures(synsem: HpsgSynsem | IndependentActionSource): H
     site: site ? Object.assign({}, site, { actionOwner: undefined, nominalRange: undefined, destination: undefined }) : undefined
   });
   const contCopy = Object.assign({}, inputContent, {
-    clauseKind: native ? native.clause : inputContent.clauseKind,
+    clauseKind: procedure ? procedure.clause : coordinate ? coordinate.clause : inputContent.clauseKind,
     utterance: undefined, condition: undefined, scopedAdministrations: undefined,
     guard: inputContent.guard ? Object.assign(withoutGuardNominals(inputContent.guard), { nominalComplements: undefined }) : undefined,
     eventSyntax: undefined, eventSelections: undefined,
     instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined
   });
   const base = shapeSynsemFeatureStructure(headCopy, valenceCopy, contCopy, ordinary?.nonlocal,
-    native ? Boolean(native.instructions.length) : Boolean(inputValence.instructions?.length));
+    procedure ? Boolean(procedure.instructions?.length) : coordinate ? Boolean(coordinate.instructions.length) :
+      Boolean(inputValence.instructions?.length));
   const valence = base.features.VALENCE as HpsgFeatureNode;
   const content = base.features.CONT as HpsgFeatureNode;
   const selectedFeatures: HpsgFeatureNode["features"] = Object.assign({}, base.features);
@@ -873,7 +889,8 @@ function selectedSynsemFeatures(synsem: HpsgSynsem | IndependentActionSource): H
     selectedFeatures.HEAD = featureNode("head", headFeatures);
   }
   const hasTemporal = !!ordinary && hasTemporalDaughters(ordinary);
-  const hasComplements = native ? Boolean(native.directives.length || native.coordinations.length) :
+  const hasComplements = procedure ? Boolean(procedure.directives.length) :
+    coordinate ? Boolean(coordinate.directives.length || coordinate.coordinations.length) :
     hasInstructionComplements(ordinary!);
   if (inputValence.instructionCondition || inputValence.instructionConditionAntecedents?.length ||
       inputValence.instructionWithholding?.length || inputValence.instructionAmounts?.length ||
@@ -964,8 +981,8 @@ function selectedSynsemFeatures(synsem: HpsgSynsem | IndependentActionSource): H
     contFeatures.EVENT_SYNTAX = eventSyntaxFeature(inputContent.eventSyntax);
   if (events?.length)
     contFeatures.EVENTS = eventSelectionsFeature(events);
-  if (inputContent.instructionRelations?.length)
-    contFeatures.INSTRUCTION_RELATIONS = instructionRelationsFeature(inputContent.instructionRelations);
+  if (relations?.length)
+    contFeatures.INSTRUCTION_RELATIONS = instructionRelationsFeature(relations);
   if (markers?.length)
     contFeatures.INSTRUCTION_LINKERS = instructionRelationsFeature(markers);
   selectedFeatures.CONT = featureNode("content", contFeatures);
@@ -1012,7 +1029,7 @@ interface DeferredSelectedSynsem {
  * Its typed AVM reads retained source fields through the original constructors.
  * Only publication asks the semantic materializer for a selected SYNSEM. */
 export function deferSelectedSynsem(materialize: () => HpsgSynsem,
-  native?: () => IndependentActionSource): DeferredSelectedSynsem {
+  native?: () => NativeSelectedSource): DeferredSelectedSynsem {
   let synsem: HpsgSynsem | undefined;
   let build: (() => HpsgSynsem) | undefined = materialize;
   function read(): HpsgSynsem {

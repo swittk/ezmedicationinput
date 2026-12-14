@@ -84,8 +84,8 @@ function only<T extends object>(value: T, allowed: ReadonlySet<string>): boolean
  * retain their ordinary dependency-sensitive construction. */
 function independentFeatures(sign: HpsgSign | NativeUnificationSource): boolean {
   const meaning = nativeSourceMeaning(sign);
-  // The actual retained Action source carries non-scalar instruction and
-  // Event fields, which the original allowed-field equation rejects.
+  // Retained Action and Procedure sources carry actual Action/directive
+  // columns, which the original scalar-only allowed-field equation rejects.
   if (!("valence" in meaning)) return false;
   const { head, valence: v, cont, nonlocal } = meaning;
   const { dose, schedule, route } = head, time = v.temporal, site = v.site;
@@ -105,15 +105,18 @@ function independentFeatures(sign: HpsgSign | NativeUnificationSource): boolean 
  * The path's marker arity and contiguous token coverage are separate
  * obligations. Do not traverse clock or source histories here. */
 function scalarSlots(sign: HpsgSign | NativeUnificationSource): boolean {
-  const meaning = nativeSourceMeaning(sign), head = meaning.head;
-  const site = "valence" in meaning ? meaning.valence.site : meaning.site;
-  const marker = "valence" in meaning ? meaning.cont.coordinationMarker : meaning.incoming;
+  const meaning = nativeSourceMeaning(sign);
+  const head = "procedure" in meaning ? meaning.procedure.head : meaning.head;
+  const site = "valence" in meaning ? meaning.valence.site : "procedure" in meaning ? undefined : meaning.site;
+  const marker = "valence" in meaning ? meaning.cont.coordinationMarker : "procedure" in meaning ? undefined : meaning.incoming;
   const temporal = "valence" in meaning ? meaning.valence.temporal : undefined;
-  return !head.route && !site && !marker && !temporal?.clocks?.length && !head.schedule?.timeOfDay?.length;
+  return !head?.route && !site && !marker && !temporal?.clocks?.length && !head?.schedule?.timeOfDay?.length;
 }
 
 export function scalarScheduleOperand(sign: HpsgSign | NativeUnificationSource): boolean {
-  return !!nativeSourceMeaning(sign).head.schedule && scalarSlots(sign) &&
+  const meaning = nativeSourceMeaning(sign);
+  const head = "procedure" in meaning ? meaning.procedure.head : meaning.head;
+  return !!head?.schedule && scalarSlots(sign) &&
     (sign.type === "schedule-sign" || sign.type === "clause-sign" || sign.type === "head-marker-phrase") &&
     independentFeatures(sign);
 }
@@ -151,7 +154,8 @@ function independent(sign: HpsgSign | NativeUnificationSource): boolean {
  * proof separate from the single-marker measured domain. */
 function unheadedOperand(sign: HpsgSign | NativeUnificationSource): boolean {
   const meaning = nativeSourceMeaning(sign);
-  return !meaning.head.dose && (!("valence" in meaning) || !meaning.valence.temporal?.doseRanges?.length) && scalarSlots(sign);
+  const head = "procedure" in meaning ? meaning.procedure.head : meaning.head;
+  return !head?.dose && (!("valence" in meaning) || !meaning.valence.temporal?.doseRanges?.length) && scalarSlots(sign);
 }
 
 /** Unheaded Day and Time arguments have a second associative domain.
@@ -301,14 +305,16 @@ function measuredJoin(a: Path, b: Path): number {
   const shared = a.measured & b.measured & ~Measure.Event;
   if (shared) {
     if (shared & ~(Measure.Amount | Measure.Course)) return 0;
-    const left = nativeSourceMeaning(a.sign).head, right = nativeSourceMeaning(b.sign).head;
+    const x = nativeSourceMeaning(a.sign), y = nativeSourceMeaning(b.sign);
+    const left = "procedure" in x ? x.procedure.head : x.head;
+    const right = "procedure" in y ? y.procedure.head : y.head;
     // Both occurrences must already supply the same whole value.
     // Partial units, dependent doses and inferred durations stay open.
-    if (shared & Measure.Amount && (!left.dose?.unit || left.dose.value === undefined ||
-        left.dose.unit !== right.dose?.unit || left.dose.value !== right.dose.value)) return 0;
-    if (shared & Measure.Course && (!left.schedule?.durationUnit || left.schedule.duration === undefined ||
-        left.schedule.durationUnit !== right.schedule?.durationUnit ||
-        left.schedule.duration !== right.schedule.duration)) return 0;
+    if (shared & Measure.Amount && (!left?.dose?.unit || left.dose.value === undefined ||
+        left.dose.unit !== right?.dose?.unit || left.dose.value !== right?.dose?.value)) return 0;
+    if (shared & Measure.Course && (!left?.schedule?.durationUnit || left.schedule.duration === undefined ||
+        left.schedule.durationUnit !== right?.schedule?.durationUnit ||
+        left.schedule.duration !== right?.schedule?.duration)) return 0;
   }
   return a.measured | b.measured;
 }

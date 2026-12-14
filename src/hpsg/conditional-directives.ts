@@ -567,13 +567,15 @@ function boundedGuardDomains(context: HpsgClauseContext, starts: Daughters, firs
     const start = right.span.start;
     if (bodyAt[left.span.start] === start && start !== dose.body) {
       // Actual scoped and prepared operations retain their own adjuncts.
-      // Only the independent Action vector publishes no clinical adjunct.
+      // Independent and closed procedure publishers have no clinical adjunct.
       return "valence" in meaning && !!meaning.cont.clinicalAdjunct?.treatmentPause;
     }
     if (left.span.start !== dose.body) return true;
     const onset = tokens[start].sourceStart;
     if (duration?.span?.start === onset && duration.quantity) {
-      const schedule = meaning.head.schedule;
+      // Neither retained independent Actions nor the declared closed
+      // Procedure columns publish a Schedule; semantic sources retain it.
+      const schedule = "valence" in meaning ? meaning.head.schedule : undefined;
       return schedule?.duration === duration.quantity.value && schedule?.durationUnit === duration.quantity.unit;
     }
     if (event?.span?.start === onset) {

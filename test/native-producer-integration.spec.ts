@@ -14,6 +14,8 @@ import { daughterAlternatives } from "../src/hpsg/daughter-relation";
 import { canonicalFeatureStructure } from "../src/hpsg/type-system";
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
 import { ownedClinicalSourceRanges, sourceLength } from "../src/hpsg/chart";
+import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
+import { JoinedVector, SourceCursor } from "../src/hpsg/source-history";
 
 function required<T>(value: T | undefined | null, label: string): T {
   if (value === undefined || value === null) throw new TypeError("Missing original " + label);
@@ -183,3 +185,122 @@ it("admits actual Method/material sources through the shared declaration and ori
     publication(source, ordinary);
   }
 });
+
+it.each([
+  ["before", 0, "left"],
+  ["before", 0, "right"],
+  ["before", 1, "left"],
+  ["before", 1, "right"],
+  ["after", 0, "left"],
+  ["after", 0, "right"],
+  ["after", 1, "left"],
+  ["after", 1, "right"]
+] as const)("retains the registered sparse %s source for material reading %i and %s marker association",
+  (link, reading, association) => {
+    const context = contextFor("wait for 30 seconds " + link + " rinsing with water");
+    context.clinicalCache.eventDaughters = { words: [] };
+    const markerStart = context.tokens.findIndex(token => token.original === link);
+    const methodStart = context.tokens.findIndex(token => token.original === "rinsing");
+    const materialStart = context.tokens.findIndex(token => token.original === "with");
+    const durations = proceduralActionLexicalRule().match(context, 0)
+      .filter(sign => sign.span.end === markerStart);
+    const markers = connectorLexicalRule().match(context, markerStart)
+      .filter(sign => sign.span.end === methodStart);
+    const methods = methodLexicalRule().match(context, methodStart)
+      .filter(sign => sign.type === "method-sign" && sign.span.end === materialStart);
+    expect(durations).toHaveLength(1);
+    expect(markers).toHaveLength(1);
+    expect(methods).toHaveLength(1);
+    const eventRule = eventConstituentLexicalRule();
+    const heads = eventRule.match(context, materialStart)
+      .filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
+    const nominals = eventRule.match(context, materialStart + 1)
+      .filter(sign => sign.span.end === context.tokens.length);
+    const events: HpsgSign[] = [];
+    for (const head of heads) for (const nominal of nominals) {
+      const event = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
+      if (event) events.push(event);
+    }
+    expect(events).toHaveLength(2);
+    expect(events[0]).not.toBe(events[1]);
+
+    const { production, factory, receiving, publication } = registeredFactory(context);
+    const rank = required(production.ranking, "original sparse ranking");
+    const roles = required(production.daughterRoles, "original incidence roles");
+    type Source = NonNullable<ReturnType<typeof factory.native>>;
+    type Active = NonNullable<ReturnType<typeof production.classify>>;
+    type Step = { source: Source; active: Active; ordinary: HpsgSign };
+    function native(ordinary: HpsgSign): Step {
+      const active = required(production.classify(context, ordinary, 0), "full shared leaf interface");
+      const source = required(factory.native(ordinary), "registered sparse leaf source");
+      expect(source.producing).toStrictEqual(active);
+      receiving(source, ordinary);
+      return { source, active, ordinary };
+    }
+    function unpublished(source: Source): void {
+      expect(source.nativeSign).toBeUndefined();
+      expect(source.sign).toBeUndefined();
+      if ("procedure" in source) {
+        for (const column of [source.procedure.actions, source.procedure.directives,
+          source.procedure.instructions, source.procedure.events, source.procedure.relations,
+          source.procedure.method?.ranges])
+          if (column instanceof JoinedVector) expect(column.values).toBeUndefined();
+      }
+    }
+    function join(left: Step, right: Step): Step {
+      expect(roles(left.active).left & roles(right.active).right).not.toBe(0);
+      const active = required(production.compose(context, left.active, right.active,
+        left.source.span.start, right.source.span.start, right.source.span.end),
+      "original sparse interface equation");
+      const source = required(factory.compose(active, left.source, right.source,
+        left.source.span.start, right.source.span.start, right.source.span.end),
+      "registered sparse composition");
+      expect(source.producing).toBe(active);
+      unpublished(source);
+      const ordinary = required(UNIFY_ADJACENT.combine(context, left.ordinary, right.ordinary),
+        "original sparse construction");
+      receiving(source, ordinary);
+      expect(rank.ownedSourceBound?.(active)).toBe(sourceLength(ownedClinicalSourceRanges(ordinary), ordinary.tokens));
+      unpublished(source);
+      return { source, active, ordinary };
+    }
+
+    const duration = native(durations[0]), marker = native(markers[0]);
+    const method = native(methods[0]), event = native(events[reading]);
+    expect(duration.active).toHaveProperty("sequence.kind", "procedure-sequence");
+    expect(marker.active).toMatchObject({ kind: "procedure-sequence-marker" });
+    const atom = join(method, event);
+    expect(atom.active).toMatchObject({ kind: "procedure-atom" });
+    const marked = association === "left" ? join(duration, marker) : join(marker, atom);
+    const complete = association === "left" ? join(marked, atom) : join(duration, marked);
+    expect(complete.active).toMatchObject({ kind: "procedure-sequence" });
+    expect(rank.featureBound?.(complete.active)).toBe(5);
+    if (!("procedure" in complete.source) || !("semantic" in atom.source))
+      throw new TypeError("Registered sparse construction lost its actual selected columns");
+    expect(complete.source.terminal).toBeUndefined();
+    const body = complete.source.procedure;
+    const boundAction = required(atom.source.semantic.valence.instructionActions?.[0], "completed Method Action");
+    const boundEvent = required(atom.source.semantic.cont.eventSelections?.[0], "completed material Event");
+    expect(boundEvent.owner).toBe(boundAction);
+    const actions = new SourceCursor(body.actions);
+    expect(actions.next()).toBe(durations[0].synsem.valence.instructionActions![0]);
+    expect(actions.next()).toBe(boundAction);
+    expect(actions.next()).toBeUndefined();
+    const retainedEvents = new SourceCursor(body.events ?? []);
+    expect(retainedEvents.next()).toBe(boundEvent);
+    expect(retainedEvents.next()).toBeUndefined();
+    const actualMarker = required(markers[0].synsem.cont.instructionRelationMarkers?.[0], "selected temporal marker");
+    const relations = new SourceCursor(body.relations ?? []);
+    const edge = required(relations.next(), "retained temporal edge");
+    expect(edge.kind).toBe(actualMarker.kind);
+    expect(edge.sourceRange).toBe(actualMarker.sourceRange);
+    expect(edge.from.action).toBe(durations[0].synsem.valence.instructionActions![0]);
+    expect(edge.to.action).toBe(boundAction);
+    expect(relations.next()).toBeUndefined();
+    unpublished(atom.source);
+    unpublished(marked.source);
+    unpublished(complete.source);
+    publication(complete.source, complete.ordinary);
+    expect(atom.source.sign).toBeUndefined();
+    expect(marked.source.sign).toBeUndefined();
+  });

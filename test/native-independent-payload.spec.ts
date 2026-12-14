@@ -1,7 +1,7 @@
 import "../src/index";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
-import { compareDerivation } from "../src/hpsg/chart";
+import { compareDerivation, canCombine, chartObservations } from "../src/hpsg/chart";
 import { daughterAlternatives } from "../src/hpsg/daughter-relation";
 import { NativePacking } from "../src/hpsg/native-relation-admission";
 import { constraintForest } from "../src/hpsg/constraint-forest";
@@ -354,8 +354,14 @@ it.each([4, 8])("publishes only requested roots through the actual %i-Action Wor
     orders.set(native[i], { created: order, first: order });
   }
   const rules = [UNIFY_ADJACENT];
+  const observations = chartObservations(fixture.context);
+  onTestFinished(observations.close);
+  const currentPair = Object.assign((...args: Parameters<typeof canCombine>) => canCombine(...args), {
+    native: canCombine, observe: observations.observeWork,
+    writeLiveProperty: fixture.context.writeLiveProperty
+  });
   const forest = constraintForest(fixture.context, { lexicalRules: [], phraseRules: rules },
-    new Set(rules), native, fixture.context.limit, compareDerivation, orders);
+    new Set(rules), native, fixture.context.limit, compareDerivation, orders, false, undefined, undefined, undefined, undefined, undefined, currentPair);
   const roots: HpsgSign[] = [];
   forest.selectComplete(sign => roots.push(sign), () => false);
   expect(roots.length).toBeGreaterThan(0);

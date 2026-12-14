@@ -1,11 +1,11 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import { UNIFY_ADJACENT, UTTERANCE_RULE, EVENT_CONSTITUENT_PHRASE_RULE as REGISTERED_EVENT } from "../src/hpsg/clause-parser";
 import { eventConstituentPhraseRule } from "../src/hpsg/event-constituents";
 import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 import { constraintForest, type ForestDaughterRelations } from "../src/hpsg/constraint-forest";
-import { parseHpsgChart } from "../src/hpsg/chart";
+import { parseHpsgChart, canCombine, chartObservations } from "../src/hpsg/chart";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
@@ -78,8 +78,14 @@ it("requests the original post-head source before Event construction and preserv
     const order = { kind: "lexical" as const, index: i };
     orders.set(inputs[i], { created: order, first: order });
   }
+  const observations = chartObservations(f.context);
+  onTestFinished(observations.close);
+  const currentPair = Object.assign((...args: Parameters<typeof canCombine>) => canCombine(...args), {
+    native: canCombine, observe: observations.observeWork,
+    writeLiveProperty: f.context.writeLiveProperty
+  });
   const forest = constraintForest(f.context, grammar, new Set([UTTERANCE_RULE, UNIFY_ADJACENT]),
-    inputs, f.tokens.length, (_type, _synsem, _consumed, score, _evidence, incumbent) => score - incumbent.score, orders, false, undefined, undefined, relations);
+    inputs, f.tokens.length, (_type, _synsem, _consumed, score, _evidence, incumbent) => score - incumbent.score, orders, false, undefined, undefined, relations, undefined, undefined, currentPair);
   const nodes = Array.from(forest.prepareBoundary(head.span.end, false));
   const original = nodes.filter(node => node.start === head.span.end && node.end === f.tokens.length &&
     node.producer?.plan.production === UTTERANCE_RULE && node.edges.length > 0);

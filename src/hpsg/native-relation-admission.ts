@@ -17,11 +17,13 @@ import type {
 } from "../types";
 import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { IndependentActionSource, NativePayloadSource, NativeUnificationSource } from "./unification";
+import type { IndependentActionSource, NativePayloadSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
+import type { MethodMergeFields, ProcedureMethodSource } from "./procedure-method-source";
 import type {
   HpsgAdministrationTargetFeature,
   HpsgAdministrationTechnique,
   HpsgClinicalAdjunctFeature,
+  HpsgClosedInstructionCondition,
   HpsgClockDaughter,
   HpsgCoordinationMarkerFeature,
   HpsgDoseFeature,
@@ -289,12 +291,6 @@ function hashRange(range: TextRange): number {
     Math.imul(K_END ^ hashInt(range.end), 0x01000193)) >>> 0;
   return Math.imul(h ^ 2, 0x01000193) >>> 0;
 }
-function hashRangeList(list: readonly TextRange[]): number {
-  let hash = 0x517cc1b7;
-  for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ hashRange(list[i]), 0x01000193);
-  return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
-}
-
 const CONTENT_FIELD_HASHES = CONTENT_FIELDS.map(field => hashKey(field));
 const HEAD_HASH = hashKey("head"), VALENCE_HASH = hashKey("valence");
 const CONT_HASH = hashKey("cont"), NONLOCAL_HASH = hashKey("nonlocal");
@@ -481,15 +477,82 @@ function equalStringRecord(a: Readonly<Record<string, string>> | undefined, b: R
   return ca === cb;
 }
 
+/** Observe each actual column node once in this namespace. Both children
+ * contribute reusable monoid rows; published values are the current column.
+ * A phase-array hint certifies only its prefix, so read its own tail in place. */
+function foldObservedColumn<T, R>(
+  source: PhaseList<T>, cache: WeakMap<object, R>, empty: R,
+  append: (prior: R, item: T) => R, join: (left: R, right: R) => R
+): R {
+  const pending: { source: PhaseList<T>; finish: boolean }[] = [{ source, finish: false }];
+  while (pending.length) {
+    const current = pending.pop()!, node = current.source;
+    if (node instanceof JoinedVector && node.values) {
+      const values = node.values;
+      // Coverage publication can select a union instead of concatenation.
+      // Its actual values take precedence even over a cached source row.
+      if (!cache.has(values) && !current.finish) {
+        pending.push({ source: node, finish: true }, { source: values, finish: false });
+        continue;
+      }
+      cache.set(node, cache.get(values)!);
+      continue;
+    }
+    if (cache.has(node)) continue;
+    if (node instanceof JoinedVector) {
+      if (!current.finish) {
+        pending.push({ source: node, finish: true },
+          { source: node.right, finish: false }, { source: node.left, finish: false });
+        continue;
+      }
+      cache.set(node, join(cache.get(node.left)!, cache.get(node.right)!));
+      continue;
+    }
+    const prefix = phasePrefixes.get(node) as PhaseList<T> | undefined;
+    if (prefix && !current.finish) {
+      pending.push({ source: node, finish: true }, { source: prefix, finish: false });
+      continue;
+    }
+    let row = prefix ? cache.get(prefix)! : empty;
+    for (let index = prefix?.length ?? 0; index < node.length; index++) row = append(row, node[index]);
+    cache.set(node, row);
+  }
+  return cache.get(source)!;
+}
+
+interface HashColumnRow {
+  rawHash: number;
+  power: number;
+}
+const EMPTY_HASH_COLUMN: HashColumnRow = { rawHash: 0x517cc1b7, power: 1 };
+
+/** Keep this canonical array step identical to hashStructuredValue. */
+function appendArrayHash(prior: number, itemHash: number): number {
+  return (Math.imul(prior, 0x01000193) + itemHash) >>> 0;
+}
+
+function appendHashColumn(prior: HashColumnRow, itemHash: number): HashColumnRow {
+  return { rawHash: appendArrayHash(prior.rawHash, itemHash),
+    power: Math.imul(prior.power, 0x01000193) >>> 0 };
+}
+
+function joinHashColumns(left: HashColumnRow, right: HashColumnRow): HashColumnRow {
+  return {
+    rawHash: (Math.imul(left.rawHash, right.power) + right.rawHash -
+      Math.imul(0x517cc1b7, right.power)) >>> 0,
+    power: Math.imul(left.power, right.power) >>> 0
+  };
+}
+
 function hashStringList(list: readonly string[]): number {
   let hash = 0x517cc1b7;
-  for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ hashStr(list[i]), 0x01000193);
+  for (let i = 0; i < list.length; i++) hash = appendArrayHash(hash, hashStr(list[i]));
   return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
 }
 
 function hashNumberList(list: readonly number[]): number {
   let hash = 0x517cc1b7;
-  for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ hashNumber(list[i]), 0x01000193);
+  for (let i = 0; i < list.length; i++) hash = appendArrayHash(hash, hashNumber(list[i]));
   return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
 }
 
@@ -637,14 +700,21 @@ function equalInstructionList(a: readonly CanonicalAdditionalInstructionExpr[] |
 }
 
 function equalMethodFeature(a: HpsgMethodFeature | undefined, b: HpsgMethodFeature | undefined): boolean {
-  if (a === b) return true;
+  return equalMethodFields(a, b, a?.sourceRanges, b?.sourceRanges);
+}
+
+/** Compare actual selected fields with their canonical range contribution.
+ * Retained scalar fields can recur with different source vectors. */
+function equalMethodFields(a: HpsgMethodFeature | undefined, b: HpsgMethodFeature | undefined,
+  aRanges: PhaseList<TextRange> | undefined, bRanges: PhaseList<TextRange> | undefined): boolean {
+  if (a === b) return equalRangeList(aRanges, bRanges);
   if (!a || !b) return false;
   if (a.verb !== b.verb || a.defaultRoute !== b.defaultRoute || a.usesSiteRoute !== b.usesSiteRoute ||
       a.productFormKey !== b.productFormKey || a.lexicalHeadLength !== b.lexicalHeadLength ||
       a.requiresPreparation !== b.requiresPreparation ||
       a.supportVerb !== b.supportVerb || a.applicationVerb !== b.applicationVerb ||
       a.procedureHead !== b.procedureHead || a.headClass !== b.headClass || a.text !== b.text) return false;
-  if (!equalRange(a.sourceRange, b.sourceRange) || !equalRangeList(a.sourceRanges, b.sourceRanges) ||
+  if (!equalRange(a.sourceRange, b.sourceRange) || !equalRangeList(aRanges, bRanges) ||
       !equalAdviceFrame(a.actionOwner, b.actionOwner)) return false;
   if (a.doseReference !== b.doseReference) {
     if (!a.doseReference || !b.doseReference || a.doseReference.unit !== b.doseReference.unit ||
@@ -952,11 +1022,8 @@ function equalRange(a: TextRange | undefined, b: TextRange | undefined): boolean
   return Boolean(a && b && a.start === b.start && a.end === b.end);
 }
 
-function equalRangeList(a: readonly TextRange[] | undefined, b: readonly TextRange[] | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i].start !== b[i].start || a[i].end !== b[i].end) return false;
-  return true;
+function equalRangeList(a: PhaseList<TextRange> | undefined, b: PhaseList<TextRange> | undefined): boolean {
+  return equalPhaseList(a, b, equalRange);
 }
 
 function equalAdviceFrame(a: AdviceFrame | undefined, b: AdviceFrame | undefined): boolean {
@@ -1327,6 +1394,13 @@ function equalValence(a: HpsgSynsem["valence"], b: HpsgSynsem["valence"]): boole
   return equalValenceLocal(a, b);
 }
 
+function equalConditionAntecedentList(
+  a: PhaseList<HpsgClosedInstructionCondition> | undefined,
+  b: PhaseList<HpsgClosedInstructionCondition> | undefined
+): boolean {
+  return equalPhaseList(a, b, equalStructuredValues);
+}
+
 function equalValenceLocal(a: HpsgSynsem["valence"], b: HpsgSynsem["valence"]): boolean {
   if (!equalTemporalValence(a.temporal, b.temporal)) return false;
   if (!equalSiteFeature(a.site, b.site)) return false;
@@ -1334,7 +1408,7 @@ function equalValenceLocal(a: HpsgSynsem["valence"], b: HpsgSynsem["valence"]): 
   if (!equalInstructionAmountList(a.instructionAmounts, b.instructionAmounts)) return false;
   if (a.instructionReferences !== b.instructionReferences && !equalStructuredValues(a.instructionReferences, b.instructionReferences)) return false;
   if (a.instructionCondition !== b.instructionCondition && !equalStructuredValues(a.instructionCondition, b.instructionCondition)) return false;
-  if (a.instructionConditionAntecedents !== b.instructionConditionAntecedents && !equalStructuredValues(a.instructionConditionAntecedents, b.instructionConditionAntecedents)) return false;
+  if (!equalConditionAntecedentList(a.instructionConditionAntecedents, b.instructionConditionAntecedents)) return false;
   if (!equalWithholdingList(a.instructionWithholding, b.instructionWithholding)) return false;
   if (a.instructionSupports !== b.instructionSupports && !equalStructuredValues(a.instructionSupports, b.instructionSupports)) return false;
   if (a.instructionManners !== b.instructionManners && !equalStructuredValues(a.instructionManners, b.instructionManners)) return false;
@@ -1374,7 +1448,38 @@ function equalContentLocal(ec: HpsgSynsem["cont"], cc: HpsgSynsem["cont"]): bool
 }
 
 type NativeMeaning = HpsgSynsem | NativeUnificationSource;
-type ActualNativeMeaning = HpsgSynsem | IndependentActionSource;
+type ActualNativeMeaning = HpsgSynsem | IndependentActionSource | NativeProcedureSequenceSource;
+
+function isProcedureMeaning(value: ActualNativeMeaning): value is NativeProcedureSequenceSource {
+  return "producing" in value && "procedure" in value;
+}
+
+/** The operational primary-range vector is not a canonical sourceRanges
+ * field. Native leaves keep the actual optional field; only a merged Method
+ * publishes its ordered union, under the original multi-range condition. */
+function procedureSourceRanges(source: ProcedureMethodSource | undefined): PhaseList<TextRange> | undefined {
+  if (!source) return;
+  return source.kind === "native-method" ? source.method.sourceRanges
+    : source.ranges.length > 1 ? source.ranges : undefined;
+}
+
+function meaningMethod(value: ActualNativeMeaning): MethodMergeFields | undefined {
+  return isProcedureMeaning(value) ? value.procedure.method?.fields : value.head.method;
+}
+
+function meaningMethodRanges(value: ActualNativeMeaning): PhaseList<TextRange> | undefined {
+  return isProcedureMeaning(value) ? procedureSourceRanges(value.procedure.method) : value.head.method?.sourceRanges;
+}
+
+function meaningRelations(value: ActualNativeMeaning): PhaseList<HpsgInstructionRelation> | undefined {
+  return isProcedureMeaning(value) ? value.procedure.relations
+    : "producing" in value ? undefined : value.cont.instructionRelations;
+}
+
+function meaningMarkers(value: ActualNativeMeaning): HpsgSynsem["cont"]["instructionRelationMarkers"] {
+  return isProcedureMeaning(value) ? value.terminal
+    : "producing" in value ? value.terminal?.length ? value.terminal : undefined : value.cont.instructionRelationMarkers;
+}
 
 function equalSourceDirective(a: HpsgInstructionDirective, b: HpsgInstructionDirective): boolean {
   return equalDirective(a, b, undefined, undefined, 0);
@@ -1391,7 +1496,7 @@ function equalSourceEvent(a: HpsgEventSelection, b: HpsgEventSelection): boolean
 
 /** Compare the original retained Action vectors with the ordinary typed
  * predicates. Positional reference shortcuts only omit already equal facts. */
-function equalActionSource(a: IndependentActionSource, b: ActualNativeMeaning): boolean {
+function equalActionSource(a: IndependentActionSource, b: HpsgSynsem | IndependentActionSource): boolean {
   if (!equalHead(a.head, b.head)) return false;
   const native = "producing" in b;
   const v = native ? { site: b.site } : b.valence;
@@ -1411,11 +1516,56 @@ function equalActionSource(a: IndependentActionSource, b: ActualNativeMeaning): 
   return equalPhaseList(a.events, native ? b.events : b.cont.eventSelections, equalSourceEvent);
 }
 
+/** The closed procedure source exposes its selected columns directly. Its
+ * scalar absences are the original operation's declaration, while every
+ * present list uses the same typed predicates as ordinary canonical meaning. */
+function equalProcedureSource(a: NativeProcedureSequenceSource, b: ActualNativeMeaning): boolean {
+  const source = a.procedure;
+  if (!equalMethodFields(meaningMethod(a), meaningMethod(b), meaningMethodRanges(a), meaningMethodRanges(b)))
+    return false;
+  let actions: PhaseList<AdviceFrame> | undefined;
+  let directives: PhaseList<HpsgInstructionDirective> | undefined;
+  let coordinations: PhaseList<HpsgInstructionCoordination> | undefined;
+  let instructions: PhaseList<CanonicalAdditionalInstructionExpr> | undefined;
+  let events: PhaseList<HpsgEventSelection> | undefined;
+  if (isProcedureMeaning(b)) {
+    const other = b.procedure;
+    if (source.clause !== other.clause || !equalAdminTechnique(source.path, other.path)) return false;
+    actions = other.actions; directives = other.directives;
+    instructions = other.instructions; events = other.events;
+  } else {
+    if (b.head.route !== undefined || b.head.dose !== undefined || b.head.schedule !== undefined) return false;
+    if ("producing" in b) {
+      if (!equalValenceLocal(sourceEventValence, { site: b.site }) ||
+          !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, {
+            clauseKind: b.clause, administrationTechnique: b.path
+          })) return false;
+      actions = b.actions; directives = b.directives; coordinations = b.coordinations;
+      instructions = b.instructions; events = b.events;
+    } else {
+      if (!equalNonlocal({}, b.nonlocal) || !equalValenceLocal(sourceEventValence, b.valence) ||
+          !equalContentLocal({ clauseKind: source.clause, administrationTechnique: source.path }, b.cont)) return false;
+      actions = b.valence.instructionActions; directives = b.valence.instructionDirectives;
+      coordinations = b.valence.instructionCoordinations;
+      instructions = b.valence.instructions; events = b.cont.eventSelections;
+    }
+  }
+  return equalPhaseList(source.actions, actions, equalAdviceFrame) &&
+    equalPhaseList(source.directives, directives, equalSourceDirective) &&
+    equalPhaseList(undefined, coordinations, equalSourceCoordination) &&
+    equalPhaseList(source.instructions, instructions, equalInstructionExpr) &&
+    equalPhaseList(source.events, events, equalSourceEvent) &&
+    equalPhaseList(source.relations, meaningRelations(b), equalInstructionRelation) &&
+    equalPhaseList(a.terminal, meaningMarkers(b), equalRelationMarker);
+}
+
 /** Direct typed comparison for non-projected synsems matching equalStructuredValues exactly. */
 export function equalSynsemMeaning(existing: NativeMeaning, candidate: NativeMeaning): boolean {
   existing = actualMeaning(existing);
   candidate = actualMeaning(candidate);
   if (existing === candidate) return true;
+  if (isProcedureMeaning(existing)) return equalProcedureSource(existing, candidate);
+  if (isProcedureMeaning(candidate)) return equalProcedureSource(candidate, existing);
   if ("producing" in existing) return equalActionSource(existing, candidate);
   if ("producing" in candidate) return equalActionSource(candidate, existing);
   if (!equalNonlocal(existing.nonlocal, candidate.nonlocal) ||
@@ -1429,10 +1579,7 @@ export function equalSynsemMeaning(existing: NativeMeaning, candidate: NativeMea
     for (let i = 0; i < em.length; i++) if (!equalRelationMarker(em[i], cm[i])) return false;
   }
   const er = ec.instructionRelations, cr = cc.instructionRelations;
-  if (er !== cr) {
-    if (!er || !cr || er.length !== cr.length) return false;
-    for (let i = 0; i < er.length; i++) if (!equalInstructionRelation(er[i], cr[i])) return false;
-  }
+  if (!equalPhaseList(er, cr, equalInstructionRelation)) return false;
   return equalContentNonProjected(ec, cc,
     existing.valence, candidate.valence);
 }
@@ -1449,6 +1596,10 @@ function sameCoordinationFeatureInputs(a: HpsgInstructionCoordination, b: HpsgIn
   return a.left === b.left && a.right === b.right;
 }
 
+function sameRelationFeatureInputs(a: HpsgInstructionRelation, b: HpsgInstructionRelation): boolean {
+  return a.from.action === b.from.action && a.to.action === b.to.action;
+}
+
 /** A sufficient equality proof for one original selected feature root. The
  * constructor supplies its actual input; an arbitrary graph has no such
  * provenance. Equal inputs retain the same cached Action/Event descendants,
@@ -1463,27 +1614,43 @@ function sameSelectedFeatureInputs(a: HpsgFeatureValue, b: HpsgFeatureValue): bo
   if (left === right) return true;
   const nativeLeft = "producing" in left, nativeRight = "producing" in right;
   if (!nativeLeft && !nativeRight || !equalSynsemMeaning(left, right)) return false;
-  if (left.head.method !== right.head.method || left.head.dose !== right.head.dose ||
-      left.head.route !== right.head.route || left.head.schedule !== right.head.schedule) return false;
-  const leftSite = nativeLeft ? left.site : left.valence.site;
-  const rightSite = nativeRight ? right.site : right.valence.site;
+  const leftProcedure = isProcedureMeaning(left) ? left.procedure : undefined;
+  const rightProcedure = isProcedureMeaning(right) ? right.procedure : undefined;
+  const leftCoordinate = "producing" in left && !("procedure" in left) ? left : undefined;
+  const rightCoordinate = "producing" in right && !("procedure" in right) ? right : undefined;
+  const leftOrdinary = "producing" in left ? undefined : left;
+  const rightOrdinary = "producing" in right ? undefined : right;
+  const leftHead = leftCoordinate?.head ?? leftOrdinary?.head;
+  const rightHead = rightCoordinate?.head ?? rightOrdinary?.head;
+  const leftMethod = meaningMethod(left), rightMethod = meaningMethod(right);
+  if (leftProcedure || rightProcedure) {
+    // Full meaning equality already proves the scalar AVM fields. The
+    // original Method feature only shares its actual Action owner; source
+    // ranges never enter that typed head projection.
+    if (Boolean(leftMethod) !== Boolean(rightMethod) || leftMethod?.actionOwner !== rightMethod?.actionOwner)
+      return false;
+  } else if (leftMethod !== rightMethod) return false;
+  if (leftHead?.dose !== rightHead?.dose || leftHead?.route !== rightHead?.route ||
+      leftHead?.schedule !== rightHead?.schedule) return false;
+  const leftSite = leftCoordinate?.site ?? leftOrdinary?.valence.site;
+  const rightSite = rightCoordinate?.site ?? rightOrdinary?.valence.site;
   if (leftSite !== rightSite) return false;
-  const leftPath = nativeLeft ? left.path : left.cont.administrationTechnique;
-  const rightPath = nativeRight ? right.path : right.cont.administrationTechnique;
+  const leftPath = leftProcedure?.path ?? leftCoordinate?.path ?? leftOrdinary?.cont.administrationTechnique;
+  const rightPath = rightProcedure?.path ?? rightCoordinate?.path ?? rightOrdinary?.cont.administrationTechnique;
   if (leftPath !== rightPath && (!leftPath || !rightPath ||
       leftPath.head !== rightPath.head || leftPath.complement !== rightPath.complement ||
       leftPath.continuation !== rightPath.continuation)) return false;
-  return equalPhaseList(nativeLeft ? left.actions : left.valence.instructionActions,
-      nativeRight ? right.actions : right.valence.instructionActions, sameFeatureInput) &&
-    equalPhaseList(nativeLeft ? left.events : left.cont.eventSelections,
-      nativeRight ? right.events : right.cont.eventSelections, sameFeatureInput) &&
-    equalPhaseList(nativeLeft ? left.directives : left.valence.instructionDirectives,
-      nativeRight ? right.directives : right.valence.instructionDirectives, sameDirectiveFeatureInputs) &&
-    equalPhaseList(nativeLeft ? left.coordinations : left.valence.instructionCoordinations,
-      nativeRight ? right.coordinations : right.valence.instructionCoordinations, sameCoordinationFeatureInputs) &&
-    equalPhaseList(nativeLeft ? left.terminal?.length ? left.terminal : undefined : left.cont.instructionRelationMarkers,
-      nativeRight ? right.terminal?.length ? right.terminal : undefined : right.cont.instructionRelationMarkers,
-      sameFeatureInput);
+  return equalPhaseList(leftProcedure?.actions ?? leftCoordinate?.actions ?? leftOrdinary?.valence.instructionActions,
+      rightProcedure?.actions ?? rightCoordinate?.actions ?? rightOrdinary?.valence.instructionActions, sameFeatureInput) &&
+    equalPhaseList(leftProcedure?.events ?? leftCoordinate?.events ?? leftOrdinary?.cont.eventSelections,
+      rightProcedure?.events ?? rightCoordinate?.events ?? rightOrdinary?.cont.eventSelections, sameFeatureInput) &&
+    equalPhaseList(leftProcedure?.directives ?? leftCoordinate?.directives ?? leftOrdinary?.valence.instructionDirectives,
+      rightProcedure?.directives ?? rightCoordinate?.directives ?? rightOrdinary?.valence.instructionDirectives,
+      sameDirectiveFeatureInputs) &&
+    equalPhaseList(leftCoordinate?.coordinations ?? leftOrdinary?.valence.instructionCoordinations,
+      rightCoordinate?.coordinations ?? rightOrdinary?.valence.instructionCoordinations, sameCoordinationFeatureInputs) &&
+    equalPhaseList(meaningRelations(left), meaningRelations(right), sameRelationFeatureInputs) &&
+    equalPhaseList(meaningMarkers(left), meaningMarkers(right), sameFeatureInput);
 }
 
 /** The view is the candidate's actual two fields, including undefined empties.
@@ -1533,22 +1700,36 @@ export class NativeRelationAdmissionHash {
   private utteranceLinkLists?: WeakMap<readonly HpsgUtteranceLink[], number>;
   private utteranceAdjunctLists?: WeakMap<readonly HpsgUtteranceAdjunct[], number>;
   private readonly synsems = new WeakMap<object, number>();
-  // The raw ordered recurrence and its length-finalized value differ.
-  private readonly listRows = new WeakMap<object, number>();
+  // Raw rows compose before the canonical array length is finalized.
+  private readonly listRows = new WeakMap<object, HashColumnRow>();
 
-  private hashList<T>(list: PhaseList<T>, itemHash: (item: T) => number): number {
-    const cached = this.values.get(list);
+  private hashList<T>(list: PhaseList<T>, itemHash: (item: T) => number,
+    values = this.values, rows = this.listRows): number {
+    const cached = values.get(list);
     if (cached !== undefined) return cached;
-    const raw = foldPhaseRow(list, this.listRows, (prior, item) =>
-      Math.imul((prior ?? 0x517cc1b7) ^ itemHash(item), 0x01000193)) ?? 0x517cc1b7;
-    const result = Math.imul(raw ^ list.length, 0x01000193) >>> 0;
-    this.values.set(list, result);
+    const row = foldObservedColumn(list, rows, EMPTY_HASH_COLUMN,
+      (prior, item) => appendHashColumn(prior, itemHash(item)), joinHashColumns);
+    const result = Math.imul(row.rawHash ^ list.length, 0x01000193) >>> 0;
+    values.set(list, result);
     return result;
   }
+  private hashConditionAntecedentList(list: PhaseList<HpsgClosedInstructionCondition>): number {
+    return this.hashList(list, item => hashStructuredValue(item, this.values));
+  }
+
+  private readonly conditionTargetRows = new WeakMap<object, HashColumnRow>();
+  private hashConditionTargets(list: PhaseList<HpsgClosedInstructionCondition>): number {
+    const row = foldObservedColumn(list, this.conditionTargetRows, EMPTY_HASH_COLUMN,
+      (prior, target) => appendHashColumn(appendHashColumn(prior, target.targetStart), target.targetEnd),
+      joinHashColumns);
+    return Math.imul(row.rawHash ^ list.length, 0x01000193) >>> 0;
+  }
+
   private readonly contents = new WeakMap<object, number>();
   private lastContentCount = 0;
   private durationLists?: WeakMap<readonly HpsgDurationComplement[], number>;
-  private markerLists?: WeakMap<readonly HpsgInstructionRelationMarker[], number>;
+  private markerLists?: WeakMap<object, number>;
+  private markerRows?: WeakMap<object, HashColumnRow>;
 
   /** A necessary partition for chart lookup only. Both native equalities
    * require matching heads, selected action and instruction rows, sites,
@@ -1561,11 +1742,10 @@ export class NativeRelationAdmissionHash {
     if (v.instructionActions) key = Math.imul(key ^ this.hashAdviceFrameList(v.instructionActions), 0x01000193);
     if (v.instructions) key = Math.imul(key ^ this.hashInstructionList(v.instructions), 0x01000193);
     if (v.site) key = Math.imul(key ^ this.hashSiteFeature(v.site), 0x01000193);
-    if (v.instructionConditionAntecedents) {
-      for (const target of v.instructionConditionAntecedents) {
-        key = Math.imul(key ^ target.targetStart, 0x01000193);
-        key = Math.imul(key ^ target.targetEnd, 0x01000193);
-      }
+    if (v.instructionConditionAntecedents?.length) {
+      // Like the Action and instruction columns, retain this field's digest
+      // independently of the head so a changed head cannot rescan old guards.
+      key = Math.imul(key ^ this.hashConditionTargets(v.instructionConditionAntecedents), 0x01000193);
     }
     if (c.scopedAdministrations) {
       for (const item of c.scopedAdministrations) {
@@ -1586,7 +1766,7 @@ export class NativeRelationAdmissionHash {
     if (cached !== undefined) return cached;
     const native = "producing" in synsem;
     let hash = (0x6a09e667 +
-      Math.imul(HEAD_HASH ^ this.hashHead(synsem.head), 0x01000193) +
+      Math.imul(HEAD_HASH ^ this.hashHead(isProcedureMeaning(synsem) ? synsem : synsem.head), 0x01000193) +
       Math.imul(VALENCE_HASH ^ this.hashValence(native ? synsem : synsem.valence), 0x01000193) +
       Math.imul(CONT_HASH ^ this.content(native ? synsem : synsem.cont), 0x01000193)) >>> 0;
     let count = 3;
@@ -1635,12 +1815,20 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
-  private hashHead(head: HpsgSynsem["head"]): number {
+  private hashHead(value: HpsgSynsem["head"] | NativeProcedureSequenceSource): number {
+    const procedure = "producing" in value ? value.procedure : undefined;
+    const head = "producing" in value ? undefined : value;
     let hash = 0x6a09e667, count = 0;
-    if (head.method !== undefined) { hash = (hash + Math.imul(K_METHOD ^ this.hashMethodFeature(head.method), 0x01000193)) >>> 0; count++; }
-    if (head.route !== undefined) { hash = (hash + Math.imul(K_ROUTE ^ this.hashRouteFeature(head.route), 0x01000193)) >>> 0; count++; }
-    if (head.dose !== undefined) { hash = (hash + Math.imul(K_DOSE ^ this.hashDoseFeature(head.dose), 0x01000193)) >>> 0; count++; }
-    if (head.schedule !== undefined) { hash = (hash + Math.imul(K_SCHEDULE ^ this.hashScheduleFeature(head.schedule), 0x01000193)) >>> 0; count++; }
+    const method = procedure?.method;
+    if (method !== undefined) {
+      hash = (hash + Math.imul(K_METHOD ^ this.hashMethodFields(method.fields, procedureSourceRanges(method)), 0x01000193)) >>> 0;
+      count++;
+    } else if (head?.method !== undefined) {
+      hash = (hash + Math.imul(K_METHOD ^ this.hashMethodFeature(head.method), 0x01000193)) >>> 0; count++;
+    }
+    if (head?.route !== undefined) { hash = (hash + Math.imul(K_ROUTE ^ this.hashRouteFeature(head.route), 0x01000193)) >>> 0; count++; }
+    if (head?.dose !== undefined) { hash = (hash + Math.imul(K_DOSE ^ this.hashDoseFeature(head.dose), 0x01000193)) >>> 0; count++; }
+    if (head?.schedule !== undefined) { hash = (hash + Math.imul(K_SCHEDULE ^ this.hashScheduleFeature(head.schedule), 0x01000193)) >>> 0; count++; }
     return Math.imul(hash ^ count, 0x01000193) >>> 0;
   }
 
@@ -1654,7 +1842,7 @@ export class NativeRelationAdmissionHash {
     const cached = this.values.get(list);
     if (cached !== undefined) return cached;
     let hash = 0x517cc1b7;
-    for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ this.hashFhirCoding(list[i]), 0x01000193);
+    for (let i = 0; i < list.length; i++) hash = appendArrayHash(hash, this.hashFhirCoding(list[i]));
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
     return result;
@@ -1726,7 +1914,7 @@ export class NativeRelationAdmissionHash {
     const cached = this.values.get(list);
     if (cached !== undefined) return cached;
     let hash = 0x517cc1b7;
-    for (let i = 0; i < list.length; i++) hash = Math.imul(hash ^ this.hashAdviceArgument(list[i]), 0x01000193);
+    for (let i = 0; i < list.length; i++) hash = appendArrayHash(hash, this.hashAdviceArgument(list[i]));
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
     return result;
@@ -1740,7 +1928,7 @@ export class NativeRelationAdmissionHash {
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       let sh = 0x517cc1b7;
-      for (let j = 0; j < e.spans.length; j++) sh = Math.imul(sh ^ hashSourceSpan(e.spans[j], this.values), 0x01000193);
+      for (let j = 0; j < e.spans.length; j++) sh = appendArrayHash(sh, hashSourceSpan(e.spans[j], this.values));
       sh = Math.imul(sh ^ e.spans.length, 0x01000193) >>> 0;
       let eh = (0x6a09e667 + Math.imul(K_RULE ^ hashStr(e.rule), 0x01000193) + Math.imul(K_SPANS ^ sh, 0x01000193)) >>> 0;
       let cnt = 2;
@@ -1749,7 +1937,7 @@ export class NativeRelationAdmissionHash {
       if (e.scheduleFields !== undefined) { eh = (eh + Math.imul(K_SCHED_FIELDS ^ hashStringList(e.scheduleFields), 0x01000193)) >>> 0; cnt++; }
       if (e.score !== undefined) { eh = (eh + Math.imul(K_SCORE ^ hashNumber(e.score), 0x01000193)) >>> 0; cnt++; }
       if (e.note !== undefined) { eh = (eh + Math.imul(K_NOTE ^ hashStr(e.note), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(eh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(eh ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
@@ -1789,6 +1977,13 @@ export class NativeRelationAdmissionHash {
   private hashMethodFeature(m: HpsgMethodFeature): number {
     const cached = this.values.get(m);
     if (cached !== undefined) return cached;
+    const result = this.hashMethodFields(m, m.sourceRanges);
+    this.values.set(m, result);
+    return result;
+  }
+
+  /** External range vectors do not belong in the canonical Method-object cache. */
+  private hashMethodFields(m: HpsgMethodFeature, ranges: PhaseList<TextRange> | undefined): number {
     let hash = (0x6a09e667 + Math.imul(K_VERB ^ hashStr(m.verb), 0x01000193)) >>> 0;
     let count = 1;
     if (m.defaultRoute !== undefined) { hash = (hash + Math.imul(K_DEFAULT_ROUTE ^ hashStr(m.defaultRoute), 0x01000193)) >>> 0; count++; }
@@ -1797,7 +1992,7 @@ export class NativeRelationAdmissionHash {
     if (m.actionOwner !== undefined) { hash = (hash + Math.imul(K_ACTION_OWNER ^ this.hashAdviceFrame(m.actionOwner), 0x01000193)) >>> 0; count++; }
     if (m.lexicalHeadLength !== undefined) { hash = (hash + Math.imul(K_LEX_HEAD_LEN ^ hashNumber(m.lexicalHeadLength), 0x01000193)) >>> 0; count++; }
     if (m.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0; count++; }
-    if (m.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(m.sourceRanges), 0x01000193)) >>> 0; count++; }
+    if (ranges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ this.hashList(ranges, hashRange), 0x01000193)) >>> 0; count++; }
     if (m.requiresPreparation !== undefined) { hash = (hash + Math.imul(K_REQUIRES_PREPARATION ^ hashBool(m.requiresPreparation), 0x01000193)) >>> 0; count++; }
     if (m.doseReference !== undefined) {
       const dr = m.doseReference;
@@ -1816,7 +2011,6 @@ export class NativeRelationAdmissionHash {
     if (m.textElement !== undefined) { hash = (hash + Math.imul(K_TEXT_EL ^ hashStructuredValue(m.textElement, this.values), 0x01000193)) >>> 0; count++; }
     if (m.coding !== undefined) { hash = (hash + Math.imul(K_CODING ^ this.hashFhirCoding(m.coding), 0x01000193)) >>> 0; count++; }
     const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
-    this.values.set(m, result);
     return result;
   }
 
@@ -1824,7 +2018,7 @@ export class NativeRelationAdmissionHash {
     let hash = (0x6a09e667 + Math.imul(K_CODE ^ hashStr(r.code), 0x01000193)) >>> 0;
     let count = 1;
     if (r.sourceRange !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGE ^ hashRange(r.sourceRange), 0x01000193)) >>> 0; count++; }
-    if (r.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(r.sourceRanges), 0x01000193)) >>> 0; count++; }
+    if (r.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ this.hashList(r.sourceRanges, hashRange), 0x01000193)) >>> 0; count++; }
     if (r.productFormKey !== undefined) { hash = (hash + Math.imul(K_PROD_FORM_KEY ^ hashStr(r.productFormKey), 0x01000193)) >>> 0; count++; }
     if (r.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(r.attachmentClass), 0x01000193)) >>> 0; count++; }
     if (r.text !== undefined) { hash = (hash + Math.imul(K_TEXT ^ hashStr(r.text), 0x01000193)) >>> 0; count++; }
@@ -1884,7 +2078,7 @@ export class NativeRelationAdmissionHash {
     if (s.treatmentStartOffsetDays !== undefined) { hash = (hash + Math.imul(K_TREAT_OFFSET ^ hashNumber(s.treatmentStartOffsetDays), 0x01000193)) >>> 0; count++; }
     if (s.phaseStartReference !== undefined) { hash = (hash + Math.imul(K_PHASE_START_REF ^ hashStr(s.phaseStartReference), 0x01000193)) >>> 0; count++; }
     if (s.attachmentClass !== undefined) { hash = (hash + Math.imul(K_ATTACH_CLASS ^ hashStr(s.attachmentClass), 0x01000193)) >>> 0; count++; }
-    if (s.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ hashRangeList(s.sourceRanges), 0x01000193)) >>> 0; count++; }
+    if (s.sourceRanges !== undefined) { hash = (hash + Math.imul(K_SOURCE_RANGES ^ this.hashList(s.sourceRanges, hashRange), 0x01000193)) >>> 0; count++; }
     if (s.timingCode !== undefined) { hash = (hash + Math.imul(K_TIMING_CODE ^ hashStr(s.timingCode), 0x01000193)) >>> 0; count++; }
     if (s.count !== undefined) { hash = (hash + Math.imul(K_COUNT ^ hashNumber(s.count), 0x01000193)) >>> 0; count++; }
     if (s.countMax !== undefined) { hash = (hash + Math.imul(K_COUNT_MAX ^ hashNumber(s.countMax), 0x01000193)) >>> 0; count++; }
@@ -1973,7 +2167,7 @@ export class NativeRelationAdmissionHash {
       let th = 0x517cc1b7;
       for (let i = 0; i < c.targets.length; i++) {
         const [tHash, tCount] = this.hashSiteTargetFields(c.targets[i]);
-        th = Math.imul(th ^ (Math.imul(tHash ^ tCount, 0x01000193) >>> 0), 0x01000193);
+        th = appendArrayHash(th, (Math.imul(tHash ^ tCount, 0x01000193) >>> 0));
       }
       th = Math.imul(th ^ c.targets.length, 0x01000193) >>> 0;
       const ch = Math.imul(((0x6a09e667 +
@@ -2006,7 +2200,7 @@ export class NativeRelationAdmissionHash {
       if (d.treatmentOrigin !== undefined) { dh = (dh + Math.imul(K_TREATMENT_ORIGIN ^ hashBool(d.treatmentOrigin), 0x01000193)) >>> 0; cnt++; }
       if (d.followsCourse !== undefined) { dh = (dh + Math.imul(K_FOLLOWS_COURSE ^ hashBool(d.followsCourse), 0x01000193)) >>> 0; cnt++; }
       if (d.phaseOrigin !== undefined) { dh = (dh + Math.imul(K_PHASE_ORIGIN ^ hashStr(d.phaseOrigin), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(dh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(dh ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     cache.set(list, result);
@@ -2027,7 +2221,7 @@ export class NativeRelationAdmissionHash {
       if (c.relation !== undefined) { ch = (ch + Math.imul(K_RELATION ^ hashStr(c.relation), 0x01000193)) >>> 0; cnt++; }
       if (c.owner !== undefined) { ch = (ch + Math.imul(K_OWNER ^ this.hashAdviceFrame(c.owner), 0x01000193)) >>> 0; cnt++; }
       if (c.selectedScope !== undefined) { ch = (ch + Math.imul(K_SELECTED_SCOPE ^ hashStr(c.selectedScope), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(ch ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(ch ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
@@ -2048,7 +2242,7 @@ export class NativeRelationAdmissionHash {
       if (c.argument !== undefined) { ch = (ch + Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(c.argument), 0x01000193)) >>> 0; cnt++; }
       if (c.owner !== undefined) { ch = (ch + Math.imul(K_OWNER ^ this.hashAdviceFrame(c.owner), 0x01000193)) >>> 0; cnt++; }
       if (c.selectedScope !== undefined) { ch = (ch + Math.imul(K_SELECTED_SCOPE ^ hashStr(c.selectedScope), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(ch ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(ch ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
@@ -2080,7 +2274,7 @@ export class NativeRelationAdmissionHash {
         if (a.administration.refines !== undefined) { adm = (adm + Math.imul(K_REFINES ^ hashRange(a.administration.refines), 0x01000193)) >>> 0; ac++; }
         ah = (ah + Math.imul(K_ADMINISTRATION ^ (Math.imul(adm ^ ac, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
       }
-      hash = Math.imul(hash ^ (Math.imul(ah ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(ah ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
@@ -2116,7 +2310,7 @@ export class NativeRelationAdmissionHash {
         const loc = n.locations[i];
         const eh = Math.imul(((0x6a09e667 + Math.imul(K_SITE ^ this.hashSiteFeature(loc.site), 0x01000193) +
           Math.imul(K_SOURCE ^ hashRange(loc.source), 0x01000193)) >>> 0) ^ 2, 0x01000193) >>> 0;
-        lh = Math.imul(lh ^ eh, 0x01000193);
+        lh = appendArrayHash(lh, eh);
       }
       hash = (hash + Math.imul(K_LOCATIONS ^ (Math.imul(lh ^ n.locations.length, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
     }
@@ -2157,7 +2351,7 @@ export class NativeRelationAdmissionHash {
         ch = Math.imul(h ^ cnt, 0x01000193) >>> 0;
         this.values.set(c, ch);
       }
-      hash = Math.imul(hash ^ ch, 0x01000193);
+      hash = appendArrayHash(hash, ch);
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
@@ -2174,7 +2368,7 @@ export class NativeRelationAdmissionHash {
       let ah = (0x6a09e667 + Math.imul(K_DOSE ^ this.hashDoseFeature(a.dose), 0x01000193)) >>> 0;
       let cnt = 1;
       if (a.method !== undefined) { ah = (ah + Math.imul(K_METHOD ^ this.hashMethodFeature(a.method), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(ah ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(ah ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
@@ -2195,9 +2389,9 @@ export class NativeRelationAdmissionHash {
       if (w.adviceOnly !== undefined) { wh = (wh + Math.imul(K_ADVICE_ONLY ^ hashBool(w.adviceOnly), 0x01000193)) >>> 0; cnt++; }
       if (w.requiresNegation !== undefined) { wh = (wh + Math.imul(K_REQ_NEG ^ hashBool(w.requiresNegation), 0x01000193)) >>> 0; cnt++; }
       if (w.clockWindowRange !== undefined) { wh = (wh + Math.imul(K_CLOCK_WINDOW_RANGE ^ hashRange(w.clockWindowRange), 0x01000193)) >>> 0; cnt++; }
-      if (w.targetSource !== undefined) { wh = (wh + Math.imul(K_TARGET_SOURCE ^ hashRangeList(w.targetSource), 0x01000193)) >>> 0; cnt++; }
+      if (w.targetSource !== undefined) { wh = (wh + Math.imul(K_TARGET_SOURCE ^ this.hashList(w.targetSource, hashRange), 0x01000193)) >>> 0; cnt++; }
       if (w.targetComplete !== undefined) { wh = (wh + Math.imul(K_TARGET_COMPLETE ^ hashBool(w.targetComplete), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(wh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(wh ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     this.values.set(list, result);
@@ -2213,12 +2407,12 @@ export class NativeRelationAdmissionHash {
       const item = Math.imul(((0x6a09e667 +
         Math.imul(K_RULE ^ hashStr(e.rule), 0x01000193) +
         Math.imul(K_KIND ^ hashStr(e.kind), 0x01000193) +
-        Math.imul(K_RANGES ^ hashRangeList(e.ranges), 0x01000193)) >>> 0) ^ 3, 0x01000193) >>> 0;
-      eh = Math.imul(eh ^ item, 0x01000193);
+        Math.imul(K_RANGES ^ this.hashList(e.ranges, hashRange), 0x01000193)) >>> 0) ^ 3, 0x01000193) >>> 0;
+      eh = appendArrayHash(eh, item);
     }
     eh = Math.imul(eh ^ c.evidence.length, 0x01000193) >>> 0;
     let hash = (0x6a09e667 +
-      Math.imul(K_LOCAL_RANGES ^ hashRangeList(c.localRanges), 0x01000193) +
+      Math.imul(K_LOCAL_RANGES ^ this.hashList(c.localRanges, hashRange), 0x01000193) +
       Math.imul(K_EVIDENCE ^ eh, 0x01000193)) >>> 0;
     let count = 2;
     if (c.courseStart !== undefined) { hash = (hash + Math.imul(K_COURSE_START ^ hashStructuredValue(c.courseStart, this.values), 0x01000193)) >>> 0; count++; }
@@ -2373,7 +2567,7 @@ export class NativeRelationAdmissionHash {
     if (t.independentFrequency !== undefined) { hash = (hash + Math.imul(K_INDEP_FREQ ^ hashBool(t.independentFrequency), 0x01000193)) >>> 0; count++; }
     if (t.dailyFrequencyDefault !== undefined) { hash = (hash + Math.imul(K_DAILY_FREQ_DEFAULT ^ hashBool(t.dailyFrequencyDefault), 0x01000193)) >>> 0; count++; }
     if (t.independentCadence !== undefined) { hash = (hash + Math.imul(K_INDEP_CADENCE ^ hashBool(t.independentCadence), 0x01000193)) >>> 0; count++; }
-    if (t.countCadences !== undefined) { hash = (hash + Math.imul(K_COUNT_CAD ^ hashRangeList(t.countCadences), 0x01000193)) >>> 0; count++; }
+    if (t.countCadences !== undefined) { hash = (hash + Math.imul(K_COUNT_CAD ^ this.hashList(t.countCadences, hashRange), 0x01000193)) >>> 0; count++; }
     if (t.coordinationRanges !== undefined) { hash = (hash + Math.imul(K_TEMPORAL_COORD ^ hashStructuredValue(t.coordinationRanges, this.values), 0x01000193)) >>> 0; count++; }
     if (t.eventAnchors !== undefined) { hash = (hash + Math.imul(K_EVENT_ANCHORS ^ this.hashEventAnchorList(t.eventAnchors), 0x01000193)) >>> 0; count++; }
     if (t.periodHeader) {
@@ -2388,8 +2582,8 @@ export class NativeRelationAdmissionHash {
       hash = (hash + Math.imul(K_DAY_ONSET ^ (Math.imul(dh ^ dc, 0x01000193) >>> 0), 0x01000193)) >>> 0; count++;
     }
     if (t.durations !== undefined) { hash = (hash + Math.imul(K_DURATIONS ^ this.hashDurationList(t.durations), 0x01000193)) >>> 0; count++; }
-    if (t.doseRanges !== undefined) { hash = (hash + Math.imul(K_DOSE_RANGES ^ hashRangeList(t.doseRanges), 0x01000193)) >>> 0; count++; }
-    if (t.recurrenceRanges !== undefined) { hash = (hash + Math.imul(K_REC_RANGES ^ hashRangeList(t.recurrenceRanges), 0x01000193)) >>> 0; count++; }
+    if (t.doseRanges !== undefined) { hash = (hash + Math.imul(K_DOSE_RANGES ^ this.hashList(t.doseRanges, hashRange), 0x01000193)) >>> 0; count++; }
+    if (t.recurrenceRanges !== undefined) { hash = (hash + Math.imul(K_REC_RANGES ^ this.hashList(t.recurrenceRanges, hashRange), 0x01000193)) >>> 0; count++; }
     if (t.continuingOnset !== undefined) { hash = (hash + Math.imul(K_CONT_ONSET ^ hashBool(t.continuingOnset), 0x01000193)) >>> 0; count++; }
     if (t.singleDayOnset !== undefined) { hash = (hash + Math.imul(K_SINGLE_ONSET ^ hashBool(t.singleDayOnset), 0x01000193)) >>> 0; count++; }
     if (t.singleDayDefault !== undefined) { hash = (hash + Math.imul(K_SINGLE_DAY_DEFAULT ^ hashStr(t.singleDayDefault), 0x01000193)) >>> 0; count++; }
@@ -2399,16 +2593,18 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
-  private hashValence(value: HpsgSynsem["valence"] | IndependentActionSource): number {
+  private hashValence(value: HpsgSynsem["valence"] | IndependentActionSource | NativeProcedureSequenceSource): number {
     const native = "producing" in value ? value : undefined;
+    const procedure = native && "procedure" in native ? native.procedure : undefined;
+    const coordinate = native && !("procedure" in native) ? native : undefined;
     const v: HpsgSynsem["valence"] = native ? {} : value as HpsgSynsem["valence"];
     const cached = native ? undefined : this.values.get(v);
     if (cached !== undefined) return cached;
-    const site = native ? native.site : v.site;
-    const actions = native ? native.actions : v.instructionActions;
-    const directives = native ? native.directives : v.instructionDirectives;
-    const coordinations = native ? native.coordinations : v.instructionCoordinations;
-    const instructions = native ? native.instructions : v.instructions;
+    const site = coordinate ? coordinate.site : v.site;
+    const actions = procedure ? procedure.actions : coordinate ? coordinate.actions : v.instructionActions;
+    const directives = procedure ? procedure.directives : coordinate ? coordinate.directives : v.instructionDirectives;
+    const coordinations = coordinate ? coordinate.coordinations : v.instructionCoordinations;
+    const instructions = procedure ? procedure.instructions : coordinate ? coordinate.instructions : v.instructions;
     let hash = 0x6a09e667, count = 0;
     if (site !== undefined) { hash = (hash + Math.imul(K_SITE ^ this.hashSiteFeature(site), 0x01000193)) >>> 0; count++; }
     if (v.prn !== undefined) { hash = (hash + Math.imul(K_PRN ^ hashStructuredValue(v.prn, this.values), 0x01000193)) >>> 0; count++; }
@@ -2422,7 +2618,7 @@ export class NativeRelationAdmissionHash {
     if (v.instructionAmounts !== undefined) { hash = (hash + Math.imul(K_INST_AMOUNTS ^ this.hashInstructionAmountList(v.instructionAmounts), 0x01000193)) >>> 0; count++; }
     if (v.instructionReferences !== undefined) { hash = (hash + Math.imul(K_INST_REFS ^ hashStructuredValue(v.instructionReferences, this.values), 0x01000193)) >>> 0; count++; }
     if (v.instructionCondition !== undefined) { hash = (hash + Math.imul(K_INST_COND ^ hashStructuredValue(v.instructionCondition, this.values), 0x01000193)) >>> 0; count++; }
-    if (v.instructionConditionAntecedents !== undefined) { hash = (hash + Math.imul(K_INST_COND_ANT ^ hashStructuredValue(v.instructionConditionAntecedents, this.values), 0x01000193)) >>> 0; count++; }
+    if (v.instructionConditionAntecedents !== undefined) { hash = (hash + Math.imul(K_INST_COND_ANT ^ this.hashConditionAntecedentList(v.instructionConditionAntecedents), 0x01000193)) >>> 0; count++; }
     if (v.instructionWithholding !== undefined) { hash = (hash + Math.imul(K_INST_WITHHOLD ^ this.hashWithholdingList(v.instructionWithholding), 0x01000193)) >>> 0; count++; }
     if (v.instructionSupports !== undefined) { hash = (hash + Math.imul(K_INST_SUPPORTS ^ hashStructuredValue(v.instructionSupports, this.values), 0x01000193)) >>> 0; count++; }
     if (v.instructionManners !== undefined) { hash = (hash + Math.imul(K_INST_MANNERS ^ hashStructuredValue(v.instructionManners, this.values), 0x01000193)) >>> 0; count++; }
@@ -2435,23 +2631,14 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
-  private hashMarkerList(list: readonly HpsgInstructionRelationMarker[]): number {
-    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
-    const cache = this.markerLists ??= new WeakMap();
-    const prior = cache.get(list);
-    if (prior !== undefined) return prior;
-    let hash = 0x517cc1b7;
-    for (let i = 0; i < list.length; i++) {
-      const m = list[i];
+  private hashMarkerList(list: PhaseList<HpsgInstructionRelationMarker>): number {
+    return this.hashList(list, m => {
       let mh = (0x6a09e667 + Math.imul(K_KIND ^ hashStr(m.kind), 0x01000193) +
         Math.imul(K_SOURCE_RANGE ^ hashRange(m.sourceRange), 0x01000193)) >>> 0;
       let cnt = 2;
       if (m.implicit !== undefined) { mh = (mh + Math.imul(K_IMPLICIT ^ hashBool(m.implicit), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(mh ^ cnt, 0x01000193) >>> 0), 0x01000193);
-    }
-    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
-    cache.set(list, result);
-    return result;
+      return Math.imul(mh ^ cnt, 0x01000193) >>> 0;
+    }, this.markerLists ??= new WeakMap(), this.markerRows ??= new WeakMap());
   }
 
   private hashEndpoint(e: HpsgInstructionRelationEndpoint): number {
@@ -2462,13 +2649,8 @@ export class NativeRelationAdmissionHash {
     return Math.imul(hash ^ count, 0x01000193) >>> 0;
   }
 
-  private hashRelationList(list: readonly HpsgInstructionRelation[]): number {
-    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
-    const cached = this.values.get(list);
-    if (cached !== undefined) return cached;
-    let hash = 0x517cc1b7;
-    for (let i = 0; i < list.length; i++) {
-      const r = list[i];
+  private hashRelationList(list: PhaseList<HpsgInstructionRelation>): number {
+    return this.hashList(list, r => {
       let rh = (0x6a09e667 +
         Math.imul(K_KIND ^ hashStr(r.kind), 0x01000193) +
         Math.imul(K_FROM ^ this.hashEndpoint(r.from), 0x01000193) +
@@ -2476,13 +2658,18 @@ export class NativeRelationAdmissionHash {
         Math.imul(K_SOURCE_RANGE ^ hashRange(r.sourceRange), 0x01000193)) >>> 0;
       let cnt = 4;
       if (r.implicit !== undefined) { rh = (rh + Math.imul(K_IMPLICIT ^ hashBool(r.implicit), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(rh ^ cnt, 0x01000193) >>> 0), 0x01000193);
-    }
-    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
-    this.values.set(list, result);
-    return result;
+      return Math.imul(rh ^ cnt, 0x01000193) >>> 0;
+    });
   }
 
+  /** The existing full SYNSEM port signature includes the two fields omitted
+   * from the main admission bucket. Their actual retained lists use the same
+   * ordered hash as canonical arrays, without publishing either list. */
+  projectedFieldsHash(relations: PhaseList<HpsgInstructionRelation> | undefined,
+    markers: readonly HpsgInstructionRelationMarker[] | undefined): number {
+    return (relations === undefined ? 0 : this.hashRelationList(relations)) ^
+      (markers === undefined ? 0 : this.hashMarkerList(markers));
+  }
   private hashEventSelection(e: HpsgEventSelection): number {
     let eh = this.values.get(e);
     if (eh === undefined) {
@@ -2499,7 +2686,7 @@ export class NativeRelationAdmissionHash {
       }
       if (e.alternativeDaughters !== undefined) {
         let ah = 0x517cc1b7;
-        for (let j = 0; j < e.alternativeDaughters.length; j++) ah = Math.imul(ah ^ this.hashEventComplementList(e.alternativeDaughters[j]), 0x01000193);
+        for (let j = 0; j < e.alternativeDaughters.length; j++) ah = appendArrayHash(ah, this.hashEventComplementList(e.alternativeDaughters[j]));
         h = (h + Math.imul(K_ALT_DAUGHTERS ^ (Math.imul(ah ^ e.alternativeDaughters.length, 0x01000193) >>> 0), 0x01000193)) >>> 0; cnt++;
       }
       if (e.coordination !== undefined) { h = (h + Math.imul(K_COORDINATION ^ hashStr(e.coordination), 0x01000193)) >>> 0; cnt++; }
@@ -2555,7 +2742,7 @@ export class NativeRelationAdmissionHash {
       if (l.repeatedAdministration !== undefined) { lh = (lh + Math.imul(K_REPEATED_ADMINISTRATION ^ this.hashAdviceFrame(l.repeatedAdministration), 0x01000193)) >>> 0; cnt++; }
       if (l.recipientDomain !== undefined) { lh = (lh + Math.imul(K_RECIPIENT_DOMAIN ^ hashStructuredValue(l.recipientDomain, this.values), 0x01000193)) >>> 0; cnt++; }
       if (l.condition !== undefined) { lh = (lh + Math.imul(K_CONDITION ^ hashStructuredValue(l.condition, this.values), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(lh ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(lh ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     (this.utteranceLinkLists ??= new WeakMap()).set(list, result);
@@ -2585,7 +2772,7 @@ export class NativeRelationAdmissionHash {
         mh = Math.imul(h ^ cnt, 0x01000193) >>> 0;
         this.values.set(m, mh);
       }
-      hash = Math.imul(hash ^ mh, 0x01000193);
+      hash = appendArrayHash(hash, mh);
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     (this.utteranceMemberLists ??= new WeakMap()).set(list, result);
@@ -2607,7 +2794,7 @@ export class NativeRelationAdmissionHash {
       let cnt = 4;
       if (a.alternativeGroup !== undefined) { ah = (ah + Math.imul(K_ALT_GROUP ^ hashStr(a.alternativeGroup), 0x01000193)) >>> 0; cnt++; }
       if (a.boundaryPending !== undefined) { ah = (ah + Math.imul(K_BOUNDARY_PENDING ^ hashBool(a.boundaryPending), 0x01000193)) >>> 0; cnt++; }
-      hash = Math.imul(hash ^ (Math.imul(ah ^ cnt, 0x01000193) >>> 0), 0x01000193);
+      hash = appendArrayHash(hash, (Math.imul(ah ^ cnt, 0x01000193) >>> 0));
     }
     const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
     (this.utteranceAdjunctLists ??= new WeakMap()).set(list, result);
@@ -2630,12 +2817,14 @@ export class NativeRelationAdmissionHash {
     return result;
   }
 
-  private contentCore(source: HpsgSynsem["cont"] | IndependentActionSource): number {
+  private contentCore(source: HpsgSynsem["cont"] | IndependentActionSource | NativeProcedureSequenceSource): number {
     const native = "producing" in source ? source : undefined;
+    const procedure = native && "procedure" in native ? native.procedure : undefined;
+    const coordinate = native && !("procedure" in native) ? native : undefined;
     const value: HpsgSynsem["cont"] = native ? {} : source as HpsgSynsem["cont"];
-    const events = native ? native.events : value.eventSelections;
-    const clause = native ? native.clause : value.clauseKind;
-    const technique = native ? native.path : value.administrationTechnique;
+    const events = procedure ? procedure.events : coordinate ? coordinate.events : value.eventSelections;
+    const clause = procedure ? procedure.clause : coordinate ? coordinate.clause : value.clauseKind;
+    const technique = procedure ? procedure.path : coordinate ? coordinate.path : value.administrationTechnique;
     let hash = 0x6a09e667, count = 0;
     if (value.utterance !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[0] ^ this.hashUtterance(value.utterance), 0x01000193)) >>> 0; count++; }
     if (value.eventSyntax !== undefined) { hash = (hash + Math.imul(CONTENT_FIELD_HASHES[1] ^ hashStructuredValue(value.eventSyntax, this.values), 0x01000193)) >>> 0; count++; }
@@ -2657,7 +2846,7 @@ export class NativeRelationAdmissionHash {
     return hash;
   }
 
-  private content(value: HpsgSynsem["cont"] | IndependentActionSource): number {
+  private content(value: HpsgSynsem["cont"] | IndependentActionSource | NativeProcedureSequenceSource): number {
     const cached = this.contents.get(value);
     if (cached !== undefined) return cached;
     const hash = this.contentCore(value);
@@ -2725,6 +2914,7 @@ export type NativeObservedPort =
   | { readonly kind: "absent" }
   | { readonly kind: "open"; readonly obligation: object }
   | { readonly kind: "nominal"; readonly origin: object }
+  | { readonly kind: "nominal-column"; readonly column: NativeNominalColumn }
   | { readonly kind: "typed"; readonly feature: HpsgFeatureValue }
   | { readonly kind: "value"; readonly value: unknown }
   | { readonly kind: "synsem"; readonly synsem: NativeMeaning };
@@ -2732,6 +2922,66 @@ export type NativeObservedPort =
 export interface NativePortClass {
   readonly id: number;
   readonly open: boolean;
+}
+
+type NominalName = (origin?: object) => void;
+type NominalProjector<T> = (item: T, name: NominalName) => void;
+
+/** A port retains only its actual input and observation. Numeric names and
+ * rows belong to the receiving NativePortIndex, including on index reuse. */
+type NativeNominalColumn =
+  | { readonly kind: "list"; readonly source: PhaseList<unknown>;
+      readonly project: NominalProjector<unknown> }
+  | { readonly kind: "relations"; readonly source: HpsgInstructionRelationView };
+
+interface NominalColumnRow extends HashColumnRow {
+  readonly count: number;
+}
+interface NominalColumnCache {
+  readonly rows: WeakMap<object, NominalColumnRow>;
+  readonly columns: WeakMap<object, NativeNominalColumn>;
+}
+interface NominalCursor {
+  next(): object | undefined;
+}
+const EMPTY_NOMINAL_COLUMN: NominalColumnRow = { ...EMPTY_HASH_COLUMN, count: 0 };
+
+function joinNominalColumns(left: NominalColumnRow, right: NominalColumnRow): NominalColumnRow {
+  return { ...joinHashColumns(left, right), count: left.count + right.count };
+}
+
+/** Buffer only the current record's emitted identities, never a column.
+ * Undefined names are omitted; order and repeated actual owners survive. */
+function nominalCursor<T>(items: { next(): T | undefined },
+  project: NominalProjector<T>): NominalCursor {
+  const pending: object[] = [];
+  let position = 0;
+  return {
+    next() {
+      while (position === pending.length) {
+        const item = items.next();
+        if (item === undefined) return;
+        position = 0;
+        pending.length = 0;
+        project(item, origin => { if (origin) pending.push(origin); });
+      }
+      return pending[position++];
+    }
+  };
+}
+
+function nominalColumnCursor(column: NativeNominalColumn): NominalCursor {
+  if (column.kind === "list") return nominalCursor(new SourceCursor(column.source), column.project);
+  const view = column.source;
+  let slot = 0;
+  return nominalCursor({
+    next(): HpsgInstructionRelation | undefined {
+      while (slot < view.relationSlots) {
+        const edge = view.relationAtSlot(slot++);
+        if (edge) return edge;
+      }
+    }
+  }, observeRelationOwners);
 }
 
 interface PortBinding {
@@ -2744,7 +2994,8 @@ interface PortBinding {
 /** One graph comparison preserves reentrancies across feature slots.
  * In particular, a shared slot and two equal but separate slots differ. */
 function equalPortBindings(a: readonly NativeObservedPort[], b: readonly NativeObservedPort[],
-  equalValues: (left: unknown, right: unknown) => boolean): boolean {
+  equalValues: (left: unknown, right: unknown) => boolean,
+  equalNominals: (left: NativeNominalColumn, right: NativeNominalColumn) => boolean): boolean {
   if (a.length !== b.length) return false;
   let first: HpsgFeatureValue | undefined, second: HpsgFeatureValue | undefined;
   let left: HpsgFeatureNode | undefined, right: HpsgFeatureNode | undefined;
@@ -2754,6 +3005,9 @@ function equalPortBindings(a: readonly NativeObservedPort[], b: readonly NativeO
     switch (x.kind) {
       case "absent": break;
       case "nominal": if (y.kind !== "nominal" || x.origin !== y.origin) return false; break;
+      case "nominal-column":
+        if (y.kind !== "nominal-column" || !equalNominals(x.column, y.column)) return false;
+        break;
       case "open": if (y.kind !== "open" || x.obligation !== y.obligation) return false; break;
       case "value": if (y.kind !== "value" || !equalValues(x.value, y.value)) return false; break;
       case "synsem": if (y.kind !== "synsem" || !equalSynsemMeaning(x.synsem, y.synsem)) return false; break;
@@ -2809,8 +3063,7 @@ function featurePartition(ports: readonly NativeObservedPort[], values: WeakMap<
   return hash;
 }
 
-interface NumericValueRow {
-  rawHash: number;
+interface NumericValueRow extends HashColumnRow {
   noNaN: boolean;
 }
 
@@ -2849,6 +3102,10 @@ export class NativePortIndex {
   private readonly names = new WeakMap<object, number>();
   private readonly values = new WeakMap<object, number>();
   private readonly numericRows = new WeakMap<object, NumericValueRow>();
+  private readonly nominalLists = new WeakMap<object, NominalColumnCache>();
+  private readonly nominalRelationRows = new WeakMap<HpsgInstructionRelationView, NominalColumnRow>();
+  private readonly nominalRelationColumns = new WeakMap<HpsgInstructionRelationView, NativeNominalColumn>();
+  private readonly equalNominals = new WeakMap<NativeNominalColumn, WeakSet<NativeNominalColumn>>();
   private readonly sourceValues = new WeakMap<object, boolean>();
   private readonly equalValues = new WeakMap<object, WeakSet<object>>();
   private readonly meanings = new NativeRelationAdmissionHash();
@@ -2861,33 +3118,87 @@ export class NativePortIndex {
     return id;
   }
 
-  private numericRow(source: PhaseList<number>): NumericValueRow | undefined {
-    const append = (prior: NumericValueRow | undefined, item: number): NumericValueRow => ({
-      rawHash: Math.imul((prior?.rawHash ?? 0x517cc1b7) ^
-        hashStructuredValue(item, this.values), 0x01000193),
-      noNaN: (prior?.noNaN ?? true) && item === item
+  private nominalCache(project: object): NominalColumnCache {
+    let cache = this.nominalLists.get(project);
+    if (!cache) this.nominalLists.set(project, cache = { rows: new WeakMap(), columns: new WeakMap() });
+    return cache;
+  }
+
+  private appendNominal<T>(prior: NominalColumnRow, item: T,
+    project: NominalProjector<T>): NominalColumnRow {
+    let row = prior;
+    project(item, origin => {
+      if (origin) row = { ...appendHashColumn(row, this.identity(origin)), count: row.count + 1 };
     });
-    // A published coverage row need not concatenate its original children.
-    // Prime that exact row before the fold follows a left/phaseArray prefix
-    // through it. Existing rows stop this walk on subsequent extensions.
-    const published: { source: JoinedVector<number>; values: readonly number[] }[] = [];
-    let prefix: PhaseList<number> | undefined = source;
-    while (prefix && !this.numericRows.has(prefix)) {
-      if (prefix instanceof JoinedVector) {
-        if (prefix.values) {
-          published.push({ source: prefix, values: prefix.values });
-          prefix = prefix.values;
-        } else prefix = prefix.left;
-      } else prefix = phasePrefixes.get(prefix) as PhaseList<number> | undefined;
+    return row;
+  }
+
+  private nominalRow(column: NativeNominalColumn): NominalColumnRow {
+    if (column.kind === "list") {
+      return foldObservedColumn(column.source, this.nominalCache(column.project).rows, EMPTY_NOMINAL_COLUMN,
+        (prior, item) => this.appendNominal(prior, item, column.project), joinNominalColumns);
     }
-    while (published.length) {
-      const current = published.pop()!;
-      const row = foldPhaseRow(current.values, this.numericRows, append) ??
-        { rawHash: 0x517cc1b7, noNaN: true };
-      this.numericRows.set(current.source, row);
-      this.numericRows.set(current.values, row);
+    const view = column.source;
+    let row = this.nominalRelationRows.get(view);
+    if (row) return row;
+    row = EMPTY_NOMINAL_COLUMN;
+    for (let slot = 0; slot < view.relationSlots; slot++) {
+      const edge = view.relationAtSlot(slot);
+      if (edge) row = this.appendNominal(row, edge, observeRelationOwners);
     }
-    return foldPhaseRow(source, this.numericRows, append);
+    this.nominalRelationRows.set(view, row);
+    return row;
+  }
+
+  /** One existing nominal namespace, observed over an actual retained list.
+   * The projector selects a cache only; equality compares the emitted names. */
+  nominalColumn<T>(source: PhaseList<T>, project: NominalProjector<T>): NativeObservedPort | undefined {
+    const cache = this.nominalCache(project);
+    let column = cache.columns.get(source);
+    if (!column) {
+      // Erase only the paired generic item type; retain both original values.
+      column = { kind: "list", source, project: project as NominalProjector<unknown> };
+      cache.columns.set(source, column);
+    }
+    return this.nominalRow(column).count ? { kind: "nominal-column", column } : undefined;
+  }
+
+  nominalRelationColumn(view: HpsgInstructionRelationView): NativeObservedPort | undefined {
+    let column = this.nominalRelationColumns.get(view);
+    if (!column) {
+      column = { kind: "relations", source: view };
+      this.nominalRelationColumns.set(view, column);
+    }
+    return this.nominalRow(column).count ? { kind: "nominal-column", column } : undefined;
+  }
+
+  private readonly equalNominalColumns = (left: NativeNominalColumn, right: NativeNominalColumn): boolean => {
+    if (left === right) return true;
+    const count = this.nominalRow(left).count;
+    if (count !== this.nominalRow(right).count) return false;
+    if (this.equalNominals.get(left)?.has(right) || this.equalNominals.get(right)?.has(left)) return true;
+    const a = nominalColumnCursor(left), b = nominalColumnCursor(right);
+    for (let i = 0; i < count; i++) {
+      const owner = a.next();
+      if (owner === undefined || owner !== b.next()) return false;
+    }
+    if (a.next() !== undefined || b.next() !== undefined) return false;
+    let known = this.equalNominals.get(left);
+    if (!known) this.equalNominals.set(left, known = new WeakSet());
+    known.add(right);
+    return true;
+  };
+
+  private numericRow(source: PhaseList<number>): NumericValueRow {
+    return foldObservedColumn(source, this.numericRows, { ...EMPTY_HASH_COLUMN, noNaN: true },
+      (prior, item) => ({
+        ...appendHashColumn(prior, hashStructuredValue(item, this.values)),
+        noNaN: prior.noNaN && item === item
+      }),
+      (left, right) => ({
+        ...joinHashColumns(left, right),
+        noNaN: left.noNaN && right.noNaN
+      }));
   }
 
   /** The native extra tuple contains numeric source lists. Prime their
@@ -2905,7 +3216,7 @@ export class NativePortIndex {
     let source = false;
     if (value instanceof JoinedVector) {
       const row = this.numericRow(value as JoinedVector<number>);
-      const hash = Math.imul((row?.rawHash ?? 0x517cc1b7) ^ value.length, 0x01000193) >>> 0;
+      const hash = Math.imul(row.rawHash ^ value.length, 0x01000193) >>> 0;
       this.values.set(value, hash);
       if (value.values) this.values.set(value.values, hash);
       source = true;
@@ -3018,11 +3329,7 @@ export class NativePortIndex {
     for (const port of ports) if (port.kind === "synsem") {
       const s = actualMeaning(port.synsem);
       let key = this.meanings.hash(s);
-      const native = "producing" in s;
-      const relations = native ? undefined : s.cont.instructionRelations;
-      const markers = native ? s.terminal?.length ? s.terminal : undefined : s.cont.instructionRelationMarkers;
-      if (relations) key ^= hashStructuredValue(relations, this.values);
-      if (markers) key ^= hashStructuredValue(markers, this.values);
+      key ^= this.meanings.projectedFieldsHash(meaningRelations(s), meaningMarkers(s));
       hash = Math.imul(hash ^ key, 0x01000193);
     }
     return hash;
@@ -3034,6 +3341,11 @@ export class NativePortIndex {
       let key: number;
       switch (port.kind) {
         case "nominal": key = this.identity(port.origin); break;
+        case "nominal-column": {
+          const row = this.nominalRow(port.column);
+          key = Math.imul(row.rawHash ^ row.count, 0x01000193) >>> 0;
+          break;
+        }
         case "open": key = ~this.identity(port.obligation); open = true; break;
         case "absent": key = 0; break;
         case "value": key = this.valueHash(port.value); break;
@@ -3052,7 +3364,7 @@ export class NativePortIndex {
     let cell = cells.get(hash);
     if (cell && hasMeaning) {
       if (!cell.meanings) {
-        if (equalPortBindings(cell.ports, ports, this.equalValue)) return cell.state;
+        if (equalPortBindings(cell.ports, ports, this.equalValue, this.equalNominalColumns)) return cell.state;
         if (!insert) return;
         cell.meanings = new Map([[this.meaningKey(cell.ports), cell]]);
       }
@@ -3062,13 +3374,13 @@ export class NativePortIndex {
     }
     let variants: PortBinding[] | undefined;
     if (cell) {
-      if (equalPortBindings(cell.ports, ports, this.equalValue)) return cell.state;
+      if (equalPortBindings(cell.ports, ports, this.equalValue, this.equalNominalColumns)) return cell.state;
       if (!insert && !cell.variants) return;
       const key = featurePartition(ports, this.values);
       const groups = cell.variants ??= new Map();
       variants = groups.get(key);
       if (variants) {
-        for (const item of variants) if (equalPortBindings(item.ports, ports, this.equalValue)) return item.state;
+        for (const item of variants) if (equalPortBindings(item.ports, ports, this.equalValue, this.equalNominalColumns)) return item.state;
       } else if (insert) groups.set(key, variants = []);
     }
     if (!insert) return;
@@ -3084,12 +3396,40 @@ export class NativePortIndex {
  * additionally ask if an argument is the very object selected by the
  * other daughter. Publish those external names in their grammar order.
  * Internal phrase daughters, proof objects and caches are not owners. */
-type OwnerItem = AdviceFrame | HpsgInstructionDirective | HpsgInstructionCoordination | HpsgEventSelection;
+type OwnerItem = AdviceFrame | HpsgInstructionDirective | HpsgInstructionCoordination |
+  HpsgEventSelection | HpsgInstructionRelation | HpsgClosedInstructionCondition;
 type OwnerListObserver = <T extends OwnerItem>(list: PhaseList<T>,
   append: (item: T, name: (origin?: object) => void) => void) => void;
 
+function observeNominalOwner(origin: object, emit: NominalName): void {
+  emit(origin);
+}
+function observeDirectiveOwners(item: HpsgInstructionDirective, emit: NominalName): void {
+  emit(item.frame);
+}
+function observeCoordinationOwners(pair: HpsgInstructionCoordination, emit: NominalName): void {
+  emit(pair.left); emit(pair.right);
+}
+function observeAntecedentOwners(selected: HpsgClosedInstructionCondition, emit: NominalName): void {
+  emit(selected.predicate);
+  emit(selected.predicateTiming);
+  for (const frame of selected.frames) emit(frame);
+}
+function observeRelationOwners(edge: HpsgInstructionRelation, emit: NominalName): void {
+  emit(edge.from.action); emit(edge.to.action);
+}
+function observeEventOwners(item: HpsgEventSelection, emit: NominalName): void {
+  // The native binder selects this actual Event and its local row. Reusing
+  // a value-equal Event would leave the derived owner bound to the old row
+  // when an inherited instruction list is substituted by supportedMeaning.
+  emit(item);
+  emit(item.owner);
+  for (const d of item.daughters) { emit(d.nominal.action); emit(d.nominal.argument); }
+}
+
 export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
-  relations?: HpsgInstructionRelationView, observeList?: OwnerListObserver): void {
+  relations?: HpsgInstructionRelationView, observeList?: OwnerListObserver,
+  observeRelations?: (view: HpsgInstructionRelationView) => void): void {
   function name(origin?: object) {
     if (origin) ports.push({ kind: "nominal", origin });
   }
@@ -3127,10 +3467,13 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
     name(item.condition);
     if (item.withholding) for (const frame of item.withholding.frames) name(frame);
   }
+  function methodOwners(method: MethodMergeFields | undefined) {
+    name(method?.actionOwner);
+    name(method?.doseReference?.frame);
+    name(method?.doseReference?.argument);
+  }
   function administration(h: HpsgSynsem["head"], site?: HpsgSiteFeature, prn?: HpsgSynsem["valence"]["prn"]) {
-    name(h.method?.actionOwner);
-    name(h.method?.doseReference?.frame);
-    name(h.method?.doseReference?.argument);
+    methodOwners(h.method);
     binding(h.dose);
     name(site?.actionOwner);
     name(site?.administrationOwner);
@@ -3154,35 +3497,42 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
       for (let i = 0; i < list.length; i++) append(cursor.next()!, name);
     } else for (const item of list) append(item, name);
   }
-  const action = (frame: AdviceFrame, emit: typeof name) => emit(frame);
-  const directive = (item: HpsgInstructionDirective, emit: typeof name) => emit(item.frame);
-  const coordination = (pair: HpsgInstructionCoordination, emit: typeof name) => { emit(pair.left); emit(pair.right); };
-  const event = (item: HpsgEventSelection, emit: typeof name) => {
-    // The native binder selects this actual Event and its local row. Reusing
-    // a value-equal Event would leave the derived owner bound to the old row
-    // when an inherited instruction list is substituted by supportedMeaning.
-    emit(item);
-    emit(item.owner);
-    for (const d of item.daughters) { emit(d.nominal.action); emit(d.nominal.argument); }
-  };
   s = actualMeaning(s);
+  if (isProcedureMeaning(s)) {
+    const source = s.procedure;
+    methodOwners(source.method?.fields);
+    column(source.actions, observeNominalOwner);
+    column(source.directives, observeDirectiveOwners);
+    if (relations && observeRelations) observeRelations(relations);
+    else if (relations) {
+      for (let i = 0; i < relations.relationSlots; i++) {
+        const edge = relations.relationAtSlot(i);
+        if (edge) { name(edge.from.action); name(edge.to.action); }
+      }
+    } else column(source.relations, observeRelationOwners);
+    name(source.path?.head);
+    name(source.path?.complement);
+    name(source.path?.continuation);
+    column(source.events, observeEventOwners);
+    return;
+  }
   if ("producing" in s) {
     administration(s.head, s.site);
-    column(s.actions, action);
-    column(s.directives, directive);
-    column(s.coordinations, coordination);
+    column(s.actions, observeNominalOwner);
+    column(s.directives, observeDirectiveOwners);
+    column(s.coordinations, observeCoordinationOwners);
     name(s.path?.head);
     name(s.path?.complement);
     name(s.path?.continuation);
-    column(s.events, event);
+    column(s.events, observeEventOwners);
     return;
   }
   const { head: h, valence: v, cont: c } = s;
   administration(h, v.site, v.prn);
   name(v.nominalArgument);
-  column(v.instructionActions, action);
-  column(v.instructionDirectives, directive);
-  column(v.instructionCoordinations, coordination);
+  column(v.instructionActions, observeNominalOwner);
+  column(v.instructionDirectives, observeDirectiveOwners);
+  column(v.instructionCoordinations, observeCoordinationOwners);
   for (const item of v.instructionAmounts ?? []) { binding(item.dose); name(item.method?.actionOwner); }
   for (const item of v.instructionReferences ?? []) { name(item.frame); name(item.argument); }
   for (const item of v.instructionSupports ?? []) { name(item.frame); name(item.administration); }
@@ -3197,11 +3547,7 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
   name(v.instructionCondition);
   name(v.instructionCondition?.predicate);
   name(v.instructionCondition?.predicateTiming);
-  for (const condition of v.instructionConditionAntecedents ?? []) {
-    name(condition.predicate);
-    name(condition.predicateTiming);
-    for (const frame of condition.frames) name(frame);
-  }
+  column(v.instructionConditionAntecedents, observeAntecedentOwners);
   if (c.condition) condition(c.condition);
   for (const scope of c.scopedAdministrations ?? []) {
     condition(scope.condition);
@@ -3221,19 +3567,20 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
       ports.push({ kind: "value", value: slot.value.clockWindow === h.schedule?.clockWindow });
   }
   for (const slot of v.temporal?.eventAnchors ?? []) { name(slot.owner); name(slot.lexicalArgument); }
-  if (relations) {
+  if (relations && observeRelations) observeRelations(relations);
+  else if (relations) {
     for (let i = 0; i < relations.relationSlots; i++) {
       const edge = relations.relationAtSlot(i);
       if (edge) { name(edge.from.action); name(edge.to.action); }
     }
-  } else for (const edge of c.instructionRelations ?? []) { name(edge.from.action); name(edge.to.action); }
+  } else column(c.instructionRelations, observeRelationOwners);
   name(c.affirmativeDirective?.frame);
   name(c.administrationTechnique?.head);
   name(c.administrationTechnique?.complement);
   name(c.administrationTechnique?.continuation);
   const syntax = c.eventSyntax;
   if (syntax?.kind === "nominal") { name(syntax.nominal.action); name(syntax.nominal.argument); }
-  column(c.eventSelections, event);
+  column(c.eventSelections, observeEventOwners);
   // Event composition unions these outstanding conditions by identity.
   // Utterance productions separately observe selected member, adjunct
   // and connective signs. Their container records are not owners.
@@ -3242,12 +3589,12 @@ export function observedOwners(s: NativeMeaning, ports: NativeObservedPort[],
 
 /** Lexical Site ordinals are distinct and local to their actual Sign.
  * Native composition joins adjacent disjoint supports, so the retained
- * vector already is appendUnique's exact selected order. Fold the same
- * numeric recurrence once per retained prefix, without rescanning it. */
-function selectedIndexHash(source: PhaseList<number>, rows: WeakMap<object, number>): number {
-  const hash = foldPhaseRow(source, rows, (prior, value) =>
-    Math.imul((prior ?? 0x517cc1b7) ^ hashNumber(value), 0x01000193)) ?? 0x517cc1b7;
-  return Math.imul(hash ^ source.length, 0x01000193) >>> 0;
+ * vector already is appendUnique's exact selected order. Both retained
+ * children contribute their canonical numeric-array row. */
+function selectedIndexHash(source: PhaseList<number>, rows: WeakMap<object, HashColumnRow>): number {
+  const row = foldObservedColumn(source, rows, EMPTY_HASH_COLUMN,
+    (prior, value) => appendHashColumn(prior, hashNumber(value)), joinHashColumns);
+  return Math.imul(row.rawHash ^ source.length, 0x01000193) >>> 0;
 }
 
 function equalSourceIndex(left: number, right: number): boolean {
@@ -3283,8 +3630,7 @@ function equalSelectedIndices(a: HpsgMotherTraits | NativeUnificationSource,
 export class NativePacking extends NativeRelationAdmissionHash {
   private readonly owners = new NativePortIndex();
   private readonly ownerClasses = new WeakMap<NativeMeaning, number>();
-  private readonly ownerRows = new WeakMap<object, number>();
-  private readonly siteIndexRows = new WeakMap<object, number>();
+  private readonly siteIndexRows = new WeakMap<object, HashColumnRow>();
   private readonly sources = new WeakMap<HpsgMotherSource | NativeUnificationSource,
     { start: number; end: number; key: number }>();
 
@@ -3385,14 +3731,11 @@ export class NativePacking extends NativeRelationAdmissionHash {
     }
     const ports: NativeObservedPort[] = [];
     observedOwners(s, ports, view, (list, append) => {
-      const row = foldPhaseRow(list, this.ownerRows, (prior, item) => {
-        let next = prior ?? 0;
-        append(item, origin => {
-          if (origin) next = this.owners.intern([{ kind: "value", value: next }, { kind: "nominal", origin }]).id;
-        });
-        return next;
-      });
-      if (row) ports.push({ kind: "value", value: row });
+      const column = this.owners.nominalColumn(list, append);
+      if (column) ports.push(column);
+    }, relations => {
+      const column = this.owners.nominalRelationColumn(relations);
+      if (column) ports.push(column);
     });
     const body = "producing" in s ? undefined : s.cont.utterance;
     if (body) {
@@ -3499,16 +3842,13 @@ export function nativeDaughterPorts(
   let parts: NativePortIndex | undefined;
   let sources: WeakMap<object, NativePortClass> | undefined;
   let owners: WeakMap<object, NativePortClass> | undefined;
-  const tokenRows = new WeakMap<object, number>();
-  const ownerRows = new WeakMap<object, number>();
 
   function source(tokens: PhaseList<HpsgSign["tokens"][number]>) {
     const known = sources?.get(tokens as object);
     if (known) return known;
     const index = parts ??= new NativePortIndex();
-    const row = foldPhaseRow(tokens, tokenRows, (prior, origin) =>
-      index.intern([{ kind: "value", value: prior ?? 0 }, { kind: "nominal", origin }]).id);
-    const key = index.intern([{ kind: "value", value: row ?? 0 }]);
+    const column = index.nominalColumn(tokens, observeNominalOwner);
+    const key = index.intern([column ?? { kind: "absent" }]);
     (sources ??= new WeakMap()).set(tokens as object, key);
     return key;
   }
@@ -3519,15 +3859,8 @@ export function nativeDaughterPorts(
       const row: NativeObservedPort[] = [];
       const index = parts ??= new NativePortIndex();
       observedOwners(value, row, undefined, (list, append) => {
-        const column = foldPhaseRow(list, ownerRows, (prior, item) => {
-          let next = prior ?? 0;
-          append(item, origin => {
-            if (origin) next = index.intern([{ kind: "value", value: next },
-              { kind: "nominal", origin }]).id;
-          });
-          return next;
-        });
-        if (column) row.push({ kind: "value", value: column });
+        const column = index.nominalColumn(list, append);
+        if (column) row.push(column);
       });
       key = index.intern(row);
       (owners ??= new WeakMap()).set(value as object, key);

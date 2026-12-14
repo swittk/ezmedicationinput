@@ -652,7 +652,9 @@ function routeGroup(scope: object, sign: HpsgSign | NativeUnificationSource, lef
   if (!index) plans.set(scope, index = new RouteEvidenceIndex(left));
   if (!("producing" in sign)) return index.read(sign);
   if (sign.nativeSign) return index.read(sign.nativeSign);
-  return index.readHistory(sign.history, nativeSourceMeaning(sign).head.route?.code, sign.span.start, sign.span.end);
+  const meaning = nativeSourceMeaning(sign);
+  const route = ("procedure" in meaning ? meaning.procedure.head : meaning.head)?.route;
+  return index.readHistory(sign.history, route?.code, sign.span.start, sign.span.end);
 }
 
 export function routeMembership(scope: object, sign: HpsgSign, left: boolean) {

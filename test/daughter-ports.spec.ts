@@ -400,8 +400,8 @@ it("keeps the original numeric source value NaN and signed-zero equality rules",
 });
 
 it("checks exact numeric source values after a real structured-hash collision", () => {
-  const a = [10, 150], b = [78, 0];
-  expect(hashStructuredValue(a)).toBe(2477460558);
+  const a = [2, 10], b = [1, 20];
+  expect(hashStructuredValue(a)).toBe(1079850976);
   expect(hashStructuredValue(b)).toBe(hashStructuredValue(a));
   expect(hashStructuredValue(numericExtra(a))).toBe(hashStructuredValue(numericExtra(b)));
   for (const sourceFirst of [false, true]) {

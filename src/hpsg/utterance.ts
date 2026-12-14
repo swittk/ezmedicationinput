@@ -170,12 +170,13 @@ function closed(sign: HpsgSign | NativeUnificationSource, lateralComplement = fa
   if ("producing" in s) {
     // The retained independent family has no open directive, condition or
     // dose valence; its actual incoming and terminal links remain observable.
-    if (s.incoming || s.terminal?.some(link => link.kind === AdviceRelation.Then)) return false;
+    const incoming = "procedure" in s ? undefined : s.incoming;
+    if (incoming || s.terminal?.some(link => link.kind === AdviceRelation.Then)) return false;
   } else if (!closedValence(s, lateralComplement, doseOwner)) return false;
   // A selected recipient can begin with a complete anatomical noun.
   // The head's own Site slot remains open until the daughter includes
   // the whole selected complement, including any local restriction.
-  const site = "producing" in s ? s.site : s.valence.site;
+  const site = "valence" in s ? s.valence.site : "procedure" in s ? undefined : s.site;
   const last = "synsem" in sign ? sign.tokens[sign.tokens.length - 1] : sign.lastToken;
   if (site?.actionOwner && site.range) for (const arg of site.actionOwner.args) {
     if (arg.role === AdviceArgumentRole.Site && arg.span && arg.span.start <= site.range.start &&
@@ -6752,7 +6753,7 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       // A constructed Action coordinate has no Utterance or measured head.
       // It can carry only its original incoming coordination capacity here.
       if (!first) return false;
-      const marker = meaning.incoming;
+      const marker = "procedure" in meaning ? undefined : meaning.incoming;
       const capacity = marker?.coordination === "disjunction" ? ScopeRole.Alternative :
         marker?.coordination === "conjunction" && !marker.implicit ? ScopeRole.Conjunction : 0;
       return after === first + 1 && !!(capacity & requiredScope[first]);
@@ -22298,6 +22299,7 @@ function guardedEventReadings(starts: GuardLexicon, start: number, end: number) 
  * amount remains an independent competitor, even at the same boundary. */
 function guardedTimeWidth(sign: HpsgSign | NativeUnificationSource): number {
   const s = nativeSourceMeaning(sign);
+  // Independent and closed procedure sources carry no condition antecedents.
   if (!("valence" in s)) return -1;
   const { valence: v, head: h, cont: c } = s;
   const g = v.instructionConditionAntecedents?.[0], action = v.instructionActions?.[0];
@@ -22357,6 +22359,7 @@ const GUARD_TARGET_START = new Set(["targetStart"]);
  * with exactly that extent before declining a cross-member product. */
 function earlierGuardExtent(sign: HpsgSign | NativeUnificationSource, guard: HpsgClosedInstructionCondition, inventory: GuardLexicon): boolean {
   const s = nativeSourceMeaning(sign);
+  // Both retained families lack this conditional-instruction target.
   if (!("valence" in s)) return false;
   const action = s.valence.instructionActions?.[0];
   const predicate = selectedConditionPredicateSign(guard);
@@ -22395,7 +22398,7 @@ function earlierGuardExtent(sign: HpsgSign | NativeUnificationSource, guard: Hps
 function retainsGuardedTime(sign: HpsgSign | NativeUnificationSource, inventory: GuardLexicon): boolean {
   if (!("synsem" in sign) && sign.nativeSign) sign = sign.nativeSign;
   const meaning = nativeSourceMeaning(sign);
-  // Only the retained independent Action family has no condition antecedent.
+  // Independent and closed procedure sources have no condition antecedent.
   if (!("valence" in meaning)) return true;
   const { head, valence, cont } = meaning;
   const event = cont.eventSelections?.[0], guard = valence.instructionConditionAntecedents?.[0];
@@ -22667,6 +22670,7 @@ function measuredGuardAlternative(starts: GuardLexicon, link: HpsgSign, limit: n
  * supply the selected course length. They still compete locally. */
 function retainsAlternativeTime(sign: HpsgSign | NativeUnificationSource): boolean {
   const meaning = nativeSourceMeaning(sign);
+  // Neither retained publisher creates Utterance members or alternative links.
   const u = "valence" in meaning ? meaning.cont.utterance : undefined;
   if (!u || u.pending || u.members.length !== 2 || u.links[0]?.kind !== "alternative") return true;
   for (const item of u.members) {

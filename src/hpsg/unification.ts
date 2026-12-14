@@ -1,6 +1,9 @@
 
 import { mergeMethodFields, methodWithSourceRanges, procedureMethodSource, type ProcedureMethodSource } from "./procedure-method-source";
-import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint } from "./procedure-method-domains";
+import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, ProcedureMethodOccurrence } from "./procedure-method-domains";
+import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
+import { procedureSequenceSource, joinDisjointProcedureSequenceSources, materializeProcedureSequenceSource,
+  type ProcedureSequenceSource, type MaterializedProcedureSequence } from "./procedure-sequence-source";
 import { recordConditionInput, recordConditionSource } from "./condition-source";
 import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
@@ -26,7 +29,7 @@ import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompan
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
-import { composeAdministrationTechnique, composeIndependentActionTechnique, composeIndependentActionTechniquePayload, type IndependentActionTechnique } from "./administration-technique";
+import { composeAdministrationTechnique, composeIndependentActionTechnique, composeIndependentActionTechniquePayload, procedureSequenceLeafTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
@@ -81,7 +84,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
 import { refineSelectedAction, selectedCalendarArgument } from "./action-binding";
-import { selectHpsgConstruction, selectNativeActionConstruction } from "./constructions";
+import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema } from "./constructions";
 import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
 import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
@@ -5712,9 +5715,12 @@ export function incompatibleProcedureSites(
   left: HpsgConditionInput | NativeUnificationSource, right: HpsgConditionInput | NativeUnificationSource
 ): boolean {
   const leftMeaning = "synsem" in left ? left.synsem : nativeSourceMeaning(left);
+  // The declared sparse procedure equation has no Site column to conflict.
+  if ("procedure" in leftMeaning) return false;
   const leftSite = "producing" in leftMeaning ? leftMeaning.site : leftMeaning.valence.site;
   if (!leftSite) return false;
   const rightMeaning = "synsem" in right ? right.synsem : nativeSourceMeaning(right);
+  if ("procedure" in rightMeaning) return false;
   const rightSite = "producing" in rightMeaning ? rightMeaning.site : rightMeaning.valence.site;
   if (!rightSite) return false;
   const a = independentProcedureSite(left, leftMeaning);
@@ -7326,6 +7332,13 @@ export function selectedPositionCadence(
   return schedule;
 }
 
+/** Original selected head constructor after neither actual child head wins. */
+function constructUnifiedHead(method: HpsgSynsem["head"]["method"],
+  route: HpsgSynsem["head"]["route"], dose: HpsgSynsem["head"]["dose"],
+  schedule: HpsgSynsem["head"]["schedule"]): HpsgSynsem["head"] {
+  return { method, route, dose, schedule };
+}
+
 function constructUnifiedContent(value: HpsgSynsem["cont"]): HpsgSynsem["cont"] {
   const { clauseKind, administrationTechnique, regimenAdjustment, condition, clinicalAdjunct,
     scopedAdministrations, scopeClosed, coordinationMarker } = value;
@@ -7471,7 +7484,7 @@ function buildUnifiedSynsem(
       left.head.dose === finalDose && left.head.schedule === schedule ? left.head
     : right.head.method === method && right.head.route === route &&
       right.head.dose === finalDose && right.head.schedule === schedule ? right.head
-    : { method, route, dose: finalDose, schedule };
+    : constructUnifiedHead(method, route, finalDose, schedule);
   const scopeRequirements = mergeScopeLists(
     left.nonlocal?.scopeRequirements, right.nonlocal?.scopeRequirements, sameCondition);
   const result: HpsgSynsem = {
@@ -9118,7 +9131,7 @@ function pendingPreparationSchedule(
   const slots = "selectedScheduleDaughters" in sign ? sign.selectedScheduleDaughters : undefined;
   if (!slots?.length) return false;
   const meaning = "synsem" in sign ? sign.synsem : nativeSourceMeaning(sign);
-  const binding = meaning.head.dose?.actionBinding;
+  const binding = "procedure" in meaning ? undefined : meaning.head.dose?.actionBinding;
   let consumed: Set<number> | undefined;
   const unconsumed = (index: number) => {
     if (!consumed) {
@@ -9157,7 +9170,7 @@ export function selectedDirectiveClosure(
   // The retained Action operation preserves the original closed directive
   // heads. Semantic-bearing operations still execute the original equation.
   if (!("valence" in meaning) && directives === undefined)
-    return { heads: meaning.directives, closed: true };
+    return { heads: "procedure" in meaning ? meaning.procedure.directives : meaning.directives, closed: true };
   directives ??= "valence" in meaning ? meaning.valence.instructionDirectives : undefined;
   if (!directives?.length) return NO_SELECTED_DIRECTIVE_HEADS;
   const first = conditionInputToken(sign.tokens, 0)?.sourceStart,
@@ -13146,7 +13159,8 @@ export interface MarkedIndependentActionSource extends IndependentActionSource {
  * A lexical marker retains its own native fields and has no Action placeholders. */
 export type NativeUnificationSource = IndependentActionSource | NativeMarkerSource |
   NativeConditionScopeSource | PreparedTransferSource | ProcedureEventInputSource |
-  BoundProcedureEventSource | NativeScalarOperandSource | ProcedureMethodInputSource | BoundProcedureMethodSource;
+  BoundProcedureEventSource | NativeScalarOperandSource | ProcedureMethodInputSource | BoundProcedureMethodSource |
+  NativeProcedureSequenceSource;
 
 export function nativeMarkerSource(sign: HpsgSign, producing: HpsgActiveConstraint): NativeMarkerSource {
   if (sign.type !== "connector-sign" || !sign.tokens.length)
@@ -13603,8 +13617,10 @@ export interface BoundProcedureEventSource extends IndependentActionSource {
 export function procedureEventPayload(context: HpsgUnificationContext,
   classify: (sign: HpsgSign) => ProcedureEventInputConstraint | undefined) {
   return {
-    native(sign: HpsgSign): ProcedureEventInputSource | undefined {
-      const producing = classify(sign);
+    native(sign: HpsgSign, observed?: ProcedureEventInputConstraint): ProcedureEventInputSource | undefined {
+      // The registered declaration may retain another original operation on
+      // this same leaf. Keep that observed interface and its incidence roles.
+      const producing = observed ?? classify(sign);
       if (!producing) return;
       return {
         kind: producing.kind, producing, nativeSign: sign, semantic: sign.synsem,
@@ -13684,11 +13700,24 @@ export interface ProcedureMethodInputSource extends NativePayloadSource {
  * and a Method range source rather than copying this semantic record. */
 export interface BoundProcedureMethodSource extends NativePayloadSource {
   readonly kind: "bound-procedure-method";
+  readonly producing: ProcedureAtomConstraint;
   readonly history: EvidenceHistory;
   readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
   readonly type: "head-adjunct-phrase";
   readonly semantic: HpsgSynsem;
-  readonly method: ProcedureMethodSource;
+  /** Present only for the separately declared growing sequence extension. */
+  readonly method?: ProcedureMethodSource;
+}
+
+/** The original sparse procedure sequence keeps selected Action, local row,
+ * Event and temporal-edge columns independently. It is not an independent
+ * coordination source and never claims the one-row-per-Action invariant. */
+export interface NativeProcedureSequenceSource extends NativePayloadSource {
+  readonly kind: "procedure-sequence";
+  readonly producing: ProcedureSequenceConstraint;
+  readonly procedure: ProcedureSequenceSource;
+  readonly terminal: HpsgSynsem["cont"]["instructionRelationMarkers"];
+  readonly selected: () => HpsgSynsem;
 }
 
 export function procedureMethodPayload(context: HpsgUnificationContext,
@@ -13722,8 +13751,10 @@ export function procedureMethodPayload(context: HpsgUnificationContext,
           finalized.unresolvedSource || prepared.hasPreparation || prepared.qualifiedDaypartTokens ||
           prepared.actionAdjunctTokens || selected.source)
         throw new TypeError("Declared Method/material source has an unresolved original source obligation");
-      const semantic = finalized.synsem, method = procedureMethodSource(semantic.head.method!);
-      if (!method) throw new TypeError("Declared Method source lost its actual lexical range");
+      const semantic = finalized.synsem;
+      const method = producing.sequence ? procedureMethodSource(semantic.head.method!) : undefined;
+      if (producing.sequence && !method)
+        throw new TypeError("Declared growing Method source lost its actual lexical range");
       const tokens = joinedTokens(left.tokens, right.tokens), coverage = joinedCoverage(left.coverage, right.coverage);
       const fs = combineSignFeatureStructures(left.fs, right.fs, selection.motherType,
         selection.construction.headSide, semantic);
@@ -13760,6 +13791,155 @@ export function materializeProcedureMethodPayload(source: BoundProcedureMethodSo
     source.fs, source.history, source.score, source.traits, source.coverage);
   const original = motherSources.get(sign);
   if (!original) throw new TypeError("Constructed native Method Sign lost its original source record");
+  original.nativePayload = source;
+  return source.sign = sign;
+}
+
+/** Publish the original canonical record from already selected retained
+ * columns. No Action, Event, directive, local instruction or edge is rebound. */
+function publishProcedureSequence(columns: MaterializedProcedureSequence): HpsgSynsem {
+  const valence = constructUnifiedValence({
+    instructionActions: columns.actions, instructionDirectives: columns.directives,
+    instructions: columns.instructions
+  });
+  const cont = constructUnifiedContent({ clauseKind: columns.clause, administrationTechnique: columns.path });
+  cont.eventSelections = columns.events;
+  if (columns.relations !== undefined) cont.instructionRelations = columns.relations;
+  return {
+    head: columns.head ?? constructUnifiedHead(columns.method, undefined, undefined, undefined),
+    valence, cont, nonlocal: EMPTY_UNIFIED_NONLOCAL
+  };
+}
+
+function procedureSequenceSynsem(source: NativeProcedureSequenceSource): HpsgSynsem {
+  const body = materializeProcedureSequenceSource(source.procedure, publishProcedureSequence);
+  return source.terminal?.length
+    ? withSelectedInstructionRelations(body, body.cont.instructionRelations ?? [], source.terminal) : body;
+}
+
+export type ProcedureSequenceOperand = NativeProcedureSequenceSource | NativeMarkerSource |
+  BoundProcedureMethodSource | ProcedureEventInputSource;
+type ProcedureSequenceInputConstraint = ProcedureSequenceConstraint | ProcedureSequenceMarkerConstraint;
+
+/** The original Before/After and head-marker operations on their certified
+ * sparse source columns. Native terminals and the fixed Method/material
+ * result retain their actual semantic records; larger prefixes never ask for
+ * a canonical SYNSEM or an intermediate Sign. */
+export function procedureSequencePayload(_context: HpsgUnificationContext,
+  classify: (sign: HpsgSign) => ProcedureSequenceInputConstraint | undefined) {
+  const bodies = new WeakMap<ProcedureSequenceOperand, ProcedureSequenceSource>();
+  function input(source: ProcedureSequenceOperand): ProcedureSequenceInputConstraint | ProcedureMethodOccurrence | undefined {
+    if (source.kind === "procedure-sequence") return source.producing;
+    if (source.kind === "bound-procedure-method") return source.producing.sequence;
+    return source.nativeSign ? classify(source.nativeSign) : undefined;
+  }
+  function body(source: ProcedureSequenceOperand): ProcedureSequenceSource {
+    if (source.kind === "procedure-sequence") return source.procedure;
+    const previous = bodies.get(source);
+    if (previous) return previous;
+    if (source.kind === "marker" || source.kind === "procedure-event")
+      throw new TypeError("A procedure boundary requires its actual selected Action body");
+    const semantic = source.semantic;
+    const method = source.kind === "bound-procedure-method" ? source.method : undefined;
+    const producing = input(source);
+    const technique = producing && ("kind" in producing
+      ? producing.kind === "procedure-sequence" ? producing.technique : undefined
+      : procedureSequenceLeafTechnique(producing.technique));
+    if (!technique)
+      throw new TypeError("A procedure leaf requires its actual singleton technique observation");
+    const result = procedureSequenceSource({
+      head: semantic.head, method, technique, path: semantic.cont.administrationTechnique,
+      actions: semantic.valence.instructionActions!,
+      directives: semantic.valence.instructionDirectives!, instructions: semantic.valence.instructions,
+      events: semantic.cont.eventSelections, relations: semantic.cont.instructionRelations,
+      clause: semantic.cont.clauseKind,
+      sourceStart: source.firstToken.sourceStart, sourceEnd: source.lastToken.sourceEnd
+    });
+    bodies.set(source, result);
+    return result;
+  }
+  return {
+    materialize: materializeProcedureSequencePayload,
+    native(sign: HpsgSign, observed?: ProcedureSequenceInputConstraint): NativeProcedureSequenceSource | NativeMarkerSource | undefined {
+      const producing = observed ?? classify(sign);
+      if (!producing) return;
+      if (producing.kind === "procedure-sequence-marker") return nativeMarkerSource(sign, producing);
+      const procedure = procedureSequenceSource({
+        technique: producing.technique, path: sign.synsem.cont.administrationTechnique,
+        head: sign.synsem.head, actions: sign.synsem.valence.instructionActions!,
+        directives: sign.synsem.valence.instructionDirectives!, instructions: sign.synsem.valence.instructions,
+        events: sign.synsem.cont.eventSelections, relations: sign.synsem.cont.instructionRelations,
+        clause: sign.synsem.cont.clauseKind, sourceStart: sign.tokens[0].sourceStart,
+        sourceEnd: sign.tokens[sign.tokens.length - 1].sourceEnd
+      });
+      return {
+        kind: "procedure-sequence", producing, nativeSign: sign, sign, procedure,
+        terminal: sign.synsem.cont.instructionRelationMarkers, selected: () => sign.synsem,
+        type: sign.type, span: sign.span, tokens: sign.tokens,
+        firstToken: sign.tokens[0], lastToken: sign.tokens[sign.tokens.length - 1],
+        coverage: sign.consumedTokenIndices, fs: sign.fs, history: evidenceHistory(sign), score: sign.score,
+        traits: { construction: sign.construction, siteTokenIndices: sign.siteTokenIndices, warnings: sign.warnings }
+      };
+    },
+    compose(producing: ProcedureSequenceConstraint, left: ProcedureSequenceOperand, right: ProcedureSequenceOperand,
+      start: number, split: number, end: number): NativeProcedureSequenceSource {
+      if (left.span.start !== start || left.span.end !== split || right.span.start !== split || right.span.end !== end)
+        throw new TypeError("Native procedure sequence requires its original adjacent source support");
+      const a = input(left), b = input(right);
+      if (!a || !b) throw new TypeError("Native procedure sequence lost its declared daughter interface");
+      const selection = selectSchema(a.traits, b.traits, undefined, undefined, false);
+      if (!selection || selection.construction.operation !== "unify" ||
+          selection.motherType !== producing.type ||
+          selection.construction.kind !== "head-marker" && selection.construction.kind !== "procedure-sequence")
+        throw new TypeError("Native procedure source did not select the original ordered construction");
+      let procedure: ProcedureSequenceSource, terminal: NativeProcedureSequenceSource["terminal"];
+      const leftMarker = "kind" in a && a.kind === "procedure-sequence-marker";
+      const rightMarker = "kind" in b && b.kind === "procedure-sequence-marker";
+      if (leftMarker || rightMarker) {
+        const marker = leftMarker ? left : right;
+        if (marker.kind !== "marker") throw new TypeError("A procedure marker lost its actual lexical source");
+        terminal = marker.semantic.cont.instructionRelationMarkers;
+        if (terminal?.length !== 1) throw new TypeError("Declared procedure marker lost its actual boundary");
+        procedure = body(marker === left ? right : left);
+      } else {
+        const marker = left.kind === "procedure-sequence" && left.terminal?.length ? left.terminal :
+          right.kind === "procedure-sequence" ? right.terminal : undefined;
+        if (marker?.length !== 1) throw new TypeError("Declared procedure sequence lost its selected boundary");
+        const joined = joinDisjointProcedureSequenceSources(body(left), body(right), marker[0]);
+        if (!joined) throw new TypeError("Declared procedure Method scalar equation did not unify");
+        procedure = joined;
+      }
+      const tokens = joinedTokens(left.tokens, right.tokens), coverage = joinedCoverage(left.coverage, right.coverage);
+      const history = EvidenceHistory.withRule(left.history, right.history, "hpsg.phrase.unify-adjacent", coverage);
+      const traits: HpsgMotherTraits = {
+        construction: { kind: selection.construction.kind, operation: selection.construction.operation,
+          headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
+        siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
+        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+      };
+      let source: NativeProcedureSequenceSource;
+      const selected = deferSelectedSynsem(() => procedureSequenceSynsem(source), () => source);
+      const fs = combineSignFeatureStructures(left.fs, right.fs, selection.motherType,
+        selection.construction.headSide, selected);
+      if (!fs) throw new TypeError("Native procedure sequence did not unify its original typed graph");
+      source = {
+        kind: "procedure-sequence", producing, procedure, terminal, selected,
+        type: selection.motherType, span: { start, end }, tokens, coverage,
+        firstToken: left.firstToken, lastToken: right.lastToken,
+        fs, history, score: left.score + right.score + 1, traits, selection
+      };
+      recordConditionSource(source, left, right);
+      return source;
+    }
+  };
+}
+
+export function materializeProcedureSequencePayload(source: NativeProcedureSequenceSource): HpsgSign {
+  if (source.sign) return source.sign;
+  const sign = materializeSelectedSign(source.type, source.span, source.tokens, source.selected(),
+    source.fs, source.history as EvidenceHistory, source.score, source.traits, source.coverage);
+  const original = motherSources.get(sign);
+  if (!original) throw new TypeError("Constructed procedure Sign lost its actual source record");
   original.nativePayload = source;
   return source.sign = sign;
 }
@@ -14408,7 +14588,8 @@ export function unificationDaughterPorts(context: HpsgUnificationContext, routes
     if (source.nativeSign) return observe(source.nativeSign, left);
     if (extra && !extra.native)
       throw new TypeError("Native source requires the consuming evidence observer");
-    const local = extra?.native?.(source, left), route = nativeSourceMeaning(source).head.route?.code;
+    const local = extra?.native?.(source, left), meaning = nativeSourceMeaning(source);
+    const route = "procedure" in meaning ? undefined : meaning.head.route?.code;
     if (!routes || !route) return local;
     return [local, routeHistoryMembership(context, source.history, route,
       source.span.start, source.span.end, left)];

@@ -20,8 +20,11 @@ export function conditionInputCoverage(input: HpsgConditionInput): SourceVector<
 
 /** Observe an actual position without forcing this source or its prefixes. */
 export function conditionInputToken(tokens: SourceVector<SourceToken>, index: number): SourceToken | undefined {
+  if (Array.isArray(tokens)) return tokens[index];
   if (index < 0 || index >= tokens.length) return undefined;
-  let source = tokens;
+  if (index === 0) return tokens.first;
+  if (index === tokens.length - 1) return tokens.last;
+  let source: SourceVector<SourceToken> = tokens;
   while (source instanceof JoinedVector) {
     if (index < source.left.length) source = source.left;
     else {

@@ -44,10 +44,7 @@ function relationCrossed(left: HpsgConditionInput, right: HpsgConditionInput, fi
 }
 
 function mayCloseTechniqueWithoutPath(first: AdviceFrame, last: AdviceFrame): boolean {
-  const fl = first.predicate.lemma, ll = last.predicate.lemma;
-  if (fl === "apply") return ll === "cover";
-  if (fl !== "swish" && fl !== "hold" && fl !== "wait" && fl !== "spit" && fl !== "swallow") return false;
-  return ll === "hold" || ll === "wait" || ll === "spit" || ll === "swallow";
+  return mayCloseRinseKinds(rinseAction(first), rinseAction(last));
 }
 
 function unqualified(frame: AdviceFrame, synsem: HpsgSynsem, mandatory = false): boolean {
@@ -109,6 +106,10 @@ function compatible(value: HpsgAdministrationTechnique, synsem: HpsgSynsem): boo
   if (!head || !complement || !unqualified(head, synsem) ||
       !unqualified(complement, synsem, value.kind === "occlusive-dressing")) return false;
   const method = synsem.head.method, dose = synsem.head.dose;
+  // This is the same original compatibility decision on an unmeasured
+  // procedure head. Keep it shared with retained sparse procedure sources.
+  if (!dose && (!method || method.headClass === "procedure"))
+    return compatibleUnmeasuredProcedureTechnique(value.kind);
   const binding = dose?.actionBinding;
   if (value.kind === "occlusive-dressing") return Boolean(
     (!binding || sameHead(binding.administration ?? binding.frame, head)) && method && method.headClass !== "procedure" &&
@@ -139,12 +140,6 @@ function disposition(kind: HpsgAdministrationTechnique["kind"]): RinseDispositio
 function bridge(frame: AdviceFrame): boolean {
   return frame.predicate.lemma === "hold" || frame.predicate.lemma === "wait";
 }
-function terminalDisposition(frame: AdviceFrame): "spit" | "swallow" | undefined {
-  return frame.predicate.lemma === "spit" ? "spit" : frame.predicate.lemma === "swallow" ? "swallow" : undefined;
-}
-function continuationHead(frame: AdviceFrame): boolean {
-  return bridge(frame) || terminalDisposition(frame) !== undefined;
-}
 function independentTablet(frame: AdviceFrame): boolean {
   return frame.args.some(argument => argument.conceptId === "medication-tablet" ||
     argument.conceptId === "medication-capsule");
@@ -158,6 +153,45 @@ function rinseAction(frame: AdviceFrame): RinseAction {
   if (lemma === "apply" || lemma === "cover" || lemma === "swish" || lemma === "spit" || lemma === "swallow") return lemma;
   return bridge(frame) ? "bridge" : "other";
 }
+
+function continuationRinseAction(kind: RinseAction): boolean {
+  return kind === "bridge" || kind === "spit" || kind === "swallow";
+}
+
+function mayCloseRinseKinds(first: RinseAction, last: RinseAction): boolean {
+  if (first === "apply") return last === "cover";
+  if (first !== "swish" && !continuationRinseAction(first)) return false;
+  return continuationRinseAction(last);
+}
+
+/** Exact compatible() branch after current membership and qualification
+ * have been proved: no Dose, and either no Method or a procedure Method. */
+function compatibleUnmeasuredProcedureTechnique(kind: HpsgAdministrationTechnique["kind"]): boolean {
+  return kind !== "occlusive-dressing" && kind !== "swish-swallow";
+}
+
+interface TechniquePath<Head> {
+  readonly kind: HpsgAdministrationTechnique["kind"];
+  readonly head: Head;
+  readonly complement: Head;
+  readonly continuation?: Head;
+}
+
+interface TechniquePathSelectors<Head> {
+  readonly kind: (head: Head) => RinseAction;
+  readonly same: (left: Head, right: Head) => boolean;
+  readonly tablet: (head: Head) => boolean;
+}
+
+const selectedTechniqueHeads: TechniquePathSelectors<AdviceFrame> = {
+  kind: rinseAction, same: sameHead, tablet: independentTablet
+};
+
+// Native boundary observations already certify the tablet exclusion. Keep
+// the original selection operation without rescanning retained arguments.
+const observedProcedureTechniqueHeads: TechniquePathSelectors<AdviceFrame> = {
+  kind: rinseAction, same: sameHead, tablet: () => false
+};
 
 /** The native disposition equation. The source operation and its closed
  * interface use the same result kind and complement-selection decision. */
@@ -248,7 +282,7 @@ export function independentActionTechniqueBinding(original: HpsgSynsem,
 
 function compatibleIndependentTechnique(path: ClosedTechniquePath | undefined): path is ClosedTechniquePath {
   return !!path && path.headUnqualified && path.complementUnqualified &&
-    path.kind !== "occlusive-dressing" && path.kind !== "swish-swallow";
+    compatibleUnmeasuredProcedureTechnique(path.kind);
 }
 
 /** Inherited links have both endpoints in one original daughter. The only
@@ -289,13 +323,39 @@ function independentRinseTransition(left: IndependentActionTechnique, right: Ind
 }
 
 /** Select original native references after the disposition equation. */
-function selectedRinsePath(first: AdviceFrame, last: AdviceFrame,
-  prefix: HpsgAdministrationTechnique | undefined, suffix: HpsgAdministrationTechnique | undefined,
-  next: { kind: HpsgAdministrationTechnique["kind"]; retainComplement: boolean }): HpsgAdministrationTechnique {
+function selectedRinsePath<Head>(first: Head, last: Head,
+  prefix: TechniquePath<Head> | undefined, suffix: TechniquePath<Head> | undefined,
+  next: { kind: HpsgAdministrationTechnique["kind"]; retainComplement: boolean },
+  same: (left: Head, right: Head) => boolean): TechniquePath<Head> {
   const head = prefix?.head ?? first, kind = next.kind;
   const complement = next.retainComplement ? prefix?.complement ?? first : suffix?.complement ?? last;
   const end = suffix?.continuation ?? suffix?.complement ?? last;
-  return sameHead(end, complement) ? { kind, head, complement } : { kind, head, complement, continuation: end };
+  return same(end, complement) ? { kind, head, complement } : { kind, head, complement, continuation: end };
+}
+
+/** The original local frontier: left path has priority for both prefix and
+ * suffix, independently of temporal edge orientation. Ordinary SYNSEM and
+ * retained procedure sources use this same selector, transition and record
+ * constructor. Only their already-proved head identity representation differs. */
+function closeRinseTechnique<Head>(
+  first: Head, last: Head,
+  leftPath: TechniquePath<Head> | undefined, rightPath: TechniquePath<Head> | undefined,
+  read: TechniquePathSelectors<Head>
+): TechniquePath<Head> | undefined {
+  const prefix = leftPath && leftPath.kind !== "occlusive-dressing" &&
+    read.same(leftPath.continuation ?? leftPath.complement, first) ? leftPath :
+    rightPath && rightPath.kind !== "occlusive-dressing" &&
+    read.same(rightPath.continuation ?? rightPath.complement, first) ? rightPath : undefined;
+  const suffix = leftPath && continuationRinseAction(read.kind(leftPath.head)) &&
+    read.same(leftPath.head, last) ? leftPath :
+    rightPath && continuationRinseAction(read.kind(rightPath.head)) &&
+    read.same(rightPath.head, last) ? rightPath : undefined;
+  const firstKind = read.kind(first);
+  if (!prefix && (firstKind === "other" || firstKind === "apply" || firstKind === "cover")) return;
+  if (read.tablet(first) || read.tablet(last)) return;
+  const next = rinseTransition(firstKind, read.kind(last), prefix?.kind,
+    prefix && read.kind(prefix.head), suffix?.kind);
+  return next && selectedRinsePath(first, last, prefix, suffix, next, read.same);
 }
 
 /** Native payload for the same certified crossing edge. The interface and
@@ -308,7 +368,7 @@ export function composeIndependentActionTechniquePayload(
 ): HpsgAdministrationTechnique | undefined {
   const step = independentRinseTransition(left, right);
   if (step) return selectedRinsePath(first, last, step.prefix ? leftPath : undefined,
-    step.suffix ? rightPath : undefined, step.next);
+    step.suffix ? rightPath : undefined, step.next, sameHead);
   return compatibleIndependentTechnique(left.value ?? right.value) ? leftPath ?? rightPath : undefined;
 }
 
@@ -325,18 +385,8 @@ function closeTechnique(
     const value: HpsgAdministrationTechnique = { kind: "occlusive-dressing", head: first, complement: last };
     return compatible(value, synsem) ? value : undefined;
   }
-  const prefix = leftPath && leftPath.kind !== "occlusive-dressing" && sameHead(leftPath.continuation ?? leftPath.complement, first) ? leftPath :
-    rightPath && rightPath.kind !== "occlusive-dressing" && sameHead(rightPath.continuation ?? rightPath.complement, first) ? rightPath : undefined;
-  const suffix = leftPath && continuationHead(leftPath.head) && sameHead(leftPath.head, last) ? leftPath :
-    rightPath && continuationHead(rightPath.head) && sameHead(rightPath.head, last) ? rightPath : undefined;
-  const firstKind = rinseAction(first);
-  if (!prefix && (firstKind === "other" || firstKind === "apply" || firstKind === "cover")) return undefined;
-  if (independentTablet(first) || independentTablet(last)) return undefined;
-  const next = rinseTransition(firstKind, rinseAction(last), prefix?.kind,
-    prefix && rinseAction(prefix.head), suffix?.kind);
-  if (!next) return undefined;
-  const value = selectedRinsePath(first, last, prefix, suffix, next);
-  return compatible(value, synsem) ? value : undefined;
+  const value = closeRinseTechnique(first, last, leftPath, rightPath, selectedTechniqueHeads);
+  return value && compatible(value, synsem) ? value : undefined;
 }
 
 export function composeAdministrationTechnique(
@@ -370,4 +420,114 @@ export function composeAdministrationTechnique(
   }
   if (value === synsem.cont.administrationTechnique) return synsem;
   return Object.assign({}, synsem, { cont: Object.assign({}, synsem.cont, { administrationTechnique: value }) });
+}
+
+/** A bounded point in the actual ordered Action source. Disjoint positive
+ * origin supports make point equality exactly the original sameHead test.
+ * The point never reconstructs or substitutes for an AdviceFrame. */
+export interface ProcedureTechniquePoint {
+  readonly position: number;
+  readonly kind: RinseAction;
+}
+
+/** Unlike independent coordination's terminal flags, explicit After can
+ * select a reversed or interior head/end. Keep all three selected positions. */
+export interface ProcedureSequenceTechnique {
+  readonly first: TechniqueBoundary;
+  readonly last: TechniqueBoundary;
+  readonly path?: TechniquePath<ProcedureTechniquePoint>;
+  readonly key: string;
+}
+
+function procedureTechniqueState(first: TechniqueBoundary, last: TechniqueBoundary,
+  path?: TechniquePath<ProcedureTechniquePoint>): ProcedureSequenceTechnique {
+  const point = (value: ProcedureTechniquePoint) => value.position + ":" + value.kind;
+  const key = first + "/" + last + (path ? "/" + path.kind + "/" + point(path.head) +
+    "/" + point(path.complement) + "/" + (path.continuation ? point(path.continuation) : "-") : "/none");
+  return { first, last, path, key };
+}
+
+/** Transfer the original observation on an admitted actual singleton. The
+ * leaf declarations prove no existing path; a positive mother is composed
+ * below and never reclassified by pretending it is a new native leaf. */
+export function procedureSequenceLeafTechnique(
+  leaf: IndependentActionTechnique
+): ProcedureSequenceTechnique | undefined {
+  if (leaf.value || leaf.first !== leaf.last) return;
+  return procedureTechniqueState(leaf.first, leaf.last);
+}
+
+const procedureTechniquePoints: TechniquePathSelectors<ProcedureTechniquePoint> = {
+  kind: value => value.kind,
+  same: (left, right) => left.position === right.position,
+  // A blocked native boundary cannot enter the frontier below. Every point
+  // retained in a path was selected from those same unblocked observations.
+  tablet: () => false
+};
+
+function shiftedProcedureTechnique(path: TechniquePath<ProcedureTechniquePoint> | undefined,
+  offset: number): TechniquePath<ProcedureTechniquePoint> | undefined {
+  if (!path) return;
+  const shift = (point: ProcedureTechniquePoint): ProcedureTechniquePoint =>
+    ({ position: point.position + offset, kind: point.kind });
+  return { kind: path.kind, head: shift(path.head), complement: shift(path.complement),
+    ...(path.continuation ? { continuation: shift(path.continuation) } : {}) };
+}
+
+/** The explicit Before/After part of composeAdministrationTechnique. All
+ * inherited relations have both endpoints in one original daughter; exactly
+ * the new edge crosses. Method is absent/procedure, Dose and scopes absent,
+ * and selected Actions stay unchanged under this producing declaration.
+ *
+ * Source endpoints always remain left.last -> right.first. Only the temporal
+ * first/last are reversed for After. Previous/prefix/suffix path priority
+ * remains left then right, as in the original operation. No prefix is read. */
+export function composeProcedureSequenceTechnique(
+  left: ProcedureSequenceTechnique, right: ProcedureSequenceTechnique,
+  leftMembers: number, rightMembers: number,
+  relation: AdviceRelation.Before | AdviceRelation.After
+): ProcedureSequenceTechnique {
+  if (leftMembers < 1 || rightMembers < 1)
+    throw new TypeError("A declared procedure technique requires nonempty Action sources");
+  const leftPath = left.path, rightPath = shiftedProcedureTechnique(right.path, leftMembers);
+  const previous = leftPath ?? rightPath;
+  let path = previous && compatibleUnmeasuredProcedureTechnique(previous.kind) ? previous : undefined;
+  const firstKind = relation === AdviceRelation.After ? right.first : left.last;
+  const lastKind = relation === AdviceRelation.After ? left.last : right.first;
+  if (firstKind !== "blocked" && lastKind !== "blocked" &&
+      (previous || mayCloseRinseKinds(firstKind, lastKind))) {
+    const first: ProcedureTechniquePoint = {
+      position: relation === AdviceRelation.After ? leftMembers : leftMembers - 1, kind: firstKind
+    };
+    const last: ProcedureTechniquePoint = {
+      position: relation === AdviceRelation.After ? leftMembers - 1 : leftMembers, kind: lastKind
+    };
+    const next = closeRinseTechnique(first, last, leftPath, rightPath, procedureTechniquePoints);
+    if (next && compatibleUnmeasuredProcedureTechnique(next.kind)) path = next;
+  }
+  return procedureTechniqueState(left.first, right.last, path);
+}
+
+/** Actual-reference half of the same original operation. The source proof
+ * couples each retained path reference to its finite point; original joins
+ * preserve those Actions and their origins. No SYNSEM is requested and no
+ * Action is recovered from a range, interface key or reconstructed value. */
+export function composeProcedureSequenceTechniquePayload(
+  left: ProcedureSequenceTechnique, right: ProcedureSequenceTechnique,
+  leftLast: AdviceFrame, rightFirst: AdviceFrame,
+  relation: AdviceRelation.Before | AdviceRelation.After,
+  leftPath?: HpsgAdministrationTechnique, rightPath?: HpsgAdministrationTechnique
+): HpsgAdministrationTechnique | undefined {
+  if (left.path?.kind !== leftPath?.kind || right.path?.kind !== rightPath?.kind)
+    throw new TypeError("A declared procedure path must retain its original selected technique");
+  const previous = leftPath ?? rightPath;
+  const retained = previous && compatibleUnmeasuredProcedureTechnique(previous.kind) ? previous : undefined;
+  const firstKind = relation === AdviceRelation.After ? right.first : left.last;
+  const lastKind = relation === AdviceRelation.After ? left.last : right.first;
+  if (firstKind === "blocked" || lastKind === "blocked" ||
+      !previous && !mayCloseRinseKinds(firstKind, lastKind)) return retained;
+  const first = relation === AdviceRelation.After ? rightFirst : leftLast;
+  const last = relation === AdviceRelation.After ? leftLast : rightFirst;
+  const next = closeRinseTechnique(first, last, leftPath, rightPath, observedProcedureTechniqueHeads);
+  return next && compatibleUnmeasuredProcedureTechnique(next.kind) ? next : retained;
 }

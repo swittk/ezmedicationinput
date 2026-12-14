@@ -298,7 +298,9 @@ function activityContinuation(context: HpsgClauseContext, starts: Daughters,
   function binding(sign: HpsgSign | NativeUnificationSource): AdviceFrame | undefined {
     const meaning = nativeSourceMeaning(sign);
     if ("producing" in meaning) {
-      const row = foldPhaseRow(meaning.events, sourceBindings, (prior, event) => {
+      const events = "procedure" in meaning ? meaning.procedure.events : meaning.events;
+      if (!events?.length) return;
+      const row = foldPhaseRow(events, sourceBindings, (prior, event) => {
         if (prior?.matched) return prior;
         return event.start === start && event.end === eventEnd && event.representation === "instruction" &&
           event.daughters.length === 1 && event.daughters[0] === daughter
@@ -366,9 +368,10 @@ function measuredDirectivePrefix(starts: Daughters, first: AdviceFrame,
       // A preparation can select a later administration. Never require
       // the final receiver or its binding on that intermediate daughter.
       const meaning = nativeSourceMeaning(left);
-      const head = meaning.head;
-      if (preparation || left.span.start || left.span.end < through || head.dose) return true;
-      const initial = "producing" in meaning ? meaning.firstAction : meaning.valence.instructionActions?.[0];
+      const head = "procedure" in meaning ? meaning.procedure.head : meaning.head;
+      if (preparation || left.span.start || left.span.end < through || head?.dose) return true;
+      const initial = "valence" in meaning ? meaning.valence.instructionActions?.[0] :
+        "procedure" in meaning ? meaning.procedure.firstAction : meaning.firstAction;
       return !initial || selectedActionOrigin(initial) !== frame || initial.args.indexOf(argument) < 0;
     },
     owns(root: HpsgSign, actions: readonly AdviceFrame[]) {
@@ -462,33 +465,40 @@ function applicationCover(context: HpsgClauseContext, starts: Daughters,
       arg.role === AdviceArgumentRole.Substance) && frame.args.indexOf(arg) >= 0;
   };
   let isolated = true;
-  const admitsApplicationDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
+  const admitsApplicationDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+    _inventory?: Daughters, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
       // Complete a free Site with its own determiner, selected
       // accompaniment and independent cadence before binding the
       // Method. Retain both governed and nominal Site readings, and
       // every lexical complement whose own recurrence can close.
       // On any failed local proof all ordinary contacts are released.
+      observe?.(() => isolated, domain, "isolated");
       if (!isolated) return true;
       const a = nativeSourceMeaning(left), b = nativeSourceMeaning(right);
-      const leftHead = a.head;
-      const rightHead = b.head;
-      const leftSite = "producing" in a ? a.site : a.valence.site;
-      const rightSite = "producing" in b ? b.site : b.valence.site;
-      if (leftHead.method) return right.type === "connector-sign" ||
-        !!(rightSite && rightHead.schedule);
+      const leftMethod = "procedure" in a ? a.procedure.method?.fields : a.head.method;
+      const rightSchedule = ("procedure" in b ? b.procedure.head : b.head)?.schedule;
+      const leftSite = "valence" in a ? a.valence.site : "procedure" in a ? undefined : a.site;
+      const rightSite = "valence" in b ? b.valence.site : "procedure" in b ? undefined : b.site;
+      if (leftMethod) return right.type === "connector-sign" ||
+        !!(rightSite && rightSchedule);
       if (leftSite) return right.type === "event-complement-phrase" ||
         right.type === "schedule-sign";
       const noun = "producing" in a ? undefined : a.cont.eventSyntax;
       return !!(noun?.kind === "modifier" && noun.article && rightSite);
 
   };
-  return {
+  const domain = {
     acceptsLocalSelectedRequests: true as const,
     unrestricted(start: number, end: number) { return end <= local[start]; },
-    admits(start: number, end: number) { return !isolated || end <= local[start]; },
+    admits(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]) {
+      observe?.(() => isolated, domain, "isolated");
+      return !isolated || end <= local[start];
+    },
     admitsDaughters: Object.assign(admitsApplicationDaughters, { native: admitsApplicationDaughters }),
     completeProduct(rows: Daughters, unique: (choices: HpsgSign[]) => HpsgSign | undefined) {
+      const prior = isolated;
       isolated = false;
+      context.writeLiveProperty?.(domain, "isolated", prior, isolated);
       const combineRule = orderedRightOperands(rule, context, "ordinal").combine;
       const root = completeClosedNativeProduct(groups, rows,
         (sign, group) => !sign.synsem.cont.utterance && covered(sign.synsem, group.origin),
@@ -529,6 +539,7 @@ function applicationCover(context: HpsgClauseContext, starts: Daughters,
         u.members.every((member, i) => covered(member.synsem, groups[i].origin));
     }
   };
+  return domain;
 }
 
 /** A free patientInstruction may blanket several signed directives
@@ -2168,7 +2179,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     const rightLiteral = "synsem" in right ? right : right.nativeSign ?? right.sign;
     const meaning = nativeSourceMeaning(right);
     const semantic = "producing" in meaning ? undefined : meaning;
-    const rightEvents = "producing" in meaning ? meaning.events.length : meaning.cont.eventSelections?.length;
+    const rightEvents = "valence" in meaning ? meaning.cont.eventSelections?.length :
+      ("procedure" in meaning ? meaning.procedure.events : meaning.events)?.length;
     // selectedEventCoordination.owns requires a two-daughter Schedule
     // Event. A constructed source retains only one-daughter instruction
     // Events, so it cannot supply that predicate's positive witness.

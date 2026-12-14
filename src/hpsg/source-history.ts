@@ -1,6 +1,6 @@
 import type { HpsgUtterance, HpsgUtteranceMember, HpsgUtteranceLink } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
-import type { IndependentActionSource, NativePayloadSource, NativeUnificationSource } from "./unification";
+import type { IndependentActionSource, NativePayloadSource, NativeUnificationSource, NativeProcedureSequenceSource } from "./unification";
 
 // Keep source order on the same binary support as the proof. Reading
 // a root must not force the arrays of every intermediate prefix.
@@ -9,10 +9,24 @@ export type SourceVector<T> = T[] | JoinedVector<T>;
 export class JoinedVector<T> {
   values?: T[];
   length: number;
+  readonly first: T | undefined;
+  readonly last: T | undefined;
 
   constructor(readonly left: SourceVector<T>, readonly right: SourceVector<T>) {
     this.length = left.length + right.length;
+    this.first = sourceFirst(left.length ? left : right);
+    this.last = sourceLast(right.length ? right : left);
   }
+}
+
+/** Actual immutable endpoints are inherited once per join. Repeated boundary
+ * observations never revisit a growing prefix or force its interior. */
+export function sourceFirst<T>(source: PhaseList<T>): T | undefined {
+  return source instanceof JoinedVector ? source.first : source[0];
+}
+
+export function sourceLast<T>(source: PhaseList<T>): T | undefined {
+  return source instanceof JoinedVector ? source.last : source[source.length - 1];
 }
 
 export function materialize<T>(source: SourceVector<T>): T[] {
@@ -167,8 +181,8 @@ function ascending(source: Coverage): boolean {
 export class JoinedCoverage extends JoinedVector<number> {
   readonly disjoint: boolean;
   readonly ascending: boolean;
-  readonly first: number;
-  readonly last: number;
+  declare readonly first: number;
+  declare readonly last: number;
 
   constructor(left: Coverage, right: Coverage) {
     super(left, right);
@@ -223,10 +237,10 @@ export function nativeSourceIdentity(value: Pick<HpsgSign, "synsem"> | NativePay
 }
 
 
-/** Read the original semantic record, or the original retained Action source.
+/** Read the original semantic record or its explicitly typed retained source.
  * No daughter, Synsem or vector is constructed by this observation. */
 export function nativeSourceMeaning(value: HpsgSign | HpsgSynsem | NativeUnificationSource):
-  HpsgSynsem | IndependentActionSource {
+  HpsgSynsem | IndependentActionSource | NativeProcedureSequenceSource {
   if ("synsem" in value) return value.synsem;
   if (!("producing" in value)) return value;
   if (value.nativeSign) return value.nativeSign.synsem;

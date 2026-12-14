@@ -2071,9 +2071,11 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     for (const time of part.timings) if (!members.some(m => ownsTime(time, m.synsem))) return false;
     return true;
   }
-  const admitsCourseDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean =>
-    right.type !== "procedure-duration-sign" || courseEnd[right.span.start] !== right.span.end ||
-    !nativeSourceMeaning(left).head.dose?.actionBinding;
+  const admitsCourseDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
+    if (right.type !== "procedure-duration-sign" || courseEnd[right.span.start] !== right.span.end) return true;
+    const meaning = nativeSourceMeaning(left);
+    return !("procedure" in meaning ? meaning.procedure.head : meaning.head)?.dose?.actionBinding;
+  };
   let local = !!utterance && !dependent;
   const domain = {
     rankedPartition: !!opening,

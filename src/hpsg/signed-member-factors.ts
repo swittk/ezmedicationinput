@@ -1,5 +1,5 @@
 import { containingRanges } from "./source-ranges";
-import { nativeSourceIdentity } from "./source-history";
+import { nativeSourceIdentity, nativeSourceMeaning } from "./source-history";
 import type { NativeUnificationSource } from "./unification";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
 import { orderedIntervals } from "./closed-native-product";
@@ -858,9 +858,10 @@ export function signedMemberFactors(context: HpsgClauseContext,
     const incoming = arg.incoming?.span.start;
     if (s.span.end !== arg.end || incoming === undefined ||
         s.span.start && s.span.start !== incoming && s.span.start !== arg.start) return false;
-    const meaning = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : s;
+    const meaning = nativeSourceMeaning(s);
     const frames = "producing" in meaning ? undefined : meaning.valence.instructionActions;
-    const frame = "producing" in meaning ? meaning.lastAction : frames && frames[frames.length - 1];
+    const frame = "valence" in meaning ? frames && frames[frames.length - 1] :
+      "procedure" in meaning ? meaning.procedure.lastAction : meaning.lastAction;
     return !!frame && selectedActionOrigin(frame) === arg.owner;
   }
 
@@ -868,13 +869,14 @@ export function signedMemberFactors(context: HpsgClauseContext,
   // Inspect only the incident member. An interior prefix was checked at
   // its own join, and is revalidated at final selection.
   function fulfilled(s: ActualSource, dep: SignedMemberDependency, first: boolean) {
-    const meaning = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : s;
+    const meaning = nativeSourceMeaning(s);
     const u = "producing" in meaning ? undefined : meaning.cont.utterance;
     const actual = u ? u.members[first ? 0 : u.members.length - 1]?.synsem : meaning;
     return !!actual && realizes(dep, actual);
   }
   function pending(s: ActualSource, dep: SignedMemberDependency) {
-    const synsem = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : undefined;
+    const meaning = nativeSourceMeaning(s);
+    const synsem = "valence" in meaning ? meaning : undefined;
     const p = synsem?.cont.utterance?.pending;
     const span = dep.mark!.span;
     return p && p.kind === dep.kind && !p.condition &&
@@ -922,11 +924,12 @@ export function signedMemberFactors(context: HpsgClauseContext,
     const identity = nativeSourceIdentity(s);
     const known = positions.get(identity);
     if (known) return known;
-    const source = "synsem" in s || "semantic" in s ? undefined : s;
-    const synsem = "synsem" in s ? s.synsem : "semantic" in s ? s.semantic : undefined;
+    const meaning = nativeSourceMeaning(s);
+    const source = "valence" in meaning ? undefined : meaning;
+    const synsem = "valence" in meaning ? meaning : undefined;
     const actual = source ?? synsem!;
-    const actions = source ? source.actions : synsem!.valence.instructionActions;
-    const site = source ? source.site : synsem!.valence.site;
+    const actions = source ? "procedure" in source ? source.procedure.actions : source.actions : synsem!.valence.instructionActions;
+    const site = source ? "procedure" in source ? undefined : source.site : synsem!.valence.site;
     let left: Obligation | undefined, right: Obligation | undefined;
     const l = inside[end], r = inside[start];
     if (l?.nominals && start < l.start) left = l;

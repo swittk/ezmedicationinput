@@ -1,5 +1,5 @@
 import type { NativeUnificationSource } from "./unification";
-import { completeCoverage, consumedCount, SourceCursor, type PhaseList } from "./source-history";
+import { completeCoverage, consumedCount, nativeSourceMeaning, SourceCursor, type PhaseList } from "./source-history";
 import { evidenceLength } from "./evidence-history";
 import { ObligationAgenda, ObligationBucket, ObligationCoverage, type ObligationLink } from "./obligation-agenda";
 import type { HpsgUtteranceLink } from "./utterance-model";
@@ -1650,29 +1650,34 @@ function typeMatches(actual: HpsgType, expected: HpsgType | undefined): boolean 
   return expected === undefined || HPSG_TYPE_SYSTEM.isSubtype(actual, expected);
 }
 
-function canCombine(rule: Pick<HpsgPhraseRule<HpsgChartContext>, "left" | "right">,
+export function canCombine(rule: Pick<HpsgPhraseRule<HpsgChartContext>, "left" | "right">,
   left: Pick<HpsgSign, "type">, right: Pick<HpsgSign, "type">): boolean {
   return typeMatches(left.type, rule.left) && typeMatches(right.type, rule.right);
 }
 
 function isBetterDerivation(
   type: HpsgType, synsem: HpsgSynsem, consumedTokenCount: number,
-  score: number, evidenceCount: number, existing: HpsgSign
+  score: number, evidenceCount: number, existing: HpsgSign | NativeUnificationSource
 ): boolean {
-  const candidateOpenDose = hasOpenActionDose(synsem), existingOpenDose = hasOpenActionDose(existing.synsem);
+  const meaning = nativeSourceMeaning(existing);
+  const candidateOpenDose = hasOpenActionDose(synsem);
+  // Both retained Action and sparse Procedure publishers have no Dose or
+  // nonlocal scope. Semantic-bearing sources use their actual record above.
+  const existingOpenDose = "valence" in meaning && hasOpenActionDose(meaning);
   if (candidateOpenDose !== existingOpenDose) return !candidateOpenDose;
   const candidateScopes = synsem.nonlocal?.scopeRequirements?.length ?? 0;
-  const existingScopes = existing.synsem.nonlocal?.scopeRequirements?.length ?? 0;
+  const existingScopes = "valence" in meaning ? meaning.nonlocal?.scopeRequirements?.length ?? 0 : 0;
   if (candidateScopes !== existingScopes) return candidateScopes < existingScopes;
-  const existingCount = consumedCount(existing);
+  const existingCount = "synsem" in existing ? consumedCount(existing) : existing.coverage.length;
   if (consumedTokenCount !== existingCount) {
     return consumedTokenCount > existingCount;
   }
   if (score !== existing.score) {
     return score > existing.score;
   }
-  if (evidenceCount !== evidenceLength(existing)) {
-    return evidenceCount < evidenceLength(existing);
+  const existingEvidence = "synsem" in existing ? evidenceLength(existing) : existing.history.proof.length;
+  if (evidenceCount !== existingEvidence) {
+    return evidenceCount < existingEvidence;
   }
   const candidateSpecific = type !== "clause-sign" && type !== "phrase-sign";
   const existingSpecific = existing.type !== "clause-sign" && existing.type !== "phrase-sign";
@@ -2109,7 +2114,7 @@ function populateUnparsedGaps(
 
 interface ChartObservation {
   current(): boolean;
-  run<T>(compute: () => T, acceptance?: HpsgMotherAcceptance): T;
+  run<T>(compute: () => T, acceptance: HpsgMotherAcceptance): T;
   accepted(): boolean;
   onChange(changed: () => void): () => void;
   close(): void;
@@ -2131,7 +2136,7 @@ function applyChartLexicalClosure<TContext extends HpsgChartContext>(
   indexFor: (item: DaughterRetrieval<TContext>) => DaughterRelationIndex<ChartEntry>,
   offer: (item: DaughterRetrieval<TContext>, left: HpsgSign, right: HpsgSign) => number | undefined,
   current: (slot: number) => HpsgSign,
-  observations: ChartObservations
+  observations: ChartObservations, acceptance: HpsgMotherAcceptance
 ): void {
   const rule = lexicalClosure.rule;
   const retrieval = daughterRetrievals.find(item => item.rule === rule);
@@ -2150,7 +2155,7 @@ function applyChartLexicalClosure<TContext extends HpsgChartContext>(
       const slot = visited.get(key);
       return slot === undefined ? undefined : current(slot);
     }
-    const slot = observed.run(() => offer(retrieval, left, right));
+    const slot = observed.run(() => offer(retrieval, left, right), acceptance);
     // A deferred request retains its nomination. A successful request
     // names the live chart slot, which can improve before another reader.
     visited.set(key, slot);
@@ -2811,67 +2816,10 @@ function daughterPostings<TContext extends HpsgChartContext>(
   return { postedRules, daughterRetrievals, selectedRules, matchingDaughterRules, publish, activate };
 }
 
-function runChartAgenda<TContext extends HpsgChartContext>(
-  context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly?: boolean },
-  lexicalClosure: HpsgLexicalClosure<TContext> | undefined, projectRootRanks: boolean,
-  inventory: ReturnType<typeof nativeLexicon<TContext>> | undefined
-): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
+/** The original per-run read owner shared by Chart and direct native Work. */
+export function chartObservations<TContext extends HpsgChartContext>(context: TContext) {
   const priorLivePublication = context.writeLiveProperty;
   const priorLiveQuery = context.hasLiveSign;
-  try {
-  const observe = grammar.observedFeatureStructure;
-  let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
-  if (observe) {
-    // The declared projection is only available on a materialized sign.
-    // Do not run native-only early closure or restricted-forest ranking.
-    lexicalClosure = undefined;
-    projectRootRanks = false;
-    const projections = new WeakMap<HpsgSign, HpsgFeatureValue | undefined>();
-    projectedFeatures = sign => {
-      const cached = projections.get(sign);
-      if (cached !== undefined || projections.has(sign)) return cached;
-      const projected = observe(sign);
-      projections.set(sign, projected);
-      return projected;
-    };
-  }
-  const limit = options.limit ?? context.tokens.length;
-  const signs: HpsgSign[] = [];
-  let deductions: ForestDeductions<TContext> | undefined;
-  // Index the slots, not derivations. A replacement can change coverage
-  // without changing the slot or its original position in the rank fold.
-  const fullSlots = projectRootRanks ? new Set<number>() : undefined;
-  let orderedFull: number[] | undefined, openFull = 0;
-  let closed: {
-    sections?: typeof domains; best?: HpsgSign; ranked: number; cut: boolean;
-    observedOwner: boolean;
-    fixed: HpsgLexicalClosure<TContext>["fixedOwnedRoots"];
-    domain: boolean | string;
-    neutral: HpsgLexicalClosure<TContext>["neutralOwnedRoots"];
-    extend: (nativeOnly?: boolean) => boolean; through: () => number;
-    replaceBlocked?: DeferredLeaves["replaceBlocked"];
-  } | undefined;
-  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
-  const rulePositions = new Map<HpsgPhraseRule<TContext>, number>();
-  const stagedRules = new Set<HpsgPhraseRule<TContext>>();
-  const rankedRules = new Set<HpsgPhraseRule<TContext>>();
-  let rankedStaging = false;
-  let recordingOrder = true;
-  let lexicalOrder = 0, processing: HpsgSign | undefined, processingPhase = 0, processingSerial = 0;
-  let lastOrder: AgendaOrder | undefined, releasedAfter: AgendaOrder | undefined;
-  const spanStride = limit + 1;
-  const flatPhraseCells: (ChartCell | undefined)[] | undefined =
-    limit <= 256 ? new Array<ChartCell | undefined>(spanStride * spanStride) : undefined;
-  const phraseCellsMap = flatPhraseCells ? undefined : new Map<number, ChartCell>();
-  const cells = new Map<string, ChartCell>();
-  // Selected typed daughters are immutable; their hashes live only for this parse.
-  const meaningHashes = new NativePacking();
-  const agenda: ChartEntry[] = [];
-  let agendaCursor = 0;
-  let modifiers: ChartEntry[] | undefined;
-  let argumentsToBind: ChartEntry[] | undefined;
-  const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
-  const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
   type Dependency = () => unknown;
   type Grant = Map<Dependency, unknown> & { ownSlots?: Map<Signal, Set<Dependency>> };
   let reading: Grant | undefined;
@@ -3132,7 +3080,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         reads = undefined;
         checked.clear();
       },
-      run<T>(compute: () => T, acceptance: HpsgMotherAcceptance = acceptMother): T {
+      run<T>(compute: () => T, acceptance: HpsgMotherAcceptance): T {
         if (active) return compute();
         const previous = reading, previousOwn = ownReads, previousObserve = acceptance.observeLive;
         const before = state.version, next: Grant = new Map();
@@ -3182,6 +3130,92 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     return result ?? entries;
   }
+
+  function observeWork(rule: HpsgPhraseRule<TContext>, work: object, changedWork: () => void) {
+    const record = observeRule(rule, work);
+    const unsubscribe = record.onChange(changedWork);
+    return {
+      current: () => record.current(),
+      run<T>(compute: () => T, acceptance: HpsgMotherAcceptance) { return record.run(compute, acceptance); },
+      accepted: () => record.accepted(),
+      close() { unsubscribe(); record.close(); }
+    };
+  }
+  return { observedRules, observation, observeRule, observeWork, factorView, originalEntries,
+    watchProperty, publishRow, writeProperty,
+    needsPropertyPublication() { return !!ownReads || observesProperties; },
+    beginPublication() { ownReads = reading; reading = undefined; },
+    close() {
+      context.writeLiveProperty = priorLivePublication;
+      context.hasLiveSign = priorLiveQuery;
+    }
+  };
+}
+
+function runChartAgenda<TContext extends HpsgChartContext>(
+  context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly?: boolean },
+  lexicalClosure: HpsgLexicalClosure<TContext> | undefined, projectRootRanks: boolean,
+  inventory: ReturnType<typeof nativeLexicon<TContext>> | undefined
+): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
+  let closeObservations: (() => void) | undefined;
+  try {
+  const observe = grammar.observedFeatureStructure;
+  let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
+  if (observe) {
+    // The declared projection is only available on a materialized sign.
+    // Do not run native-only early closure or restricted-forest ranking.
+    lexicalClosure = undefined;
+    projectRootRanks = false;
+    const projections = new WeakMap<HpsgSign, HpsgFeatureValue | undefined>();
+    projectedFeatures = sign => {
+      const cached = projections.get(sign);
+      if (cached !== undefined || projections.has(sign)) return cached;
+      const projected = observe(sign);
+      projections.set(sign, projected);
+      return projected;
+    };
+  }
+  const limit = options.limit ?? context.tokens.length;
+  const signs: HpsgSign[] = [];
+  let deductions: ForestDeductions<TContext> | undefined;
+  // Index the slots, not derivations. A replacement can change coverage
+  // without changing the slot or its original position in the rank fold.
+  const fullSlots = projectRootRanks ? new Set<number>() : undefined;
+  let orderedFull: number[] | undefined, openFull = 0;
+  let closed: {
+    sections?: typeof domains; best?: HpsgSign; ranked: number; cut: boolean;
+    observedOwner: boolean;
+    fixed: HpsgLexicalClosure<TContext>["fixedOwnedRoots"];
+    domain: boolean | string;
+    neutral: HpsgLexicalClosure<TContext>["neutralOwnedRoots"];
+    extend: (nativeOnly?: boolean) => boolean; through: () => number;
+    replaceBlocked?: DeferredLeaves["replaceBlocked"];
+  } | undefined;
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  const rulePositions = new Map<HpsgPhraseRule<TContext>, number>();
+  const stagedRules = new Set<HpsgPhraseRule<TContext>>();
+  const rankedRules = new Set<HpsgPhraseRule<TContext>>();
+  let rankedStaging = false;
+  let recordingOrder = true;
+  let lexicalOrder = 0, processing: HpsgSign | undefined, processingPhase = 0, processingSerial = 0;
+  let lastOrder: AgendaOrder | undefined, releasedAfter: AgendaOrder | undefined;
+  const spanStride = limit + 1;
+  const flatPhraseCells: (ChartCell | undefined)[] | undefined =
+    limit <= 256 ? new Array<ChartCell | undefined>(spanStride * spanStride) : undefined;
+  const phraseCellsMap = flatPhraseCells ? undefined : new Map<number, ChartCell>();
+  const cells = new Map<string, ChartCell>();
+  // Selected typed daughters are immutable; their hashes live only for this parse.
+  const meaningHashes = new NativePacking();
+  const agenda: ChartEntry[] = [];
+  let agendaCursor = 0;
+  let modifiers: ChartEntry[] | undefined;
+  let argumentsToBind: ChartEntry[] | undefined;
+  const byStart: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
+  const byEnd: (ChartEntry[] | undefined)[] = new Array<ChartEntry[] | undefined>(spanStride);
+  const liveObservations = chartObservations(context);
+  closeObservations = liveObservations.close;
+  const { observedRules, observation, observeRule, observeWork, factorView, originalEntries,
+    watchProperty, publishRow, writeProperty } = liveObservations;
 
   // Lexical packing, selected arguments and local proofs only read
   // the span inventory. Allocate rule postings when a chart consumer
@@ -3905,7 +3939,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       existing.slot = -1;
       const retiredSign = existing.sign;
       existing.sign = undefined;
-      if (ownReads || observesProperties) writeProperty(existing, "sign", retiredSign, undefined);
+      if (liveObservations.needsPropertyPublication()) writeProperty(existing, "sign", retiredSign, undefined);
       retireDaughter(existing);
       withdrawOffers(existing);
       generation++;
@@ -4403,16 +4437,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       close() { unsubscribe(); record.close(); }
     };
   }
-  function observeWork(rule: HpsgPhraseRule<TContext>, work: object, changedWork: () => void) {
-    const record = observeRule(rule, work);
-    const unsubscribe = record.onChange(changedWork);
-    return {
-      current: () => record.current(),
-      run<T>(compute: () => T, acceptance: HpsgMotherAcceptance) { return record.run(compute, acceptance); },
-      accepted: () => record.accepted(),
-      close() { unsubscribe(); record.close(); }
-    };
-  }
   // The original callable also owns these captured admission slots. Its
   // hoisted identity exists before every initial or resumed publication.
   function currentPair(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
@@ -4536,8 +4560,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       domains?.retainDaughters?.(combined, left, right);
       // An admission consumes only its own chart writes. Earlier table
       // writes keep their original observation and can renew this grant.
-      ownReads = reading;
-      reading = undefined;
+      liveObservations.beginPublication();
       if (recordingOrder && typeof issuance === "object") {
         const after = issuance.after;
         const partner = issuance.witnesses.get(right) ?? orders.get(right)?.created;
@@ -4564,7 +4587,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, issuance?: Issuance) => {
     const records = observedRules.get(rule);
     const record = records?.get(joins.get(rule)!.deduction(left, right));
-    return record ? record.run(() => deduceRule(rule, left, right, issuance)) : deduceRule(rule, left, right, issuance);
+    return record ? record.run(() => deduceRule(rule, left, right, issuance), acceptMother) : deduceRule(rule, left, right, issuance);
   };
   // Immediate delivery reads only new partners. A renewal with no
   // such partner can only replace support for an outstanding demand.
@@ -4830,7 +4853,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       row: (index, position) => factorView(index)[position],
       source: originalEntries,
       get: key => observeRule(activeClosure.rule, key)
-    });
+    }, acceptMother);
   }
 
   // A deferred rank must be verified against its own argument scope.
@@ -4963,7 +4986,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       let record = issued.get(key);
       if (record?.current()) return;
       if (!record) issued.set(key, record = observation());
-      return record.run(() => combineRule(rule, left, right));
+      return record.run(() => combineRule(rule, left, right), acceptMother);
     };
     for (const [fixed, group] of groups) {
       for (let side = 0; side < 2; side++) {
@@ -5482,7 +5505,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       } : undefined, currentPair, receiver);
   }
   } finally {
-    context.writeLiveProperty = priorLivePublication;
-    context.hasLiveSign = priorLiveQuery;
+    closeObservations?.();
   }
 }

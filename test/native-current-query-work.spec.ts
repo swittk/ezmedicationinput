@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { chartObservations } from "../src/hpsg/chart";
+import { expect, it, onTestFinished } from "vitest";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import { UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
@@ -87,6 +88,10 @@ it("excludes the actual Utterance scalar pending incidence before native executi
     nativeAttempts.push({ rule, left, right });
     return true;
   };
+  const observations = chartObservations(f.context);
+  onTestFinished(observations.close);
+  Object.assign(observePair, { observe: observations.observeWork,
+    writeLiveProperty: f.context.writeLiveProperty });
   const forest = constraintForest(f.context, { lexicalRules: [], phraseRules: rules },
     new Set(rules), native, f.tokens.length, () => 0, orders, true,
     undefined, undefined, undefined, undefined, undefined, observePair);

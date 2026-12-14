@@ -20,7 +20,15 @@ import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
+import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
+import { closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
+import {
+  composeProcedureSequenceTechnique, procedureSequenceLeafTechnique,
+  type IndependentActionTechnique, type ProcedureSequenceTechnique
+} from "./administration-technique";
+import { procedureMethodInterfaceIndex, type ProcedureAtomConstraint } from "./procedure-method-domains";
+import type { ProcedureMethodInterface } from "./procedure-method-interface";
 
 type Inventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 interface Step { start: number; end: number; origin: AdviceFrame; cadence?: HpsgSign; link?: HpsgSign }
@@ -1003,9 +1011,9 @@ export function preparedRecipientDomains(context: HpsgClauseContext, starts: Inv
     if (left.span.start === head.span.start && left.span.end === head.span.end) return nativeSourceIdentity(left) === nativeSourceIdentity(head);
     if (right.span.start === head.span.start && right.span.end === end) {
       const meaning = nativeSourceMeaning(right);
-      const site = "producing" in meaning ? meaning.site : meaning.valence.site;
+      const site = "procedure" in meaning ? undefined : "producing" in meaning ? meaning.site : meaning.valence.site;
       return !!site?.actionOwner && selectedActionOrigin(site.actionOwner) === consumer &&
-        equalStructuredValues(site.range, selected.range) && !!meaning.head.schedule;
+        equalStructuredValues(site.range, selected.range) && !!("procedure" in meaning ? meaning.procedure.head : meaning.head)?.schedule;
     }
     // If a separate lexical Site realizes the same Destination,
     // require its attachment before exposing the transfer edge.
@@ -2376,4 +2384,245 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
     }
   }
   return internal === localEdges.length && external === outerEdges.length && next === (sequence?.length ?? 0) ? root : undefined;
+}
+
+
+/** Native sparse procedures have one Directive per Action, but only a
+ * completed local Method/material Event contributes an instruction row.
+ * These are scalar observations of the original producer; they never hold
+ * a manufactured Sign, a flattened prefix or an alternative semantic row. */
+export interface ProcedureSequenceBoundary {
+  readonly actionStart: number;
+  readonly actionEnd: number;
+  readonly originStart: number;
+  readonly originEnd: number;
+  readonly headStart: number;
+  readonly headEnd: number;
+  readonly activityForm: HpsgInstructionDirective["activityForm"];
+  readonly nonfinite: boolean;
+  readonly cleansing: boolean;
+  /** Original singleton boundary observation. The selected path and its
+   * positions are carried separately by the whole producing interface. */
+  readonly technique: IndependentActionTechnique;
+}
+
+export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
+  readonly kind: "procedure-sequence";
+  readonly type: HpsgType;
+  readonly traits: number;
+  readonly members: number;
+  readonly directives: number;
+  readonly rows: number;
+  readonly events: number;
+  readonly relations: number;
+  readonly features: number;
+  readonly owned: number;
+  readonly method: ProcedureMethodInterface;
+  readonly technique: ProcedureSequenceTechnique;
+  /** Complete token support, including an attached exterior marker. */
+  readonly spanStart: number;
+  readonly spanEnd: number;
+  /** Closed body source support, excluding an exterior marker. */
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly first: ProcedureSequenceBoundary;
+  readonly last: ProcedureSequenceBoundary;
+  readonly markerSide?: "leading" | "trailing";
+  readonly marker?: ProcedureSequenceMarkerConstraint;
+}
+
+export interface ProcedureSequenceMarkerConstraint extends HpsgActiveConstraint {
+  readonly kind: "procedure-sequence-marker";
+  readonly type: "connector-sign";
+  readonly traits: number;
+  readonly members: 0;
+  readonly rows: 0;
+  readonly features: 0;
+  readonly owned: 0;
+  readonly relation: AdviceRelation.Before | AdviceRelation.After;
+  readonly spanStart: number;
+  readonly spanEnd: number;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+}
+
+export type ProcedureSequenceInputConstraint = ProcedureSequenceConstraint | ProcedureSequenceMarkerConstraint;
+
+function sparseProcedureTraits(method: ProcedureMethodInterface, rows: number, marked = false): number {
+  let traits = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["instruction-action"] |
+    SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["scope-target"];
+  if (rows) traits |= SIGN_TRAIT_BITS.adjunct;
+  if (method.kind === "method-fields") {
+    traits |= SIGN_TRAIT_BITS["administration-head"];
+    if (method.fields.productFormKey) traits |= SIGN_TRAIT_BITS["method-specialization"];
+  }
+  if (marked) traits |= SIGN_TRAIT_BITS.marked;
+  return traits;
+}
+
+function sparseBoundaryKey(value: ProcedureSequenceBoundary): string {
+  return [value.actionStart, value.actionEnd, value.originStart, value.originEnd,
+    value.headStart, value.headEnd, value.activityForm, Number(value.nonfinite),
+    Number(value.cleansing), value.technique.key].join(":");
+}
+
+type ProcedureSequenceFields = Omit<ProcedureSequenceConstraint, "kind" | "key" | "countFreeKey">;
+function sparseProcedureConstraint(fields: ProcedureSequenceFields): ProcedureSequenceConstraint {
+  const key = ["procedure-sequence", fields.type, fields.traits, fields.members, fields.directives,
+    fields.rows, fields.events, fields.relations, fields.features, fields.owned, fields.method.key, fields.technique.key,
+    fields.spanStart, fields.spanEnd, fields.sourceStart, fields.sourceEnd,
+    sparseBoundaryKey(fields.first), sparseBoundaryKey(fields.last), fields.markerSide, fields.marker?.key].join("|");
+  return { ...fields, kind: "procedure-sequence", key, countFreeKey: key };
+}
+
+/** Reuse the original native closure/source observation. A duration
+ * Action retains its existing declaration; an argumentless complete Action
+ * enters this sequence declaration only. Both actual leaves have no row,
+ * Event or scope and retain their original Directive, without a verb filter. */
+export function procedureSequenceConstraint(context: HpsgClauseContext, sign: HpsgSign):
+  ProcedureSequenceConstraint | undefined {
+  const action = procedureActionConstraint(sign) ?? closedProcedureActionObservation(sign, "empty");
+  if (!action) return;
+  const technique = procedureSequenceLeafTechnique(action.technique);
+  if (!technique) return;
+  const frame = sign.synsem.valence.instructionActions![0];
+  const directive = sign.synsem.valence.instructionDirectives![0];
+  const origin = selectedActionOrigin(frame);
+  if (origin.span.start >= origin.span.end) return;
+  const method = procedureMethodInterfaceIndex(context).native(undefined);
+  const traits = signTraits(sign);
+  if (traits !== sparseProcedureTraits(method, 0)) return;
+  const boundary: ProcedureSequenceBoundary = {
+    actionStart: frame.span.start, actionEnd: frame.span.end,
+    originStart: origin.span.start, originEnd: origin.span.end,
+    headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
+    nonfinite: false, cleansing: false, technique: action.technique
+  };
+  return sparseProcedureConstraint({
+    type: sign.type, traits, members: 1, directives: 1, rows: 0, events: 0, relations: 0,
+    features: action.features, owned: action.owned, method, technique,
+    spanStart: sign.span.start, spanEnd: sign.span.end,
+    sourceStart: sign.tokens[0].sourceStart, sourceEnd: sign.tokens[sign.tokens.length - 1].sourceEnd,
+    first: boundary, last: boundary
+  });
+}
+
+/** The Method producer already proved the original one-time Action/Event
+ * binding. Its bounded fields are transferred without reading or flattening
+ * the completed source. The local row remains separate from its owner. */
+export function procedureSequenceConstraintFromAtom(atom: ProcedureAtomConstraint):
+  ProcedureSequenceConstraint | undefined {
+  const occurrence = atom.sequence;
+  if (!occurrence || occurrence.traits !== sparseProcedureTraits(occurrence.method, 1) ||
+      occurrence.actionStart !== occurrence.sourceStart || occurrence.actionEnd !== occurrence.sourceEnd) return;
+  const technique = procedureSequenceLeafTechnique(occurrence.technique);
+  if (!technique) return;
+  const boundary: ProcedureSequenceBoundary = {
+    actionStart: occurrence.actionStart, actionEnd: occurrence.actionEnd, originStart: occurrence.originStart, originEnd: occurrence.originEnd,
+    headStart: occurrence.headStart, headEnd: occurrence.headEnd, activityForm: occurrence.activityForm,
+    nonfinite: atom.nonfinite, cleansing: atom.cleansing, technique: occurrence.technique
+  };
+  return sparseProcedureConstraint({
+    type: atom.type, traits: occurrence.traits, members: 1, directives: 1, rows: 1, events: 1, relations: 0,
+    features: atom.features, owned: atom.owned, method: occurrence.method, technique,
+    spanStart: occurrence.spanStart, spanEnd: occurrence.spanEnd, sourceStart: occurrence.sourceStart, sourceEnd: occurrence.sourceEnd,
+    first: boundary, last: boundary
+  });
+}
+
+function onlySparseProcedureFields(value: object, fields: readonly string[]): boolean {
+  for (const field of Object.keys(value))
+    if ((value as Record<string, unknown>)[field] !== undefined && fields.indexOf(field) < 0) return false;
+  return true;
+}
+
+/** Observe an actual lexical connector, never a manufactured relation token.
+ * The lexical producer has already resolved terminology/provider aliases;
+ * this predicate reads its typed relation and exact authored support only. */
+export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequenceMarkerConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const markers = cont.instructionRelationMarkers;
+  if (sign.type !== "connector-sign" || sign.construction || sign.fs.type !== sign.type ||
+      !sign.fs.features.SYNSEM || !sign.tokens.length ||
+      !onlySparseProcedureFields(head, []) || !onlySparseProcedureFields(valence, []) ||
+      !onlySparseProcedureFields(cont, ["instructionRelationMarkers"]) ||
+      nonlocal && !onlySparseProcedureFields(nonlocal, []) ||
+      markers?.length !== 1 || markers[0].implicit ||
+      markers[0].kind !== AdviceRelation.Before && markers[0].kind !== AdviceRelation.After ||
+      !onlySparseProcedureFields(markers[0], ["kind", "sourceRange"]) ||
+      sign.warnings?.length || sign.selectedScheduleDaughters?.length || sign.ownedScheduleDaughterStart !== undefined ||
+      sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.siteTokenIndices?.length ||
+      sign.evidence.length !== 1 || sign.evidence[0].lexicalCategory !== "connector" ||
+      sign.tokens.length !== sign.span.end - sign.span.start || sign.consumedTokenIndices.length !== sign.tokens.length) return;
+  for (let index = 0; index < sign.tokens.length; index++)
+    if (sign.tokens[index].index !== sign.span.start + index ||
+        sign.consumedTokenIndices[index] !== sign.span.start + index) return;
+  const marker = markers[0], source = marker.sourceRange, relation = marker.kind;
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return;
+  if (source.start !== sign.tokens[0].sourceStart || source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      source.start >= source.end) return;
+  const traits = signTraits(sign);
+  if (traits !== (SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker)) return;
+  const key = ["procedure-sequence-marker", traits, marker.kind,
+    sign.span.start, sign.span.end, source.start, source.end].join("|");
+  return { kind: "procedure-sequence-marker", type: "connector-sign", traits,
+    members: 0, rows: 0, features: 0, owned: 0, relation,
+    spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: source.start, sourceEnd: source.end,
+    key, countFreeKey: key };
+}
+
+/** The original selector is used in its original order. This family proves
+ * empty condition/coordination fields at its leaves and preserves them;
+ * scope and coordinate-actions therefore cannot require omitted Sign guards.
+ * Undefined leaves an undeclared native obligation open. It is not a new
+ * grammatical refusal of the original construction. */
+export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
+  left: ProcedureSequenceInputConstraint, right: ProcedureSequenceInputConstraint):
+  ProcedureSequenceConstraint | undefined {
+  if (left.spanEnd !== right.spanStart) return;
+  const selection = selectSchema(left.traits, right.traits, undefined, undefined, false);
+  if (!selection || selection.construction.operation !== "unify") return;
+  if (left.kind === "procedure-sequence-marker" || right.kind === "procedure-sequence-marker") {
+    if (left.kind === "procedure-sequence-marker" && right.kind === "procedure-sequence-marker") return;
+    const leading = left.kind === "procedure-sequence-marker";
+    const marker = left.kind === "procedure-sequence-marker" ? left :
+      right.kind === "procedure-sequence-marker" ? right : undefined;
+    const body = left.kind === "procedure-sequence" ? left :
+      right.kind === "procedure-sequence" ? right : undefined;
+    if (!marker || !body || body.marker || body.markerSide ||
+        selection.construction.kind !== "head-marker" || selection.motherType !== "head-marker-phrase" ||
+        selection.construction.headSide !== (leading ? "right" : "left") ||
+        (leading ? marker.sourceEnd > body.sourceStart : body.sourceEnd > marker.sourceStart)) return;
+    return sparseProcedureConstraint({
+      ...body, type: selection.motherType, traits: sparseProcedureTraits(body.method, body.rows, true),
+      spanStart: left.spanStart, spanEnd: right.spanEnd, markerSide: leading ? "leading" : "trailing", marker
+    });
+  }
+  if (selection.construction.kind !== "procedure-sequence" ||
+      selection.motherType !== "procedure-sequence-phrase" || selection.construction.headSide) return;
+  // Only the boundary between these two completed bodies is discharged.
+  // Leading-left/trailing-right or two unresolved markers are other native
+  // operations, not permissions to invent or drop a relation column.
+  const marker = left.markerSide === "trailing" && !right.marker && !right.markerSide ? left.marker :
+    right.markerSide === "leading" && !left.marker && !left.markerSide ? right.marker : undefined;
+  if (!marker || left.sourceEnd > marker.sourceStart || marker.sourceEnd > right.sourceStart ||
+      left.last.originEnd > marker.sourceStart || marker.sourceEnd > right.first.originStart ||
+      left.sourceEnd > right.sourceStart) return;
+  // This is the original explicit-edge technique operation, including its
+  // retained left-path priority and After's temporal orientation. The result
+  // records bounded positions in the actual unchanged Action columns.
+  const technique = composeProcedureSequenceTechnique(left.technique, right.technique,
+    left.members, right.members, marker.relation);
+  const method = procedureMethodInterfaceIndex(context).compose(left.method, right.method);
+  if (!method) return;
+  const members = left.members + right.members, rows = left.rows + right.rows;
+  return sparseProcedureConstraint({
+    type: selection.motherType, traits: sparseProcedureTraits(method, rows),
+    members, directives: left.directives + right.directives, rows, events: left.events + right.events,
+    relations: left.relations + right.relations + 1,
+    features: members + rows + Number(method.kind === "method-fields") + 1,
+    owned: left.owned + right.owned, method, technique,
+    spanStart: left.spanStart, spanEnd: right.spanEnd, sourceStart: left.sourceStart, sourceEnd: right.sourceEnd,
+    first: left.first, last: right.last
+  });
 }

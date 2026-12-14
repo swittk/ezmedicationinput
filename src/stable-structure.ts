@@ -132,7 +132,8 @@ function hashText(text: string, seed: number): number {
  * A hash is NOT semantic equality: every consumer must compare bucket members
  * with equalStructuredValues before packing or dropping a candidate. Optional
  * undefined fields are omitted consistently with that comparator. Without a
- * supplied cache, nested values share a cache for this call only.
+ * supplied cache, nested values share a cache for this call only. The array
+ * polynomial also lets retained columns compose the same ordered hash.
  * @param value Acyclic structured value whose candidate bucket is needed.
  * @param immutableHashes Optional caller-owned cache for values immutable during its lifetime.
  */
@@ -154,7 +155,7 @@ export function hashStructuredValue(value: unknown, immutableHashes?: WeakMap<ob
           const item = value[index];
           if (!immutableHashes && item !== null && typeof item === "object")
             immutableHashes = new WeakMap();
-          hash = Math.imul(hash ^ hashStructuredValue(item, immutableHashes), 0x01000193);
+          hash = (Math.imul(hash, 0x01000193) + hashStructuredValue(item, immutableHashes)) >>> 0;
         }
         const result = Math.imul(hash ^ len, 0x01000193) >>> 0;
         if (immutableHashes) immutableHashes.set(value, result);

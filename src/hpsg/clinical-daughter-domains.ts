@@ -1,6 +1,6 @@
 import { evidenceLength } from "./evidence-history";
 import { foldPhaseRow, SourceCursor, nativeSourceMeaning } from "./source-history";
-import type { IndependentActionSource, NativeUnificationSource } from "./unification";
+import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
 import { withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
@@ -12,7 +12,7 @@ import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, EVENT
 import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum } from "./chart";
-import { selectedActionOrigin, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin } from "./action-binding";
+import { selectedActionOrigin, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin, retainedEvents } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts } from "../types";
@@ -22,6 +22,7 @@ import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from 
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 type NativeClinicalDaughter = HpsgSign | NativeUnificationSource;
+type RetainedClinicalSource = IndependentActionSource | NativeProcedureSequenceSource;
 
 /** A list of clocks may qualify a single Site and Action. The lexical
  * reference and the bound reference must both retain exactly those
@@ -72,22 +73,24 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSou
   }
   const source = "producing" in actual ? actual : undefined;
   const synsem = "producing" in actual ? undefined : actual;
-  const head = source ? source.head : synsem!.head;
-  const selectedSite = source ? source.site : synsem!.valence.site;
+  const head = "procedure" in actual ? actual.procedure.head : actual.head;
+  const selectedMethod = "procedure" in actual ? actual.procedure.method?.fields : actual.head.method;
+  const selectedSite = source ? "procedure" in source ? undefined : source.site : synsem!.valence.site;
   const temporal = synsem?.valence.temporal;
   const clinical = synsem?.cont.clinicalAdjunct;
-  // These original necessary checks fail before any row observation on the
-  // certified empty-head D; native wrappers above retain their actual fields.
-  if (source && (reading.head.method && reading.head.method.verb !== head.method?.verb ||
-      reading.head.dose && !realizesAmount(reading.head.dose, head.dose) ||
-      reading.head.route && reading.head.route.code !== head.route?.code ||
+  // These retained publishers have no Schedule or clinical exclusions.
+  // A Procedure can retain a real Method, whose original scalar fields remain
+  // separate from its unpublished head and source-range vector.
+  if (source && (reading.head.method && reading.head.method.verb !== selectedMethod?.verb ||
+      reading.head.dose && !realizesAmount(reading.head.dose, head?.dose) ||
+      reading.head.route && reading.head.route.code !== head?.route?.code ||
       reading.head.schedule || reading.cont.clinicalAdjunct?.excludedDates?.length ||
       reading.cont.clinicalAdjunct?.excludedWeekdays?.length)) return false;
   const event = reading.cont.eventSelections?.[0];
   // On selection by an administration head the very same Activity
   // becomes a schedule. Require the owner, complement and offset.
   const activity = local && owner && event?.representation === "instruction" &&
-    reading.head.schedule?.activityTiming?.length === 1 && head.schedule?.attachmentClass === "administration";
+    reading.head.schedule?.activityTiming?.length === 1 && head?.schedule?.attachmentClass === "administration";
   if (event) {
     const accepts = (selected: HpsgEventSelection) => {
       if (event.kind === "coordination" && event.coordination === "conjunction" &&
@@ -116,16 +119,16 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSou
         synsem!.cont.eventSelections?.some(accepts))) return false;
   }
   const { method, dose, route, schedule } = reading.head;
-  if (method && (method.verb !== head.method?.verb ||
-      !equalStructuredValues(method.sourceRange, head.method?.sourceRange) ||
+  if (method && (method.verb !== selectedMethod?.verb ||
+      !equalStructuredValues(method.sourceRange, selectedMethod?.sourceRange) ||
       !(source ? sourceHasActionOrigin(source, owner) :
         synsem!.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner)))) return false;
-  if (dose && (!realizesAmount(dose, head.dose) ||
+  if (dose && (!realizesAmount(dose, head?.dose) ||
       !reading.valence.temporal?.doseRanges?.every(source => temporal?.doseRanges?.some(r =>
         r.start === source.start && r.end === source.end)))) return false;
-  if (route && (route.code !== head.route?.code || route.sourceRange &&
-      !equalStructuredValues(route.sourceRange, head.route?.sourceRange) &&
-      !head.route?.sourceRanges?.some(range => equalStructuredValues(range, route.sourceRange)))) return false;
+  if (route && (route.code !== head?.route?.code || route.sourceRange &&
+      !equalStructuredValues(route.sourceRange, head?.route?.sourceRange) &&
+      !head?.route?.sourceRanges?.some(range => equalStructuredValues(range, route.sourceRange)))) return false;
   const site = reading.valence.site;
   if (site && (!equalStructuredValues(site.range, selectedSite?.range) ||
       !equalStructuredValues(site.coding, selectedSite?.coding) ||
@@ -137,7 +140,7 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem | NativeUnificationSou
         !equalStructuredValues(exclusion.excludedWeekdays, held.excludedWeekdays) ||
         !exclusion.localRanges.every(r => held.localRanges.some(v => v.start === r.start && v.end === r.end))) return false;
   }
-  const selected = head.schedule;
+  const selected = head?.schedule;
   return !schedule || !!selected && Object.keys(schedule).every(key =>
     activity && key === "attachmentClass" || schedule[key as keyof typeof schedule] === undefined ||
     (jointField === "dayOfWeek" && key === "dayOfWeek" ? (!!synsem && realizesWeekdays(schedule, synsem)) :
@@ -2884,21 +2887,23 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   // selected lexical query retains its own immutable prefix observation.
   const activityEventRows = new WeakMap<PendingActivity, WeakMap<object, number>>();
   const immediateEventRows = new WeakMap<HpsgSign, WeakMap<object, number>>();
-  function eventPresent(source: IndependentActionSource, rows: WeakMap<object, number>,
+  function eventPresent(source: RetainedClinicalSource, rows: WeakMap<object, number>,
     accepts: (event: HpsgEventSelection) => boolean): boolean {
-    return foldPhaseRow(source.events, rows, (present, event) => present === 1 || accepts(event) ? 1 : 0) === 1;
+    const events = retainedEvents(source);
+    return !!events && foldPhaseRow(events, rows, (present, event) => present === 1 || accepts(event) ? 1 : 0) === 1;
   }
   function fills(member: Administration, actual: HpsgSynsem | NativeUnificationSource): boolean {
     actual = nativeSourceMeaning(actual);
     const source = "producing" in actual ? actual : undefined;
     const synsem = "producing" in actual ? undefined : actual;
-    const head = actual.head, temporal = synsem?.valence.temporal;
+    const head = "procedure" in actual ? actual.procedure.head : actual.head;
+    const temporal = synsem?.valence.temporal;
     // A recurring daypart and its meal must select one occurrence.
     // Apply the utterance relation before the operand can distribute
     // either argument, including on the final unmarked edge.
     const events = synsem?.cont.eventSelections;
     if (member.siteGroup) {
-      const group = (source ? source.site : synsem!.valence.site)?.coordination;
+      const group = (source ? "procedure" in source ? undefined : source.site : synsem!.valence.site)?.coordination;
       if (!group || group.coordination !== member.siteGroup.coordination ||
           group.targets.length !== member.siteGroup.sites.length ||
           !member.siteGroup.sites.every((site, i) => equalStructuredValues(site.synsem.valence.site, group.targets[i])))
@@ -2916,8 +2921,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       } else present = events?.some(matches);
       if (!present) return false;
     }
-    // Retained V9/marked Events are instruction selections, never either
-    // schedule selection required by these two original meal predicates.
+    // Independent/marked Events are instruction selections. The sparse
+    // Procedure starts with Event-free duration Actions or the original
+    // procedure Method/material instruction Event; joins and marker attachment
+    // retain those records. Neither publisher supplies these schedule Events.
     if (!closed && events && sharedDaypartMeal(events)) return false;
     const meals = member.adjacentMeals;
     if (meals && (source || !events?.some(e => e.representation === "schedule" && e.daughters.length === meals.nominals.length &&
@@ -2957,9 +2964,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // A higher attachment can consume the governor separately.
       // The same nominal must still be timed on this actual recipient.
       if (member === final && d.span.start === core && d.span.end === occurrenceEnd &&
-          head.schedule?.sourceRanges?.some(r => r.start <= tokens[nominal].sourceStart &&
+          head?.schedule?.sourceRanges?.some(r => r.start <= tokens[nominal].sourceStart &&
             r.end >= tokens[d.span.end - 1].sourceEnd)) return true;
-      return schedule.sourceRanges?.every(x => head.schedule?.sourceRanges?.some(y =>
+      return schedule.sourceRanges?.every(x => head?.schedule?.sourceRanges?.some(y =>
         y.start <= x.start && y.end >= x.end));
     });
   }
@@ -4073,6 +4080,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   }
   function coordinationMarker(value: NativeClinicalDaughter) {
     const actual = nativeSourceMeaning(value);
+    // Its explicit Before/After terminal is an instructionRelationMarker,
+    // not the coordinationMarker read by this original predicate.
+    if ("procedure" in actual) return;
     return "producing" in actual ? actual.incoming : actual.cont.coordinationMarker;
   }
   function admitsDaughters(left: NativeClinicalDaughter, right: NativeClinicalDaughter, _inventory?: Daughters,
@@ -4084,13 +4094,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       const selected = patientActivities.selected[split];
       if (!selected) return true;
       const first = nativeSourceMeaning(left), second = nativeSourceMeaning(right);
-      const site = ("producing" in first ? first.site : first.valence.site)?.actionOwner;
-      const events = "producing" in second ? second.events : second.cont.eventSelections;
-      if (!site || !first.head.method || selectedActionOrigin(site) !== cells[start]?.owner || events?.length !== 1)
-        return false;
+      const site = ("procedure" in first ? undefined :
+        "producing" in first ? first.site : first.valence.site)?.actionOwner;
+      const events = "producing" in second ? retainedEvents(second) : second.cont.eventSelections;
+      if (!site || !("procedure" in first ? first.procedure.method?.fields : first.head.method) ||
+          selectedActionOrigin(site) !== cells[start]?.owner || events?.length !== 1) return false;
       // The original predicate admits exactly one Event here. Read that
       // actual singleton without opening a retained multi-Action prefix.
-      const event = "producing" in second ? new SourceCursor(second.events).next()! : second.cont.eventSelections![0];
+      const event = "producing" in second ? new SourceCursor(events).next()! : second.cont.eventSelections![0];
       return event.daughters.length === 1 &&
         (selected.type === "event-complement-phrase" ? right === selected :
           event.daughters[0].nominal.actionSynsem === selected.synsem);

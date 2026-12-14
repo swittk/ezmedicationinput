@@ -4,7 +4,7 @@ import { isNativeUnificationContext } from "./native-unification-context";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
 import { selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
-import { nativeSourceMeaning, SourceCursor } from "./source-history";
+import { nativeSourceMeaning, sourceFirst, SourceCursor } from "./source-history";
 
 interface DirectiveTerm {
   /** A mixed daughter cannot have a single common origin with another head. */
@@ -24,10 +24,14 @@ export function directiveDaughterRelation(context: HpsgClauseContext): HpsgDaugh
   function project(sign: HpsgSign | NativeUnificationSource): DirectiveTerm | undefined {
     const meaning = nativeSourceMeaning(sign);
     if (!("valence" in meaning)) {
-      // Only the retained independent Action operation has this proved
-      // disjoint-origin/closed/no-Dose/no-Method form. Other source kinds
-      // contribute their actual semantic fields to the original equation.
-      return intern(undefined, true, false, false);
+      // Both retained operations keep one selected Directive per distinct
+      // Action origin. A marked single Action retains that exact origin;
+      // multiple Actions cannot have one common origin. Neither operation
+      // leaves an open preparation or Method consumer obligation.
+      const heads = "procedure" in meaning ? meaning.procedure.directives : meaning.directives;
+      const first = sourceFirst(heads);
+      if (!first) return;
+      return intern(heads.length === 1 ? selectedActionOrigin(first.frame) : undefined, true, false, false);
     }
     if (!meaning.valence.instructionDirectives?.length) return;
     const { heads, closed } = selectedDirectiveClosure(sign);
