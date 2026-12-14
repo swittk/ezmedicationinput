@@ -6629,7 +6629,8 @@ describe("FULL6332001022 clinical phase provenance and procedure supply", () => 
     console.log("C41-O01", JSON.stringify({ name, total }));
     expect(total).toMatchObject({ totalUnits: 2, unit: "tab" });
     const course = importCanonicalCourse(input);
-    expect(course.stages.flatMap(stage => stage.administrations).some(member => member.method?.coding?.some(coding => coding.code === "785900008"))).toBe(true);
+    expect(course.stages.some(stage => stage.administrations.some(member =>
+      member.method?.coding?.some(coding => coding.code === "785900008")))).toBe(true);
     expect(nextDueDoses(input, options)).toEqual(["2027-01-02T12:00:00+00:00", "2027-01-03T12:00:00+00:00"]);
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/wash/i);
     expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ล้าง");
