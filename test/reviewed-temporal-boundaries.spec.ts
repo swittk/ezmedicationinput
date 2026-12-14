@@ -3820,6 +3820,7 @@ describe("Clock limits, typed conditions and authored alternatives", () => {
     const dose = rinse(time, AdviceRelation.Before);
     expect(() => due(dose, "09:00")).toThrow(/time limits/);
     expect(due(dose, "07:00")[0]).toContain("T07:00:00");
+    expect(due(dose, "07:55")[0]).toContain("T07:55:00");
     expect(due(rinse({ ...time, relation: AdviceRelation.After }, AdviceRelation.Before), "09:00")[0]).toContain("T09:00:00");
   });
   it("does not qualify a default round with a partially absent clock window", () => {

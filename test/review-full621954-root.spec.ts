@@ -6053,6 +6053,13 @@ describe("Bedtime exceptions and mixed clock bounds", () => {
       const phrase = "45 minutes to 1 hour before 08:00" + extra + " or 20 minutes after 17:00";
       for (const dosage of views("Reinsert the ring " + phrase)) {
         const graph = importCanonicalCourse(dosage).stages[0].administrations[0].syntax!.instructionGraph!;
+        // This authored procedure has no primary medication or daily rounds.
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(graph.primaryOwnership?.administrationActionIndex).toBeUndefined();
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule).toBeUndefined();
+        expect(nextDueDoses(dosage, { ...query,
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["07:55"] } } })).toEqual([]);
         const limits = graph.actions[0].args[1].clockAlternatives!;
         expect(limits[0].time).toBe("08:00:00");
         expect(limits[0].quantity).toBeUndefined();
@@ -6066,6 +6073,13 @@ describe("Bedtime exceptions and mixed clock bounds", () => {
       const phrase = "45 minutes to 1 hour before 08:00";
       for (const dosage of views("Reinsert the ring " + phrase + " and after 06:00")) {
         const graph = importCanonicalCourse(dosage).stages[0].administrations[0].syntax!.instructionGraph!;
+        // This authored procedure has no primary medication or daily rounds.
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(graph.primaryOwnership?.administrationActionIndex).toBeUndefined();
+        expect(member.amounts).toBeUndefined();
+        expect(member.schedule).toBeUndefined();
+        expect(nextDueDoses(dosage, { ...query,
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["07:55"] } } })).toEqual([]);
         const limits = graph.actions[0].args.slice(1);
         expect(limits).toMatchObject([
           { relation: "before", text: phrase, normalized: "08:00:00" },
