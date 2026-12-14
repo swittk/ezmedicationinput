@@ -1005,9 +1005,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     function register(node: ConstraintNode, partial: boolean) {
       if (!partial && mixedCarrier && carrierPaths &&
           (!carrierPaths.prefix[node.start] || !carrierPaths.suffix[node.end])) return;
-      if (registered?.has(node) || !activeFor(node)) return;
+      if (registered?.has(node)) return;
       registered?.add(node);
-      const role = roles && operandRoles(node);
+      // A foreign source needs only its necessary roles in these postings.
+      // Resolve its actual interface after a permitted matching pair exists.
+      const role = roles && (node.producer && node.producer !== producer
+        ? transition.constructedRoles?.(node.producer.plan.constraint!.production) ?? { left: -1, right: -1 }
+        : operandRoles(node));
       let left = role?.left ?? 1, right = role?.right ?? 1;
       if (node.leaf && plan.ports) {
         if (left && byStart[node.end] && !publishLeaf(node.leaf, true)) left = 0;
