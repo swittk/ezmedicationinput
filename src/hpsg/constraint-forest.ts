@@ -4,8 +4,8 @@ import type { HpsgChartProvisional, HpsgChartProvisionalOwner } from "./chart";
 import { evidenceLength } from "./evidence-history";
 import { nativeDerivationReader, releaseBound, visitNativeSuccessor, type NativeDerivation, type NativeDerivationDomain, type NativeChoiceCut } from "./agenda-derivations";
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
-import { NativeDemandLedger, NativePostingOrder, type PostingPairs } from "./native-demand";
-import { NativeIncidenceOwnership } from "./native-incidence-ownership";
+import { NativeDemandLedger, NativePostingOrder, type PostingPairs, type NativePostingSupport, type NativePostingSelection, type NativePostingPairSelection, type NativePostingLifetime } from "./native-demand";
+import { NativeIncidenceOwnership, type NativeIncidenceSelector } from "./native-incidence-ownership";
 import { compileDaughterPlan, DaughterRelationIndex, type CompiledDaughterPlan, type DaughterFactor, retireDaughter } from "./daughter-relation";
 import type { HpsgActiveConstraint, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgGrammar, HpsgMotherAcceptance, HpsgNativePayload, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import type { DeferredLeaves } from "./daughter-demand";
@@ -229,17 +229,18 @@ interface IncidenceActivation {
 }
 interface IncidencePosting {
   readonly id: number;
-  readonly at: Map<IncidenceRequest, number>;
-  /** Earliest actual proof membership whose opposite side is whole. */
-  whole?: IncidenceActivation;
+  readonly members: Set<IncidenceRequest>;
 }
 interface IncidenceRequests {
   readonly clauses: IncidenceRequest[];
-  wholeAt?: number;
   leftCount: number; rightCount: number;
   ownership?: NativeIncidenceOwnership<IncidenceActivation>;
+  /** Actual changes to this original edge ownership publication. */
+  ownershipVersion: number;
   readonly left: WeakMap<Operand, IncidencePosting>;
   readonly right: WeakMap<Operand, IncidencePosting>;
+  leftOrder?: NativePostingSupport<Operand>;
+  rightOrder?: NativePostingSupport<Operand>;
 }
 interface SourceReceiver {
   readonly receive: (sign: HpsgSign) => void;
@@ -1968,6 +1969,8 @@ interface Operand {
   rank?: SignAgendaOrder;
   support?: DaughterFactor<Operand>;
   witness?: Operand;
+  /** Existing posting summaries follow this offer's actual witness rebinding. */
+  postingChanged?: Set<() => void>;
   offers?: Operand[];
   nativeUsed?: boolean;
   nativeChoice?: number;
@@ -1983,7 +1986,9 @@ interface Cohort {
   value: Operand; rows: Operand[]; through: number;
   onLeft: boolean;
 }
-type Cursor = ((Cohort & { next: number; resumed: boolean }) | (PostingPairs<Operand> & { resumed: boolean })) & { edge?: ConstraintEdge; incidence?: IncidenceRequest };
+type Cursor = ((Cohort & { next: number; resumed: boolean; selection?: NativePostingSelection<Operand> }) |
+  (PostingPairs<Operand> & { resumed: boolean; selection?: NativePostingPairSelection<Operand> })) &
+  { edge?: ConstraintEdge; incidence?: IncidenceRequest };
 interface Work {
   producer: ConstraintProducer; left: Operand; right: Operand;
   node?: ConstraintNode; edge?: ConstraintEdge; incidence?: IncidenceRequest;
@@ -2749,19 +2754,25 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     return found;
   }
+  function incidencePosting(clauses: IncidenceRequests, proof: Operand, left: boolean): IncidencePosting {
+    const side = left ? clauses.left : clauses.right;
+    stats.requestActivationReads++;
+    let posting = side.get(proof);
+    if (!posting) {
+      posting = { id: left ? clauses.leftCount++ : clauses.rightCount++, members: new Set() };
+      side.set(proof, posting);
+      stats.requestActivationWrites++;
+    }
+    return posting;
+  }
   function activateInput(incidence: IncidenceRequest, proof: Operand, left: boolean): void {
     const domain = left ? incidence.left : incidence.right;
-    // Whole support is one symbolic posting on the original edge. It does
-    // not need a membership copy for every native or constructed proof.
+    // Whole support remains symbolic in the same native ownership relation.
     if (!domain) return;
     const clauses = incidenceRequests.get(incidence.edge)!;
-    const side = left ? clauses.left : clauses.right;
-    let posting = side.get(proof);
-    if (!posting) side.set(proof, posting = {
-      id: left ? clauses.leftCount++ : clauses.rightCount++, at: new Map()
-    });
+    const posting = incidencePosting(clauses, proof, left);
     stats.requestActivationReads++;
-    if (posting.at.has(incidence)) return;
+    if (posting.members.has(incidence)) return;
     stats.requestActivationProofs++;
     const revision = proofSupport(domain, proof).revision;
     if (revision === undefined || revision > domain.revision)
@@ -2778,43 +2789,102 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       else low = mid + 1;
     }
     const entry = history[low];
-    posting.at.set(incidence, entry.at);
+    posting.members.add(incidence);
     stats.requestActivationWrites++;
-    const opposite = left ? incidence.right : incidence.left;
-    if (opposite) {
-      (clauses.ownership ??= new NativeIncidenceOwnership<IncidenceActivation>(stats))
-        .activate(incidence, left, posting.id, entry);
-      incidence.ownershipPending = true;
-      stats.requestActivationWrites++;
-    } else {
-      // The other side has been whole since this incidence was created.
-      // This proof's first activation is therefore its paired activation.
-      stats.requestActivationReads++;
-      if (!posting.whole || entry.at < posting.whole.at) {
-        posting.whole = entry;
-        stats.requestActivationWrites++;
-      }
-    }
+    clauses.ownership!.activate(incidence, left, posting.id, entry);
+    incidence.ownershipPending = true;
+    stats.requestActivationWrites++;
   }
   function ownsIncidence(incidence: IncidenceRequest, left: Operand, right: Operand): boolean {
     const clauses = incidenceRequests.get(incidence.edge)!;
     stats.requestOwnershipChecks++;
     if (clauses.clauses.length === 1) return true;
-    const ap = clauses.left.get(left), bp = clauses.right.get(right);
-    stats.requestOwnershipProbes += 4;
-    const at = incidence.left ? ap?.at.get(incidence) : incidence.history[0].at;
-    const bt = incidence.right ? bp?.at.get(incidence) : incidence.history[0].at;
-    if (at === undefined || bt === undefined)
-      throw new TypeError("Paired incidence opened before its original input membership");
-    const own = Math.max(at, bt);
-    stats.requestOwnershipChecks += 3;
-    if (clauses.wholeAt !== undefined && clauses.wholeAt < own ||
-      ap?.whole && ap.whole.at < own || bp?.whole && bp.whole.at < own) return false;
-    const prior = ap && bp ? clauses.ownership?.owner(ap.id, bp.id) : undefined;
+    const ap = incidencePosting(clauses, left, true), bp = incidencePosting(clauses, right, false);
+    return clauses.ownership!.owns(incidence, ap.id, bp.id);
+  }
+  const postingLifetime: NativePostingLifetime<Operand> = {
+    live(value) { return value.live; },
+    watch(value, changed) {
+      if (!value.postingChanged) { value.postingChanged = new Set(); stats.requestActivationWrites++; }
+      value.postingChanged.add(changed);
+      stats.requestActivationWrites++;
+    },
+    inspect() { stats.requestOwnershipProbes++; },
+    retain() { stats.requestActivationWrites++; }
+  };
+  function incidenceOrderSupport(clauses: IncidenceRequests, left: boolean): NativePostingSupport<Operand> {
+    stats.requestActivationReads++;
+    let support = left ? clauses.leftOrder : clauses.rightOrder;
+    if (support) return support;
+    const ownership = clauses.ownership!;
+    support = {
+      axis: {},
+      point(value) { return ownership.point(incidencePosting(clauses, value.witness ?? value, left).id); },
+      union(first, second) { return ownership.union(first, second); },
+      ...postingLifetime
+    };
+    if (left) clauses.leftOrder = support; else clauses.rightOrder = support;
+    stats.requestActivationWrites++;
+    return support;
+  }
+  function incidencePairSelection(incidence: IncidenceRequest | undefined): NativePostingPairSelection<Operand> | undefined {
+    if (!incidence) return;
+    const clauses = incidenceRequests.get(incidence.edge)!;
     stats.requestOwnershipChecks++;
-    if (incidence.left && incidence.right && (!prior || prior.at > own))
-      throw new TypeError("Original paired support has no native ownership activation");
-    return !prior || prior.at >= own;
+    if (!clauses.ownership) return;
+    const ownership = clauses.ownership;
+    let classify: NativePostingPairSelection<Operand>["classify"] =
+      (left, right) => ownership.classify(incidence!, left, right);
+    if (clauses.clauses.length === 1) {
+      const original = classify;
+      classify = (left, right) => {
+        stats.requestOwnershipChecks++;
+        return clauses.clauses.length === 1 ? "all" : original(left, right);
+      };
+    }
+    return {
+      left: incidenceOrderSupport(clauses, true), right: incidenceOrderSupport(clauses, false),
+      revision() { stats.requestActivationReads++; return clauses.ownershipVersion; }, classify
+    };
+  }
+  function incidenceSelection(incidence: IncidenceRequest | undefined, fixed: Operand,
+    onLeft: boolean): NativePostingSelection<Operand> | undefined {
+    if (!incidence) return;
+    const clauses = incidenceRequests.get(incidence.edge)!;
+    stats.requestOwnershipChecks++;
+    if (!clauses.ownership) return;
+    const ownership = clauses.ownership;
+    let witness: Operand | undefined, selector: NativeIncidenceSelector | undefined;
+    function current(): NativeIncidenceSelector {
+      const actual = fixed.witness ?? fixed;
+      stats.requestOwnershipProbes++;
+      if (witness !== actual) {
+        witness = actual;
+        selector = ownership.selector(incidence!, !onLeft, incidencePosting(clauses, actual, !onLeft).id);
+      }
+      return selector!;
+    }
+    let selected: NativeIncidenceSelector = {
+      classify(support) { return current().classify(support); },
+      contains(id) { return current().contains(id); }
+    };
+    // Retain the actual registered axis on its first posting. Later clauses
+    // must not make a new right membership rebuild this captured left prefix.
+    // The same selector starts consulting ownership if another clause arrives.
+    if (clauses.clauses.length === 1) {
+      const original = selected;
+      selected = {
+        classify(support) {
+          stats.requestOwnershipChecks++;
+          return clauses.clauses.length === 1 ? "all" : original.classify(support);
+        },
+        contains(id) {
+          stats.requestOwnershipChecks++;
+          return clauses.clauses.length === 1 || original.contains(id);
+        }
+      };
+    }
+    return { support: incidenceOrderSupport(clauses, onLeft), selector: selected };
   }
   function attachSourceReceiver(source: RequestedSource): void {
     const state = originalRequests.get(source.node)!;
@@ -2886,10 +2956,17 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     attach(incidence);
     let all = incidenceRequests.get(edge);
     if (!all) incidenceRequests.set(edge, all = {
-      clauses: [], leftCount: 0, rightCount: 0, left: new WeakMap(), right: new WeakMap()
+      clauses: [], leftCount: 0, rightCount: 0, ownershipVersion: 0, left: new WeakMap(), right: new WeakMap()
     });
     all.clauses.push(incidence);
-    if (!arm.left && !arm.right) { all.wholeAt = requestActivation; stats.requestActivationWrites++; }
+    // A sole whole source contains every later arm and needs no ownership index.
+    // Every competing or restricted source registers its same original event.
+    if (arm.left || arm.right || all.ownership) {
+      (all.ownership ??= new NativeIncidenceOwnership<IncidenceActivation>(stats))
+        .register(incidence, incidence.history[0], !arm.left, !arm.right);
+      all.ownershipVersion++;
+      stats.requestActivationWrites++;
+    }
     stats.requestArms++;
     return incidence;
     function attach(incidence: IncidenceRequest) {
@@ -3010,6 +3087,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (value.payload && value.payloadOwner !== source.plan.constraint?.nativePayload) operandSign(value);
   }
   function withdraw(offer: Operand): void {
+    if (!offer.live) return;
     // Only a witness already published when the representative withdraws
     // can inherit this consumer's pending demand. Accepted Work retains
     // its actual witness; rebinding an offer cannot transfer that proof.
@@ -3020,6 +3098,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       return;
     }
     offer.witness = next;
+    for (const changed of offer.postingChanged ?? []) changed();
     (next.offers ??= []).push(offer);
   }
   function retireOperand(original: Operand): void {
@@ -3028,8 +3107,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const value = pending.pop()!;
       if (!value.live) continue;
       value.live = false;
+      for (const changed of value.postingChanged ?? []) changed();
+      value.postingChanged = undefined;
       currentPair?.writeLiveProperty?.(value, "live", true, false);
-      for (const offer of value.offers ?? []) withdraw(offer);
+      const offers = value.offers;
+      value.offers = undefined;
+      for (const offer of offers ?? []) withdraw(offer);
       retireDaughter(value);
       if (value.source) {
         value.source.left.dependents?.delete(value);
@@ -5844,7 +5927,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       let fragmentLimit = limit + 1;
       function schedule(left: Operand, right: Operand, node: ConstraintNode | undefined, cursor?: Cursor,
         edge = cursor?.edge, incidence = cursor?.incidence): boolean {
-        if (incidence && !ownsIncidence(incidence, left.witness ?? left, right.witness ?? right))
+        // The original cursor has just projected this exact live nomination.
+        // Keep the assertion for any caller that has not used that selection.
+        if (incidence && !cursor?.selection && !ownsIncidence(incidence, left.witness ?? left, right.witness ?? right))
           throw new Error("Missing native incidence ownership projection before ordered nomination");
         const source = node?.producer ?? producer;
         const proof = source.prior?.(operandSign(left), operandSign(right));
@@ -5939,7 +6024,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             } else {
               stats.deferredCohorts++; stats.deferredCohortUpper += length;
             }
-          } else if (length === 1) {
+          } else if (length === 1 && !incidence) {
             const neighbor = group[0];
             if (neighbor.live && (onLeft || !neighbor.nativePrior || isNativeNode(value.node)))
               schedule(onLeft ? neighbor : value, onLeft ? value : neighbor, mother, undefined, edge, incidence);
@@ -5970,9 +6055,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           const resumed = !group.ready;
           // Fixed entries belong only to this consumed obligation. Compact
           // them before opening any partner; the posting itself is shared.
-          let count = 0, admitsNative = onLeft;
+          let count = 0;
           for (const value of fixed) if (value.live) {
-            if (isNativeNode(value.node)) admitsNative = true;
             fixed[count++] = value;
           }
           if (!count) return;
@@ -5981,18 +6065,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             return;
           }
           fixed.length = count;
-          // Only copy a prefix with an actual withdrawal. A later replacement
-          // is rechecked on delivery, including the active native-left slot.
-          let kept: Operand[] | undefined;
-          for (let i = 0; i < through; i++) {
-            const value = rows[i];
-            if (!value.live || !admitsNative && value.nativePrior) kept ??= rows.slice(0, i);
-            else if (kept) kept.push(value);
-          }
-          if (kept) { group.rows = kept; group.through = kept.length; }
+          // The direct incidence already selects its eligible posting.
+          // Live intervals retain this captured prefix across withdrawals.
           if (!group.through) return;
-          postings ??= new NativePostingOrder<Operand>(v => operandOrder(v).created);
-          postings.pairs(group, node.producer!.rule, pairs => advance(node, { ...pairs, resumed, edge, incidence }));
+          postings ??= new NativePostingOrder<Operand>(v => operandOrder(v).created, postingLifetime);
+          const selection = incidencePairSelection(incidence);
+          postings.pairs(group, node.producer!.rule,
+            pairs => advance(node, { ...pairs, resumed, edge, incidence, selection }), selection);
         });
       }
       // A posting is already licensed by the actual daughter relation.
@@ -6000,10 +6079,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // against every other proof, including newly supported competitors.
       function publishCohort(node: ConstraintNode | undefined, factor: Cohort, resumed = true, edge?: ConstraintEdge, incidence?: IncidenceRequest): void {
         if (!factor.value.live) return;
-        postings ??= new NativePostingOrder<Operand>(v => operandOrder(v).created);
+        postings ??= new NativePostingOrder<Operand>(v => operandOrder(v).created, postingLifetime);
+        const selection = incidenceSelection(incidence, factor.value, factor.onLeft);
         postings.visit(factor.value, factor.rows, factor.through, (rows, next, through) => {
           advance(node, { value: factor.value, onLeft: factor.onLeft,
-            rows, next, through, resumed, edge, incidence });
+            rows, next, through, resumed, edge, incidence, selection });
         });
       }
       function advance(node: ConstraintNode | undefined, cursor: Cursor) {
@@ -6018,14 +6098,16 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const { value, rows, through, onLeft } = cursor;
         if (!value.live) return;
         while (cursor.next < through) {
-          const neighbor = rows[cursor.next++];
+          const next = postings!.next(rows, cursor.next, through, cursor.selection);
+          if (next === undefined) return;
+          cursor.next = next + 1;
+          const neighbor = rows[next];
           if (!neighbor.live || !onLeft && neighbor.nativePrior && !isNativeNode(value.node)) continue;
           if (schedule(onLeft ? neighbor : value, onLeft ? value : neighbor, node, cursor)) return;
         }
       }
       // Each direction publishes a single operand for the lifetime of
       // its state. Later proofs join that factor, never the partner rows.
-      // Native leaves cannot withdraw while a selection is running.
       function publish(value: LiveValue, left: boolean, scope: object,
         source = producer): Operand | undefined {
         observeOperand(value, source);
@@ -6228,7 +6310,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (incidence.ownershipPending) {
           incidence.ownershipPending = false;
           stats.requestActivationWrites++;
-          incidenceRequests.get(edge)!.ownership!.flush(incidence);
+          const clauses = incidenceRequests.get(edge)!;
+          clauses.ownership!.flush(incidence);
+          clauses.ownershipVersion++;
+          stats.requestActivationWrites++;
         }
       }
       function receiveIncidence(incidence: IncidenceRequest): void {

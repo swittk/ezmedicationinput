@@ -1,5 +1,6 @@
 import { compileDaughterPlan, DaughterRelationIndex } from "../src/hpsg/daughter-relation";
 import { expect, it } from "vitest";
+import type { HpsgChartProvisional } from "../src/hpsg/chart";
 import { constraintForest, type ForestDeductions } from "../src/hpsg/constraint-forest";
 import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
@@ -31,6 +32,7 @@ it.each([2, 16, 32])("keeps %i native choices structural until their source inci
     admission: "exhaustive" as const,
     id: "test.hpsg.retained-finite-dependency",
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true,
       ranking: { memberFeatures: () => 5, memberCount: a => a.key === "ranked" ? 2 : 1,
         scoreIncrement: 0, evidenceIncrement: 0 },
@@ -82,6 +84,7 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
     admission: "exhaustive" as const,
     id: "test.staged-admission",
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true,
       stableDaughters: left => left !== variable,
       classify: () => ({ key: "word" }),
@@ -145,6 +148,7 @@ it("merges retained visits with a new partner and recomputes changed birth order
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
     daughterPorts: () => ({ left: s => s, right: s => s }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       classify: () => ({ key: "word" }), compose: () => ({ key: "full" }),
       liveAdmits(_, left) { guards++; return left !== hidden; },
@@ -211,6 +215,7 @@ it("removes only proven dead ranked edges and restores a new arm before chaining
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
     daughterPorts: () => ({ left: x => x, right: x => x }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }),
@@ -274,6 +279,7 @@ it.each([false, true])("skips shared failed partners and accepts a new witness (
       return { left: port, right: port };
     },
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }),
@@ -341,6 +347,7 @@ it.each([[false, false], [true, false], [false, true], [true, true]])(
     daughterPorts: () => ({ left: x => x, right: x => x }),
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: ranked ? { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 } : undefined,
       classify: () => ({ key: "leaf" }),
@@ -392,6 +399,7 @@ it.each([false, true])("keeps a live boundary for a later fragment after its onl
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
     daughterPorts: () => ({ left: x => x, right: x => x }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }), compose: () => ({ key: "phrase" })
@@ -431,6 +439,7 @@ it("preserves first priority when the highest scoring abstract branch has failed
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
     daughterPorts: () => ({ left: x => x, right: x => x }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "leaf" }), compose: () => ({ key: "phrase" })
@@ -464,6 +473,7 @@ it("keeps distinct warnings when a rule offers a mother before publishing its tr
   const rule: HpsgPhraseRule<object> = {
     admission: "exhaustive", id: "test.late-warning",
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       classify: () => ({ key: "word" }), compose: () => ({ key: "full" })
     },
@@ -532,6 +542,7 @@ it("retains a slot's first priority until its replacement meets the bound", () =
     admission: "exhaustive" as const,
     id: "test.hpsg.improving-slot",
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0,
         sharedSources: () => [] },
@@ -583,6 +594,7 @@ it.each([true, false])("respects native-only right operands in admission order (
     }),
     restricted: {
       nativeConstraintEdges: () => true, needsNativeLeft: restricted,
+      daughterRoles: () => ({ left: 1, right: 1 }),
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
       classify: () => ({ key: "word" }),
       compose(_context, _left, _right, start, split, end) {
@@ -619,6 +631,7 @@ it.each([false, true])("delivers only observed port pairs before composition (ra
       right: value => !value.span.start ? value : value.synsem.head.dose!.value! % 2 ? head : tail
     }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: ranked ? { memberFeatures: () => 1, memberCount: () => 1,
         scoreIncrement: 0, evidenceIncrement: 0 } : undefined,
@@ -672,6 +685,7 @@ it.each([false, true])("preserves a still supported port when a higher score ret
       right: value => value
     }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: ranked ? { memberFeatures: () => 1, memberCount: () => 1,
         scoreIncrement: 0, evidenceIncrement: 0 } : undefined,
@@ -713,6 +727,7 @@ it.each([1, 2, 3, 4, 8, 16, 32])("checks each observed signed proof pair before 
       right: x => x.span.start === 2 && x.span.end === 4 ? rightPort : x
     }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1,
         scoreIncrement: 0, evidenceIncrement: 0 },
@@ -728,9 +743,16 @@ it.each([1, 2, 3, 4, 8, 16, 32])("checks each observed signed proof pair before 
       return sign(left.span.start, right.span.end, left.synsem.head.dose!.value!, left.score + right.score);
     }
   };
+  const receipt: HpsgChartProvisional = {
+    signs: leaves, fixedRankProducer: rule.id,
+    discard() { owner.provisional = undefined; }
+  };
+  const owner: { provisional: HpsgChartProvisional | undefined } = { provisional: receipt };
+  receipt.rankReceiptOwner = owner;
   const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
     leaves, 4, () => 0, orders, true, undefined, undefined, undefined,
-    { rule, features: 1, ownedSource: 4, scope: { bodyEnd: 2, complete: 4 } });
+    { rule, features: 1, ownedSource: 4, scope: { bodyEnd: 2, complete: 4 },
+      receipt: { original: receipt, source: owner } });
   forest.selectComplete(() => {}, () => false, undefined, () => false);
   expect(constructed).toBe(1);
   expect(comparisons).toBe(1);
@@ -753,7 +775,13 @@ it("rechecks eligibility on a retained success and a closed negative query", () 
     restricted: {
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       liveAdmits: () => !active,
-      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      ranking: {
+        memberFeatures(_context, _native, retain) {
+          retain?.(() => true);
+          return 1;
+        },
+        memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0
+      },
       classify: () => ({ key: "leaf" }), compose: () => ({ key: "mother" }),
       daughterRoles: () => ({ left: 1, right: 1 })
     },
@@ -798,7 +826,13 @@ it.each([1, 2, 4, 8, 16, 32])("ignores unrelated releases across %i observed gua
         const prior = selected;
         return () => selected === prior;
       },
-      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      ranking: {
+        memberFeatures(_context, _native, retain) {
+          retain?.(() => true);
+          return 1;
+        },
+        memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0
+      },
       classify: (_context, term) => term.score ? { key: "leaf" } : undefined,
       compose: () => ({ key: "mother" }), daughterRoles: () => ({ left: 1, right: 1 })
     },
@@ -847,6 +881,7 @@ function invocationFixture(mismatch?: InvocationMismatch) {
     }),
     daughterPorts: () => ({ left: daughter => daughter, right: daughter => daughter }),
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true, liveAdmits: guard,
       classify: (_context, daughter) => ({ key: daughter.span.start === 0 ? "left" : "right" }),
       compose: (_context, a, b) => a.key === "left" && b.key === "right" ? { key: "whole" } : undefined
@@ -901,6 +936,7 @@ it("retains immutable admission observations across live forest extensions", () 
       };
     },
     restricted: {
+      daughterRoles: () => ({ left: 1, right: 1 }),
       nativeConstraintEdges: () => true, stableDaughters: () => true,
       liveAdmits() { guards++; return enabled; },
       classify: () => ({ key: "word" }), compose: () => ({ key: "whole" })

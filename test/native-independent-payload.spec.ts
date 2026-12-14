@@ -484,6 +484,126 @@ it("carries the original leading marker over both constructed Site-owner sources
 });
 
 
+
+it.each([2, 3, 4])("queries actual pending origins without rescanning the %i-Action source", count => {
+  const fixture = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets;");
+  const production = required(UNIFY_ADJACENT.restricted, "registered production");
+  const declared = required(UNIFY_ADJACENT.daughterRelation!(fixture.context), "original daughter equations");
+  const relations = [...("admits" in declared ? [declared] : declared),
+    daughterAlternatives(required(UNIFY_ADJACENT.daughterKeys, "original alternatives"))];
+  const factory = required(production.nativePayload, "registered native factory")(
+    fixture.context, UNIFY_ADJACENT.daughterPorts(fixture.context), relations);
+  function actionSource(value: ReturnType<typeof factory.native>, name: string): IndependentActionSource {
+    const source = required(value, name);
+    if (!("firstAction" in source)) throw new TypeError("Expected the original Action source");
+    return source;
+  }
+  const arm = fixture.arms[0];
+  let body = actionSource(factory.native(arm.steps[0].left), "original left source");
+  for (let i = 0; i < count - 1; i++) {
+    const next = actionSource(factory.native(arm.steps[i].right), "original marked Action");
+    const active = required(production.compose(fixture.context, body.producing, next.producing,
+      body.span.start, next.span.start, next.span.end), "Action producing interface");
+    body = actionSource(factory.compose(active, body, next, body.span.start, next.span.start, next.span.end),
+      "registered Action composition");
+  }
+  const ordinaryBody = arm.steps[count - 2].mother;
+  const marker = required(connectorLexicalRule().match(fixture.context, fixture.starts[0] - 1)
+    .find(sign => sign.synsem.cont.instructionRelationMarkers?.some(value => value.implicit)),
+    "actual leading punctuation");
+  const markerI = required(production.classify(fixture.context, marker, 0), "original marker interface");
+  const markerSource = required(factory.native(marker), "registered marker source");
+  const producing = required(production.compose(fixture.context, markerI, body.producing,
+    marker.span.start, body.span.start, body.span.end), "leading producer");
+  const directives = required(ordinaryBody.synsem.valence.instructionDirectives, "original directive column");
+  const events = required(ordinaryBody.synsem.cont.eventSelections, "original Event column");
+  expect(directives).toHaveLength(count);
+  expect(events).toHaveLength(count);
+  const origins = directives.map(directive => selectedActionOrigin(directive.frame));
+  expect(new Set(origins).size).toBe(count);
+  const nominal = events[0].daughters[0].nominal;
+  const nested = required(nominal.action ?? nominal.actionSynsem?.valence.instructionActions?.[0],
+    "actual nested rinsing Action");
+  const missing = selectedActionOrigin(nested);
+  expect(origins.indexOf(missing)).toBe(-1);
+  const queries = [...origins, missing];
+  expect(body.nativeSign).toBeUndefined();
+  expect(body.sign).toBeUndefined();
+  expect(body.events).toBeInstanceOf(JoinedVector);
+  expect(body.directives).toBeInstanceOf(JoinedVector);
+  for (const slot of slots) if (body[slot] instanceof JoinedVector)
+    expect((body[slot] as JoinedVector<unknown>).values).toBeUndefined();
+
+  // Supply the original successor input with actual selected origins. This
+  // exercises its factory equation, not the lexical binder's publication order.
+  const previous = fixture.context.clinicalCache.argumentSuccessors;
+  const successors = new Map(previous);
+  fixture.context.clinicalCache.argumentSuccessors = successors;
+  const expected: (HpsgSign | undefined)[] = [];
+  const directiveDescriptors = directives.map(directive =>
+    required(Object.getOwnPropertyDescriptor(directive, "frame"), "original Directive frame property"));
+  const eventFields = ["start", "end", "source", "owner"] as const;
+  const eventDescriptors = events.map(event => eventFields.map(field =>
+    required(Object.getOwnPropertyDescriptor(event, field), "original Event " + field + " property")));
+  let directiveReads = 0, eventReads = 0, sourceReads = 0;
+  let result: IndependentActionSource | undefined;
+  try {
+    for (let i = 0; i < queries.length; i++) {
+      successors.set(marker.span.start, { origin: queries[i] });
+      expected.push(UNIFY_ADJACENT.combine(fixture.context, marker, ordinaryBody));
+      expect(Boolean(expected[i])).toBe(i === count);
+    }
+    for (let i = 0; i < directives.length; i++) {
+      const value = directives[i].frame, descriptor = directiveDescriptors[i];
+      Object.defineProperty(directives[i], "frame", {
+        configurable: descriptor.configurable, enumerable: descriptor.enumerable,
+        get() { directiveReads++; return value; }
+      });
+    }
+    for (let i = 0; i < events.length; i++) for (let j = 0; j < eventFields.length; j++) {
+      const field = eventFields[j], value = events[i][field], descriptor = eventDescriptors[i][j];
+      Object.defineProperty(events[i], field, {
+        configurable: descriptor.configurable, enumerable: descriptor.enumerable,
+        get() { eventReads++; if (field === "source") sourceReads++; return value; }
+      });
+    }
+    for (let i = 0; i < queries.length; i++) {
+      successors.set(marker.span.start, { origin: queries[i] });
+      const selected = factory.compose(producing, markerSource, body,
+        marker.span.start, body.span.start, body.span.end);
+      expect(Boolean(selected)).toBe(Boolean(expected[i]));
+      if (selected) result = actionSource(selected, "accepted leading Action source");
+      expect(body.sign).toBeUndefined();
+    }
+    // One source traversal plus one operation per actual query is sufficient.
+    // Charge the existing Event index's cold construction and candidate reads.
+    expect(directiveReads).toBeLessThanOrEqual(count + queries.length);
+    expect(sourceReads).toBe(count);
+    expect(eventReads).toBeLessThanOrEqual(5 * count + queries.length);
+    console.info(JSON.stringify({ control: "original factory pending origins", actions: count,
+      queries: queries.length, directiveReads, eventReads, sourceReads }));
+  } finally {
+    fixture.context.clinicalCache.argumentSuccessors = previous;
+    for (let i = 0; i < directives.length; i++)
+      Object.defineProperty(directives[i], "frame", directiveDescriptors[i]);
+    for (let i = 0; i < events.length; i++) for (let j = 0; j < eventFields.length; j++)
+      Object.defineProperty(events[i], eventFields[j], eventDescriptors[i][j]);
+  }
+  for (const slot of slots) if (body[slot] instanceof JoinedVector)
+    expect((body[slot] as JoinedVector<unknown>).values).toBeUndefined();
+  const source = required(result, "accepted original leading source");
+  expect(source.nativeSign).toBeUndefined();
+  expect(source.sign).toBeUndefined();
+  for (const slot of ["actions", "instructions", "events", "directives", "coordinations"] as const)
+    expect(source[slot]).toBe(body[slot]);
+  expect(source.fs.features.LEFT_DTR).toBe(marker.fs);
+  expect(source.fs.features.RIGHT_DTR).toBe(body.fs);
+  expect(source.fs.features.HEAD_DTR).toBe(body.fs);
+  expect(source.fs.features.NON_HEAD_DTR).toBe(marker.fs);
+  expectNativeResult(factory.materialize(source), required(expected[count], "ordinary leading result"));
+  expect(body.sign).toBeUndefined();
+});
+
 function composeFactorSource(context: HpsgClauseContext,
   factory: ReturnType<typeof independentActionPayload>, left: IndependentActionSource, right: HpsgSign) {
   const next = required(factory.native(right), "actual marked factor source");

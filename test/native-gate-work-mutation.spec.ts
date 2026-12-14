@@ -12,7 +12,10 @@ function native(start: number, end: number, amount: number): HpsgSign {
     fs: signFeatureStructure("word-sign", synsem), score: end - start, evidence: [],
     consumedTokenIndices: Array.from({ length: end - start }, (_, index) => start + index) };
 }
-const amount = (sign: HpsgSign) => sign.synsem.head.dose!.value!;
+function amount(sign: HpsgSign | undefined): number {
+  if (!sign) throw new TypeError("The original sign-producing fixture has no selected Sign");
+  return sign.synsem.head.dose!.value!;
+}
 
 it("reactivates an earlier gated native proof after later accepted Work on the same reader", () => {
   // A real lexical boundary gate withdraws the first segmentation. The

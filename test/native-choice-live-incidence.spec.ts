@@ -16,18 +16,22 @@ function native(start: number, end: number, amount: number): HpsgSign {
     fs: signFeatureStructure("word-sign", synsem), tokens: [], evidence: [],
     score: end - start, consumedTokenIndices };
 }
-const amount = (sign: HpsgSign) => sign.synsem.head.dose!.value!;
+function amount(sign: HpsgSign | undefined): number {
+  if (!sign) throw new TypeError("The original sign-producing fixture has no selected Sign");
+  return sign.synsem.head.dose!.value!;
+}
 
-function fixture(width: number, observed = false, ordinary = false) {
+function fixture(width: number, observed = false, ordinary = false, rightWidth = 1) {
   const input: HpsgSign[] = [], orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  const orderReads = { count: 0 };
   let ordinal = 0;
   function born(sign: HpsgSign) {
     const order = { kind: "lexical" as const, index: ordinal++ };
-    orders.set(sign, { created: order, first: order });
+    orders.set(sign, { get created() { orderReads.count++; return order; }, first: order });
     return sign;
   }
   for (let i = 0; i < width; i++) input.push(born(native(0, 1, i + 1)));
-  input.push(born(native(1, 2, 100)));
+  for (let i = 0; i < rightWidth; i++) input.push(born(native(1, 2, 100 * (i + 1))));
   const head = ordinary ? born(native(2, 3, 1000)) : undefined;
   if (head) input.push(head);
   const state = { classify: 0, compose: 0, bodies: 0 };
@@ -94,7 +98,7 @@ function fixture(width: number, observed = false, ordinary = false) {
     forest.nativeChanged(previous, sign);
     return sign;
   }
-  return { forest, root, left, edge, query, source, receiver, relations, head, state, input, orders, append, replace };
+  return { forest, root, left, edge, query, source, receiver, relations, head, state, input, orders, orderReads, append, replace };
 }
 
 for (const width of [2, 4, 8]) {
@@ -243,4 +247,90 @@ it("retires accepted Work through the replaced native epoch while retaining its 
   expect(live).not.toContain(prior.sign);
   expect(f.state.bodies).toBe(3);
   current.close(); latest.close();
+});
+
+
+it("retains only live native products when the same pending reader loses a source rectangle", () => {
+  const work: { width: number; reads: number }[] = [];
+  for (const width of [8, 16, 32]) {
+    const f = fixture(width, false, false, width), values: HpsgSign[] = [];
+    const current = f.forest.requestSources([{ node: f.root }], value => values.push(value));
+    expect(current.take()).toBe(true);
+    expect(values.map(amount)).toEqual([101]);
+    expect(f.state.bodies).toBe(1);
+    const originalEdge = f.edge, originalLeft = f.left, originalRight = f.edge.right;
+    const retired = f.left.nativeValues!.slice(0, width - 1);
+    const survivor = f.left.nativeValues![width - 1];
+    const previous = f.input.slice(0, width - 1);
+    f.input.splice(0, width - 1);
+    for (const sign of previous) f.forest.nativeChanged(sign, undefined);
+    for (const value of retired) expect(value.live).toBe(false);
+    expect(survivor.live).toBe(true);
+    const before = { ...f.forest.stats }, orderReads = f.orderReads.count;
+    while (current.take()) {}
+    expect(values.map(amount)).toEqual([101, ...Array.from({ length: width }, (_, i) => 100 * (i + 1) + width)]);
+    expect(f.state.bodies).toBe(1 + width);
+    expect(f.root.edges).toEqual([originalEdge]);
+    expect(f.edge.left).toBe(originalLeft);
+    expect(f.edge.right).toBe(originalRight);
+    expect(f.left.nativeValues![width - 1]).toBe(survivor);
+    expect(f.root.live!.filter(value => value.live).map(value => amount(value.sign)))
+      .toEqual(Array.from({ length: width }, (_, i) => 100 * (i + 1) + width));
+    work.push({ width, reads: f.orderReads.count - orderReads });
+    expect(f.forest.stats.queuedConstructions - before.queuedConstructions).toBe(width);
+    current.close();
+  }
+  // N publications and N surviving products must not enumerate the withdrawn
+  // N-by-N rectangle. Count original order reads, including rejected pairs.
+  for (let i = 1; i < work.length; i++)
+    expect.soft(work[i].reads, JSON.stringify(work)).toBeLessThanOrEqual(3 * work[i - 1].reads);
+});
+
+
+it("retires a retained selected ownership region without enlarging the old source cut", () => {
+  const work: { width: number; reads: number }[] = [];
+  for (const width of [8, 16, 32]) {
+    const f = fixture(1, false, false, width);
+    const source = constraintCurrentQuery({ ...f.root.producer!.plan, currentQuery: f.query });
+    const handle = source.source(f.root), cut = handle.snapshot();
+    const originalNative = Array.from(cut.daughters(f.edge))[0].left.leafChoices();
+    const oldValues: HpsgSign[] = [], currentValues: HpsgSign[] = [];
+    const old = f.forest.requestSources([{ node: f.root, domain: cut }], value => oldValues.push(value));
+    const current = f.forest.requestSources([{ node: f.root }], value => currentValues.push(value));
+    while (current.take()) {}
+    const initial = currentValues.slice();
+    expect(initial.map(amount)).toEqual(Array.from({ length: width }, (_, i) => 100 * (i + 1) + 1));
+    expect(oldValues).toEqual(initial);
+    const appended: HpsgSign[] = [];
+    for (let i = 0; i < width; i++) appended.push(f.append(i + 2));
+    expect(current.take()).toBe(true);
+    expect(currentValues.map(amount)).toEqual([...initial.map(amount), 102]);
+    expect(f.state.bodies).toBe(width + 1);
+    const survivor = f.left.nativeValues![width], orderReads = f.orderReads.count;
+    for (let i = 0; i < width - 1; i++) {
+      f.input.splice(f.input.indexOf(appended[i]), 1);
+      f.forest.nativeChanged(appended[i], undefined);
+      expect(f.left.nativeValues![i + 1].live).toBe(false);
+    }
+    expect(survivor.live).toBe(true);
+    while (current.take()) {}
+    work.push({ width, reads: f.orderReads.count - orderReads });
+    const surviving = Array.from({ length: width }, (_, i) => 100 * (i + 1) + width + 1);
+    expect(currentValues.map(amount)).toEqual([...initial.map(amount), 102, ...surviving]);
+    expect(oldValues).toEqual(initial);
+    for (let i = 0; i < width; i++) expect(currentValues[i]).toBe(initial[i]);
+    expect(f.state.bodies).toBe(2 * width + 1);
+    expect(f.root.edges).toEqual([f.edge]);
+    expect(f.edge.left).toBe(f.left);
+    expect(f.left.nativeValues![width]).toBe(survivor);
+    const retainedNative = Array.from(cut.daughters(f.edge))[0].left.leafChoices();
+    expect(retainedNative.length).toBe(1);
+    expect(retainedNative.values).toBe(originalNative.values);
+    expect(originalNative.length).toBe(1);
+    expect(f.root.live!.filter(value => value.live).map(value => amount(value.sign)))
+      .toEqual([...initial.map(amount), ...surviving]);
+    old.close(); current.close();
+  }
+  for (let i = 1; i < work.length; i++)
+    expect.soft(work[i].reads, JSON.stringify(work)).toBeLessThanOrEqual(3 * work[i - 1].reads);
 });

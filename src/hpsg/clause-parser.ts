@@ -17456,7 +17456,6 @@ function independentActionBoundPayload(context: HpsgClauseContext,
   const procedure = procedureEventBoundPayload(context);
   const method = procedureMethodBoundPayload(context);
   const sequence = procedureSequenceBoundPayload(context);
-  const pendingOrigins = new WeakMap<object, WeakMap<object, number>>();
   const operation: HpsgNativePayload = {
     native(sign) {
       const producing = UNIFY_ADJACENT.restricted!.classify(context, sign, 0);
@@ -17616,14 +17615,7 @@ function independentActionBoundPayload(context: HpsgClauseContext,
           if (rightSign) {
             for (const head of selectedDirectiveClosure(rightSign).heads)
               if (selectedActionOrigin(head.frame) === pending) return;
-          } else {
-            // These actual source directives retain every selected native head.
-            // Reuse each immutable prefix for the same original pending origin.
-            let rows = pendingOrigins.get(pending);
-            if (!rows) pendingOrigins.set(pending, rows = new WeakMap());
-            if (foldPhaseRow(right.directives, rows,
-              (found, directive) => found || (selectedActionOrigin(directive.frame) === pending ? 1 : 0), (left, right) => left || right)) return;
-          }
+          } else if (sourceHasActionOrigin(right, pending)) return;
         }
       }
       accept?.observeLive?.(() => cache.boundTemporalFragments, cache, "boundTemporalFragments");
