@@ -27,7 +27,7 @@ describe("named-cycle treatment constraints", () => {
     for (const wire of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const projected = projectCanonicalCourse(importCanonicalCourse(wire));
       expect(getCycleDayConstraint(projected.fhir[0])).toMatchObject(expected);
-      expect(getCycleDayConstraint(projected.fhirNext.step[0].component[0])).toMatchObject(expected);
+      expect(getCycleDayConstraint(projected.fhirNext.step![0].component[0])).toMatchObject(expected);
       expect(normalized(wire, "en").match(/For no more than 5 days per menstrual cycle/g)).toHaveLength(1);
       expect(normalized(wire, "th").match(/ใช้ไม่เกิน 5 วันต่อรอบเดือน/g)).toHaveLength(1);
       expect(() => nextDueDoses(wire, {
@@ -46,7 +46,7 @@ describe("named-cycle treatment constraints", () => {
     for (const wire of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const projected = projectCanonicalCourse(importCanonicalCourse(wire));
       expect(getCycleDayConstraint(projected.fhir[0])).toMatchObject(expected);
-      expect(getCycleDayConstraint(projected.fhirNext.step[0].component[0])).toMatchObject(expected);
+      expect(getCycleDayConstraint(projected.fhirNext.step![0].component[0])).toMatchObject(expected);
       expect(normalized(wire, "en")).toContain(`On days ${first}-${last} of the menstrual cycle`);
       expect(normalized(wire, "th")).toContain(`วันที่ ${first}-${last} ของรอบเดือน`);
     }
@@ -61,7 +61,7 @@ describe("named-cycle treatment constraints", () => {
     for (const wire of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const projected = projectCanonicalCourse(importCanonicalCourse(wire));
       expect(getCycleDayConstraint(projected.fhir[0])).toMatchObject(expected);
-      expect(getCycleDayConstraint(projected.fhirNext.step[0].component[0])).toMatchObject(expected);
+      expect(getCycleDayConstraint(projected.fhirNext.step![0].component[0])).toMatchObject(expected);
       expect(normalized(wire, "en")).toContain("Starting on day 2 of the menstrual cycle");
       expect(normalized(wire, "en")).toContain("For no more than 5 days per menstrual cycle");
       expect(normalized(wire, "th")).toContain("เริ่มวันที่ 2 ของรอบเดือน");
@@ -74,7 +74,7 @@ describe("named-cycle treatment constraints", () => {
     const result = combineMultilingualDosages({ en: fresh(english.fhir), th: fresh(thai(5).fhirNext) });
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(JSON.stringify(result.conflicts));
-    for (const dosage of [result.fhir[0], result.fhirNext.step[0].component[0]]) {
+    for (const dosage of [result.fhir[0], result.fhirNext.step![0].component[0]]) {
       expect(getCycleDayConstraint(dosage)).toMatchObject({ cycleConcept, maxTreatmentDays: 5 });
     }
     expect(combineMultilingualDosages({ en: fresh(english.fhir), th: fresh(thai(6).fhirNext) })).toMatchObject({
@@ -102,7 +102,7 @@ describe("authored named-cycle day-one definitions", () => {
     const strict = toFhirR5Dosages(parsed.fhir, parsed.course);
     for (const wire of [fresh(strict), fresh(parsed.fhirNext)]) {
       const projected = projectCanonicalCourse(importCanonicalCourse(wire));
-      for (const row of [projected.fhir[0], projected.fhirNext.step[0].component[0]]) {
+      for (const row of [projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
         expect(getCycleDayConstraint(row)).toMatchObject(expected);
         expect(getCycleDayConstraint(row)?.anchor).toBeUndefined();
       }
@@ -178,7 +178,7 @@ describe("explicit treatment eligibility and named-cycle caps", () => {
       expect(course.stages[0].administrations[0].predicate)
         .toMatchObject({ kind: "state", expected: true, finding: bleedingFinding });
       const projected = projectCanonicalCourse(course);
-      expect(projected.fhirNext.step[0].component[0].condition?.[0]).toMatchObject({
+      expect(projected.fhirNext.step![0].component[0].condition?.[0]).toMatchObject({
         details: { coding: [bleedingFinding] }, operation: "eq", valueBoolean: true
       });
       expect(getCycleDayConstraint(projected.fhir[0])).toMatchObject({ maxTreatmentDays: 5 });
@@ -214,7 +214,7 @@ describe("explicit treatment eligibility and named-cycle caps", () => {
     const parsed = parseSig("Take 2 tablets orally three times daily as needed for heavy menstrual bleeding.");
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.clinicalAdjuncts?.condition).toBeUndefined();
-    expect(parsed.fhirNext.step[0].component[0]).toMatchObject({
+    expect(parsed.fhirNext.step![0].component[0]).toMatchObject({
       asNeeded: true, asNeededFor: [{ coding: [bleedingFinding] }]
     });
   });
@@ -228,7 +228,7 @@ describe("explicit treatment eligibility and named-cycle caps", () => {
     for (const wire of [fresh(strict), fresh(parsed.fhirNext)]) {
       const imported = importCanonicalCourse(wire);
       expect(imported.stages[0].administrations[0].predicate).toMatchObject({ kind: "state", finding });
-      expect(projectCanonicalCourse(imported).fhirNext.step[0].component[0].condition?.[0])
+      expect(projectCanonicalCourse(imported).fhirNext.step![0].component[0].condition?.[0])
         .toMatchObject({ details: { coding: [finding] } });
     }
   });
@@ -261,7 +261,7 @@ describe("fresh coded treatment eligibility", () => {
           orderedAt: "2027-01-01T09:00:00Z", from: "2027-01-01T09:00:00Z", timeZone: "UTC", limit: 1,
           evaluateCondition: value => evaluateMedicationCondition(value, { [finding.code]: false })
         })).toEqual(["2027-01-01T09:00:00+00:00"]);
-        expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition).toEqual([condition]);
+        expect(projectCanonicalCourse(course).fhirNext.step![0].component[0].condition).toEqual([condition]);
       }
       expect(input).toEqual(before);
     }
@@ -282,7 +282,7 @@ describe("fresh coded treatment eligibility", () => {
       expect(course.stages[0].administrations[0].predicate).toMatchObject({
         kind: "state", name, text: condition.text, expected: true, finding
       });
-      expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition).toEqual([condition]);
+      expect(projectCanonicalCourse(course).fhirNext.step![0].component[0].condition).toEqual([condition]);
       expect(input).toEqual(before);
     }
   });
@@ -299,8 +299,35 @@ describe("fresh coded treatment eligibility", () => {
       const predicate = course.stages[0].administrations[0].predicate!;
       expect(predicate).toEqual({ kind: "text", text: condition.text });
       expect(evaluateMedicationCondition(predicate, { [finding.code]: false })).toBeUndefined();
-      expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition).toEqual([condition]);
+      expect(projectCanonicalCourse(course).fhirNext.step![0].component[0].condition).toEqual([condition]);
       expect(input).toEqual(before);
     }
   });
+});
+
+import { cycleSchedulesForContext, recognizeCycles, cycleScheduleRule } from "../src/hpsg/rules/timing-rules";
+import { tokenize } from "../src/parser";
+import { ParserState } from "../src/parser-state";
+import type { HpsgClauseContext } from "../src/hpsg/rule-context";
+
+it("retains first candidates and exact token extents in indexed cycle lookup", () => {
+  for (const source of [
+    "Take 1 tablet on days 2 to 6 of the menstrual cycle. Take 1 tablet on days 16 to 25 of the menstrual cycle.",
+    "กินวันละ 1 เม็ด วันที่ 2 ถึงวันที่ 6 ของรอบเดือน กินวันละ 1 เม็ด วันที่ 16 ถึงวันที่ 25 ของรอบเดือน"
+  ]) {
+    const tokens = tokenize(source), state = new ParserState(source, tokens);
+    const context = { state, tokens, limit: tokens.length } as HpsgClauseContext;
+    const recognized = recognizeCycles(source, undefined, tokens), index = cycleSchedulesForContext(context);
+    expect(recognized.length).toBeGreaterThan(1);
+    expect(cycleSchedulesForContext(context)).toBe(index);
+    const rule = cycleScheduleRule();
+    for (let i = 0; i < tokens.length; i++) {
+      const selected = recognized.find(cycle => cycle.start === tokens[i].sourceStart);
+      expect(index.get(tokens[i].sourceStart)).toEqual(selected);
+      const signs = rule.match(context, i);
+      if (!selected) expect(signs).toEqual([]);
+      else for (const sign of signs)
+        expect(sign.tokens).toEqual(tokens.slice(i).filter(token => token.sourceStart < selected.end));
+    }
+  }
 });

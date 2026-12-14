@@ -4,6 +4,7 @@ import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { doseUnitIndexAfter, hasPrecedingMedicationAmount, quantityTokenAvailable } from "../quantity-lexicon";
+import { routeEndpoints } from "../evidence-history";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
@@ -876,9 +877,30 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
   });
 }
 
+// The lexical rule publishes a complete longest-first bucket per start.
+// Preserve the first eligible witness at each end and attachment class.
+type Attachment = NonNullable<HpsgSynsem["head"]["route"]>["attachmentClass"];
+const compounds = new WeakMap<readonly HpsgSign[], Map<Attachment, Map<number, HpsgSign>>>();
+
+function compoundEnds(candidates: readonly HpsgSign[], attachment: Attachment) {
+  let classes = compounds.get(candidates);
+  if (!classes) {
+    compounds.set(candidates, classes = new Map());
+    for (const sign of candidates) {
+      if (!sign.evidence[0].configuredRoute || sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+      const key = sign.synsem.head.route?.attachmentClass;
+      let ends = classes.get(key);
+      if (!ends) classes.set(key, ends = new Map());
+      const last = sign.span.end - 1;
+      if (!ends.has(last)) ends.set(last, sign);
+    }
+  }
+  return classes.get(attachment);
+}
+
 /** A licensed compound can replace two adjacent lexical mentions of the same route. */
 export function configuredRouteCoveringSplit(
-  routes: ReadonlyMap<number, readonly HpsgSign[]>, left: HpsgSign, right: HpsgSign
+  routes: ReadonlyMap<number, readonly HpsgSign[]>, left: HpsgSign, right: HpsgSign, scope: object = routes
 ): HpsgSign | undefined {
   const route = left.synsem.head.route;
   const other = right.synsem.head.route;
@@ -888,19 +910,33 @@ export function configuredRouteCoveringSplit(
   // Scope-sensitive alternatives must keep their own licensing and scores.
   if (left.synsem.nonlocal?.scopeRequirements?.length || right.synsem.nonlocal?.scopeRequirements?.length)
     return undefined;
-  for (const prefix of left.evidence) {
-    const prefixTokens = prefix.tokenIndices;
-    if (prefix.routeLexeme !== route.code || prefixTokens[prefixTokens.length - 1] !== boundary - 1) continue;
-    const candidates = routes.get(prefixTokens[0]);
+  // Each prefix selects one lexical bucket. Within it, prefer the
+  // earliest suffix proof, then the original lexical order on ties.
+  const prefixes = routeEndpoints(scope, left, true);
+  if (!prefixes.size) return undefined;
+  const suffixes = routeEndpoints(scope, right, false);
+  if (!suffixes.size) return undefined;
+  for (const start of prefixes.keys()) {
+    const candidates = routes.get(start);
     if (!candidates) continue;
-    for (const suffix of right.evidence) {
-      if (suffix.routeLexeme !== route.code || suffix.tokenIndices[0] !== boundary) continue;
-      const end = suffix.tokenIndices[suffix.tokenIndices.length - 1] + 1;
-      const compound = candidates.find(sign => sign.span.end === end && sign.evidence[0].configuredRoute &&
-        sign.synsem.head.route?.attachmentClass === route.attachmentClass &&
-        !sign.synsem.nonlocal?.scopeRequirements?.length);
-      if (compound) return compound;
+    const ends = compoundEnds(candidates, route.attachmentClass);
+    if (!ends) continue;
+    if (suffixes.size < ends.size) {
+      for (const last of suffixes.keys()) {
+        const match = ends.get(last);
+        if (match) return match;
+      }
+      continue;
     }
+    let best: HpsgSign | undefined, earliest = Infinity;
+    for (const [last, sign] of ends) {
+      const rank = suffixes.get(last);
+      if (rank === undefined || rank >= earliest) continue;
+      if (rank === 0) return sign;
+      best = sign;
+      earliest = rank;
+    }
+    if (best) return best;
   }
   return undefined;
 }

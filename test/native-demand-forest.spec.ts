@@ -1,8 +1,9 @@
+import { compileDaughterPlan, DaughterRelationIndex } from "../src/hpsg/daughter-relation";
 import { expect, it } from "vitest";
 import { constraintForest, type ForestDeductions } from "../src/hpsg/constraint-forest";
 import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
-import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
+import { compareAgendaOrder, type SignAgendaOrder } from "../src/hpsg/agenda-order";
 
 function sign(start: number, end: number, amount: number, score: number): HpsgSign {
   const synsem = emptySynsem();
@@ -116,9 +117,339 @@ it("keeps stable derivations but rechecks competition as support changes", () =>
   expect(second.output.map(value => value.score)).toEqual([5, 10]);
   const third = select([high, low, absent, variable, right]);
   expect(third.output.map(value => value.score)).toEqual([11, 10]);
+  expect(second.stats.retainedFailures).toBe(0);
+  expect(second.stats.excludedPartners).toBe(1);
+  expect(second.stats.retainedVisits).toBe(1);
+  expect(second.stats.queuedConstructions).toBe(1);
   expect(third.stats.constructivePairs).toBe(1);
   expect(evaluations).toBe(1);
   expect(offers).toBe(2);
+});
+
+it("merges retained visits with a new partner and recomputes changed birth order", () => {
+  const heads = Array.from({ length: 1031 }, (_, i) => sign(0, 1, i + 1, 1));
+  const tail = sign(1, 2, 100, 1), fresh = sign(0, 1, 101, 1);
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  function born(s: HpsgSign, index: number) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(s, { first: event, created: event });
+  }
+  heads.forEach((s, i) => born(s, 2 * i));
+  born(tail, 2100);
+  born(fresh, 3);
+  const ctx = {}, retained: ForestDeductions<object> = new Map();
+  let hidden: HpsgSign | undefined, guards = 0;
+  const rule: HpsgPhraseRule<object> = {
+    admission: "join", id: "test.ordered-visits",
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: s => s, right: s => s }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      classify: () => ({ key: "word" }), compose: () => ({ key: "full" }),
+      liveAdmits(_, left) { guards++; return left !== hidden; },
+      unchangedAdmission() {
+        const blocked = hidden;
+        return () => hidden === blocked;
+      }
+    },
+    combine: (_, left) => sign(0, 2, left.synsem.head.dose!.value!, 2)
+  };
+  function open(input: HpsgSign[], deductions?: ForestDeductions<object>) {
+    return constraintForest(ctx, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      [...input, tail], 2, () => 0, orders, true, undefined, undefined, undefined, undefined, deductions);
+  }
+  function select(input: HpsgSign[], deductions?: ForestDeductions<object>) {
+    const forest = open(input, deductions);
+    forest.all();
+    return { amounts: forest.output.map(s => s.synsem.head.dose!.value!), stats: forest.stats };
+  }
+  expect(select(heads, retained).amounts).toHaveLength(heads.length);
+  expect(guards).toBe(heads.length);
+  const repeated = select(heads, retained);
+  expect(repeated.stats.retainedVisits).toBe(heads.length);
+  expect(repeated.stats.queuedConstructions).toBe(0);
+  expect(guards).toBe(heads.length);
+  const current = [heads[96], heads[0], fresh, heads[63], heads[32], heads[1], heads[67], heads[31], heads[1024]];
+  hidden = heads[32];
+  born(heads[96], 2101);
+  const changed = select(current, retained);
+  expect(guards).toBe(heads.length + current.length);
+  expect(changed.amounts).toEqual(select(current).amounts);
+  expect(changed.amounts).not.toContain(33);
+  expect(changed.stats.retainedVisits).toBe(7);
+  expect(changed.stats.queuedConstructions).toBe(2);
+  hidden = undefined;
+  const restored = select(heads, retained);
+  expect(restored.amounts).toEqual(select(heads).amounts);
+  expect(restored.amounts).toContain(33);
+
+  const pair = [heads[0], heads[1]], paused = open(pair, retained);
+  const before = guards;
+  paused.selectFragments(() => !!paused.output.length);
+  expect(paused.output).toHaveLength(1);
+  expect(guards).toBe(before);
+  hidden = heads[1];
+  paused.all();
+  expect(paused.output).toHaveLength(1);
+  expect(guards).toBe(before + 1);
+  hidden = heads[0];
+  expect(select(pair, retained).amounts).toEqual([2]);
+  expect(guards).toBe(before + 3);
+});
+
+it("removes only proven dead ranked edges and restores a new arm before chaining", () => {
+  const a = sign(0, 1, 1, 1), b = sign(1, 2, 0, 1), c = sign(2, 3, 0, 1), d = sign(3, 4, 0, 1);
+  const longer = sign(0, 2, 2, 1), extra = sign(0, 1, 3, 1);
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  [a, b, c, d, longer, extra].forEach((term, index) => {
+    const event = { kind: "lexical" as const, index };
+    orders.set(term, { created: event, first: event });
+  });
+  const rule: HpsgPhraseRule<object> = {
+    admission: "join", id: "test.live-arms",
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: x => x, right: x => x }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "leaf" }),
+      compose: (_, _left, _right, start) => start === 0 ? { key: "stem" } : undefined
+    },
+    combine(_, left, right) {
+      const dose = left.synsem.head.dose!.value!;
+      if (right === c && dose === 1) return;
+      return sign(0, right.span.end, dose, left.score + right.score);
+    }
+  };
+  const ctx = {}, retained: ForestDeductions<object> = new Map();
+  function visit(input: HpsgSign[]) {
+    const forest = constraintForest(ctx, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      input, 4, () => 0, orders, true, undefined, undefined, undefined, undefined, retained);
+    forest.all();
+    return { stats: forest.stats, full: forest.output.filter(x => x.span.end === 4)
+      .map(x => x.synsem.head.dose!.value!).sort() };
+  }
+  const base = [a, b, c, d];
+  expect(visit(base).full).toEqual([]);
+  const denied = visit(base);
+  // Rank still sees the three edges. Neither the failed step nor its
+  // dependent can reach delivery, leaving exactly one live edge.
+  expect(denied.stats.edges).toBe(3);
+  expect(denied.stats.excludedEdges).toBe(2);
+  expect(denied.stats.retainedVisits).toBe(1);
+  expect(denied.stats.queuedConstructions).toBe(0);
+  expect(denied.stats.retainedFailures).toBe(0);
+  expect(denied.full).toEqual([]);
+  expect(visit([...base, longer]).full).toEqual([2]);
+  expect(visit([...base, extra]).full).toEqual([3]);
+  expect(visit([...base, longer, extra]).full).toEqual([2, 3]);
+  expect(visit(base).full).toEqual([]);
+});
+
+it.each([false, true])("skips shared failed partners and accepts a new witness (reverse %s)", reverse => {
+  const terms: HpsgSign[] = [], orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  function add(i: number, value: number) {
+    const start = reverse ? 2 - i : i;
+    const term = sign(start, start + 1, value, 1);
+    const event = { kind: "lexical" as const, index: terms.length };
+    orders.set(term, { first: event, created: event });
+    terms.push(term);
+  }
+  add(0, 1);
+  add(0, 2);
+  add(1, 0);
+  for (let i = 0; i < 67; i++) add(2, i + 1);
+  const rule: HpsgPhraseRule<object> = {
+    admission: "join", id: "test.failed-partners",
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => {
+      const ports = new Map<string, object>();
+      function port(x: HpsgSign) {
+        const key = x.span.start + "/" + x.span.end + "/" + x.synsem.head.dose!.value;
+        let id = ports.get(key);
+        if (!id) ports.set(key, id = {});
+        return id;
+      }
+      return { left: port, right: port };
+    },
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "leaf" }),
+      compose: (_, _a, _b, start, _split, end) =>
+        (reverse ? end === 3 : start === 0) ? { key: "stem" } : undefined
+    },
+    combine(_, left, right) {
+      const head = reverse ? right : left, tail = reverse ? left : right;
+      const dose = head.synsem.head.dose!.value!, extra = tail.synsem.head.dose!.value!;
+      if (extra && dose < 3 && extra <= 67) return;
+      return sign(left.span.start, right.span.end, 100 * extra + dose, left.score + right.score);
+    }
+  };
+  const ctx = {}, retained: ForestDeductions<object> = new Map();
+  function visit(deductions = retained) {
+    const forest = constraintForest(ctx, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      terms, 3, () => 0, orders, true, undefined, undefined, undefined, undefined, deductions);
+    forest.all();
+    return { stats: forest.stats, full: forest.output.filter(x => x.span.end - x.span.start === 3)
+      .map(x => x.synsem.head.dose!.value!) };
+  }
+  expect(visit().full).toEqual([]);
+  const again = visit();
+  expect(again.stats.excludedPartners).toBe(134);
+  expect(again.stats.excludedRuns).toBe(2);
+  expect(again.stats.retainedFailures).toBe(0);
+  expect(again.full).toEqual([]);
+  // Replace every lexical proof without changing its projected state.
+  // Even the two constructed operands now have fresh witness identities.
+  for (let i = 0; i < terms.length; i++) {
+    const old = terms[i];
+    const current = { ...old, evidence: old.evidence.slice() };
+    orders.set(current, orders.get(old)!);
+    terms[i] = current;
+  }
+  const rebound = visit();
+  expect(rebound.full).toEqual([]);
+  expect(rebound.stats.excludedPartners).toBe(134);
+  expect(rebound.stats.excludedRuns).toBe(2);
+  expect(rebound.stats.retainedFailures).toBe(0);
+  add(2, 68);
+  add(0, 3);
+  const extended = visit();
+  expect(extended.full).toHaveLength(70);
+  expect(extended.full).toEqual(visit(new Map()).full);
+});
+
+it.each([[false, false], [true, false], [false, true], [true, true]])(
+  "excludes failed products of two variable cells before scheduling (reverse %s, ranked %s)", (reverse, ranked) => {
+  const terms: HpsgSign[] = [], orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  const width = 17;
+  function add(part: number, amount: number) {
+    const start = reverse ? 3 - part : part;
+    const term = sign(start, start + 1, amount, 1);
+    const event = { kind: "lexical" as const, index: terms.length };
+    orders.set(term, { first: event, created: event });
+    terms.push(term);
+  }
+  for (let i = 0; i < width; i++) add(0, i + 1);
+  add(1, 0);
+  add(2, 0);
+  for (let i = 0; i < width; i++) add(3, i + 1);
+  const rule: HpsgPhraseRule<object> = {
+    admission: "join", id: "test.variable-failures",
+    daughterPorts: () => ({ left: x => x, right: x => x }),
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: ranked ? { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 } : undefined,
+      classify: () => ({ key: "leaf" }),
+      compose: (_, _a, _b, start, split, end) => start % 2 === 0 && end % 2 === 0 &&
+        (end - start === 2 || split === 2) ? { key: "phrase" } : undefined
+    },
+    combine(_, a, b) {
+      const i = a.synsem.head.dose!.value!, j = b.synsem.head.dose!.value!;
+      if (i && j && i <= width && j <= width) return;
+      return sign(a.span.start, b.span.end, i && j ? 100 * i + j : i + j, a.score + b.score);
+    }
+  };
+  const context = {}, retained: ForestDeductions<object> = new Map();
+  function read(deductions = retained) {
+    const forest = constraintForest(context, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      terms, 4, () => 0, orders, ranked, undefined, undefined, undefined, undefined, deductions);
+    forest.all();
+    return { stats: forest.stats, roots: forest.output.filter(x => x.span.end - x.span.start === 4)
+      .map(x => x.synsem.head.dose!.value!) };
+  }
+  expect(read().roots).toEqual([]);
+  const again = read();
+  expect(again.roots).toEqual([]);
+  expect(again.stats.excludedPartners).toBe(width * width);
+  expect(again.stats.excludedRuns).toBe(width);
+  expect(again.stats.retainedFailures).toBe(0);
+  add(0, width + 1);
+  add(3, width + 1);
+  const extended = read();
+  expect(extended.roots).toHaveLength(width * 2 + 1);
+  expect(extended.roots).toEqual(read(new Map()).roots);
+  expect(extended.stats.retainedFailures).toBe(0);
+});
+
+it.each([false, true])("keeps a live boundary for a later fragment after its only complete edge fails (reverse %s)", reverse => {
+  const terms: HpsgSign[] = [], orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  function add(start: number, end: number, amount: number) {
+    const term = reverse ? sign(4 - end, 4 - start, amount, 1) : sign(start, end, amount, 1);
+    const event = { kind: "lexical" as const, index: terms.length };
+    orders.set(term, { first: event, created: event });
+    terms.push(term);
+    return term;
+  }
+  add(0, 1, 1);
+  const middle = add(1, 2, 2), long = add(2, 4, 4);
+  add(2, 3, 8);
+  const rule: HpsgPhraseRule<object> = {
+    admission: "join", id: "test.later-neighbour",
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: x => x, right: x => x }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "leaf" }), compose: () => ({ key: "phrase" })
+    },
+    combine(_, a, b) {
+      if (reverse ? a === long && b === middle : a === middle && b === long) return;
+      return sign(a.span.start, b.span.end, a.synsem.head.dose!.value! + b.synsem.head.dose!.value!, a.score + b.score);
+    }
+  };
+  const ctx = {}, retained: ForestDeductions<object> = new Map();
+  for (let pass = 0; pass < 2; pass++) {
+    const forest = constraintForest(ctx, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      terms, 4, () => 0, orders, true, undefined, undefined, undefined, undefined, retained);
+    forest.selectComplete(() => {}, () => false);
+    if (pass) expect(forest.stats.excludedEdges).toBe(2);
+    expect(forest.output.map(x => x.synsem.head.dose!.value)).toContain(7);
+    forest.all();
+    expect(forest.output.map(x => x.synsem.head.dose!.value)).toContain(10);
+  }
+});
+
+it("preserves first priority when the highest scoring abstract branch has failed", () => {
+  const terms = [sign(3, 4, 2, 3), sign(3, 5, 13, 3), sign(4, 5, 2, 2),
+    sign(0, 2, 12, 6), sign(2, 3, 7, 2), sign(4, 5, 10, 3)];
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  terms.forEach((term, index) => {
+    const event = { kind: "lexical" as const, index };
+    orders.set(term, { first: event, created: event });
+  });
+  // The weak right span gives 3 an earlier slot. A later reading
+  // improves 3 to the same score as 5, keeping that original priority.
+  const results: Record<string, number> = {
+    "7+2": 3, "2+2": 4, "7+13": 1, "3+2": 8, "12+1": 3, "12+8": 5, "7+4": 1
+  };
+  const rule: HpsgPhraseRule<object> = {
+    admission: "join", id: "test.first-ranked-support",
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: x => x, right: x => x }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "leaf" }), compose: () => ({ key: "phrase" })
+    },
+    combine(_, a, b) {
+      const result = results[a.synsem.head.dose!.value + "+" + b.synsem.head.dose!.value];
+      if (result) return sign(a.span.start, b.span.end, result, a.score + b.score);
+    }
+  };
+  const ctx = {}, retained: ForestDeductions<object> = new Map();
+  for (let pass = 0; pass < 2; pass++) {
+    const forest = constraintForest(ctx, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]), terms, 5,
+      (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders,
+      true, undefined, undefined, undefined, undefined, retained);
+    forest.selectComplete(() => {}, () => false);
+    const ranked = forest.output.filter(x => x.span.start === 0 && x.span.end === 5)
+      .sort((a, b) => compareAgendaOrder(orders.get(a)!.first, orders.get(b)!.first));
+    expect(ranked.map(x => [x.synsem.head.dose!.value, x.score])).toEqual([[3, 13], [5, 13]]);
+    if (pass) expect(forest.stats.excludedEdges).toBeGreaterThan(0);
+  }
 });
 
 it("keeps distinct warnings when a rule offers a mother before publishing its traits", () => {
@@ -239,6 +570,7 @@ it.each([true, false])("respects native-only right operands in admission order (
   let blocked = 0;
   const rule: HpsgPhraseRule<object> = {
     admission: "join", id: "test.native-predecessor",
+    daughterPorts: () => ({ left: s => s, right: s => s }),
     daughterRelation: () => ({
       left: s => s, right: s => s,
       admits(a, b) {
@@ -482,4 +814,114 @@ it.each([1, 2, 4, 8, 16, 32])("ignores unrelated releases across %i observed gua
   expect(checks).toBe(width);
   selected = width;
   expect(forest.extendClosed?.()).toBe(false);
+});
+
+type InvocationMismatch = "left type" | "right type" | "selected span" | "left alternative" | "right alternative";
+function invocationFixture(mismatch?: InvocationMismatch) {
+  const left = sign(0, 1, 1, 1), right = sign(1, 2, 2, 1);
+  for (const [side, daughter] of [["left type", left], ["right type", right]] as const) {
+    daughter.type = mismatch === side ? "word-sign" : "dose-sign";
+    daughter.fs = signFeatureStructure(daughter.type, daughter.synsem);
+  }
+  const result = sign(0, 2, 3, 2);
+  const observed = { guard: 0, body: 0 };
+  const guard = () => { observed.guard++; return true; };
+  const context = {}, orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, daughter] of [left, right].entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(daughter, { first: event, created: event });
+  }
+  let expected: ReturnType<DaughterRelationIndex<{ sign: HpsgSign }>["deduction"]>;
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.compiled-forest-invocation", admission: "selected",
+    left: "dose-sign", right: "dose-sign",
+    selectedDaughters: () => mismatch === "selected span" ? [] : [{ start: 1, end: 2 }],
+    daughterKeys: [{
+      left: () => mismatch !== "left alternative",
+      right: () => mismatch !== "right alternative"
+    }],
+    daughterRelation: () => ({
+      left: daughter => daughter.span.start, right: daughter => daughter.span.start,
+      admits: (a, b) => a === 0 && b === 1
+    }),
+    daughterPorts: () => ({ left: daughter => daughter, right: daughter => daughter }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true, liveAdmits: guard,
+      classify: (_context, daughter) => ({ key: daughter.span.start === 0 ? "left" : "right" }),
+      compose: (_context, a, b) => a.key === "left" && b.key === "right" ? { key: "whole" } : undefined
+    },
+    combine(_context, a, b, accept, deduction, checkedGuard) {
+      observed.body++;
+      expect(a).toBe(left);
+      expect(b).toBe(right);
+      expect(deduction).toBe(expected);
+      expect(checkedGuard).toBe(guard);
+      if (!accept || accept(result.type, 0, 2, result.synsem, 2, result.score, 0, undefined, result, result))
+        return result;
+    }
+  };
+  const plan = compileDaughterPlan(rule, context);
+  expected = new DaughterRelationIndex<{ sign: HpsgSign }>(plan).deduction(left, right);
+  const forest = constraintForest(context, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    [left, right], 2, () => 0, orders, true, undefined, undefined, new Map([[rule, plan]]),
+    undefined, new Map());
+  forest.all();
+  return { forest, result, observed };
+}
+it.each(["left type", "right type", "selected span", "left alternative", "right alternative"] as const)(
+  "checks compiled forest admission for %s before the body", mismatch => {
+    const { forest, observed } = invocationFixture(mismatch);
+    expect(observed.body).toBe(0);
+    expect(forest.output).toHaveLength(0);
+  });
+it("keeps the compiled forest deduction, same-call guard and current witnesses", () => {
+  const { forest, result, observed } = invocationFixture();
+  expect(forest.output).toEqual([result]);
+  expect(forest.output[0]).toBe(result);
+  expect(observed).toEqual({ guard: 1, body: 1 });
+});
+
+it("retains immutable admission observations across live forest extensions", () => {
+  const left = sign(0, 1, 1, 1), right = sign(1, 2, 2, 1), mother = sign(0, 2, 3, 2);
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, daughter] of [left, right].entries()) {
+    const first = { kind: "lexical" as const, index };
+    orders.set(daughter, { first, created: first });
+  }
+  let enabled = true, factories = 0, leftReads = 0, rightReads = 0, decisions = 0, guards = 0, bodies = 0;
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.retained-plan-observations", admission: "join",
+    daughterPorts: () => ({ left: daughter => daughter, right: daughter => daughter }),
+    daughterRelation() {
+      factories++;
+      return {
+        left() { leftReads++; return 0; }, right() { rightReads++; return 0; },
+        admits() { decisions++; return true; }
+      };
+    },
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      liveAdmits() { guards++; return enabled; },
+      classify: () => ({ key: "word" }), compose: () => ({ key: "whole" })
+    },
+    combine(_context, _left, _right, accept) {
+      bodies++;
+      if (!accept || accept(mother.type, 0, 2, mother.synsem, 2, mother.score, 0, undefined, mother, mother))
+        return mother;
+    }
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [rule] };
+  const retained: ForestDeductions<object> = new Map();
+  for (const current of [true, false, true]) {
+    enabled = current;
+    const forest = constraintForest(context, grammar, new Set([rule]), [left, right], 2,
+      () => 0, orders, true, undefined, undefined, undefined, undefined, retained);
+    forest.all();
+    expect(forest.output).toEqual(current ? [mother] : []);
+    if (current) expect(forest.output[0]).toBe(mother);
+  }
+  expect(factories).toBe(1);
+  expect(guards).toBe(3);
+  expect(bodies).toBe(1);
+  expect({ leftReads, rightReads, decisions }).toEqual({ leftReads: 1, rightReads: 1, decisions: 1 });
 });

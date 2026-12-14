@@ -420,9 +420,13 @@ describe("procedural instruction graph", () => {
       relation: "in"
     });
     expect(rinseAction?.args[0]).toMatchObject({ role: "time", text: "the morning",
-      normalized: "the morning", conceptId: "morning", relation: AdviceRelation.In,
-      coding: { code: "73775008" } });
+      normalized: EventTiming.Morning, conceptId: "morning", relation: AdviceRelation.In,
+      coding: { code: "73775008" }, span: { start: 9, end: 20 } });
     expect(rinse.meta.canonical.clauses[0]?.schedule).toBeUndefined();
+    for (const input of [rinse.meta.canonical.course!, JSON.parse(JSON.stringify(rinse.fhir)), JSON.parse(JSON.stringify(rinse.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe("Rinse in the morning.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe("ล้างตอนเช้า.");
+    }
   });
 
   it.each([
@@ -5653,7 +5657,11 @@ describe("round65 structured cadence and action ownership", () => {
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 5, unit: "mL" } }], extension: [marker] };
     const before = fresh(row), imported = fromFhirDosage(row);
     expect(imported.meta.canonical.clauses[0].instructionGraph?.primaryOwnership).toEqual(primaryOwnership);
-    expect(instructionGraphRichPrimaryAction(imported.meta.canonical.clauses[0])).toBeUndefined();
+    const graph = imported.meta.canonical.clauses[0].instructionGraph!;
+    const rich = instructionGraphRichPrimaryAction(imported.meta.canonical.clauses[0]);
+    expect(rich).toBe(graph.actions[0]);
+    expect(rich?.predicate.lemma).toBe("take");
+    expect(rich).not.toBe(graph.actions[1]);
     for (const input of [row, fresh(toDosageDetails([row]))]) {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text.match(/5 mL/gu)).toHaveLength(2);
@@ -11478,11 +11486,25 @@ describe("complete temporal choices and direct substance objects", () => {
     expect(actions[0].args.find(argument => argument.role === AdviceArgumentRole.Substance)?.relation).toBe(AdviceRelation.With);
     expect(actions[1].args.find(argument => argument.role === AdviceArgumentRole.Substance)?.relation).toBeUndefined();
     const graph = { sourceText: source, actions };
+    // This frame-only graph has no selected connector role. Retain its
+    // actual gap rather than turning it into a neutral separator.
     expect(realizeInstructionGraph(graph, "en", { preferSourceText: false }))
-      .toBe("Rinse the measuring cup with water; discard water");
+      .toBe("Rinse the measuring cup with water, then discard water");
     const thai = realizeInstructionGraph(graph, "th", { preferSourceText: false });
     expect(thai).toContain("ทิ้งน้ำ");
     expect(thai).not.toContain("ทิ้งด้วยน้ำ");
+    expect(thai).toContain(", then ");
+    const start = source.indexOf("then");
+    const typed = { sourceText: source, actions, relations: [{
+      kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 1,
+      text: "then", span: { start, end: start + 4 }
+    }] };
+    expect(realizeInstructionGraph(typed, "en", { preferSourceText: false }))
+      .toBe("Rinse the measuring cup with water; then discard water");
+    const translated = realizeInstructionGraph(typed, "th", { preferSourceText: false });
+    expect(translated).toContain("จากนั้น");
+    expect(translated).not.toContain("then");
+    expect(translated).toContain("ทิ้งน้ำ");
   });
 });
 

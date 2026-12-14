@@ -117,6 +117,48 @@ it("uses the daily cadence only for the fever dose and declines a combined maxim
   }
 });
 
+it("uses the clinic's second indication across a sequence only when it has a command", () => {
+  const options = { prnReasonMap: {
+    "local rash": { text: "local rash", coding: { system: "urn:clinic", code: "rash" } },
+    "abdominal discomfort": { text: "abdominal discomfort", coding: { system: "urn:clinic", code: "abd" } }
+  } };
+  const prefix = "take 1 tablet If local rash then if abdominal discomfort";
+  for (const input of views(prefix + " take 2 tablets", options)) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages.map(stage => stage.administrations.map(m =>
+      [m.amounts?.[0]?.quantity?.value, m.syntax?.prn?.reason?.coding?.code])))
+      .toEqual([[[1, "rash"]], [[2, "abd"]]]);
+    expect(nextDueDoses(input, q)).toEqual([]);
+  }
+  for (const input of views(prefix, options)) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations).toHaveLength(1);
+  }
+});
+
+it.each(["and", "or"])("keeps the event of an elided dose inside its measured group (%s)", link => {
+  const first = "If SBP < 90, take 1 tablet every evening " + link + " 2 tablets every morning";
+  const second = "If pulse < 60, take 3 tablets at bedtime";
+  for (const input of views(first + " " + second)) {
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(row => row.predicate)).toMatchObject([{ name: "sbp" }, { name: "sbp" }, { name: "pulse" }]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["EVE"], ["MORN"], ["HS"]]);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 3]);
+    expect(rows.map(row => !!row.choice)).toEqual([link === "or", link === "or", false]);
+    const eventClock = { ...q.eventClock, EVE: "18:00" };
+    for (const row of rows.slice(0, 2)) {
+      const choice = row.choice;
+      const alternativeChoices = choice ? { [choice.groupId]: choice.branchId } : undefined;
+      const total = calculateTotalUnits({ ...horizon, dosage: input, eventClock,
+        evaluateCondition: () => true, alternativeChoices });
+      expect(total.totalUnits).toBe(2 * (3 + (choice ? row.amounts![0].quantity!.value! : 3)));
+    }
+  }
+});
+
 it("binds each adjoining clinic indication to its own measured dose", () => {
   const options = { prnReasonMap: {
     "local rash": { text: "local rash", coding: { system: "urn:clinic", code: "rash" } },

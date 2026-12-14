@@ -861,12 +861,12 @@ export function preserveSelectedActionOrigin(source: AdviceFrame, copy: AdviceFr
 // any of its occurrence references escape to a mother. Actual owners,
 // predecessor bindings and argument aliases remain distinct.
 const selectedRefinements = new WeakMap<HpsgUnificationContext, {
-  ports: NativePortIndex; frames: AdviceFrame[]; arguments: AdviceArgument[];
+  ports: NativePortIndex; frames: AdviceFrame[]; arguments: AdviceArgument[]; events: HpsgEventSelection[]; eventSources: WeakMap<HpsgEventSelection, HpsgEventSelection>; eventBindings: EventBindingFact[]; argumentSelections: ActionSelectionFact[];
 }>();
 
 function refinementIndex(context: HpsgUnificationContext) {
   let table = selectedRefinements.get(context);
-  if (!table) selectedRefinements.set(context, table = { ports: new NativePortIndex(), frames: [], arguments: [] });
+  if (!table) selectedRefinements.set(context, table = { ports: new NativePortIndex(), frames: [], arguments: [], events: [], eventSources: new WeakMap(), eventBindings: [], argumentSelections: [] });
   return table;
 }
 
@@ -876,6 +876,19 @@ export function selectedCalendarArgument(context: HpsgUnificationContext, action
   const table = refinementIndex(context);
   const key = table.ports.intern([{ kind: "nominal", origin: action }, { kind: "value", value: arg }]).id;
   return table.arguments[key] ??= arg;
+}
+
+/** Wording follows an already proved actual reference. It changes no
+ * nominal argument facts, and its closed labels do not create another
+ * argument occurrence for each proof of that same reference. */
+export function refineSelectedArgumentWording(context: HpsgUnificationContext, argument: AdviceArgument,
+  wording: Pick<AdviceArgument, "i18n" | "medicationReferenceI18n">): AdviceArgument {
+  const table = refinementIndex(context);
+  const key = table.ports.intern([
+    { kind: "value", value: ["argument-wording", wording] },
+    { kind: "nominal", origin: argument }
+  ]).id;
+  return table.arguments[key] ??= { ...argument, ...wording };
 }
 
 export function refineSelectedAction(context: HpsgUnificationContext, action: AdviceFrame,
@@ -893,6 +906,36 @@ export function refineSelectedAction(context: HpsgUnificationContext, action: Ad
   for (const origin of copy.args) ports.push({ kind: "nominal", origin });
   const key = table.ports.intern(ports).id;
   return table.frames[key] ??= preserveSelectedActionOrigin(action, copy);
+}
+
+/** Scope selects a new view of the same actual Event. Its owner, local
+ * arguments, row, condition and administration references are constructor
+ * inputs, not fresh names for each binary proof reaching that selection. */
+export function refineSelectedEvent(context: HpsgUnificationContext, event: HpsgEventSelection,
+  change: Pick<HpsgEventSelection, "owner" | "representation" | "arguments" | "instruction" | "administration"> &
+    Partial<Pick<HpsgEventSelection, "condition" | "inheritedAdministration">>): HpsgEventSelection {
+  const copy = { ...event, ...change }, table = refinementIndex(context);
+  // A native scope changes only these declared fields. Its original selected
+  // Event remains the source even when another binary proof scopes it twice.
+  const source = table.eventSources.get(event) ?? event;
+  const ports: NativeObservedPort[] = [
+    { kind: "value", value: ["event-scope", copy.representation, "condition" in copy,
+      "inheritedAdministration" in copy, copy.inheritedAdministration] },
+    { kind: "nominal", origin: source },
+    copy.owner ? { kind: "nominal", origin: copy.owner } : { kind: "absent" },
+    copy.arguments ? { kind: "nominal", origin: copy.arguments } : { kind: "absent" },
+    copy.instruction ? { kind: "nominal", origin: copy.instruction } : { kind: "absent" },
+    copy.condition ? { kind: "nominal", origin: copy.condition } : { kind: "absent" },
+    copy.administration ? { kind: "nominal", origin: copy.administration.head } : { kind: "absent" },
+    copy.administration?.refines ? { kind: "nominal", origin: copy.administration.refines } : { kind: "absent" }
+  ];
+  const key = table.ports.intern(ports).id;
+  let selected = table.events[key];
+  if (!selected) {
+    table.events[key] = selected = copy;
+    table.eventSources.set(selected, source);
+  }
+  return selected;
 }
 
 export interface SelectedActionOccurrenceIndex {
@@ -1105,8 +1148,25 @@ export function selectActionArguments(frame: AdviceFrame, discharged: readonly A
 /** A selected complement reading belongs to its exact role/source occurrence.
  * Retaining that daughter allows other readings of the same authored head to
  * compose without restoring a provisional lexical relation. */
-export function selectActionArgument(frame: AdviceFrame, selected: AdviceArgument): AdviceFrame {
+interface ActionSelectionFact { frame?: AdviceFrame; binding?: BoundAction }
+
+function selectedArgumentFact(context: HpsgUnificationContext | undefined,
+  frame: AdviceFrame, selected: AdviceArgument): ActionSelectionFact | undefined {
+  if (!context) return undefined;
+  const table = refinementIndex(context), prior = bindings.get(frame);
+  const key = table.ports.intern([
+    { kind: "value", value: "argument-selection" },
+    { kind: "nominal", origin: frame }, { kind: "nominal", origin: selected },
+    prior ? { kind: "nominal", origin: prior } : { kind: "absent" }
+  ]).id;
+  return table.argumentSelections[key] ??= {};
+}
+
+export function selectActionArgument(frame: AdviceFrame, selected: AdviceArgument,
+  context?: HpsgUnificationContext): AdviceFrame {
   if (!selected.span) return frame;
+  const fact = selectedArgumentFact(context, frame, selected);
+  if (fact?.frame && bindings.get(fact.frame) === fact.binding) return fact.frame;
   const matches = (argument: AdviceArgument) => argument.role === selected.role && argument.span &&
     argument.span.start === selected.span!.start && argument.span.end === selected.span!.end;
   const index = frame.args.findIndex(matches);
@@ -1126,6 +1186,7 @@ export function selectActionArgument(frame: AdviceFrame, selected: AdviceArgumen
   bindings.set(next, { origin: prior?.origin ?? frame, predecessor: frame, events: prior?.events ?? [],
     sourceText: prior?.sourceText, dischargedArguments: prior?.dischargedArguments,
     selectedArguments: [...(prior?.selectedArguments ?? []).filter(value => !matches(value)), selected] });
+  if (fact) { fact.frame = next; fact.binding = bindings.get(next); }
   return next;
 }
 
@@ -1446,6 +1507,19 @@ export function boundApplicationSupport(a: HpsgSynsem, b: HpsgSynsem): boolean {
       if (key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass") return false;
   }
   return true;
+}
+
+/** Both Method sources govern Events. The support selecting this
+ * application cannot also emit a separate instruction. */
+export function applicationSupportDaughters(left: HpsgSynsem, right: HpsgSynsem,
+  application: AdviceFrame, use: AdviceFrame): { left: HpsgSynsem; right: HpsgSynsem } {
+  const selected = left.head.method!, sourceRange = right.head.method!.sourceRange!;
+  return {
+    left: { ...left, head: { ...left.head, method: { ...selected, sourceRanges: [selected.sourceRange!, sourceRange] } } },
+    right: { ...right, valence: { ...right.valence, instructionSupports: [
+      { frame: use, sourceRange, administration: application }
+    ] } }
+  };
 }
 
 /** A disjunction internal to the actual day operands cannot also
@@ -1818,13 +1892,9 @@ export function preparationUseDaughters(
       occurrences[index] = application;
       leftSynsem = publishSelectedActionOccurrences(leftSynsem, selected, occurrences);
     }
-    // Keep both Method sources for Event ownership. The selected support
-    // is now a complement, so it cannot also emit a separate instruction.
-    rightSynsem = { ...rightSynsem, valence: { ...rightSynsem.valence, instructionSupports: [
-      { frame: use, sourceRange: method.sourceRange, administration: application }
-    ] } };
-    leftSynsem = { ...leftSynsem, head: { ...leftSynsem.head, method: { ...selected,
-      sourceRanges: [selected.sourceRange, method.sourceRange] } } };
+    const pair = applicationSupportDaughters(leftSynsem, rightSynsem, application, use);
+    leftSynsem = pair.left;
+    rightSynsem = pair.right;
   }
   if (binding.administration) return { left: leftSynsem, right: rightSynsem };
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, dose: { ...dose,
@@ -2155,7 +2225,7 @@ export function bindSelectedRouteArgument(
  * the final carrier beside the Amount that discharged it. */
 export function bindSelectedDoseArgument(
   actions: AdviceFrame[] | undefined, dose: HpsgDoseFeature | undefined,
-  method: HpsgMethodFeature | undefined, unboundDoseRange?: TextRange
+  method: HpsgMethodFeature | undefined, unboundDoseRange?: TextRange, context?: HpsgUnificationContext
 ): AdviceFrame[] | undefined {
   const binding = dose?.actionBinding, source = binding?.argument.span;
   const nominal = binding?.nominal;
@@ -2190,9 +2260,9 @@ export function bindSelectedDoseArgument(
       value.span.start === reference.argument.span.start && value.span.end === reference.argument.span.end);
     if (labels && argument && !argument.medicationReferenceI18n) {
       const selected = actions.slice();
-      selected[index] = selectActionArgument(actions[index], {
-        ...argument, i18n: { ...labels, ...argument.i18n }, medicationReferenceI18n: labels
-      });
+      const wording = { i18n: { ...labels, ...argument.i18n }, medicationReferenceI18n: labels };
+      selected[index] = selectActionArgument(actions[index],
+        context ? refineSelectedArgumentWording(context, argument, wording) : { ...argument, ...wording }, context);
       return selected;
     }
   }
@@ -2769,6 +2839,15 @@ function candidateCoordinatedArgument(
     span.start < link.start && link.end < span.end && provisionalAmountObject(binding, argument);
 }
 
+/** A lexical Time can keep its display while its selected Event uses
+ * a timing code. Require the same event and preserve every other
+ * field, including the source span and provider coding. */
+export function sameCoordinatedTime(time: AdviceArgument, argument: AdviceArgument): boolean {
+  if (time.normalized === argument.normalized) return equalStructuredValues(time, argument);
+  return !!time.normalized && time.normalized === argumentEventTiming(argument) &&
+    equalStructuredValues(time, { ...argument, normalized: time.normalized });
+}
+
 export function unannotatedCoordinatedArgument(argument: AdviceArgument): boolean {
   return !(argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
     argument.i18n || argument.medicationReferenceI18n || argument.authoredPhrase ||
@@ -3144,9 +3223,7 @@ export function selectCoordinatedAdministrationComplements(
         rightEvents.some(event => event.representation === "schedule" && event.timing!.arguments.some(time =>
           time.role === argument.role && time.relation === argument.relation &&
           time.span?.start === argument.span!.start && time.span?.end === argument.span!.end &&
-          // A coded Time is also covered if the selected Event preserves
-          // every field of that very same argument.
-          (unannotatedCoordinatedArgument(argument) || equalStructuredValues(time, argument))))) {
+          (unannotatedCoordinatedArgument(argument) || sameCoordinatedTime(time, argument))))) {
       const coverage = rightRanges.slice();
       if (explicitRoute) coverage.push(explicitRoute);
       for (const manner of second.valence.instructionManners ?? []) {
@@ -3491,6 +3568,24 @@ export function opaqueInstructionDaughters(
             Boolean(binding?.preparation && binding.argument &&
               occurrences.current(binding.frame) === action && action.args.indexOf(binding.argument) >= 0);
           const preparation = isPreparationOwner(leftPreparation) || isPreparationOwner(rightPreparation);
+          // A selected preparation can bind its Amount before the provisional
+          // instruction starts, inside the same Theme. Admit just that nominal
+          // tail to the token coverage proof below, including any later
+          // material and its own governor. A second measure cannot bind it.
+          let theme: AdviceArgument | undefined;
+          const selected = leftPreparation ?? rightPreparation, amount = selected?.argument;
+          if (sign === right && !meal && !row.coding && !row.unresolvedMaximum && !row.textualMaximum &&
+              !row.evidence[0].clinicalKind && row.text === source.text && affirmativeSequence(action) &&
+              !(leftPreparation && rightPreparation) && selected?.preparation === "amount" && isPreparationOwner(selected) &&
+              amount?.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
+              actions.length === 1 && left.span.end === right.span.start &&
+              amount.span.end < source.start && left.consumedTokenIndices.length === left.span.end - left.span.start &&
+              right.consumedTokenIndices.length === right.span.end - right.span.start &&
+              quantityJoinsNoun(left, right, amount.span.end, source.start, true)) {
+            theme = action.args.find(arg => arg.role === AdviceArgumentRole.Theme && !arg.relation &&
+              arg.span?.start === amount.span!.start && source.start < arg.span.end && arg.span.end <= source.end &&
+              arg.text === sourceText?.(arg.span.start, arg.span.end) && sameArgumentQuantity(arg, amount));
+          }
           const pairedContainer = affirmativeSequence(action) && row.text === source.text && action.args.length > 1 &&
             action.args.some(argument => argument.role === AdviceArgumentRole.Container && argument.span &&
               source.start <= argument.span.start && argument.span.end <= source.end) &&
@@ -3503,7 +3598,7 @@ export function opaqueInstructionDaughters(
                 !action.args.some(argument =>
                   (argument.role === AdviceArgumentRole.Substance || argument.role === AdviceArgumentRole.Time) &&
                   argument.span && source.start <= argument.span.start && argument.span.end === source.end)) continue;
-          } else if ((!ownsOpaqueNominal(action) && !preparation && !pairedContainer) ||
+          } else if (!theme && ((!ownsOpaqueNominal(action) && !preparation && !pairedContainer) ||
               !action.args.some(argument => argument.span &&
                 (!argument.relation || preparation && relationHasSemanticClass(argument.relation, "locative")) &&
                 (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme ||
@@ -3511,7 +3606,7 @@ export function opaqueInstructionDaughters(
                     isMaterialQuantity(action, argument)) ||
                   pairedContainer && (argument.role === AdviceArgumentRole.Container ||
                     argument.role === AdviceArgumentRole.Manner)) &&
-                argument.span.start === source.start && argument.span.end <= source.end)) continue;
+                argument.span.start === source.start && argument.span.end <= source.end))) continue;
           let first: number | undefined, last: number | undefined, complete = true;
           for (let index = 0; index < sign.tokens.length; index++) {
             const token = sign.tokens[index];
@@ -3521,7 +3616,7 @@ export function opaqueInstructionDaughters(
             let owned = false;
             for (const argument of action.args) {
               const span = argument.span;
-              if (!span || span.start < source.start || span.end > source.end) continue;
+              if (!span || (span.start < source.start && argument !== theme) || span.end > source.end) continue;
               if (span.start <= token.sourceStart && token.sourceEnd <= span.end ||
                   argument.relation && span.start === sign.tokens[index + 1]?.sourceStart &&
                   argument.relation === resolveActionRelationSurface(normalizeTokenLower(token))) {
@@ -3754,12 +3849,18 @@ function locallyGovernedActivity(
 /** An authored adjunct selects one exact head. Independent chart paths
  * reaching those same daughters must expose the same nominal occurrence. */
 const headedEvents = new WeakMap<HpsgEventSelection, WeakMap<AdviceFrame, HpsgEventSelection>>();
-function headedEvent(event: HpsgEventSelection, owner: AdviceFrame): HpsgEventSelection {
+function headedEvent(event: HpsgEventSelection, owner: AdviceFrame, context?: HpsgUnificationContext): HpsgEventSelection {
   if (event.owner) return event;
   let owners = headedEvents.get(event);
   if (!owners) headedEvents.set(event, owners = new WeakMap());
   let selected = owners.get(owner);
   if (!selected) owners.set(owner, selected = { ...event, owner });
+  // This constructor changes only the owner. Native scope must retain the
+  // same actual selected Event when that owner is completed at a later join.
+  if (context) {
+    const table = refinementIndex(context);
+    table.eventSources.set(selected, table.eventSources.get(event) ?? event);
+  }
   return selected;
 }
 
@@ -3769,7 +3870,8 @@ function headedEvent(event: HpsgEventSelection, owner: AdviceFrame): HpsgEventSe
 export function eventHeadDaughters(
   left: HpsgSign, right: HpsgSign, headSide: "left" | "right",
   leftSynsem = left.synsem, rightSynsem = right.synsem,
-  sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"]
+  sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
+  context?: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem; dischargedDelimiter?: true } | undefined {
   if (left.span.end !== right.span.start || leftSynsem.valence.opaqueInstruction ||
       rightSynsem.valence.opaqueInstruction) return undefined;
@@ -3908,7 +4010,7 @@ export function eventHeadDaughters(
     // Actions. Its pending Activity complement is now discharged by that mother.
     retained = retained.filter(candidate => candidate !== event);
   }
-  const selected = retained.map(event => headedEvent(event, owner));
+  const selected = retained.map(event => headedEvent(event, owner, context));
   const syntax = adjunct.cont.eventSyntax;
   const selectedSyntax = syntax?.kind === "phrase"
     ? selected.find(event => event.source === syntax.selection.source) : undefined;
@@ -4284,10 +4386,42 @@ export function opaqueWorkflowArgument(event: HpsgEventSelection): boolean {
     event.arguments[0].role === AdviceArgumentRole.Time && !!event.arguments[0].authoredPhrase;
 }
 
-/** Complete the derived row only while its selected binding is still private. */
+/** Only the already selected arguments or the actual local Action
+ * view can follow its proved occurrence to a new owner. */
+function completeRetainedEvent(owner: AdviceFrame, event: HpsgEventSelection,
+  context?: HpsgUnificationContext): HpsgEventSelection {
+  const retainedArguments = event.arguments?.length &&
+    event.arguments.every(argument => owner.args.indexOf(argument) >= 0);
+  const local = event.instruction?.frames?.length === 1 ? event.instruction.frames[0] : undefined;
+  const localView = local && event.instruction?.attachment === "administration" &&
+    event.arguments?.length && local.args.length === event.arguments.length &&
+    local.args.every((argument, index) => argument === event.arguments![index]) &&
+    local.span.start === event.source.start && local.span.end === event.source.end;
+  const actionEvent = eventHasActionDaughter(event);
+  return retainedArguments || localView || actionEvent
+    ? completeBoundEvent(owner, event, actionEvent, undefined, context) : event;
+}
+
+/** Complete one actual Event view once within its operation. Its own
+ * selected owner and row remain nominal constructor inputs. */
 function completeBoundEvent(
   frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean,
-  ownerInstruction?: CanonicalAdditionalInstructionExpr, effect?: { realizes: boolean }
+  ownerInstruction?: CanonicalAdditionalInstructionExpr, context?: HpsgUnificationContext
+): HpsgEventSelection {
+  if (!context) return completeEventValue(frame, event, actionEvent, ownerInstruction);
+  const table = refinementIndex(context);
+  const key = table.ports.intern([
+    { kind: "value", value: ["completed-event", actionEvent] },
+    { kind: "nominal", origin: frame }, { kind: "nominal", origin: event },
+    ownerInstruction ? { kind: "nominal", origin: ownerInstruction } : { kind: "absent" }
+  ]).id;
+  return table.events[key] ??= completeEventValue(frame, event, actionEvent, ownerInstruction);
+}
+
+/** Complete the derived row only while its selected binding is still private. */
+function completeEventValue(
+  frame: AdviceFrame, event: HpsgEventSelection, actionEvent: boolean,
+  ownerInstruction?: CanonicalAdditionalInstructionExpr
 ): HpsgEventSelection {
   if (actionEvent) return event.owner === frame ? event : { ...event, owner: frame };
   const full = ownerInstruction ?? event.instruction;
@@ -4395,7 +4529,6 @@ function completeBoundEvent(
     const supplied = (sharedAmount || event.arguments.some(argument => argument.role === AdviceArgumentRole.Object)) &&
       (hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) ||
        hasRegisteredAdviceWording("en"));
-    if (effect) effect.realizes = true;
     const text = !supplied ? realizeSelectedInstructionAction(local, "en")
       : instruction.text && instruction.text === defaultAccompanimentWording(original, "en")
         ? defaultAccompanimentWording(local, "en") : undefined;
@@ -4406,7 +4539,6 @@ function completeBoundEvent(
       !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en")) {
     // The nominal already supplied the body. Its selected head also owns
     // the modal. Keep provider wording and authored phrases intact.
-    if (effect) effect.realizes = true;
     selectedInstruction.text = getInstructionActionLocaleAdapter("en").applyPositiveModality(instruction.text, local);
   }
   return { ...event, instruction: selectedInstruction, owner: frame };
@@ -4444,28 +4576,56 @@ function retainedEventArguments(
   return matched === selected.length;
 }
 
-/** The first Event on an actual owner has no inherited event rows for
- * the later replacement pass. A separately worded carrier, another
- * owner or a distinct realization is a different construction. */
-const firstEventFrames = new WeakMap<HpsgEventSelection, {
-  context: HpsgUnificationContext; prior?: BoundAction; frame: AdviceFrame; realized?: HpsgEventSelection
-}>();
+interface EventBindingFact { frame?: AdviceFrame; binding?: BoundAction }
+
+/** An Event binding is a constructor over the actual selected daughters.
+ * Native publication may replace a private binding, so retain that state
+ * as an input and reuse only a result whose published state still matches. */
+function selectedEventBindingFact(context: HpsgUnificationContext | undefined,
+  frame: AdviceFrame, event: HpsgEventSelection, prior: BoundAction | undefined,
+  sourceText: ((start: number, end: number) => string) | undefined,
+  instruction: CanonicalAdditionalInstructionExpr | undefined): EventBindingFact | undefined {
+  if (!context || !canPlanNativeUnification(context)) return undefined;
+  const table = refinementIndex(context);
+  const key = table.ports.intern([
+    { kind: "value", value: "event-binding" },
+    { kind: "nominal", origin: frame }, { kind: "nominal", origin: event },
+    prior ? { kind: "nominal", origin: prior } : { kind: "absent" },
+    sourceText ? { kind: "nominal", origin: sourceText } : { kind: "absent" },
+    instruction ? { kind: "nominal", origin: instruction } : { kind: "absent" }
+  ]).id;
+  return table.eventBindings[key] ??= {};
+}
 
 function bindEvent(
   frame: AdviceFrame, event: HpsgEventSelection,
   sourceText?: (start: number, end: number) => string,
   ownerInstruction?: CanonicalAdditionalInstructionExpr, context?: HpsgUnificationContext
 ): AdviceFrame {
+  // The selected binding target can complete a scoped Event's earlier
+  // actual owner. Normalize that native view before publishing its fact;
+  // a sibling reading with the same origin is not a predecessor.
+  if (context && event.owner && event.owner !== frame) {
+    let predecessor = selectedActionPredecessor(frame);
+    while (predecessor && predecessor !== event.owner) predecessor = selectedActionPredecessor(predecessor);
+    if (predecessor) {
+      const change: Pick<HpsgEventSelection, "owner" | "representation" | "arguments" | "instruction" | "administration"> &
+        Partial<Pick<HpsgEventSelection, "condition" | "inheritedAdministration">> = {
+        owner: frame, representation: event.representation, arguments: event.arguments,
+        instruction: event.instruction, administration: event.administration
+      };
+      if ("condition" in event) change.condition = event.condition;
+      if ("inheritedAdministration" in event) change.inheritedAdministration = event.inheritedAdministration;
+      event = refineSelectedEvent(context, event, change);
+    }
+  }
   const actionEvent = event.daughters.some(daughter => daughter.nominal.action || daughter.nominal.administrationRange);
   const registeredAdvice = !event.arguments?.length && hasRegisteredEventAdvice(event);
   if (!actionEvent && !event.arguments?.length && event.representation !== "schedule" && !registeredAdvice) return frame;
   const prior = bindings.get(frame);
   if (prior && prior.events.indexOf(event) >= 0) return frame;
-  const first = context && canPlanNativeUnification(context) && sourceText === context.sourceText &&
-    event.owner === frame && !prior?.events.length;
-  const known = first && firstEventFrames.get(event);
-  const same = known && known.context === context && known.prior === prior;
-  if (same && !ownerInstruction && !known.realized) return known.frame;
+  const fact = selectedEventBindingFact(context, frame, event, prior, sourceText, ownerInstruction);
+  if (fact?.frame && bindings.get(fact.frame) === fact.binding) return fact.frame;
   const withoutActivity = actionEvent && event.daughters.every(daughter => daughter.relation === "without") &&
     (frame.polarity === AdvicePolarity.Negate || event.daughters.some(daughter => !daughter.nominal.action));
   let selected = actionEvent && !withoutActivity ? [] : event.arguments ?? [];
@@ -4642,10 +4802,8 @@ function bindEvent(
   // wording is an independent contribution and must survive the binding.
   const incorporated = ownerInstruction && !(frame.force === AdviceForce.Warning &&
     frame.polarity === AdvicePolarity.Negate);
-  const effect = first ? { realizes: false } : undefined;
-  const completed = completeBoundEvent(next, event, actionEvent, incorporated ? undefined : ownerInstruction, effect);
+  const completed = completeBoundEvent(next, event, actionEvent, incorporated ? undefined : ownerInstruction, context);
   const row = completed.instruction;
-  let lexicalMaterial = false;
   if (incorporated && row?.attachment === "administration" && row.text && ownerInstruction.text &&
       row.text.toLowerCase() === ownerInstruction.text.toLowerCase() &&
       frame.sourceText === next.sourceText && frame.span.start === next.span.start &&
@@ -4662,22 +4820,23 @@ function bindEvent(
         nominal.relation === AdviceRelation.With && event.arguments[0].relation === nominal.relation &&
         (nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
         nominal.span?.end === frame.span.end && event.source.end === frame.span.end && frame.sourceText) {
-      lexicalMaterial = true;
       instruction.evidence = [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction",
         spans: [{ ...frame.span, text: frame.sourceText }] }];
     }
     selectedEvents.push({ ...completed, owner: next, instruction });
   } else selectedEvents.push(completed);
-  if (first && (!ownerInstruction || lexicalMaterial) && selectedEvents[0].owner === next) {
-    // Wording observes the local frame on every demand. Its result, not
-    // just the selected daughters, participates in the new occurrence.
-    // Compare the actual published row, including the independent
-    // material evidence shared by the Method and Action projections.
-    const published = selectedEvents[0];
-    if (same && known.realized && bindings.get(known.frame)?.events[0] === known.realized &&
-        equalStructuredValues(known.realized.instruction, published.instruction)) return known.frame;
-    firstEventFrames.set(event, { context, prior, frame: next,
-      realized: lexicalMaterial || effect!.realizes ? published : undefined });
+  if (fact) {
+    // A shared constructor must publish its final private binding. Retained
+    // Events follow only actual predecessors, before the fact can escape.
+    // The outer occurrence pass obtains these same completed Event views.
+    const current = selectedActionOccurrences([next]);
+    for (let i = 0; i + 1 < selectedEvents.length; i++) {
+      const retained = selectedEvents[i];
+      if (!retained.owner || retained.owner === next || current.current(retained.owner) !== next) continue;
+      selectedEvents[i] = completeRetainedEvent(next, retained, context);
+    }
+    fact.frame = next;
+    fact.binding = bindings.get(next);
   }
   return next;
 }
@@ -5280,7 +5439,7 @@ export function bindSelectedActionEvents(
         }
         rows = updatedRows ?? rows;
       }
-      const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, true);
+      const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, true, undefined, context);
       if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
       continue;
     }
@@ -5303,7 +5462,7 @@ export function bindSelectedActionEvents(
       !event.instruction?.coding && !event.instruction?.i18n;
     if (localTime || localPoint || boundMaterialComplement(bound, reading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
-      const completed = completeBoundEvent(bound, boundReading, false);
+      const completed = completeBoundEvent(bound, boundReading, false, undefined, context);
       if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
       continue;
     }
@@ -5314,7 +5473,7 @@ export function bindSelectedActionEvents(
         if (!(r in rows)) continue;
         const row = rows[r];
         if (row.attachment !== "administration" || row !== event.instruction) continue;
-        const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, false);
+        const completed = boundReading.owner === bound ? boundReading : completeBoundEvent(bound, reading, false, undefined, context);
         // Preserve the exact selected row, including its original source proof.
         if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
         if (completed.instruction !== row) (updatedRows ??= rows.slice())[r] = completed.instruction!;
@@ -5336,15 +5495,7 @@ export function bindSelectedActionEvents(
     if (!event.owner || !current && selected.indexOf(event.owner) >= 0) continue;
     const owner = (current ??= selectedActionOccurrences(selected)).current(event.owner);
     if (!owner || owner === event.owner) continue;
-    const retainedArguments = event.arguments?.length &&
-      event.arguments.every(argument => owner.args.indexOf(argument) >= 0);
-    const local = event.instruction?.frames?.length === 1 ? event.instruction.frames[0] : undefined;
-    const localView = local && event.instruction?.attachment === "administration" &&
-      event.arguments?.length && local.args.length === event.arguments.length &&
-      local.args.every((argument, index) => argument === event.arguments![index]) &&
-      local.span.start === event.source.start && local.span.end === event.source.end;
-    if (!retainedArguments && !localView && !eventHasActionDaughter(event)) continue;
-    const completed = completeBoundEvent(owner, event, eventHasActionDaughter(event));
+    const completed = completeRetainedEvent(owner, event, context);
     if (completed === event) continue;
     selectedEvents = replaceSelectedEvent(selectedEvents, event, completed, changes);
     if (event.instruction && completed.instruction && rows) {

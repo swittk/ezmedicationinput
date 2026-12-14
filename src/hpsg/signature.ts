@@ -452,6 +452,10 @@ export interface HpsgPrnFeature {
     text: string;
     triggerPhase?: "onset";
     lookupRequest?: PrnReasonLookupRequest;
+    /** A complete state lead resolves to one unqualified nominal finding. */
+    nominalState?: true;
+    /** This operand owns an observed count, even in a list of alternatives. */
+    observed?: true;
     /** The selected symptoms are jointly required by one indication. */
     conjuncts?: PrnReasonLookupRequest[];
   }>;
@@ -574,7 +578,8 @@ export interface HpsgInstructionPredicateSelection {
  * coordinate. Only the HPSG coordination construction may discharge it. */
 export type HpsgGuardExpression =
   | { kind: "predicate"; value: MedicationCondition; dayInvariant?: true;
-      instruction?: HpsgInstructionPredicateSelection }
+      /** Authored finite morphology without a selected clinical concept. */
+      finiteWording?: true; instruction?: HpsgInstructionPredicateSelection }
   | { kind: "measurement-complement"; operation: "gt" | "ge" | "lt" | "le" | "eq";
       value: number; unit?: string; text: string }
   | { kind: "coordination"; operator: "all" | "any"; parts: HpsgGuardExpression[] }
@@ -770,6 +775,8 @@ declare module "../types" {
     openEndedStart?: true;
     /** The selected Time contains an independently stated, conflicting cadence. */
     independentCadenceConflict?: string;
+    /** One selected recurrence generated both the stock numeric cadence and its code. */
+    cadenceCodeDerived?: true;
   }
 }
 
@@ -988,6 +995,10 @@ export type HpsgMotherAcceptance = ((
   consumedTokenCount: number, score: number, evidenceCount: number,
   nativeRelations?: HpsgInstructionRelationView, source?: HpsgMotherSource, traits?: HpsgMotherTraits
 ) => boolean) & {
+  /** During overlapping signed grants, identify an exact live input.
+   * The reader must be pure and return a stable identity or scalar.
+   * Never rebuild a sign, invoke a provider or run admission here. */
+  readonly observeLive?: (current: () => unknown) => void;
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
   /** Compare a licensed constituent against a previously admitted realization. */
@@ -1166,11 +1177,14 @@ interface PhraseBody<TContext> {
   /** Necessary outside constraints on this rule for a closed root.
    * Partial parses still see the complete set of actual operands. */
   outside?(context: TContext, byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]):
-    ((left: HpsgSign, right: HpsgSign) => boolean) | undefined;
+    ((left: HpsgSign, right: HpsgSign, accept?: HpsgMotherAcceptance) => boolean) | undefined;
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */
   acrossUnparsed?: true;
+  /** Only the immediate caller can supply the guard it just evaluated
+   * for these two operands. It cannot authorize a nested deduction. */
   combine(context: TContext, left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance,
-    deduction?: HpsgDaughterDeduction): HpsgSign | undefined;
+    deduction?: HpsgDaughterDeduction,
+    checkedGuard?: HpsgRestrictedProduction<TContext>["liveAdmits"]): HpsgSign | undefined;
 }
 
 /** A direct construction already has both actual operands. It is
@@ -1192,7 +1206,7 @@ export type HpsgNativePhraseRule<TContext> = RelationalPhrase<TContext> & {
 
 /** Synthetic grammars can explicitly request enumeration of their own
  * output. Native grammar builders accept only HpsgNativePhraseRule. */
-export type HpsgPhraseRule<TContext> = RelationalPhrase<TContext> | (PhraseBody<TContext> & {
+export type HpsgPhraseRule<TContext> = HpsgNativePhraseRule<TContext> | (PhraseBody<TContext> & {
   admission: "exhaustive";
   selectedDaughters?(context: TContext, owner: HpsgSign): Nominations;
   daughterRelation?(context: TContext, gaps?: ReadonlyMap<number, number>):

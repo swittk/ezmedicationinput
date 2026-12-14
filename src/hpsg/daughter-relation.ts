@@ -1,32 +1,100 @@
-import { nativeDaughterPorts } from "./native-relation-admission";
-import type { HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
+import { HPSG_TYPE_SYSTEM } from "./type-system";
+import type { HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
 
 type Term = object | number;
+const negativeZero: object = {};
+
+// Every admitted pair shares a key of its declared primary join. An
+// operand with no such key has no result for any partner; its complete
+// history remains on the support, not on a distinct grammatical state.
+const emptyDaughterPort: object = {};
+
+
+// Object-valued terms must not keep retired signs or their source graphs
+// alive merely because the bound plan still has another current reader.
+class TermMap<T> {
+  private numbers?: Map<number, T>;
+  private objects?: WeakMap<object, T>;
+  get(term: Term): T | undefined {
+    return typeof term === "number" ? this.numbers?.get(term) : this.objects?.get(term);
+  }
+  set(term: Term, value: T): void {
+    if (typeof term === "number") (this.numbers ??= new Map()).set(term, value);
+    else (this.objects ??= new WeakMap()).set(term, value);
+  }
+}
+
+class Observations {
+  readonly left = new WeakMap<HpsgSign, Binding>();
+  readonly right: WeakMap<HpsgSign, Binding>;
+  readonly decisions: TermMap<TermMap<boolean>>[] = [];
+  constructor(relations: readonly HpsgDaughterRelation[]) {
+    this.right = relations.every(relation => relation.left === relation.right) ? this.left : new WeakMap();
+  }
+}
 
 /** A deduction is identified by the two input states in one production.
  * The chart and the staged reader can share the immutable relation while
  * keeping their support, phase and mother competitions independent. */
 class Deductions {
   private readonly lefts = new WeakMap<object, WeakMap<object, HpsgDaughterDeduction>>();
+  private facts?: WeakMap<readonly HpsgDaughterRelation[], Observations[]>;
+
+  // A receiving plan can refine ports without changing its equations.
+  // A different equation view or primary contract owns different facts.
+  observations(relations: readonly HpsgDaughterRelation[], total: boolean): Observations {
+    const cache = this.facts ??= new WeakMap();
+    let modes = cache.get(relations);
+    if (!modes) cache.set(relations, modes = []);
+    return modes[total ? 1 : 0] ??= new Observations(relations);
+  }
+
+  get(left: object, right: object) {
+    if (left === emptyDaughterPort || right === emptyDaughterPort) left = right = emptyDaughterPort;
+    return this.lefts.get(left)?.get(right);
+  }
 
   bind(left: object, right: object, meaning?: (port: object) => object): HpsgDaughterDeduction {
+    // No opposite payload can distinguish a deduction with an empty input.
+    if (left === emptyDaughterPort || right === emptyDaughterPort) left = right = emptyDaughterPort;
     let rights = this.lefts.get(left);
     if (!rights) this.lefts.set(left, rights = new WeakMap());
     let key = rights.get(right);
     if (!key) {
       // Rank and support stay on this key. Only grammar phases consuming
       // the pure projection can reuse a different weight's result.
-      key = meaning ? { meaning: this.bind(meaning(left), meaning(right)) } : {};
+      key = meaning ? { meaning: this.bind(
+        left === emptyDaughterPort ? left : meaning(left),
+        right === emptyDaughterPort ? right : meaning(right)) } : {};
       rights.set(right, key);
     }
     return key;
   }
 }
 
+type CheckedGuard = HpsgRestrictedProduction<unknown>["liveAdmits"];
+type DaughterInvocation = (index: Pick<DaughterRelationIndex<Operand>, "admits" | "deduction">,
+  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance,
+  checkedGuard?: CheckedGuard) => HpsgSign | undefined;
+
+// The compiler binds the existing producer and lexical context. Its
+// method survives the chart's signed-port plan refinement. Each index
+// retains the refined ports and support of its actual receiving plan.
+const invocations = new WeakMap<CompiledDaughterPlan["combine"], DaughterInvocation>();
+
 export interface CompiledDaughterPlan {
+  /** The first relation of a relational production is a total join.
+   * Sparse values are legal only on its subsequent refinements. */
+  readonly production: object | undefined;
   readonly deductions: Deductions;
   readonly equations: readonly HpsgDaughterRelation[];
   readonly ports?: HpsgDaughterPorts;
+  /** Invoke one named pair in this lexical context. The producer still
+   * reads its current guards and acceptance. No mother is retained.
+   * A caller proving a closed root remains responsible for its bound
+   * outside predicate. This entry also serves partial native proofs. */
+  combine(left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance,
+    observation?: "port" | "ordinal"): HpsgSign | undefined;
 }
 
 type Operand = { readonly sign?: HpsgSign; readonly live?: boolean };
@@ -105,26 +173,66 @@ const exhaustive: HpsgDaughterRelation = {
   left: () => 0, right: () => 0, admits: () => true
 };
 
+/** Check registration before a lexical closure can consume nominations
+ * or discharge the goal. Gap-sensitive equations still bind after lexing. */
+export function requireDaughterDeclaration<C>(rule: HpsgPhraseRule<C>): void {
+  if (rule.admission === "exhaustive") return;
+  if (rule.admission !== "join" && rule.admission !== "selected" ||
+      typeof rule.daughterPorts !== "function" || typeof rule.daughterRelation !== "function" ||
+      (rule.admission === "selected" ? typeof rule.selectedDaughters !== "function" : !!rule.selectedDaughters))
+    throw new TypeError("Incomplete daughter admission for " + rule.id);
+}
+
 /** Compile once per rule and lexical context. Both execution orders use
  * the same conjuncts, including alternative membership on staged inputs. */
 export function compileDaughterPlan<TContext>(
   rule: HpsgPhraseRule<TContext>, context: TContext, gaps?: ReadonlyMap<number, number>,
   alternatives?: ReturnType<typeof daughterAlternatives>
 ): CompiledDaughterPlan {
-  const ports = rule.daughterPorts?.(context) ?? (rule.admission === "exhaustive" ? undefined : nativeDaughterPorts());
+  requireDaughterDeclaration(rule);
+  const ports = rule.daughterPorts?.(context);
   const deductions = new Deductions();
   const declared = rule.daughterRelation?.(context, gaps);
   const keys = rule.daughterKeys;
   const union = alternatives ?? (keys && keys.length !== 1 ? daughterAlternatives(keys) : undefined);
-  if (rule.admission === "exhaustive") {
-    if (!declared) return { equations: [union ?? exhaustive], ports, deductions };
-  } else if (rule.admission !== "join" && rule.admission !== "selected" ||
-      !declared || !("admits" in declared) && !declared.length ||
-      (rule.admission === "selected") !== !!rule.selectedDaughters) {
+  if (rule.admission !== "exhaustive" &&
+      (typeof ports?.left !== "function" || typeof ports.right !== "function" ||
+       !declared || !("admits" in declared) && !declared.length)) {
     throw new TypeError("Incomplete daughter admission for " + rule.id);
   }
-  const equations = "admits" in declared ? [declared] : declared;
-  return { equations: union ? [...equations, union] : equations, ports, deductions };
+  const equations = declared ? ("admits" in declared ? [declared] : declared) : [exhaustive];
+  // Chart rows preselect their sole alternative. A named pair must
+  // establish that same alternative at the invocation itself.
+  const named = !union && keys ? daughterAlternatives(keys) : undefined;
+  let alternativesIndex: DaughterRelationIndex<Operand> | undefined;
+  const views = new WeakMap<CompiledDaughterPlan, {
+    semantic?: DaughterRelationIndex<Operand>; ordinal?: DaughterRelationIndex<Operand>;
+  }>();
+  const plan: CompiledDaughterPlan = {
+    production: rule.admission === "exhaustive" ? undefined : rule,
+    equations: !declared ? [union ?? exhaustive] : union ? [...equations, union] : equations, ports, deductions,
+    combine(left, right, acceptMother, observation = "port") {
+      if (observation !== "port" && observation !== "ordinal")
+        throw new TypeError("Missing daughter observation for " + rule.id);
+      const receiver = this ?? plan;
+      let readers = views.get(receiver);
+      if (!readers) views.set(receiver, readers = {});
+      const lookup = observation === "ordinal"
+        ? readers.ordinal ??= new DaughterRelationIndex(receiver, "ordinal")
+        : readers.semantic ??= new DaughterRelationIndex(receiver);
+      return lookup.combine(left, right, acceptMother);
+    }
+  };
+  invocations.set(plan.combine, (lookup, left, right, acceptMother, checkedGuard) => {
+    if (rule.left && !HPSG_TYPE_SYSTEM.isSubtype(left.type, rule.left) ||
+        rule.right && !HPSG_TYPE_SYSTEM.isSubtype(right.type, rule.right)) return;
+    if (rule.selectedDaughters && !rule.selectedDaughters(context, left).some(span =>
+        span.start === right.span.start && span.end === right.span.end)) return;
+    if (named && !(alternativesIndex ??= new DaughterRelationIndex(named)).admits(left, right)) return;
+    if (lookup.admits(left, right))
+      return rule.combine(context, left, right, acceptMother, lookup.deduction(left, right), checkedGuard);
+  });
+  return plan;
 }
 
 type Binding = (Term | null)[];
@@ -241,26 +349,38 @@ function indexGroup<T>(columns: Column<T>[], relations: readonly HpsgDaughterRel
  * A projected key supplies a necessary incidence only. All surviving
  * tuples must also satisfy every observed exact relation. */
 export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
+  private readonly primary?: HpsgDaughterRelation;
   private readonly relations: readonly HpsgDaughterRelation[];
-  private readonly left = new WeakMap<HpsgSign, Binding>();
+  private readonly left: WeakMap<HpsgSign, Binding>;
   private readonly right: WeakMap<HpsgSign, Binding>;
   private readonly starts = new WeakMap<T[], Boundary<T>>();
   private readonly ends = new WeakMap<T[], Boundary<T>>();
 
   private readonly ports?: HpsgDaughterPorts;
   private readonly deductions: Deductions;
+  private readonly decisions: TermMap<TermMap<boolean>>[];
   private readonly axes = [new WeakMap<HpsgSign, object>(), new WeakMap<HpsgSign, object>()];
   private readonly supports = [new WeakMap<object, WeakMap<object, DaughterFactor<T>>>(),
     new WeakMap<object, WeakMap<object, DaughterFactor<T>>>()];
   private readonly rows = [new WeakMap<T[], PortRow<T>>(), new WeakMap<T[], PortRow<T>>()];
 
-  constructor(plan: CompiledDaughterPlan | HpsgDaughterRelation | readonly HpsgDaughterRelation[]) {
+  private readonly invoke?: DaughterInvocation;
+
+  constructor(plan: CompiledDaughterPlan | HpsgDaughterRelation | readonly HpsgDaughterRelation[],
+    observation: "port" | "ordinal" = "port") {
+    if (observation !== "port" && observation !== "ordinal")
+      throw new TypeError("Missing daughter observation");
     this.deductions = "equations" in plan ? plan.deductions : new Deductions();
     if ("equations" in plan) {
       this.relations = plan.equations;
-      this.ports = plan.ports;
+      if (plan.production) this.primary = this.relations[0];
+      this.ports = observation === "ordinal" ? undefined : plan.ports;
+      this.invoke = invocations.get(plan.combine);
     } else this.relations = "admits" in plan ? [plan] : plan;
-    this.right = this.relations.every(r => r.left === r.right) ? this.left : new WeakMap();
+    const facts = this.deductions.observations(this.relations, !!this.primary);
+    this.left = facts.left;
+    this.right = facts.right;
+    this.decisions = facts.decisions;
   }
 
   port(sign: HpsgSign, left: boolean): object {
@@ -268,9 +388,26 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     const axis = this.axes[left ? 0 : 1];
     const known = axis.get(sign);
     if (known) return known;
+    if (this.primary?.keys) {
+      const term = this.primaryTerm(sign, left);
+      let inhabited = false;
+      this.primary.keys(term, left, () => { inhabited = true; });
+      if (!inhabited) {
+        axis.set(sign, emptyDaughterPort);
+        return emptyDaughterPort;
+      }
+    }
     const key = left ? this.ports.left(sign) : this.ports.right(sign);
     axis.set(sign, key);
     return key;
+  }
+
+  /** A checked guard belongs to this caller's current pair. Forward
+   * that existing witness without retaining it for any later call. */
+  combine(left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance,
+    checkedGuard?: CheckedGuard): HpsgSign | undefined {
+    if (!this.invoke) throw new TypeError("Missing compiled daughter invocation");
+    return this.invoke(this, left, right, acceptMother, checkedGuard);
   }
 
   deduction(left: HpsgSign, right: HpsgSign): HpsgDaughterDeduction {
@@ -307,21 +444,54 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     return row.read();
   }
 
+  // Port publication needs only the necessary primary incidence. Fill
+  // secondary observations only when a complete binding is requested.
+  private primaryTerm(sign: HpsgSign, left: boolean): Term {
+    const cache = left ? this.left : this.right;
+    const known = cache.get(sign);
+    if (known) return known[0]!;
+    const relation = this.primary!;
+    const term = left ? relation.left(sign) : relation.right(sign);
+    if (term == null) throw new TypeError("Missing primary daughter term");
+    cache.set(sign, [term]);
+    return term;
+  }
+
   private project(sign: HpsgSign, left: boolean): Binding {
     const cache = left ? this.left : this.right;
     const known = cache.get(sign);
-    if (known) return known;
-    const terms: Binding = [];
-    for (const relation of this.relations)
-      terms.push((left ? relation.left(sign) : relation.right(sign)) ?? null);
-    cache.set(sign, terms);
+    if (known?.length === this.relations.length) return known;
+    const terms: Binding = known ?? [];
+    for (let i = terms.length; i < this.relations.length; i++) {
+      const relation = this.relations[i];
+      const term = left ? relation.left(sign) : relation.right(sign);
+      if (term == null && relation === this.primary) throw new TypeError("Missing primary daughter term");
+      terms.push(term ?? null);
+    }
+    if (!known) cache.set(sign, terms);
     return terms;
+  }
+
+  // The declared equation sees exactly these two immutable projected
+  // terms. Selection and named invocation share its result. Current
+  // guards, witnesses and mother acceptance remain outside this table.
+  private admitsTerms(axis: number, left: Term, right: Term): boolean {
+    const leftKey = left === 0 && 1 / left < 0 ? negativeZero : left;
+    const rightKey = right === 0 && 1 / right < 0 ? negativeZero : right;
+    const table = this.decisions[axis] ??= new TermMap<TermMap<boolean>>();
+    let row = table.get(leftKey);
+    const known = row?.get(rightKey);
+    if (known !== undefined) return known;
+    const accepted = this.relations[axis].admits(left, right);
+    if (!row) table.set(leftKey, row = new TermMap<boolean>());
+    row.set(rightKey, accepted);
+    return accepted;
   }
 
   private rejection(left: Binding, right: Binding): number {
     for (let i = 0; i < this.relations.length; i++) {
       const a = left[i], b = right[i];
-      if (a !== null && b !== null && !this.relations[i].admits(a, b)) return i;
+      if (a !== null && b !== null && !this.admitsTerms(i, a, b)) return i;
     }
     return -1;
   }
@@ -373,9 +543,9 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     const lists: Group<U>[][] = [];
     let size = 0;
     const visit = (node: Prefix<Group<U>>, depth: number): boolean => {
-      const axis = axes[depth], relation = this.relations[axis], term = terms[axis]!;
+      const axis = axes[depth], term = terms[axis]!;
       for (const [other, prefix] of node) {
-        if (!(onLeft ? relation.admits(other!, term) : relation.admits(term, other!))) continue;
+        if (!(onLeft ? this.admitsTerms(axis, other!, term) : this.admitsTerms(axis, term, other!))) continue;
         if (depth + 1 < axes.length) {
           if (!visit(prefix as Prefix<Group<U>>, depth + 1)) return false;
         } else {
@@ -446,7 +616,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       const lists: Group<U>[][] = [];
       let size = 0;
       for (const [other, list] of column) {
-        if (!(onLeft ? relation.admits(other, term) : relation.admits(term, other))) continue;
+        if (!(onLeft ? this.admitsTerms(i, other, term) : this.admitsTerms(i, term, other))) continue;
         lists.push(list);
         size += list.length;
         if (size >= width) break;

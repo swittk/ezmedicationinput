@@ -1,7 +1,40 @@
 import { AdviceArgumentRole, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { isCadenceArgument } from "../timing-coding";
-import type { HpsgClinicalAdjunctFeature } from "./signature";
+import type { HpsgClinicalAdjunctFeature, HpsgInstructionWithholdingDaughter, HpsgSelectedScheduleDaughter, HpsgSign } from "./signature";
+
+/** Both constructions ask whether some eligible Time ends with a selected
+ * slot and starts inside it. At each exact end only the earliest qualifying
+ * start matters. Consumption and Action eligibility differ by construction. */
+export function selectsWithholdingTime(
+  sign: HpsgSign,
+  open: (slot: HpsgSelectedScheduleDaughter, consumed: ReadonlySet<number>) => boolean,
+  eligible: (member: HpsgInstructionWithholdingDaughter) => boolean
+): boolean {
+  const slots = sign.selectedScheduleDaughters, members = sign.synsem.valence.instructionWithholding;
+  if (!slots?.length || !members?.length) return false;
+  const consumed = new Set(sign.consumedTokenIndices);
+  const starts = new Map<number, number>();
+  for (const slot of slots) {
+    if (!open(slot, consumed)) continue;
+    const { start, end } = slot.sourceRange;
+    const prior = starts.get(end);
+    if (prior === undefined || start < prior) starts.set(end, start);
+  }
+  if (!starts.size) return false;
+  const seen = new Set<AdviceFrame>();
+  for (const member of members) {
+    const frame = member.frame;
+    if (seen.has(frame) || !eligible(member)) continue;
+    seen.add(frame);
+    for (const argument of frame.args) {
+      if (argument.role !== AdviceArgumentRole.Time || !argument.span) continue;
+      const start = starts.get(argument.span.end);
+      if (start !== undefined && start <= argument.span.start) return true;
+    }
+  }
+  return false;
+}
 
 type Target = NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
 interface Occurrence {

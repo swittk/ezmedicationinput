@@ -534,7 +534,7 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
       kind: "safety",
       r6: {"renderedInstruction": "Use the blue bottle", "_renderedInstruction": {"id": "header-translation", "extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "th"}, {"url": "content", "valueString": "ใช้ขวดสีฟ้า"}]}]}, "safety": {"_ifExceeded": {"extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "ja"}, {"url": "content", "valueString": "上限を超えたら連絡"}]}]}}},
       options: {"locale": "th", "realizationMode": "roundtrip"},
-      expected: {"contains": ["ใช้ขวดสีฟ้า"], "absent": ["上限を超えたら連絡"], "noAmounts": true}
+      expected: {"contains": ["ใช้ขวดสีฟ้า", "上限を超えたら連絡"], "once": ["上限を超えたら連絡"], "noAmounts": true}
     },
     {
       id: "O01-empty-safety-companion-control",

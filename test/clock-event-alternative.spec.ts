@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { AdviceArgumentRole, calculateTotalUnits, EventTiming, importCanonicalCourse,
   nextDueDosesDetailed, parseSig } from "../src/index";
 import { parseClauseSign } from "../src/parser";
+import { FhirPeriodUnit } from "../src/types";
 
 describe("an alternative between a clock and a bare event", () => {
   const query = {
     orderedAt: "2026-11-01T00:00:00Z", from: "2026-11-01T00:00:00Z", timeZone: "UTC",
     eventClock: { [EventTiming.Noon]: "12:15", [EventTiming.Evening]: "18:35" },
-    durationValue: 4, durationUnit: "d" as const, limit: 4
+    durationValue: 4, durationUnit: FhirPeriodUnit.Day, limit: 4
   };
   it.each([
     ["Take 1 tablet at 07:00 or noon for 2 days; then 2 tablets at 22:00", "12:15"],
@@ -30,7 +31,7 @@ describe("an alternative between a clock and a bare event", () => {
         const choice = member.choice!, at = index ? eventTime : "07:00";
         const options = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
         expect(nextDueDosesDetailed(input, options).map(dose =>
-          [dose.time.slice(8, 16), dose.administration.amounts[0].quantity?.value])).toEqual([
+          [dose.time.slice(8, 16), dose.administration.amounts![0].quantity?.value])).toEqual([
           ["01T" + at, 1], ["02T" + at, 1], ["03T22:00", 2], ["04T22:00", 2]
         ]);
         expect(calculateTotalUnits({ ...options, dosage: input })).toMatchObject({ totalUnits: 6, unit: "tab" });

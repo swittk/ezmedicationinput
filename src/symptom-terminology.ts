@@ -87,9 +87,14 @@ function findingPostings(catalog: SymptomCatalog): SymptomPostings {
  * a proposed predicate boundary. */
 export function hasSymptomPrefix(prefix: string, map: SymptomCatalog | undefined): boolean {
   if (!map) return false;
-  const key = normalizeSymptomKey(prefix);
+  const key = normalizeSymptomKey(prefix).toUpperCase();
   const index = findingPostings(map);
-  const terms = index.ordered ??= Array.from(index.exact.keys()).sort();
+  let terms = index.ordered;
+  if (!terms) {
+    terms = [];
+    for (const term of index.exact.keys()) terms.push(term.toUpperCase());
+    terms.sort(); index.ordered = terms;
+  }
   let low = 0, high = terms.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
@@ -106,6 +111,30 @@ function resolveSymptomDefinitionFromMap(
   if (!map) return undefined;
   const definition = findingPostings(map).exact.get(normalizeSymptomKey(surface));
   return definition ? cloneDefinition(definition) : undefined;
+}
+
+let stockSymptomSurfaces: string[] | undefined;
+
+/** Exact and continuing surfaces of the same selected finding catalogs. */
+export function symptomSurfaceState(surface: string, map?: SymptomCatalog): 0 | 1 | 2 {
+  const key = normalizeSymptomKey(surface);
+  if (!key) return 1;
+  if (DEFAULT_SYMPTOM_DEFINITIONS[key] || map && findingPostings(map).exact.has(key)) return 2;
+  if (hasSymptomPrefix(surface, map)) return 1;
+  let ordered = stockSymptomSurfaces;
+  if (!ordered) {
+    ordered = [];
+    for (const term of Object.keys(DEFAULT_SYMPTOM_DEFINITIONS)) ordered.push(term.toUpperCase());
+    ordered.sort(); stockSymptomSurfaces = ordered;
+  }
+  const prefix = key.toUpperCase();
+  let low = 0, high = ordered.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (ordered[mid] < prefix) low = mid + 1;
+    else high = mid;
+  }
+  return ordered[low]?.startsWith(prefix) ? 1 : 0;
 }
 
 /** Internal stock read view; callers inspect immutable terminology and do not own it. */

@@ -9,7 +9,7 @@ import type { HpsgClauseContext } from "./hpsg/rule-context";
 import { scanMedicationDateListSpans } from "./date-interpretation";
 import { coordinationConnectorKind } from "./hpsg/lexical-classes";
 import { buildTranslationPrimitiveElement } from "./fhir-translations";
-import { lexInput } from "./lexer/lex";
+import { lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex";
 import type { LexToken } from "./lexer/token-types";
 import { annotateLexTokens } from "./lexer/meaning";
 import {
@@ -424,8 +424,12 @@ export function projectSelectedClauseSign(
   // Evidence uses the original token coordinates; only authored local tokens
   // participate in this daughter's leftover view.
   if (sourceTokens) state.tokens = sourceTokens;
-  else if (sourceRange) state.tokens = tokens.filter(token =>
-    sourceRange.start <= token.sourceStart && token.sourceEnd <= sourceRange.end);
+  else if (sourceRange) {
+    // Lexer source boundaries are monotone, including equal offsets.
+    // Keep original token identities and the inclusive upper endpoint.
+    const first = tokenBoundaryAtOrAfter(tokens, "sourceStart", sourceRange.start);
+    state.tokens = tokens.slice(first, tokenBoundaryAtOrAfter(tokens, "sourceEnd", sourceRange.end + 1, first));
+  }
   const schedule = sign.synsem.head.schedule;
   finalizeClause(state, options, schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined, sourceRange);
   if (sourceRange) {

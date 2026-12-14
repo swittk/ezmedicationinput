@@ -49,7 +49,7 @@ import {
   ParseOptions,
   TextRange
 } from "./types";
-import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
+import { type ActionDefinition, definitionCanRepresentPrimaryAdministration, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteCodingTargetCount } from "./body-site-target";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
@@ -1034,11 +1034,15 @@ export function primaryActionCoveredByCanonicalClause(
       codingEquivalent(target.coding, clause.site.coding);
   }
   if (!actionMatchesCanonicalMethod(frame, clause)) return false;
-  // Site and schedule equality do not represent this valence's direct
-  // object beside its temporal complement. Keep their composition together.
+  // A display copy may omit a Time or Activity already owned by the
+  // schedule. Its selected source still owns the Site/temporal valence:
+  // the generic site tail cannot replace that direct object or place a
+  // preparation before the action's own site and cadence.
   const realizer = frame.predicate.realizer ?? instructionActionDefinitionForRealization(frame)?.realizer;
-  if (realizer === "site-relation" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) &&
-      frame.args.some(arg => frameRelationNamesTemporalArgument(frame, arg))) return false;
+  if (frame.args.some(arg => arg.role === AdviceArgumentRole.Site) &&
+      (realizer === "site-relation" && sourceFrame.args.some(arg => frameRelationNamesTemporalArgument(sourceFrame, arg)) ||
+       sourceFrame.args.some(arg => arg.role === AdviceArgumentRole.Activity && !arg.quantity &&
+         (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return false;
   // A result-capable action keeps its selected Manner in the action phrase.
   // A separate coded style row does not realize that complete valence in every locale.
   if (realizer === "result" && frame.args.some(arg => arg.role === AdviceArgumentRole.Manner)) return false;
@@ -1138,6 +1142,34 @@ type PrimaryInstructionOwnership = NonNullable<CanonicalInstructionGraph["primar
 
 const EMPTY_PRIMARY_OWNERSHIP: PrimaryInstructionOwnership = {};
 
+/** A saved source can identify an unresolved primary Time without binding
+ * that graph Action to the current administration. This marks review wording
+ * only. An explicitly independent binding and every other source Action
+ * retain their original meaning and amount.
+ */
+export function retainedPrimaryTimeRequiresReview(
+  frame: AdviceFrame, clause: CanonicalSigClause, options?: ParseOptions
+): boolean {
+  const graph = clause.instructionGraph;
+  if (!graph || graph.primaryOwnership !== undefined ||
+      !clause.sourceHasStructuredClocks && !clause.sourceHasStructuredEvents ||
+      !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, options)) ||
+      frame.polarity === AdvicePolarity.Negate || frame.modality) return false;
+  const primary = graph.primaryAdministrationSpan;
+  if (!primary || frame.span.start > primary.start || primary.end > frame.span.end) return false;
+  // Source position is sufficient to warn about an unresolved old
+  // instruction. It cannot supply a missing clinical owner or edit it.
+  for (const arg of frame.args) {
+    if (arg.role !== AdviceArgumentRole.Time || arg.quantity || arg.clockAlternatives?.length) continue;
+    const clock = clause.sourceHasStructuredClocks && selectedDirectClock(frame, arg);
+    if (clock && !clause.schedule?.timeOfDay?.some(value => normalizedClockValue(value) === clock)) return true;
+    const timing = clause.sourceHasStructuredEvents && argumentEventTiming(arg);
+    const related = timing && relatedArgumentEventTiming(frame, arg, timing);
+    if (related && (clause.schedule?.when?.indexOf(related) ?? -1) < 0) return true;
+  }
+  return false;
+}
+
 /** Read the selected/imported binding without inferring ownership from text or quantities. */
 export function primaryInstructionOwnership(
   graph: CanonicalInstructionGraph
@@ -1236,8 +1268,7 @@ export function instructionGraphRichPrimaryAction(
     )
   );
   if (!hasCanonicalAdministration) return undefined;
-  const displayed = nativeActivityOffsetWording && clause.dose && clause.schedule?.activityTiming?.length
-    ? frameWithCanonicalPrimaryContext(action, clause, true) : action;
+  const displayed = frameWithCanonicalPrimaryContext(action, clause, nativeActivityOffsetWording);
   if (primaryActionCoveredByCanonicalClause(displayed, clause, action, action)) return undefined;
   const rich = action.relation || action.args.some(arg => [
     AdviceArgumentRole.Duration, AdviceArgumentRole.Time, AdviceArgumentRole.Activity,
@@ -1245,8 +1276,11 @@ export function instructionGraphRichPrimaryAction(
     AdviceArgumentRole.Substance, AdviceArgumentRole.Manner,
     AdviceArgumentRole.Object, AdviceArgumentRole.Theme
   ].indexOf(arg.role) >= 0);
-  const suppliesMissingHead = !clause.method && clause.dose && action.args.some(arg =>
-    arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose));
+  // An explicit dose edit changes the quantity without changing the selected
+  // Amount's action. Preserve that action head when realizing the replacement.
+  const suppliesMissingHead = !clause.method && clause.dose && action.args.some((arg, argumentIndex) =>
+    arg.role === AdviceArgumentRole.Amount && (quantityCoveredByDose(arg, clause.dose) ||
+      ownership.dose?.actionIndex === index && ownership.dose?.argumentIndex === argumentIndex));
   return rich || suppliesMissingHead ? action : undefined;
 }
 

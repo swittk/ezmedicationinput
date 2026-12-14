@@ -4982,8 +4982,14 @@ describe("topical workflow and timing", () => {
     expect(result.fhir.site?.text).toBe("face");
     expect(result.fhir.route?.text).toBe("topical");
     expect(result.fhir.timing).toBeUndefined();
-    expect(result.fhir.patientInstruction).toBe("leave on");
-    expect(result.fhir.text).toBe("Apply the medication to the face and leave on.");
+    expect(result.fhir.patientInstruction).toBeUndefined();
+    for (const source of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const member = importCanonicalCourse(source).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+        predicate: expect.objectContaining({ lemma: "leave" }), sourceText: "leave on"
+      }));
+    }
+    expect(result.fhir.text).toBe("Apply cream to the face and leave on.");
   });
 
   it("keeps workflow timing separate from medication timing", () => {
@@ -6283,7 +6289,7 @@ describe("round77 procedure target beside duration and time", () => {
       event: undefined, relation: undefined,
       en: "Close the left eye for 1 minute", th: "หลับตา (ตาซ้าย) 1 นาที" },
     { source: "Close right eye at bedtime", side: "right", code: "1290032005", duration: undefined,
-      event: "bedtime", relation: AdviceRelation.On,
+      event: EventTiming["Before Sleep"], relation: AdviceRelation.On,
       en: "Close the right eye at bedtime", th: "หลับตา (ตาขวา)ก่อนนอน" },
   ])("retains the selected eye with independent complements: $source", fixture => {
     const parsed = parsePublicSig(fixture.source);
@@ -6296,6 +6302,9 @@ describe("round77 procedure target beside duration and time", () => {
       .toEqual(fixture.duration === undefined ? undefined : { value: fixture.duration, unit: "min" });
     const time = frame.args.find(arg => arg.role === AdviceArgumentRole.Time);
     expect(time?.normalized).toBe(fixture.event);
+    if (fixture.event === EventTiming["Before Sleep"]) expect(time).toMatchObject({
+      text: "bedtime", conceptId: "bedtime", coding: { code: "21029003" }, span: { start: 19, end: 26 }
+    });
     expect(time?.relation ?? frame.relation).toBe(fixture.relation);
     for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext),
       persist(toFhirR5Dosages(parsed.fhirNext))]) {
@@ -8531,6 +8540,12 @@ describe("round62 reviewed interchange ownership", () => {
           {"url": "sourceLocale", "valueCode": "en"},
           {"url": "primaryAdministrationStart", "valueInteger": 0},
           {"url": "primaryAdministrationEnd", "valueInteger": 7},
+          { "url": "primaryOwnership", "extension": [
+            { "url": "resolved", "valueBoolean": true },
+            { "url": "administrationActionIndex", "valueInteger": 0 },
+            { "url": "doseActionIndex", "valueInteger": 0 },
+            { "url": "doseArgumentIndex", "valueInteger": 3 }
+          ] },
           {
             "url": "action",
             "extension": [
@@ -8725,6 +8740,33 @@ describe("round62 reviewed interchange ownership", () => {
         : persist(toFhirR5Dosages(persist(toDosageDetails([current]))))[0];
     }
     expect(submitted).toEqual(original);
+  });
+
+
+  it("keeps an unbound historical clock as reviewed provenance beside the current wire clock", () => {
+    const row = persist(historicalClockRow);
+    const wire = row.extension!.find(item => item.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)!;
+    wire.extension = wire.extension!.filter(item => item.url !== "primaryOwnership");
+    row.timing!.repeat!.timeOfDay = ["22:00:00"];
+    const before = persist(row);
+    for (const input of [row, importCanonicalCourse(row), persist(toFhirR5Dosages([row])), persist(toDosageDetails([row]))]) {
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const text = formatSig(input, "long", { locale: "en", realizationMode });
+        const parts = text.split("Timing requires review: ");
+        expect(parts).toHaveLength(2);
+        expect(parts[0]).toContain("10:00 pm");
+        expect(parts[0]).not.toMatch(/20:00|8:00 pm/u);
+        expect(parts[1]).toContain("2 tablets");
+        expect(parts[1]).toContain("slowly");
+        expect(parts[1]).toContain("water");
+        expect(parts[1]).toMatch(/20:00|8:00 pm/u);
+      }
+      const query = { orderedAt: "2026-12-14T00:00:00Z", from: "2026-12-14T00:00:00Z", timeZone: "UTC", limit: 2 };
+      expect(nextDueDoses(input, query)).toEqual(["2026-12-14T22:00:00+00:00", "2026-12-15T22:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 14, unit: "tab" });
+    }
+    expect(row).toEqual(before);
   });
 
   it("keeps an independent numeric member origin after its predecessor is removed", () => {

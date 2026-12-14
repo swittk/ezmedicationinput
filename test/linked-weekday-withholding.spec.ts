@@ -10,6 +10,13 @@ function views(source: string) {
   return [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)];
 }
 
+function administrations(input: Parameters<typeof importCanonicalCourse>[0]) {
+  const members = [];
+  for (const stage of importCanonicalCourse(input).stages)
+    for (const member of stage.administrations) members.push(member);
+  return members;
+}
+
 it.each([
   ["Hold 2 tablets on Friday and take 2 tablets daily.", 12, undefined],
   ["Hold 2 tablets on Friday then take 2 tablets daily at bedtime.", 12, "21:35"],
@@ -23,7 +30,7 @@ it.each([
 ] as const)("binds the weekday of the first command before selecting a dose in %s", (source, units, clock) => {
   for (const input of views(source)) {
     const dosage = JSON.parse(JSON.stringify(input));
-    const members = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    const members = administrations(dosage);
     expect(members).toHaveLength(1);
     expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
     const dates = ["04", "05", "06", "07", "08", "09", "10"].filter(d => units === 14 || d !== "08");
@@ -37,7 +44,7 @@ it.each([
 it("selects the matching amount of a bedtime choice after a linked hold", () => {
   for (const input of views("Hold 2 tablets on Friday and take 2 tablets daily at bedtime or 3 tablets daily at bedtime.")) {
     const dosage = JSON.parse(JSON.stringify(input));
-    const members = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    const members = administrations(dosage);
     expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([2, 3]);
     expect(() => nextDueDoses(dosage, week)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
     for (const [index, member] of members.entries()) {
@@ -58,7 +65,7 @@ it.each([
   "ห้ามรับประทาน 2 เม็ดวันศุกร์ หรือกิน 2 เม็ดทุกวัน"
 ])("never turns the prohibition into an affirmative Friday alternative in %s", source => {
   for (const input of views(source)) {
-    const members = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages.flatMap(s => s.administrations);
+    const members = administrations(JSON.parse(JSON.stringify(input)));
     expect(members).toHaveLength(1);
     expect(members[0].choice).toBeUndefined();
     expect(members[0].syntax?.instructionGraph?.actions).toContainEqual(

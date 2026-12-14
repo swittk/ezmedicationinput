@@ -60,7 +60,7 @@ import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCo
 import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslations } from "../fhir-translations";
 import { R6_DRAFT_STEPS_SOURCE_URL, retainedDraftStepIndices } from "./canonical-course";
 import { quantityFromR5, quantityForR5, getQuantityComparator } from "../fhir-quantity-operator";
-import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
+import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, readSourceBaseline, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
 
 /** A compiler already supplies unit names; only projection adds standard
  * vocabulary coding. Existing source codes remain authoritative. */
@@ -456,6 +456,7 @@ export function projectNativeR5Course(
       const sourceClocks = a.provenance?.sourceHasStructuredClocks,
         sourceEvents = a.provenance?.sourceHasStructuredEvents,
         sourceSite = a.provenance?.sourceHasStructuredSite,
+        derivedCode = a.provenance?.derivedTimingCode, derivedRepeat = a.provenance?.derivedTimingRepeat,
         // A fresh measured row already gets its own baseline when the
         // final course header is written. The generated label establishes
         // text coverage for later export, never clinical replay authority.
@@ -470,6 +471,7 @@ export function projectNativeR5Course(
         !deferSourceProvenance && originalRow && a.provenance?.sourceTextVerified !== undefined
           ? getDosageSourceTextAgreement(originalRow, false) : undefined;
       if (sourceClocks !== undefined || sourceEvents !== undefined || sourceSite !== undefined || sourceCovered ||
+          derivedCode !== undefined || derivedRepeat !== undefined ||
           !deferSourceProvenance && (originalAgreement === false || sourceAgreement && a.provenance?.format === "r6")) {
         rowSources ??= [];
         rowSources[rowIndex] = { sourceAgreement: sourceAgreed || (originalAgreement !== false &&
@@ -481,6 +483,8 @@ export function projectNativeR5Course(
           ...(sourceClocks !== undefined ? { sourceHasStructuredClocks: sourceClocks } : {}),
           ...(sourceEvents !== undefined ? { sourceHasStructuredEvents: sourceEvents } : {}),
           ...(sourceSite !== undefined ? { sourceHasStructuredSite: sourceSite } : {}),
+          ...(derivedCode !== undefined ? { derivedTimingCode: derivedCode } : {}),
+          ...(derivedRepeat !== undefined ? { derivedTimingRepeat: derivedRepeat } : {}),
           ...(originalRow ? { textFingerprint: getDosageSourceTextFingerprint(originalRow) } : {}) };
       }
       let strict: EzDosage =
@@ -1130,17 +1134,7 @@ function instructionBaseline(marker: FhirExtension | undefined): {
       instruction = item.valueString;
     }
     if (item.url !== "row") continue;
-    const row: { projection?: string; text?: string } = {};
-    let seen = 0;
-    for (const field of item.extension ?? []) {
-      if (field.url === "projectionFingerprint" && !(seen & 1)) {
-        seen |= 1;
-        row.projection = field.valueString;
-      } else if (field.url === "textFingerprint" && !(seen & 2)) {
-        seen |= 2;
-        row.text = field.valueString;
-      }
-    }
+    const row = readSourceBaseline(item.extension);
     if (!row.projection || !row.text) complete = false;
     rows.push(row);
   }

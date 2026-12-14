@@ -2041,6 +2041,8 @@ export interface CanonicalActivityTimingExpr {
   relation: "before" | "after";
   activity: {
     text: string;
+    /** Explicit language declared on this independently supplied activity label. */
+    sourceLocale?: string;
     i18n?: Record<string, string>;
     coding?: FhirCoding;
   };
@@ -2206,8 +2208,16 @@ export interface CanonicalPrnReasonExpr {
   i18n?: Record<string, string>;
   coding?: FhirCoding;
   spatialRelation?: BodySiteSpatialRelation;
-  /** The selected finite complement of this indication, never an administration guard. */
-  predicate?: Extract<CanonicalInstructionCondition, { role: AdviceArgumentRole }>;
+  /** The selected typed complement of this indication, never an administration guard. */
+  predicate?: Extract<CanonicalInstructionCondition, { role: AdviceArgumentRole } | { operator: "not" }>;
+  /** The selected positive indication supplies nominal wording while this
+   * original predicate and these derived reason fields remain current. */
+  nominalWording?: {
+    predicate: Extract<CanonicalInstructionCondition, { role: AdviceArgumentRole }>;
+    text?: string;
+    coding?: FhirCoding;
+    i18n?: Record<string, string>;
+  };
   /** Jointly required findings of one indication. Alternative indications remain separate reasons. */
   conjunction?: Extract<CanonicalInstructionCondition, { operator: "all" | "any" }> & { operator: "all" };
   /** Clinical trigger phase qualifying this PRN reason, e.g. symptom onset. */

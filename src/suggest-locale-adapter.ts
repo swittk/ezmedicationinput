@@ -354,8 +354,14 @@ function completeThaiOrEnglishPrn(
     // The conditional vocabulary already ranks each caller's predicate
     // and noun before stock terms. Keep that order when filling a noun slot.
     const nouns = new Set(reasons("th"));
-    return nominal = predicates().filter(label => label.startsWith("มีอาการ") ||
-      (nouns.has(label) && !(label.startsWith("มี") && nouns.has(label.slice("มี".length)))));
+    const seen = new Set<string>();
+    return nominal = predicates().map(label =>
+      label.startsWith("มี") && nouns.has(label.slice("มี".length)) ? label.slice("มี".length) : label
+    ).filter(label => {
+      if (!label.startsWith("มีอาการ") && !nouns.has(label) || seen.has(label)) return false;
+      seen.add(label);
+      return true;
+    });
   };
   if (english) {
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;

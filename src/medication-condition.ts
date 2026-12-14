@@ -1,3 +1,4 @@
+import { conditionAffixEnd } from "./condition-morphology";
 import { getAdviceLocaleAdapter, guardPredicatesShareBareHead } from "./advice-locale-adapter";
 import { MedicationCondition, type FhirDayOfWeek } from "./types";
 import type { HpsgGuardExpression, HpsgGuardFeature } from "./hpsg/signature";
@@ -18,6 +19,21 @@ export interface CountedAdviceSituation {
   unit:"tab"|"dose";
   comparator?: ">=";
   consecutive?: true;
+}
+
+/** State morphology is declared in removal order. Endings apply in reverse. */
+export function conditionNominalForm(source: string, start: number,
+  lexicon: MedicationConditionLexicalFeatures, registeredFinding = true): { start: number; tails: RegExp[] } {
+  const tails: RegExp[] = [];
+  for (const patterns of [registeredFinding ? lexicon.registeredStateLeads ?? [] : [], lexicon.stateLeads]) {
+    for (const pattern of patterns) {
+      if (pattern.source.startsWith("^")) start = conditionAffixEnd(pattern, source, start) ?? start;
+      else tails.push(pattern);
+    }
+  }
+  while (start < source.length && /\s/u.test(source[start])) start++;
+  tails.reverse();
+  return { start, tails };
 }
 
 export interface MedicationConditionLexicalFeatures {
@@ -121,18 +137,35 @@ export interface MedicationGuardLeadLexeme {
   exclusionComplement?: true;
 }
 
+const conditionPrefixes = new WeakMap<RegExp, RegExp>();
+
+function matchConditionPrefix(pattern: RegExp, source: string): RegExpExecArray | null {
+  let selected = conditionPrefixes.get(pattern);
+  if (!selected) {
+    selected = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, "") + "y");
+    conditionPrefixes.set(pattern, selected);
+  }
+  selected.lastIndex = 0;
+  return selected.exec(source);
+}
+
+function searchConditionLexeme(pattern: RegExp, source: string): RegExpExecArray | null {
+  return pattern.exec(source);
+}
+
 /** Recognize a conditional marker's spelling, leaving its predicate licensing
  * and scope to the HPSG guard-head construction. */
 export function medicationGuardLeadLexeme(source: string, licensedConsequent = false,
-  lexicon = medicationConditionLexicalFeatures()): MedicationGuardLeadLexeme | undefined {
-  const explicit = lexicon.guardLead.exec(source);
+  lexicon = medicationConditionLexicalFeatures(), mode: "search" | "prefix" = "search"): MedicationGuardLeadLexeme | undefined {
+  const match = mode === "prefix" ? matchConditionPrefix : searchConditionLexeme;
+  const explicit = match(lexicon.guardLead, source);
   const sharedHead = guardPredicatesShareBareHead(lexicon);
-  const head = sharedHead ? lexicon.bareLead.exec(source) : undefined;
+  const head = sharedHead ? match(lexicon.bareLead, source) : undefined;
   const qualify = !sharedHead || head;
-  const numeric = qualify ? lexicon.numericGuard.exec(source) : undefined;
-  const day = qualify ? lexicon.contextDayGuard.exec(source) : undefined;
-  const circumstance = licensedConsequent ? lexicon.circumstantialGuard.exec(source) : undefined;
-  const bare = licensedConsequent ? (sharedHead ? head : lexicon.bareLead.exec(source)) : undefined;
+  const numeric = qualify ? match(lexicon.numericGuard, source) : undefined;
+  const day = qualify ? match(lexicon.contextDayGuard, source) : undefined;
+  const circumstance = licensedConsequent ? match(lexicon.circumstantialGuard, source) : undefined;
+  const bare = licensedConsequent ? (sharedHead ? head : match(lexicon.bareLead, source)) : undefined;
   let lead = explicit ?? numeric ?? day ?? circumstance ?? bare;
   if (!lead) return undefined;
   // Source order owns independent guards; marker precedence only breaks ties.
@@ -154,11 +187,11 @@ export function medicationConditionalExclusionLead(
   source: string, lexicon: MedicationConditionLexicalFeatures,
   signedConditionalEnd?: (start: number) => number | undefined
 ): MedicationGuardLeadLexeme | undefined {
-  const cue = lexicon.calendar.startCue?.exec(source);
+  const cue = lexicon.calendar.startCue && matchConditionPrefix(lexicon.calendar.startCue, source);
   if (cue?.index !== 0 || !cue[0].length) return;
   let tail = cue[0].length;
   while (tail < source.length && /\s/u.test(source[tail])) tail++;
-  const complement = medicationGuardLeadLexeme(source.slice(tail), true, lexicon);
+  const complement = medicationGuardLeadLexeme(source.slice(tail), true, lexicon, "prefix");
   const end = complement?.start === 0
     ? complement.marker === "if" && !complement.circumstantial ? tail + complement.end : undefined
     : signedConditionalEnd?.(tail);
@@ -221,13 +254,29 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
   return { expression: { kind: "predicate", value: predicate } };
 }
 
-/** Recognize a predicate negator, not the beginning of a comparison idiom.
+/** Recognize a predicate negator while retaining complete comparison idioms.
+ * A comparison prefix alone can also begin a longer negative predicate.
  * @param source One predicate atom before Boolean coordination.
  */
 export function conditionNegationPrefixLength(source: string, lexicon = medicationConditionLexicalFeatures()): number | undefined {
-  if (lexicon.headlessMeasurement.test(source)) return undefined;
-  const negator = lexicon.negationPrefix.exec(source);
-  return negator && negator[0].length < source.length ? negator[0].length : undefined;
+  let negator = lexicon.negationPrefix.exec(source);
+  if (negator) {
+    if (lexicon.headlessMeasurement.test(source)) return undefined;
+    return negator[0].length < source.length ? negator[0].length : undefined;
+  }
+  // An overt finite state lead can select the same negative predicate.
+  // Only an initial lead licenses this composition. A trailing state
+  // inflection keeps its original position and scope.
+  for (const leads of [lexicon.stateLeads, lexicon.registeredStateLeads ?? []]) for (const lead of leads) {
+    const prefix = lead.exec(source);
+    if (!prefix || prefix.index !== 0 || !prefix[0].length) continue;
+    const offset = prefix[0].length, rest = source.slice(offset);
+    negator = lexicon.negationPrefix.exec(rest);
+    if (!negator || offset + negator[0].length >= source.length ||
+        lexicon.headlessMeasurement.test(rest)) continue;
+    return offset + negator[0].length;
+  }
+  return undefined;
 }
 
 /** The immediately preceding token belongs to the conditional marker
@@ -270,10 +319,13 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
     while (to > from && /\s/u.test(text[to - 1])) to--;
     if (to > from) result.push({ start: start + from, end: start + to });
   };
+  // Both lexer streams are disjoint and ordered. Each comparison
+  // expires once, including when several connectives lie inside it.
+  let comparison = 0;
   for (let match = connectors.exec(text); match; match = connectors.exec(text)) {
-    // A connective inside one registered comparison remains part of that lexeme.
-    if (comparisonSpans.some(span => match.index >= span.start &&
-        match.index + match[0].length <= span.end)) continue;
+    while (comparison < comparisonSpans.length && comparisonSpans[comparison].end <= match.index) comparison++;
+    const span = comparisonSpans[comparison];
+    if (span && span.start <= match.index && match.index + match[0].length <= span.end) continue;
     appendAtom(cursor, match.index);
     if (disjunction !== lexicon.disjunction) disjunction.lastIndex = 0;
     result.push({ start: start + match.index, end: start + match.index + match[0].length,

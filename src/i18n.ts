@@ -26,7 +26,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  remainingEventCadence, frequencyDisplay, companionMethodWording, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
+  remainingEventCadence, frequencyDisplay, companionMethodWording, currentMethodTranslation, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -1014,8 +1014,8 @@ function resolveThaiMethodVerb(
   // built-in through an empty map does not erase an authored translation.
   if (resolvedMethod && resolvedMethod !== getMedicationInstructionAction(resolvedMethod.code))
     return localizedValue(resolvedMethod.i18n, "th") ?? resolvedMethod.display;
-  const translatedText = getPrimitiveTranslation(clause.method?._text, requestedLocale) ??
-    getPrimitiveTranslation(clause.method?._text, "th");
+  const translatedText = currentMethodTranslation(clause.method, requestedLocale) ??
+    currentMethodTranslation(clause.method, "th");
   if (translatedText) {
     return translatedText;
   }

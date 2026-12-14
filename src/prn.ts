@@ -13,6 +13,7 @@ import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordin
 import { getBodySiteRelationRealization, getRelationLocaleLexemeAliases, normalizeBodySiteRelation } from "./relation-terminology";
 import { medicationConditionLexicalFeatures, normalizeMedicationConditionStateText } from "./medication-condition";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
+import { equalStructuredValues } from "./stable-structure";
 
 
 export function getCanonicalPrnReasonText(reason: CanonicalPrnReasonExpr | undefined): string | undefined {
@@ -144,11 +145,37 @@ function wholeSymptomMatchesStockCoding(
       definition.text ?? definition.coding.display ?? ""));
 }
 
+/** Only this selected nominal proof licenses the same presentation after export. */
+export function hasCurrentNominalPrnWording(reason: CanonicalPrnReasonExpr): boolean {
+  const proof = reason.nominalWording;
+  return Boolean(proof && equalStructuredValues(reason.predicate, proof.predicate) &&
+    reason.text === proof.text && equalStructuredValues(reason.coding, proof.coding) &&
+    equalStructuredValues(reason.i18n, proof.i18n));
+}
+
+/** Reconcile the selected nominal's derived fields with its current predicate.
+ * Independently edited reason fields remain independent. Source text and the
+ * original proof stay on the caller's syntax; this is only the current view. */
+export function currentNominalPrnReason(reason: CanonicalPrnReasonExpr | undefined): CanonicalPrnReasonExpr | undefined {
+  const proof = reason?.nominalWording;
+  if (!reason || !proof || hasCurrentNominalPrnWording(reason)) return reason;
+  const current = { ...reason };
+  delete current.nominalWording;
+  const predicate = reason.predicate;
+  if (predicate && reason.text === proof.text && equalStructuredValues(reason.coding, proof.coding) &&
+      equalStructuredValues(reason.i18n, proof.i18n)) {
+    current.text = predicate.text;
+    current.coding = "role" in predicate ? predicate.coding : undefined;
+    current.i18n = undefined;
+  }
+  return current;
+}
+
 /** Inflect only the typed selected predicate of this same finding.
  * An independent concept label cannot supply an aspect or a finite form. */
 export function prnPredicateWording(reason: CanonicalPrnReasonExpr, locale: string, repeatedLead?: string): string | undefined {
   const p = reason.predicate ?? reason.conjunction;
-  if (!p || reason.triggerPhase || reason.spatialRelation || reason.text !== p.text) return undefined;
+  if (!p || hasCurrentNominalPrnWording(reason) || reason.triggerPhase || reason.spatialRelation || reason.text !== p.text) return undefined;
   const adapter = getInstructionActionLocaleAdapter(locale);
   if (baseLanguageTag(adapter.locale) !== baseLanguageTag(locale)) return undefined;
   if ("operator" in p) {

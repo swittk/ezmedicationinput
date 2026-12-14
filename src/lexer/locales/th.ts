@@ -691,11 +691,13 @@ function thaiDigitClockAt(
   if (attached || !matched[0].includes(":")) {
     const cursor = attached ? end : end + 1;
     const unit = attached ? fragmentToken(last, input, stop, last.sourceEnd) : tokens[cursor];
-    if (!unit) return;
-    const connector = attached && matched[0].includes(":") &&
+    const previous = tokens[start - 1];
+    const lead = previous && (previous.canonical ?? canonicalLocaleLexeme(previous.lower) ?? previous.lower);
+    const ledPoint = !attached && lead !== undefined && CLOCK_LEAD_TOKENS.has(lead);
+    const connector = attached && matched[0].includes(":") && unit &&
       ACTION_COORDINATION_CONNECTORS.has(canonicalLocaleLexeme(unit.lower) ?? unit.lower);
-    if (!connector && !fixedLexicalClockSuffixSequences.some(parts =>
-        clockSuffixMatches(tokens, cursor, unit, parts))) return;
+    if (!ledPoint && (!unit || !connector && !fixedLexicalClockSuffixSequences.some(parts =>
+        clockSuffixMatches(tokens, cursor, unit, parts)))) return;
     if (attached) suffix = unit;
   }
   const clock = fragmentToken(first, input, at, stop);

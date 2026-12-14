@@ -65,6 +65,31 @@ it.each([AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole
     }
   });
 
+it.each([
+  { text: "1 capsule Qalix", measured: true },
+  { text: "Qalix 2 เม็ด", measured: true },
+  { text: "2 blood tests", measured: false },
+  { text: "Qalix 2 days", measured: false }
+])("checks only medication measures inside a registered modal Object ($text)", ({ text, measured }) => {
+  const map = { [text]: { code: "clinic-object", role: AdviceArgumentRole.Object, display: text } };
+  const source = "Take 1 tablet after breakfast, may retake " + text + " every 6 hours for 2 days";
+  for (const dosage of views(source, map)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "object", text, coding: { code: "clinic-object" } }, { role: "time" }, { role: "duration" }
+    ]);
+    expect(nextDueDoses(dosage, query)).toHaveLength(4);
+    const total = () => calculateTotalUnits({ dosage, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day });
+    if (measured) {
+      expect(row.unresolvedFollowUpDose).toBe(true);
+      expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    } else {
+      expect(row.unresolvedFollowUpDose).toBeUndefined();
+      expect(total().totalUnits).toBe(4);
+    }
+  }
+});
+
 it("gives a standalone optional product no independent dose", () => {
   for (const input of views("may retake medication 2 tablets every 6 hours")) {
     expect(nextDueDoses(input, query)).toEqual([]);

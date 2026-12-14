@@ -1,3 +1,4 @@
+import { weeklyWeekdayFromSurface } from "../lexical-classes";
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
 import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
@@ -23,7 +24,7 @@ import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt } from "../le
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
-import { lexInput } from "../../lexer/lex";
+import { lexInput, tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import {
   DAY_OF_WEEK_TOKENS,
   EVENT_TIMING_TOKENS,
@@ -1844,9 +1845,7 @@ const DAY_ORDER = [
   "sun"
 ] as const;
 
-export function weeklyWeekdayFromSurface(surface: string): FhirDayOfWeek | undefined {
-  return surface.match(/^weekly-(mon|tue|wed|thu|fri|sat|sun)$/u)?.[1] as FhirDayOfWeek | undefined;
-}
+export { weeklyWeekdayFromSurface } from "../lexical-classes";
 
 function dayFromSurface(surface: string): FhirDayOfWeek | undefined {
   const normalized = surface.toLowerCase().replace(/[.]/g, "");
@@ -4420,23 +4419,26 @@ export function recognizeCycles(
 }
 type CycleClauseContext = Pick<HpsgClauseContext, "state" | "options">;
 // Planning and lexical wrappers share one ParserState and its parse options.
-const CYCLES_BY_STATE = new WeakMap<CycleClauseContext["state"], CycleSchedule[]>();
-export function cycleSchedulesForContext(context: CycleClauseContext): readonly CycleSchedule[] {
-  let list = CYCLES_BY_STATE.get(context.state);
-  if (!list) {
-    list = recognizeCycles(context.state.input, context.options, context.state.tokens);
-    CYCLES_BY_STATE.set(context.state, list);
+// Preserve the first recognized candidate at each authored source position.
+const CYCLES_BY_STATE = new WeakMap<CycleClauseContext["state"], ReadonlyMap<number, CycleSchedule>>();
+export function cycleSchedulesForContext(context: CycleClauseContext): ReadonlyMap<number, CycleSchedule> {
+  let starts = CYCLES_BY_STATE.get(context.state);
+  if (!starts) {
+    const index = new Map<number, CycleSchedule>();
+    for (const cycle of recognizeCycles(context.state.input, context.options, context.state.tokens))
+      if (!index.has(cycle.start)) index.set(cycle.start, cycle);
+    CYCLES_BY_STATE.set(context.state, starts = index);
   }
-  return list;
+  return starts;
 }
 /** Finite cycles emit exact events; recurring active/rest cycles emit their
  * typed active duration and whole-course repeat interval on the same sign. */
 export function cycleScheduleRule() {
   return lexicalRule('hpsg.lex.schedule.finiteCycle', (context, start) => {
     const first = context.tokens[start];
-    const cycle = cycleSchedulesForContext(context).find(c => c.start === first?.sourceStart);
+    const cycle = cycleSchedulesForContext(context).get(first?.sourceStart);
     if (!cycle) return [];
-    const tokens = context.tokens.slice(start).filter(t => t.sourceStart < cycle.end);
+    const tokens = context.tokens.slice(start, tokenBoundaryAtOrAfter(context.tokens, "sourceStart", cycle.end, start));
     if (!tokens.length || tokens[tokens.length - 1].sourceEnd > cycle.end) return [];
     // Every recognizable but non-executable cycle is a SINGLE typed
     // calendar-ordinal constituent, even if its anchor/count is invalid.

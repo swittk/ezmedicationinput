@@ -1,3 +1,4 @@
+import { containingRanges } from "./source-ranges";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, type AdviceFrame, type TextRange } from "../types";
 import { orderedIntervals } from "./closed-native-product";
 import type { EventOffsetQuantity } from "./event-lexicon";
@@ -95,20 +96,26 @@ export interface SignedMemberFactors {
   unmet(root: HpsgSign, visit: (key: Obligation) => void): void;
 }
 
-// One scan can validate many independent prohibitions. Index just the
-// negative readings and retain every refinement of each lexical Action.
-function prohibitedActions(root: HpsgSynsem) {
+type Instruction = NonNullable<HpsgSynsem["valence"]["instructions"]>[number];
+
+// One scan can validate many independent prohibitions. Retain each
+// refinement of the same lexical head as a separate potential witness.
+function prohibitionWitnesses(root: HpsgSynsem, observeInstructions: boolean) {
+  let retained: Set<Instruction> | undefined;
   const negative: AdviceFrame[] = [];
   function collect(s: HpsgSynsem) {
     const actions = s.valence.instructionActions;
     if (actions) for (const action of actions)
       if (action.polarity === AdvicePolarity.Negate) negative.push(action);
+    if (observeInstructions) for (const instruction of s.valence.instructions ?? []) {
+      if (!instruction.frames?.length) (retained ??= new Set()).add(instruction);
+    }
   }
   collect(root);
   const u = root.cont.utterance;
   if (u) for (const member of u.members) collect(member.synsem);
   if (u?.adjuncts) for (const adjunct of u.adjuncts) collect(adjunct.synsem);
-  return selectedActionOccurrences(negative).origins;
+  return { actions: selectedActionOccurrences(negative).origins, retained };
 }
 
 // A reference requires the selected nominal on this exact Event.
@@ -277,6 +284,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
     return true;
   }
   const dependencies: SignedMemberDependency[] = [];
+  let opaque: Map<ClinicalMemberInput, Instruction> | undefined;
   const lexical: (Obligation | undefined)[] = [];
   let staged: (Obligation | undefined)[] | undefined;
   const inside: (SignedMemberDependency | undefined)[] = [];
@@ -462,6 +470,14 @@ export function signedMemberFactors(context: HpsgClauseContext,
   for (let i = 0; i < inputs.length; i++) {
     const a = inputs[i - 1], b = inputs[i];
     if (b.prohibition) {
+      // An opaque directive has no structured negative Action. When
+      // its only lexical head covers the entire dependency the exact
+      // instruction itself witnesses it. Keep competing heads open.
+      const head = b.daughters[0], v = head.synsem.valence;
+      if (head.prohibitedAlternative && head.span.end === b.end && starts[b.start]?.length === 1 &&
+          head.consumedTokenIndices.length === b.end - b.start && !v.opaqueInstruction &&
+          v.instructions?.length === 1 && !v.instructions[0].frames?.length)
+        (opaque ??= new Map()).set(b, v.instructions[0]);
       add(i, b);
       continue;
     }
@@ -1051,7 +1067,19 @@ export function signedMemberFactors(context: HpsgClauseContext,
     }
     if (independent[end] && start > origin) left = independent[end];
     if (scope && before[end] === scope.key && start > origin) left = scope.key;
-    if (first?.mark && end === first.mark.span.start && start > (common ? 0 : origin)) left = first;
+    if (first?.mark && end === first.mark.span.start && start > (common ? 0 : origin)) {
+      // The left operand of a marked prohibition can itself be a
+      // signed Action inside a larger predicate. Requiring the whole
+      // clause on that side strands the predicate's own conjunction
+      // until release. Keep the selected source and both owners live.
+      const holds = first.input.prohibition && first.kind === "coordination" &&
+        s.synsem.valence.instructionWithholding;
+      const prior = holds && holds.length === 1 && holds[0];
+      if (!prior || prior.requiresNegation || prior.adviceOnly || prior.calendarAdviceOnly ||
+          prior.frame.polarity !== AdvicePolarity.Negate ||
+          prior.frame.span.start !== context.tokens[start].sourceStart ||
+          prior.frame.span.end !== context.tokens[end - 1].sourceEnd) left = first;
+    }
     if (transfer) {
       if (end === transfer.end) {
         const binding = s.synsem.head.dose?.actionBinding;
@@ -1105,6 +1133,21 @@ export function signedMemberFactors(context: HpsgClauseContext,
     if (left.span.end !== right.span.start) return;
     return project(left)?.left ?? project(right)?.right;
   }
+  // Scope is local to one actual Action. A shared Clock list may
+  // occupy one Time argument or several. Never combine the coverage
+  // of different refinements, even when their lexical origin agrees.
+  function temporalCoverage(action: AdviceFrame) {
+    const time: TextRange[] = [], temporal: TextRange[] = [];
+    for (const arg of action.args) {
+      if (!arg.span) continue;
+      if (arg.role === AdviceArgumentRole.Time) time.push(arg.span);
+      else if (arg.role !== AdviceArgumentRole.Duration) continue;
+      temporal.push(arg.span);
+    }
+    const clocks = containingRanges(time);
+    return { clocks, all: time.length === temporal.length ? clocks : containingRanges(temporal) };
+  }
+  let coverage: WeakMap<AdviceFrame, ReturnType<typeof temporalCoverage>> | undefined;
   function scan(root: HpsgSign, visit?: (key: Obligation) => void) {
     const u = root.synsem.cont.utterance;
     let m = 0, k = 0;
@@ -1178,7 +1221,7 @@ export function signedMemberFactors(context: HpsgClauseContext,
       }
     }
     let references: ReturnType<typeof referencedActions> | undefined;
-    let prohibitions: ReadonlyMap<AdviceFrame, readonly AdviceFrame[]> | undefined;
+    let prohibitions: ReturnType<typeof prohibitionWitnesses> | undefined;
     for (const dep of dependencies) {
       if (dep.nominals) {
         const nouns = dep.nominals, syntax = dep.displacement?.synsem.cont.eventSyntax;
@@ -1225,26 +1268,43 @@ export function signedMemberFactors(context: HpsgClauseContext,
         continue;
       }
       if (dep.input.prohibition) {
-        prohibitions ??= prohibitedActions(root.synsem);
-        const matches = prohibitions.get(selectedActionOrigin(dep.owner))?.some(a => {
+        prohibitions ??= prohibitionWitnesses(root.synsem, !!opaque);
+        const instruction = opaque?.get(dep.input);
+        if (instruction && prohibitions.retained?.has(instruction)) continue;
+        const daughters = dep.input.daughters, earlier = daughters[0].synsem.valence.instructionActions?.[0];
+        // The disjunct receives the shared negative polarity. An overt
+        // frequency before its head can only belong to the first Action.
+        const separate = earlier && daughters.length > 1 &&
+          context.tokens[daughters[1].span.end - 1].sourceEnd <= dep.owner.span.start;
+        const matches = (!separate || prohibitions.actions.get(selectedActionOrigin(earlier))?.some(a => {
+          const end = context.tokens[daughters[1].span.end - 1].sourceEnd;
+          return a.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
+            arg.span.start < end && end <= arg.span.end);
+        })) && prohibitions.actions.get(selectedActionOrigin(dep.owner))?.some(a => {
+          if (daughters.length === 1) return true;
+          let ranges = coverage?.get(a);
+          if (!ranges) {
+            ranges = temporalCoverage(a);
+            (coverage ??= new WeakMap()).set(a, ranges);
+          }
           // A Clock list can realize several daughters with one argument.
           // A modifier such as an Event can carry its own preposition.
-          for (let i = 1; i < dep.input.daughters.length; i++) {
-            const sign = dep.input.daughters[i];
+          for (let i = separate ? 2 : 1; i < daughters.length; i++) {
+            const sign = daughters[i];
             const clocks = sign.synsem.valence.temporal?.clocks;
             if (clocks?.length && clocks.every(clock => clock.arguments?.length)) {
               // The full lexical span may include a governor or punctuation.
               // Require the selected Action to own every actual Time nominal.
               for (const clock of clocks) for (const time of clock.arguments!) {
                 const range = time.span;
-                if (!range || !a.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
-                    arg.span.start <= range.start && range.end <= arg.span.end)) return false;
+                if (!range || !ranges.clocks(range.start, range.end)) return false;
               }
               continue;
             }
             const end = context.tokens[sign.span.end - 1].sourceEnd;
-            if (!a.args.some(arg => arg.span && arg.span.start < end && end <= arg.span.end &&
-                (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration))) return false;
+            // Source offsets are half-open. This daughter needs the
+            // last code unit, including a possible unit abbreviation.
+            if (!ranges.all(end - 1, end)) return false;
           }
           return true;
         });

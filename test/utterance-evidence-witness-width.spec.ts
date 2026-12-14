@@ -1,3 +1,4 @@
+import { memberSigns } from "../src/hpsg/utterance-model";
 import { equalSynsemMeaning } from "../src/hpsg/native-relation-admission";
 import { compileDaughterPlan, DaughterRelationIndex } from "../src/hpsg/daughter-relation";
 import { expect, it } from "vitest";
@@ -35,6 +36,29 @@ it("does not multiply irrelevant structural evidence on the real Utterance produ
     const evidence = sign.evidence.slice();
     evidence.splice(position,0,{ rule: "test.proof.step." + i, tokenIndices: sign.consumedTokenIndices });
     return { ...sign, evidence };
+  }
+  // The terminal extends the final member itself. Its current evidence
+  // must survive on that private owner as well as on the outer phrase.
+  const retained: ForestDeductions<HpsgClauseContext> = new Map();
+  const pairs = [[alternative(left, 1, 0), alternative(right, 2, 0)],
+    [alternative(left, 3, 0), alternative(right, 4, 0)]];
+  for (const pass of [0, 1, 0]) {
+    const terms = pairs[pass];
+    const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+    for (let index = 0; index < terms.length; index++) {
+      const event = { kind: "lexical" as const, index };
+      orders.set(terms[index], { first: event, created: event });
+    }
+    const forest = constraintForest(context, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      terms, tokens.length, () => 0, orders, true, undefined, undefined, undefined, undefined, retained);
+    forest.all();
+    expect(forest.output).toHaveLength(1);
+    const output = forest.output[0], body = output.synsem.cont.utterance!;
+    const owner = memberSigns.get(body.members[body.members.length - 1])!;
+    for (const result of [output, owner]) {
+      expect(result.evidence.filter(x => x.rule.startsWith("test.proof.step.")))
+        .toEqual(terms.map(x => x.evidence[0]));
+    }
   }
   for (const position of [1,0]) {
     for (const width of [1,2,4,8,16,32]) {

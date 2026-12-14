@@ -92,3 +92,15 @@ it("keeps an independently signed site marker on the local application", () => {
     ["wound", "after", undefined], ["scalp", "before", undefined], ["arm", undefined, ["HS"]]
   ]);
 });
+
+it("keeps each signed Site governor on its own option through canonical and wire output", () => {
+  const source = "Apply to the wound after use or apply to the scalp before use or apply to the arm at bedtime; Do not swallow";
+  for (const { members } of choices(source)) {
+    expect(members.map(m => [m.target?.text, m.schedule?.recurrence?.activityTiming?.[0].relation,
+      m.schedule?.recurrence?.anchors, m.syntax?.instructionGraph?.connectorSpans])).toEqual([
+      ["wound", "after", undefined, [{ start: 6, end: 8, text: "to" }]],
+      ["scalp", "before", undefined, [{ start: 38, end: 40, text: "to" }]],
+      ["arm", undefined, ["HS"], [{ start: 71, end: 73, text: "to" }]]
+    ]);
+  }
+});

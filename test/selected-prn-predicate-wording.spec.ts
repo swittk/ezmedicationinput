@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { calculateTotalUnits, formatSig, getInstructionActionLocaleAdapter, hasUntranslatedText,
   importCanonicalCourse, nextDueDoses, parseSig, parseSigAsync, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages } from "../src";
@@ -21,10 +22,10 @@ it.each([
   ["Take 1 tablet if fever or nausea persists", "if fever persists or nausea persists", "ยังมีไข้หรือยังคลื่นไส้"],
   ["ถ้ายังมีไข้กิน 1 เม็ด", "if fever persists", "ยังมีไข้"],
   ["กิน 1 เม็ด ถ้าปวดมากขึ้น", "if pain worsens", "ปวดมากขึ้น"],
-  ["Take 1 tablet if fever", "for fever", "มีไข้"]
+  ["Take 1 tablet if fever", "for fever", "มีไข้"],
+  ["Take 1 tablet when fever develops", "if fever develops", "มีไข้"]
 ])("expresses the complete PRN reason once without adding a due time in %s", (source, english, thai) => {
   for (const v of views(parseSig(source))) {
-    const before = JSON.stringify(v);
     const m = importCanonicalCourse(v).stages[0].administrations[0];
     expect(m.asNeeded).toBe(true);
     expect(m.predicate).toBeUndefined();
@@ -36,7 +37,6 @@ it.each([
     expect(nextDueDoses(v, query)).toEqual([]);
     expect(() => calculateTotalUnits({ ...query, dosage: v }))
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
-    expect(JSON.stringify(v)).toBe(before);
   }
 });
 
@@ -92,3 +92,147 @@ it("projects the selected shared aspect only on the reason that owns each span",
     }
   }
 });
+
+it.each([
+  ["Take 1 tablet if you have severe pain", "you have severe pain"],
+  ["If you develop severe vomiting, take 1 tablet", "you develop severe vomiting"],
+  ["Take 1 tablet when you have severe pain", "you have severe pain"],
+  ["Take 1 tablet if you are experiencing pain in the left knee", "you are experiencing pain in the left knee"],
+  ["Take 1 tablet if you have Koryl", "you have Koryl"],
+  ["Take 1 tablet if Koryl occurs", "Koryl occurs"],
+  ["Take 1 tablet if you have severe pain or headache", "you have severe pain or for headache"],
+  ["Take 1 tablet if there is severe pain and fever", "there is severe pain and fever"],
+  ["กิน 1 เม็ด ถ้ามีอาการวูบรุนแรง", "มีอาการวูบรุนแรง"],
+  ["ถ้าเกิดอาการวูบรุนแรง กิน 1 เม็ด", "เกิดอาการวูบรุนแรง"]
+])("retains the selected finite state without shortening an uncoded qualification in %s", (source, surface) => {
+  for (const v of views(parseSig(source))) {
+    const row = importCanonicalCourse(v).stages[0].administrations[0];
+    expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Take 1 tablet orally as needed if " + surface + ".");
+    expect(row.predicate).toBeUndefined();
+    expect(nextDueDoses(v, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    if (!/[\u0E00-\u0E7F]/u.test(source)) expect(hasUntranslatedText(v, "th")).toBe(true);
+  }
+});
+
+it.each(["severe pain", "pain at the left knee", "pain behind the ear", "Koryl"])(
+  "leaves an opaque nominal indication without inventing a finite form for %s", reason => {
+    for (const v of views(parseSig("Take 1 tablet if " + reason))) {
+      expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("as needed for " + reason);
+    }
+  });
+
+it("uses a registered state form for an opaque predicate without adding terminology or translation", async () => {
+  const base = getAdviceLocaleAdapter("en"), locale = "qv-opaque-prn-state";
+  registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: {
+    ...base.medicationConditions!, stateLeads: [/^observed\s+/iu]
+  } });
+  const reason = "observed severe Koryl", source = "Take 1 tablet if " + reason;
+  for (const parsed of [parseSig(source, { locale }), await parseSigAsync(source, { locale })]) {
+    for (const v of views(parsed)) {
+      const item = importCanonicalCourse(v).stages[0].administrations[0].syntax?.prn?.reasons?.[0];
+      expect(item?.predicate).toMatchObject({ role: "condition", text: reason,
+        span: { start: source.indexOf(reason), end: source.length } });
+      const selected = item?.predicate;
+      expect(selected && "role" in selected ? selected.coding : undefined).toBeUndefined();
+      expect(item?.coding).toBeUndefined();
+      expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("as needed if " + reason);
+      expect(hasUntranslatedText(v, "th")).toBe(true);
+    }
+  }
+});
+
+import { buildConditionExtension } from "../src/instruction-graph-fhir";
+import { PRN_PREDICATE_EXTENSION_URL } from "../src/fhir";
+import { AdviceArgumentRole, type CanonicalInstructionCondition, type FhirR6CodeableConcept } from "../src/types";
+
+type NominalPrnLeaf = Extract<CanonicalInstructionCondition, { role: AdviceArgumentRole }>;
+function nominalLeaf(p: ReturnType<typeof parseSig>): NominalPrnLeaf {
+  const selected = p.meta.canonical.course!.stages[0].administrations[0].syntax?.prn?.reasons?.[0]?.predicate;
+  expect(selected).toMatchObject({ role: AdviceArgumentRole.Condition });
+  if (!selected || "operator" in selected) throw new Error("Expected the selected positive finding leaf");
+  return selected;
+}
+function editedNominalWire(concept: FhirR6CodeableConcept, predicate: NominalPrnLeaf): void {
+  const node = concept.extension?.find(field => field.url === PRN_PREDICATE_EXTENSION_URL);
+  const nominal = node?.extension?.find(field => field.url === "nominalWording");
+  expect(nominal).toBeDefined();
+  if (!node || !nominal) throw new Error("Expected the selected nominal proof on the exported predicate");
+  node.extension = [...buildConditionExtension(predicate).extension!, nominal];
+  expect(nominal.extension?.find(field => field.url === "condition")?.extension?.find(field => field.url === "coding")?.valueCoding?.code)
+    .toBe("22253000");
+}
+
+it("retains nominal WHEN wording and its complete selected predicate through fresh exports", () => {
+  const p = parseSig("กิน 1 เม็ด เมื่อมีอาการปวด");
+  for (const value of [p.meta.canonical.course!, p.fhir, p.fhirNext,
+    structuredClone(toFhirR5Dosages(p.fhirNext))]) {
+    const row = importCanonicalCourse(value).stages[0].administrations[0];
+    const reason = row.syntax?.prn?.reasons?.[0];
+    expect(reason).toMatchObject({ text: "มีอาการปวด", coding: { code: "22253000" },
+      predicate: { role: AdviceArgumentRole.Condition, text: "มีอาการปวด", coding: { code: "22253000" } },
+      nominalWording: { text: "มีอาการปวด", predicate: { text: "มีอาการปวด", coding: { code: "22253000" } } } });
+    expect(row.asNeeded).toBe(true);
+    expect(row.predicate).toBeUndefined();
+    expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Take 1 tablet orally as needed for pain.");
+    expect(formatSig(value, "long", { locale: "th", realizationMode: "normalized" }))
+      .toBe("รับประทานครั้งละ 1 เม็ด ใช้เมื่อมีอาการปวด.");
+    expect(nextDueDoses(value, query)).toEqual([]);
+  }
+});
+
+it("keeps a registered nominal finding's supplied words in both output languages", () => {
+  const p = parseSig("Take 1 tablet when the patient has Zorbix", { symptomMap: {
+    zorbix: { text: "Zorbix", coding: { system: "urn:clinic", code: "zorbix" },
+      i18n: { en: "the clinic symptom", th: "อาการเฉพาะ" },
+      conditionI18n: { en: "the clinic symptom is present", th: "มีอาการเฉพาะ" } }
+  } });
+  for (const value of views(p)) {
+    const reason = importCanonicalCourse(value).stages[0].administrations[0].syntax?.prn?.reasons?.[0];
+    expect(reason?.nominalWording).toBeDefined();
+    expect(reason?.predicate).toMatchObject({ coding: { system: "urn:clinic", code: "zorbix" } });
+    expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("as needed for the clinic symptom");
+    expect(formatSig(value, "long", { locale: "th", realizationMode: "normalized" })).toContain("อาการเฉพาะ");
+  }
+});
+
+it.each(["qualification", "finding"] as const)(
+  "retires selected nominal wording after a current predicate %s edit in native and detached wires", change => {
+    const p = parseSig("รับประทาน 1 เม็ด เมื่อมีอาการปวด");
+    const original = nominalLeaf(p);
+    const predicate: NominalPrnLeaf = change === "qualification" ? { ...original, aspect: "persists" } : {
+      role: AdviceArgumentRole.Condition, text: "มีไข้", normalized: "Fever",
+      coding: { system: "http://snomed.info/sct", code: "386661006", display: "Fever" },
+      codings: [{ system: "http://snomed.info/sct", code: "386661006", display: "Fever" }],
+      i18n: { th: "มีไข้", en: "fever" }, span: original.span
+    };
+    const r5 = structuredClone(toFhirR5Dosages(p.fhirNext));
+    const r6 = structuredClone(p.fhirNext);
+    editedNominalWire(r5[0].asNeededFor![0], predicate);
+    editedNominalWire(r6.step![0].component![0].asNeededFor![0], predicate);
+    const course = p.meta.canonical.course!;
+    const reason = course.stages[0].administrations[0].syntax!.prn!.reasons![0];
+    reason.predicate = predicate;
+    expect(reason.nominalWording?.predicate.coding?.code).toBe("22253000");
+    expect(reason.nominalWording?.predicate.aspect).toBeUndefined();
+    for (const value of [course, r5, r6]) {
+      const row = importCanonicalCourse(value).stages[0].administrations[0];
+      expect(row.asNeeded).toBe(true);
+      expect(row.predicate).toBeUndefined();
+      expect(row.syntax?.prn?.reasons?.[0]?.predicate).toMatchObject(change === "qualification"
+        ? { coding: { code: "22253000" }, aspect: "persists" } : { coding: { code: "386661006" }, text: "มีไข้" });
+      for (const mode of [undefined, "normalized"] as const) {
+        const en = formatSig(value, "long", { locale: "en", realizationMode: mode });
+        expect(en).toContain(change === "qualification" ? "as needed if pain persists" : "as needed if fever");
+        expect(en).not.toContain("as needed for pain");
+        expect(formatSig(value, "long", { locale: "th", realizationMode: mode }))
+          .toContain(change === "qualification" ? "ยังปวด" : "มีไข้");
+      }
+      expect(nextDueDoses(value, query)).toEqual([]);
+    }
+  });

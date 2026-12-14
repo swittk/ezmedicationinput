@@ -40,8 +40,9 @@ describe("HPSG structural equality hygiene", () => {
           admission: "exhaustive" as const,
           id: "test.restricted-amount",
           // An ordinary posting has a consumer only when it can seed
-          // the chart. Both variants still use the same forest relation.
-          daughterKeys: [{ left() { subscriptions++; return true; } }],
+          // the chart. Only that posting visits the incompatible high
+          // daughter. A compiled named call checks the surviving one.
+          daughterKeys: [{ left(sign) { if (sign === high) subscriptions++; return true; } }],
           daughterRelation() {
             factories++;
             return [{

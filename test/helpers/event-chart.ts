@@ -8,7 +8,7 @@ import type { HpsgClauseContext } from "../../src/hpsg/rule-context";
 
 /** Exercise the same lexical and phrase rules as the main chart, with explicit
  * token availability. This test probe never installs a source ownership map. */
-export function eventChart(
+export function eventContext(
   tokens: readonly LexToken[], consumed?: ReadonlySet<number>, options?: ParseOptions, source?: string
 ) {
   const text = source ?? tokens.reduce((input, token) =>
@@ -20,6 +20,13 @@ export function eventChart(
     dateSpans: [], clinicalCache: {},
     deps: { sourceText: (start: number, end: number) => text.slice(start, end) } as HpsgClauseContext["deps"]
   };
+  return context;
+}
+
+export function eventChart(
+  tokens: readonly LexToken[], consumed?: ReadonlySet<number>, options?: ParseOptions, source?: string
+) {
+  const context = eventContext(tokens, consumed, options, source);
   return parseHpsgChart(context, {
     lexicalRules: [eventConstituentLexicalRule()], phraseRules: [EVENT_CONSTITUENT_PHRASE_RULE]
   });

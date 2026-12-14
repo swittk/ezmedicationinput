@@ -47,6 +47,30 @@ it.each([repeat + "when needed for 1 week", thai + "เมื่อจำเป�
   }
 });
 
+it.each([
+  ["at bedtime", "or", "disjunction"], ["before breakfast", "and", "conjunction"]
+])("keeps a course with the indicated Event %s before %s", (event, marker, coordination) => {
+  const source = start + "repeat 2 tablets " + event + " if needed for 2 days " + marker + " wash hands";
+  for (const dosage of views(source)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const row = stages[0].administrations[0], graph = row.syntax?.instructionGraph;
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(row.unresolvedFollowUpDose).toBe(true);
+    expect(graph?.actions[0].args).toMatchObject([
+      { role: "amount" }, { role: "time" }, { role: "duration", quantity: { value: 2, unit: "d" } }
+    ]);
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: { conceptId: "needed" }
+    });
+    expect(graph?.connectorSpans).toMatchObject([{ coordination,
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
 it("retains both endpoints of the selected course", () => {
   for (const dosage of views(repeat + "if needed for 2 to 4 days")) {
     const row = importCanonicalCourse(dosage).stages[0].administrations[0];

@@ -1,3 +1,4 @@
+import { evidenceLength } from "./evidence-history";
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
 import { bindTreatmentSiteDaughters, scopeSelectedSite } from "./action-scope";
@@ -296,7 +297,7 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
   const mark = connector ? 1 : 0;
   const proofs = 1 + mark + Number(a.measured && !!b.scheduled);
   if (existing.score !== left.score + right.score + 1 + mark + (connector?.score ?? 0) ||
-      existing.evidence.length !== left.evidence.length + right.evidence.length + proofs + (connector?.evidence.length ?? 0) ||
+      evidenceLength(existing) !== evidenceLength(left) + evidenceLength(right) + proofs + (connector ? evidenceLength(connector) : 0) ||
       a.firstMarker !== run.firstMarker || b.lastMarker !== run.lastMarker ||
       (!a.tail && !a.measured && !b.scheduled && !b.siteOwner && b.tail !== run.tail) ||
       b.warning !== run.warning) return false;
@@ -839,21 +840,27 @@ function guardedPair(table: SelectedProcedureRuns, left: HpsgSign, right: HpsgSi
       b && marker.sourceRange.start !== right.tokens[0].sourceStart) return false;
   const markers = table.markers ??= new Map();
   let operands = markers.get(marker);
+  if (!mother && !operands) table.accept?.observeLive?.(() => markers.get(marker));
   if (!operands) {
     if (!mother) return false;
     markers.set(marker, operands = new GuardOperands());
   }
   const first = operands.get(left);
-  if (!first || !mother && !first.next) return false;
+  if (!first) return false;
+  if (!mother && !first.next) {
+    table.accept?.observeLive?.(() => first.next);
+    return false;
+  }
   const second = operands.get(right);
   if (!second) return false;
   if (mother) {
     (first.next ??= new Map()).set(second, mother);
     return false;
   }
+  table.accept?.observeLive?.(() => first.next?.get(second));
   const sign = first.next!.get(second);
   return !!sign && sign.score === left.score + right.score + 1 &&
-    sign.evidence.length === left.evidence.length + right.evidence.length + 1 &&
+    evidenceLength(sign) === evidenceLength(left) + evidenceLength(right) + 1 &&
     sign.consumedTokenIndices.length === left.consumedTokenIndices.length + right.consumedTokenIndices.length;
 }
 
@@ -886,7 +893,7 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
   // or multiple markers on the same side need ordinary unification.
   let first: HpsgSign | undefined, last: HpsgSign | undefined;
   let start = sign.span.start, end = sign.span.end;
-  let score = sign.score, evidence = sign.evidence.length;
+  let score = sign.score, evidence = evidenceLength(sign);
   for (let i = 0; i < count; i++) {
     const marker = markers && i < markers.length ? markers[i] : cont.coordinationMarker!;
     const link = links.get(marker);
@@ -899,12 +906,12 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
       end = link.span.start;
     } else return;
     score -= link.score + 1;
-    evidence -= link.evidence.length + 1;
+    evidence -= evidenceLength(link) + 1;
   }
   const bare = { ...sign.synsem, cont: { ...cont, coordinationMarker: undefined, instructionRelationMarkers: undefined } };
   search: for (const other of list) {
     if (other.span.start !== start || other.span.end !== end ||
-        other.score !== score || other.evidence.length !== evidence) continue;
+        other.score !== score || evidenceLength(other) !== evidence) continue;
     const match = other.synsem, prior = match.cont.eventSelections;
     if (head.dose && (head.dose !== match.head.dose || head.schedule !== match.head.schedule ||
         action !== match.valence.instructionActions![0])) continue;
@@ -961,27 +968,41 @@ function recordParts(table: SelectedProcedureRuns, sign: HpsgSign, a: SelectedRu
 
 export function admittedSelectedProcedure(table: SelectedProcedureRuns,
   left: HpsgSign, right: HpsgSign): boolean {
+  if (left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed)
+    table.accept?.observeLive?.(() => table.markers);
   if (table.markers && left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed &&
       guardedPair(table, left, right)) return true;
+  const observe = table.accept?.observeLive;
+  observe?.(() => table.selected.get(left));
   const a = table.selected.get(left);
-  if (!a?.prefix.next) return false;
+  if (!a) return false;
+  if (!a.prefix.next) {
+    observe?.(() => a.prefix.next);
+    return false;
+  }
+  observe?.(() => table.selected.get(right));
   const b = table.selected.get(right);
   let prefix = a.prefix;
   // An unknown right daughter can still be the last indivisible sign.
   if (b) {
     for (const part of b.parts) {
+      const parent = prefix;
+      observe?.(() => parent.next?.get(part));
       const next = prefix.next?.get(part);
       if (!next) return false;
       prefix = next;
     }
   } else {
+    const parent = prefix;
+    observe?.(() => parent.next?.get(right));
     const next = prefix.next?.get(right);
     if (!next) return false;
     prefix = next;
   }
+  observe?.(() => prefix.witness);
   const sign = prefix.witness;
   if (!sign || sign.score !== left.score + right.score + 1 ||
-      sign.evidence.length !== left.evidence.length + right.evidence.length + 1) return false;
+      evidenceLength(sign) !== evidenceLength(left) + evidenceLength(right) + 1) return false;
   // An endpoint recorded through its complement can have the same
   // argument sequence as the marked head. Keep both typed mothers.
   if (table.terminalSites && (left.type === "connector-sign" || right.type === "connector-sign") &&

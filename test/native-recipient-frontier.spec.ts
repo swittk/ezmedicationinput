@@ -20,9 +20,13 @@ it("keeps the preparation outside the two branches of an authored recipient choi
     expect(wound.choice?.branchId).not.toBe(scalp.choice?.branchId);
     expect(wound.amounts?.[0].quantity?.value).toBe(2);
     expect(scalp.amounts?.[0].quantity?.value).toBeUndefined();
+    expect(scalp.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+    expect(wound.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
     expect(result.longText).toContain("after use to the scalp");
     expect(result.longText).toContain("after use to the wound");
   }
   expect(parsed.fhir.map(row => row.site?.text)).toEqual(["palm", "scalp", "wound"]);
   expect(parsed.fhir[2].doseAndRate?.[0].doseQuantity?.value).toBe(2);
+  expect(parsed.fhir[1].timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+  expect(parsed.fhir[2].timing?.repeat?.when).toEqual(["MORN", "EVE"]);
 }, 60000);

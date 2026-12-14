@@ -304,6 +304,7 @@ it("uses the earliest compatible neighbor before production order when member ow
   const make = (target: HpsgSign, result: HpsgSign): Rule => ({
     admission: "join",
     id: "test.bound-" + amount(target),
+    daughterPorts: () => ({ left: s => s, right: s => s }),
     daughterRelation: () => ({ left: amount, right: amount,
       admits: (a, b) => a === 1 && b === amount(target) }),
     combine(_, a, b) {

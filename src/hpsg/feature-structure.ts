@@ -1,3 +1,4 @@
+import { guardNominalCount, withoutGuardNominals } from "./guard-support";
 import type { AdviceArgument, AdviceFrame } from "../types";
 import type { HpsgEventSyntax, HpsgEventSelection, HpsgEventHead, HpsgEventComplement, HpsgEventNominal } from "./event-constituents";
 import type { EventOffsetQuantity } from "./event-lexicon";
@@ -739,7 +740,7 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
   });
   const contCopy = Object.assign({}, synsem.cont, {
     utterance: undefined, condition: undefined, scopedAdministrations: undefined,
-    guard: synsem.cont.guard ? Object.assign({}, synsem.cont.guard, { nominalComplements: undefined }) : undefined,
+    guard: synsem.cont.guard ? Object.assign(withoutGuardNominals(synsem.cont.guard), { nominalComplements: undefined }) : undefined,
     eventSyntax: undefined, eventSelections: undefined,
     instructionRelations: undefined, instructionRelationMarkers: undefined, administrationTechnique: undefined
   });
@@ -824,9 +825,9 @@ function selectedSynsemFeatures(synsem: HpsgSynsem): HpsgFeatureNode["features"]
     selectedFeatures.VALENCE = valence;
   }
   const contFeatures: HpsgFeatureNode["features"] = Object.assign({}, content.features);
-  if (synsem.cont.guard?.nominalComplements?.length) {
+  if (guardNominalCount(synsem.cont.guard)) {
     contFeatures.GUARD = featureNode("guard-feature", {
-      NOMINAL_COMPLEMENTS: guardNominalComplementsFeature(synsem.cont.guard.nominalComplements)
+      NOMINAL_COMPLEMENTS: guardNominalComplementsFeature(synsem.cont.guard!.nominalComplements!)
     });
   }
   if (synsem.cont.utterance)
@@ -886,7 +887,7 @@ function synsemSharing(synsem: HpsgSynsem): "shape" | "selected" | "selected-ful
       synsem.cont.instructionRelations?.length ||
       synsem.cont.instructionRelationMarkers?.length ||
       synsem.cont.administrationTechnique ||
-      synsem.cont.guard?.nominalComplements?.length) return "selected";
+      guardNominalCount(synsem.cont.guard)) return "selected";
   if (synsem.head.method?.actionOwner || synsem.valence.instructionCondition ||
       synsem.valence.instructionConditionAntecedents?.length ||
       synsem.valence.instructionWithholding?.length || synsem.cont.condition?.predicateDaughter ||

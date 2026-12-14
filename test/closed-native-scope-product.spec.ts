@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig } from "../src";
+import { AdviceArgumentRole, importCanonicalCourse, parseSig, type AdviceFrame, type CanonicalInstructionGraph } from "../src";
 
 it.each([
   ["en", "Shake the bottle before use then wash the hands then wipe the skin", " then ", "use", "the hands", "the skin"],
@@ -10,8 +10,11 @@ it.each([
     expect(result.meta.leftoverText).toBeFalsy();
     for (const source of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
       const course = importCanonicalCourse(JSON.parse(JSON.stringify(source)));
-      const graphs = course.stages.flatMap(s => s.administrations.flatMap(a =>
-        a.syntax?.instructionGraph ? [a.syntax.instructionGraph] : []));
+      const graphs: CanonicalInstructionGraph[] = [];
+      for (const stage of course.stages) for (const administration of stage.administrations) {
+        const graph = administration.syntax?.instructionGraph;
+        if (graph) graphs.push(graph);
+      }
       expect(graphs).toHaveLength(4);
       for (const graph of graphs) {
         const actions = graph.actions;
@@ -32,12 +35,14 @@ it("keeps the authored configured Site through each independently selected membe
   const result = parseSig([step, step, step, step].join(" then ") + ".", {
     locale: "en",
     instructionConceptMap: {
-      hands: { role: "site", code: "custom-hand-site", display: "Configured hand site" }
+      hands: { role: AdviceArgumentRole.Site, code: "custom-hand-site", display: "Configured hand site" }
     }
   });
   for (const source of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
     const course = importCanonicalCourse(JSON.parse(JSON.stringify(source)));
-    const actions = course.stages.flatMap(s => s.administrations.flatMap(a => a.syntax?.instructionGraph?.actions ?? []));
+    const actions: AdviceFrame[] = [];
+    for (const stage of course.stages) for (const administration of stage.administrations)
+      for (const action of administration.syntax?.instructionGraph?.actions ?? []) actions.push(action);
     const washes = actions.filter(a => a.predicate.lemma === "wash");
     expect(washes).toHaveLength(4);
     for (const wash of washes) {

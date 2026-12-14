@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FhirPeriodUnit, formatSig, hasUntranslatedText, importCanonicalCourse, withPrimitiveTranslation } from "../src";
+import { FhirPeriodUnit, formatSig, hasUntranslatedText, importCanonicalCourse, parseSig, withPrimitiveTranslation } from "../src";
 
 import type { FhirR6DosageInstruction } from "../src";
 
@@ -40,7 +40,26 @@ describe("FULL6288888445 supplied clinical language", () => {
       expect(formatSig(native, "long", en)).toContain(english);
       if (translated) expect(formatSig(native, "long", th)).toContain(thai);
     }
-    expect(hasUntranslatedText({ step: [{ component: [{ ...daily(), text: "One tablet daily at 08:00" }] }] }, "th")).toBe(false);
+    // A literal component has no agreement marker. Its text remains an
+    // independent translation obligation even if it sounds like a summary.
+    const text = "One tablet daily at 08:00";
+    const supplied = { step: [{ component: [{ ...daily(), text }] }] };
+    for (const input of [fresh(supplied), importCanonicalCourse(fresh(supplied))]) {
+      expect(formatSig(input, "long", th)).toContain(text);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(formatSig(input, "long", en)).toContain(text);
+    }
+    const generated = parseSig(text, { locale: "en" });
+    for (const input of [fresh(generated.fhir), fresh(generated.fhirNext), generated.meta.canonical.course!]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] });
+      const label = formatSig(input, "long", th);
+      expect(label).toContain("1 เม็ด");
+      expect(label).toContain("08:00");
+      expect(label).not.toContain(text);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
   });
 
   it("B13 audits the rescue-dose note without altering the four-administration cap", () => {

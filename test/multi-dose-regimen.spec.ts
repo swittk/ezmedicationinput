@@ -2579,17 +2579,41 @@ describe("round52 independent preparation and explicit accompaniment owners", ()
     const graph: CanonicalInstructionGraph = {
       actions: parseInstructionActions("Measure 100 mL"), sourceText: "Measure 100 mL", sourceLocale: "en"
     };
-    const row: FhirDosage = JSON.parse(JSON.stringify(parseSig("Measure 100 mL").fhir[0]));
+    const parsed = parseSig("Measure 100 mL");
+    const row: FhirDosage = JSON.parse(JSON.stringify(parsed.fhir[0]));
     row.doseAndRate![0].doseQuantity!.value = 150;
     row.extension = [...(row.extension ?? []).filter(item => item.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL),
       buildInstructionGraphExtension(graph)!];
+    const unbound: FhirDosage = JSON.parse(JSON.stringify(row));
+    for (const input of [[unbound], toDosageDetails([unbound])]) {
+      const current = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(current.amounts?.[0].quantity?.value).toBe(150);
+      expect(current.syntax?.instructionGraph?.primaryOwnership).toBeUndefined();
+      expect(current.syntax?.instructionGraph?.actions[0].args[0].quantity?.value).toBe(100);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("150 mL");
+      expect(text).toContain("Measure 100 mL");
+    }
+    // The independent wire caller explicitly assigns the preparation Amount.
+    // Neither the sole action nor its span supplies this relationship.
+    expect(graph.actions[0].args[0].role).toBe(AdviceArgumentRole.Amount);
+    graph.primaryOwnership = { dose: { actionIndex: 0, argumentIndex: 0, preparation: "amount" } };
+    row.extension = [...(row.extension ?? []).filter(item => item.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL),
+      buildInstructionGraphExtension(graph)!];
     const saved = JSON.stringify(row), graphSaved = JSON.stringify(graph);
-    for (const input of [[row], toDosageDetails([row])])
+    const r6 = toDosageDetails([row]);
+    for (const input of [[row], r6, toFhirR5Dosages(r6)])
       for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const current = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(current.amounts?.[0].quantity?.value).toBe(150);
+        expect(current.syntax?.instructionGraph?.primaryOwnership?.dose).toEqual(graph.primaryOwnership.dose);
         const text = formatSig(input, "long", { locale: "en", realizationMode });
+        const th = formatSig(input, "long", { locale: "th", realizationMode });
         expect(text.match(/150 mL/gu)).toHaveLength(1);
         expect(text).not.toContain("100 mL");
-        expect(text).toContain("Measure");
+        expect(text).toContain("Measure 150 mL");
+        expect(th).toContain("ตวง 150 มิลลิลิตร");
+        expect(th).not.toContain("100");
       }
     expect(JSON.stringify(row)).toBe(saved);
     expect(JSON.stringify(graph)).toBe(graphSaved);
@@ -3559,28 +3583,73 @@ describe("round60 typed meaning and interchange ownership", () => {
     expect(realizeInstructionAction(control, "en")).toBe("Mix with water at 08:00:00");
   });
 
-  it("gives the explicit administration span precedence over equal preparation amounts", () => {
+  it("gives the explicit administration span precedence over equal preparation amounts", async () => {
     const source = "Measure 5 mL of water; then drink 5 mL slowly";
     const actions = parseInstructionActions(source);
     expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, conceptId: "slowly",
         coding: expect.objectContaining({ code: "419443000" }), i18n: expect.objectContaining({ th: "ช้าๆ" }) }));
-    const clause = { kind: "administration" as const, dose: { value: 5, unit: "mL" },
+    const amountAt = (actionIndex: number) => {
+      const amounts = actions[actionIndex].args.filter(arg => arg.role === AdviceArgumentRole.Amount);
+      expect(amounts).toHaveLength(1);
+      return { actionIndex, argumentIndex: actions[actionIndex].args.indexOf(amounts[0]) };
+    };
+    const unbound: CanonicalInstructionGraph = {
+      sourceText: source, actions, primaryAdministrationSpan: actions[1].span
+    };
+    const clause = { kind: "administration" as const,
+      rawText: source, raw: { text: source, start: 0, end: source.length },
+      leftovers: [], evidence: [], confidence: 1, dose: { value: 5, unit: "mL" },
       schedule: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day },
-      instructionGraph: { sourceText: source, actions, primaryAdministrationSpan: actions[1].span } };
-    return import("../src/instruction-graph").then(({ instructionGraphRichPrimaryAction }) => {
-      expect(instructionGraphRichPrimaryAction(clause)?.predicate.lemma).toBe("drink");
-      for (const locale of ["en", "th"]) {
-        const text = formatSig(courseFromAdministrations([administrationFromClause(clause)], source),
-          "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(locale === "en" ? "slowly" : "ช้าๆ");
-        expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
+      instructionGraph: { ...unbound, primaryOwnership: {
+        administrationActionIndex: 1, dose: amountAt(1)
+      } } };
+    const { instructionGraphRichPrimaryAction } = await import("../src/instruction-graph");
+    const independent = { ...clause, instructionGraph: unbound };
+    expect(instructionGraphRichPrimaryAction(independent)).toBeUndefined();
+    const independentCourse = courseFromAdministrations([administrationFromClause(independent)], source);
+    for (const input of [independentCourse, courseToR5(independentCourse), courseToR6(independentCourse)]) {
+      const a = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(a.amounts?.[0].quantity?.value).toBe(5);
+      expect(a.syntax?.instructionGraph?.primaryOwnership).toBeUndefined();
+      for (const action of a.syntax!.instructionGraph!.actions) {
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(5);
       }
-      const { primaryAdministrationSpan, ...spanlessGraph } = fresh(clause.instructionGraph);
-      const spanless = { ...clause, instructionGraph: spanlessGraph };
-      expect(instructionGraphRichPrimaryAction(spanless)?.predicate.lemma).toBe("measure");
-      const mismatched = fresh(spanless); mismatched.dose.value = 7;
-      expect(instructionGraphRichPrimaryAction(mismatched)).toBeUndefined();
-    });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toContain("Measure 5 mL of water");
+      expect(en).toContain("Drink 5 mL slowly");
+    }
+    expect(instructionGraphRichPrimaryAction(clause)?.predicate.lemma).toBe("drink");
+    for (const locale of ["en", "th"]) {
+      const text = formatSig(courseFromAdministrations([administrationFromClause(clause)], source),
+        "long", { locale, realizationMode: "normalized" });
+      expect(text).toContain(locale === "en" ? "slowly" : "ช้าๆ");
+      expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
+    }
+    const { primaryAdministrationSpan, ...spanlessGraph } = unbound;
+    const spanless = { ...clause, instructionGraph: { ...spanlessGraph,
+      primaryOwnership: { dose: { ...amountAt(0), preparation: "amount" as const } } } };
+    expect(instructionGraphRichPrimaryAction(spanless)?.predicate.lemma).toBe("measure");
+    const mismatched = { ...clause, dose: { value: 7, unit: "mL" }, instructionGraph: spanlessGraph };
+    expect(instructionGraphRichPrimaryAction(mismatched)).toBeUndefined();
+    for (const quantity of [5, 7]) {
+      const current = { ...clause, dose: { value: quantity, unit: "mL" } };
+      const course = courseFromAdministrations([administrationFromClause(current)], source);
+      const rows = courseToR5(course), r6 = toDosageDetails(rows);
+      for (const input of [course, rows, r6, toFhirR5Dosages(r6)]) {
+        const a = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(a.amounts?.[0].quantity?.value).toBe(quantity);
+        expect(a.syntax?.instructionGraph?.primaryOwnership?.dose).toEqual(clause.instructionGraph.primaryOwnership.dose);
+        for (const locale of ["en", "th"]) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" })
+            .split(locale === "en" ? "; original directions: " : "; ข้อความเดิม: ")[0];
+          expect(text).toContain(locale === "en" ? "Measure 5 mL of water" : "ตวงน้ำ 5 มิลลิลิตร");
+          expect(text).toContain(locale === "en" ? "Drink " + quantity + " mL slowly" : "ดื่ม " + quantity + " มิลลิลิตรช้าๆ");
+          expect(text).not.toContain(locale === "en" ? "Use " : "ใช้");
+        }
+        expect(calculateTotalUnits({ dosage: input, orderedAt: "2026-01-01T00:00:00Z",
+          from: "2026-01-01T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(quantity);
+      }
+    }
   });
 
   it.each(["r5", "r6"] as const)("keeps source-only directions and disabled PRN through fresh %s import", kind => {

@@ -378,6 +378,100 @@ export function timingCodeMeaning(coding: { system?: string; code?: string } | u
   return coding?.code;
 }
 
+export interface DerivedTimingCode {
+  derivedTimingCode: string;
+  derivedTimingRepeat: string;
+}
+type NumericCadence = Pick<CanonicalRecurrence, "frequency" | "frequencyMax" | "period" | "periodMax"> & { periodUnit?: string };
+type CadenceConcept = NonNullable<import("./canonical/course").CanonicalTiming["code"]>;
+
+/** The exact code Element has a separate baseline from the five numeric
+ * cadence fields. Dose, safety and unrelated timing edits cannot own it. */
+export function timingCodeFingerprint(code: CadenceConcept | undefined): string | undefined {
+  if (!code || code.coding?.length !== 1 ||
+      Object.keys(code).some(key => key !== "coding" && key !== "text")) return undefined;
+  const coding = code.coding[0];
+  if (Object.keys(coding).some(key => key !== "code" && key !== "system")) return undefined;
+  const daily = coding.code === undefined ? undefined : TIMING_CODE_DAILY_FREQUENCIES[coding.code];
+  const selected = daily === undefined ? undefined : timingCodeForDailyFrequency(daily);
+  if (!selected || coding.code !== selected || coding.system !== FHIR_GTS_TIMING_SYSTEM ||
+      code.text !== undefined && code.text !== selected) return undefined;
+  // The accepted proof has eight identities: four stock codes, with or
+  // without the same text. Keep their existing primitive baseline bytes.
+  const text = code.text === undefined ? "null" : '"' + selected + '"';
+  return 'cadence-code-v1:[' + text + ',"' + FHIR_GTS_TIMING_SYSTEM + '","' + selected + '"]';
+}
+export function numericCadenceFingerprint(repeat: NumericCadence | undefined): string | undefined {
+  // Only these four exact daily recurrences can be selected derivations.
+  // Any other current recurrence is a nonmatch for the retained baseline.
+  if (!repeat || repeat.period !== 1 || repeat.periodUnit !== "d" ||
+      repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
+      repeat.frequency === undefined || !timingCodeForDailyFrequency(repeat.frequency)) return undefined;
+  return 'cadence-repeat-v1:["number:' + repeat.frequency +
+    '","undefined","number:1","undefined","string:d"]';
+}
+
+/** Read only the exact primitive proof forms that the selected producer
+ * can emit. An unsupported or incoherent baseline cannot license deletion. */
+export function validDerivedTimingCode(proof: Partial<DerivedTimingCode> | undefined): proof is DerivedTimingCode {
+  if (!proof?.derivedTimingCode || !proof.derivedTimingRepeat) return false;
+  for (const code of Object.keys(TIMING_CODE_DAILY_FREQUENCIES)) {
+    const frequency = TIMING_CODE_DAILY_FREQUENCIES[code];
+    if (timingCodeForDailyFrequency(frequency) !== code ||
+        numericCadenceFingerprint({ frequency, period: 1, periodUnit: "d" }) !== proof.derivedTimingRepeat) continue;
+    const concept = { coding: [{ system: FHIR_GTS_TIMING_SYSTEM, code }] };
+    return timingCodeFingerprint(concept) === proof.derivedTimingCode ||
+      timingCodeFingerprint({ ...concept, text: code }) === proof.derivedTimingCode;
+  }
+  return false;
+}
+
+/** Only the selected producer may certify this derivation. Standard or
+ * semantically equal independently supplied code and repeat have no proof. */
+export function derivedTimingCode(
+  selected: boolean | undefined, code: CadenceConcept | undefined, repeat: NumericCadence | undefined
+): DerivedTimingCode | undefined {
+  if (!selected || !repeat || repeat.period !== 1 || repeat.periodUnit !== "d" ||
+      repeat.frequency === undefined || repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
+      !code || code.coding?.length !== 1) return undefined;
+  const coding = code.coding[0], expected = timingCodeForDailyFrequency(repeat.frequency);
+  if (!expected || coding.code !== expected || coding.system !== FHIR_GTS_TIMING_SYSTEM ||
+      code.text !== undefined && code.text !== expected ||
+      Object.keys(code).some(key => key !== "coding" && key !== "text") ||
+      Object.keys(coding).some(key => key !== "code" && key !== "system")) return undefined;
+  const identity = timingCodeFingerprint(code), numeric = numericCadenceFingerprint(repeat);
+  return identity === undefined || numeric === undefined ? undefined
+    : { derivedTimingCode: identity, derivedTimingRepeat: numeric };
+}
+
+/** Lossless wire names for the finite selected-derivation proof domain.
+ * The canonical proof still contains the exact concept and five primitive
+ * baselines. No unsupported or independently supplied cadence gains authority. */
+export function encodeDerivedTimingProof(proof: Partial<DerivedTimingCode> | undefined): string | undefined {
+  if (!proof?.derivedTimingCode || !proof.derivedTimingRepeat) return undefined;
+  for (const code of Object.keys(TIMING_CODE_DAILY_FREQUENCIES)) {
+    const frequency = TIMING_CODE_DAILY_FREQUENCIES[code];
+    if (timingCodeForDailyFrequency(frequency) !== code ||
+        numericCadenceFingerprint({ frequency, period: 1, periodUnit: "d" }) !== proof.derivedTimingRepeat) continue;
+    const concept = { coding: [{ system: FHIR_GTS_TIMING_SYSTEM, code }] };
+    if (timingCodeFingerprint(concept) === proof.derivedTimingCode) return "v1:" + code;
+    if (timingCodeFingerprint({ ...concept, text: code }) === proof.derivedTimingCode) return "v1:" + code + ":text";
+  }
+  return undefined;
+}
+export function decodeDerivedTimingProof(value: string | undefined): DerivedTimingCode | undefined {
+  if (typeof value !== "string") return undefined;
+  const parts = value.split(":");
+  if (parts[0] !== "v1" || parts.length !== 2 && parts.length !== 3 ||
+      parts.length === 3 && parts[2] !== "text") return undefined;
+  const code = parts[1], frequency = TIMING_CODE_DAILY_FREQUENCIES[code];
+  if (typeof frequency !== "number" || timingCodeForDailyFrequency(frequency) !== code) return undefined;
+  return derivedTimingCode(true, {
+    coding: [{ system: FHIR_GTS_TIMING_SYSTEM, code }],
+    ...(parts.length === 3 ? { text: code } : {})
+  }, { frequency, period: 1, periodUnit: "d" });
+}
+
 /** Emit a standard identity only when its complete meaning matches the parsed
  * shorthand. Restricted recurrence retains the established local-code map key. */
 export function timingCodingFromSig(

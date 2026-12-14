@@ -2347,7 +2347,15 @@ describe("cessation conditions own their safety action rather than dosing PRN", 
     expect(parsed.meta.canonical.clauses[0]?.instructionGraph?.actions.some(action =>
       ["stop", "discontinue"].includes(action.predicate.lemma)
     )).toBe(true);
-    expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
+    expect(parsed.meta.canonical.course?.instruction).toBe(source);
+    if (source.includes("wash hands")) {
+      const wash: string[] = [];
+      for (const clause of parsed.meta.canonical.clauses) {
+        for (const action of clause.instructionGraph?.actions ?? [])
+          if (action.predicate.lemma === "wash" && action.sourceText) wash.push(action.sourceText);
+      }
+      expect(wash).toEqual(["wash hands after application"]);
+    }
     expect(parsed.fhir.text?.toLowerCase()).not.toContain("as needed");
   });
   it.each([

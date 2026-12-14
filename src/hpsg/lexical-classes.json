@@ -3451,7 +3451,8 @@
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
     "unlessLead": "^(?:unless|เว้นแต่|ยกเว้น\\s*กรณี)",
     "registeredStateLeads": [
-      "^(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|is|are|experiences|develops)\\s+(?:(?:a|an)\\s+)?",
+      "^(?:(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|(?:is\\s+|are\\s+)?experiencing|is|are|experiences?|develops?)|there\\s+(?:is|are))\\s+(?:(?:a|an)\\s+)?",
+      "^เกิด(?:อาการ)?\\s*",
       "\\s+(?:develops?|occurs?)$"
     ],
     "stateLeads": [

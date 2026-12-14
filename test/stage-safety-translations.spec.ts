@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage, importCanonicalCourse,
+  FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage, hasUntranslatedText, importCanonicalCourse,
   toFhirR5Dosages, withPrimitiveTranslation, type FhirR6DosageInstruction
 } from "../src";
 
@@ -35,17 +35,34 @@ describe("safety responses in individual dose previews", () => {
     expect(fromFhirDosage(rows[1], { locale: "en" }).longText).toContain("Contact the clinic");
   });
 
-  it("retains the only available safety response in a stage item when a live limit needs it", () => {
+  it("retains the sole response on the maintenance stage with or without its own numeric limit", () => {
     for (const bounded of [false, true]) {
       const wire: FhirR6DosageInstruction = { step: [
         { component: [tablet(3)] },
         { component: [tablet(1)], safety: { ...(bounded ? { doseLimit: [limit] } : {}), _ifExceeded: translated } }
       ] };
       const batch = fromFhir(wire, { ...options, locale: "en" });
-      const second = fromFhirDosage(structuredClone(toFhirR5Dosages(wire)[1]), { ...options, locale: "en" });
+      const rows = structuredClone(toFhirR5Dosages(wire));
+      const second = fromFhirDosage(rows[1], { ...options, locale: "en" });
       for (const result of [batch, batch.items[1], second]) {
-        expect(result.longText.includes(response)).toBe(bounded);
-        expect(result.shortText.includes(response)).toBe(bounded);
+        for (const text of [result.longText, result.shortText]) {
+          expect(text.split(response)).toHaveLength(2);
+          expect(/\b2 tab(?:let)?s?\b/i.test(text), text).toBe(bounded);
+        }
+      }
+      for (const first of [batch.items[0], fromFhirDosage(rows[0], { ...options, locale: "en" })]) {
+        expect(first.shortText).not.toContain(response);
+        expect(first.longText).not.toContain(response);
+      }
+      for (const input of [wire, importCanonicalCourse(wire), rows]) {
+        const course = importCanonicalCourse(input);
+        expect(course.safety).toBeUndefined();
+        expect(course.stages[0].safety).toBeUndefined();
+        const limits = course.stages[1].safety?.limits;
+        expect(limits?.length ?? 0).toBe(bounded ? 1 : 0);
+        if (bounded) expect(limits![0]).toMatchObject({ scope: "administration", amount: limit.valueQuantity });
+        expect(hasUntranslatedText(input, "en")).toBe(true);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
       }
     }
   });
@@ -56,8 +73,16 @@ describe("safety responses in individual dose previews", () => {
     ] };
     const rows = structuredClone(toFhirR5Dosages(wire));
     for (const input of [wire, importCanonicalCourse(wire), rows]) {
-      expect(formatSig(input, "long", options)).toContain(response);
-      expect(formatSig(input, "long", { ...options, locale: "en" })).not.toContain(response);
+      const course = importCanonicalCourse(input);
+      const stage = course.stages[0];
+      expect(course.safety).toBeUndefined();
+      expect(stage.safety).toBeUndefined();
+      expect(stage.administrations[0].safety?.limits?.length ?? 0).toBe(0);
+      for (const locale of ["en", "th"]) {
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { ...options, locale }).split(response)).toHaveLength(2);
+        expect(hasUntranslatedText(input, locale)).toBe(locale !== "th");
+      }
     }
     for (const result of [fromFhir(wire, options).items[0], fromFhirDosage(rows[0], options)]) {
       expect(result.shortText).toContain(response);

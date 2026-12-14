@@ -18,6 +18,7 @@ import { ParserState } from "./parser-state";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { inferMedicationLocale } from "./locale-detection";
 import { getLocalizedCanonicalPrnReasonText } from "./prn";
+import { cloneStructuredValue } from "./stable-structure";
 import {
   AdviceArgumentRole,
   FhirCoding,
@@ -485,14 +486,17 @@ function reasonConjunction(
 function resolvedPrnReason(internal: ParserState, request: PrnReasonLookupRequest, definition?: PrnReasonDefinition) {
   const predicate = internal.prnReasonPredicates?.get(request);
   const conjunction = !definition && internal.prnReasonConjunctions?.get(request)?.predicate;
+  const coding = codingFromPrnDefinition(definition);
   return {
     text: request.text,
     i18n: definition?.i18n,
     spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
     triggerPhase: request.triggerPhase,
     ...(predicate ? { predicate } : {}),
+    ...(predicate && "role" in predicate && definition && internal.prnNominalReasonRequests?.has(request)
+      ? { nominalWording: cloneStructuredValue({ predicate, text: request.text, coding, i18n: definition.i18n }) } : {}),
     ...(conjunction ? { conjunction } : {}),
-    coding: codingFromPrnDefinition(definition)
+    coding
   };
 }
 

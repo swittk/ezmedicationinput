@@ -1,3 +1,4 @@
+import { evidenceLength } from "./evidence-history";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgType } from "./signature";
 
 /** A fully occupied source path is determined by a start, an end, and
@@ -8,6 +9,7 @@ interface Path {
   sign: HpsgSign;
   deviations: Edges;
   independent: boolean;
+  unheaded: boolean;
   position?: Position;
   measured: number;
 }
@@ -69,7 +71,7 @@ function only<T extends object>(value: T, allowed: ReadonlySet<string>): boolean
  * merge therefore takes the same optional scalars and stable ordered unions.
  * Relative clocks, event anchors, provisional cadence and divided doses
  * retain their ordinary dependency-sensitive construction. */
-function independent(sign: HpsgSign): boolean {
+function independentFeatures(sign: HpsgSign): boolean {
   const { head, valence: v, cont, nonlocal } = sign.synsem;
   const { dose, schedule, route } = head, time = v.temporal, site = v.site;
   if (head.method || nonlocal?.scopeRequirements?.length ||
@@ -81,6 +83,37 @@ function independent(sign: HpsgSign): boolean {
       site && (site.actionOwner || site.administrationOwner || site.destination || site.distributive ||
         site.attachmentClass === "procedure" || site.treatmentLocus || site.restrictions?.length || site.coordination) ||
       cont.coordinationMarker?.implicit) return false;
+  return true;
+}
+
+/** Independent scalar timing with at most its own unbound Amount.
+ * The path's marker arity and contiguous token coverage are separate
+ * obligations. Do not traverse clock or source histories here. */
+function scalarSlots(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return !head.route && !valence.site && !cont.coordinationMarker &&
+    !valence.temporal?.clocks?.length && !head.schedule?.timeOfDay?.length;
+}
+
+export function scalarScheduleOperand(sign: HpsgSign): boolean {
+  return !!sign.synsem.head.schedule && scalarSlots(sign) &&
+    (sign.type === "schedule-sign" || sign.type === "clause-sign" || sign.type === "head-marker-phrase") &&
+    independentFeatures(sign);
+}
+
+/** Without an Amount the measured abbreviation reading is unavailable.
+ * Neither daughter can supply a selector or a provisional frequency,
+ * so mergeSchedule requires scalar agreement before any path lookup. */
+export function fixedScheduleFrequency(sign: HpsgSign): number | undefined {
+  const { head, valence } = sign.synsem;
+  const frequency = head.schedule?.frequency, time = valence.temporal;
+  if (frequency !== undefined && time?.independentCadence && time.independentFrequency &&
+      !head.dose && scalarScheduleOperand(sign)) return frequency;
+}
+
+function independent(sign: HpsgSign): boolean {
+  if (!independentFeatures(sign)) return false;
+  const { cont, valence: { temporal: time } } = sign.synsem;
   const relations = cont.instructionRelationMarkers;
   if (relations && (relations.length !== 1 || relations[0].implicit ||
       relations[0].kind !== "then" || cont.coordinationMarker)) return false;
@@ -90,6 +123,15 @@ function independent(sign: HpsgSign): boolean {
   if (used.length !== sign.span.end - sign.span.start || !used.length || !Number.isSafeInteger(sign.score)) return false;
   for (let i = 0; i < used.length; i++) if (used[i] !== sign.span.start + i) return false;
   return true;
+}
+
+/** A scalar path with no Action, Method or Amount has no endpoint
+ * for any explicit Then. Each lexical edge contributes at most one
+ * such marker. Their stable ordered union and schedule slots are
+ * independent of bracketing, even across several markers. Keep this
+ * proof separate from the single-marker measured domain. */
+function unheadedOperand(sign: HpsgSign): boolean {
+  return !sign.synsem.head.dose && !sign.synsem.valence.temporal?.doseRanges?.length && scalarSlots(sign);
 }
 
 /** Unheaded Day and Time arguments have a second associative domain.
@@ -291,7 +333,8 @@ export class ScheduleConstituents {
     else {
       const start = sign.span.start;
       const edge = this.first[start] ?? (this.first[start] = sign);
-      path = { sign, independent: plain, position, measured: measuredArgument(sign, plain, position), deviations: edge === sign ? basePath :
+      path = { sign, independent: plain, unheaded: plain && unheadedOperand(sign),
+        position, measured: measuredArgument(sign, plain, position), deviations: edge === sign ? basePath :
         { first: start, last: start, height: 0 } };
     }
     this.paths.set(sign, path);
@@ -302,22 +345,32 @@ export class ScheduleConstituents {
     return this.admitted.has(start * this.stride + end);
   }
 
-  dominated(left: HpsgSign, right: HpsgSign, type: HpsgType, measuredOnly = false): boolean {
-    const cell = this.admitted.get(left.span.start * this.stride + right.span.end);
+  dominated(left: HpsgSign, right: HpsgSign, type: HpsgType, beforeSelection = false): boolean {
+    const key = left.span.start * this.stride + right.span.end;
+    const cell = this.admitted.get(key);
+    if (!cell) this.accept.observeLive?.(() => this.admitted.get(key));
     if (!cell || left.span.end !== right.span.start) return false;
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return false;
     const edges = join(a.deviations, b.deviations, false);
+    this.accept.observeLive?.(() => {
+      const current = edges ?? join(a.deviations, b.deviations, false);
+      return current && cell.get(current);
+    });
     const prior = edges && cell.get(edges);
     if (!prior) return false;
-    if (measuredOnly) {
-      if (!prior.measured || prior.measured !== measuredJoin(a, b)) return false;
-    } else if (!(prior.independent && a.independent && b.independent && compatible(left, right)) &&
-        !(prior.position && positionJoin(a.position, b.position))) return false;
+    // An unheaded path has no preparation or selector that could
+    // change its schedule. Test its rank at the first chart probe.
+    if (!(prior.unheaded && a.unheaded && b.unheaded)) {
+      if (beforeSelection) {
+        if (!prior.measured || prior.measured !== measuredJoin(a, b)) return false;
+      } else if (!(prior.independent && a.independent && b.independent && compatible(left, right)) &&
+          !(prior.position && positionJoin(a.position, b.position))) return false;
+    }
     // A new specific mother can displace an earlier generic derivation.
     // The chart owns the rank test. Its incumbent can only improve.
     return !this.accept.improvesKnown!(type, prior.sign.synsem, right.span.end - left.span.start,
-      left.score + right.score + 1, left.evidence.length + right.evidence.length + 1, prior.sign);
+      left.score + right.score + 1, evidenceLength(left) + evidenceLength(right) + 1, prior.sign);
   }
 
   record(left: HpsgSign, right: HpsgSign, result: HpsgSign): void {
@@ -325,11 +378,12 @@ export class ScheduleConstituents {
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return;
     const plain = a.independent && b.independent && compatible(left, right);
+    const unheaded = a.unheaded && b.unheaded;
     const position = positionJoin(a.position, b.position);
     const measured = measuredJoin(a, b);
-    if (!plain && !position && !measured) return;
+    if (!plain && !unheaded && !position && !measured) return;
     const deviations = join(a.deviations, b.deviations, true)!;
-    const path = { sign: result, deviations, independent: plain, position, measured };
+    const path = { sign: result, deviations, independent: plain, unheaded, position, measured };
     this.paths.set(result, path);
     const key = left.span.start * this.stride + right.span.end;
     let cell = this.admitted.get(key);

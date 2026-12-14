@@ -51,7 +51,7 @@ import {
   DOSE_COMPARATOR_PREFIXES,
   MAXIMUM_COUNT_LEAD_SEQUENCES,
   MAXIMUM_PERIOD_PREPOSITIONS,
-  MAXIMUM_PERIOD_MODIFIERS, OBSERVATION_PERIOD_LEAD, OBSERVATION_PERIOD_MODIFIERS,
+  MAXIMUM_PERIOD_MODIFIERS, OBSERVATION_PERIOD_LEAD, OBSERVATION_PERIOD_MODIFIERS, INSTRUCTION_QUANTITY_UNIT_LABELS,
   OCCURRENCE_CAP_PERIOD_PHRASES,
   OBSERVATION_EPISODE_WORDS, OCCURRENCE_COUNT_WORDS,
   parseClockAt,
@@ -96,7 +96,8 @@ export const UNRESOLVED_CALENDAR_WARNING = "Unresolved calendar restriction. Con
 
 /** Only guards with known append-only chart rows can certify an unchanged
  * result. Replacing a cell retires its entry and appends in the same row. */
-type ChartGuard = ((left: HpsgSign, right: HpsgSign) => boolean) & {
+type ChartGuard = ((left: HpsgSign, right: HpsgSign,
+  observe?: (current: () => unknown) => void) => boolean) & {
   readonly sources?: readonly (readonly { readonly sign?: HpsgSign }[])[];
 };
 
@@ -133,9 +134,11 @@ export interface HpsgClauseContext {
     distributionMarkers?: Map<number, HpsgSign>;
     /** Lexical inventory gates; neither flag selects a source constituent. */
     eventLexiconEnabled?: boolean;
+    eventPlans?: WeakMap<HpsgClauseContext, import("./event-constituents").EventPlan>;
     /** Exact Event words and their closed timing edges in this lexical inventory. */
     eventDaughters?: {
       words: (HpsgSign[] | undefined)[];
+      observations?: WeakMap<HpsgSign, ReadonlyMap<() => unknown, unknown>>;
       materials?: Map<AdviceArgument, { context: HpsgClauseContext; selection: HpsgEventSelection }>;
       complements?: Map<HpsgSign, { context: HpsgClauseContext; noun: HpsgSign; phrase: HpsgSign;
         alternatives?: Map<HpsgSign, HpsgSign> }>;
@@ -172,12 +175,12 @@ export interface HpsgClauseContext {
     selectedProcedureRuns?: import("./procedure-spans").SelectedProcedureRuns;
     /** Current native join requests, keyed by actual measured daughter. */
     measuredJoins?: {
+      evidence?: import("./evidence-history").ArgumentEvidenceIndex;
       accept: import("./signature").HpsgMotherAcceptance;
       byDose: Map<HpsgDoseFeature, { sign: HpsgSign; right: HpsgSign; projection?: HpsgSign }[]>;
     };
     procedureSpans?: import("./procedure-spans").ProcedureSpans;
-    procedureInterior?: (left: HpsgSign, right: HpsgSign) => boolean;
-    unificationFacts?: WeakMap<object, import("./unification").UnificationFact | false>;
+    procedureInterior?: ChartGuard;
     scheduleConstituents?: import("./schedule-constituents").ScheduleConstituents;
     closedProcedureCover?: boolean;
     /** Bare Site daughters already discharged by their unique full Action. */
@@ -262,6 +265,9 @@ export interface HpsgClauseContext {
     conditionLookahead?: Map<number, HpsgSign[]>;
     /** Nearest preceding temporal governor at each visited token boundary. */
     conditionGovernors?: ({ index: number; relation: AdviceRelation } | undefined)[];
+    /** Lexical extent facts share this operation's stable vocabulary and source. */
+    conditionEndings?: WeakMap<import("../medication-condition").MedicationConditionLexicalFeatures,
+      Map<number, Map<number, number[]>>>;
     /** Tokens owned by a complete medication range, dimensional quantity or cumulative limit.
      * Numeric, site and advice fallbacks must not detach its daughters. */
     quantityTokenIndices?: Set<number>;
@@ -797,7 +803,19 @@ export function maximumDosePeriodAt(
       while (i < words.length && quantityTokenAvailable(context, cursor + i) &&
           context.tokens[cursor + i].lower === words[i]) i++;
       if (i !== words.length) continue;
-      const duration = clinicalDurationAt(context, cursor + i);
+      const at = cursor + i;
+      const duration = clinicalDurationAt(context, at);
+      // A definite retrospective adjunct supplies one named period.
+      // Unmarked duration phrases still require their own magnitude.
+      if (!duration && article && quantityTokenAvailable(context, at)) {
+        const surface = normalizeTokenLower(context.tokens[at]);
+        const unit = mapIntervalUnit(surface);
+        const labels = unit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(unit)?.locales;
+        if (unit && labels) for (const language in labels) {
+          if (surface === labels[language].one)
+            return { tokens: context.tokens.slice(start, at + 1), period: 1, periodUnit: unit, observation: true };
+        }
+      }
       if (!duration || duration.comparator || duration.value <= 0) return;
       return { tokens: context.tokens.slice(start, duration.end), period: duration.value, periodUnit: duration.unit,
         observation: true };

@@ -1,4 +1,5 @@
 import { equalStructuredValues } from "../stable-structure";
+import { selectsWithholdingTime } from "./withholding-source";
 import { internalPreparationCadence, isCadenceArgument } from "./cadence-argument";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
@@ -1395,21 +1396,16 @@ function coordinatedWarningSlot(left: HpsgSign, right: HpsgSign, marker: HpsgSyn
       right.consumedTokenIndices.length !== right.span.end - right.span.start ||
       !left.selectedScheduleDaughters?.length) return false;
   const source = marker.sourceRange;
-  for (const member of left.synsem.valence.instructionWithholding ?? []) {
-    const { frame } = member;
-    if (frame.polarity !== AdvicePolarity.Negate || frame.span.end > source.start || member.requiresNegation ||
-        !left.synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
-          selectedActionOrigin(d.frame) === selectedActionOrigin(frame)))
-      continue;
-    for (const slot of left.selectedScheduleDaughters) {
-      if (left.consumedTokenIndices.length + slot.tokenIndices.length !== left.span.end - left.span.start ||
-          slot.span.start < left.span.start || slot.span.end > left.span.end ||
-          slot.tokenIndices.some(index => left.consumedTokenIndices.indexOf(index) >= 0)) continue;
-      if (frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
-          slot.sourceRange.start <= a.span.start && a.span.end === slot.sourceRange.end)) return true;
-    }
-  }
-  return false;
+  const explicit = new Set<AdviceFrame>();
+  for (const directive of left.synsem.valence.instructionDirectives ?? [])
+    if (directive.explicit && !directive.dependent) explicit.add(selectedActionOrigin(directive.frame));
+  if (!explicit.size) return false;
+  return selectsWithholdingTime(left, (slot, consumed) =>
+    left.consumedTokenIndices.length + slot.tokenIndices.length === left.span.end - left.span.start &&
+    left.span.start <= slot.span.start && slot.span.end <= left.span.end &&
+    !slot.tokenIndices.some(index => consumed.has(index)),
+    ({ frame, requiresNegation }) => frame.polarity === AdvicePolarity.Negate && frame.span.end <= source.start &&
+      !requiresNegation && explicit.has(selectedActionOrigin(frame)));
 }
 
 /** Only actual head/connective daughters establish a shared directive. Intrinsic

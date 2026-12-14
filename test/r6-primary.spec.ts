@@ -3,7 +3,7 @@ import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
 import { canonicalChoiceSelected, type CanonicalCourse, type CanonicalAdministration } from "../src/canonical/course";
 import { parseAdditionalInstructions } from "../src/advice";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, parseBodySiteSpatialRelationExtension, buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
-import { encodeR6SourceMetadata, decodeR6SourceMetadata } from "../src/dosage-course";
+import { encodeR6SourceMetadata, decodeR6SourceMetadata, getDosageSourceOwnership } from "../src/dosage-course";
 import { R6_SCOPED_SAFETY_MODIFIER_URL, retainedSingleStepSafety } from "../src/adapters/canonical-course";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
 import { decodeR5RetainedFields, encodeR5RetainedFields, DOSAGE_DETAILS_R5_URL, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
@@ -2571,6 +2571,34 @@ describe("compact course metadata ownership and editing", () => {
       "2026-10-26T12:00:00+07:00", "2026-10-26T12:00:00+07:00"
     ]);
     expect(calculateTotalUnits({ ...options, dosage: remaining, durationValue: 30, durationUnit: "d" }).totalUnits).toBe(184);
+  });
+
+
+  it("keeps a selected cadence editable on detached and reordered independent rows", () => {
+    const rows = toFhirR5Dosages(parseSig(input).fhirNext);
+    const left = rows[5];
+    expect(left.site?.text).toBe("left eye");
+    expect(left.timing?.repeat?.frequency).toBe(2);
+    const edited = JSON.parse(JSON.stringify(left)) as FhirDosage;
+    edited.timing!.repeat!.frequency = 3;
+    const reversed = [...rows.slice(0, 5), edited].reverse();
+    const query = {
+      ...options, from: "2026-11-20T00:00:00+07:00", limit: 7,
+      frequencyDefaults: { byFrequency: { "freq:3/d": ["07:00", "13:00", "19:00"] } }
+    };
+    for (const [submitted, total] of [[[edited], 3], [reversed, 7]] as const) {
+      const r5 = JSON.parse(JSON.stringify(submitted)) as FhirDosage[];
+      const r6 = toDosageDetails(r5);
+      for (const view of [r5, r6, toFhirR5Dosages(r6)]) {
+        expect(calculateTotalUnits({ ...query, dosage: view,
+          durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(total);
+        const due = nextDueDoses(view, query).filter(time => time.startsWith("2026-11-20"));
+        expect(due).toHaveLength(total);
+        expect(due).toEqual(expect.arrayContaining([
+          "2026-11-20T07:00:00+07:00", "2026-11-20T13:00:00+07:00", "2026-11-20T19:00:00+07:00"
+        ]));
+      }
+    }
   });
 
   it("keeps a scalar later phase at its own treatment-relative start", () => {
@@ -5479,8 +5507,18 @@ describe("round68 native condition and count meaning", () => {
 describe("round68 current preview fields", () => {
   it("keeps an explicit BID conflict visible beside the retained warning", () => {
     const text = "1 tablet twice daily; do not crush";
-    const row = JSON.parse(JSON.stringify(parseSig(text).fhir[0])) as FhirDosage;
-    row.timing!.repeat!.frequency = 1;
+    // These are independently authored assertions: numeric once-daily timing
+    // and a separate BID Coding. No selected derivation makes the code an alias.
+    const row: FhirDosage = {
+      text,
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: {
+        repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day },
+        code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BID" }] }
+      },
+      additionalInstruction: [{ text: "Do not crush" }]
+    };
+    expect(getDosageSourceOwnership(row)?.derivedTimingCode).toBeUndefined();
     expect(row.timing?.code?.coding).toContainEqual(expect.objectContaining({ code: "BID" }));
     const native = importCanonicalCourse(row);
     const r6 = courseToR6(native);
@@ -5490,6 +5528,37 @@ describe("round68 current preview fields", () => {
       expect(preview.toLowerCase()).toContain("do not crush");
     }
     expect(JSON.stringify(r6)).toContain(text);
+  });
+
+  it("uses an edited numeric cadence when the unchanged BID is proven generated, retaining its warning and source", () => {
+    const text = "1 tablet twice daily; do not crush";
+    const row = JSON.parse(JSON.stringify(parseSig(text).fhir[0])) as FhirDosage;
+    const proof = getDosageSourceOwnership(row);
+    expect(proof?.derivedTimingCode).toMatch(/^cadence-code-v1:/);
+    expect(proof?.derivedTimingCode).toContain('"BID"');
+    expect(proof?.derivedTimingRepeat).toBe(
+      'cadence-repeat-v1:["number:2","undefined","number:1","undefined","string:d"]'
+    );
+    expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day });
+    row.timing!.repeat!.frequency = 1;
+    const native = importCanonicalCourse(row);
+    const r6 = courseToR6(native);
+    const savedR5 = JSON.parse(JSON.stringify(toFhirR5Dosages(r6))) as FhirDosage[];
+    for (const input of [row, native, r6, savedR5]) {
+      const current = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(current.schedule?.code).toBeUndefined();
+      expect(current.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" });
+      expect(preview).toMatch(/1 tablet once daily[.;]/i);
+      expect(preview.toLowerCase()).toContain("do not crush");
+      expect(preview).not.toMatch(/Timing requires review|twice daily|BID/);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/1 เม็ด.*วันละครั้ง.*ห้ามบด/);
+    }
+    expect(getDosageSourceOwnership(savedR5[0])?.derivedTimingCode).toBeUndefined();
+    expect(JSON.stringify(r6)).toContain(text);
+    expect(JSON.stringify(r6)).toContain('"url":"timingCode"');
+    expect(JSON.stringify(r6)).toContain('"code":"BID"');
   });
 
   it.each([1, 2])("honors a fresh cadence of %s without changing the retained instruction", frequency => {

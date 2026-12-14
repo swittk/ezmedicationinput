@@ -25,11 +25,12 @@ import {
 } from "../maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
-import { preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
+import { derivedTimingCode, preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { FhirR6Coding, FhirR6CodeableConcept, RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
+import { currentNominalPrnReason } from "../prn";
 import { getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
 import { administrationTechniqueFromCodings } from "../administration-technique";
 
@@ -341,6 +342,12 @@ export function administrationFromClause(
       sourceTextAgreed: nativeDefaultText || unresolvedLimits !== undefined ||
         clause.instructionGraph?.coverage?.complete === true
     };
+  const cadenceProof = derivedTimingCode(s?.cadenceCodeDerived, administration.schedule?.code, recurrence);
+  if (cadenceProof) {
+    const provenance = administration.provenance ??= { format: "syntax", data: {} };
+    provenance.derivedTimingCode = cadenceProof.derivedTimingCode;
+    provenance.derivedTimingRepeat = cadenceProof.derivedTimingRepeat;
+  }
   const carrier = clause.clinicalQuantity?.carrierVolume;
   if (carrier) {
     administration.carrierVolume = { ...carrier };
@@ -649,6 +656,8 @@ function additionalInstructionsForAdministration(a: CanonicalAdministration): Ca
 /** Correct only a recognized label that contradicts the live symptom code.
  * Qualified or opaque authored reasons retain their extra clinical detail. */
 function prnReasonForDisplay(reason: CanonicalPrnReasonExpr | undefined): CanonicalPrnReasonExpr | undefined {
+  const reconciled = currentNominalPrnReason(reason);
+  if (reconciled !== reason) return reconciled;
   const coding = reason?.coding;
   const label = reason?.text ?? coding?.display;
   if (!reason || !coding?.code || !label) return reason;
@@ -830,7 +839,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.prn=base?.prn?Object.assign({},base.prn):{enabled:true};
     result.prn.enabled=true;
   } else result.prn=base?.prn;
-  if (result.prn && a.provenance?.sourceTextVerified === false) {
+  if (result.prn && (a.provenance?.sourceTextVerified === false || result.prn.reason?.nominalWording ||
+      result.prn.reasons?.some(reason => reason.nominalWording))) {
     const prn = result.prn;
     let reasons = prn.reasons;
     for (let index = 0; index < (prn.reasons?.length ?? 0); index++) {
@@ -844,6 +854,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       result.prn = Object.assign({}, prn);
       result.prn.reason = reason;
       result.prn.reasons = reasons;
+      result.sourceProjectionVerified = false;
     }
   }
   const routeCode = routeCodeFromCodings(a.route?.coding);

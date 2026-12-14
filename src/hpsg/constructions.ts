@@ -1,19 +1,23 @@
+import { conditionAffixEnd } from "../condition-morphology";
+import { EvidenceHistory, evidenceHistory } from "./evidence-history";
+import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
+import { containingRanges } from "./source-ranges";
 import { medicationLimit, conditionCanCloseMarker, conditionSourceCanSeparate, nonlocalConditionTarget } from "./condition-source";
 import { medicationConditionalExclusionLead } from "../medication-condition";
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "./action-complements";
 import { clockAlternativeOwner, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
-import { inferMedicationLocale } from "../locale-detection";
+import { inferMedicationLocale, medicationSourceLocales } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import {
-  medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength,
+  medicationGuardLeadLexeme, medicationConditionAtomLexeme, conditionSourceLexemes, conditionNegationPrefixLength, conditionNominalForm,
   medicationGuardClauseBoundary, medicationConditionLexicalFeatures, normalizeMedicationConditionStateText, namedCycleTreatmentMaxima,
   type MedicationConditionLexicalFeatures, type MedicationGuardLeadLexeme
 } from "../medication-condition";
 import { lexInput, tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
-import { hasSymptomPrefix, resolveSymptomDefinition } from "../symptom-terminology";
+import { hasSymptomPrefix, symptomSurfaceState, resolveSymptomDefinition, matchPrnReasonSelection, normalizeSymptomKey } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { HpsgClauseContext } from "./rule-context";
@@ -21,7 +25,7 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { framesStartingAt } from "./procedural-context";
-import { argumentFromConceptDefinition, registeredConceptSurfaceState, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { argumentFromConceptDefinition, medicationInstructionConceptSurfaceState, registeredConceptSurfaceState, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
@@ -417,6 +421,7 @@ function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   if (!condition || !target.tokens.length) return false;
   let start = Infinity;
   let end = -Infinity;
+  let ownedRanges: ReturnType<typeof containingRanges> | undefined;
   for (const token of target.tokens) {
     // The condition owns its exact action constituent. A neighboring
     // medication duration or cap unifies outside that scope.
@@ -424,17 +429,31 @@ function scopeRequirementSatisfied(left: HpsgSign, right: HpsgSign): boolean {
         (token.sourceStart < condition.targetStart || token.sourceEnd > condition.targetEnd)) {
       // A closed inner scope retains its antecedent beside the selected actions
       // it owns. Only that antecedent may extend beyond the outer action target.
-      const ownedAntecedent = target.synsem.cont.scopedAdministrations?.some(scope => {
-        const prior = scope.condition;
-        if (prior.targetStart < condition.targetStart || prior.targetEnd > condition.targetEnd ||
-            !prior.frames.length || prior.sourceStart > token.sourceStart ||
-            token.sourceEnd > prior.sourceEnd) return false;
-        return prior.frames.every(frame =>
-          condition.frames.some(candidate => selectedActionOrigin(candidate) === selectedActionOrigin(frame)) &&
-          target.synsem.valence.instructionActions?.some(action =>
-            selectedActionOrigin(action) === selectedActionOrigin(frame)));
-      });
-      if (!ownedAntecedent) return false;
+      if (!ownedRanges) {
+        const scopes = target.synsem.cont.scopedAdministrations;
+        if (!scopes?.length) return false;
+        const selected = new Set(condition.frames.map(selectedActionOrigin));
+        const present = new Set((target.synsem.valence.instructionActions ?? []).map(selectedActionOrigin));
+        const ownership = new Map<readonly AdviceFrame[], boolean>();
+        const ranges: TextRange[] = [];
+        for (const scope of scopes) {
+          const prior = scope.condition;
+          if (prior.targetStart < condition.targetStart || prior.targetEnd > condition.targetEnd ||
+              !prior.frames.length) continue;
+          let owns = ownership.get(prior.frames);
+          if (owns === undefined) {
+            owns = true;
+            for (const frame of prior.frames) {
+              const origin = selectedActionOrigin(frame);
+              if (!selected.has(origin) || !present.has(origin)) { owns = false; break; }
+            }
+            ownership.set(prior.frames, owns);
+          }
+          if (owns) ranges.push({ start: prior.sourceStart, end: prior.sourceEnd });
+        }
+        ownedRanges = containingRanges(ranges);
+      }
+      if (!ownedRanges(token.sourceStart, token.sourceEnd)) return false;
       continue;
     }
     start = Math.min(start, token.sourceStart);
@@ -835,6 +854,7 @@ interface GuardConstituentContext {
   /** Licensed by a registered withholding action with a medication-dose object. */
   withholdingConsequent?: true;
   proceduralList?: true;
+  lexicalFacts?: Pick<HpsgClauseContext["clinicalCache"], "conditionEndings">;
 }
 
 /** Each operand is fixed by the lexical head, prefix complement or
@@ -846,39 +866,171 @@ function nominatedGuard(rule: HpsgNominatedRule<GuardConstituentContext>, contex
   return rule.combine(context, left, right);
 }
 
-/** A coordinate can share only the last explicitly typed measurement head. */
-function guardMeasurementHead(value: HpsgGuardExpression): GuardHead | undefined {
-  if (value.kind === "predicate" && value.value.kind === "measurement") {
-    return { name: value.value.name, ...(value.value.unit ? { unit: value.value.unit } : {}) };
-  }
-  if (value.kind === "coordination" && value.parts.length) {
-    return guardMeasurementHead(value.parts[value.parts.length - 1]);
-  }
-  return undefined;
+/** A homogeneous Boolean reduction observes just the last coordinate
+ * for head sharing. Keep the complete ordered list on its owning
+ * expression. Only an actual request for that list expands the spine. */
+type GuardList = Extract<HpsgGuardExpression, { kind: "coordination" }>;
+const coordinates = new WeakMap<GuardList, { first: HpsgGuardExpression; last: HpsgGuardExpression; size: number }>();
+const guardClosingAspects = new WeakMap<HpsgGuardExpression, boolean>();
+
+function finalCoordinate(value: GuardList) {
+  return coordinates.get(value)?.last ?? value.parts[value.parts.length - 1];
 }
 
-/** Discharge a missing comparison head across a licensed coordinate daughter. */
+function coordinateExpression(first: HpsgGuardExpression, last: HpsgGuardExpression,
+  operator: GuardList["operator"]): GuardList {
+  let parts: HpsgGuardExpression[] | undefined;
+  const result: GuardList = {
+    kind: "coordination", operator,
+    get parts() {
+      if (parts) return parts;
+      const reversed = [last];
+      let prefix = first;
+      while (prefix.kind === "coordination" && prefix.operator === operator) {
+        const preceding = coordinates.get(prefix);
+        if (!preceding) return parts = prefix.parts.concat(reversed.reverse());
+        reversed.push(preceding.last);
+        prefix = preceding.first;
+      }
+      reversed.push(prefix);
+      return parts = reversed.reverse();
+    }
+  };
+  const size = first.kind === "coordination" && first.operator === operator
+    ? coordinates.get(first)?.size ?? first.parts.length : 1;
+  coordinates.set(result, { first, last, size: size + 1 });
+  guardClosingAspects.set(result,
+    guardExpressionHasClosingAspect(first) || guardExpressionHasClosingAspect(last));
+  return result;
+}
+
+interface GuardMeasurementState {
+  pending: boolean;
+  initial: boolean;
+  empty?: boolean;
+  head?: GuardHead;
+}
+const guardMeasurementStates = new WeakMap<HpsgGuardExpression, GuardMeasurementState>();
+const boundMeasurements = new WeakMap<HpsgGuardExpression,
+  Map<string | undefined, Map<string | undefined, HpsgGuardExpression>>>();
+
+/** The selected expression contributes its unresolved comparisons and final
+ * measurement head once. Negation and ordinary states do not share a head. */
+function guardMeasurementState(value: HpsgGuardExpression): GuardMeasurementState {
+  const known = guardMeasurementStates.get(value);
+  if (known) return known;
+  const initial = value.kind === "measurement-complement";
+  let state: GuardMeasurementState = { pending: initial, initial };
+  if (value.kind === "predicate" && value.value.kind === "measurement") {
+    state.head = { name: value.value.name, ...(value.value.unit ? { unit: value.value.unit } : {}) };
+  } else if (value.kind === "coordination") {
+    const edge = coordinates.get(value);
+    if (edge) {
+      const first = guardMeasurementState(edge.first), last = guardMeasurementState(edge.last);
+      const emptyFirst = edge.first.kind === "coordination" && edge.first.operator === value.operator && first.empty;
+      state = { pending: first.pending || last.pending, initial: emptyFirst ? last.initial : first.initial, head: last.head };
+    } else {
+      let first = true;
+      state.empty = !value.parts.length;
+      for (const part of value.parts) {
+        const member = guardMeasurementState(part);
+        if (first) { state.initial = member.initial; first = false; }
+        state.pending ||= member.pending;
+        state.head = member.head;
+      }
+    }
+  }
+  guardMeasurementStates.set(value, state);
+  return state;
+}
+
+/** A coordinate can share only the last explicitly typed measurement head. */
+function guardMeasurementHead(value: HpsgGuardExpression): GuardHead | undefined {
+  return guardMeasurementState(value).head;
+}
+
+/** Bind only actual missing comparison heads. An immutable operand observes
+ * the incoming measurement name and unit, independent of its prior witness. */
 function bindGuardMeasurementHead(value: HpsgGuardExpression, head?: GuardHead): HpsgGuardExpression {
+  const state = guardMeasurementState(value);
+  if (!state.pending) return value;
+  if (!state.initial) head = undefined;
+  let names = boundMeasurements.get(value);
+  let units = names?.get(head?.name);
+  const known = units?.get(head?.unit);
+  if (known) return known;
+  let result = value;
   if (value.kind === "measurement-complement" && head) {
-    return { kind: "predicate", value: {
+    result = { kind: "predicate", value: {
       kind: "measurement", name: head.name, operation: value.operation, value: value.value,
       ...(value.unit || head.unit ? { unit: value.unit ?? head.unit } : {}), text: value.text
     } };
+  } else if (value.kind === "coordination") {
+    const edge = coordinates.get(value);
+    if (edge) {
+      const first = bindGuardMeasurementHead(edge.first, head);
+      const emptyFirst = first.kind === "coordination" && first.operator === value.operator &&
+        guardMeasurementState(first).empty;
+      const last = bindGuardMeasurementHead(edge.last, emptyFirst ? head : guardMeasurementHead(first));
+      if (first !== edge.first || last !== edge.last)
+        result = coordinateExpression(first, last, value.operator);
+    } else {
+      let shared = head, changed = false;
+      const parts: HpsgGuardExpression[] = [];
+      for (const part of value.parts) {
+        const resolved = bindGuardMeasurementHead(part, shared);
+        changed ||= resolved !== part;
+        parts.push(resolved);
+        shared = guardMeasurementHead(resolved);
+      }
+      if (changed) result = { ...value, parts };
+    }
   }
-  if (value.kind === "coordination") {
-    let shared = head;
-    const parts = value.parts.map(part => {
-      const resolved = bindGuardMeasurementHead(part, shared);
-      shared = guardMeasurementHead(resolved);
-      return resolved;
-    });
-    return { ...value, parts };
-  }
-  return value;
+  if (!names) boundMeasurements.set(value, names = new Map());
+  if (!units) names.set(head?.name, units = new Map());
+  units.set(head?.unit, result);
+  return result;
+}
+
+type GuardPredicateValues = WeakMap<HpsgGuardExpression, MedicationCondition>;
+const plainGuardValues: GuardPredicateValues = new WeakMap();
+const findingGuardValues = new WeakMap<MedicationConditionLexicalFeatures,
+  WeakMap<object, WeakMap<object, GuardPredicateValues>>>();
+const noFindingMap = {};
+const guardValueExpressions = new WeakMap<MedicationCondition, HpsgGuardExpression>();
+
+/** Only lexical normalization and the two finding catalogs can change this
+ * projection. Source boundaries, marker scope and witness rank are separate. */
+function guardPredicateValues(context?: GuardConstituentContext): GuardPredicateValues {
+  if (!context) return plainGuardValues;
+  let reasons = findingGuardValues.get(context.lexicon);
+  if (!reasons) findingGuardValues.set(context.lexicon, reasons = new WeakMap());
+  const reasonMap = context.options?.prnReasonMap ?? noFindingMap;
+  let symptoms = reasons.get(reasonMap);
+  if (!symptoms) reasons.set(reasonMap, symptoms = new WeakMap());
+  const symptomMap = context.options?.symptomMap ?? noFindingMap;
+  let values = symptoms.get(symptomMap);
+  if (!values) symptoms.set(symptomMap, values = new WeakMap());
+  return values;
+}
+
+function cachedGuardPredicateValue(value: HpsgGuardExpression,
+  eligibility: GuardConstituentContext | undefined, values: GuardPredicateValues): MedicationCondition {
+  const known = values.get(value);
+  if (known) return known;
+  const result = createGuardPredicateValue(value, eligibility, values);
+  values.set(value, result);
+  guardValueExpressions.set(result, value);
+  return result;
 }
 
 /** Project a completed predicate constituent without further surface analysis. */
 function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardConstituentContext): MedicationCondition {
+  return cachedGuardPredicateValue(value, eligibility, guardPredicateValues(eligibility));
+}
+
+function createGuardPredicateValue(value: HpsgGuardExpression,
+  eligibility: GuardConstituentContext | undefined, values: GuardPredicateValues): MedicationCondition {
   switch (value.kind) {
     case "predicate": {
       const predicate = value.value;
@@ -930,19 +1082,55 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
       return wording ? { ...predicate, wording } : predicate;
     }
     case "measurement-complement": return { kind: "text", text: value.text };
-    case "negation": return { kind: "not", condition: guardPredicateValue(value.operand, eligibility) };
-    case "coordination": return { kind: value.operator, conditions: value.parts.map(part => guardPredicateValue(part, eligibility)) };
+    case "negation": return { kind: "not", condition: cachedGuardPredicateValue(value.operand, eligibility, values) };
+    case "coordination": {
+      let conditions: MedicationCondition[] | undefined;
+      return { kind: value.operator, get conditions() {
+        return conditions ??= value.parts.map(part => cachedGuardPredicateValue(part, eligibility, values));
+      } };
+    }
   }
 }
-/** Whole-day invariance is a compositional predicate type, not a text test. */
+const guardDayDomains = new WeakMap<HpsgGuardExpression, boolean>();
+const guardMeasurements = new WeakMap<HpsgGuardExpression, boolean>();
+
+/** Whole-day invariance is a compositional predicate type. Observe each
+ * immutable edge once, without requesting the full ordered operand list. */
 function guardExpressionHasDayDomain(value: HpsgGuardExpression): boolean {
-  if (value.kind === "predicate") return value.dayInvariant === true;
-  if (value.kind === "negation") return guardExpressionHasDayDomain(value.operand);
-  return value.kind === "coordination" && value.parts.length > 0 &&
-    value.parts.every(guardExpressionHasDayDomain);
+  const known = guardDayDomains.get(value);
+  if (known !== undefined) return known;
+  let result = false;
+  if (value.kind === "predicate") result = value.dayInvariant === true;
+  else if (value.kind === "negation") result = guardExpressionHasDayDomain(value.operand);
+  else if (value.kind === "coordination") {
+    const edge = coordinates.get(value);
+    result = edge
+      ? (edge.size === 1 || guardExpressionHasDayDomain(edge.first)) && guardExpressionHasDayDomain(edge.last)
+      : value.parts.length > 0 && value.parts.every(guardExpressionHasDayDomain);
+  }
+  guardDayDomains.set(value, result);
+  return result;
+}
+
+function guardExpressionHasMeasurement(value: HpsgGuardExpression): boolean {
+  const known = guardMeasurements.get(value);
+  if (known !== undefined) return known;
+  let result = false;
+  if (value.kind === "predicate") result = value.value.kind === "measurement";
+  else if (value.kind === "negation") result = guardExpressionHasMeasurement(value.operand);
+  else if (value.kind === "coordination") {
+    const edge = coordinates.get(value);
+    result = edge
+      ? guardExpressionHasMeasurement(edge.first) || guardExpressionHasMeasurement(edge.last)
+      : value.parts.some(guardExpressionHasMeasurement);
+  }
+  guardMeasurements.set(value, result);
+  return result;
 }
 
 export function guardHasMeasurement(value: MedicationCondition): boolean {
+  const expression = guardValueExpressions.get(value);
+  if (expression) return guardExpressionHasMeasurement(expression);
   return value.kind === "measurement" ||
     (value.kind === "all" || value.kind === "any") && value.conditions.some(guardHasMeasurement) ||
     value.kind === "not" && guardHasMeasurement(value.condition);
@@ -970,7 +1158,7 @@ function licensesFollowingCourse(
 /** Only the final predicate daughter supplies scope for a following limit or prospective course. */
 function guardFinalPredicateScope(value: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions): MaximumPredicateScope {
   if (value.kind === "coordination") {
-    const last = value.parts[value.parts.length - 1];
+    const last = finalCoordinate(value);
     return last ? guardFinalPredicateScope(last, lexicon, options) : "unresolved";
   }
   if (value.kind === "negation") return guardFinalPredicateScope(value.operand, lexicon, options);
@@ -990,21 +1178,13 @@ function guardMother(
 ): HpsgSign | undefined {
   const fs = combineSignFeatureStructures(left.fs, right.fs, type, headSide, synsem);
   if (!fs) return undefined;
-  const seen = new Set<number>();
-  const tokens = [...left.tokens, ...right.tokens].filter(token => {
-    if (seen.has(token.index)) return false;
-    seen.add(token.index); return true;
-  }).sort((a, b) => a.index - b.index);
-  const consumedTokenIndices = tokens.map(token => token.index);
-  return { type, synsem, fs, tokens,
+  return guardSupport(left, right, rule, { type, synsem, fs,
     span: { start: Math.min(left.span.start, right.span.start), end: Math.max(left.span.end, right.span.end) },
     construction: { kind: type === "head-adjunct-phrase" ? "head-adjunct" :
         type === "guard-predicate-phrase" || type === "coordination-phrase" ? "coordination" :
         type === "guard-coordination-tail" || type === "guard-negation-phrase" ? "head-complement" : "head-marker",
       operation: "unify", headSide, leftType: left.type, rightType: right.type },
-    consumedTokenIndices,
-    evidence: [...left.evidence, ...right.evidence, { rule, tokenIndices: consumedTokenIndices }],
-    score: left.score + right.score + 1 };
+    score: left.score + right.score + 1 });
 }
 
 /** A Boolean coordinator selects a predicate complement, never a dosage. */
@@ -1016,7 +1196,9 @@ const GUARD_COORDINATOR_COMPLEMENT: HpsgNominatedRule<GuardConstituentContext> =
     const predicate = right.synsem.cont.guard;
     if ((operator !== "all" && operator !== "any") || !predicate?.expression) return undefined;
     return guardMother(left, right, "guard-coordination-tail", {
-      head: {}, valence: {}, cont: { guard: { ...predicate, operator } }
+      head: {}, valence: {}, cont: {
+        guard: withGuardNominals({ ...withoutGuardNominals(predicate), operator }, predicate)
+      }
     }, this.id, "left");
   }
 };
@@ -1029,11 +1211,10 @@ const GUARD_NEGATED_PREDICATE: HpsgNominatedRule<GuardConstituentContext> = {
     const predicate = right.synsem.cont.guard;
     if (left.synsem.cont.guard?.operator !== "not" || !predicate?.expression) return undefined;
     return guardMother(left, right, "guard-negation-phrase", {
-      head: {}, valence: {}, cont: { guard: {
+      head: {}, valence: {}, cont: { guard: withGuardNominals({
         expression: { kind: "negation", operand: predicate.expression },
-        ...(predicate.nominalComplements ? { nominalComplements: predicate.nominalComplements } : {}),
         ...(predicate.licensesBareIf ? { licensesBareIf: true as const } : {})
-      } }
+      }, predicate) }
     }, this.id, "left");
   }
 };
@@ -1088,17 +1269,13 @@ function coordinateGuardPredicates(left: HpsgSign, right: HpsgSign,
        tail.expression.value.kind === "measurement"))
     needOperands.set(first.expression.instruction.condition, left);
   const last = bindGuardMeasurementHead(tail.expression, guardMeasurementHead(first.expression));
-  const parts = first.expression.kind === "coordination" && first.expression.operator === operator
-    ? [...first.expression.parts, last] : [first.expression, last];
+  const expression = coordinateExpression(first.expression, last, operator);
   return guardMother(left, right, "guard-predicate-phrase", {
-    head: {}, valence: {}, cont: { guard: {
-      expression: { kind: "coordination", operator, parts },
-      ...(first.nominalComplements || tail.nominalComplements ? {
-        nominalComplements: [...first.nominalComplements ?? [], ...tail.nominalComplements ?? []]
-      } : {}),
+    head: {}, valence: {}, cont: { guard: withGuardNominals({
+      expression,
       ...(first.marker && first.marker === tail.marker ? { marker: first.marker } : {}),
       ...(first.licensesBareIf || tail.licensesBareIf ? { licensesBareIf: true as const } : {})
-    } }
+    }, first, tail) }
   }, rule);
 }
 
@@ -1119,12 +1296,12 @@ const MEDICATION_GUARD_HEAD: HpsgNominatedRule<GuardConstituentContext> = {
   admission: "nominated",
   combine(context, left, right) {
     const marker = left.synsem.cont.guard?.marker, predicate = right.synsem.cont.guard;
-    if (!marker || !predicate?.expression || predicate.nominalComplements?.length) return undefined;
+    if (!marker || !predicate?.expression || guardNominalCount(predicate)) return undefined;
     // A selected guard licenses its registered finding in every position.
     // Authored state keys remain the evaluation contract.
-    const positive = guardPredicateValue(predicate.expression, context);
-    if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
+    if (marker === "if" && !predicate.licensesBareIf && !guardExpressionHasMeasurement(predicate.expression) &&
         !context.withholdingConsequent) return undefined;
+    const positive = guardPredicateValue(predicate.expression, context);
     // Explicit coordinated guard heads have already scoped each exception.
     const negatedByMarker = marker === "unless" && predicate.marker !== "unless";
     const condition: MedicationCondition = negatedByMarker ? { kind: "not", condition: positive } : positive;
@@ -1249,6 +1426,107 @@ function completeGuardMaximumOperand(
     isIndependentMaximum(lexical, 0, maximum, guardFinalPredicateScope(preceding, context.lexicon, context.options)));
 }
 
+/** Lexical candidate endings come from the exact inventories and their owned
+ * morphology. The existing selected predicate still decides every meaning. */
+function instructionConditionEndings(context: GuardConstituentContext, from: number, to: number): number[] {
+  const facts = context.lexicalFacts;
+  let cache: Map<number, number[]> | undefined;
+  if (facts) {
+    const lexicons = facts.conditionEndings ??= new WeakMap();
+    let starts = lexicons.get(context.lexicon);
+    if (!starts) lexicons.set(context.lexicon, starts = new Map());
+    cache = starts.get(from);
+    if (!cache) starts.set(from, cache = new Map());
+    const known = cache.get(to);
+    if (known) return known;
+  }
+  const { source, options } = context;
+  const endings = new Set<number>();
+  const forms: { start: number; tails: RegExp[] }[] = [];
+  const addForm = (form: { start: number; tails: RegExp[] }) => {
+    // A shorter selected body can leave an optional part of this actual
+    // lexical head as its nominal. Retain origins within that matched head;
+    // the existing whole-body selector still proves the chosen reading.
+    for (let start = from, end = Math.min(form.start, to); start < end; start++)
+      if (!/\s/u.test(source[start])) forms.push({ start, tails: form.tails });
+    if (form.start < to) forms.push(form);
+  };
+  addForm({ start: from, tails: [] });
+  // The atom's ordinary state normalization is a separate accepted input to
+  // the selected finding, before its registered lexical morphology.
+  addForm(conditionNominalForm(source, from, context.lexicon, false));
+  const lexicons = new Set<MedicationConditionLexicalFeatures>();
+  for (const locale of medicationSourceLocales(options?.locale)) {
+    const lexicon = medicationConditionLexicalFeatures(locale);
+    if (!lexicons.has(lexicon)) {
+      lexicons.add(lexicon);
+      const counted = lexicon.countedAdviceSituation?.(source.slice(from, to));
+      if (counted) {
+        let end = from + counted.end;
+        while (end > from && /\s/u.test(source[end - 1])) end--;
+        endings.add(end);
+      }
+      addForm(conditionNominalForm(source, from, lexicon));
+    }
+    const aspects = getInstructionActionLocaleAdapter(locale).conditionAspects;
+    for (const affix of [aspects?.persists, aspects?.worsens]) {
+      if (!affix) continue;
+      let start = affix.prefix ? conditionAffixEnd(affix.prefix, source, from) : from;
+      if (start === undefined || start >= to) continue;
+      while (start < to && /\s/u.test(source[start])) start++;
+      const tails = affix.suffix ? [affix.suffix] : [];
+      addForm({ start, tails });
+      const normalized = conditionNominalForm(source, start, lexicon);
+      addForm({ start: normalized.start, tails: [...normalized.tails, ...tails] });
+    }
+  }
+  // Morphological alternatives with one nominal origin share its vocabulary
+  // traversal. Their possible closing affixes remain independent.
+  const byStart = new Map<number, RegExp[][]>();
+  for (const form of forms) {
+    let tails = byStart.get(form.start);
+    if (!tails) byStart.set(form.start, tails = []);
+    let present = false;
+    for (const other of tails) {
+      if (other.length !== form.tails.length) continue;
+      let same = true;
+      for (let index = 0; index < other.length; index++)
+        if (other[index] !== form.tails[index]) { same = false; break; }
+      if (same) { present = true; break; }
+    }
+    if (!present) tails.push(form.tails);
+  }
+  for (const [start, suffixes] of byStart) {
+    for (let end = start + 1; end <= to; end++) {
+      const text = source.slice(start, end);
+      const concept = medicationInstructionConceptSurfaceState(text, options);
+      const finding = symptomSurfaceState(text, options?.symptomMap);
+      if (!concept && !finding) break;
+      if (concept !== 2 && finding !== 2) continue;
+      const candidates = new Set([end]);
+      for (const tails of suffixes) {
+        const selected = [end];
+        for (const tail of tails) {
+          const count = selected.length;
+          for (let index = 0; index < count; index++) {
+            const next = conditionAffixEnd(tail, source, selected[index]);
+            if (next !== undefined && next <= to && selected.indexOf(next) < 0) selected.push(next);
+          }
+        }
+        for (const last of selected) candidates.add(last);
+      }
+      for (const candidate of candidates) {
+        endings.add(candidate);
+        let last = candidate;
+        while (last < to && /[\s,.;]/u.test(source[last])) endings.add(++last);
+      }
+    }
+  }
+  const result = Array.from(endings).sort((a, b) => b - a);
+  if (cache) cache.set(to, result);
+  return result;
+}
+
 function guardPredicateConstituent(
   context: GuardConstituentContext, tokens: Token[], start: number, end: number
 ): HpsgSign | undefined {
@@ -1268,7 +1546,7 @@ function guardPredicateConstituent(
     const members = tokenRange(from, to);
     if (!members.length) return undefined;
     if (coordinated) {
-      const lead = medicationGuardLeadLexeme(context.source.slice(from, to), true, context.lexicon);
+      const lead = medicationGuardLeadLexeme(context.source.slice(from, to), true, context.lexicon, "prefix");
       if (lead?.start === 0 && (lead.marker !== "unless" || context.marker === "unless")) {
         let predicateStart = from + lead.end;
         while (predicateStart < to && /\s/u.test(context.source[predicateStart])) predicateStart++;
@@ -1363,6 +1641,17 @@ function guardPredicateConstituent(
       const instruction = selected ?? selectInstructionCondition(text, context.options,
         guard.expression.value.kind === "state" ? guard.expression.value.name : undefined);
       if (instruction) guard.expression.instruction = instruction;
+      else {
+        // State morphology can select a finite clause even when its
+        // qualified finding has no complete terminology entry.
+        let finite = false;
+        for (const lead of context.lexicon.stateLeads) if (lead.test(text)) { finite = true; break; }
+        if (!finite) for (const lead of context.lexicon.registeredStateLeads ?? [])
+          if (lead.test(text)) { finite = true; break; }
+        // Wording alone cannot close a history predicate before its
+        // observed count or license a following treatment limit.
+        if (finite) guard.expression.finiteWording = true;
+      }
     }
     // A comparative number of episodes is a possible modifier of an
     // observation window. It cannot supply a medication cap. Keep the
@@ -1386,8 +1675,8 @@ function guardPredicateConstituent(
             sourceRange: { start: members[index].sourceStart, end: to }
           } }, cont: {} } });
         return guardMother(observation, adjunct, "head-adjunct-phrase", {
-          head: {}, valence: {}, cont: { guard: { ...head,
-            expression: { kind: "predicate", value: { kind: "text", text } } } }
+          head: {}, valence: {}, cont: { guard: withGuardNominals({ ...withoutGuardNominals(head),
+            expression: { kind: "predicate", value: { kind: "text", text } } }, head) }
         }, "hpsg.cx.guard.counted-observation", "left");
       }
     }
@@ -1508,12 +1797,14 @@ function guardPredicateConstituent(
       if (members[cursor].original === ",") return undefined;
       let selectedEnd = -1;
       let selectedLeaf: HpsgInstructionPredicateSelection | undefined;
-      for (let last = members.length - 1; last >= cursor; last--) {
+      for (const ending of instructionConditionEndings(context, members[cursor].sourceStart, to)) {
+        const last = tokenBoundaryAtOrAfter(members, "sourceEnd", ending, cursor);
+        if (last >= members.length || members[last].sourceEnd !== ending) continue;
         const next = members[last + 1];
         if (members[last].original === ",") continue;
         if (next && next.original !== "," &&
             !/^\s+$/u.test(context.source.slice(members[last].sourceEnd, next.sourceStart))) continue;
-        const candidate = knownLeaf(members[cursor].sourceStart, members[last].sourceEnd);
+        const candidate = knownLeaf(members[cursor].sourceStart, ending);
         if (candidate) {
           selectedEnd = last; selectedLeaf = candidate; break;
         }
@@ -1552,14 +1843,14 @@ function guardPredicateConstituent(
     const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
       synsem: { head: {}, valence: {}, cont: { guard: { marker: "unless" } } }, score: 1 });
     return guardMother(marker, predicate, "head-marker-phrase", {
-      head: {}, valence: {}, cont: { guard: { ...guard, marker: "unless",
-        expression: { kind: "negation", operand: guard.expression } } }
+      head: {}, valence: {}, cont: { guard: withGuardNominals({ ...withoutGuardNominals(guard), marker: "unless",
+        expression: { kind: "negation", operand: guard.expression } }, guard) }
     }, "hpsg.cx.guard.coordinated-marker", "right");
   };
   for (const term of terms) {
     if (!term.operator) {
       const repeated = context.marker === "unless" && operators.length
-        ? medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon) : undefined;
+        ? medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon, "prefix") : undefined;
       if (repeated?.start === 0 && repeated.marker === "unless") {
         const join = operators.pop()!;
         while (operators.length) if (!reduce()) return atom(start, end);
@@ -1595,7 +1886,7 @@ function guardPredicateConstituent(
               const after = sign.tokens[day.end];
               if (!after) return undefined;
               const rest = context.source.slice(after.sourceStart, term.end);
-              const lead = medicationGuardLeadLexeme(rest, true, context.lexicon);
+              const lead = medicationGuardLeadLexeme(rest, true, context.lexicon, "prefix");
               if (lead?.start === 0 && lead.marker === "if" && rest.slice(lead.end).trim() &&
                   !knownLeaf(term.start, after.sourceStart)) return undefined;
             }
@@ -1628,7 +1919,7 @@ function guardPredicateConstituent(
   if (!result || !guard?.expression) return result;
   const expression = shareGuardClosingAspect(guard.expression, context.lexicon, markedPredicates);
   return expression === guard.expression ? result : { ...result,
-    synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: { ...guard, expression } } } };
+    synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: withGuardNominals({ ...withoutGuardNominals(guard), expression }, guard) } } };
 }
 
 type InstructionConditionLeaf = Extract<CanonicalInstructionCondition, { text: string }>;
@@ -1733,10 +2024,31 @@ function selectInstructionCondition(body: string, options?: ParseOptions,
   return condition ? { condition, ...selection } : undefined;
 }
 
+/** The selected lexical aspect is fixed before closure. Observe each
+ * coordinate edge once without expanding its ordered operand list. */
+function guardExpressionHasClosingAspect(expression: HpsgGuardExpression): boolean {
+  const known = guardClosingAspects.get(expression);
+  if (known !== undefined) return known;
+  let result = false;
+  if (expression.kind === "predicate")
+    result = !!(expression.instruction?.closingAspect && expression.instruction.closingAspectSuffix);
+  else if (expression.kind === "negation")
+    result = guardExpressionHasClosingAspect(expression.operand);
+  else if (expression.kind === "coordination") {
+    const edge = coordinates.get(expression);
+    result = edge
+      ? guardExpressionHasClosingAspect(edge.first) || guardExpressionHasClosingAspect(edge.last)
+      : expression.parts.some(guardExpressionHasClosingAspect);
+  }
+  guardClosingAspects.set(expression, result);
+  return result;
+}
+
 /** Resolve coordinated observations once on the guard sign. Both the
  * instruction predicate and schedule eligibility consume this expression. */
 function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures,
   marked?: ReadonlySet<HpsgGuardExpression>): HpsgGuardExpression {
+  if (!guardExpressionHasClosingAspect(expression)) return expression;
   if (expression.kind === "negation") {
     const operand = shareGuardClosingAspect(expression.operand, lexicon, marked);
     return operand === expression.operand ? expression : { ...expression, operand };
@@ -1887,9 +2199,10 @@ export function instructionConditionDaughter(
   }
   const context: GuardConstituentContext = { source, lexicon,
     range: { start: marker?.tokens[0]?.sourceStart ?? start, end: predicateEnd },
-    marker: marker?.synsem.cont.guard?.marker, proceduralList: true, options };
+    marker: marker?.synsem.cont.guard?.marker, proceduralList: true, options,
+    lexicalFacts: clause.clinicalCache };
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
-  const expression = sign?.synsem.cont.guard?.nominalComplements?.length ? undefined : sign?.synsem.cont.guard?.expression;
+  const expression = guardNominalCount(sign?.synsem.cont.guard) ? undefined : sign?.synsem.cont.guard?.expression;
   const clinicalCondition = expression && guardPredicateValue(expression, context);
   // A state can contain a complete need predicate followed by a
   // Duration. Preserve both readings until the selected consequent
@@ -1899,9 +2212,21 @@ export function instructionConditionDaughter(
       expression.value.kind === "state" && guardFinalPredicateScope(expression, lexicon, options) === "unresolved" &&
       resolveMedicationInstructionConcept(sign.tokens[0].original, options)?.code === "needed") {
     const duration = durationNominalAt(sign.tokens, 1);
-    if (duration?.synsem.head.schedule?.duration &&
-        duration.tokens[duration.tokens.length - 1].sourceEnd === predicateEnd)
-      needCourseCandidate = duration.synsem.valence.temporal?.durations?.[0]?.sourceRange;
+    const course = duration?.synsem.valence.temporal?.durations?.[0];
+    // A prospective bound has its own course relation. It cannot
+    // license the ordinary procedural Duration alternative here.
+    if (duration?.synsem.head.schedule?.duration && course && !course.followsCourse &&
+        duration.tokens[duration.tokens.length - 1].sourceEnd === predicateEnd) {
+      const range = { start: sign.tokens[0].sourceStart, end: predicateEnd };
+      const text = source.slice(range.start, range.end);
+      // A complete caller selection owns its whole predicate. A
+      // selection of only the need head cannot claim this duration.
+      const selected = options?.prnReasonSelections && matchPrnReasonSelection(options.prnReasonSelections, {
+        originalText: text, text, normalized: text.toLowerCase(), canonical: normalizeSymptomKey(text),
+        isProbe: false, inputText: source, sourceText: text, range
+      });
+      if (!selected) needCourseCandidate = course.sourceRange;
+    }
   }
   return expression && clinicalCondition ? { sign,
     ...(needCourseCandidate ? { needCourseCandidate } : {}),
@@ -1961,22 +2286,44 @@ export function otherwiseConditionMarkerAt(context: HpsgClauseContext, start: nu
 
 
 /** Keep a predicate's actual typed derivation; target valence remains open. */
-interface IndependentMaximumDaughter {
-  maximum: NonNullable<ReturnType<typeof maximumConstituentAt>> | CycleSchedule;
-  predicate: HpsgSign;
+interface IndependentMaximumBounds {
+  inclusiveEnd?: number;
+  exclusiveEnd?: number;
+}
+
+/** Every candidate shares this lexical marker. A selected Maximum closes
+ * inclusively at its last token, while a cycle cap excludes its own start. */
+function includeIndependentMaximum(bounds: IndependentMaximumBounds | undefined, markerEnd: number,
+  maximum: NonNullable<ReturnType<typeof maximumConstituentAt>> | CycleSchedule,
+  predicate: HpsgSign): IndependentMaximumBounds {
+  bounds ??= {};
+  if (!predicate.synsem.valence.instructionCondition) return bounds;
+  if ("tokens" in maximum) {
+    if (markerEnd <= maximum.tokens[0].sourceStart) {
+      const end = maximum.tokens[maximum.tokens.length - 1].sourceEnd;
+      bounds.inclusiveEnd = Math.min(bounds.inclusiveEnd ?? end, end);
+    }
+  } else if (markerEnd <= maximum.start) {
+    bounds.exclusiveEnd = Math.min(bounds.exclusiveEnd ?? maximum.start, maximum.start);
+  }
+  return bounds;
 }
 
 interface IntrinsicConditionHead extends IntrinsicConditionMarker {
   start: number;
   lexicon: MedicationConditionLexicalFeatures;
   sign?: HpsgSign;
+  predicates?: Map<number, {
+    selected: ReturnType<typeof instructionConditionDaughter>;
+    guard?: HpsgSign;
+  }>;
 }
 
 function intrinsicConditionSign(
   context: HpsgClauseContext, head: IntrinsicConditionHead, end: number,
   requiredPredicate?: "measurement" | "prospective-course" | "known" | "known-or-explicit-state",
   followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] },
-  independentMaxima?: readonly IndependentMaximumDaughter[]
+  independentMaxima?: IndependentMaximumBounds
 ): HpsgSign | undefined {
   const { start, markerEnd, relation, lexicon, lexical: lead } = head;
   const first = context.tokens[start];
@@ -2002,9 +2349,18 @@ function intrinsicConditionSign(
         marker: lead?.marker ?? (relation === AdviceRelation.Unless ? "unless" : "if"),
         ...(lead?.intervalEligibility ? { intervalEligibility: true as const } : {})
       } } } });
+    head.predicates = undefined;
   }
   const marker = head.sign;
-  const selected = instructionConditionDaughter(context, markerEnd, sourceEnd, lexicon, marker);
+  // A lexical head can offer one extent to several later eligibility
+  // checks. Its actual predicate daughter is selected once for that end.
+  const predicates = head.predicates ??= new Map();
+  let cached = predicates.get(sourceEnd);
+  if (!cached) {
+    cached = { selected: instructionConditionDaughter(context, markerEnd, sourceEnd, lexicon, marker) };
+    predicates.set(sourceEnd, cached);
+  }
+  const selected = cached.selected;
   if (!selected.sign || !selected.predicate) return undefined;
   const expression = selected.sign.synsem.cont.guard?.expression;
   // Reuse the actual Maximum and preceding predicate daughters selected by
@@ -2012,10 +2368,8 @@ function intrinsicConditionSign(
   // complement; registered predicates and genuine episode counts keep priority.
   if (!selected.sign.synsem.cont.guard?.licensesBareIf && expression?.kind === "predicate" &&
       expression.value.kind === "state" && !expression.instruction &&
-      independentMaxima?.some(({ predicate, maximum }) => predicate.synsem.valence.instructionCondition &&
-        ("tokens" in maximum ? markerEnd <= maximum.tokens[0].sourceStart &&
-          maximum.tokens[maximum.tokens.length - 1].sourceEnd <= sourceEnd :
-          markerEnd <= maximum.start && maximum.start < sourceEnd))) return undefined;
+      (independentMaxima?.inclusiveEnd !== undefined && independentMaxima.inclusiveEnd <= sourceEnd ||
+        independentMaxima?.exclusiveEnd !== undefined && independentMaxima.exclusiveEnd < sourceEnd)) return undefined;
   // A complete maximum licenses this boundary only against the actual final
   // predicate daughter. Generic episode counts retain their condition scope.
   if (followingMaximum && !isIndependentMaximum(context, followingMaximum.start,
@@ -2036,8 +2390,10 @@ function intrinsicConditionSign(
   }
   // The registered marker composes with this exact predicate daughter through
   // the existing guard head, retaining UNLESS polarity and interval meaning.
-  const guard = nominatedGuard(MEDICATION_GUARD_HEAD, { source: context.state.input, lexicon, options: context.options,
+  if (!("guard" in cached)) cached.guard = nominatedGuard(MEDICATION_GUARD_HEAD, {
+    source: context.state.input, lexicon, options: context.options,
     range: { start: first.sourceStart, end: sourceEnd } }, marker, selected.sign);
+  const guard = cached.guard;
   // Generic UNLESS can own an opaque terminal predicate, but does not prove
   // that its shorter prefix is complete before an ambiguous alternative cue.
   // Only the explicit state-guard marker licenses that unresolved prefix.
@@ -2069,12 +2425,13 @@ function intrinsicConditionSign(
   const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);
   if (!fs) return;
   const consumedTokenIndices = tokens.map(token => token.index);
-  return { type: "medication-guard-phrase", fs, synsem, tokens, consumedTokenIndices,
+  const history = guard ? evidenceHistory(guard) : new EvidenceHistory(marker, selected.sign, []);
+  return history.attach({ type: "medication-guard-phrase", fs, synsem, tokens, consumedTokenIndices,
     span: { start: tokens[0].index, end: tokens[tokens.length - 1].index + 1 },
     score: 34 + tokens.length,
     construction: { kind: "head-complement", operation: "unify", headSide: "left",
       leftType: marker.type, rightType: selected.sign.type },
-    evidence: guard?.evidence ?? [...marker.evidence, ...selected.sign.evidence] };
+    get evidence() { return history.read(); } });
 }
 
 export interface IntrinsicConditionMarker {
@@ -2091,7 +2448,7 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
   if (!lead || context.state.consumed.has(lead.index)) { cache.set(start, undefined); return undefined; }
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const source = context.state.input.slice(lead.sourceStart);
-  const intrinsic = medicationGuardLeadLexeme(source, true, lexicon);
+  const intrinsic = medicationGuardLeadLexeme(source, true, lexicon, "prefix");
   const lexical = intrinsic?.start === 0 ? intrinsic : medicationConditionalExclusionLead(source, lexicon, relative => {
     const onset = lead.sourceStart + relative;
     const at = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", onset, start);
@@ -2191,7 +2548,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const ends = new Set<number>();
   const head: IntrinsicConditionHead = { ...marker, start, lexicon };
-  const independentMaxima: IndependentMaximumDaughter[] = [];
+  let independentMaxima: IndependentMaximumBounds | undefined;
   let signedConsequentEnd: number | undefined;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
@@ -2220,21 +2577,21 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         undefined, { start: cursor, value: maximum }, independentMaxima);
       if (predicate) {
         signs.push(predicate);
-        independentMaxima.push({ maximum, predicate });
+        independentMaxima = includeIndependentMaximum(independentMaxima, markerEnd, maximum, predicate);
       }
     }
     // A named treatment-day cap owns its denominator as well as its count.
     // Use the same lexical schedule as the chart, retaining an independent
     // predicate only if the interval head selects a complete known state.
-    if (cycles?.length && token.sourceStart > markerEnd &&
+    if (cycles?.size && token.sourceStart > markerEnd &&
         conditionDelimiterSourceStart(context.tokens[cursor - 1]) === undefined) {
-      const cap = cycles.find(value => value.start === token.sourceStart);
+      const cap = cycles.get(token.sourceStart);
       if (cap?.cycleConcept && cap.maxTreatmentDays !== undefined &&
           cap.end <= context.tokens[context.limit - 1].sourceEnd) {
         const predicate = intrinsicConditionSign(context, head, context.tokens[cursor - 1].sourceEnd, "known", undefined, independentMaxima);
         if (predicate?.synsem.valence.instructionCondition?.clinicalGuard) {
           signs.push(predicate);
-          independentMaxima.push({ maximum: cap, predicate });
+          independentMaxima = includeIndependentMaximum(independentMaxima, markerEnd, cap, predicate);
         }
       }
     }
@@ -2320,7 +2677,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   // Keep their intrinsic extents; the selected predicate and action daughters
   // determine whether they form a grammatical mother.
   for (const end of ends) {
-    const sign = !independentMaxima.length && signedConsequentEnd === undefined && FRONTED_STATE.get(marker)?.end === end
+    const sign = !independentMaxima && signedConsequentEnd === undefined && FRONTED_STATE.get(marker)?.end === end
       ? frontedState(context, marker, head, end)
       : intrinsicConditionSign(context, head, end,
       signedConsequentEnd !== undefined && end >= signedConsequentEnd ? "known" : undefined,
@@ -2480,7 +2837,7 @@ function parseMedicationGuardAt(
         // ONLY IF licenses a state; a bare IF still needs an observation.
         // An opaque terminal adverb remains part of an ordinary predicate.
         if (predicate && selected?.expression && (lead.marker === "only-if" || selected.licensesBareIf ||
-            guardHasMeasurement(guardPredicateValue(selected.expression)))) {
+            guardExpressionHasMeasurement(selected.expression))) {
           alternativePredicate = { end: predicateEnd, sign: predicate };
           licensedBranch = true;
         }

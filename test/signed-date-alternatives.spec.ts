@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { FhirPeriodUnit } from "../src/types";
 
 const timing = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
 
@@ -11,7 +12,7 @@ const query = { ...timing, frequencyDefaults: {
   byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
   byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] }
 } };
-const week = { durationUnit: "d" as const, durationValue: 7 };
+const week = { durationUnit: FhirPeriodUnit.Day, durationValue: 7 };
 
 type Input = ReturnType<typeof views>[number];
 

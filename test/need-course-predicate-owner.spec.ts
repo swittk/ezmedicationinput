@@ -120,3 +120,43 @@ it("selects only the later indication for the clinic PRN lookup", () => {
     expect(next.syntax?.prn?.reasons?.map(reason => reason.coding?.code)).toEqual(["pain"]);
   }
 });
+
+it.each(["canonical", "range"] as const)("retains the complete Repeat condition selected by %s", selector => {
+  for (const text of ["needed for 3 days", "needed 3 days"]) {
+    const source = lead + "repeat 2 tablets daily at bedtime if " + text;
+    const resolution = { text, coding: { system: "urn:clinic", code: "exact" } };
+    const selection = selector === "canonical" ? { canonical: text, resolution } :
+      { range: { start: source.lastIndexOf(text), end: source.length }, resolution };
+    for (const dosage of views(source, { prnReasonSelections: selection })) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      const row = rows[0], graph = row.syntax?.instructionGraph;
+      expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(row.asNeeded).toBeFalsy();
+      expect(graph?.relations?.find(r => r.kind === "if")?.condition).toMatchObject({ text });
+      expect(graph?.actions[0].args.some(a => a.role === "duration")).toBe(false);
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});
+
+it.each(["head", "other range"] as const)("keeps the Repeat course separate from a selection of %s", selector => {
+  const source = lead + "repeat 2 tablets daily at bedtime if needed for 3 days";
+  const resolution = { text: "needed", coding: { system: "urn:clinic", code: "head" } };
+  const selection = selector === "head" ? { text: "needed", resolution } :
+    { range: { start: 0, end: 4 }, resolution };
+  for (const dosage of views(source, { prnReasonSelections: selection })) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    const graph = row.syntax?.instructionGraph;
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(row.asNeeded).toBeFalsy();
+    expect(graph?.relations?.find(r => r.kind === "if")?.condition).toMatchObject({ text: "needed" });
+    expect(graph?.actions[0].args.filter(a => a.role === "duration")).toMatchObject([
+      { relation: "for", quantity: { value: 3, unit: "d" } }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, parseSig } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, parseSig } from "../src";
 import { parseClauseSign } from "../src/parser";
 
 describe("selected Activity boundary", () => {
@@ -12,7 +12,7 @@ describe("selected Activity boundary", () => {
     [" after cleaning the wound. Consult a doctor.", "apply", "instruction", "after", "cleaning the wound"]
   ])("keeps the exact Event owner across %s", (tail, lemma, representation, relation, text) => {
     const source = application + tail;
-    const synsem = parseClauseSign(source).synsem;
+    const synsem = parseClauseSign(source)!.synsem;
     const events = synsem.cont.eventSelections!;
     expect(events).toHaveLength(1);
     const owner = synsem.valence.instructionActions!.find(frame => frame.predicate.lemma === lemma)!;
@@ -51,7 +51,7 @@ describe("selected Activity boundary", () => {
         role: "activity", text: "cleaning the wound", relation: "after"
       }));
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
-      expect(calculateTotalUnits({ dosage: view, ...query, durationValue: 7, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: view, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 14, unit: "g" });
     }
   });

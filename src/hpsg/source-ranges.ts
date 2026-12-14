@@ -1,0 +1,82 @@
+import type { TextRange } from "../types";
+import type { HpsgSign } from "./signature";
+
+/** Priority search tree on authored ranges. Each node keeps the farthest
+ * end, removed from both subtrees. A query descends at most one split path
+ * for its start, plus the ranges reported. Equal or crossing ranges keep
+ * their own source ordinals. */
+export function containingRanges(ranges: readonly TextRange[]) {
+  const order = ranges.map(({ start, end }, index) => ({ start, end, index }))
+    .sort((a, b) => a.start - b.start);
+  interface Node {
+    first: number;
+    owner: typeof order[number];
+    left?: Node;
+    right?: Node;
+  }
+  const used = new Set<number>();
+  function build(lo: number, hi: number): Node | undefined {
+    let winner = -1;
+    for (let i = lo; i < hi; i++) {
+      if (!used.has(i) && (winner < 0 || order[i].end > order[winner].end)) winner = i;
+    }
+    if (winner < 0) return;
+    used.add(winner);
+    const node: Node = { first: order[lo].start, owner: order[winner] };
+    if (hi - lo > 1) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      node.left = build(lo, mid);
+      node.right = build(mid, hi);
+    }
+    return node;
+  }
+  const root = build(0, order.length);
+  return (start: number, end: number, emit?: (index: number) => void): boolean => {
+    function visit(node?: Node): boolean {
+      if (!node || node.first > start || node.owner.end < end) return false;
+      const matches = node.owner.start <= start;
+      if (matches) {
+        if (!emit) return true;
+        emit(node.owner.index);
+      }
+      const left = visit(node.left);
+      if (left && !emit) return true;
+      return visit(node.right) || left || matches;
+    }
+    return visit(root);
+  };
+}
+
+
+/** Selection is a relation between authored tokens and a source extent.
+ * Exact endpoint maps prove both boundaries. A suffix minimum over the
+ * unconsumed tokens rejects any omitted token contained by the extent.
+ * Build once per operation and answer each later extent in logarithmic work. */
+export function selectedSourceTokens(daughters: readonly Pick<HpsgSign, "tokens" | "consumedTokenIndices">[]) {
+  const first = new Map<number, number>(), last = new Map<number, number>();
+  const missing: TextRange[] = [];
+  for (const daughter of daughters) {
+    const consumed = new Set(daughter.consumedTokenIndices);
+    for (const token of daughter.tokens) {
+      const start = token.sourceStart, end = token.sourceEnd;
+      const priorEnd = first.get(start), priorStart = last.get(end);
+      if (priorEnd === undefined || end < priorEnd) first.set(start, end);
+      if (priorStart === undefined || start > priorStart) last.set(end, start);
+      if (!consumed.has(token.index)) missing.push({ start, end });
+    }
+  }
+  missing.sort((a, b) => a.start - b.start);
+  for (let i = missing.length - 2; i >= 0; i--)
+    missing[i].end = Math.min(missing[i].end, missing[i + 1].end);
+  return ({ start, end }: TextRange): boolean => {
+    const begins = first.get(start), ends = last.get(end);
+    if (begins === undefined || begins > end || ends === undefined || ends < start) return false;
+    let low = 0, high = missing.length;
+    while (low < high) {
+      const middle = low + Math.floor((high - low) / 2);
+      if (missing[middle].start < start) low = middle + 1;
+      else high = middle;
+    }
+    return low === missing.length || missing[low].end > end;
+  };
+}

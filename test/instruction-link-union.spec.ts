@@ -1,0 +1,30 @@
+import { expect, it } from "vitest";
+import { AdviceRelation, parseInstructionActions } from "../src";
+import { preserveSelectedActionOrigin } from "../src/hpsg/action-binding";
+import { mergeInstructionRelationContent } from "../src/hpsg/instruction-relations";
+import { emptySynsem } from "../src/hpsg/signature";
+
+it("retains the first marker and replaces only the inferred edge of the same selected Action", () => {
+  const [wash] = parseInstructionActions("wash hands");
+  const [other] = parseInstructionActions("wash hands");
+  const selected = preserveSelectedActionOrigin(wash, { ...wash });
+  const left = emptySynsem(), right = emptySynsem();
+  const kind = AdviceRelation.Then;
+  const early = { start: 10, end: 11 }, late = { start: 12, end: 16 };
+  const marker = { kind, sourceRange: late, implicit: true as const };
+  const earlier = { kind, sourceRange: early };
+  left.cont.instructionRelationMarkers = [marker];
+  right.cont.instructionRelationMarkers = [earlier, { kind, sourceRange: late }];
+  const to = { sourceRange: { start: 17, end: 20 } };
+  const inferred = { ...marker, sourceRange: early, from: { action: wash, sourceRange: wash.span }, to };
+  const peer = { kind, sourceRange: late, from: { action: other, sourceRange: other.span }, to };
+  const explicit = { ...peer, from: { action: selected, sourceRange: wash.span } };
+  left.cont.instructionRelations = [inferred, peer];
+  right.cont.instructionRelations = [explicit];
+  const result = mergeInstructionRelationContent(left, right);
+  expect(result.instructionRelationMarkers).toEqual([marker, earlier]);
+  expect(result.instructionRelationMarkers![0]).toBe(marker);
+  expect(result.instructionRelations).toHaveLength(2);
+  expect(result.instructionRelations![0]).toBe(explicit);
+  expect(result.instructionRelations![1]).toBe(peer);
+});

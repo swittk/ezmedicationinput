@@ -28,6 +28,7 @@ it.each([false, true])("merges actual native support into fragment visits (many 
   const parity = (value: HpsgSign) => value.synsem.head.dose!.value! % 2;
   const rule: HpsgPhraseRule<object> = {
     id: "test.fragment-binding-order",
+    daughterPorts: () => ({ left: s => s, right: s => s }),
     admission: "join",
     daughterRelation() {
       compiled++;

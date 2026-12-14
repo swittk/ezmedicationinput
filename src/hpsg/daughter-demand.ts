@@ -220,7 +220,16 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
     return handle;
   }
 
-  select(fixed: T, sign: HpsgSign, relation: R, onLeft: boolean, entries: T[], deliver: (group: T[]) => void): void {
+  // Each disjoint group of a postponed publication contains at least
+  // one entry. Reserve its order before a younger query can pass it.
+  reserve(width: number): number {
+    const prior = this.turn;
+    this.turn += width;
+    return prior;
+  }
+
+  select(fixed: T, sign: HpsgSign, relation: R, onLeft: boolean, entries: T[], deliver: (group: T[]) => void,
+    reserved?: number): void {
     const fixedTerms = this.factors.project(sign);
     const gate = this.gate(onLeft ? fixedTerms?.right : fixedTerms?.left);
     const postings = onLeft ? this.ends : this.starts;
@@ -244,7 +253,7 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
       group.entries.push(entry);
       group.positions.push(posting.through);
     }
-    const groups = posting.groups.size, turn = ++this.turn;
+    const groups = posting.groups.size, turn = reserved ?? ++this.turn;
     if (gate && groups) {
       const starts = gate.payload.origins ??= new Map();
       let events = starts.get(posting);

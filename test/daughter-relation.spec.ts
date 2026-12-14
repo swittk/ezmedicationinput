@@ -305,6 +305,7 @@ it("retains distinct and repeated direct daughters in source order across role b
   const right = orderedRightOperands({
     id: "test.local-ordered-roles",
     admission: "join",
+    daughterPorts: () => ({ left: s => s, right: s => s }),
     daughterKeys: [{ right: item => item.span.start !== 6 }],
     daughterRelation: () => ({
       left: item => item.span.start,
@@ -313,7 +314,7 @@ it("retains distinct and repeated direct daughters in source order across role b
       admits: (a, b) => !!(Number(a) & Number(b))
     }),
     combine: () => undefined
-  }, undefined);
+  }, undefined, "ordinal");
   const a = sign(1), b = sign(2), c = sign(1), d = sign(4);
   const entries = [{ sign: a }, {}, { sign: b }, { sign: d }, { sign: c }, { sign: a }, { sign: sign(6) }];
   const hits = right(sign(3), entries);

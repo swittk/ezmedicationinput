@@ -245,7 +245,9 @@ export function sharedStateName(
   lexicon: MedicationConditionLexicalFeatures, subject: string, suffix: string
 ): string {
   if (!stockAspectLexicons.has(lexicon)) return subject + suffix;
-  const plural = /\b(?:[a-z]*aches|pains|cramps|chills|spasms|palpitations|stools|eyes|breasts|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
+  const plural = /\b[a-z]+s$/iu.test(subject) &&
+    !/(?:ss|us|is)$/iu.test(subject) &&
+    !/\b(?:gas|diabetes|herpes|measles|mumps|rabies|news)$/iu.test(subject);
   return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
     (_, verb) => " " + verb + (plural ? "" : "s"));
 }

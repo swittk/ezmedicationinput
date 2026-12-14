@@ -124,9 +124,10 @@ describe("One limit for the following phase across its meal positions", () => {
         const choice = member.choice!;
         const q = { ...options, from: "2027-01-15T00:00:00Z", limit: 8, durationValue: 7,
           alternativeChoices: { [choice.groupId]: choice.branchId } };
-        const expected = ["15", "16"].flatMap(day =>
-          (index ? ["09:00", "19:00"] : ["07:30", "17:15"]).map(at =>
-            "2027-01-" + day + "T" + at + ":00+00:00")).slice(0, count);
+        const positions: string[] = [];
+        for (const day of ["15", "16"]) for (const at of index ? ["09:00", "19:00"] : ["07:30", "17:15"])
+          positions.push("2027-01-" + day + "T" + at + ":00+00:00");
+        const expected = positions.slice(0, count);
         expect(nextDueDoses(dosage, q)).toEqual(expected);
         expect(nextDueDosesDetailed(dosage, q).map(dose => dose.time)).toEqual(expected);
         expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(3 * count);
@@ -152,8 +153,9 @@ describe("Referenced meal times with a new cadence or selected weekdays", () => 
         const choice = member.choice!;
         const q = { ...options, from: "2027-01-15T00:00:00Z", limit: 4, durationValue: 14,
           alternativeChoices: { [choice.groupId]: choice.branchId } };
-        const expected = [firstDay, nextDay].flatMap(day =>
-          (i ? ["09:00", "19:00"] : ["07:30", "17:15"]).map(at => "2027-01-" + day + "T" + at + ":00+00:00"));
+        const expected: string[] = [];
+        for (const day of [firstDay, nextDay]) for (const at of i ? ["09:00", "19:00"] : ["07:30", "17:15"])
+          expected.push("2027-01-" + day + "T" + at + ":00+00:00");
         expect(nextDueDoses(dosage, q)).toEqual(expected);
         expect(nextDueDosesDetailed(dosage, q).map(dose => dose.time)).toEqual(expected);
         expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(total);
@@ -184,7 +186,8 @@ describe("Named exceptions and alternate weeks on a new dose", () => {
         const breakfast = i ? "09:00" : "07:30", dinner = i ? "19:00" : "17:15";
         const times = retained === "both" ? [breakfast, dinner] : [retained === "dinner" ? dinner : breakfast];
         const days = retained === "both" ? ["01-18", "02-01"] : ["01-18", "01-25"];
-        const expected = days.flatMap(day => times.map(t => "2027-" + day + "T" + t + ":00+00:00"));
+        const expected: string[] = [];
+        for (const day of days) for (const t of times) expected.push("2027-" + day + "T" + t + ":00+00:00");
         const query = { ...options, limit: expected.length };
         expect(nextDueDoses(dosage, query)).toEqual(expected);
         expect(nextDueDosesDetailed(dosage, query).map(item => item.time)).toEqual(expected);
@@ -290,8 +293,9 @@ describe("Named exceptions and alternate weeks on a new dose", () => {
         const choice = member.choice!;
         const query = { ...base, limit: 4, alternativeChoices: { [choice.groupId]: choice.branchId } };
         const times = i ? ["09:00", "19:00"] : ["07:30", "17:15"];
-        expect(nextDueDoses(dosage, query)).toEqual(["01-18", "01-22"].flatMap(day =>
-          times.map(time => `2027-${day}T${time}:00+00:00`)));
+        const expected: string[] = [];
+        for (const day of ["01-18", "01-22"]) for (const time of times) expected.push("2027-" + day + "T" + time + ":00+00:00");
+        expect(nextDueDoses(dosage, query)).toEqual(expected);
         expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 24, quantityKind: "maximum" });
       }
     }
@@ -383,7 +387,8 @@ describe("Excluding the exact clock of a dose", () => {
         const choice = member.choice!;
         const query = { ...options, alternativeChoices: { [choice.groupId]: choice.branchId } };
         const times = i ? ["09:00", "19:00"] : ["07:30", "17:30"];
-        const expected = ["18", "25"].flatMap(day => times.map(time => "2027-01-" + day + "T" + time + ":00+00:00"));
+        const expected: string[] = [];
+        for (const day of ["18", "25"]) for (const time of times) expected.push("2027-01-" + day + "T" + time + ":00+00:00");
         expect(nextDueDoses(dosage, query)).toEqual(expected);
         expect(nextDueDosesDetailed(dosage, query).map(dose => dose.time)).toEqual(expected);
         expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(12);
@@ -546,7 +551,8 @@ describe("Clock positions after a named dose change", () => {
         [0, "04", 1, evening], [1, "11", 1, 3], [2, "18", 4, 4]
       ] as const) {
         const times = ["08:30:00", "20:30:00"];
-        const selected = stages[i].administrations.flatMap(m => m.schedule?.recurrence?.clocks ?? []);
+        const selected: string[] = [];
+        for (const m of stages[i].administrations) for (const clock of m.schedule?.recurrence?.clocks ?? []) selected.push(clock);
         expect(selected.sort()).toEqual(times);
         const date = "2027-01-" + day + "T", query = { ...base, from: date + "00:00:00Z" };
         const due = nextDueDosesDetailed(dosage, query);

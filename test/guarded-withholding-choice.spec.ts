@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
   toFhirR5Dosages, type ParseOptions } from "../src";
 
 describe("guarded alternative to withholding", () => {
   const query = { orderedAt: "2026-11-01T00:00:00Z", from: "2026-11-01T00:00:00Z", timeZone: "UTC",
-    durationValue: 2, durationUnit: "d" as const, limit: 2 };
+    durationValue: 2, durationUnit: FhirPeriodUnit.Day, limit: 2 };
   it.each([
     ["งดยา หรือ โทรติดต่อคลินิก", "withhold-administration", "call"],
     ["skip this dose or call the clinic", "withhold-administration", "call"],
@@ -22,7 +22,9 @@ describe("guarded alternative to withholding", () => {
     const p = parseSig(thai ? "กิน 1 เม็ด ทุกวัน ถ้าเวียนหัว" + tail : "Take 1 tablet daily. If dizzy, " + tail + ".", options);
     for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
       const input = JSON.parse(JSON.stringify(view)), before = JSON.stringify(input);
-      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      const members = [];
+      for (const stage of importCanonicalCourse(input).stages)
+        for (const member of stage.administrations) members.push(member);
       expect(members).toHaveLength(1);
       const m = members[0], graph = m.syntax!.instructionGraph!;
       expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });

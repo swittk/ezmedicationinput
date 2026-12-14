@@ -18,7 +18,7 @@ function matchesGuardExtent(g: { sourceStart: number; sourceEnd: number }, port:
 // Distinct connectors with the same port agree. Two different ports
 // make this cut ambiguous even when another predicate is also available.
 function sourceGroundedGuards(context: HpsgClauseContext, starts: Daughters,
-  ports: readonly (Port | undefined)[]) {
+  ports: readonly (Port | null | undefined)[]) {
   const after: number[] = [];
   const guards: (Guard | null)[] = [];
   function destination(end: number): number {
@@ -65,6 +65,54 @@ function sourceGroundedGuards(context: HpsgClauseContext, starts: Daughters,
     if (guards[start] === undefined) guards[start] = select(start) ?? null;
     return guards[start] ?? undefined;
   };
+}
+
+// A predicate whose consequent already selects its own Action cannot
+// be the complement of the preceding Duration or of another predicate.
+// Each intervening delimiter is a separate dependency on the original
+// recipient group. Preserve all readings inside both local operands.
+export function withholdingBounds(context: HpsgClauseContext, starts: Daughters,
+  begin: number, end: number, delimiter: (sign: HpsgSign) => boolean) {
+  const { tokens, limit } = context;
+  let ports: (Port | null | undefined)[] | undefined;
+  for (let i = end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    const v = sign?.synsem.valence;
+    if (!sign || v?.instructionWithholding?.length !== 1 || v.instructionActions?.length !== 1 ||
+        sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+    const hold = v.instructionWithholding[0];
+    if (hold.requiresNegation || hold.adviceOnly || hold.calendarAdviceOnly ||
+        hold.target.hasUnconsumedSource || !hold.target.dose && !hold.target.when?.length &&
+        !hold.target.timeOfDay?.length) continue;
+    const origin = selectedActionOrigin(hold.frame);
+    if (origin !== selectedActionOrigin(v.instructionActions[0]) || origin.span.start !== tokens[i].sourceStart ||
+        origin.span.end !== tokens[sign.span.end - 1].sourceEnd) continue;
+    const prior = (ports ??= [])[i];
+    if (prior === undefined) ports[i] = { start: i, end: sign.span.end, origin };
+    else if (prior && (prior.end !== sign.span.end || prior.origin !== origin)) ports[i] = null;
+  }
+  if (!ports) return;
+  const guardAt = sourceGroundedGuards(context, starts, ports);
+  // Index the next cut once per left edge. Equal lexical Action
+  // occurrences at distinct offsets remain separate consequents.
+  const bounds: number[] = [];
+  let cursor = begin;
+  for (let i = end; i < limit; i++) {
+    const edge = starts[i]?.length === 1 && starts[i]![0].sign;
+    if (!edge || !delimiter(edge)) continue;
+    const guard = guardAt(edge.span.end);
+    if (!guard) continue;
+    const action = ports[guard.end];
+    if (!action) continue;
+    if (action.end < limit) {
+      const row = starts[action.end];
+      const next = row?.length === 1 && row[0].sign;
+      if (!next || !delimiter(next) || next.span.end !== limit &&
+          !starts[next.span.end]?.some(d => d.sign?.synsem.valence.instructionCondition?.clinicalCondition)) continue;
+    }
+    while (cursor < i) bounds[cursor++] = i;
+    i = action.end - 1;
+  }
+  return bounds.length ? bounds : undefined;
 }
 
 function temporalSyntax(sign: HpsgSign): boolean {
@@ -252,6 +300,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   const left = ports[firstGuard?.end ?? 0];
   if (!left) return;
   let right: Port | undefined, rightGuard: Guard | undefined, seam = 0, seamEnd = 0;
+  let chain: { port: Port; boundary: number }[] | undefined;
   let requireLocal = registered;
   let coordination: "conjunction" | "disjunction" | undefined;
   for (let i = left.end + 1; i < limit; i++) {
@@ -287,7 +336,19 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       const p = ports[g?.end ?? sign.span.end];
       if (!p) continue;
       if (marker.coordination === "disjunction" && !g) requireLocal = true;
-      if (right && right.start !== p.start) return;
+      if (right && right.start !== p.start) {
+        // A further conjunct must bring its own temporal selector. A
+        // guard, a change of coordination or a shared Amount keeps the
+        // ordinary scope competition.
+        if (firstGuard || rightGuard || g || coordination !== "conjunction" ||
+            marker.coordination !== coordination || p.quantity || right.quantity) return;
+        chain ??= [{ port: left, boundary: 0 }, { port: right, boundary: seam }];
+        const last = chain[chain.length - 1];
+        if (last.port === p && last.boundary === i) continue;
+        if (i <= last.port.end) return;
+        chain.push({ port: p, boundary: i });
+        continue;
+      }
       right = p;
       coordination = marker.coordination;
       rightGuard = g;
@@ -388,9 +449,12 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   // The Event's Activity may be a lexical nominal or an Action
   // with its own filled complement. Demand each actual source range
   // from its owner before multiplying opposite directive readings.
-  function argumentsOf(port: Port, end: number) {
+  const conjuncts = !firstGuard && !rightGuard && coordination === "conjunction" && !measuredPort && !closedTerminal;
+  const delimiter = conjuncts && starts[limit - 1]?.some(({ sign }) => sign?.type === "connector-sign" &&
+    sign.span.end === limit && sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit);
+  function argumentsOf(port: Port, end: number, exact: boolean) {
     if (measuredPort || closedTerminal || !temporal[port.end]) return;
-    const events: { start: number; end: number; low: number; high: number }[] = [];
+    const events: { start: number; end: number; low: number; high: number; argument?: HpsgSynsem }[] = [];
     for (let i = port.end; i < end;) {
       const head = starts[i]?.find(x => x.sign?.type === "event-head-sign")?.sign;
       if (!head || !temporalSyntax(head)) return;
@@ -403,16 +467,40 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
           selected?.some(({ sign }) => sign?.span.end === end && sign.synsem.valence.instructionActions?.some(a =>
             a.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.span &&
               arg.span.start >= tokens[stop].sourceStart && arg.span.end === tokens[end - 1].sourceEnd)))) stop = end;
-      if (stop > end || !starts[i]?.some(({ sign }) => sign?.type === "event-complement-phrase" &&
+      if (stop > end) return;
+      let argument: HpsgSynsem | undefined;
+      if (exact) {
+        // The delimiter belongs to the marked phrase, outside the
+        // Activity. Only shorten the extent for a unique lexical owner.
+        const extent = stop === limit && delimiter ? limit - 1 : stop;
+        for (const { sign } of selected ?? []) {
+          if (!sign || sign.span.end !== extent || !sign.synsem.valence.instructionActions?.length) continue;
+          const actions = sign.synsem.valence.instructionActions;
+          if (argument || actions.length !== 1 || actions[0].polarity || actions[0].modality ||
+              !actions[0].args.length || actions[0].span.start !== tokens[head.span.end].sourceStart ||
+              actions[0].span.end !== tokens[extent - 1].sourceEnd || sign.synsem.head.dose ||
+              sign.synsem.head.schedule || sign.warnings?.length) {
+            argument = undefined;
+            break;
+          }
+          argument = sign.synsem;
+        }
+        if (!argument) {
+          if (chain) return;
+          exact = false;
+        } else if (extent !== stop) end = stop = extent;
+      }
+      if (!argument && !starts[i]?.some(({ sign }) => sign?.type === "event-complement-phrase" &&
           sign.span.end === stop && sign.synsem.cont.eventSelections?.[0]?.daughters[0]?.nominal.kind === "activity") &&
-          !starts[head.span.end]?.some(({ sign }) => sign?.span.end === stop &&
+          !selected?.some(({ sign }) => sign?.span.end === stop &&
             sign.synsem.valence.instructionActions?.some(a => !a.modality && !a.polarity && a.args.length &&
               a.span.start === tokens[head.span.end].sourceStart && a.span.end === tokens[stop - 1].sourceEnd))) return;
-      events.push({ start: i, end: stop, low: tokens[i].sourceStart, high: tokens[stop - 1].sourceEnd });
+      events.push({ start: i, end: stop, low: tokens[i].sourceStart, high: tokens[stop - 1].sourceEnd, argument });
       i = stop;
     }
     if (!events.length) return;
     return {
+      events, exact,
       admits(start: number, end: number) {
         if (start > port.start && start < port.end && end > port.end) return false;
         for (const e of events) if (start > e.start && start < e.end && end > e.end ||
@@ -426,7 +514,80 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       }
     };
   }
-  const first = argumentsOf(left, seam), second = first && argumentsOf(successor, limit);
+  const first = argumentsOf(left, seam, conjuncts);
+  const second = first && argumentsOf(successor, chain?.[2].boundary ?? limit, first.exact);
+  if (chain && !second?.exact) return;
+  if (first && second?.exact) {
+    // Each conjunction marks its following Action. Two open markers
+    // cannot combine. A crossing therefore consumes one complete
+    // marked member against the closed prefix. Local Site, Activity
+    // and Action readings keep their own ordinary chart competition.
+    const members = chain ?? [{ port: left, boundary: 0 }, { port: successor, boundary: seam }];
+    const at = new Int32Array(limit), locals = [first, second];
+    const selection: (typeof locals[number]["events"][number] | undefined)[] = new Array(limit);
+    for (let i = 0; i < members.length; i++) {
+      const { port, boundary } = members[i], end = members[i + 1]?.boundary ?? limit;
+      const local = locals[i] ?? argumentsOf(port, end, true);
+      if (!local) return;
+      locals[i] = local;
+      for (const event of local.events) selection.fill(event, event.start, event.end);
+      at.fill(i, boundary, end);
+    }
+    return {
+      admits(start: number, end: number) {
+        const index = at[end - 1];
+        if (at[start] === index) {
+          const { boundary, port } = members[index];
+          // Bind the incoming conjunction to the Action before it takes
+          // an independent Activity. Keep both local Site projections.
+          const a = selection[start], b = selection[end - 1];
+          return !(start > boundary && start < port.end && end > port.end) &&
+            !(a && start > a.start && end > a.end || b && end < b.end && start < b.start);
+        }
+        return !start && end === (members[index + 1]?.boundary ?? limit);
+      },
+      admitsDaughters(l: HpsgSign, r: HpsgSign) {
+        const index = at[r.span.end - 1];
+        if (at[l.span.start] === index) {
+          const expected = selection[r.span.start];
+          if (expected?.start !== r.span.start || l.span.start !== members[index].boundary) return true;
+          const event = r.synsem.cont.eventSelections;
+          return event?.length === 1 && event[0].daughters.length === 1 &&
+            event[0].daughters[0].nominal.actionSynsem === expected.argument;
+        }
+        const actions = r.synsem.valence.instructionActions;
+        if (r.span.start !== members[index].boundary || actions?.length !== 1 ||
+            selectedActionOrigin(actions[0]) !== members[index].port.origin ||
+            r.synsem.cont.eventSelections?.length !== locals[index].events.length) return false;
+        const prior = l.synsem.valence.instructionActions;
+        return prior?.length === index && selectedActionOrigin(prior[index - 1]) === members[index - 1].port.origin;
+      },
+      owns(root: HpsgSign) {
+        const { valence, cont } = root.synsem;
+        const actions = valence.instructionActions, links = valence.instructionCoordinations, events = cont.eventSelections;
+        if (actions?.length !== members.length || links?.length !== members.length - 1 || !events) return false;
+        let position = 0;
+        for (let i = 0; i < members.length; i++) {
+          const { port, boundary } = members[i];
+          if (selectedActionOrigin(actions[i]) !== port.origin) return false;
+          for (const range of locals[i].events) {
+            const event = events[position++];
+            if (!event?.owner || event.daughters.length !== 1 ||
+                event.daughters[0].nominal.actionSynsem !== range.argument || selectedActionOrigin(event.owner) !== port.origin ||
+                event.source.start !== range.low || event.source.end !== range.high) return false;
+          }
+          if (!i) continue;
+          const link = links[i - 1];
+          if (link.implicit || link.coordination !== "conjunction" ||
+              link.sourceRange.start !== tokens[boundary].sourceStart ||
+              link.sourceRange.end !== tokens[port.start - 1].sourceEnd ||
+              selectedActionOrigin(link.left) !== members[i - 1].port.origin ||
+              selectedActionOrigin(link.right) !== port.origin) return false;
+        }
+        return position === events.length;
+      }
+    };
+  }
   if (requireLocal && !second) return;
   const domain = {
     admitsDaughters(l: HpsgSign, r: HpsgSign): boolean {

@@ -1311,3 +1311,25 @@ it("keeps NEXT onset and local OD readings free of preceding cadence sources", (
     }
   } finally { chart.mockRestore(); }
 });
+
+it("shares one selected predicate across repeated eligibility checks", () => {
+  const source = "Only if nausea, up to 2 doses, take 1 tablet";
+  for (const code of ["finding-a", "finding-b"]) {
+    const context = { ...clinicalRuleContext(source), options: { locale: "en",
+      symptomMap: { nausea: { coding: { system: "urn:findings", code } } } } };
+    const end = source.indexOf(",");
+    const readings = intrinsicConditionCandidatesAt(context, 0).filter(sign =>
+      sign.synsem.valence.instructionCondition?.sourceEnd === end);
+    expect(readings.length).toBeGreaterThan(0);
+    const predicates = new Set(readings.map(sign =>
+      sign.synsem.valence.instructionCondition!.predicate));
+    expect(predicates.size).toBe(1);
+    expect(new Set(readings.map(sign => sign.evidence)).size).toBe(1);
+    for (const sign of readings) {
+      expect(sign.synsem.valence.instructionCondition).toMatchObject({
+        relation: "if", restrictive: true, sourceStart: 0, sourceEnd: end,
+        predicate: { text: "nausea", coding: { system: "urn:findings", code } }
+      });
+    }
+  }
+});

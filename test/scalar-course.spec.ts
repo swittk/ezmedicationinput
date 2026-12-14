@@ -42,6 +42,8 @@ describe("independently measured phases", () => {
   });
 
   it.each([
+    ["en", "Prednisone 1 tab QID x2d then TID x3d then BID x4d then daily x5d",
+      [[1, 4, 2], [1, 3, 3], [1, 2, 4], [1, 1, 5]]],
     ["en", "4 tablets QID for 2 days then 3 tablets TID for 3 days then 2 tablets BID for 4 days then 1 tablet daily for 5 days",
       [[4, 4, 2], [3, 3, 3], [2, 2, 4], [1, 1, 5]]],
     ["en", "Take 2 tablets daily for 5 days then take 1 tablet twice daily for 3 days", [[2, 1, 5], [1, 2, 3]]],

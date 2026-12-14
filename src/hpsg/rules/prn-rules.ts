@@ -1,5 +1,5 @@
 import { isRepeatTime } from "../cadence-argument";
-import { licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
+import { framesStartingAt, licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
 import { medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, hasNeedRecipient, isElapsedRepeatReference,
@@ -13,7 +13,7 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme,
+import { conditionNegationPrefixLength, negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme,
   normalizeMedicationConditionStateText } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
 import { guardHasMeasurement, instructionConditionDaughter, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt,
@@ -229,6 +229,8 @@ interface ParsedPrnReasonAtom {
   text: string;
   tokens: Token[];
   request: PrnReasonLookupRequest;
+  /** The complete state lead selects one unqualified nominal finding. */
+  nominalState?: true;
   conjuncts?: PrnReasonLookupRequest[];
   locatedHead?: {
     text: string;
@@ -447,8 +449,24 @@ function separateAdministration(context: HpsgClauseContext, at: number, lower: s
 }
 
 /** The ordinary reason boundary is shared with bounded selected-extent lookup. */
+/** A predicate negator stays with its complement. A negative command
+ * retains its own action head and closes the preceding indication. */
+function negatedPrnStateAt(context: HpsgClauseContext, start: number): boolean {
+  if (!quantityTokenAvailable(context, start) || start + 1 >= context.limit ||
+      startsMaximumCountLead(context, start)) return false;
+  const text = context.state.input.slice(context.tokens[start].sourceStart,
+    context.tokens[context.limit - 1].sourceEnd);
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text));
+  const prefix = conditionNegationPrefixLength(text, lexicon);
+  if (prefix === undefined) return false;
+  const end = context.tokens[start].sourceStart + prefix;
+  let body = start;
+  while (body < context.limit && context.tokens[body].sourceStart < end) body++;
+  return body < context.limit && !actionMatchAt(context.tokens, body, context.options);
+}
+
 function endsPrnReasonAt(
-  context: HpsgClauseContext, cursor: number, hasReason: boolean
+  context: HpsgClauseContext, cursor: number, hasReason: boolean, conditional = false
 ): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
@@ -501,11 +519,23 @@ function endsPrnReasonAt(
   }
   if (PRN_REASON_COORDINATORS.has(lower) && PRN_BREAKING_COORDINATORS.has(lower) &&
       !canContinuePrnReasonAfterSeparator(context, cursor)) return true;
-  return !PRN_REASON_COORDINATORS.has(lower) &&
+  const boundary = !PRN_REASON_COORDINATORS.has(lower) &&
     (startsMaximumCountLead(context, cursor) || prnReasonBoundary(lower, context) ||
       startsDoseComplement(context, cursor) ||
       prnTimeAt(context, cursor, lower, hasReason)) &&
     !isKnownPrnReasonText(context, lower);
+  return boundary && !(conditional && negatedPrnStateAt(context, cursor));
+}
+
+/** A location before an observed count belongs inside the finding.
+ * A bare administration Site or an independent weekday has no such
+ * count. Keep the signed site and its following observation together. */
+function observedSiteEnd(context: HpsgClauseContext, first: Token, start: number): number | undefined {
+  for (const site of selectedAnchoredSites(context, start)) {
+    const at = site.span.end;
+    if (site.synsem.valence.site && !site.synsem.valence.site.actionOwner && at < context.limit &&
+        observedFrequencyEnd(context, first, at) !== undefined) return at;
+  }
 }
 
 /** A configured indication can own a complete site or time expression.
@@ -641,7 +671,23 @@ function parseLocatedPrnAtom(
       // not an opaque anatomical site. Keep the authored wording and range.
       const atom = createPrnReasonRequest(context, cleanDirectText, tokens);
       atom.request.canonical = normalizeSymptomKey(statePredicate);
+      atom.nominalState = true;
       return atom;
+    }
+  }
+
+  if (options?.predicative) {
+    const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(cleanDirectText));
+    const state = normalizeMedicationConditionStateText(cleanDirectText, lexicon, true);
+    // A negator is part of the predicate, never an opaque anatomical
+    // site before the named finding. Exact registered wholes won above.
+    if (conditionNegationPrefixLength(state, lexicon) !== undefined)
+      return createPrnReasonRequest(context, cleanDirectText, tokens);
+    for (const token of tokens) {
+      if (!lexicon.negationPrefix.test(token.original + " ")) continue;
+      const suffix = context.state.input.slice(token.sourceStart, tokens[tokens.length - 1].sourceEnd);
+      if (conditionNegationPrefixLength(suffix, lexicon) !== undefined)
+        return createPrnReasonRequest(context, cleanDirectText, tokens);
     }
   }
 
@@ -1076,15 +1122,25 @@ function followingInstructionPredicate(context: HpsgClauseContext, cursor: numbe
   for (const sign of intrinsicConditionCandidatesAt(context, cursor)) {
     const predicate = sign.synsem.valence.instructionCondition?.predicate;
     if (!predicate || !("role" in predicate) ||
-        !(predicate.coding?.code || predicate.conceptId || predicate.measurement)) continue;
+        !(predicate.coding?.code || predicate.conceptId || predicate.measurement ||
+          isKnownPrnReasonText(context, predicate.text))) continue;
     // A terminal condition before a period does not introduce a consequent.
     // Match the actual following action, including its directive prefix.
     let next = sign.span.end;
     if (next < context.limit && context.tokens[next].original === ",") next++;
-    if (next < context.limit && prepareInstructionCandidates(context).actions.some(action =>
-        action.frame.span.start === context.tokens[next].sourceStart)) return sign;
+    if (next < context.limit && framesStartingAt(context, context.tokens[next].sourceStart).length) return sign;
   }
   return undefined;
+}
+
+/** A sequence link stays between the two predicates. A bare marker
+ * or a final modifier still lacks a separate selected Action. */
+function nextMarkedPredicate(context: HpsgClauseContext, at: number) {
+  if (at >= context.limit) return;
+  if (ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[at]))) at++;
+  if (at < context.limit && relationHasGrammarFeature(
+      resolveActionRelationSurface(normalizeTokenLower(context.tokens[at])), "conditionalTail"))
+    return followingInstructionPredicate(context, at);
 }
 
 /** An unresolved state cannot absorb a registered indication and a complete
@@ -1096,7 +1152,7 @@ export function absorbsIndicationAndPredicate(context: HpsgClauseContext, state:
   for (const indication of prnAt(context, state.span.start)) {
     const end = indication.span.end, reason = indication.synsem.valence.prn?.reasonText;
     if (end >= state.span.end || !reason || !isKnownPrnReasonText(context, reason)) continue;
-    const following = followingInstructionPredicate(context, end);
+    const following = nextMarkedPredicate(context, end);
     if (following && following.span.end <= state.span.end) return true;
   }
   return false;
@@ -1207,7 +1263,8 @@ function observedFrequencyEnd(context: HpsgClauseContext, first: Token, cursor: 
   if (MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(marker))) {
     const maximum = maximumConstituentAt(observation, cursor);
     if (maximum?.kind === "occurrence" && maximum.period && "periodUnit" in maximum.period &&
-        maximum.tokens.some(token => OBSERVATION_EPISODE_WORDS.has(normalizeTokenLower(token))))
+        (maximum.period.observation && maximum.occurrenceScope === "generic" ||
+          maximum.tokens.some(token => OBSERVATION_EPISODE_WORDS.has(normalizeTokenLower(token)))))
       return cursor + maximum.tokens.length;
     return;
   }
@@ -1221,21 +1278,23 @@ function observedFrequencyEnd(context: HpsgClauseContext, first: Token, cursor: 
       at = operator.numericIndex;
     }
   }
-  const value = exactCountCardinalValue(context.tokens[at]);
-  if (value === undefined || at + 1 >= context.limit || !quantityTokenAvailable(context, at) ||
-      !quantityTokenAvailable(context, at + 1)) return;
-  const surface = normalizeTokenLower(context.tokens[at + 1]);
-  const compact = compactMaximumPeriodAt(context, at + 1, surface);
+  const fused = FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(context.tokens[at])];
+  const value = fused ?? exactCountCardinalValue(context.tokens[at]);
+  if (value === undefined || !quantityTokenAvailable(context, at)) return;
+  const surface = quantityTokenAvailable(context, at + 1) ? normalizeTokenLower(context.tokens[at + 1]) : "";
+  const compact = surface ? compactMaximumPeriodAt(context, at + 1, surface) : undefined;
   const unit = compact?.unitSurface ?? surface;
   const episode = OBSERVATION_EPISODE_WORDS.has(unit);
-  if (!episode && !FREQUENCY_TIMES_WORDS.has(unit)) return;
-  const period = compact?.period ?? maximumDosePeriodAt(observation, at + 2);
+  const explicitCount = episode || FREQUENCY_TIMES_WORDS.has(unit);
+  if (fused === undefined && !explicitCount) return;
+  const countEnd = at + (explicitCount ? 2 : 1);
+  const period = compact?.period ?? maximumDosePeriodAt(observation, countEnd);
   if (leading && period) return;
   // A count can complete a measured predicate before an independent
   // treatment interval. Only the observation's own period joins it.
   const measured = leading || period && "periodUnit" in period;
   if (!measured && !countedCadenceAt(context, at, normalizeTokenLower(context.tokens[at]))) return;
-  const end = at + 2 + (measured && period ? period.tokens.length : 0);
+  const end = countEnd + (measured && period ? period.tokens.length : 0);
   if (episode) return end;
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   // Use the licensed cardinal in the measurement probe. The indication
@@ -1252,6 +1311,11 @@ function observedFrequencyEnd(context: HpsgClauseContext, first: Token, cursor: 
         isKnownPrnReasonText(context, input.slice(first.sourceStart, context.tokens[end - 1].sourceEnd))) return end;
     const finding = normalizeMedicationConditionStateText(state, lexicon, true);
     if (finding && finding !== state && isKnownPrnReasonText(context, finding)) return end;
+    // A marked retrospective period also licenses the count of a
+    // free-text state already selected by this indication. Keep that
+    // state uncoded. An ordinary dosing cadence lacks this modifier.
+    const atom = medicationConditionAtomLexeme(state, lexicon).expression;
+    if (atom?.kind === "predicate" && atom.value.kind === "state") return end;
   }
   const observed = medicationConditionAtomLexeme(subject + operator + value, lexicon);
   const predicate = observed.expression;
@@ -1454,7 +1518,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         : undefined;
       if (prnBoundAt(context, start, leadLower)) return [];
       if (!nextLower || next?.kind === LexKind.Number || next?.kind === LexKind.NumberRange ||
-          prnReasonBoundary(nextLower, context)) {
+          prnReasonBoundary(nextLower, context) && !negatedPrnStateAt(context, start + 1)) {
         return [];
       }
       cursor = start + 1;
@@ -1563,6 +1627,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (reasonTokens.length && cursor >= selectedReasonEnd &&
           (candidate.distributivePeriod || candidate.kind === LexKind.Number ||
            FREQUENCY_NUMBER_WORDS[normalizeTokenLower(candidate)] !== undefined ||
+           FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(candidate)] !== undefined ||
            MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(normalizeTokenLower(candidate)))) {
         const end = atomStart < reasonTokens.length
           ? observedFrequencyEnd(context, reasonTokens[atomStart], cursor) : undefined;
@@ -1577,7 +1642,13 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       if (cursor >= selectedReasonEnd && reasonTokens.length &&
           separateAdministration(context, cursor, normalizeTokenLower(candidate), reasonTokens)) break;
-      if (cursor >= selectedReasonEnd && endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) {
+      if (cursor >= selectedReasonEnd && atomStart < reasonTokens.length) {
+        const lead = normalizeTokenLower(candidate);
+        if (PRN_REASON_SITE_CONNECTORS.has(lead) && !PRN_CONDITIONAL_SITE_BOUNDARY_ANCHORS.has(lead) &&
+            prnReasonBoundary(lead, context))
+          selectedReasonEnd = observedSiteEnd(context, reasonTokens[atomStart], cursor) ?? -1;
+      }
+      if (cursor >= selectedReasonEnd && endsPrnReasonAt(context, cursor, reasonTokens.length > 0, hasConditionalReasonLead)) {
         // A complete configured reason can contain a time-like word.
         // Only an exact nominal selection can override this boundary.
         const lead = normalizeTokenLower(candidate);
@@ -1607,8 +1678,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (reasonTokens.length) {
         const marker = relationHasGrammarFeature(
           resolveActionRelationSurface(normalizeTokenLower(candidate)), "conditionalTail");
-        const closed = marker && isKnownPrnReasonText(context, joinTokenText(reasonTokens)) &&
-          followingInstructionPredicate(context, cursor);
+        const closed = (marker || hasConditionalReasonLead && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(candidate))) &&
+          isKnownPrnReasonText(context, joinTokenText(reasonTokens)) && nextMarkedPredicate(context, cursor);
         // Two predicates can flank a sequence marker. Its connective
         // belongs to the link, so offer the prefix before the link.
         const nextPredicate = hasConditionalReasonLead &&
@@ -1711,6 +1782,9 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
                 ? reasonAtoms.map((atom) => ({
                   text: atom.text,
                   lookupRequest: atom.request,
+                  ...(atom.nominalState ? { nominalState: true as const } : {}),
+                  ...(observedTokens && atom.tokens.some(token => observedTokens.has(token))
+                    ? { observed: true as const } : {}),
                   ...(atom.conjuncts ? { conjuncts: atom.conjuncts } : {})
                 }))
                 : undefined,

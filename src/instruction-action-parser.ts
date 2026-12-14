@@ -59,7 +59,7 @@ import {
   relationHasGrammarFeature,
   getAdviceRelationCanonicalSetByGrammarFeature,
   relationHasSemanticClass,
-  resolveActionRelationSurface,
+  resolveActionRelationSurface, resolveActionRelationSurfaceCandidates,
   resolveAdviceRelationSurface,
   resolveActionRelationSurfaceByGrammarFeature
 } from "./relation-terminology";
@@ -2078,20 +2078,23 @@ function possibleMeasuredRepeatObject(
   // A following adjunct is outside the nominal's source range.
   const object = frame.args[0];
   if (!object || object.role !== AdviceArgumentRole.Object) return;
-  // A registered measure immediately before an indication can close a
-  // dependent Repeat. Record its complete Amount for review. Without that
-  // adjunct the coextensive Dose remains an independent reading.
+  // A registered nominal on a dependent Repeat may contain a measure.
+  // Preserve its code and record the contained Amount for review.
   if (options?.instructionConceptMap && object.coding && object.span &&
       object.span.start === parts[start]?.sourceStart) {
-    if (frame.args.length !== 1 && !(frame.args.length === 2 &&
-        (isElapsedRepeatReference(frame.args[1]) || isLocalRepeatEvent(frame.args[1])))) return;
     const end = partIndexAfterAbsoluteSourceEnd(parts, object.span.end, 0, start);
-    // A selected local Event can intervene between the nominal
-    // and the indication. It does not extend the measure itself.
-    const time = frame.args[1];
-    const edge = end !== undefined && time?.span && time.span.start >= object.span.end
-      ? partIndexAfterAbsoluteSourceEnd(parts, time.span.end, 0, end) : end;
-    if (end === undefined || edge === undefined || !isExplicitPrnClauseLead(parts, edge)) return;
+    if (end === undefined) return;
+    // Modality already makes this Repeat dependent. Its coded Object
+    // still hides a possible measure from the direct Amount slot.
+    // Otherwise require the indication, allowing an intervening Event.
+    if (!modalRepeat(frame)) {
+      const time = frame.args[1];
+      if (frame.args.length !== 1 && !(frame.args.length === 2 &&
+          (isElapsedRepeatReference(time) || isLocalRepeatEvent(time)))) return;
+      const edge = time?.span && time.span.start >= object.span.end
+        ? partIndexAfterAbsoluteSourceEnd(parts, time.span.end, 0, end) : end;
+      if (edge === undefined || !isExplicitPrnClauseLead(parts, edge)) return;
+    }
     const amount = parseQuantityArgument(parts, start, end, input, 0, options);
     if (!amount?.quantity?.unit || !amount.span) return;
     if (amount.span.start === object.span.start && amount.span.end === object.span.end) return amount;
@@ -3048,11 +3051,12 @@ function selectDeterminedAdviceObject(
 
 function terminalMannerArgument(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
-  offset: number, options?: ParseOptions
+  offset: number, options?: ParseOptions, complete = false
 ): { start: number; argument: AdviceArgument } | undefined {
   // A language may tokenize one clinical manner as several words. Reuse the
   // same bounded lexical daughter before an object or after a selected site.
-  for (let index = Math.max(start, endExclusive - 3); index < endExclusive; index += 1) {
+  const first = complete ? start : Math.max(start, endExclusive - 3);
+  for (let index = first; index < (complete ? start + 1 : endExclusive); index += 1) {
     const surface = trimSemanticText(sourceFor(parts, index, endExclusive, input));
     const canonical = parts.slice(index, endExclusive).map(key).join(" ");
     // Only a complete registered form may own a constituent separator.
@@ -3063,6 +3067,7 @@ function terminalMannerArgument(
     if (declared?.role === AdviceArgumentRole.Manner)
       return { start: index, argument: { ...argumentFromConceptDefinition(declared, surface),
         span: rangeFor(parts, index, endExclusive, offset) } };
+    if (complete && declared) return undefined;
     const style = !declared ? resolveAdviceActionStyleArgument(canonical, surface) ??
       resolveAdviceActionStyleArgument(surface, surface) : undefined;
     if (style?.role === AdviceArgumentRole.Manner)
@@ -4219,7 +4224,15 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (product) product.span = rangeFor(c.parts, start, start + 1, c.offset);
     }
   }
-  return { args: parsedArgs(temporalAmount ? undefined : c.amount, product,
+  // A procedure may have its own Manner before the first governed
+  // complement. Only a complete lexical argument can fill this slot.
+  const end = c.relIndex < 0 ? c.segmentEnd : c.relIndex;
+  const manner = c.definition.procedural && end > c.argumentStart &&
+      (!c.amount?.span || c.amount.span.start >= c.parts[end - 1].sourceEnd + c.offset) &&
+      (!c.duration?.span || c.duration.span.start >= c.parts[end - 1].sourceEnd + c.offset)
+    ? terminalMannerArgument(c.parts, c.argumentStart, end, c.input, c.offset, c.options, true) : undefined;
+  return { args: parsedArgs(manner?.argument,
+    temporalAmount ? undefined : c.amount, product,
     complement?.duration ?? c.duration, c.accompaniment, temporalTarget,
     ...(complement?.direct ? [] : c.relationTimes ?? [])),
     ...(complement?.terminal ? { tailRelationIndex: -1 } : {}),
@@ -6726,7 +6739,11 @@ function buildActionFrame(
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
   // Each later temporal daughter retains its own governor. It cannot replace
   // the relation already selected for the head's first complement.
-  const independentlyGovernedTimes = args.length > 1 && args.every(arg => arg.role === AdviceArgumentRole.Time) &&
+  // A temporal Activity can carry its own relation just like a Time.
+  // Its calendar extension must not move that governor onto a bare Time.
+  const independentlyGovernedTimes = args.length > 1 &&
+    args.every(arg => arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity &&
+      relationHasGrammarFeature(arg.relation, "timeComplement")) &&
     args.some(arg => arg.relation) && args.some(arg => !arg.relation);
   // A complete manner lexeme can include a relation word. Its first
   // word cannot separately govern an independent Time on this head.
@@ -8237,6 +8254,11 @@ function withoutActivityRegimenTail(
     canonicalTokenRange(parts, index, index + event.length), options)?.role === AdviceArgumentRole.Time);
 }
 
+function nominalGovernor(relation: AdviceRelation): boolean {
+  return relationHasSemanticClass(relation, "locative") || relationHasSemanticClass(relation, "accompaniment") ||
+    relationHasGrammarFeature(relation, "accompanimentComplement");
+}
+
 /** A selected governed nominal can contain an action-shaped modifier. Its
  * actual argument/source identity licenses the extent without retiring the
  * independent action candidate or inventing a material concept. */
@@ -8253,10 +8275,7 @@ function governedNominalOwnsHead(
     const end = partIndexAfterAbsoluteSourceEnd(parts, span.end, 0);
     if (start === undefined || end === undefined || start === 0) continue;
     const relation = actionArgumentRelation(key(parts[start - 1]));
-    if (!relation || nominal.relation !== relation ||
-        !relationHasSemanticClass(relation, "locative") &&
-        !relationHasSemanticClass(relation, "accompaniment") &&
-        !relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
+    if (!relation || nominal.relation !== relation || !nominalGovernor(relation)) continue;
     // The actual measured accompaniment owns its complete nominal tail.
     // Its bare internal head remains an independent lexical candidate, but
     // does not truncate this selected Material/Substance valence.
@@ -8568,6 +8587,63 @@ export function instructionActionLexicalCandidates(
     // span can justify constructing the source phrase at this head.
     return !!resolveMedicationInstructionConcept(conceptWords.slice(from, to).join(" "), options);
   }
+  // A competing head at a directive boundary excludes the bare Object
+  // and quantified Material readings in governedNominalOwnsHead. To
+  // survive the ownership test a wider frame still needs a Result, a
+  // configured primary, or a declared nominal covering that head.
+  let unowned: Int32Array | undefined;
+  let resultAt: Int32Array | undefined;
+  function canOwnDirective(index: number, first: number, end: number, definition: ActionDefinition) {
+    if (!actionAtDirectiveBoundary(parts, index) || definition.semanticClass === "avoidance" ||
+        definition.argumentParserConfig?.objectResult ||
+        definition.argumentParserConfig?.primaryConcepts?.length) return true;
+    // completeConcept has already indexed the words of this open head.
+    const words = conceptWords!, offsets = conceptWordOffsets!;
+    if (!unowned || !resultAt) {
+      unowned = new Int32Array(parts.length + 1);
+      let reach = 0;
+      resultAt = new Int32Array(parts.length + 1);
+      for (let i = 0; i < parts.length; i++) {
+        const surface = key(parts[i]);
+        resultAt[i + 1] = resolveActionRelationSurfaceCandidates(surface).indexOf(AdviceRelation.Until) >= 0
+          ? i + 1 : resultAt[i];
+        const head = heads[i];
+        if (head) {
+          let last = head.argumentStart;
+          // Lexical splits of one source token share the same end.
+          while (last > i + 1 && parts[last - 2].sourceEnd === parts[last - 1].sourceEnd) last--;
+          if (reach < offsets[last]) unowned[i] = i + 1;
+        }
+        const relation = actionArgumentRelation(surface);
+        const from = offsets[i + 1];
+        if (relation && nominalGovernor(relation) && from < words.length) {
+          const stock = from + medicationInstructionConceptSpanLimit(words[from]);
+          const limit = Math.min(words.length, from + medicationInstructionConceptSpanLimit(words[from], options));
+          let phrase = "";
+          for (let at = from; at < limit; at++) {
+            phrase = at === from ? words[at] : phrase + " " + words[at];
+            if (at >= stock && !registeredConceptSurfaceState(phrase, options)) break;
+            if (resolveMedicationInstructionConcept(phrase, options)) reach = Math.max(reach, at + 1);
+          }
+        }
+      }
+      // A licensed nominal can include a first action word. It must
+      // also account for every later competing head in this frame.
+      unowned[parts.length] = parts.length + 1;
+      for (let i = parts.length - 1; i >= 0; i--) {
+        if (!unowned[i]) unowned[i] = unowned[i + 1];
+      }
+    }
+    // Until must precede the governed Result. A later postposed
+    // result cannot cover a head earlier than its own governor.
+    const at = unowned[index] - 1;
+    if (at >= end || resultAt[at] > first) return true;
+    if (actionAtDirectiveBoundary(parts, at)) return false;
+    // A non-initial predicate can be a qualifier on a measured
+    // material, or a word in an untyped direct object's complement.
+    return !definition.argumentParser || definition.argumentParser === "default" ||
+      !!parseQuantityArgument(parts, first, at, sourceText, 0, options);
+  }
   for (const head of heads) {
     if (!head) continue;
     const { start, actionStart, argumentStart, prefix, match } = head;
@@ -8660,12 +8736,16 @@ export function instructionActionLexicalCandidates(
               routeEndAt?.(end + 1, false, definition.verbRouteHint) !== undefined)) { end++; break; }
         // An explicit PRN may follow an abbreviated Amount. Keep the
         // sentence boundary if the predicate can select its own Action.
-        if (definitionCanRepresentPrimaryAdministration(definition) &&
+        const conditionalTail = withholding && !heads[end + 1] && connector &&
+          relationHasGrammarFeature(actionArgumentRelation(connector), "conditionalTail") &&
+          end === explicitDoseLexicalEnd(parts, argumentStart, options, end);
+        if (conditionalTail || definitionCanRepresentPrimaryAdministration(definition) &&
             isExplicitPrnClauseLead(parts, end + 1)) {
           const stop = stops[end + 1];
           let next = end + 1;
           while (next < stop && !heads[next]) next++;
           if (next === stop) { end++; break; }
+          if (conditionalTail) break;
         }
         // An abbreviated quantity can end a longer direct nominal.
         // The Repeat still licenses its own measured interval across
@@ -8686,10 +8766,8 @@ export function instructionActionLexicalCandidates(
         if (connector && definition.argumentParser === "theme-destination-amount" &&
             relationHasSemanticClass(actionArgumentRelation(connector), "locative")) { end++; continue; }
         if (withholding) {
-          // The selected unit period remains on this measure while
-          // the cadence or condition attaches independently.
-          if (!heads[end + 1] && (cadenceBoundaryNominalAt({ tokens: parts, options }, end + 1) ||
-              relationHasGrammarFeature(actionArgumentRelation(connector ?? ""), "conditionalTail"))) { end++; break; }
+          // A separate cadence leaves the unit period on the measure.
+          if (!heads[end + 1] && cadenceBoundaryNominalAt({ tokens: parts, options }, end + 1)) { end++; break; }
           const relation = parts[end + 1] && actionArgumentRelation(key(parts[end + 1]));
           const calendar = weekdayNominalAt({ tokens: parts, options },
             end + (relation === AdviceRelation.On || relation === AdviceRelation.In ? 2 : 1));
@@ -9445,7 +9523,8 @@ export function instructionActionLexicalCandidates(
                 definition.argumentParser === "site-relation" ||
                 definition.argumentParser === "amount-duration") ||
              activityRelationStart !== undefined &&
-               actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until)) {
+               actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until) &&
+            canOwnDirective(index, argumentStart, end, definition)) {
           // A selected state can end at a coordinator introducing an
           // independent command. Require the complete local argument and
           // keep a registered longer complement intact.

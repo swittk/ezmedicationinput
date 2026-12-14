@@ -10,8 +10,9 @@ import {projectNativeR5Course} from "./adapters/r5-course";
 /** FHIR R5/R6 bridging uses typed extension children exclusively. Source,
  * course, condition and edit metadata remain structured and independently editable. */
 import { cloneStructuredValue, equalStructuredValues } from "./stable-structure";
-import { findSymptomDefinitionByCoding } from "./symptom-terminology";
+import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import { getDoseQuantityUnit } from "./maps";
+import { timingCodeFingerprint, numericCadenceFingerprint, validDerivedTimingCode, encodeDerivedTimingProof, decodeDerivedTimingProof, type DerivedTimingCode } from "./timing-summary";
 import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions, retainField, readRetainedField, restoreRetainedField } from "./fhir-quantity-operator";
 export { retainField, readRetainedField } from "./fhir-quantity-operator";
 import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, CanonicalInstructionCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
@@ -950,7 +951,15 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
       // The logic can add wording while the same observation carries its
       // finding only in native details. Keep the decoded predicate intact.
       if (state) {
-        if (finding && state.name === stateName && state.expected === expected) state.finding = finding;
+        if (finding && state.expected === expected) {
+          const observedFinding = finding;
+          const sameFinding = (label: string): boolean => {
+            const coded = resolveSymptomDefinition(label)?.coding;
+            return coded?.system === observedFinding.system && coded.code === observedFinding.code;
+          };
+          if (state.name === stateName || sameFinding(state.name) && sameFinding(stateName))
+            state.finding = finding;
+        }
         return state;
       }
       return {
@@ -1364,6 +1373,50 @@ export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[]):EzDosage[] 
   return result??dosages as EzDosage[];
 }
 
+/** A compact header baseline contains only its two original proof strings.
+ * Legacy named children retain their first-occurrence reading. */
+function sourceBaselineTuple(field: FhirR6Extension): readonly [string, string] | undefined {
+  if (field.url !== "sourceBaseline" || typeof field.valueString !== "string") return undefined;
+  const value = field.valueString;
+  if (!value.startsWith("v1:")) return undefined;
+  const separator = value.indexOf(":", 3);
+  if (separator < 0) return undefined;
+  const size = value.slice(3, separator);
+  if (!/^(?:0|[1-9][0-9]*)$/u.test(size)) return undefined;
+  const length = Number(size), start = separator + 1;
+  if (!Number.isSafeInteger(length) || length > value.length - start) return undefined;
+  return [value.slice(start, start + length), value.slice(start + length)];
+}
+export function readSourceBaseline(fields: readonly FhirR6Extension[] | undefined): {
+  projection?: string; text?: string
+} {
+  const result: { projection?: string; text?: string } = {};
+  let seen = 0;
+  for (const field of fields ?? []) {
+    if (field.url === "projectionFingerprint" && !(seen & 1)) {
+      seen |= 1; result.projection = field.valueString;
+    } else if (field.url === "textFingerprint" && !(seen & 2)) {
+      seen |= 2; result.text = field.valueString;
+    } else {
+      const tuple = sourceBaselineTuple(field);
+      if (!tuple) continue;
+      if (!(seen & 1)) { seen |= 1; result.projection = tuple[0]; }
+      if (!(seen & 2)) { seen |= 2; result.text = tuple[1]; }
+    }
+  }
+  return result;
+}
+/** Store the selected proof compactly only within its exact supported domain.
+ * Unsupported and partial pairs keep their original legacy representation. */
+function derivedTimingSourceFields(code: string | undefined, repeat: string | undefined): FhirExtension[] {
+  const compact = encodeDerivedTimingProof({ derivedTimingCode: code, derivedTimingRepeat: repeat });
+  if (compact !== undefined) return [{ url: "derivedTiming", valueCode: compact }];
+  return [
+    ...(code !== undefined ? [{ url: "derivedTimingCode", valueString: code }] : []),
+    ...(repeat !== undefined ? [{ url: "derivedTimingRepeat", valueString: repeat }] : [])
+  ];
+}
+
 export function isRenderedInstructionMarker(extension:FhirExtension):boolean {
   if(extension.url!==DOSAGE_RENDERED_INSTRUCTION_R5_URL)return false;
   let instruction=false,rows=0;
@@ -1374,6 +1427,7 @@ export function isRenderedInstructionMarker(extension:FhirExtension):boolean {
       for(const part of child.extension??[]){
         if(part.url==="projectionFingerprint"&&typeof part.valueString==="string")projection=true;
         else if(part.url==="textFingerprint"&&typeof part.valueString==="string")text=true;
+        else if(sourceBaselineTuple(part)){projection=true;text=true;}
       }
       if(!projection||!text)return false;
     }
@@ -1385,7 +1439,7 @@ export function isRenderedInstructionMarker(extension:FhirExtension):boolean {
  * of disappearing when the editable baseline happens to be unchanged.
  * @param marker The source edit-provenance extension.
  */
-function hasOtherOwnField(value:FhirR6Extension,second:"extension"|"valueString"):boolean {
+function hasOtherOwnField(value:FhirR6Extension,second:"extension"|"valueString"|"valueCode"):boolean {
   for(const key in value)if(key!=="url"&&key!==second&&Object.prototype.hasOwnProperty.call(value,key))return true;
   return false;
 }
@@ -1396,12 +1450,24 @@ export function hasUnrecognizedEditMetadata(marker:FhirExtension):boolean {
       if(typeof field.valueBoolean!=="boolean"||Object.keys(field).some(key=>key!=="url"&&key!=="valueBoolean"))return true;
       continue;
     }
-    if(field.url==="instruction"||field.url==="textFingerprint"||field.url==="projectionFingerprint"){if(hasOtherOwnField(field,"valueString"))return true;continue;}
+    if(field.url==="derivedTiming"){
+      if(hasOtherOwnField(field,"valueCode")||!decodeDerivedTimingProof(field.valueCode))return true;
+      continue;
+    }
+    if(field.url==="sourceBaseline"){
+      if(hasOtherOwnField(field,"valueString")||!sourceBaselineTuple(field))return true;
+      continue;
+    }
+    if(field.url==="instruction"||field.url==="textFingerprint"||field.url==="projectionFingerprint"||field.url==="derivedTimingCode"||field.url==="derivedTimingRepeat"){if(hasOtherOwnField(field,"valueString"))return true;continue;}
     if(field.url!=="row"||hasOtherOwnField(field,"extension"))return true;
     for(const part of field.extension??[]) {
       if(part.url==="sourceAgreement"||part.url==="sourceTextAgreed"||part.url==="sourceHasStructuredClocks"||part.url==="sourceHasStructuredEvents"||part.url==="sourceHasStructuredSite") {
         if(typeof part.valueBoolean!=="boolean"||Object.keys(part).some(key=>key!=="url"&&key!=="valueBoolean"))return true;
-      } else if((part.url!=="projectionFingerprint"&&part.url!=="textFingerprint")||hasOtherOwnField(part,"valueString"))return true;
+      } else if(part.url==="derivedTiming"){
+        if(hasOtherOwnField(part,"valueCode")||!decodeDerivedTimingProof(part.valueCode))return true;
+      } else if(part.url==="sourceBaseline"){
+        if(hasOtherOwnField(part,"valueString")||!sourceBaselineTuple(part))return true;
+      } else if((part.url!=="projectionFingerprint"&&part.url!=="textFingerprint"&&part.url!=="derivedTimingCode"&&part.url!=="derivedTimingRepeat")||hasOtherOwnField(part,"valueString"))return true;
     }
   }
   return false;
@@ -1759,8 +1825,8 @@ function dosageProjectionHash(dosage: FhirDosage | EzDosage | FhirR6Dosage, clin
 export function getDosageSourceTextFingerprint(dosage: Pick<FhirR6Dosage, "extension">): string | undefined {
   for (const marker of dosage.extension ?? []) {
     if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
-    const text = marker.extension?.find(field => field.url === "textFingerprint")?.valueString ??
-      marker.extension?.find(field => field.url === "row")?.extension?.find(field => field.url === "textFingerprint")?.valueString;
+    const text = readSourceBaseline(marker.extension).text ??
+      readSourceBaseline(marker.extension?.find(field => field.url === "row")?.extension).text;
     if (text !== undefined) return text;
   }
   return undefined;
@@ -1771,8 +1837,9 @@ export function getDosageSourceProjectionFingerprint(dosage: Pick<FhirR6Dosage, 
     if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
     for (const field of marker.extension ?? []) {
       if (field.url === "projectionFingerprint") return field.valueString;
-      if (field.url === "row")
-        return field.extension?.find(part => part.url === "projectionFingerprint")?.valueString;
+      const tuple = sourceBaselineTuple(field);
+      if (tuple) return tuple[0];
+      if (field.url === "row") return readSourceBaseline(field.extension).projection;
     }
   }
   return undefined;
@@ -1796,7 +1863,7 @@ export function dosageHasAgreedSourceText(
     const fields = marker.extension?.find(field => field.url === "row")?.extension ?? marker.extension;
     const covered = fields?.find(field => field.url === "sourceTextAgreed")?.valueBoolean;
     if (covered !== undefined) {
-      const text = fields?.find(field => field.url === "textFingerprint")?.valueString;
+      const text = readSourceBaseline(fields).text;
       return covered && text !== undefined && text === dosageTextFingerprint(dosage);
     }
   }
@@ -1839,7 +1906,8 @@ export interface FreshDoseSource {
 }
 const FRESH_HPSG_DOSE_SOURCE = new WeakMap<FhirDosage, FreshDoseSource>();
 export function markFreshDoseSource(
-  dosage: FhirDosage, defaulted: boolean, sourceTextAgreed = false, sourceTextCovered = false
+  dosage: FhirDosage, defaulted: boolean, sourceTextAgreed = false, sourceTextCovered = false,
+  cadence?: DerivedTimingCode
 ): void {
   const repeat = dosage.timing?.repeat;
   FRESH_HPSG_DOSE_SOURCE.set(dosage, {
@@ -1856,13 +1924,28 @@ export function markFreshDoseSource(
       { url: "textFingerprint", valueString: dosageTextFingerprint(dosage) },
       { url: "projectionFingerprint", valueString: dosageClinicalProjectionFingerprint(dosage) },
     ];
+    if (cadence) fields.push(
+      { url: "derivedTimingCode", valueString: cadence.derivedTimingCode },
+      { url: "derivedTimingRepeat", valueString: cadence.derivedTimingRepeat });
     (dosage.extension ??= []).push({ url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: fields });
   } else if (sourceTextCovered && dosage.text !== undefined) {
     // Generated wording retains fresh parser authority without an edit baseline.
     (dosage.extension ??= []).push({ url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: [
       { url: "sourceAgreement", valueBoolean: true },
       { url: "sourceTextAgreed", valueBoolean: true },
-      { url: "textFingerprint", valueString: dosageTextFingerprint(dosage) }
+      { url: "textFingerprint", valueString: dosageTextFingerprint(dosage) },
+      ...(cadence ? [
+        { url: "derivedTimingCode", valueString: cadence.derivedTimingCode },
+        { url: "derivedTimingRepeat", valueString: cadence.derivedTimingRepeat }
+      ] : [])
+    ] });
+  } else if (cadence) {
+    // Temporal ownership is selected evidence even when no wording has been
+    // certified. It must not depend on a renderer covering the source.
+    (dosage.extension ??= []).push({ url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: [
+      { url: "sourceAgreement", valueBoolean: false },
+      { url: "derivedTimingCode", valueString: cadence.derivedTimingCode },
+      { url: "derivedTimingRepeat", valueString: cadence.derivedTimingRepeat }
     ] });
   }
 }
@@ -1870,9 +1953,13 @@ export function getFreshDoseSource(dosage: FhirDosage): FreshDoseSource | undefi
   return FRESH_HPSG_DOSE_SOURCE.get(dosage);
 }
 
-export interface DosageSourceOwnership { clocks?: boolean; events?: boolean; site?: boolean; }
+export interface DosageSourceOwnership {
+  clocks?: boolean; events?: boolean; site?: boolean;
+  derivedTimingCode?: string; derivedTimingRepeat?: string;
+}
 export function sourceOwnership(marker: FhirR6Extension): DosageSourceOwnership | undefined {
   let result: DosageSourceOwnership | undefined;
+  let compact: DerivedTimingCode | undefined, compactSeen = false, invalidCompact = false;
   let fields = marker.extension ?? [], local = false;
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index];
@@ -1882,10 +1969,30 @@ export function sourceOwnership(marker: FhirR6Extension): DosageSourceOwnership 
       index = -1; local = true;
       continue;
     }
+    if (field.url === "derivedTiming") {
+      const next = decodeDerivedTimingProof(field.valueCode);
+      if (!next || compact && (next.derivedTimingCode !== compact.derivedTimingCode ||
+          next.derivedTimingRepeat !== compact.derivedTimingRepeat)) invalidCompact = true;
+      compact = next ?? compact; compactSeen = true;
+      continue;
+    }
+    if (field.url === "derivedTimingCode" && typeof field.valueString === "string") {
+      (result ??= {}).derivedTimingCode = field.valueString; continue;
+    }
+    if (field.url === "derivedTimingRepeat" && typeof field.valueString === "string") {
+      (result ??= {}).derivedTimingRepeat = field.valueString; continue;
+    }
     if (typeof field.valueBoolean !== "boolean") continue;
     if (field.url === "sourceHasStructuredClocks") (result ??= {}).clocks = field.valueBoolean;
     else if (field.url === "sourceHasStructuredEvents") (result ??= {}).events = field.valueBoolean;
     else if (field.url === "sourceHasStructuredSite") (result ??= {}).site = field.valueBoolean;
+  }
+  if (compactSeen) {
+    if (!compact || invalidCompact || result?.derivedTimingCode !== undefined &&
+        result.derivedTimingCode !== compact.derivedTimingCode || result?.derivedTimingRepeat !== undefined &&
+        result.derivedTimingRepeat !== compact.derivedTimingRepeat) {
+      if (result) { delete result.derivedTimingCode; delete result.derivedTimingRepeat; }
+    } else Object.assign(result ??= {}, compact);
   }
   return result;
 }
@@ -1900,6 +2007,45 @@ export function getDosageSourceOwnership(dosage: Pick<FhirR6Dosage, "extension">
   }
   return undefined;
 }
+/** A selected numeric cadence can retire its unchanged generated code after
+ * an edit. The old code and its derivation remain source. Missing proof and
+ * an independently changed code retain their ordinary clinical meanings. */
+export function reconcileDerivedTimingCode<T extends FhirDosage | FhirR6Dosage>(dosage: T): T {
+  const proof = getDosageSourceOwnership(dosage);
+  if (!validDerivedTimingCode(proof)) return dosage;
+  const code = dosage.timing?.code;
+  const sameCode = timingCodeFingerprint(code) === proof.derivedTimingCode;
+  if (sameCode && numericCadenceFingerprint(dosage.timing?.repeat) === proof.derivedTimingRepeat)
+    return dosage;
+  const retire = sameCode && code !== undefined;
+  let retired: FhirR6Extension[] | undefined;
+  const extension = dosage.extension!.map(marker => {
+    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) return marker;
+    const selected = sourceOwnership(marker);
+    if (selected?.derivedTimingCode !== proof.derivedTimingCode ||
+        selected?.derivedTimingRepeat !== proof.derivedTimingRepeat) return marker;
+    const row = marker.extension?.find(child => child.url === "row");
+    const fields = row?.extension ?? marker.extension;
+    const retained: FhirR6Extension[] = [];
+    let changed = false;
+    for (const field of fields ?? []) {
+      if (field.url === "derivedTimingCode" || field.url === "derivedTimingRepeat" || field.url === "derivedTiming") {
+        (retired ??= []).push(field); changed = true;
+      } else retained.push(field);
+    }
+    if (!changed) return marker;
+    return { ...marker, extension: row
+      ? marker.extension!.map(child => child === row ? { ...row, extension: retained } : child)
+      : retained };
+  });
+  if (retire) (retired ??= []).push({ url: "timingCode", valueCodeableConcept: code });
+  if (retired) extension.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: retired });
+  if (!retire) return Object.assign({}, dosage, { extension });
+  const timing = Object.assign({}, dosage.timing);
+  delete timing.code;
+  return Object.assign({}, dosage, { timing, extension });
+}
+
 /** Known agreement remains owned even when its source Element has annotations. */
 export function isSourceAgreementMarker(marker: FhirExtension): boolean {
   return marker.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL &&
@@ -1908,7 +2054,7 @@ export function isSourceAgreementMarker(marker: FhirExtension): boolean {
 }
 export function isCompactSourceAgreementMarker(marker: FhirExtension | FhirR6Extension): boolean {
   if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL || Object.keys(marker).length !== 2 ||
-      !marker.extension?.length || marker.extension.length > 7) return false;
+      !marker.extension?.length || marker.extension.length > 9) return false;
   let fields = 0;
   for (const field of marker.extension) {
     if (Object.keys(field).length !== 2) return false;
@@ -1919,6 +2065,10 @@ export function isCompactSourceAgreementMarker(marker: FhirExtension | FhirR6Ext
     else if (field.url === "sourceHasStructuredEvents" && typeof field.valueBoolean === "boolean" && !(fields & 16)) fields |= 16;
     else if (field.url === "sourceHasStructuredSite" && typeof field.valueBoolean === "boolean" && !(fields & 32)) fields |= 32;
     else if (field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean" && !(fields & 64)) fields |= 64;
+    else if (field.url === "derivedTimingCode" && typeof field.valueString === "string" && !(fields & 128)) fields |= 128;
+    else if (field.url === "derivedTimingRepeat" && typeof field.valueString === "string" && !(fields & 256)) fields |= 256;
+    else if (field.url === "derivedTiming" && decodeDerivedTimingProof(field.valueCode) && !(fields & 384)) fields |= 384;
+    else if (sourceBaselineTuple(field) && !(fields & 6)) fields |= 6;
     else return false;
   }
   return Boolean(fields & 65);
@@ -1963,6 +2113,8 @@ export interface DosageSourceTextBaseline {
   sourceHasStructuredClocks?: boolean;
   sourceHasStructuredEvents?: boolean;
   sourceHasStructuredSite?: boolean;
+  derivedTimingCode?: string;
+  derivedTimingRepeat?: string;
 }
 export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
   dosages: readonly T[], instruction: string | undefined, sourceAgreement = true,
@@ -1979,15 +2131,19 @@ export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
     const extension: FhirExtension[] | undefined = marker || keepLocalOwnership ? [] : undefined;
     let sourceClocks = original?.sourceHasStructuredClocks,
       sourceEvents = original?.sourceHasStructuredEvents,
-      sourceSite = original?.sourceHasStructuredSite, graph = false;
+      sourceSite = original?.sourceHasStructuredSite,
+      derivedCode = original?.derivedTimingCode, derivedRepeat = original?.derivedTimingRepeat, graph = false;
     for (const prior of row.extension ?? []) {
       if (prior.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) graph = true;
       if (prior.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL &&
-          (sourceClocks === undefined || sourceEvents === undefined || sourceSite === undefined)) {
+          (sourceClocks === undefined || sourceEvents === undefined || sourceSite === undefined ||
+            derivedCode === undefined || derivedRepeat === undefined)) {
         const ownership = sourceOwnership(prior);
         sourceClocks ??= ownership?.clocks;
         sourceEvents ??= ownership?.events;
         sourceSite ??= ownership?.site;
+        derivedCode ??= ownership?.derivedTimingCode;
+        derivedRepeat ??= ownership?.derivedTimingRepeat;
       }
       if (!extension) continue;
       const ownedBaseline = isRenderedInstructionMarker(prior) || isSourceAgreementMarker(prior);
@@ -2003,7 +2159,9 @@ export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
     if (sourceClocks !== undefined) baseline.push({ url: "sourceHasStructuredClocks", valueBoolean: sourceClocks });
     if (sourceEvents !== undefined) baseline.push({ url: "sourceHasStructuredEvents", valueBoolean: sourceEvents });
     if (sourceSite !== undefined) baseline.push({ url: "sourceHasStructuredSite", valueBoolean: sourceSite });
-    if (!marker && keepLocalOwnership && (sourceClocks !== undefined || sourceEvents !== undefined || sourceSite !== undefined)) {
+    baseline.push(...derivedTimingSourceFields(derivedCode, derivedRepeat));
+    if (!marker && keepLocalOwnership && (sourceClocks !== undefined || sourceEvents !== undefined || sourceSite !== undefined ||
+        derivedCode !== undefined || derivedRepeat !== undefined)) {
       const fields: FhirExtension[] = [
         { url: "sourceAgreement", valueBoolean: rowAgreement },
         { url: "textFingerprint", valueString: sourceText },
@@ -2011,6 +2169,7 @@ export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
       if (sourceClocks !== undefined) fields.push({ url: "sourceHasStructuredClocks", valueBoolean: sourceClocks });
       if (sourceEvents !== undefined) fields.push({ url: "sourceHasStructuredEvents", valueBoolean: sourceEvents });
       if (sourceSite !== undefined) fields.push({ url: "sourceHasStructuredSite", valueBoolean: sourceSite });
+      fields.push(...derivedTimingSourceFields(derivedCode, derivedRepeat));
       marker = { url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: fields };
     }
     if (!marker || !extension) return row;
@@ -2033,7 +2192,8 @@ export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
     result[index] = row;
     if (instruction === undefined && row.text === undefined) {
       if (original?.sourceHasStructuredClocks !== undefined || original?.sourceHasStructuredEvents !== undefined ||
-          original?.sourceHasStructuredSite !== undefined) {
+          original?.sourceHasStructuredSite !== undefined || original?.derivedTimingCode !== undefined ||
+          original?.derivedTimingRepeat !== undefined) {
         // Source ownership survives when an earlier clinical edit retired stale
         // wording. This marker carries no text or new projection fingerprint.
         const fields: FhirExtension[] = [{ url: "sourceAgreement", valueBoolean: false }];
@@ -2080,13 +2240,25 @@ export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
     if (localFields)
       for (const field of baseline)
         if (field.url === "sourceHasStructuredClocks" || field.url === "sourceHasStructuredEvents" ||
-            field.url === "sourceHasStructuredSite") localFields.push(field);
+            field.url === "sourceHasStructuredSite" || field.url === "derivedTimingCode" ||
+            field.url === "derivedTimingRepeat" || field.url === "derivedTiming") localFields.push(field);
     result[index] = row;
     const projection = priorProjection ?? (instruction !== undefined || localReplay ? dosageClinicalProjectionFingerprint(row) : undefined);
     if (instruction !== undefined) {
       if (index === 0 && !rowAgreement) children.push({ url: "textFingerprint", valueString: sourceText });
-      baseline.unshift({ url: "projectionFingerprint", valueString: projection });
-      children.push({ url: "row", extension: baseline });
+      // Other rows carry their own proof even when detached or reordered.
+      // The header observes their wording/projection, not a second derivation.
+      const localCadence = index > 0 ? encodeDerivedTimingProof(getDosageSourceOwnership(row)) : undefined;
+      const rowBaseline = baseline.filter(field => field.url !== "derivedTiming" ||
+        localCadence === undefined || field.valueCode !== localCadence);
+      if (typeof projection === "string") {
+        const proofs: FhirExtension = { url: "sourceBaseline",
+          valueString: "v1:" + projection.length + ":" + projection + currentText };
+        children.push({ url: "row", extension: [proofs, ...rowBaseline.filter(field => field.url !== "textFingerprint")] });
+      } else {
+        rowBaseline.unshift({ url: "projectionFingerprint", valueString: projection });
+        children.push({ url: "row", extension: rowBaseline });
+      }
     }
     if (localReplay && localFields) localFields.push({ url: "projectionFingerprint", valueString: projection });
   }

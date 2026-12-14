@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { LexKind } from "../src/lexer/token-types";
-import { parseHpsgChart } from "../src/hpsg/chart";
+import { parseHpsgChart, type HpsgChartContext } from "../src/hpsg/chart";
 import { constraintForest } from "../src/hpsg/constraint-forest";
 import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
@@ -32,7 +32,7 @@ for (const route of ["ordinary", "selected", "inverse"]) {
       const project = (s: HpsgSign) => mode === "parity" ? value(s) % 2 : 0;
       const left = [{}, {}], right = [{}, {}];
       const keys = new Set<object>(), visits: number[] = [], builds: number[] = [];
-      const rule: HpsgPhraseRule<object> = {
+      const rule: HpsgPhraseRule<HpsgChartContext> = {
         ...(route === "ordinary" ? { admission: "join" as const } : {
           admission: "selected" as const, selectedDaughters: () => [{ start: target, end: target + 1 }]
         }),
@@ -106,4 +106,74 @@ it("publishes both constructed operands once per observable state before the fra
   expect(forest.stats.constructivePairs).toBe(16 + 4);
   expect(keys.size).toBe(16 + 4);
   expect(forest.output.filter(s => s.span.end - s.span.start === 4).map(value)).toEqual([101, 100]);
+});
+
+import { NativeRelationAdmissionHash, equalSynsemMeaning } from "../src/hpsg/native-relation-admission";
+import type { HpsgSynsem, HpsgDurationComplement, HpsgClockDaughter, HpsgInstructionRelationMarker } from "../src/hpsg/signature";
+import { AdviceRelation } from "../src/types";
+
+function nestedHashInput(value: HpsgSynsem): HpsgSynsem {
+  return { head: {}, valence: {}, cont: { utterance: {
+    members: [{ synsem: value, phase: 0, sourceRange: { start: 0, end: 1 } }], links: []
+  } } };
+}
+
+it.each(["durations", "markers"] as const)("hashes a shared native %s list once through actual consumers", kind => {
+  const counts: number[] = [];
+  for (const width of [1,2,4,8,16,32,64]) {
+    let reads = 0;
+    const durations: HpsgDurationComplement[] = [], markers: HpsgInstructionRelationMarker[] = [];
+    for (let i=0;i<width;i++) {
+      const duration: HpsgDurationComplement = { kind: i%2 ? "relative-interval" : "duration",
+        sourceRange:{start:i,end:i+1}, ...(i%3 ? { selectedScope:"administration" as const } : {}) };
+      const marker: HpsgInstructionRelationMarker = { kind: AdviceRelation.Then, sourceRange:{start:i,end:i+1},
+        ...(i%2 ? {implicit:true as const} : {}) };
+      if(kind==="durations") Object.defineProperty(durations,i,{enumerable:true,get(){reads++;return duration;}});
+      else Object.defineProperty(markers,i,{enumerable:true,get(){reads++;return marker;}});
+    }
+    const hashes = new NativeRelationAdmissionHash();
+    for(let parent=0;parent<width;parent++) {
+      const inner:HpsgSynsem = {head:{dose:{value:parent+1}},valence:kind==="durations"?{temporal:{durations}}:{},
+        cont:kind==="markers"?{instructionRelationMarkers:markers}:{}};
+      expect(Number.isInteger(hashes.hash(nestedHashInput(inner)))).toBe(true);
+    }
+    counts.push(reads);
+  }
+  expect(counts).toEqual([1,2,4,8,16,32,64]);
+});
+
+it.each(["duration-clock","marker-clock"] as const)("keeps typed list hash projections separate for %s", kind => {
+  for(const width of [1,2,4]) {
+    let shared:HpsgSynsem, separate:HpsgSynsem;
+    if(kind==="duration-clock") {
+      const list:Array<HpsgDurationComplement&HpsgClockDaughter>=[];
+      for(let i=0;i<width;i++) list.push({kind:"duration",sourceRange:{start:i,end:i+1},values:["07:00"],
+        selectedScope:"administration",introducer:"for"});
+      shared={head:{},valence:{temporal:{durations:list,clocks:list}},cont:{}};
+      separate={...shared,valence:{temporal:{durations:list.slice(),clocks:list.slice()}}};
+    } else {
+      const list:Array<HpsgInstructionRelationMarker&HpsgClockDaughter>=[];
+      for(let i=0;i<width;i++) list.push({kind:AdviceRelation.Then,sourceRange:{start:i,end:i+1},
+        values:["07:00"],implicit:true});
+      shared={head:{},valence:{temporal:{clocks:list}},cont:{instructionRelationMarkers:list}};
+      separate={...shared,valence:{temporal:{clocks:list.slice()}},cont:{instructionRelationMarkers:list.slice()}};
+    }
+    expect(equalSynsemMeaning(shared, separate)).toBe(true);
+    expect(equalSynsemMeaning(nestedHashInput(shared), nestedHashInput(separate))).toBe(true);
+    const first=new NativeRelationAdmissionHash(),second=new NativeRelationAdmissionHash();
+    expect(first.hash(nestedHashInput(shared))).toBe(second.hash(nestedHashInput(separate)));
+  }
+});
+
+it("retains empty lists, deferred root markers and fresh parse observations", () => {
+  const marker:HpsgInstructionRelationMarker={kind:AdviceRelation.Then,sourceRange:{start:0,end:1}};
+  const empty:HpsgSynsem={head:{},valence:{temporal:{durations:[]}},cont:{instructionRelationMarkers:[]}};
+  const value:HpsgSynsem={head:{},valence:{temporal:{durations:[]}},cont:{instructionRelationMarkers:[marker]}};
+  const hashes=new NativeRelationAdmissionHash();
+  expect(hashes.hash(empty)).toBe(hashes.hash(value));
+  expect(hashes.chartPartition(empty)).toBe(hashes.chartPartition(value));
+  const before=new NativeRelationAdmissionHash().hash(nestedHashInput(value));
+  marker.sourceRange={start:1,end:2};
+  const after=new NativeRelationAdmissionHash().hash(nestedHashInput(value));
+  expect(before).not.toBe(after);
 });

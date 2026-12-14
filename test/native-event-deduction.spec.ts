@@ -1,0 +1,421 @@
+import { parseHpsgChart, type HpsgLexicalClosure } from "../src/hpsg/chart";
+import { registerIntrinsicActionDirective } from "../src/hpsg/action-binding";
+import type { HpsgEventComplement, HpsgEventNominal } from "../src/hpsg/event-constituents";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../src/types";
+import { expect, it } from "vitest";
+import { eventContext } from "./helpers/event-chart";
+import { lexInput } from "../src/lexer/lex";
+import { EVENT_CONSTITUENT_PHRASE_RULE as event, eventConstituentLexicalRule, lexicalEventComplement } from "../src/hpsg/event-constituents";
+import { lexicalSign, type HpsgSign, type HpsgMotherAcceptance } from "../src/hpsg/signature";
+
+it("keeps current measure, nominal, rank and live approval on the same Event equation", () => {
+  const context = eventContext(lexInput("30 minutes before breakfast"));
+  const lexical = eventConstituentLexicalRule();
+  const offset = lexical.match(context, 0).find(sign => sign.synsem.cont.eventSyntax?.kind === "measure")!;
+  const prep = lexical.match(context, offset.span.end).find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+  const noun = lexical.match(context, prep.span.end).find(sign => sign.synsem.cont.eventSyntax?.kind === "nominal")!;
+  const original = offset.synsem.cont.eventSyntax, value = noun.synsem.cont.eventSyntax;
+  if (original?.kind !== "measure" || value?.kind !== "nominal") throw Error("missing selected lexical sign");
+  const partners = event.daughterPorts(context);
+  const create = (sign: HpsgSign, eventSyntax: typeof original | typeof value, score: number) =>
+    lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens: sign.tokens, score,
+      synsem: { ...sign.synsem, cont: { eventSyntax } } });
+  const firstHead = event.combine(context, offset, prep)!;
+  const initial = event.combine(context, firstHead, noun)!;
+  const prior = initial.synsem.cont.eventSelections![0].daughters[0];
+  const quantity = { ...original.quantity }, nominal = { ...value.nominal };
+  const nextHead = event.combine(context, create(offset, { ...original, quantity }, offset.score + 1), prep)!;
+  const nextNoun = create(noun, { ...value, nominal }, noun.score + 2);
+  expect(partners.meaning!(partners.left(firstHead))).toBe(partners.meaning!(partners.left(nextHead)));
+  expect(partners.meaning!(partners.right(noun))).toBe(partners.meaning!(partners.right(nextNoun)));
+  expect(event.combine(context, nextHead, nextNoun, () => false)).toBeUndefined();
+  const renewed = event.combine(context, nextHead, nextNoun, () => true)!;
+  const selected = renewed.synsem.cont.eventSelections![0].daughters[0];
+  expect(renewed.score).toBe(initial.score + 3);
+  expect(selected.quantity).toBe(quantity);
+  expect(selected.nominal).toBe(nominal);
+  expect(prior.quantity).toBe(original.quantity);
+  expect(prior.nominal).toBe(value.nominal);
+  const conflict = create(noun, { ...value, nominal: { ...nominal, siteValence: "nominal" } }, noun.score);
+  expect(event.combine(context, nextHead, conflict)).toBeUndefined();
+  expect(event.combine(context, firstHead, conflict)).toBeUndefined();
+});
+
+
+it("distinguishes an actual Method owner from an equal separate Action", () => {
+  const context = eventContext(lexInput("after applying to arm daily"));
+  const tokens = context.tokens;
+  const range = (start: number, end = start + 1) =>
+    ({ start: tokens[start].sourceStart, end: tokens[end - 1].sourceEnd });
+  const argument = { role: AdviceArgumentRole.Site, text: "arm", relation: AdviceRelation.To, span: range(3) };
+  const action: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "apply" }, args: [argument],
+    span: range(1, 4), sourceText: "applying to arm" };
+  const head = eventConstituentLexicalRule().match(context, 0)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+  const make = (owner: AdviceFrame) => lexicalSign({ type: "instruction-sign", rule: "test.selected-target",
+    tokens: tokens.slice(1), synsem: {
+      head: { method: { verb: "apply", headClass: "administration", sourceRange: range(1), actionOwner: owner } },
+      valence: { instructionActions: [action], site: { text: "arm", range: range(3), actionOwner: action },
+        temporal: { recurrenceRanges: [range(4)] } }, cont: {}
+    } });
+  const good = make(action), bad = make({ ...action });
+  const cold = { ...context, clinicalCache: {} };
+  expect(event.combine(cold, head, bad)).toBeUndefined();
+  expect(event.combine(context, head, good)).toBeDefined();
+  expect(event.combine(context, head, bad)).toBeUndefined();
+  expect(event.combine(context, head, good)).toBeDefined();
+});
+
+it("distinguishes the selected material nominal from an equal separate nominal", () => {
+  const context = eventContext(lexInput("after mixing with 1 tablet daily"));
+  const tokens = context.tokens;
+  const range = (start: number, end = start + 1) =>
+    ({ start: tokens[start].sourceStart, end: tokens[end - 1].sourceEnd });
+  const amount = { role: AdviceArgumentRole.Amount, text: "1 tablet", span: range(3, 5),
+    relation: AdviceRelation.With, quantity: { value: 1, unit: "tablet" } };
+  const material = { role: AdviceArgumentRole.Material, text: "1 tablet",
+    relation: AdviceRelation.With, span: amount.span };
+  const action: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "mix" }, args: [amount],
+    span: range(1, 5), sourceText: "mixing with 1 tablet" };
+  const head = eventConstituentLexicalRule().match(context, 0)
+    .find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+  const make = (argument: typeof material) => lexicalSign({ type: "instruction-sign",
+    rule: "test.measured-material", tokens: tokens.slice(1), synsem: {
+      head: { method: { verb: "mix", procedureHead: true, sourceRange: range(1) },
+        dose: { value: 1, unit: "tablet", actionBinding: { frame: action, argument: amount, nominal: material } } },
+      valence: { instructionActions: [action], temporal: { recurrenceRanges: [range(5)] } },
+      cont: { eventSelections: [{ kind: "complement", start: 2, end: 5, source: range(2, 5),
+        sourceText: "with 1 tablet", owner: action, arguments: [amount],
+        daughters: [{ start: 2, end: 5, relation: "with", connector: "", nominal: {
+          start: 3, end: 5, kind: "material", lead: "1", specificity: 1, argument
+        } }] }] }
+    } });
+  const selected = make(material), independent = make({ ...material });
+  const cold = { ...context, clinicalCache: {} };
+  expect(event.combine(cold, head, independent)).toBeDefined();
+  expect(event.combine(context, head, selected)).toBeUndefined();
+  expect(event.combine(context, head, independent)).toBeDefined();
+  expect(event.combine(context, head, selected)).toBeUndefined();
+});
+
+
+it("keeps the actual Time argument selected by an open clock reference", () => {
+  const context = eventContext(lexInput("after taking at noon or night"));
+  const tokens = context.tokens;
+  const range = (start: number, end = start + 1) =>
+    ({ start: tokens[start].sourceStart, end: tokens[end - 1].sourceEnd });
+  const argument = { role: AdviceArgumentRole.Time, relation: AdviceRelation.On,
+    text: "noon or night", normalized: "noon or night", span: range(3, 6) };
+  const action: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "take" },
+    args: [argument], span: range(1, 6), sourceText: "taking at noon or night" };
+  const noon = { role: AdviceArgumentRole.Time, relation: AdviceRelation.On,
+    text: "noon", normalized: "12:00", span: range(3) };
+  const inner = {
+    head: { schedule: { timeOfDay: ["12:00"], sourceRanges: [range(3)] } },
+    valence: { instructionActions: [action], temporal: { clocks: [{
+      sourceRange: range(3), values: ["12:00"], arguments: [noon], owner: action,
+      selectedScope: "administration" as const
+    }] } }, cont: {}
+  };
+  const make = (time: typeof argument) => lexicalSign({ type: "event-nominal-sign", rule: "test.open-clock",
+    tokens: tokens.slice(0, 5), synsem: { head: {}, valence: {}, cont: { eventSyntax: {
+      kind: "clock-reference", head: { start: 0, end: 1, relation: "after" },
+      argument: time, components: [{ role: "head", text: "12:00" }],
+      nominal: { start: 1, end: 5, kind: "activity", lead: "taking", specificity: 1, action, actionSynsem: inner },
+      link: { connector: "or", range: range(4) }
+    } } } });
+  const values = ["21:00"];
+  const right = lexicalSign({ type: "schedule-sign", rule: "test.clock", tokens: tokens.slice(5),
+    synsem: { head: { schedule: { timeOfDay: values } },
+      valence: { temporal: { clocks: [{ values, sourceRange: range(5), arguments: [{
+        role: AdviceArgumentRole.Time, text: "night", normalized: "21:00", span: range(5)
+      }] }] } }, cont: {} } });
+  const good = make(argument), independent = make({ ...argument });
+  const selected = (sign: HpsgSign | undefined) =>
+    sign!.synsem.cont.eventSelections![0].daughters[0].nominal.action!.args[0];
+  expect(selected(event.combine({ ...context, clinicalCache: {} }, independent, right))).toBe(argument);
+  expect(selected(event.combine(context, good, right)).components).toHaveLength(3);
+  expect(selected(event.combine(context, independent, right))).toBe(argument);
+});
+
+function liveEventPair() {
+  const context = eventContext(lexInput("after washing with water")), tokens = context.tokens;
+  const range = (start: number, end: number) => ({ start: tokens[start].sourceStart, end: tokens[end - 1].sourceEnd });
+  const head = eventConstituentLexicalRule().match(context, 0).find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+  const argument = { role: AdviceArgumentRole.Substance, relation: AdviceRelation.With, text: "water", span: range(3, 4) };
+  const part: HpsgEventComplement = { start: 2, end: 4, relation: "with", connector: "",
+    nominal: { start: 3, end: 4, kind: "substance", lead: "water", specificity: 1, argument } };
+  const frame: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "wash" }, args: [argument],
+    span: range(1, 4), sourceText: "washing with water" };
+  registerIntrinsicActionDirective(frame, { head: range(1, 2), explicit: true });
+  const candidate = lexicalSign({ type: "instruction-sign", tokens: tokens.slice(1), rule: "selected-action",
+    synsem: { head: {}, valence: { instructionActions: [frame] },
+      cont: { eventSelections: [{ kind: "complement", start: 2, end: 4, source: range(2, 4), sourceText: "with water",
+        owner: frame, arguments: [argument], daughters: [part] }] } } });
+  const right = lexicalSign({ type: "event-nominal-sign", tokens: tokens.slice(1), rule: "qualified-nominal",
+    synsem: { head: {}, valence: {}, cont: { eventSyntax: { kind: "nominal",
+      nominal: { start: 1, end: 4, kind: "opaque", lead: "washing", specificity: 0, adjuncts: [part] } } } } });
+  return { context, head, right, candidate };
+}
+function observeEventInputs() {
+  const reads = new Map<() => unknown, unknown>();
+  const accept: HpsgMotherAcceptance = Object.assign(() => true, {
+    observeLive(read: () => unknown) { reads.set(read, read()); }
+  });
+  return { accept, changed: () => [...reads].some(([read, before]) => !Object.is(read(), before)), reads };
+}
+it("reports a newly selected Activity for the same Event daughter pair", () => {
+  const { context, head, right, candidate } = liveEventPair(), watching = observeEventInputs();
+  expect(event.combine(context, head, right, watching.accept)).toBeDefined();
+  expect(watching.changed()).toBe(false);
+  context.clinicalCache.activityComplements = new Map([[right, candidate]]);
+  expect(watching.changed()).toBe(false);
+  context.clinicalCache.activityComplements.set(head, candidate);
+  expect(event.combine(context, head, right)).toBeUndefined();
+  expect(watching.changed()).toBe(true);
+});
+
+it("renews an actual lexical Event offer after selected Activity changes", () => {
+  const { context, head, right, candidate } = liveEventPair();
+  const receipts: (HpsgSign | undefined)[] = [];
+  const closure: HpsgLexicalClosure<typeof context> = {
+    rule: event, pending: () => true,
+    apply(_m, _n, _s, _e, offer) {
+      receipts.push(offer(head, right));
+      context.clinicalCache.activityComplements = new Map([[head, candidate]]);
+      receipts.push(offer(head, right));
+      context.clinicalCache.activityComplements.delete(head);
+      receipts.push(offer(head, right));
+    }
+  };
+  parseHpsgChart(context, {
+    lexicalRules: [{ id: "selected-event-input", type: "sign",
+      match: (_, start) => start === 0 ? [head] : start === 1 ? [right, candidate] : [] }],
+    phraseRules: [event]
+  }, { bestOnly: true }, closure, true);
+  expect(receipts[0]).toBeDefined();
+  expect(receipts[1]).toBeUndefined();
+  expect(receipts[2]).toBe(receipts[0]);
+});
+
+it("tracks pending Activity admission and retirement in the queried boundary", () => {
+  const { context, head, right, candidate } = liveEventPair();
+  const witness = event.combine(context, head, candidate);
+  expect(witness).toBeDefined();
+  const boundary: { sign?: HpsgSign }[] = [];
+  context.clinicalCache.pendingActivities = new Map([[head, { start: head.span.start,
+    relation: "after", candidate, boundary }]]);
+  const missing = observeEventInputs();
+  expect(event.combine(context, head, right, missing.accept)).toBeDefined();
+  expect(missing.changed()).toBe(false);
+  boundary.push({ sign: witness });
+  expect(missing.changed()).toBe(true);
+  const present = observeEventInputs();
+  expect(event.combine(context, head, right, present.accept)).toBeUndefined();
+  expect(present.changed()).toBe(false);
+  boundary[0].sign = undefined;
+  boundary.push({ sign: right });
+  expect(present.changed()).toBe(true);
+  expect(event.combine(context, head, right)).toBeDefined();
+});
+
+it("rechecks a lexical Event when its actual pending Activity enters the chart", () => {
+  const { context, head, right, candidate } = liveEventPair();
+  const receipts: (HpsgSign | undefined)[] = [];
+  const closure: HpsgLexicalClosure<typeof context> = {
+    rule: event, pending: () => true,
+    apply(_m, _n, starting, _e, offer) {
+      const boundary = starting(head.span.start)!;
+      context.clinicalCache.pendingActivities = new Map([[head, { start: head.span.start,
+        relation: "after", candidate, boundary }]]);
+      receipts.push(offer(head, right));
+      receipts.push(offer(head, candidate));
+      receipts.push(offer(head, right));
+    }
+  };
+  parseHpsgChart(context, {
+    lexicalRules: [{ id: "pending-event-input", type: "sign",
+      match: (_, start) => start === 0 ? [head] : start === 1 ? [right, candidate] : [] }],
+    phraseRules: [event]
+  }, { bestOnly: true }, closure, true);
+  expect(receipts[0]).toBeDefined();
+  expect(receipts[1]?.synsem.cont.eventSelections?.[0].daughters[0].nominal.kind).toBe("activity");
+  expect(receipts[2]).toBeUndefined();
+});
+
+function sharedNativeEventNominal(depth: number, governed = false) {
+  const offset = governed ? 1 : 0;
+  const input = (governed ? "after " : "") + "sample with or with ".repeat(depth) + "water";
+  const context = eventContext(lexInput(input)), lexical = eventConstituentLexicalRule();
+  const at = (start: number, kind: string) => {
+    const sign = lexical.match(context, start).find(s =>
+      s.synsem.cont.eventSyntax?.kind === kind && s.span.end === start + 1);
+    if (!sign) throw Error("missing native Event daughter");
+    return sign;
+  };
+  const join = (left: HpsgSign, right: HpsgSign) => {
+    const sign = event.combine(context, left, right);
+    if (!sign) throw Error("native Event construction declined");
+    return sign;
+  };
+  let noun = at(offset + depth * 4, "nominal");
+  for (let level = depth - 1; level >= 0; level--) {
+    const start = offset + level * 4;
+    const tail = join(at(start + 2, "connector"), at(start + 3, "head"));
+    const heads = join(at(start + 1, "head"), tail);
+    noun = join(at(start, "nominal"), join(heads, noun));
+  }
+  const syntax = noun.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "nominal") throw Error("missing constructed nominal");
+  const seen = new Set<object>();
+  let reads = 0;
+  function count(nominal: HpsgEventNominal) {
+    if (seen.has(nominal)) return;
+    seen.add(nominal);
+    const adjuncts = nominal.adjuncts;
+    if (!adjuncts) return;
+    expect(adjuncts).toHaveLength(2);
+    expect(adjuncts[0].nominal).toBe(adjuncts[1].nominal);
+    Object.defineProperty(nominal, "adjuncts", {
+      enumerable: true, get() { reads++; return adjuncts; }
+    });
+    for (const daughter of adjuncts) count(daughter.nominal);
+  }
+  count(syntax.nominal);
+  expect(seen.size).toBe(depth + 1);
+  return { noun, context: eventContext(lexInput(input)), reads: () => reads };
+}
+
+it("observes each shared nominal node once in an actual native Event", () => {
+  const depth = 4, probe = sharedNativeEventNominal(depth);
+  const ports = event.daughterPorts(probe.context);
+  expect(ports.right(probe.noun)).toBeDefined();
+  expect(probe.reads()).toBeLessThanOrEqual(4 * depth);
+});
+
+it("shares immutable Event observations across actual rank witnesses", () => {
+  const probe = sharedNativeEventNominal(4), ports = event.daughterPorts(probe.context);
+  const original = ports.right(probe.noun), before = probe.reads();
+  for (let rank = 1; rank <= 16; rank++) {
+    const witness: HpsgSign = { ...probe.noun, score: probe.noun.score + rank };
+    const offered = ports.right(witness);
+    expect(offered).not.toBe(original);
+    expect(ports.meaning!(offered)).toBe(ports.meaning!(original));
+  }
+  expect(probe.reads()).toBe(before);
+});
+
+
+it("rebinds a shared nominal graph to the current native occurrence", () => {
+  const { context, noun } = sharedNativeEventNominal(3, true);
+  const head = eventConstituentLexicalRule().match(context, 0).find(sign =>
+    sign.synsem.cont.eventSyntax?.kind === "head" && sign.span.end === 1)!;
+  const syntax = noun.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "nominal") throw Error("missing nominal");
+  const copies = new Map<HpsgEventNominal, HpsgEventNominal>();
+  function copy(nominal: HpsgEventNominal): HpsgEventNominal {
+    const prior = copies.get(nominal);
+    if (prior) return prior;
+    const current = { ...nominal };
+    copies.set(nominal, current);
+    if (nominal.adjuncts) current.adjuncts = nominal.adjuncts.map(daughter =>
+      ({ ...daughter, nominal: copy(daughter.nominal) }));
+    return current;
+  }
+  const currentNominal = copy(syntax.nominal);
+  const current = lexicalSign({
+    type: "event-nominal-sign", rule: "test.selected-native-nominal", tokens: noun.tokens,
+    score: noun.score + 1, synsem: { head: {}, valence: {},
+      cont: { eventSyntax: { kind: "nominal", nominal: currentNominal } } }
+  });
+  const ports = event.daughterPorts(context);
+  expect(ports.meaning!(ports.right(current))).toBe(ports.meaning!(ports.right(noun)));
+  const first = event.combine(context, head, noun)!;
+  expect(event.combine(context, head, current, () => false)).toBeUndefined();
+  const next = event.combine(context, head, current)!;
+  expect(first.synsem.cont.eventSelections![0].daughters[0].nominal).toBe(syntax.nominal);
+  expect(next.synsem.cont.eventSelections![0].daughters[0].nominal).toBe(currentNominal);
+  expect(next.score).toBe(first.score + 1);
+  for (const [original, selected] of copies) {
+    expect(selected).not.toBe(original);
+    if (!selected.adjuncts) continue;
+    expect(selected.adjuncts[0].nominal).toBe(selected.adjuncts[1].nominal);
+    expect(selected.adjuncts[0].nominal).toBe(copies.get(original.adjuncts![0].nominal));
+  }
+});
+
+it("shares the nominal body across separately realized Event headers", () => {
+  const probe = sharedNativeEventNominal(4, true), { context, noun } = probe;
+  const head = eventConstituentLexicalRule().match(context, 0).find(sign =>
+    sign.synsem.cont.eventSyntax?.kind === "head" && sign.span.end === 1)!;
+  const ports = event.daughterPorts(context), meanings = new Set<object>();
+  const headers = new Set<object>(), bodies = new Set<object>();
+  let observations = 0;
+  for (let rank = 0; rank < 16; rank++) {
+    const selected = event.combine(context, { ...head, score: head.score + rank }, noun)!;
+    const syntax = selected.synsem.cont.eventSyntax;
+    if (syntax?.kind !== "phrase") throw Error("missing realized Event");
+    headers.add(syntax);
+    bodies.add(syntax.selection.daughters);
+    const before = probe.reads();
+    meanings.add(ports.meaning!(ports.right(selected)));
+    observations += probe.reads() - before;
+  }
+  expect(headers.size).toBe(16);
+  expect(bodies.size).toBe(1);
+  expect(meanings.size).toBe(1);
+  expect(observations).toBeLessThanOrEqual(8);
+});
+
+it("retains each selected owner above a shared Event body", () => {
+  const { context, noun } = sharedNativeEventNominal(2, true);
+  const head = eventConstituentLexicalRule().match(context, 0).find(sign =>
+    sign.synsem.cont.eventSyntax?.kind === "head" && sign.span.end === 1)!;
+  const original = event.combine(context, head, noun)!.synsem.cont.eventSyntax;
+  if (original?.kind !== "phrase") throw Error("missing realized Event");
+  const owner: AdviceFrame = { force: AdviceForce.Instruction, predicate: { lemma: "take" }, args: [],
+    span: { start: context.tokens[0].sourceStart, end: context.tokens[context.tokens.length - 1].sourceEnd },
+    sourceText: context.state.input };
+  const make = (selectedOwner: AdviceFrame) => lexicalSign({
+    type: "event-nominal-sign", rule: "test.selected-event-owner", tokens: context.tokens,
+    synsem: { head: {}, valence: {}, cont: { eventSyntax: {
+      ...original, selection: { ...original.selection, owner: selectedOwner }
+    } } }
+  });
+  const ports = event.daughterPorts(context);
+  const first = ports.meaning!(ports.right(make(owner)));
+  expect(ports.meaning!(ports.right(make({ ...owner })))).not.toBe(first);
+  expect(ports.meaning!(ports.right(make(owner)))).toBe(first);
+});
+
+it("renews a nominated lexical complement after its selected Activity changes", () => {
+  const { context, head, right, candidate } = liveEventPair();
+  context.clinicalCache.eventDaughters = { words: [] };
+  const first = lexicalEventComplement(context, head, right);
+  expect(first).toBeDefined();
+  expect(lexicalEventComplement(context, head, right)).toBe(first);
+  context.clinicalCache.activityComplements = new Map([[head, candidate]]);
+  expect(event.combine(context, head, right)).toBeUndefined();
+  expect(lexicalEventComplement(context, head, right)).toBeUndefined();
+  context.clinicalCache.activityComplements.delete(head);
+  expect(lexicalEventComplement(context, head, right)).toBeDefined();
+});
+
+it("renews a nominated complement after its pending Activity enters and leaves the chart", () => {
+  const { context, head, right, candidate } = liveEventPair();
+  context.clinicalCache.eventDaughters = { words: [] };
+  const witness = event.combine(context, head, candidate)!;
+  const boundary: { sign?: HpsgSign }[] = [];
+  context.clinicalCache.pendingActivities = new Map([[head, { start: head.span.start,
+    relation: "after", candidate, boundary }]]);
+  const first = lexicalEventComplement(context, head, right);
+  expect(first).toBeDefined();
+  expect(lexicalEventComplement(context, head, right)).toBe(first);
+  boundary.push({ sign: witness });
+  expect(lexicalEventComplement(context, head, right)).toBeUndefined();
+  boundary[0].sign = undefined;
+  boundary.push({ sign: right });
+  const renewed = lexicalEventComplement(context, head, right);
+  expect(renewed).toBeDefined();
+  expect(lexicalEventComplement(context, head, right)).toBe(renewed);
+});

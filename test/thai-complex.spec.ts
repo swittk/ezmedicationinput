@@ -125,19 +125,15 @@ describe("Thai clinician free-text parsing", () => {
     expect(result.fhir.additionalInstruction?.map((item) => item.text)).toContain(
       "ห้ามสวนล้างช่องคลอด"
     );
-    // The patient field retains selected procedural fragments. The complete
-    // source sequence, including the canonical target, belongs to the action graph.
-    const preparation =
-      "เขย่าขวดก่อนใช้; เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร; " +
-      "ผสมน้ำเล็กน้อย; ถูให้เกิดฟอง; ล้างด้วยน้ำสะอาด";
-    expect(result.fhir.patientInstruction).toBe(preparation);
+    expect(result.fhir.patientInstruction).toBeUndefined();
+    // The native graph retains authored procedure text and editable arguments
+    // without a second opaque copy on the administration.
     for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
       JSON.parse(JSON.stringify(result.dosageDetails))]) {
       const before = JSON.stringify(input);
       const course = importCanonicalCourse(input);
       const member = course.stages[0].administrations[0];
       expect(member.syntax?.instructionGraph?.sourceText).toBe(COMPLEX_THAI_SIG);
-      expect(member.patientInstruction).toBe(preparation);
       const actions = member.syntax?.instructionGraph?.actions ?? [];
       expect(actions.map(action => action.predicate.lemma))
         .toEqual(["shake", "pour", "mix", "rub", "clean", "rinse", "douche"]);

@@ -866,8 +866,48 @@ describe("round33 current rich-primary ownership", () => {
       expect(text).toMatch(edit.startsWith("Reapply") || edit === "metadata" ? /^Reapply\b/u : /^Apply\b/u);
       expect(text).toContain("1 g");
       expect(text).toContain("gently");
+      const syntax = importCanonicalCourse(input).stages[0].administrations[0].syntax;
+      expect(syntax?.instructionGraph?.primaryOwnership).toBeUndefined();
+      expect(text).toContain("Reapply 1 g gently");
+      if (edit === "Apply" || edit === "coding-only") {
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th).toMatch(/^ทาครั้งละ/u);
+        expect(th).toContain("ทาซ้ำ 1 g");
+      }
     }
     expect(JSON.stringify(saved)).toBe(before);
+  });
+
+  it("keeps the selected Reapply occurrence across method edits without carrying a superseded verb", () => {
+    const parsed = parsePublicSig("Reapply 1 g to the skin gently");
+    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+    const occurrence = graph.actions[0].authoredOccurrenceId;
+    expect(occurrence).toBeTruthy();
+    expect(graph.primaryOwnership?.dose?.actionIndex).toBe(0);
+    for (const edit of ["Apply", "coding-only", "metadata"]) {
+      const row = structuredClone(parsed.fhir[0]);
+      if (edit === "coding-only") delete row.method!.text;
+      else if (edit === "metadata") {
+        row.method!.id = "annotation";
+        row.method!.coding![0].id = "coding-annotation";
+      } else row.method!.text = edit;
+      const r6 = toDosageDetails([row]);
+      for (const input of [row, r6, toFhirR5Dosages(r6)]) {
+        const received = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+        expect(received?.actions[0].authoredOccurrenceId).toBe(occurrence);
+        expect(received?.primaryOwnership?.dose).toEqual(graph.primaryOwnership?.dose);
+        for (const realizationMode of ["normalized", "roundtrip"] as const) {
+          const en = formatSig(input, "long", { locale: "en", realizationMode });
+          const th = formatSig(input, "long", { locale: "th", realizationMode });
+          expect(en).toMatch(edit === "metadata" ? /^Reapply 1 g/u : /^Apply 1 g/u);
+          expect(th).toMatch(edit === "metadata" ? /^ทาซ้ำ 1 g/u : /^ทา 1 g/u);
+          expect(en.match(/1 g/gu)).toHaveLength(1);
+          expect(th.match(/1 g/gu)).toHaveLength(1);
+          expect(en.match(/gently/gu)).toHaveLength(1);
+          expect(th.match(/เบาๆ/gu)).toHaveLength(1);
+        }
+      }
+    }
   });
   it.each([
     [false, "dose", true, false],
@@ -2564,7 +2604,7 @@ it.each([false, true])("round43: preserves a procedure without inventing a dose 
   expect(exported[0].extension).toContainEqual(note);
   expect(parseInstructionGraphExtension(exported[0].extension)).toEqual(parseInstructionGraphExtension(row.extension));
   expect(parseInstructionGraphExtension(row.extension)?.primaryAdministrationSpan).toBeUndefined();
-  const normalized = measured ? "Swish 10 mL for 30 seconds; spit out." : "Swish for 30 seconds; spit out.";
+  const normalized = measured ? "Swish 10 mL for 30 seconds, then spit out." : "Swish for 30 seconds, then spit out.";
   expect(fromFhirDosage(row, { locale: "en", realizationMode: "normalized" }).longText).toBe(normalized);
   for (const input of [row, structuredClone(details), structuredClone(exported)]) {
     const member = importCanonicalCourse(input).stages[0].administrations[0];
@@ -2574,7 +2614,7 @@ it.each([false, true])("round43: preserves a procedure without inventing a dose 
       const en = formatSig(input, "long", { locale: "en", realizationMode });
       expect(en).toBe(realizationMode === "normalized" ? normalized : normalized.replace("spit out", "spit"));
       expect(formatSig(input, "long", { locale: "th", realizationMode })).toBe(
-        measured ? "กลั้วปาก 10 มิลลิลิตร นาน 30 วินาที; บ้วนทิ้ง." : "กลั้วปาก นาน 30 วินาที; บ้วนทิ้ง.");
+        measured ? "กลั้วปาก 10 มิลลิลิตร นาน 30 วินาที, then บ้วนทิ้ง." : "กลั้วปาก นาน 30 วินาที, then บ้วนทิ้ง.");
     }
   }
 });

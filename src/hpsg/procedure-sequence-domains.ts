@@ -1,18 +1,19 @@
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
+import { compileDaughterPlan } from "./daughter-relation";
 import { calendarPositions, governedWeekdays } from "./calendar-position-domains";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
-import { selectedEventCoordination } from "./directive-domains";
+import { selectedEventInterval } from "./directive-domains";
 import { implicitCoordinationDelimiter } from "./action-scope";
-import { selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink } from "./utterance";
+import { coordinatedActionSign, selectedTimeDaughter, markedAdjunctRule, independentlyTimedAction, postposedNeed, terminalDelimiter, utteranceLink } from "./utterance";
 import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
-import { directIngestionObject, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -122,7 +123,7 @@ interface PrecededProcedure {
 /** A sequence marker may select the next procedural Method. That signed
  * procedure can then take the following support boundary before the full
  * cadence attaches to the preceding program. */
-function markedSupportRecipient(context: HpsgClauseContext, starts: Inventory, adjacent: HpsgPhraseRule<HpsgClauseContext>,
+function markedSupportRecipient(starts: Inventory, combineAdjacent: ProcedurePartners["combine"],
   tail: PrecededProcedure, boundary: HpsgSign): HpsgSign | undefined {
   let method: HpsgSign | undefined;
   for (const { sign } of starts[tail.start] ?? []) {
@@ -132,7 +133,7 @@ function markedSupportRecipient(context: HpsgClauseContext, starts: Inventory, a
     method = sign;
   }
   if (!method) return;
-  let marked = adjacent.combine(context, tail.before, method);
+  let marked = combineAdjacent(tail.before, method);
   if (!marked) return;
   if (method.span.end < tail.end) {
     let complement: HpsgSign | undefined;
@@ -142,10 +143,10 @@ function markedSupportRecipient(context: HpsgClauseContext, starts: Inventory, a
       complement = sign;
     }
     if (!complement) return;
-    marked = adjacent.combine(context, marked, complement);
+    marked = combineAdjacent(marked, complement);
     if (!marked) return;
   }
-  return adjacent.combine(context, marked, boundary);
+  return combineAdjacent(marked, boundary);
 }
 
 /** A specific procedural Method followed by an unqualified support Method
@@ -175,6 +176,7 @@ export function scheduledProcedureRoot(context: HpsgClauseContext, starts: Inven
     if (head.method || head.dose?.unit || valence.site || valence.prn || valence.instructionCondition ||
         cont.guard || cont.coordinationMarker || valence.instructionActions?.length || cont.eventSelections?.length) return;
   }
+  const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
   let start = 0, root: HpsgSign | undefined, prefix: HpsgSign | undefined;
   let previous: PrecededProcedure | undefined;
   for (const action of actions) {
@@ -187,9 +189,9 @@ export function scheduledProcedureRoot(context: HpsgClauseContext, starts: Inven
       const marker = programLink(starts[start]);
       if (!marker || !root || tokens[marker.span.end]?.sourceStart !== frame.span.start) return;
       before = marker;
-      const marked = adjacent.combine(context, root, marker);
+      const marked = combineAdjacent(root, marker);
       if (!marked && support && previous) {
-        root = markedSupportRecipient(context, starts, adjacent, previous, marker);
+        root = markedSupportRecipient(starts, combineAdjacent, previous, marker);
         prefix = previous.prefix;
       } else root = marked;
       if (!root) return;
@@ -222,7 +224,7 @@ export function scheduledProcedureRoot(context: HpsgClauseContext, starts: Inven
         argument = sign;
       }
       if (!argument) return;
-      step = adjacent.combine(context, step, argument);
+      step = combineAdjacent(step, argument);
       if (!step) return;
     }
     const local = step.synsem.valence.instructionActions;
@@ -230,13 +232,13 @@ export function scheduledProcedureRoot(context: HpsgClauseContext, starts: Inven
     selected.push(local[0]);
     if (action === actions[actions.length - 2] && before && preceding)
       previous = { start, end, origin: selectedActionOrigin(frame), before, prefix: preceding };
-    root = root ? adjacent.combine(context, root, step) : step;
+    root = root ? combineAdjacent(root, step) : step;
     if (!root) return;
     start = end;
   }
   if (!root || start !== onset) return;
-  let final = adjacent.combine(context, root, cadence);
-  if (final && prefix) final = adjacent.combine(context, prefix, final);
+  let final = combineAdjacent(root, cadence);
+  if (final && prefix) final = combineAdjacent(prefix, final);
   const s = final?.synsem, frames = s?.valence.instructionActions;
   if (!final || !s?.head.method || s.cont.utterance || s.head.dose || frames?.length !== selected.length ||
       !selectedActionOwnsMethod(selected[0], s.head.method) || !equalStructuredValues(s.head.schedule, cadence.synsem.head.schedule) ||
@@ -433,12 +435,14 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
     admitsStaged: timed ? (start: number, end: number) => !separated || end <= domain[start] : undefined,
     completeProduct(inventory: Inventory, unique: (signs: HpsgSign[]) => HpsgSign | undefined) {
       separated = false;
+      const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
+      const combineUtterance = utterance && orderedRightOperands(utterance, context, "ordinal").combine;
       if (timed && utterance) {
         certifiedCourse = completeClosedNativeProduct(steps, inventory, (sign, step) =>
           independentlyTimedAction(sign) && selectedActionOrigin(sign.synsem.valence.instructionActions![0]) === step.origin &&
           equalStructuredValues(sign.synsem.head.schedule, step.cadence!.synsem.head.schedule),
-          unique, (a, b) => utterance.combine(context, a, b), reduce);
-        if (certifiedCourse && trailing) certifiedCourse = utterance.combine(context, certifiedCourse, trailing);
+          unique, (a, b) => combineUtterance!(a, b), reduce);
+        if (certifiedCourse && trailing) certifiedCourse = combineUtterance!(certifiedCourse, trailing);
         return certifiedCourse;
       }
       const terminals: HpsgSign[] = [], administered: HpsgSign[] = [];
@@ -466,8 +470,8 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
           const link = steps[terminals.length - 1].link!;
           let winner: HpsgSign | undefined;
           for (const local of [...carrierViews, ...alternatives]) {
-            const marked = adjacent.combine(context, link, local);
-            const complete = marked && adjacent.combine(context, marked, trailing);
+            const marked = combineAdjacent(link, local);
+            const complete = marked && combineAdjacent(marked, trailing);
             if (!complete) continue;
             if (winner) return;
             winner = complete;
@@ -637,11 +641,11 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       }
       if (utterance && independentBoundaries && needsNativeCarrier && administered.length === steps.length) {
         const compound = joinIndependentOperands(administered, (left, i, right) => {
-          const marked = utterance.combine(context, steps[i - 1].link!, right);
-          return marked && utterance.combine(context, left, marked);
+          const marked = combineUtterance!(steps[i - 1].link!, right);
+          return marked && combineUtterance!(left, marked);
         });
         if (!compound) return;
-        certifiedCourse = trailing ? utterance.combine(context, compound, trailing) : compound;
+        certifiedCourse = trailing ? combineUtterance!(compound, trailing) : compound;
         return certifiedCourse;
       }
       // Shadow equality only licenses the proved independent carrier
@@ -657,8 +661,8 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
         const link = steps[siteOwner].link ?? trailing;
         if (link) {
           const pair = daughters?.get(terminals[siteOwner]);
-          const object = pair && adjacent.combine(context, pair.right, link);
-          const head = pair && object && adjacent.combine(context, pair.left, object);
+          const object = pair && combineAdjacent(pair.right, link);
+          const head = pair && object && combineAdjacent(pair.left, object);
           if (!head) return;
           terminals[siteOwner] = head;
           if (link === trailing) closedTail = true;
@@ -684,9 +688,9 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
         const pair = daughters?.get(local);
         let marked: HpsgSign | undefined;
         if (pair) {
-          const onset = adjacent.combine(context, link, pair.left);
-          marked = onset && adjacent.combine(context, onset, pair.right);
-        } else marked = adjacent.combine(context, link, local);
+          const onset = combineAdjacent(link, pair.left);
+          marked = onset && combineAdjacent(onset, pair.right);
+        } else marked = combineAdjacent(link, local);
         if (!marked || !equalStructuredValues(marked.synsem.head.schedule, sem.head.schedule) ||
             !equalStructuredValues(marked.synsem.cont.eventSelections, sem.cont.eventSelections) ||
             !equalStructuredValues(marked.synsem.valence.instructionActions, sem.valence.instructionActions)) return;
@@ -695,7 +699,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       const finalSite = !nominal && siteOwner === last && trailing;
       if (localModifiers && trailing && !closedTail && (siteOwner >= 0 ||
           terminals[last].synsem.valence.instructionManners?.length && terminals[0].synsem.head.method?.headClass !== "procedure")) {
-        const closed = (finalSite ? utterance! : adjacent).combine(context, terminals[last], trailing);
+        const closed = (finalSite ? combineUtterance! : combineAdjacent)(terminals[last], trailing);
         if (!closed) return;
         terminals[last] = closed;
         closedTail = true;
@@ -705,16 +709,16 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       // is available as the left daughter of the utterance rule.
       const terminal = finalSite ? terminals.pop() : undefined;
       const root = joinIndependentOperands(terminals, (left, i, right) => {
-        if (left.span.end === right.span.start) return adjacent.combine(context, left, right);
-        const marked = adjacent.combine(context, left, steps[i - 1].link!);
-        return marked && adjacent.combine(context, marked, right);
+        if (left.span.end === right.span.start) return combineAdjacent(left, right);
+        const marked = combineAdjacent(left, steps[i - 1].link!);
+        return marked && combineAdjacent(marked, right);
       });
       if (!root) return;
       if (terminal) {
-        const marked = adjacent.combine(context, root, steps[last - 1].link!);
-        return marked && utterance!.combine(context, marked, terminal);
+        const marked = combineAdjacent(root, steps[last - 1].link!);
+        return marked && combineUtterance!(marked, terminal);
       }
-      return trailing && !closedTail ? adjacent.combine(context, root, trailing) : root;
+      return trailing && !closedTail ? combineAdjacent(root, trailing) : root;
     },
     admits(start: number, end: number): boolean {
       return end <= domain[start] || !separated && (timed || !start && !!ends[end] || domain[start] === 0);
@@ -1272,6 +1276,8 @@ function preparedTimeChoice(context: HpsgClauseContext, starts: Inventory,
     at = marker.span.end;
   }
   if (positions.length < 2) return;
+  const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
+  const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
   const duration = sole(starts[at], s => !!s.synsem.head.schedule?.duration);
   const stop = duration?.span.end ?? at;
   const terminalMark = sole(starts[stop], terminalDelimiter);
@@ -1279,26 +1285,26 @@ function preparedTimeChoice(context: HpsgClauseContext, starts: Inventory,
     // A consuming Action with a selected course must first witness
     // the opening Time. That argument remains open until the last link.
     const bound = !site && duration && consumer.args.some(a => a.role === AdviceArgumentRole.Duration);
-    const local = bound ? adjacent.combine(context, head, positions[0].time) : head;
-    const marked = adjacent.combine(context, preparation, edge);
-    let product: HpsgSign | undefined = marked && local && adjacent.combine(context, marked, local);
-    if (site && product) product = adjacent.combine(context, product, site);
+    const local = bound ? combineAdjacent(head, positions[0].time) : head;
+    const marked = combineAdjacent(preparation, edge);
+    let product: HpsgSign | undefined = marked && local && combineAdjacent(marked, local);
+    if (site && product) product = combineAdjacent(product, site);
     if (!product) return;
     const route = product.synsem.head.route;
     for (const position of positions) {
       const { time, exclusion, marker } = position;
-      let branch: HpsgSign | undefined = position.site ? adjacent.combine(context, position.site, time) :
-        marker ? time : bound ? product : adjacent.combine(context, product, time);
-      if (branch && exclusion) branch = adjacent.combine(context, branch, exclusion);
+      let branch: HpsgSign | undefined = position.site ? combineAdjacent(position.site, time) :
+        marker ? time : bound ? product : combineAdjacent(product, time);
+      if (branch && exclusion) branch = combineAdjacent(branch, exclusion);
       if (!branch) return;
       if (marker) {
-        const next = utterance.combine(context, marker, branch);
-        product = next && utterance.combine(context, product, next);
+        const next = combineUtterance(marker, branch);
+        product = next && combineUtterance(product, next);
         if (!product) return;
       } else product = branch;
     }
-    if (duration) product = utterance.combine(context, product, duration);
-    if (product && terminalMark) product = utterance.combine(context, product, terminalMark);
+    if (duration) product = combineUtterance(product, duration);
+    if (product && terminalMark) product = combineUtterance(product, terminalMark);
     const choices = product?.synsem.cont.utterance;
     if (!product || product.warnings?.length || !choices || choices.pending ||
         choices.members.length !== positions.length || choices.links.length !== positions.length - 1 ||
@@ -1324,42 +1330,75 @@ function preparedTimeChoice(context: HpsgClauseContext, starts: Inventory,
     }
     return product;
   }
-  // A following guard must select exactly one of the two Events.
-  if (positions.length !== 2 || site || duration || positions.some(p => p.exclusion ||
-      p.time.type !== "event-complement-phrase" || p.time.synsem.cont.eventSelections?.length !== 1 ||
-      p.time.synsem.head.schedule?.when?.length !== 1) ||
-      !sequence || sequence.synsem.cont.instructionRelationMarkers![0].implicit ||
-      consumer.args.length !== 1 || consumer.args[0].role !== AdviceArgumentRole.Time) return;
-  const left = positions[0].time, right = positions[1].time, or = positions[1].marker!;
-  if (consumer.span.end !== context.tokens[right.span.end - 1].sourceEnd) return;
-  const selectedEvents = selectedEventCoordination(context, starts, consumer, head.span.start, or, right.span.end);
-  if (selectedEvents?.start !== left.span.start || selectedEvents.end !== right.span.end) return;
+  // A single Time argument can span several Event alternatives.
+  // The restriction must name exactly one of the projected positions.
+  if (site || duration || !sequence || sequence.synsem.cont.instructionRelationMarkers![0].implicit ||
+      consumer.args.length !== 1) return;
+  const argument = consumer.args[0], left = positions[0].time, right = positions[positions.length - 1].time;
+  if (argument.role !== AdviceArgumentRole.Time || !argument.span || argument.quantity ||
+      argument.span.end !== consumer.span.end || consumer.span.end !== context.tokens[right.span.end - 1].sourceEnd ||
+      !selectedEventInterval(starts, consumer, head.span.start, left.span.start, left.span.end, right.span.end)) return;
+  for (const { time, marker, exclusion } of positions) {
+    const events = time.synsem.cont.eventSelections, event = events?.[0], point = event?.daughters[0];
+    if (exclusion || time.type !== "event-complement-phrase" || time.synsem.head.schedule?.when?.length !== 1 ||
+        events?.length !== 1 || !event || event.kind !== "complement" || event.representation !== "schedule" ||
+        event.owner || event.daughters.length !== 1 || !point?.nominal.event || point.quantity || point.cadence ||
+        point.recurring || point.start !== time.span.start || point.end !== time.span.end) return;
+    if (marker) {
+      if (!starts[marker.span.start]?.some(({ sign }) => {
+        const syntax = sign?.synsem.cont.eventSyntax;
+        return syntax?.kind === "connector" && syntax.coordination === "disjunction" && sign?.span.end === time.span.start;
+      })) return;
+    } else if (context.tokens[point.nominal.start].sourceStart !== argument.span.start) return;
+  }
   const delimiter = sole(starts[right.span.end], sign => !!sign.synsem.cont.coordinationMarker?.implicit && terminalDelimiter(sign));
   const hold = delimiter && withholdingHead(starts[delimiter.span.end]);
   if (!delimiter || !hold) return;
   const terminal = terminalRestriction(context, starts, hold);
   if (!terminal || terminal.follow) return;
   const { predicate, closing } = terminal;
-  const first = adjacent.combine(context, preparation, edge);
-  const product = first && adjacent.combine(context, first, head);
-  const time = product && adjacent.combine(context, product, left);
+  const first = combineAdjacent(preparation, edge);
+  const product = first && combineAdjacent(first, head);
+  const time = product && combineAdjacent(product, left);
   if (!time || !ownsPreparedProcedure(time.synsem, { start: 0, end: left.span.end, edge, binding, preparer,
       consumer, route: head.synsem.head.route, times: [left] })) return;
-  const other = utterance.combine(context, or, right);
-  const choice = other && utterance.combine(context, time, other);
-  const held = choice && adjacent.combine(context, hold, predicate);
-  const condition = held && markedAdjunctRule().combine(context, delimiter, held);
-  const scoped = choice && condition && utterance.combine(context, choice, condition);
-  const root = scoped && closing ? utterance.combine(context, scoped, closing) : scoped;
+  // A provisional Time spanning the choice is exhausted by its
+  // signed Events. Discharge it before projecting each local reading.
+  const actions = time.synsem.valence.instructionActions!;
+  const owner = actions[1];
+  if (!unannotatedCoordinatedArgument(argument) || owner.args.length !== 1 || owner.args[0] !== argument) return;
+  const opening = left.synsem.cont.eventSelections![0].timing?.arguments;
+  if (opening?.length !== 1 || !opening[0].span || opening[0].role !== AdviceArgumentRole.Time) return;
+  const base = selectActionArguments(owner, [argument]);
+  const span = { start: owner.span.start, end: opening[0].span.end };
+  const selected = selectedTimeAction(owner, base, { ...base, args: [opening[0]], span,
+    sourceText: context.state.input.slice(span.start, span.end) }, opening[0], [argument]);
+  const indices: number[] = [];
+  for (let i = time.span.start; i < right.span.end; i++) indices.push(context.tokens[i].index);
+  let choice = coordinatedActionSign(time, publishSelectedActionOccurrences(time.synsem,
+    time.synsem.head.method, [actions[0], selected]), indices);
+  for (let i = 1; i < positions.length; i++) {
+    const position = positions[i];
+    const next = combineUtterance(position.marker!, position.time);
+    const group = next && combineUtterance(choice, next);
+    if (!group) return;
+    choice = group;
+  }
+  const held = choice && combineAdjacent(hold, predicate);
+  const condition = held && compileDaughterPlan(markedAdjunctRule(), context).combine(delimiter, held, undefined, "port");
+  const scoped = choice && condition && combineUtterance(choice, condition);
+  const root = scoped && closing ? combineUtterance(scoped, closing) : scoped;
   const value = root?.synsem.cont.utterance;
   if (!root || root.warnings?.length || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
-      !value || value.members.length !== 2 || value.pending || value.links.length !== 1 ||
-      value.links[0].kind !== "alternative" || value.adjuncts?.length !== 1) return;
-  const group = value.members[0].choice;
-  if (!group || group.groupId !== value.members[1].choice?.groupId ||
-      group.branchId === value.members[1].choice?.branchId) return;
+      !value || value.members.length !== positions.length || value.pending || value.links.length !== positions.length - 1 ||
+      value.links.some(link => link.kind !== "alternative" || link.implicit) || value.adjuncts?.length !== 1) return;
+  const group = value.members[0].choice, branches = new Set<string>();
+  for (const { choice } of value.members) {
+    if (!group || !choice || choice.groupId !== group.groupId || choice.nested || branches.has(choice.branchId)) return;
+    branches.add(choice.branchId);
+  }
   return ownsPreparedRestriction(root, transfer, terminal,
-    (sem, i) => ownsPreparedTiming(i ? right : left, sem)) ? root : undefined;
+    (sem, i) => ownsPreparedTiming(positions[i].time, sem)) ? root : undefined;
 
 }
 
@@ -1396,10 +1435,11 @@ function signedPreparation(context: HpsgClauseContext, starts: Inventory,
       (syntax.nominal.kind === "substance" || syntax.nominal.kind === "material");
   });
   if (!action || !amount || !governor || !nominal) return;
-  const vehicle = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, governor, nominal);
+  const vehicle = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine(governor, nominal);
   if (!vehicle) return;
-  const measured = adjacent.combine(context, action, amount);
-  const signed = measured && adjacent.combine(context, measured, vehicle);
+  const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
+  const measured = combineAdjacent(action, amount);
+  const signed = measured && combineAdjacent(measured, vehicle);
   if (signed && !signed.warnings?.length) return signed;
 }
 
@@ -1428,6 +1468,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
   if (!first && (!object || !directIngestionObject(reference, consumer))) return;
   const members = first ? [first] : [];
   const connectors: HpsgSign[] = [];
+  let combineEvent: ProcedurePartners["combine"] | undefined;
   let at = first?.span.end ?? body, kind: "conjunction" | "disjunction" | undefined;
   // A separator belongs to a Time list only when it has a signed
   // Event connector, the following member is another Time and the
@@ -1448,7 +1489,7 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     let link = sole(starts[at], s => s.type === "event-coordinator-sign");
     if (link && link.span.end < marker.span.end) {
       const last = sole(starts[link.span.end], s => s.type === "event-coordinator-sign" && s.span.end === marker.span.end);
-      link = last && EVENT_CONSTITUENT_PHRASE_RULE.combine(context, link, last);
+      link = last && (combineEvent ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine)(link, last);
     }
     const syntax = link?.synsem.cont.eventSyntax;
     if (!link || link.warnings?.length || link.span.end !== marker.span.end ||
@@ -1497,18 +1538,19 @@ function preparedIngestion(context: HpsgClauseContext, starts: Inventory,
     const link = connectors[i - 1];
     const time = members[i];
     const next = time.type === "event-complement-phrase" ? time : selectedEventPart(starts, time);
-    const group = next && extendSelectedTime(context, phrase, link, next);
+    const group = next && extendSelectedTime(combineEvent ??= orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine, phrase, link, next);
     if (!group) return;
     phrase = group;
   }
   // Without an explicit reference, the consuming Method can
   // discharge its own Duration. An overt Object binds first.
-  const marked = adjacent.combine(context, source, edge);
-  let use = marked && (first ? adjacent.combine(context, reference, phrase) : reference);
-  if (use && !overt && duration) use = adjacent.combine(context, use, duration);
-  let full = marked && use && adjacent.combine(context, marked, use);
-  if (full && overt && duration) full = adjacent.combine(context, full, duration);
-  const root = full && closing ? utterance.combine(context, full, closing) : full;
+  const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
+  const marked = combineAdjacent(source, edge);
+  let use = marked && (first ? combineAdjacent(reference, phrase) : reference);
+  if (use && !overt && duration) use = combineAdjacent(use, duration);
+  let full = marked && use && combineAdjacent(marked, use);
+  if (full && overt && duration) full = combineAdjacent(full, duration);
+  const root = full && closing ? orderedRightOperands(utterance, context, "ordinal").combine(full, closing) : full;
   if (!root || root.warnings?.length || root.span.start !== start || root.span.end !== end || root.consumedTokenIndices.length !== end - start) return;
   const u = root.synsem.cont.utterance;
   if (u && (u.pending || u.members.length !== 1)) return;
@@ -1790,13 +1832,13 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         for (const arg of f.args) if (arg.span && (arg.span.start < f.span.start || arg.span.end > f.span.end)) return;
       }
     }
-    const recipient = measured ? adjacent.combine(context, head, measured) : head;
-    if (!recipient) return;
-    const pending = adjacent.combine(context, preparation, edge);
-    const boundHead = pending && adjacent.combine(context, pending, recipient);
-    const pendingHead = adjacent.combine(context, edge, recipient);
-    const linkedHead = pendingHead && adjacent.combine(context, preparation, pendingHead);
     const plan = qualifiers ??= orderedRightOperands(adjacent, context, "port");
+    const recipient = measured ? plan.combine(head, measured) : head;
+    if (!recipient) return;
+    const pending = plan.combine(preparation, edge);
+    const boundHead = pending && plan.combine(pending, recipient);
+    const pendingHead = plan.combine(edge, recipient);
+    const linkedHead = pendingHead && plan.combine(preparation, pendingHead);
     // The two attachments are real proofs. A Route and subsequent
     // qualifiers need one reading per observed support, in source order.
     const heads = [];
@@ -1824,11 +1866,12 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       owns: (value: HpsgSynsem) => ownsPreparedProcedure(value, receipt) };
   }
   if (!hasTransfer || operands.length < 2 || links.length + 1 !== operands.length) return;
+  const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
   const course = joinIndependentOperands(operands, (left, firstRight, right) => {
-    const marked = utterance.combine(context, links[firstRight - 1], right);
-    return marked && utterance.combine(context, left, marked);
+    const marked = combineUtterance(links[firstRight - 1], right);
+    return marked && combineUtterance(left, marked);
   });
-  const result = course && trailing ? utterance.combine(context, course, trailing) : course;
+  const result = course && trailing ? combineUtterance(course, trailing) : course;
   const projection = result?.synsem.cont.utterance;
   if (!result || !projection || projection.pending || projection.members.length !== receipts.length ||
       projection.links.length !== links.length) return;
@@ -1917,10 +1960,9 @@ export function selectedEventPart(starts: Inventory, time: HpsgSign): HpsgSign |
     d.sign.span.end === time.span.end)?.sign;
 }
 
-function extendSelectedTime(context: HpsgClauseContext, phrase: HpsgSign, marker: HpsgSign, next: HpsgSign) {
-  const rule = EVENT_CONSTITUENT_PHRASE_RULE;
-  const tail = rule.combine(context, marker, next);
-  const group = tail && rule.combine(context, phrase, tail);
+function extendSelectedTime(combineEvent: ProcedurePartners["combine"], phrase: HpsgSign, marker: HpsgSign, next: HpsgSign) {
+  const tail = combineEvent(marker, next);
+  const group = tail && combineEvent(phrase, tail);
   if (group && !group.warnings?.length) return group;
 }
 
@@ -1930,13 +1972,14 @@ export function coordinatedTime(context: HpsgClauseContext, starts: Inventory, f
   if (owner.polarity || owner.modality || owner.span.end <= context.tokens[first.span.end - 1].sourceEnd ||
       !starts[first.span.end]?.some(d => d.sign?.type === "event-coordinator-sign")) return;
   let phrase = first;
+  const combineEvent = orderedRightOperands(EVENT_CONSTITUENT_PHRASE_RULE, context, "ordinal").combine;
   while (context.tokens[phrase.span.end - 1].sourceEnd < owner.span.end) {
     const marker = starts[phrase.span.end]?.find(d => d.sign?.type === "event-coordinator-sign")?.sign;
     const link = marker?.synsem.cont.eventSyntax;
     if (!marker || link?.kind !== "connector" || link.coordination !== "conjunction") return;
     const point = starts[marker.span.end]?.find(d => d.sign?.synsem.head.schedule?.when?.length)?.sign;
     const next = point && selectedEventPart(starts, point);
-    const group = next && extendSelectedTime(context, phrase, marker, next);
+    const group = next && extendSelectedTime(combineEvent, phrase, marker, next);
     if (!group?.synsem.head.schedule?.when?.length) return;
     phrase = group;
   }
@@ -1966,8 +2009,9 @@ export function measuredSupport(context: HpsgClauseContext, starts: Inventory, a
         valence.instructionActions?.some(a => selectedActionOrigin(a) !== owner) ||
         head.schedule && (i < dose.span.end || !head.schedule.when?.length)) return;
   }
-  const measured = adjacent.combine(context, method, dose);
-  const term = measured && adjacent.combine(context, measured, time);
+  const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
+  const measured = combineAdjacent(method, dose);
+  const term = measured && combineAdjacent(measured, time);
   const selections = term?.synsem.cont.eventSelections, event = selections?.[0];
   if (!term || selections?.length !== 1 || !event?.owner || selectedActionOrigin(event.owner) !== owner ||
       event.representation !== "schedule" || event.start !== dose.span.end || event.end !== end ||
@@ -2112,7 +2156,7 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
     }
     const activity = support && end < limit && incidentActivity(context, starts, end);
     if (activity) {
-      const term = adjacent.combine(context, local, activity.phrase);
+      const term = (complements ??= orderedRightOperands(adjacent, context, "port")).combine(local, activity.phrase);
       const event = term?.synsem.cont.eventSelections?.find(e => e.start === end);
       if (!term || !event?.owner || selectedActionOrigin(event.owner) !== origin ||
           event.daughters[0]?.nominal !== activity.nominal || event.representation !== "instruction" ||
@@ -2184,6 +2228,8 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
     }
   } else if (dualDelimiter || !directed && frames.some(frame => !frame.args.length)) return;
   if (hasActivity && !carrier) return;
+  const combineAdjacent = (complements ??= orderedRightOperands(adjacent, context, "port")).combine;
+  const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
   let closedTail = false;
   // Shared Method, Site and instruction Activity are inherited from
   // the prefix. The Site-bearing Method closes on the left marker
@@ -2191,27 +2237,27 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
   function attach(a: HpsgSign, j: number, b: HpsgSign) {
     const marker = markers[j - 1];
     if (b === safety) {
-      const adjunct = markedAdjunctRule().combine(context, marker, b);
-      return adjunct && utterance.combine(context, a, adjunct);
+      const adjunct = compileDaughterPlan(markedAdjunctRule(), context).combine(marker, b, undefined, "port");
+      return adjunct && combineUtterance(a, adjunct);
     }
     if (mannerProgram && manners[j]) {
       const { head, modifier, activity } = manners[j];
-      const onset = adjacent.combine(context, marker, head);
-      let marked = onset && adjacent.combine(context, onset, modifier);
-      if (marked && activity) marked = adjacent.combine(context, marked, activity);
+      const onset = combineAdjacent(marker, head);
+      let marked = onset && combineAdjacent(onset, modifier);
+      if (marked && activity) marked = combineAdjacent(marked, activity);
       if (marked && b === carrier && trailing && j + 1 === terms.length) {
-        marked = adjacent.combine(context, marked, trailing);
+        marked = combineAdjacent(marked, trailing);
         closedTail = true;
       }
-      return marked && adjacent.combine(context, a, marked);
+      return marked && combineAdjacent(a, marked);
     }
     if (mannerProgram || marker.synsem.cont.coordinationMarker || b === carrier && !measured) {
-      const marked = adjacent.combine(context, a, marker);
-      return marked && adjacent.combine(context, marked, b);
+      const marked = combineAdjacent(a, marker);
+      return marked && combineAdjacent(marked, b);
     }
-    const rule = directed || hasActivity ? adjacent : utterance;
-    const marked = rule.combine(context, marker, b);
-    return marked && rule.combine(context, a, marked);
+    const combine = directed || hasActivity ? combineAdjacent : combineUtterance;
+    const marked = combine(marker, b);
+    return marked && combine(a, marked);
   }
   let joined: HpsgSign | undefined;
   if (hasActivity) {
@@ -2219,8 +2265,8 @@ function closedCoordinatedProcedures(context: HpsgClauseContext, starts: Invento
     for (let i = 1; joined && i < terms.length; i++) joined = attach(joined, i, terms[i]);
   } else joined = joinLinkedOperands(terms, i => markers[i].synsem.cont.coordinationMarker?.coordination, attach);
   const terminal = hasActivity && !measured && !safety && carrier?.synsem.head.method?.headClass === "procedure"
-    ? adjacent : utterance;
-  const root = joined && trailing && !closedTail ? terminal.combine(context, joined, trailing) : joined;
+    ? combineAdjacent : combineUtterance;
+  const root = joined && trailing && !closedTail ? terminal(joined, trailing) : joined;
   const course = root?.synsem.cont.utterance;
   if (!root || course?.pending || root.span.end !== limit ||
       (course ? course.members.length !== course.links.length + 1 : !directed && !hasActivity)) return;

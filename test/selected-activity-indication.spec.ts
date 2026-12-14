@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses,
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
   parseSig, RouteCode, toFhirR5Dosages } from "../src";
 
 const query = {
   orderedAt: "2026-10-21T01:00:00Z", from: "2026-10-21T01:00:00Z", timeZone: "UTC",
-  durationValue: 1, durationUnit: "d" as const, limit: 2
+  durationValue: 1, durationUnit: FhirPeriodUnit.Day, limit: 2
 };
 
 describe("coded indication on a primary action with an activity", () => {

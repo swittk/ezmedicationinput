@@ -1,4 +1,5 @@
 import { AdviceArgumentRole, AdviceForce, EventTiming, type TextRange } from "../types";
+import { orderedRightOperands } from "./selected-operands";
 import { selectedActionOrigin } from "./action-binding";
 import { isCalendarGovernor, openEventDisplacement, recurringMealDaypart, mealAtDaypart } from "./event-constituents";
 import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
@@ -476,6 +477,7 @@ export function calendarPositionDomains(
   return {
     completeProduct: utterance ? (inventory: Daughters, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
       local = false;
+      const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
       const selected: HpsgSign[] = [];
       for (let i = 0; i < members.length; i++) {
         const start = i ? members[i - 1].link!.span.end : 0, m = members[i];
@@ -499,8 +501,8 @@ export function calendarPositionDomains(
       }
       let root = selected[0];
       for (let i = 1; i < selected.length; i++) {
-        const branch = utterance.combine(context, members[i - 1].link!, selected[i]);
-        const joined = branch && utterance.combine(context, root, branch);
+        const branch = combineUtterance(members[i - 1].link!, selected[i]);
+        const joined = branch && combineUtterance(root, branch);
         if (!joined) return;
         root = joined;
       }
@@ -508,7 +510,7 @@ export function calendarPositionDomains(
         const tail = starts[final]?.find(({ sign }) => sign?.span.end === limit &&
           sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit)?.sign;
         if (!tail) return;
-        root = utterance.combine(context, root, tail) ?? root;
+        root = combineUtterance(root, tail) ?? root;
       }
       return root;
     } : undefined,
@@ -570,7 +572,8 @@ export function calendarPositionRoot(context: HpsgClauseContext, starts: Daughte
   if (!positions || positions.shared) return;
   for (let i = 1; i < context.limit; i++)
     if (context.tokens[i - 1].sourceEnd > context.tokens[i].sourceStart) return;
-  const administration = adjacent.combine(context, head, amount);
+  const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
+  const administration = combineAdjacent(head, amount);
   return administration && composeCalendarPositions(context, starts, administration, positions, dose, adjacent, event, utterance);
 }
 
@@ -578,6 +581,9 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
   administration: HpsgSign, positions: NonNullable<ReturnType<typeof calendarPositions>>, dose: HpsgDoseFeature,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, event: HpsgPhraseRule<HpsgClauseContext>,
   utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
+  const combineEvent = orderedRightOperands(event, context, "ordinal").combine;
+  const combineUtterance = orderedRightOperands(utterance, context, "ordinal").combine;
   let root: HpsgSign | undefined;
   let start = administration.span.end;
   for (const [i, member] of positions.members.entries()) {
@@ -596,16 +602,16 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
           !(sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
             !sign.synsem.cont.instructionRelationMarkers?.length)) return;
     }
-    const day = governor && event.combine(context, governor, daySign);
+    const day = governor && combineEvent(governor, daySign);
     if (!day) return;
     const first = dayFirst ? day : time, second = dayFirst ? time : day;
     let local: HpsgSign | undefined = first;
-    if (!root) local = adjacent.combine(context, administration, first);
-    local = local && adjacent.combine(context, local, second);
+    if (!root) local = combineAdjacent(administration, first);
+    local = local && combineAdjacent(local, second);
     if (!local) return;
     if (root) {
-      const tail = utterance.combine(context, positions.members[i - 1].link!, local);
-      root = tail && utterance.combine(context, root, tail);
+      const tail = combineUtterance(positions.members[i - 1].link!, local);
+      root = tail && combineUtterance(root, tail);
       if (!root) return;
     } else root = local;
     if (member.link) start = member.link.span.end;
@@ -613,7 +619,7 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
   if (root && positions.final) {
     const punctuation = starts[positions.final]?.find(({ sign }) => sign?.span.end === context.limit &&
       sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit)?.sign;
-    root = punctuation && utterance.combine(context, root, punctuation);
+    root = punctuation && combineUtterance(root, punctuation);
   }
   return root && positions.owns(root, dose, true) ? root : undefined;
 }

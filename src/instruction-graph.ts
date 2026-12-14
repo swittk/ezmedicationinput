@@ -42,6 +42,7 @@ import {
 import {
   getInstructionActionLocaleAdapter,
   translatedQuantity,
+  instructionDirectivePrefixCoversSource,
   matchesNativeNegatedWording,
   stockSiteObject,
   hasRegisteredInstructionActionWording,
@@ -148,6 +149,7 @@ import {
   primaryDoseAmountOwner,
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
+  retainedPrimaryTimeRequiresReview,
   primaryAmountConflicts,
   frameWithReconciledAmount, argumentWithoutSourceAmount,
   instructionHasCompleteFrameEvidence,
@@ -995,16 +997,18 @@ export function buildInstructionGraph(
          evidence.spans.some(span => span.start === range.start && span.end === range.end &&
            span.text === instruction.text && span.text === input.slice(span.start, span.end)))));
     // A measured Object can own the final nominal in place of a separate
-    // advice row. The canonical Amount alone cannot carry that nominal.
+    // advice row. Its own matching quantity suffices without a separate
+    // connector. The canonical Amount alone cannot carry that nominal.
     const amount = selection.dose?.argument;
     const span = amount?.span;
     if (instructionSource && !opaqueInstruction && !selected.length && selectedPrimaryAction &&
-        amount?.role === AdviceArgumentRole.Amount && amount.quantity && span && span.end < range.start &&
+        amount?.role === AdviceArgumentRole.Amount && amount.quantity && span && span.end <= range.start &&
         selectedPrimaryAction.args.indexOf(amount) >= 0 &&
         selectedPrimaryAction.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.relation &&
-          arg.span?.start === span.start && arg.span.end === range.end) &&
-        clause.evidence.some(item => item.lexicalCategory === "connector" &&
-          item.spans.some(link => span.end <= link.start && link.end <= range.start)) &&
+          arg.span?.start === span.start && arg.span.end === range.end &&
+          (argumentContainsAmountOccurrence(arg, amount) ||
+            clause.evidence.some(item => item.lexicalCategory === "connector" &&
+              item.spans.some(link => span.end <= link.start && link.end <= range.start)))) &&
         !clause.additionalInstructions?.some(row => row.evidence?.some(item => item.spans.some(span =>
           span.start <= range.start && span.end >= range.end)))) {
       pushActionIfUnique(actions, selectedPrimaryAction);
@@ -1514,6 +1518,30 @@ function argumentTextFallback(arg: AdviceArgument): string {
   return (arg.role === AdviceArgumentRole.MealState ? arg.text || arg.normalized : arg.normalized || arg.text) || arg.coding?.display || "";
 }
 
+function inlineConditionHasWording(argument: AdviceArgument): boolean {
+  return !!(argument.text.trim() ||
+    argument.i18n && Object.keys(argument.i18n).some(key => argument.i18n![key]?.trim()) ||
+    argumentTextFallback(argument) || codedInstructionConditionDefinition(argument) ||
+    [argument.coding, ...(argument.codings ?? [])].some(coding =>
+      coding?.i18n && Object.keys(coding.i18n).some(locale => conditionDisplayTranslation(argument, locale))));
+}
+
+/** An independent unknown trigger cannot erase other authored warning text.
+ * A complete bare directive still uses the selected locale's action wording. */
+function unresolvedConditionSource(frame: AdviceFrame, sourceLocale: string): string | undefined {
+  if (frame.polarity !== AdvicePolarity.Negate || !frame.args.some(argument =>
+      argument.role === AdviceArgumentRole.Condition && !inlineConditionHasWording(argument) &&
+      relationHasGrammarFeature(argument.relation ?? frame.relation, "conditionScope")) ||
+      !sourceTextCoversFrameMeaning(frame)) return undefined;
+  const source = trimSemanticText(frame.sourceText);
+  const definition = instructionActionDefinitionForRealization(frame);
+  const heads = [frame.predicate.lemma, frame.predicate.display,
+    localizedValue(frame.predicate.i18n, sourceLocale), definition?.display,
+    ...(definition?.aliases ?? [])].filter((text): text is string => Boolean(text));
+  return instructionDirectivePrefixCoversSource(source, heads, frame, sourceLocale) ? undefined : source;
+}
+
+
 /** An inline condition on a warning can have a usable label even when
  * the source contains only the action. Leave unrelated source wording
  * alone when the coding is unknown or there is no single display. */
@@ -1524,7 +1552,8 @@ function sourceCoversAction(frame: AdviceFrame, sourceLocale: string): boolean {
         !typedClockWordingCovered(arg.clockAlternatives, arg.text, sourceLocale))) &&
     !(frame.polarity === AdvicePolarity.Negate && frame.args.some(arg =>
       arg.role === AdviceArgumentRole.Condition && !arg.text.trim() && !arg.normalized?.trim() &&
-      (argumentTextFallback(arg) || codedInstructionConditionDefinition(arg))));
+      (argumentTextFallback(arg) || codedInstructionConditionDefinition(arg) ||
+        relationHasGrammarFeature(arg.relation ?? frame.relation, "conditionScope"))));
 }
 
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
@@ -1568,7 +1597,9 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
     if (unit) return translatedQuantity({ value: Number(looseQuantity[1]), unit }, locale);
   }
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
-    const localized = localizedTimeArgument(arg.normalized, locale);
+    // The selected nominal owns its wording; a broad event code supplies
+    // only the fallback when that occurrence has no requested translation.
+    const localized = localizedValue(arg.i18n, locale) ?? localizedTimeArgument(arg.normalized, locale);
     if (localized) return qualifiedConditionTime(arg, inferMedicationLocale(arg.text) ?? "en", locale)?.anchor ?? localized;
   }
   const direct = localizedValue(arg.i18n, locale);
@@ -2463,10 +2494,17 @@ function realizeAction(
   if (retainedMeasuredSource)
     complete = (adapter.withAuthoredDirections ?? getInstructionActionLocaleAdapter("en").withAuthoredDirections!)(complete, retainedMeasuredSource);
   // Providers consume selected wording; graph conditions retain their owner.
-  return registeredWording &&
+  const rendered = registeredWording &&
       (hasRegisteredAdviceWording(locale, "realize") || hasRegisteredAdviceWording(locale, "finalize"))
     ? realizeAdviceFramesText([frame], locale, { text: complete, argumentText }) ?? complete
     : complete;
+  // Retain unrepresented source only after observing this selected action's
+  // actual wording. An unrelated callback is not a translation of the warning.
+  const unresolved = unresolvedConditionSource(frame, graph?.sourceLocale ?? inferMedicationLocale(frame.sourceText, "en"));
+  return unresolved && !hasSelectedActionWording(frame, locale) &&
+      normalizedInstructionSurface(rendered) === normalizedInstructionSurface(complete) &&
+      matchesNativeNegatedWording(input, realized)
+    ? unresolved : rendered;
 }
 
 /**
@@ -3700,8 +3738,7 @@ function inlineInstructionConditionGroups(
   for (const argument of frame.args) {
     if (argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition) continue;
     if (!argument.text.trim()) {
-      if (argument.role !== AdviceArgumentRole.Condition || argument.normalized?.trim() ||
-          !(argument.coding || argument.codings?.length)) continue;
+      if (argument.role !== AdviceArgumentRole.Condition) continue;
       // A single coded finding can supply an entire trigger. With no words
       // connecting it to another operand, only an explicit edge owns the tree.
       const kind = argument.relation ?? inheritedKind;
@@ -3742,10 +3779,14 @@ function inlineInstructionConditionGroups(
 /** An authored connector without a selected Boolean tree keeps source wording. */
 export function instructionFrameRetainsAuthoredCondition(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
-  actionIndex?: number, sourceText?: string
+  actionIndex?: number, sourceText?: string, sourceLocale?: string, targetLocale?: string,
+  graph?: CanonicalInstructionGraph
 ): boolean {
-  return inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText)
-    ?.some(group => group.authoredBody !== undefined) ?? false;
+  const unresolved = unresolvedConditionSource(frame, sourceLocale ?? inferMedicationLocale(frame.sourceText, "en"));
+  return Boolean(unresolved && (!targetLocale ||
+      realizeAction(frame, targetLocale, false, undefined, undefined, true, undefined, undefined, graph) === unresolved)) ||
+    (inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText)
+      ?.some(group => group.authoredBody !== undefined) ?? false);
 }
 
 /** A negated action's inline condition uses the same condition realizer as edges.
@@ -3761,7 +3802,11 @@ function inlineInstructionConditions(
     if (group.length === 1 && !group[0].text.trim()) {
       const selected = instructionGraphCondition({ kind, condition: group[0], span: group[0].span },
         frame, sourceLocale, targetLocale);
-      if (selected) conditions.push(selected);
+      const unresolved = selected ?? instructionGraphCondition({ kind,
+        text: getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
+          localizeAdviceRelation(kind, targetLocale) ?? kind, resolveCourseLanguage(targetLocale).unspecified),
+        span: group[0].span }, frame, targetLocale, targetLocale);
+      if (unresolved) conditions.push(unresolved);
       continue;
     }
     const body = authoredBody ?? getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
@@ -4868,19 +4913,23 @@ function recordDisplayedAdvice(displayed: Set<string>, graph: CanonicalInstructi
 }
 
 /** A coded manner can name just the predicate and its local modifier.
- * The following advice row can project the Activity of that same action.
+ * Another row may project the Activity or authored Time of that same action.
  * Use the complete action only when neither row supplies distinct wording. */
-function selectedMannerAndActivity(
+function selectedMannerAndTime(
   graph: CanonicalInstructionGraph, action: AdviceFrame, rows: readonly InstructionAdviceBinding[], locale: string
 ): boolean {
   if (!action.authoredOccurrenceId || action.modality || action.polarity === AdvicePolarity.Negate ||
-      action.args.length !== 2 || !rows.length || rows.length > 2) return false;
-  const [head, tail] = rows;
-  const [manner, activity] = action.args;
+      (action.args.length !== 2 && action.args.length !== 3) || !rows.length || rows.length > action.args.length) return false;
+  const head = rows[0], tail = rows[rows.length - 1];
+  const manner = action.args[0], activity = action.args[action.args.length - 1];
+  const material = action.args.length === 3 ? action.args[1] : undefined;
+  const authoredTime = activity.role === AdviceArgumentRole.Time && activity.authoredPhrase &&
+    !activity.relation && !material && rows.length === 2 &&
+    (action.relation === AdviceRelation.Before || action.relation === AdviceRelation.After);
   if (head.instruction.attachment !== "independent" ||
       manner.role !== AdviceArgumentRole.Manner || !manner.span || manner.relation ||
-      activity.role !== AdviceArgumentRole.Activity || !activity.span ||
-      (activity.relation !== AdviceRelation.Before && activity.relation !== AdviceRelation.After) ||
+      !activity.span || !authoredTime && (activity.role !== AdviceArgumentRole.Activity ||
+        activity.relation !== AdviceRelation.Before && activity.relation !== AdviceRelation.After) ||
       !rows.every(row => !row.alreadyRendered && !row.partlyDisplayed && row.actionIndices.length === 1 &&
         row.instruction.frames?.length === 1 &&
         row.instruction.frames[0].authoredOccurrenceId === action.authoredOccurrenceId &&
@@ -4890,23 +4939,63 @@ function selectedMannerAndActivity(
       primary.args.length !== action.args.length || graph.sourceText.slice(action.span.start, action.span.end) !== action.sourceText ||
       graph.opaqueSpans?.some(span => span.start < action.span.end && span.end > action.span.start)) return false;
   const definition = instructionActionDefinitionForRealization(action);
-  const heading = (language: string) => joinLocalizedTokens(language, [
-    actionLabel(action, language, definition), translatedArgument(manner, language)
+  // When the selected manner and material form the projected heading,
+  // its own optional material row must be the same occurrence too.
+  const heading = (language: string, omitManner = false) => joinLocalizedTokens(language, [
+    actionLabel(action, language, definition), omitManner ? "" : translatedArgument(manner, language),
+    ...(material ? [localizeAdviceRelation(AdviceRelation.With, language, "complement"), translatedArgument(material, language)] : [])
   ]);
+  if (material) {
+    if (!manner.coding?.code || head.instruction.coding?.code && !codingEquivalent(head.instruction.coding, manner.coding) ||
+        !material.span || material.quantity ||
+        material.role !== AdviceArgumentRole.Substance || material.relation !== AdviceRelation.With ||
+        action.relation !== material.relation || manner.span.end > material.span.start ||
+        material.span.end > activity.span.start || activity.span.end !== action.span.end) return false;
+    if (rows.length === 3) {
+      const row = rows[1].instruction, part = row.frames![0], text = localizedValue(row.i18n, locale);
+      if (row.coding?.code || row.attachment !== "administration" ||
+          part.args.length !== 1 || part.args[0].role !== AdviceArgumentRole.Substance ||
+          part.span.start < manner.span.end || part.span.end !== material.span.end ||
+          row.text !== heading("en", true) || text && text !== realizeSelectedInstructionAction(part, locale, graph, false)) return false;
+    }
+  }
   const label = localizedValue(head.instruction.i18n, locale);
-  if (head.instruction.text !== heading("en") || label && label !== heading(locale)) return false;
+  if (head.instruction.text !== heading("en")) return false;
+  if (authoredTime) {
+    // The Time is an indivisible authored phrase. A translated heading
+    // alone cannot stand in for this separate actual projection.
+    const selected = tail.instruction.frames![0], text = localizedValue(tail.instruction.i18n, locale);
+    return !!manner.coding?.code && !head.instruction.coding?.code &&
+      (!label || label === heading(locale)) && !tail.instruction.coding?.code &&
+      tail.instruction.attachment === "administration" && (!text || text === activity.text) &&
+      selected.args.length === 1 && selected.args[0].role === AdviceArgumentRole.Time &&
+      selected.span.start === activity.span.start && selected.span.end === activity.span.end &&
+      manner.span.end <= activity.span.start && activity.span.end === action.span.end &&
+      !graph.sourceText.slice(manner.span.end, activity.span.start).trim() &&
+      graph.sourceText.slice(activity.span.start, activity.span.end) === activity.text &&
+      tail.instruction.text === activity.text;
+  }
+  if (label && label !== heading(locale)) {
+    // A localized material relation can depend on the selected
+    // predicate. Accept its heading only when the actual Action adds
+    // precisely this Activity and nothing else to that translation.
+    if (!material || !activity.relation || joinLocalizedTokens(locale, [label,
+        localizeAdviceRelation(activity.relation, locale) ?? activity.relation,
+        translatedArgument(activity, locale)]) !== realizeSelectedInstructionAction(action, locale, graph, false))
+      return false;
+  }
   // A single row can name the head and its manner even though the
   // same selected Action also owns a final Activity.
-  if (!tail) return !head.instruction.coding?.code && !!manner.coding?.code &&
+  if (rows.length === 1) return !!material || !head.instruction.coding?.code && !!manner.coding?.code &&
     action.relation === activity.relation && manner.span.end <= activity.span.start &&
     activity.span.end === action.span.end;
-  const selected = tail.instruction.frames![0];
-  if (!head.instruction.coding?.code || !codingEquivalent(head.instruction.coding, manner.coding) ||
+  const selected = tail.instruction.frames![0], end = material?.span?.end ?? manner.span.end;
+  if (!material && (!head.instruction.coding?.code || !codingEquivalent(head.instruction.coding, manner.coding)) ||
       tail.instruction.coding?.code || tail.instruction.attachment !== "administration" ||
       selected.args.length !== 1 || selected.args[0].role !== AdviceArgumentRole.Activity ||
-      selected.span.start < manner.span.end || selected.span.end !== action.span.end ||
+      selected.span.start < end || selected.span.end !== action.span.end ||
       selected.span.start > activity.span.start || activity.span.end > selected.span.end ||
-      graph.sourceText.slice(manner.span.end, selected.span.start).trim() ||
+      graph.sourceText.slice(end, selected.span.start).trim() ||
       graph.sourceText.slice(selected.span.start, selected.span.end) !== tail.instruction.text) return false;
   const adjunct = localizedValue(tail.instruction.i18n, locale);
   return !adjunct || adjunct === realizeSelectedInstructionAction(selected, locale, graph, false, "adjunct");
@@ -5288,7 +5377,9 @@ function realizeInstructionGraphInternal(
             // A proved template action does not cover a separate timing
             // or comparison on its guard. Keep these on the selected clause.
             const condition = relation.condition;
-            if (relation.conditionTiming || condition && instructionConditionHasMeasurement(condition)) {
+            const qualifier = instructionConditionRetainsAuthoredQualifier(relation, sourceLocale, locale)
+              ? relation.text?.trim() : undefined;
+            if (qualifier || relation.conditionTiming || condition && instructionConditionHasMeasurement(condition)) {
               const target = graph.actions[relation.toActionIndex];
               const slot = localizedStockGuardClause(localizedOwner.instruction.coding!, locale,
                 text, relation.kind, target);
@@ -5297,9 +5388,6 @@ function realizeInstructionGraphInternal(
               // A typed leaf can cover the template condition but not a
               // longer source qualification. Retain that wording and count
               // any comparison it already supplies before adding one.
-              const qualifier = !relation.conditionTiming && condition && !("operator" in condition) &&
-                instructionConditionRetainsAuthoredQualifier(relation, sourceLocale, locale)
-                ? relation.text?.trim() : undefined;
               const extra = coveredConditionSupplement(relation, target, sourceLocale, locale,
                 qualifier ? sourceLocale : locale, qualifier ?? clause, true);
               if (extra || qualifier) {
@@ -5373,7 +5461,7 @@ function realizeInstructionGraphInternal(
     const bindings = rowByAction?.get(actionIndex);
     const binding = bindings?.[0];
     const composedManner = !editedPrimary && bindings &&
-      selectedMannerAndActivity(graph, sourceFrame, bindings, locale);
+      selectedMannerAndTime(graph, sourceFrame, bindings, locale);
     if (!composedManner && bindings && bindings.length > 1 && bindings.every((row, index) => !row.partlyDisplayed && row.range &&
           (index === 0 || bindings[index - 1].range!.end <= row.range.start)) &&
         uncoveredSourceRanges(frame.span, bindings.map(row => row.range!)).every(range =>
@@ -5923,6 +6011,13 @@ function realizeInstructionGraphInternal(
           relation.toActionIndex === node.actionIndex && relationHasSemanticClass(relation.kind, "temporal") &&
           !relationHasSemanticClass(relation.kind, "sequence"))) {
       node.temporalReferenceSource = coveredPrimaryAction;
+    }
+    if (node.actionIndex !== undefined && owner && node.completeAction &&
+        options?.omitCanonicalAdministration &&
+        retainedPrimaryTimeRequiresReview(owner, options.omitCanonicalAdministration, options)) {
+      // Delimit only this retained source node. Its selected connectors and
+      // completeness remain available to the existing ordered realization.
+      node = { ...node, text: "(" + resolveCourseLanguage(locale).reviewTiming(node.text) + ")" };
     }
     const presentSentence = node.actionIndex !== undefined && node.rowIndex === undefined
       ? preview?.presentGraphAction : undefined;

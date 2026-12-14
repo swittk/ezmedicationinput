@@ -53,6 +53,13 @@ function matchingMedicationLocaleDetector(text: string): MedicationLocaleDetecto
   for (const detector of DETECTORS) if (detector.test(text)) return detector;
   return undefined;
 }
+/** Source extents can select any registered detector, or the configured fallback. */
+export function* medicationSourceLocales(fallback = "en"): IterableIterator<string> {
+  const selected = baseLanguageTag(fallback) ?? fallback.toLowerCase();
+  yield selected;
+  for (const detector of DETECTORS) if (detector.locale !== selected) yield detector.locale;
+}
+
 export function inferMedicationLocale(text: string, fallback = "en"): string {
   return matchingMedicationLocaleDetector(text)?.locale ?? baseLanguageTag(fallback) ?? fallback.toLowerCase();
 }

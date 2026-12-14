@@ -329,7 +329,7 @@ const CROSS_SCOPE_RELATIONS = new Set([
   "before", "after", "during", "until", "if", "unless", "when", "while"
 ]);
 
-function crossGraph(result: Result): unknown {
+function crossGraph(result: Result) {
   const g = result.meta.canonical.clauses[0]?.instructionGraph;
   if (!g) return { actions: [], relations: [], opaqueCount: 0 };
   const actions = g.actions ?? [];
@@ -373,7 +373,7 @@ function crossGraph(result: Result): unknown {
   };
 }
 
-function crossFingerprint(result: Result): unknown {
+function crossFingerprint(result: Result) {
   const clause = result.meta.canonical.clauses[0];
   return {
     method: key(result.fhir.method),
@@ -389,6 +389,14 @@ function crossFingerprint(result: Result): unknown {
 }
 
 describe("12-case cross-language semantic realization", () => {
+  // The Thai action already says before/after use. The English rendering
+  // separates two sentences, so its period also orders the same endpoints.
+  const separated = new Map([
+    ["เขย่าขวดก่อนใช้ รับประทาน 5 มิลลิลิตร วันละ 2 ครั้ง",
+      { action: "shake", relation: "before", endpoint: "administrationTarget", period: 23 }],
+    ["ทาบางๆ บริเวณรอยโรค วันละ 2 ครั้ง ล้างมือหลังใช้",
+      { action: "wash", relation: "after", endpoint: "administrationSource", period: 54 }]
+  ]);
   for (const [index, value] of crossLanguageCases.entries()) {
     it(`${index + 1}: ${value.from}->${value.to}: ${value.source}`, () => {
       const parsed = parseSig(value.source, { locale: value.from });
@@ -397,7 +405,33 @@ describe("12-case cross-language semantic realization", () => {
         realizationMode: "roundtrip"
       });
       const reparsed = parseSig(realized, { locale: value.to });
-      expect(crossFingerprint(reparsed)).toEqual(crossFingerprint(parsed));
+      const expected = crossFingerprint(parsed);
+      const order = separated.get(value.source);
+      if (!order) {
+        expect(crossFingerprint(reparsed)).toEqual(expected);
+        return;
+      }
+      const source = parsed.meta.canonical.clauses[0].instructionGraph!;
+      const generated = reparsed.meta.canonical.clauses[0].instructionGraph!;
+      expect(source.relations ?? []).toEqual([]);
+      for (const graph of [source, generated]) {
+        expect(graph.actions).toHaveLength(1);
+        const action = graph.actions[0];
+        expect(action.predicate.lemma).toBe(order.action);
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Activity, conceptId: "use", relation: order.relation
+        }));
+        const primary = graph.primaryAdministrationSpan!;
+        if (order.relation === "before") expect(action.span.end).toBeLessThanOrEqual(primary.start);
+        else expect(primary.end).toBeLessThanOrEqual(action.span.start);
+      }
+      expect(realized[order.period]).toBe(".");
+      expect(generated.relations).toEqual([{ kind: "then", implicit: true,
+        [order.endpoint]: true, toActionIndex: 0,
+        span: { start: order.period, end: order.period + 1 }, text: "." }]);
+      expect(crossFingerprint(reparsed)).toEqual({ ...expected,
+        graph: { ...expected.graph, relations: [{ kind: "then", from: undefined, to: 0 }] }
+      });
     });
   }
 });
@@ -2704,7 +2738,10 @@ describe("round35 interchange field ownership", () => {
   });
 
   it.each([{ clocks: [] as string[] }, { clocks: ["09:00:00"] }])("retires the mixed clock bridge on an explicit core edit $clocks", ({ clocks }) => {
-    const row = persist(toFhirR5Dosages(course({ timing: { repeat: { ...daily, when: [EventTiming.Breakfast], timeOfDay: ["08:00:00"] } } }))[0]);
+    // An additional clock has its own carrier. The legacy both-core form
+    // below instead qualifies one precise daily clock with breakfast.
+    const row = persist(toFhirR5Dosages(course({ timing: { repeat: { ...daily, when: [EventTiming.Breakfast],
+      extension: [{ url: TIMING_ADDITIONAL_CLOCK_EXTENSION_URL, valueTime: "08:00:00" }] } } }))[0]);
     const marker = row.timing!.repeat!.extension!.find(value => value.url === TIMING_ADDITIONAL_CLOCK_EXTENSION_URL)!;
     marker.id = "old-clock-source";
     row.timing!.repeat!.timeOfDay = clocks;
@@ -2718,6 +2755,39 @@ describe("round35 interchange field ownership", () => {
       expect(importCanonicalCourse(wire).stages[0].administrations[0].schedule?.recurrence?.clocks ?? []).toEqual(clocks);
       expect(repeat.extension?.filter(value => value.url === TIMING_ADDITIONAL_CLOCK_EXTENSION_URL).map(value => value.valueTime) ?? []).toEqual(clocks);
       expect(JSON.stringify(repeat.extension)).toContain("old-clock-source");
+    }
+  });
+
+  it.each([{ clocks: [] as string[] }, { clocks: ["09:00:00"] }])("edits a single qualified breakfast clock in core $clocks", ({ clocks }) => {
+    const row = persist(toFhirR5Dosages(course({ timing: { repeat: { ...daily, when: [EventTiming.Breakfast], timeOfDay: ["08:00:00"] } } }))[0]);
+    const query = {
+      orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
+      eventClock: { CM: "07:15" }, frequencyDefaults: { byFrequency: { "freq:1/d": ["11:30"] } }
+    };
+    const check = (wire: FhirDosage | FhirR6Dosage, expected: string[]) => {
+      const repeat = wire.timing!.repeat!;
+      expect(repeat.timeOfDay).toEqual(expected);
+      expect(repeat.when).toBeUndefined();
+      expect(repeat.extension?.some(item => item.url === TIMING_ADDITIONAL_CLOCK_EXTENSION_URL)).not.toBe(true);
+      const active = repeat.extension?.filter(item => item.url === TIMING_CLOCK_QUALIFIER_EXTENSION_URL) ?? [];
+      expect(active.map(item => item.valueCode)).toEqual(expected.length ? [EventTiming.Breakfast] : []);
+      const dosage = importCanonicalCourse(wire);
+      const live = dosage.stages[0].administrations[0].schedule!.recurrence!;
+      expect(live.clocks ?? []).toEqual(expected);
+      expect(live.anchors ?? []).toEqual(expected.length ? [EventTiming.Breakfast] : []);
+      expect(live.clockQualifier).toBe(expected.length ? EventTiming.Breakfast : undefined);
+      const time = expected[0] ?? "11:30:00";
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-04T" + time + "+00:00", "2027-01-05T" + time + "+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+    };
+    check(row, ["08:00:00"]);
+    const marker = row.timing!.repeat!.extension!.find(value => value.url === TIMING_CLOCK_QUALIFIER_EXTENSION_URL)!;
+    marker.id = "breakfast-source";
+    row.timing!.repeat!.timeOfDay = clocks;
+    const projected = projectCanonicalCourse(importCanonicalCourse(row));
+    for (const wire of [projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
+      check(wire, clocks);
+      expect(JSON.stringify(wire.timing!.repeat!.extension)).toContain("breakfast-source");
     }
   });
 

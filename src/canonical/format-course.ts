@@ -1041,14 +1041,14 @@ export function formatDoseLimits(
 }
 /** Explicit primitive wording belongs to the retained safety action. */
 function safetyActionText(
-  safety: CanonicalSafety | undefined, raw: unknown, locale?: string, allowForeignResponse = true
+  safety: CanonicalSafety | undefined, raw: unknown, locale?: string
 ): string | undefined {
   const source = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
   const selected = getPrimitiveTranslation(source?._ifExceeded, locale);
   if (selected) return selected;
   if (safety?.ifExceeded?.trim()) return safety.ifExceeded;
   // The only supplied response can refer to a limit defined outside the order.
-  return allowForeignResponse ? firstTranslationContent(source?._ifExceeded) : undefined;
+  return firstTranslationContent(source?._ifExceeded);
 }
 
 function appendDoseLimits(
@@ -1823,11 +1823,9 @@ export function formatCanonicalCourse(
   // action may be the only authored directions. Resolve both before replay.
   const headerEnvironment = oneOrCourse.stages.length === 0 && oneOrCourse.safety
     ? courseEnvironment(options) : undefined;
-  // A translated header alone has no clinical step or limit to
-  // which an unrelated language companion can attach.
+  // The header and its independent safety response both survive replay.
   const courseAction = (locale?: string) => safetyActionText(oneOrCourse.safety,
-    oneOrCourse.provenance?.data.safety, locale,
-    !oneOrCourse.instruction || !!oneOrCourse.stages.length || !!oneOrCourse.safety?.limits?.length);
+    oneOrCourse.provenance?.data.safety, locale);
   const headerAction = headerEnvironment && courseAction(headerEnvironment.locale);
   // R6 imports preserve original text for interchange. Without an agreement
   // proof it cannot override independently editable structured dose/timing.
@@ -2209,11 +2207,11 @@ export function formatCanonicalCourse(
             else if (period && repeat.periodMax !== undefined) expressions.push(words.dosingPeriod(period));
             const periodContext = period ? words.periodContext(period) : "";
             if (repeat.startOffset) {
-              const offset = formatCourseTimeQuantity(repeat.startOffset, words);
+              const offset = formatCourseTimeQuantity(repeat.startOffset, words, environment.locale);
               expressions.push(words.startsWithinPeriod(offset, periodContext));
             }
             if (repeat.endOffset) {
-              const offset = formatCourseTimeQuantity(repeat.endOffset, words);
+              const offset = formatCourseTimeQuantity(repeat.endOffset, words, environment.locale);
               expressions.push(words.endsWithinPeriod(offset, periodContext));
             }
           }

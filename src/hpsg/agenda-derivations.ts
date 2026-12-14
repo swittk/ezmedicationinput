@@ -1,4 +1,4 @@
-import { compareAgendaOrder, pairAgendaOrder, RELEASE_PHASE, visitBeforeBirth, type AgendaOrder } from "./agenda-order";
+import { phraseAgendaOrder, ownerChain, compareAgendaOrder, pairAgendaOrder, RELEASE_PHASE, visitBeforeBirth, type AgendaOrder } from "./agenda-order";
 
 interface OrderedDerivation { order: AgendaOrder }
 
@@ -86,7 +86,7 @@ export function releaseBound() {
   return function release(owner: AgendaOrder): AgendaOrder {
     let cut = releases.get(owner);
     if (!cut) {
-      cut = { kind: "phrase", owner, phase: RELEASE_PHASE, partner: owner, rule: 0, serial: -1 };
+      cut = phraseAgendaOrder(owner, RELEASE_PHASE, owner, 0, -1);
       releases.set(owner, cut);
     }
     return cut;
@@ -173,7 +173,7 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
   function firstAtDepth(depth: number): AgendaOrder {
     while (depth >= levels.length) {
       const owner = levels[levels.length - 1];
-      levels.push({ kind: "phrase", owner, phase: 0, partner: owner, rule: 0, serial: 0 });
+      levels.push(phraseAgendaOrder(owner, 0, owner, 0, 0));
     }
     return levels[depth];
   }
@@ -271,9 +271,8 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     if (prior) return prior;
     const leaf = source.leaf(node);
     if (leaf) {
-      let origin = leaf, height = 0;
-      while (origin.kind === "phrase") { height++; origin = origin.owner; }
-      spans.set(node, { low: origin.index, high: origin.index, height });
+      const path = ownerChain(leaf);
+      spans.set(node, { low: path.origin.index, high: path.origin.index, height: path.depth });
       const value: D = { order: leaf, node };
       const row: Band = { order: leaf, at: i => i === 0 ? value : undefined };
       const read: Seek = (floor, after) => permits(leaf, floor, after) ? row : undefined;
@@ -320,8 +319,8 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     const read: Seek = (floor, after) => {
       if (!started) { first = minimum(); started = true; }
       if (!first || !floor || permits(first.order, floor, after)) return first;
-      let depth = 0, origin = floor;
-      while (origin.kind === "phrase") { depth++; origin = origin.owner; }
+      const path = ownerChain(floor), origin = path.origin;
+      let depth = path.depth;
       // No event here can have a longer owner chain than one more
       // than the longest chain of a daughter.
       if (depth > span.height || depth === span.height && origin.index > span.high) return;

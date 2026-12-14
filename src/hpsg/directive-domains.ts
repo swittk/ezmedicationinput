@@ -1,10 +1,11 @@
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { completeClosedNativeProduct } from "./closed-native-product";
+import { orderedRightOperands } from "./selected-operands";
 import { equalStructuredValues } from "../stable-structure";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import { intrinsicActionDirective, ownsDeclaredAccompaniment, dischargedActionArgument, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import { completeIndication, dailyEventDomain, selectedRecipientFollower } from "./utterance";
+import { completeIndication, dailyEventDomain, selectedRecipientFollower, terminalDelimiter } from "./utterance";
 import { calendarPositions, governedWeekdays } from "./calendar-position-domains";
 import { isCalendarGovernor } from "./event-constituents";
 import { utteranceAdjunctSigns, type HpsgUtterance } from "./utterance-model";
@@ -460,6 +461,7 @@ function applicationCover(context: HpsgClauseContext, starts: Daughters,
     },
     completeProduct(rows: Daughters, unique: (choices: HpsgSign[]) => HpsgSign | undefined) {
       isolated = false;
+      const combineRule = orderedRightOperands(rule, context, "ordinal").combine;
       const root = completeClosedNativeProduct(groups, rows,
         (sign, group) => !sign.synsem.cont.utterance && covered(sign.synsem, group.origin),
         choices => {
@@ -487,10 +489,10 @@ function applicationCover(context: HpsgClauseContext, starts: Daughters,
           return unique(exact.length ? exact : full);
         }, (left, right) => {
           const next = inner.get(left);
-          const body = next ? rule.combine(context, next, right) : right;
-          return body && rule.combine(context, left, body);
+          const body = next ? combineRule(next, right) : right;
+          return body && combineRule(left, body);
         });
-      return root && terminal ? rule.combine(context, root, terminal) : root;
+      return root && terminal ? combineRule(root, terminal) : root;
     },
     owns(root: HpsgSign) {
       const u = root.synsem.cont.utterance;
@@ -512,7 +514,7 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
   const steps: { frame: AdviceFrame; start: number; end: number; event?: HpsgSign }[] = [];
   const deferred = new Set<HpsgSign>();
   const boundaries = new Uint8Array(limit + 1);
-  let start = 0;
+  let start = 0, terminal: HpsgSign | undefined;
   while (start < limit) {
     const frame = directiveOrigin(starts[start], tokens[start].sourceStart, true);
     if (!frame || frame.polarity || frame.modality || !frame.args.length) return;
@@ -594,6 +596,7 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
     if (link?.type !== "connector-sign" || !marker || marker.kind !== AdviceRelation.Then ||
         link.synsem.cont.coordinationMarker || link.synsem.cont.instructionRelationMarkers?.length !== 1 ||
         link.span.end <= end) return;
+    if (link.span.end === limit && terminalDelimiter(link)) terminal = link;
     start = link.span.end;
   }
   if (start !== limit || !deferred.size || steps.length < 2) return;
@@ -624,18 +627,30 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
   }
   groupEnd.fill(limit, groupStart);
   ports[limit] = 1;
-  groups.push({ start: scopeStart, end: limit, first, last: steps.length });
+  // A terminal delimiter belongs to the whole resolved span, not to
+  // the last local procedure competition. Its alternative bracketings
+  // do not constitute alternative meanings of that procedure.
+  groups.push({ start: scopeStart, end: terminal?.span.start ?? limit, first, last: steps.length });
   let localOnly = true;
   function matches(s: HpsgSynsem, first: number, last: number): boolean {
     const actions = s.valence.instructionActions;
     if (actions?.length !== last - first) return false;
+    // Cover each published Event once. A selected Action can own a
+    // different Event at the same offset only when the source and its
+    // signed daughter also match; keep those aliases in that local row.
+    const eventsByStart = new Map<number, NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number][]>();
+    for (const event of s.cont.eventSelections ?? []) {
+      const local = eventsByStart.get(event.start);
+      if (local) local.push(event);
+      else eventsByStart.set(event.start, [event]);
+    }
     for (let i = 0; i < actions.length; i++) {
       const action = actions[i], step = steps[first + i];
       if (selectedActionOrigin(action) !== step.frame ||
           !step.frame.args.every(arg => action.args.indexOf(arg) >= 0 ||
             action.args.some(actual => equalStructuredValues(actual, arg)))) return false;
       const event = step.event?.synsem.cont.eventSelections?.[0];
-      if (event && !s.cont.eventSelections?.some(actual => actual.start === event.start &&
+      if (event && !eventsByStart.get(event.start)?.some(actual =>
           actual.end === event.end && actual.owner === action && actual.daughters[0] === event.daughters[0])) return false;
     }
     return true;
@@ -647,10 +662,11 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
     },
     completeProduct(inventory: Daughters, unique: (readings: HpsgSign[]) => HpsgSign | undefined) {
       localOnly = false;
-      return completeClosedNativeProduct(groups, inventory, (sign, scope, terminal) => {
+      const combineLink = orderedRightOperands(linkRule, context, "ordinal").combine;
+      const root = completeClosedNativeProduct(groups, inventory, (sign, scope, last) => {
         if (sign.synsem.nonlocal?.scopeRequirements?.length) return false;
         const u = sign.synsem.cont.utterance;
-        if (u && (!terminal || u.pending || u.members.length !== 1 || u.links.length || u.adjuncts?.length))
+        if (u && (!last || u.pending || u.members.length !== 1 || u.links.length || u.adjuncts?.length))
           return false;
         const s = u?.members[0].synsem ?? sign.synsem, schedule = s.head.schedule;
         if (schedule) for (const key in schedule) {
@@ -659,7 +675,8 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
         }
         return !s.head.dose && (!schedule || schedule.attachmentClass === "procedure" && !!schedule.activityTiming?.length) &&
           !s.valence.instructionCondition && matches(s, scope.first, scope.last);
-      }, unique, (left, right) => linkRule.combine(context, left, right));
+      }, unique, (left, right) => combineLink(left, right));
+      return root && terminal ? combineLink(root, terminal) : root;
     },
     admits(start: number, stop: number): boolean {
       if (localEnd[start] && stop > localEnd[start]) return false;
@@ -673,14 +690,12 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
     admitsDaughters(left: HpsgSign, right: HpsgSign): boolean { return !deferred.has(left) && !deferred.has(right); },
     owns(root: HpsgSign): boolean {
       const members = root.synsem.cont.utterance?.members;
-      let first = 0;
-      for (let i = 0; i < (members?.length ?? 1); i++) {
-        const s = members?.[i].synsem ?? root.synsem;
-        const last = first + (s.valence.instructionActions?.length ?? 0);
-        if (first === last || last > steps.length || !matches(s, first, last)) return false;
-        first = last;
+      if ((members?.length ?? 1) !== groups.length) return false;
+      for (let i = 0; i < groups.length; i++) {
+        const group = groups[i];
+        if (!matches(members?.[i].synsem ?? root.synsem, group.first, group.last)) return false;
       }
-      return first === steps.length;
+      return true;
     }
   };
 }
@@ -799,6 +814,7 @@ function scheduledActivityProduct(context: HpsgClauseContext, starts: Daughters,
     completeProduct(inventory: Daughters, _unique: (readings: HpsgSign[]) => HpsgSign | undefined,
       rank: (readings: HpsgSign[], end: number) => HpsgSign | undefined) {
       local = false;
+      const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
       // A locative inside a completed warning may have a bare Site
       // daughter, yet the completed warning exposes no Site to share.
       let lastLocation = 0;
@@ -823,7 +839,7 @@ function scheduledActivityProduct(context: HpsgClauseContext, starts: Daughters,
         const { end } = scopes[i];
         const readings: HpsgSign[] = i ? [] : operands[i];
         if (i) for (const sign of operands[i]) for (const prefix of prefixes) {
-          const whole = adjacent.combine(context, prefix, sign);
+          const whole = combineAdjacent(prefix, sign);
           if (whole) readings.push(whole);
         }
         // A Destination may project a procedural Site or remain on
@@ -1395,6 +1411,29 @@ function retainsSelectedTime(s: HpsgSynsem, point: HpsgSign, marker?: HpsgSign, 
     c.value.sourceRanges?.some(r => r.start === day.sourceRange.start && r.end === day.sourceRange.end));
 }
 
+export function selectedEventInterval(starts: Daughters, origin: AdviceFrame, start: number,
+  first: number, at: number, end: number): boolean {
+  // A competing lexical daughter crossing either boundary still needs
+  // its own projection. Do not separate it from the original directive.
+  for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    if (i < first && sign.span.end > first) {
+      // An incomplete prefix of this same directive can overlap the
+      // selected temporal governor. Its only argument still requires
+      // the coordinated Event, whose full source must survive at root.
+      const { head, valence } = sign.synsem;
+      if (i !== start || sign.type !== "instruction-sign" || sign.span.end >= at ||
+          valence.instructionActions?.length !== 1 || valence.instructionActions[0] !== origin ||
+          valence.instructionDirectives?.length !== 1 || valence.instructionDirectives[0].frame !== origin ||
+          head.dose || head.method || head.schedule || head.route || valence.site || valence.prn ||
+          origin.args.some(arg => arg.role !== AdviceArgumentRole.Time) || sign.warnings?.length) return false;
+    } else if (sign.span.end > end) return false;
+    if (i >= first && (sign.synsem.head.dose || sign.synsem.head.method || sign.synsem.head.route ||
+        sign.synsem.valence.site || sign.synsem.valence.prn || sign.synsem.valence.instructionActions?.length)) return false;
+  }
+  return true;
+}
+
 /** A selected coordination can appear as one spanning Time or as two
  * local Time arguments. The ordinary Event production must select the
  * same daughters, marker semantics and owner in the final reading. */
@@ -1428,24 +1467,7 @@ export function selectedEventCoordination(context: HpsgClauseContext, starts: Da
   }
   const a = point(start + 1, at, true), b = point(after, end, false);
   if (!a || !b) return;
-  // A competing lexical daughter crossing either boundary still needs
-  // its own projection. Do not separate it from the original directive.
-  for (let i = start; i < b.end; i++) for (const { sign } of starts[i] ?? []) {
-    if (!sign) continue;
-    if (i < a.start && sign.span.end > a.start) {
-      // An incomplete prefix of this same directive can overlap the
-      // selected temporal governor. Its only argument still requires
-      // the coordinated Event, whose full source must survive at root.
-      const { head, valence } = sign.synsem;
-      if (i !== start || sign.type !== "instruction-sign" || sign.span.end >= at ||
-          valence.instructionActions?.length !== 1 || valence.instructionActions[0] !== origin ||
-          valence.instructionDirectives?.length !== 1 || valence.instructionDirectives[0].frame !== origin ||
-          head.dose || head.method || head.schedule || head.route || valence.site || valence.prn ||
-          origin.args.some(arg => arg.role !== AdviceArgumentRole.Time) || sign.warnings?.length) return;
-    } else if (sign.span.end > b.end) return;
-    if (i >= a.start && (sign.synsem.head.dose || sign.synsem.head.method || sign.synsem.head.route ||
-        sign.synsem.valence.site || sign.synsem.valence.prn || sign.synsem.valence.instructionActions?.length)) return;
-  }
+  if (!selectedEventInterval(starts, origin, start, a.start, at, b.end)) return;
   return {
     start: a.start, end: b.end, junction: at,
     owns: (s: HpsgSynsem, action?: AdviceFrame) => s.cont.eventSelections?.some(event =>
@@ -2114,12 +2136,13 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     before: selected[selected.length - 3]?.end,
     completeProduct: local && linkRule ? (inventory: Daughters, unique: (choices: HpsgSign[]) => HpsgSign | undefined) => {
       local = undefined;
+      const combineLink = orderedRightOperands(linkRule, context, "ordinal").combine;
       return completeClosedNativeProduct(groups, inventory, (sign, group) => {
         const s = sign.synsem, actions = s.valence.instructionActions;
         return !s.nonlocal?.scopeRequirements?.length && !s.cont.utterance && actions?.length === 2 &&
           selectedActionOrigin(actions[0]) === selected[group.index - 1].origin &&
           selectedActionOrigin(actions[1]) === selected[group.index].origin && bound(s, group.index, actions[1]);
-      }, unique, (a, b) => linkRule.combine(context, a, b));
+      }, unique, (a, b) => combineLink(a, b));
     } : undefined,
     admits,
     admitsDaughters: leading || pending || events ? (left: HpsgSign, right: HpsgSign) => {

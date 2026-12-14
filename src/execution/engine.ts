@@ -3897,7 +3897,7 @@ function independentAppointmentOpening(
     return located && visitFloor;
   }
   return firstExplicitOpening(events, zone, Math.min(0, displacement), false,
-    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, floor, visitFloor);
+    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, floor, isolated);
 }
 
 /** A dated replacement owns its calendar opening and selected clock/weekday.

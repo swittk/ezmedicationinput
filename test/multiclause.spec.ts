@@ -28,7 +28,7 @@ import { clinicalQuantityLexicalRule } from "../src/hpsg/rules/clinical-quantity
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import { inferMedicationLocale, registerMedicationLocaleDetector } from "../src/locale-detection";
 import { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter, splitMedicationScriptRuns } from "../src/lexer/surface-segmenter";
-import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit, FhirDayOfWeek, type CanonicalInstructionGraph, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions, RouteCode, type FhirR6Dosage } from "../src/types";
+import { AdviceModality, AdviceForce, AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit, FhirDayOfWeek, type CanonicalInstructionGraph, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions, RouteCode, type FhirR6Dosage } from "../src/types";
 
 function expectTimedTablets(
   result: ReturnType<typeof parsePublicSig>, clocks: readonly (readonly string[])[], lowerBound: boolean
@@ -1295,7 +1295,8 @@ describe("round 24: current facts and independent source wording", () => {
           i18n: { en: "slowly", th: "ช้าๆ" } }
       : arg);
     const graph: CanonicalInstructionGraph = {
-      sourceText: source, sourceLocale: "en", primaryAdministrationSpan: { start: 0, end: 4 }, actions
+      sourceText: source, sourceLocale: "en", primaryAdministrationSpan: { start: 0, end: 4 }, actions,
+      primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 2 } }
     };
     // This supplied graph explicitly declares its primary event as schedule-owned.
     dosage.extension = [
@@ -1669,7 +1670,8 @@ describe("round 25: typed source owners survive independent clinical edits", () 
         : arg);
     const graph: CanonicalInstructionGraph = {
       sourceText: source, sourceLocale: "en", actions,
-      primaryAdministrationSpan: { start: 0, end: 7 }
+      primaryAdministrationSpan: { start: 0, end: 7 },
+      primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 2 } }
     };
     const fixture = structuredClone(parseSig(source).fhir[0]);
     fixture.extension = [
@@ -1893,7 +1895,8 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
       { url: "sourceHasStructuredEvents", valueBoolean: true }
     ] }, ...(row.extension ?? []).filter(extension =>
       extension.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL), buildInstructionGraphExtension({
-      sourceText: source, sourceLocale: "en", actions: parseInstructionActions(source)
+      sourceText: source, sourceLocale: "en", actions: parseInstructionActions(source),
+      primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } }
     })!];
     const originalGraph = JSON.stringify(row.extension);
     for (const locale of ["en", "th"]) {
@@ -1932,7 +1935,8 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
     ] }, ...(row.extension ?? []).filter(extension =>
       extension.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL), buildInstructionGraphExtension({
       sourceText: prefix + laterText, sourceLocale: "en",
-      primaryAdministrationSpan: { start: 0, end: 4 }, actions: [first, later]
+      primaryAdministrationSpan: { start: 0, end: 4 }, actions: [first, later],
+      primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } }
     })!];
     row.timing!.repeat!.when = [EventTiming.Morning];
     const saved = JSON.stringify(row);
@@ -6234,4 +6238,191 @@ it("keeps each NEXT origin inside its authored alternative course", () => {
     }
     expect(JSON.stringify(input)).toBe(before);
   }
+});
+
+describe("retained primary Time provenance", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  const views = (row: FhirDosage) => [
+    row, importCanonicalCourse(row), fresh(toFhirR5Dosages([row])), fresh(toDosageDetails([row]))
+  ];
+  const graphFor = (source: string, headLength: number): CanonicalInstructionGraph => ({
+    sourceText: source, sourceLocale: "en", primaryAdministrationSpan: { start: 0, end: headLength },
+    actions: parseInstructionActions(source)
+  });
+  const supplied = (graph: CanonicalInstructionGraph, quantity = 1, event = EventTiming.Morning): FhirDosage => ({
+    method: { text: "Take", coding: [{ system: "http://snomed.info/sct", code: "738990001" }] },
+    route: { coding: [{ system: "http://snomed.info/sct", code: "26643006" }] },
+    doseAndRate: [{ doseQuantity: { value: quantity, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [event] } },
+    extension: [{ url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: [
+      { url: "sourceHasStructuredEvents", valueBoolean: true }
+    ] }, buildInstructionGraphExtension(graph)!]
+  });
+  const reviewLead = (locale: string): string => locale === "en" ? "Timing requires review: " : "ต้องตรวจสอบช่วงเวลา: ";
+  const query = { orderedAt: "2026-12-14T00:00:00Z", from: "2026-12-14T00:00:00Z", timeZone: "UTC",
+    eventClock: { MORN: "08:00", HS: "22:00", CM: "08:00", ACM: "07:30" }, limit: 2 };
+
+  function sameCurrentDose(row: FhirDosage, time = "08:00", quantity = 1) {
+    for (const input of views(row)) {
+      expect(nextDueDoses(input, query)).toEqual([
+        "2026-12-14T" + time + ":00+00:00", "2026-12-15T" + time + ":00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: quantity * 7, unit: "tab" });
+    }
+  }
+
+  it.each([
+    ["Take one tablet slowly before bed", 4, EventTiming.Morning, "before (?:sleep|bed)", "ก่อนนอน"],
+    ["Swallow 1 tablet slowly before breakfast", 7, EventTiming.Breakfast, "before breakfast", "ก่อนอาหารเช้า"]
+  ] as const)("marks the retained unbound primary Time as review for %s", (source, headLength, currentEvent, english, thai) => {
+    const graph = graphFor(source, headLength);
+    // Keep the same separately typed Manner and Time used by the historical caller.
+    graph.actions[0].args = graph.actions[0].args.map(arg => arg.role === AdviceArgumentRole.Object
+      ? { role: AdviceArgumentRole.Manner, text: "slowly", normalized: "slowly",
+          i18n: { en: "slowly", th: "ช้าๆ" } }
+      : arg);
+    const row = supplied(graph, 1, currentEvent);
+    for (const input of views(row)) for (const locale of ["en", "th"])
+      for (const realizationMode of ["normalized", "roundtrip"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode });
+        const parts = text.split(reviewLead(locale));
+        expect(parts).toHaveLength(2);
+        expect(parts[0]).toContain(locale === "en" ? "1 tablet" : "1 เม็ด");
+        expect(parts[0]).not.toMatch(new RegExp(locale === "en" ? english : thai));
+        expect(parts[1]).toMatch(new RegExp(locale === "en" ? english : thai));
+        expect(parts[1]).toContain(locale === "en" ? "slowly" : "ช้าๆ");
+        if (locale === "en") expect(parts[1]).toMatch(/\b(?:one|1) tablet\b/u);
+        else expect(parts[1]).toContain("1 เม็ด");
+      }
+    sameCurrentDose(row);
+    expect(parseInstructionGraphExtension(row.extension!)?.primaryOwnership).toBeUndefined();
+  });
+
+  it("keeps a later unbound action outside the primary review label and preserves an independent wire dose", () => {
+    const firstText = "Take 1 tablet at bedtime", laterText = "Take 2 tablets at bedtime";
+    const first = parseInstructionActions(firstText)[0];
+    const later = parseInstructionActions(laterText, firstText.length + 2)[0];
+    later.sequenceIndex = 1;
+    const graph: CanonicalInstructionGraph = {
+      sourceText: firstText + "; " + laterText, sourceLocale: "en",
+      primaryAdministrationSpan: { start: 0, end: 4 }, actions: [first, later]
+    };
+    const row = supplied(graph);
+    for (const input of views(row)) for (const locale of ["en", "th"]) {
+      const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      const parts = text.split(reviewLead(locale));
+      expect(parts).toHaveLength(2);
+      expect(parts[0]).toContain(locale === "en" ? "morning" : "เช้า");
+      expect(parts[0]).not.toMatch(/bedtime|ก่อนนอน/u);
+      expect(parts[1]).toContain(locale === "en" ? "1 tablet" : "1 เม็ด");
+      expect(parts[1]).toContain(locale === "en" ? "bedtime" : "ก่อนนอน");
+      expect(parts[1]).toContain(locale === "en" ? "); take 2 tablets at bedtime" : "); รับประทาน 2 เม็ดก่อนนอน");
+    }
+    sameCurrentDose(row);
+    const independent: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming["Before Sleep"]] } } };
+    for (const input of [[row, independent], importCanonicalCourse([row, independent]), fresh(toDosageDetails([row, independent]))]) {
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2026-12-14T08:00:00+00:00", "2026-12-14T22:00:00+00:00",
+        "2026-12-15T08:00:00+00:00", "2026-12-15T22:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 21, unit: "tab" });
+    }
+    expect(parseInstructionGraphExtension(row.extension!)?.actions[1].args)
+      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 2, unit: "tab" } }));
+  });
+
+  it.each(["missing primary span", "explicitly independent", "independent event"] as const)(
+    "preserves the authored graph without inventing primary ownership for %s", mode => {
+      const graph = graphFor("Take 1 tablet at bedtime", 4);
+      if (mode === "missing primary span") delete graph.primaryAdministrationSpan;
+      if (mode === "explicitly independent") graph.primaryOwnership = {};
+      const row = supplied(graph);
+      if (mode === "independent event") row.extension![0].extension![0].valueBoolean = false;
+      for (const input of views(row)) for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en" ? "morning" : "เช้า");
+        expect(text).toContain(locale === "en" ? "bedtime" : "ก่อนนอน");
+        expect(text).not.toContain(reviewLead(locale));
+      }
+      sameCurrentDose(row);
+    });
+
+  it.each([false, true])("keeps registered wording and current dose with procedural %s", procedural => {
+    const method = { system: "urn:clinic:administration-method", code: "slow-swallow" };
+    const options: ParseOptions = { instructionActionMap: {
+      "swallow slowly": { code: "clinic-swallow", display: "Swallow slowly", i18n: { th: "กลืนช้าๆ" }, procedural,
+        administrationMethod: method }
+    } };
+    const source = "Swallow slowly 1 tablet at bedtime";
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      primaryAdministrationSpan: { start: 0, end: 14 }, actions: [{
+        force: AdviceForce.Sequence, sourceText: source, predicate: { lemma: "clinic-swallow", display: "Swallow slowly",
+          i18n: { th: "กลืนช้าๆ" }, codings: [method] }, span: { start: 0, end: source.length },
+        args: [{ role: AdviceArgumentRole.Amount, text: "1 tablet", normalized: "tab", quantity: { value: 1, unit: "tab" } },
+          { role: AdviceArgumentRole.Time, text: "bedtime", normalized: EventTiming["Before Sleep"], relation: AdviceRelation.On }]
+      }]
+    };
+    const row = supplied(graph); row.method = { coding: [method] };
+    expect(parseInstructionGraphExtension(row.extension!)?.actions[0])
+      .toMatchObject({ sourceText: source, predicate: { lemma: "clinic-swallow" } });
+    for (const input of views(row)) {
+      const text = formatSig(input, "long", { ...options, locale: "th", realizationMode: "normalized" });
+      const parts = text.split(reviewLead("th"));
+      expect(parts).toHaveLength(procedural ? 1 : 2);
+      expect(parts[0]).toContain("เช้า");
+      const retained = procedural ? parts[0] : parts[1];
+      expect(retained).toContain("กลืนช้าๆ");
+      expect(retained).toContain("1 เม็ด");
+      expect(retained).toContain("ก่อนนอน");
+    }
+    sameCurrentDose(row);
+  });
+
+  it.each(["selected or", "modal or", "raw gap", "conditional or"] as const)(
+    "preserves %s beside a reviewed source node without assigning its later action", kind => {
+      const firstText = "Take 1 tablet at bedtime";
+      const laterText = kind === "modal or" ? "You may take 2 tablets at bedtime" : "Take 2 tablets at bedtime";
+      const gap = kind === "raw gap" ? " per the separate plan " : kind === "conditional or" ? " or if dizzy, " : " or ";
+      const source = firstText + gap + laterText;
+      const first = parseInstructionActions(firstText)[0];
+      const later = parseInstructionActions(laterText, firstText.length + gap.length)[0];
+      expect(later).toBeDefined();
+      if (kind === "modal or") expect(later.modality).toBe(AdviceModality.May);
+      later.sequenceIndex = 1;
+      const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+        primaryAdministrationSpan: { start: 0, end: 4 }, actions: [first, later],
+        ...(kind === "raw gap" ? {} : { connectorSpans: [{
+          start: firstText.length + 1, end: firstText.length + 3, text: "or", coordination: "disjunction" as const,
+          actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1, explicitRight: true as const }
+        }] })
+      };
+      if (kind === "conditional or") {
+        const start = firstText.length + 4;
+        graph.relations = [{ kind: AdviceRelation.If, toActionIndex: 1, text: "if dizzy",
+          span: { start, end: start + 8 }, condition: {
+            role: AdviceArgumentRole.Condition, text: "dizzy", normalized: "dizzy",
+            coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
+            i18n: { en: "dizzy", th: "เวียนศีรษะ" }, span: { start: start + 3, end: start + 8 }
+          } }];
+      }
+      const row = supplied(graph);
+      for (const input of views(row)) for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const review = text.indexOf(reviewLead(locale)), close = text.indexOf(")", review);
+        expect(review).toBeGreaterThan(0); expect(close).toBeGreaterThan(review);
+        expect(text.slice(review, close)).toContain(locale === "en" ? "bedtime" : "ก่อนนอน");
+        const tail = text.slice(close + 1);
+        expect(tail).toContain(kind === "raw gap" ? " per the separate plan " : locale === "en" ? " or " : "หรือ");
+        expect(tail).toContain(locale === "en" ? "2 tablets" : "2 เม็ด");
+        expect(tail).toContain(locale === "en" ? "bedtime" : "ก่อนนอน");
+        if (kind === "modal or") expect(tail).toContain(locale === "en" ? "may" : "อาจ");
+        if (kind === "conditional or") expect(tail).toContain(locale === "en" ? "if dizzy" : "ถ้าเวียนศีรษะ");
+      }
+      sameCurrentDose(row);
+      expect(parseInstructionGraphExtension(row.extension!)?.primaryOwnership).toBeUndefined();
+    });
+
 });

@@ -99,6 +99,24 @@ function includesMethodHead(
   return false;
 }
 
+/** A complete verb sharing a method code with a different live verb
+ * cannot qualify that verb. Product and placement labels remain whole. */
+function competingMethodVerb(
+  current: ReturnType<typeof resolveMedicationInstructionAction>,
+  translated: ReturnType<typeof resolveMedicationInstructionAction>
+): boolean {
+  const method = translated?.administrationMethod;
+  return !!current && !!translated && translated.code !== current.code && !!method?.code &&
+    method.code === current.administrationMethod?.code && method.system === current.administrationMethod.system;
+}
+
+export function currentMethodTranslation(method: CanonicalSigClause["method"], locale: string): string | undefined {
+  if (!method?._text?.extension?.length) return;
+  const head = resolveMedicationInstructionActionForMethod(method, undefined, true);
+  return getPrimitiveTranslation(method._text, locale,
+    label => !competingMethodVerb(head, resolveMedicationInstructionAction(label)));
+}
+
 /** A placement can precede or follow the method. An unrelated translation
  * of an earlier method must not overwrite a newly selected verb. */
 export function qualifiedMethodWording(method: { text?: string; _text?: FhirR6PrimitiveElement } | undefined, locale: string) {
@@ -117,8 +135,11 @@ export function qualifiedMethodWording(method: { text?: string; _text?: FhirR6Pr
     const alternative = getPrimitiveTranslation(method._text, locale, complete);
     return alternative ? { text: alternative, retained: false } : { text: scalar, retained: true };
   }
-  const qualified = (label: string) => resolveMedicationInstructionAction(label)?.code !== action.code &&
-    !Object.keys(action.i18n ?? {}).some(key => action.i18n![key] === label);
+  const qualified = (label: string) => {
+    const verb = resolveMedicationInstructionAction(label);
+    if (verb?.code === action.code || competingMethodVerb(action, verb)) return false;
+    return !Object.keys(action.i18n ?? {}).some(key => action.i18n![key] === label);
+  };
   const translated = getPrimitiveTranslation(method._text, locale, qualified);
   if (translated) return { text: translated, retained: false };
   const source = firstTranslationContent(method._text, label => {
@@ -138,7 +159,9 @@ export function companionMethodWording(
   const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
   if (method?._text && (!resolvedMethod || resolvedMethod === getMedicationInstructionAction(resolvedMethod.code))) {
     const wording = qualifiedMethodWording(method, locale);
-    if (wording) return wording.text;
+    if (wording && (wording.retained || !competingMethodVerb(
+        resolveMedicationInstructionActionForMethod(method, undefined, true),
+        resolveMedicationInstructionAction(wording.text)))) return wording.text;
   }
   const coding = method?.coding;
   if (!coding?._display?.extension?.length || !coding.code || method?.text?.trim() || coding.display?.trim() ||

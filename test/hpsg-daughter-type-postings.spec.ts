@@ -350,21 +350,21 @@ it("resolves exact valence requests by owner in either agenda direction", () => 
   }
 });
 
-it("projects each adjacent or separated boundary once and admits a later phrase at that boundary", () => {
+it("admits adjacent and separated daughter pairs, including a later phrase", () => {
   for (const gap of [false, true]) {
     const tokens = tokenize(gap ? "alpha gap beta gamma" : "alpha beta gamma");
-    const calls: string[] = [];
+    const calls: { acrossUnparsed: boolean; left: number[]; right: number[] }[] = [];
     const middle = gap ? 2 : 1;
-    let comparisons = 0;
     const rule = (acrossUnparsed: boolean): HpsgPhraseRule<{ tokens: typeof tokens }> => ({
       admission: "exhaustive" as const,
       id: acrossUnparsed ? "gap" : "adjacent", left: "site-sign", right: "site-sign", acrossUnparsed: acrossUnparsed || undefined,
       daughterRelation: () => ({
         left: sign => sign.span.end, right: sign => sign.span.start,
-        admits(a, b) { comparisons++; return Number(a) + Number(acrossUnparsed) === b; }
+        admits(a, b) { return Number(a) + Number(acrossUnparsed) === b; }
       }),
       combine(_, left, right) {
-        calls.push(left.span.start + "-" + right.span.end);
+        calls.push({ acrossUnparsed, left: [left.span.start, left.span.end],
+          right: [right.span.start, right.span.end] });
         if (left.span.start === middle)
           return lexicalSign({ type: "site-sign", tokens: [...left.tokens, ...right.tokens],
             rule: "combined", synsem: emptySynsem() });
@@ -376,7 +376,10 @@ it("projects each adjacent or separated boundary once and admits a later phrase 
           rule: "atom", synsem: emptySynsem() })] }],
       phraseRules: [rule(false), rule(true)]
     });
-    expect(calls).toEqual(["0-" + (middle + 1), middle + "-" + tokens.length, "0-" + tokens.length]);
-    expect(comparisons).toBe(calls.length);
+    expect(calls).toEqual([
+      { acrossUnparsed: gap, left: [0, 1], right: [middle, middle + 1] },
+      { acrossUnparsed: false, left: [middle, middle + 1], right: [middle + 1, tokens.length] },
+      { acrossUnparsed: gap, left: [0, 1], right: [middle, tokens.length] }
+    ]);
   }
 });

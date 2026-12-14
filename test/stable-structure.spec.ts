@@ -65,3 +65,105 @@ describe("structured comparison, cloning and candidate hashing", () => {
     expect(source.toJSON).not.toHaveBeenCalled();
   });
 });
+
+
+it.each([[1, 1], [3, 5], [7, 11], [15, 17], [31, 37]])(
+  "compares shared value graphs by distinct nodes, widths %s and %s", (leftWidth, rightWidth) => {
+    let reads = 0;
+    const depth = 12;
+    function graph(width: number): object {
+      let layer: object[] = Array.from({ length: width }, () => ({ value: 1 }));
+      for (let level = 0; level < depth; level++) {
+        const prior = layer;
+        layer = [];
+        for (let index = 0; index < width; index++) {
+          const first = prior[index], second = prior[(index + 1) % width];
+          layer.push({
+            get first() { reads++; return first; },
+            get second() { reads++; return second; }
+          });
+        }
+      }
+      return layer[0];
+    }
+    expect(equalStructuredValues(graph(leftWidth), graph(rightWidth))).toBe(true);
+    expect(reads).toBeLessThanOrEqual(16 * (leftWidth + rightWidth) * depth);
+  }
+);
+
+it("keeps independent equal metadata equivalent and rechecks later edits", () => {
+  const shared = { nested: { value: 1 } };
+  const left = { first: shared, second: shared };
+  const right = { first: { nested: { value: 1 } }, second: { nested: { value: 1 } } };
+  expect(equalStructuredValues(left, right)).toBe(true);
+  right.second.nested.value = 2;
+  expect(equalStructuredValues(left, right)).toBe(false);
+  right.second.nested.value = 1;
+  expect(equalStructuredValues(left, right)).toBe(true);
+  expect(equalStructuredValues(right, left)).toBe(true);
+});
+
+
+it("visits ignored optional fields once across independent equal records", () => {
+  const width = 64, count = 64;
+  let reads = 0;
+  const wide: Record<string, unknown> = {};
+  for (let index = 0; index < width; index++)
+    Object.defineProperty(wide, "optional" + index, { enumerable: true, get() { reads++; return undefined; } });
+  const left = Array.from({ length: count }, () => wide);
+  const right = Array.from({ length: count }, () => ({}));
+  expect(equalStructuredValues(left, right)).toBe(true);
+  expect(reads).toBeLessThanOrEqual(4 * width + 2 * count);
+});
+
+it.each(["local", "caller"])("hashes each shared data node once with a %s cache", mode => {
+  let reads = 0;
+  const depth = 12;
+  let value: object = { value: 1 };
+  for (let level = 0; level < depth; level++) {
+    const child = value;
+    value = {
+      get first() { reads++; return child; },
+      get second() { reads++; return child; }
+    };
+  }
+  const actual = hashStructuredValue(value, mode === "caller" ? new WeakMap() : undefined);
+  expect(reads).toBeLessThanOrEqual(4 * depth);
+  expect(actual).toBe(hashStructuredValue(cloneStructuredValue(value)));
+});
+
+it.each(["local", "caller"])("hashes ignored optional fields once with a %s cache", mode => {
+  const width = 64, count = 64;
+  let reads = 0;
+  const wide: Record<string, unknown> = {};
+  for (let index = 0; index < width; index++)
+    Object.defineProperty(wide, "optional" + index, { enumerable: true, get() { reads++; return undefined; } });
+  const value = Array.from({ length: count }, () => wide);
+  expect(hashStructuredValue(value, mode === "caller" ? new WeakMap() : undefined))
+    .toBe(hashStructuredValue(Array.from({ length: count }, () => ({}))));
+  expect(reads).toBeLessThanOrEqual(2 * width);
+});
+
+it("rechecks edited shared metadata on each default hash call", () => {
+  const shared = { value: 1 };
+  const value = { first: shared, second: shared };
+  const before = hashStructuredValue(value);
+  shared.value = 2;
+  expect(hashStructuredValue(value)).toBe(hashStructuredValue({ first: { value: 2 }, second: { value: 2 } }));
+  expect(hashStructuredValue(value)).not.toBe(before);
+  shared.value = 1;
+  expect(hashStructuredValue(value)).toBe(before);
+});
+
+it.each(["object", "array"])("hashes shared flat %s payloads once", kind => {
+  const text = "structured metadata ".repeat(128);
+  let reads = 0;
+  const leaf = kind === "array" ? [] : {};
+  Object.defineProperty(leaf, kind === "array" ? "0" : "text", {
+    enumerable: true, get() { reads++; return text; }
+  });
+  const value = Array.from({ length: 32 }, () => leaf);
+  const independent = Array.from({ length: 32 }, () => kind === "array" ? [text] : { text });
+  expect(hashStructuredValue(value)).toBe(hashStructuredValue(independent));
+  expect(reads).toBeLessThanOrEqual(2);
+});

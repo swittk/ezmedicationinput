@@ -5,7 +5,7 @@ import { resolveCourseLanguage } from "../i18n";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, parseInstructionGraphExtension, projectFollowUpStatus } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
-import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker } from "../dosage-course";
+import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker, reconcileDerivedTimingCode } from "../dosage-course";
 import { courseFromR5 } from "./r5-course";
 import { MedicationQuantityCalculationError } from "../execution/engine";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount,
@@ -715,6 +715,7 @@ function baseAdministration(
   format: "r5" | "r6",
   sourceContext = false
 ): CanonicalAdministration {
+  raw = reconcileDerivedTimingCode(raw);
   const input = raw as EzDosage;
   const target = format === "r6" ? (raw as FhirR6Dosage).site?.concept : input.site;
   let phaseOrigin: CanonicalMeasure | undefined,
@@ -933,6 +934,8 @@ function baseAdministration(
   if (sourceFields?.clocks !== undefined) output.provenance!.sourceHasStructuredClocks = sourceFields.clocks;
   if (sourceFields?.events !== undefined) output.provenance!.sourceHasStructuredEvents = sourceFields.events;
   if (sourceFields?.site !== undefined) output.provenance!.sourceHasStructuredSite = sourceFields.site;
+  if (sourceFields?.derivedTimingCode !== undefined) output.provenance!.derivedTimingCode = sourceFields.derivedTimingCode;
+  if (sourceFields?.derivedTimingRepeat !== undefined) output.provenance!.derivedTimingRepeat = sourceFields.derivedTimingRepeat;
   const siteSpatialRelation = (format === "r6"
     ? parseBodySiteSpatialRelationExtension((raw as FhirR6Dosage).site) : undefined) ??
     parseBodySiteSpatialRelationExtension(target);
@@ -1239,6 +1242,14 @@ function boundaryConceptForWire(label: CanonicalBoundary["contextCode"]): FhirR6
       mergeTranslationPrimitiveElement(clonePrimitiveElement(wire._text), i18n), "r6") };
 }
 
+function anchoredBoundaryConcept(
+  label: CanonicalBoundary["contextCode"], anchor: { system: string; code: string; display?: string }
+): FhirR6RelativeTime["contextCode"] {
+  const concept = boundaryConceptForWire(label);
+  return concept?.coding?.some(coding => coding.system === anchor.system && coding.code === anchor.code)
+    ? concept : { ...concept, coding: [...(concept?.coding ?? []), anchor] };
+}
+
 export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6RelativeTime | undefined {
   if (!b) return undefined;
   const output = { ...b.provenance };
@@ -1249,15 +1260,10 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     delete output.contextPath;
     delete output.contextCode;
     if (b.anchor === "treatment-start")
-      output.contextCode = {
-        ...boundaryConceptForWire(b.contextCode),
-        coding: [{ system: TREATMENT_START_SYSTEM, code: "treatment-start", display: "Start of Treatment" }],
-      };
+      output.contextCode = anchoredBoundaryConcept(b.contextCode,
+        { system: TREATMENT_START_SYSTEM, code: "treatment-start", display: "Start of Treatment" });
     else if (isPreviousPhaseAnchor(b.anchor) || b.anchor === "treatment-day-start")
-      output.contextCode = {
-        ...boundaryConceptForWire(b.contextCode),
-        coding: [{ system: COURSE_PHASE_EVENT_SYSTEM, code: b.anchor }],
-      };
+      output.contextCode = anchoredBoundaryConcept(b.contextCode, { system: COURSE_PHASE_EVENT_SYSTEM, code: b.anchor });
   }
   // Understood external anchor types stay typed, including in native edits.
   // These are preserved but not considered executable without an event/source resolver.
@@ -2460,7 +2466,9 @@ function administrationToWire(
       (clause?.instructionGraph ? Boolean(a.schedule?.recurrence?.anchors?.length) : undefined);
     const site = a.provenance?.sourceHasStructuredSite ??
       (clause?.instructionGraph ? Boolean(a.target || a.siteReference) : undefined);
-    if (clocks !== undefined || events !== undefined || site !== undefined || agreedText) {
+    const derivedCode = a.provenance?.derivedTimingCode, derivedRepeat = a.provenance?.derivedTimingRepeat;
+    if (clocks !== undefined || events !== undefined || site !== undefined || agreedText ||
+        derivedCode !== undefined || derivedRepeat !== undefined) {
       // R6 current-source replay remains unverified. Preserve an established
       // component-text baseline independently of the primary-field evidence
       // that distinguishes deletions from independent graph facts.
@@ -2474,6 +2482,8 @@ function administrationToWire(
       if (clocks !== undefined) fields.push({ url: "sourceHasStructuredClocks", valueBoolean: clocks });
       if (events !== undefined) fields.push({ url: "sourceHasStructuredEvents", valueBoolean: events });
       if (site !== undefined) fields.push({ url: "sourceHasStructuredSite", valueBoolean: site });
+      if (derivedCode !== undefined) fields.push({ url: "derivedTimingCode", valueString: derivedCode });
+      if (derivedRepeat !== undefined) fields.push({ url: "derivedTimingRepeat", valueString: derivedRepeat });
       output.extension = [...((output.extension as FhirExtension[] | undefined) ?? []),
         { url: DOSAGE_RENDERED_INSTRUCTION_R5_URL, extension: fields }];
     }

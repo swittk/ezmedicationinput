@@ -105,6 +105,36 @@ it("keeps the alternative outside the bounded conditional Repeat", () => {
   }
 });
 
+it("keeps the selected need and course on a caller's timed Repeat before a choice", () => {
+  const source = lead + "retake 2 tablets every 8 hours if needed for 2 days or wash hands";
+  for (const dosage of views(source, { instructionActionMap: { retake } })) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    const graph = row.syntax?.instructionGraph;
+    expect(graph?.actions[0].args).toMatchObject([
+      { role: "amount" }, { role: "time" }, { role: "duration", quantity: { value: 2, unit: "d" } }
+    ]);
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: { conceptId: "needed" }
+    });
+    expect(graph?.connectorSpans).toMatchObject([{ coordination: "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 } }]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("leaves a complete registered indication intact before a choice", () => {
+  const text = "needed for 3 days";
+  const source = lead + "repeat 2 tablets every 6 hours if " + text + " or wash hands";
+  const options = { prnReasonMap: { [text]: { text, coding: { system: "urn:clinic", code: "custom" } } } };
+  for (const dosage of views(source, options)) {
+    const graph = importCanonicalCourse(dosage).stages[0].administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions[0].args).toMatchObject([{ role: "amount" }, { role: "time" }]);
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({ toActionIndex: 0, condition: { text } });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+  }
+});
+
 it.each(["daily at bedtime", "every 24 hours at bedtime"])("retains an independently scheduled repeat %s", tail => {
   for (const dosage of views(lead + "repeat 2 tablets " + tail)) {
     const rows = importCanonicalCourse(dosage).stages[0].administrations;

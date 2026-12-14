@@ -12,9 +12,9 @@ import { selectedWithholdingDaughter, terminalWithholdingClock } from "./conditi
 import { isClockTimeArgument } from "../action-complements";
 import { isFirstAdministrationReference } from "../../instruction-concept-terminology";
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
-import { selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
-import { nativeDaughterPorts } from "../native-relation-admission";
-import { type UnificationFact, adjacentEvidence, combineSigns, directRepeatAmount, unifySynsem } from "../unification";
+import { selectedActionOccurrences, selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
+import { observedOwners, sourceDaughterPort } from "../native-relation-admission";
+import { unificationDaughterPorts, combineSigns, directRepeatAmount, unifySynsem } from "../unification";
 import { isCadenceArgument, isLocalRepeatEvent } from "../cadence-argument";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
@@ -109,7 +109,7 @@ import {
   tokensAvailable,
   startsMedicationGuard
 } from "../rule-context";
-import { HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
+import { HpsgLexicalRule, type HpsgInstructionDirective, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
 import { calendarDateListRule, CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, semanticActivityWindowAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
@@ -198,22 +198,64 @@ export function negativeSiteEllipsisLexicalRule(): HpsgLexicalRule<HpsgClauseCon
   });
 }
 
+type SiteEllipsis = NonNullable<HpsgSynsem["valence"]["instructionSiteEllipsis"]>;
+type SiteGovernor = { owner: AdviceFrame; end: number };
+const siteGovernors = new WeakMap<HpsgSynsem, SiteGovernor | null>();
+function siteEllipsisGovernor(sign: HpsgSign): SiteGovernor | null {
+  const known = siteGovernors.get(sign.synsem);
+  if (known !== undefined) return known;
+  const { head, valence, cont } = sign.synsem;
+  const site = valence.site, method = head.method, connector = cont.coordinationMarker;
+  let selected: SiteGovernor | null = null;
+  if (site?.range && site.attachmentClass !== "procedure" && method &&
+      !valence.instructionSiteEllipsis && connector?.coordination === "conjunction" &&
+      connector.sourceRange && site.range.end <= connector.sourceRange.start) {
+    const owner = valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
+    if (owner && owner.polarity !== AdvicePolarity.Negate && !owner.modality &&
+        (site.actionOwner ? selectedActionOrigin(site.actionOwner) === selectedActionOrigin(owner) :
+          owner.span.end === site.range.end) && owner.span.end <= connector.sourceRange.start)
+      selected = { owner, end: connector.sourceRange.end };
+  }
+  siteGovernors.set(sign.synsem, selected);
+  return selected;
+}
+
+const siteEllipsisFrames = new WeakMap<HpsgClauseContext,
+  WeakMap<SiteEllipsis, WeakMap<AdviceFrame["predicate"], Map<number, AdviceFrame>>>>();
+function siteEllipsisFrame(context: HpsgClauseContext, owner: AdviceFrame, ellipsis: SiteEllipsis) {
+  const sequence = (owner.sequenceIndex ?? 0) + 1;
+  let frames: Map<number, AdviceFrame> | undefined;
+  if (canPlanNativeUnification(context.deps)) {
+    let sources = siteEllipsisFrames.get(context);
+    if (!sources) siteEllipsisFrames.set(context, sources = new WeakMap());
+    let predicates = sources.get(ellipsis);
+    if (!predicates) sources.set(ellipsis, predicates = new WeakMap());
+    frames = predicates.get(owner.predicate);
+    if (!frames) predicates.set(owner.predicate, frames = new Map());
+    const known = frames.get(sequence);
+    if (known) return known;
+  }
+  // The omission observes its predicate and sequence position. Other
+  // antecedent refinements remain on the current licensed FS witness.
+  const frame: AdviceFrame = {
+    force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, predicate: owner.predicate,
+    relation: ellipsis.argument.relation, args: [ellipsis.argument], span: ellipsis.span,
+    sourceText: ellipsis.text, sequenceIndex: sequence, origin: "grammar"
+  };
+  frames?.set(sequence, frame);
+  return frame;
+}
+
 /** Close the omitted head only against its selected affirmative action and Site.
  * The negative marker/target is a separate authored occurrence from that head. */
 export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.instruction-site-ellipsis",
-  daughterPorts: context => nativeDaughterPorts((sign, left) =>
-    adjacentEvidence(sign, left, !!context.options?.routeMap)),
+  daughterPorts: context => unificationDaughterPorts(context.deps, !!context.options?.routeMap),
   admission: "join",
   daughterRelation() {
     // Preserve the ordered Site, explicit conjunction, ellipsis sources.
     return {
-      left(sign) {
-        const { valence, cont } = sign.synsem, marker = cont.coordinationMarker;
-        return valence.site?.range && !valence.instructionSiteEllipsis &&
-          valence.site.attachmentClass !== "procedure" && marker?.coordination === "conjunction" &&
-          marker.sourceRange && valence.site.range.end <= marker.sourceRange.start ? marker.sourceRange.end : -1;
-      },
+      left: sign => siteEllipsisGovernor(sign)?.end ?? -1,
       right: sign => sign.synsem.valence.instructionSiteEllipsis?.span.start ?? -1,
       admits: (end, start) => end !== -1 && (end as number) <= (start as number)
     };
@@ -224,22 +266,10 @@ export const NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE: HpsgNativePhraseRule<HpsgClause
     right: sign => Boolean(sign.synsem.valence.instructionSiteEllipsis)
   }],
   combine(context, left, right) {
-    const ellipsis = right.synsem.valence.instructionSiteEllipsis;
-    if (!ellipsis || left.synsem.valence.instructionSiteEllipsis || left.span.end !== right.span.start) return undefined;
-    const site = left.synsem.valence.site, method = left.synsem.head.method;
-    const connector = left.synsem.cont.coordinationMarker;
-    if (!site?.range || site.attachmentClass === "procedure" || !method ||
-        connector?.coordination !== "conjunction" || !connector.sourceRange ||
-        site.range.end > connector.sourceRange.start || connector.sourceRange.end > ellipsis.span.start) return undefined;
-    const owner = left.synsem.valence.instructionActions?.find(action => selectedActionOwnsMethod(action, method));
-    if (!owner || owner.polarity === AdvicePolarity.Negate || owner.modality ||
-        (site.actionOwner ? selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(owner) :
-          owner.span.end !== site.range.end) || owner.span.end > connector.sourceRange.start) return undefined;
-    const frame: AdviceFrame = {
-      force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, predicate: owner.predicate,
-      relation: ellipsis.argument.relation, args: [ellipsis.argument], span: ellipsis.span,
-      sourceText: ellipsis.text, sequenceIndex: (owner.sequenceIndex ?? 0) + 1, origin: "grammar"
-    };
+    const ellipsis = right.synsem.valence.instructionSiteEllipsis, governor = siteEllipsisGovernor(left);
+    if (!ellipsis || !governor || left.span.end !== right.span.start || governor.end > ellipsis.span.start) return;
+    const { owner } = governor;
+    const frame = siteEllipsisFrame(context, owner, ellipsis);
     const row: CanonicalAdditionalInstructionExpr = {
       ...selectAdditionalInstructionFromFrames(ellipsis.text, [frame]), frames: [frame],
       text: realizeSelectedInstructionAction(frame, "en"), attachment: "independent"
@@ -565,43 +595,152 @@ function withTreatmentPause(
   } } };
 }
 
+// A duration is either an actual argument of this selected head, or
+// a local complement of one final Material. The latter case still needs
+// the provider's definition when a real Duration is supplied.
+function durationExtension(sign: HpsgSign) {
+  const { head, valence, cont } = sign.synsem;
+  const method = head.method, actions = valence.instructionActions, events = cont.eventSelections;
+  if (method?.headClass !== "procedure" || !method.procedureHead || actions?.length !== 1 ||
+      events?.length !== 1 || head.dose || head.schedule) return;
+  const owner = actions[0], event = events[0], daughter = event.daughters[0];
+  const material = event.arguments?.[0];
+  if (event.owner !== owner || event.representation !== "instruction" || event.daughters.length !== 1 ||
+      daughter.relation !== AdviceRelation.With || daughter.nominal.action ||
+      (daughter.nominal.kind !== "substance" && daughter.nominal.kind !== "material" && daughter.nominal.kind !== "opaque") ||
+      event.arguments?.length !== 1 || !material || owner.args.indexOf(material) < 0 ||
+      event.source.end !== owner.span.end || event.source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !selectedActionOwnsMethod(owner, method) || owner.polarity === AdvicePolarity.Negate || owner.modality ||
+      owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return;
+  return { owner, event };
+}
+
+// Both the postings and direct grammar joins ask the same question.
+// Index each origin once. An intrinsic directive licenses its own
+// arguments even if its selected occurrence is a later refinement.
+function durationLicenses(sign: HpsgSign) {
+  const { head, valence } = sign.synsem;
+  const args = new Map<AdviceArgument, boolean>();
+  for (const arg of head.dose?.actionBinding?.frame.args ?? []) {
+    if (arg.quantity && arg.span) args.set(arg, false);
+  }
+  const actions = valence.instructionActions, directives = valence.instructionDirectives;
+  if (actions?.length && directives?.length) {
+    const origins = selectedActionOccurrences(actions).origins;
+    const seen = new Set<AdviceFrame>();
+    for (const { frame } of directives) {
+      if (seen.has(frame) || !origins.has(selectedActionOrigin(frame))) continue;
+      seen.add(frame);
+      for (const arg of frame.args) if (arg.quantity && arg.span) args.set(arg, true);
+    }
+  }
+  return { args, extension: durationExtension(sign) };
+}
+
+// Preserve the first directive for each exact Action and the authored
+// order of Actions. Only actual argument incidences can supply a pause.
+function durationHeads(sign: HpsgSign) {
+  const { valence } = sign.synsem;
+  const heads = new Map<AdviceFrame, HpsgInstructionDirective["head"]>();
+  for (const d of valence.instructionDirectives ?? []) if (!heads.has(d.frame)) heads.set(d.frame, d.head);
+  const starts = new Map<number, number>(), ends = new Set<number>();
+  for (const token of sign.tokens) {
+    if (!starts.has(token.sourceStart)) starts.set(token.sourceStart, token.index);
+    ends.add(token.sourceEnd);
+  }
+  const candidates = new Map<AdviceArgument, { owner: AdviceFrame; start: number }[]>();
+  for (const owner of valence.instructionActions ?? []) {
+    const range = heads.get(owner);
+    if (!range || !ends.has(range.end) || owner.polarity === AdvicePolarity.Negate) continue;
+    heads.delete(owner);
+    const start = starts.get(range.start);
+    if (start === undefined) continue;
+    for (const arg of owner.args) if (arg.quantity && arg.span) {
+      const prior = candidates.get(arg);
+      if (prior) prior.push({ owner, start });
+      else candidates.set(arg, [{ owner, start }]);
+    }
+  }
+  return candidates;
+}
+
+type DurationLicenses = ReturnType<typeof durationLicenses> & {
+  heads?: ReturnType<typeof durationHeads>;
+  permitted?: boolean;
+};
+type Pause = NonNullable<ReturnType<typeof finiteTreatmentPauseAt>>;
+class DurationPlan {
+  private readonly inputs = new WeakMap<HpsgSign, DurationLicenses>();
+  private readonly pauses = new WeakMap<AdviceFrame, Map<number, Pause | false>>();
+  input(sign: HpsgSign) {
+    let input = this.inputs.get(sign);
+    if (!input) this.inputs.set(sign, input = durationLicenses(sign));
+    return input;
+  }
+  pause(context: HpsgClauseContext, owner: AdviceFrame, start: number) {
+    let row = this.pauses.get(owner);
+    if (!row) this.pauses.set(owner, row = new Map());
+    let result = row.get(start);
+    if (result === undefined) {
+      result = finiteTreatmentPauseAt(context, owner, start) ?? false;
+      row.set(start, result);
+    }
+    return result;
+  }
+}
+const durationPlans = new WeakMap<HpsgClauseContext, DurationPlan>();
+function durationPlan(context: HpsgClauseContext) {
+  let plan = durationPlans.get(context);
+  if (!plan) durationPlans.set(context, plan = new DurationPlan());
+  return plan;
+}
+
 /** A Duration following a governed nominal is a daughter in its own right.
  * Its lexical supplier may also be a verb inside that nominal. Only an actual
  * selected head can assert a predicate when the phrase closes. */
 export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.procedure.elapsed-complement",
-  daughterPorts: () => nativeDaughterPorts(() => undefined),
+  daughterPorts: context => ({
+    // The next rule can still inspect the inherited left semantics.
+    // The current one replaces the construction and the FS SYNSEM.
+    // Preserve the exact links used to substitute the selected Event.
+    left: sourceDaughterPort(context.tokens, sign => ({ kind: "synsem", synsem: sign.synsem }), (sign, ports) => {
+      const { cont } = sign.synsem;
+      const event = cont.eventSelections?.[0];
+      const material = event?.arguments?.[0];
+      ports.push({ kind: "value", value: [sign.ownedScheduleDaughterStart, sign.selectedScheduleDaughters,
+        sign.choiceClockStops, sign.siteTokenIndices, sign.warnings,
+        !!event && cont.eventSyntax?.kind === "phrase" && cont.eventSyntax.selection === event] });
+      if (sign.prohibitedAlternative) ports.push({ kind: "nominal", origin: sign.prohibitedAlternative });
+      if (material) ports.push({ kind: "nominal", origin: material });
+      for (const clock of sign.choiceClockStops ?? [])
+        ports.push(clock.owner ? { kind: "nominal", origin: clock.owner } : { kind: "absent" });
+      observedOwners(sign.synsem, ports);
+    }),
+    right: sourceDaughterPort(context.tokens, sign => {
+      const origin = sign.synsem.valence.nominalArgument;
+      return origin ? { kind: "nominal", origin } : { kind: "absent" };
+    })
+  }),
   admission: "join",
-  daughterRelation() {
-    // Intrinsic durations select the actual argument by identity.
-    // A lone procedural Event can instead license a local extension
-    // whose lexical definition is read only by the consuming rule.
+  daughterRelation(context) {
     const extension = {};
     return {
-      left(sign) {
-        const { head, valence, cont } = sign.synsem;
-        const actions = valence.instructionActions, args: object[] = [];
-        const amount = head.dose?.actionBinding;
-        if (amount) for (const arg of amount.frame.args) args.push(arg);
-        for (const { frame } of valence.instructionDirectives ?? [])
-          if (actions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(frame)))
-            for (const arg of frame.args) args.push(arg);
-        if (!head.dose && !head.schedule && head.method?.headClass === "procedure" &&
-            head.method.procedureHead && actions?.length === 1 && cont.eventSelections?.length === 1 &&
-            cont.eventSelections[0].owner === actions[0]) args.push(extension);
-        return args;
-      },
+      left: sign => durationPlan(context).input(sign),
       right(sign) {
         const argument = sign.synsem.valence.nominalArgument;
         return argument?.quantity && argument.span ? argument : 0;
       },
       keys(term, left, emit) {
-        if (left) for (const arg of term as object[]) emit(arg);
-        else if (term) { emit(term); emit(extension); }
+        if (left) {
+          const input = term as DurationLicenses;
+          for (const arg of input.args.keys()) emit(arg);
+          if (input.extension) emit(extension);
+        } else if (term) { emit(term); emit(extension); }
       },
-      admits(terms, argument) {
-        const args = terms as object[];
-        return !!argument && (args.indexOf(argument as object) >= 0 || args.indexOf(extension) >= 0);
+      admits(term, argument) {
+        const input = term as DurationLicenses;
+        return !!argument && (!!input.extension || input.args.has(argument as AdviceArgument));
       }
     };
   },
@@ -617,29 +756,18 @@ export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = 
   combine(context, left, right) {
     const duration = right.synsem.valence.nominalArgument;
     if (!duration?.quantity || !duration.span || left.span.end !== right.span.start) return undefined;
-    const target = left.synsem, method = target.head.method;
-    const actions = target.valence.instructionActions;
-    const intrinsic = target.valence.instructionDirectives?.some(directive =>
-      directive.frame.args.indexOf(duration) >= 0 &&
-      actions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(directive.frame)));
-    const amount = target.head.dose?.actionBinding;
+    const target = left.synsem, plan = durationPlan(context), input = plan.input(left);
+    const intrinsic = input.args.get(duration);
     let synsem = target;
-    if (!intrinsic && !(amount && amount.frame.args.indexOf(duration) >= 0)) {
-      const events = target.cont.eventSelections;
-      if (method?.headClass !== "procedure" || !method.procedureHead || actions?.length !== 1 ||
-          events?.length !== 1 || target.head.dose || target.head.schedule) return undefined;
-      const owner = actions[0], event = events[0], daughter = event.daughters[0];
-      const material = event.arguments?.[0];
-      if (event.owner !== owner || event.representation !== "instruction" || event.daughters.length !== 1 ||
-          daughter.relation !== AdviceRelation.With || daughter.nominal.action ||
-          (daughter.nominal.kind !== "substance" && daughter.nominal.kind !== "material" && daughter.nominal.kind !== "opaque") ||
-          event.arguments?.length !== 1 || !material || owner.args.indexOf(material) < 0 ||
-          event.source.end !== owner.span.end || event.source.end !== left.tokens[left.tokens.length - 1].sourceEnd ||
-          !selectedActionOwnsMethod(owner, method) || owner.polarity === AdvicePolarity.Negate || owner.modality ||
-          owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return undefined;
-      const definition = frameActionDefinition(owner, context.options);
-      if (!definition?.procedural || definition.administrationDurationIntroducers?.length ||
-          definition.argumentParser !== "site-relation" && definition.argumentParser !== "amount-duration") return undefined;
+    if (intrinsic === undefined) {
+      if (!input.extension) return;
+      const { owner, event } = input.extension;
+      if (input.permitted === undefined) {
+        const definition = frameActionDefinition(owner, context.options);
+        input.permitted = !!definition?.procedural && !definition.administrationDurationIntroducers?.length &&
+          (definition.argumentParser === "site-relation" || definition.argumentParser === "amount-duration");
+      }
+      if (!input.permitted) return;
       const text = context.state.input.slice(owner.span.start, duration.span.end);
       const { frame, selected } = extendLocalDuration(owner, event, duration, text);
       const replace = (value: AdviceFrame) => value === owner ? frame : value;
@@ -652,17 +780,10 @@ export const PROCEDURE_DURATION_RULE: HpsgNativePhraseRule<HpsgClauseContext> = 
           ...(target.cont.eventSyntax?.kind === "phrase" && target.cont.eventSyntax.selection === event ?
             { eventSyntax: { ...target.cont.eventSyntax, selection: selected } } : {}) } };
     }
-    if (intrinsic && actions) {
-      // The Duration belongs to this actual selected head, not to another
-      // administration that happens to follow the same lexical argument.
-      for (const owner of actions) {
-        if (owner.args.indexOf(duration) < 0) continue;
-        const directive = target.valence.instructionDirectives?.find(value => value.frame === owner);
-        const head = directive?.head;
-        if (!head) continue;
-        const token = left.tokens.find(value => value.sourceStart === head.start);
-        if (!token || !left.tokens.some(value => value.sourceEnd === head.end)) continue;
-        const pause = finiteTreatmentPauseAt(context, owner, token.index);
+    if (intrinsic) {
+      const heads = input.heads ??= durationHeads(left);
+      for (const { owner, start } of heads.get(duration) ?? []) {
+        const pause = plan.pause(context, owner, start);
         if (!pause || pause.duration.span.start !== right.span.start ||
             pause.duration.span.end !== right.span.end) continue;
         const completed = withTreatmentPause(synsem, pause.pause);
@@ -1019,15 +1140,8 @@ function completeLexicalGovernedArgument(context: HpsgClauseContext, sign: HpsgS
     const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens,
       synsem, score: sign.score - (sign.tokens.length - tokens.length) });
     const results = readings ?? [];
-    // The selected Material can be a dictionary and an Action nominal.
-    // Share only the unification and its selected wording for this
-    // exact head and Event. Each proof keeps its own score and evidence.
-    const facts = daughters.length > 1 && canPlanNativeUnification(context.deps)
-      ? new WeakMap<object, UnificationFact | false>() : undefined;
     for (const daughter of daughters) {
-      const event = facts && daughter.synsem.cont.eventSelections?.[0];
-      const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement",
-        undefined, undefined, undefined, undefined, undefined, event, facts);
+      const complete = combineSigns(head, daughter, context.deps, "hpsg.cx.action.material-complement");
       if (complete) results.push(complete);
     }
     return results;

@@ -1330,7 +1330,8 @@ function excludedDoseNominal(
     if (!selected.timing || selected.restrictive) return own(count, { when: [] });
     const event = selected.timing;
     const governed = selected.governed;
-    if (selected.relation && !governed) return own(count, { when: [] });
+    if (selected.relation && !governed &&
+        !relationHasGrammarFeature(selected.relation, "directTimeRealization")) return own(count, { when: [] });
     const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
     const clock = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
     return own(count, { when: exact ? [exact] : doseTargetEventFamily(event), clock });

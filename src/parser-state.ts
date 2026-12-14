@@ -67,6 +67,8 @@ export class ParserState {
   locativeDaughters?: import("./hpsg/signature").HpsgSiteFeature[];
   siteLookups: SiteLookupDetail[];
   prnReasonPredicates?: Map<PrnReasonLookupRequest, NonNullable<CanonicalPrnReasonExpr["predicate"]>>;
+  /** Actual WHEN recipients whose selected atom also supplies nominal wording. */
+  prnNominalReasonRequests?: Set<PrnReasonLookupRequest>;
   prnReasonLookupRequest?: PrnReasonLookupRequest;
   prnReasonLookupRequests?: PrnReasonLookupRequest[];
   prnReasonConjunctions?: Map<PrnReasonLookupRequest, {
@@ -458,6 +460,7 @@ export class ParserState {
         i18n: cloneI18nRecord(reason.i18n),
         spatialRelation: cloneBodySiteSpatialRelation(reason.spatialRelation),
         ...(reason.predicate ? { predicate: reason.predicate } : {}),
+        ...(reason.nominalWording ? { nominalWording: reason.nominalWording } : {}),
         ...(reason.conjunction ? { conjunction: reason.conjunction } : {}),
         triggerPhase: reason.triggerPhase,
         coding: reason.coding

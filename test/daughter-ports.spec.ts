@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compileDaughterPlan, DaughterRelationIndex, retireDaughter } from "../src/hpsg/daughter-relation";
+import { compileDaughterPlan, DaughterRelationIndex, overlapKeys, retireDaughter } from "../src/hpsg/daughter-relation";
 import { NativePortIndex, nativeDaughterPorts } from "../src/hpsg/native-relation-admission";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { featureNode } from "../src/hpsg/type-system";
@@ -36,6 +36,44 @@ function plan(ports = nativeDaughterPorts()) {
     combine: () => undefined
   }, undefined);
 }
+
+it("requires an explicit pair of observations on every relational declaration", () => {
+  const join = {
+    id: "test.missing-ports", admission: "join" as const,
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    combine: () => undefined
+  };
+  const error = "Incomplete daughter admission for test.missing-ports";
+  // @ts-expect-error A compatibility relation does not declare its observable state.
+  expect(() => compileDaughterPlan(join, undefined)).toThrow(error);
+  const selected = { ...join, admission: "selected" as const, selectedDaughters: () => [] };
+  // @ts-expect-error A nomination does not replace the two state projections.
+  expect(() => compileDaughterPlan(selected, undefined)).toThrow(error);
+  // @ts-expect-error A partial projection cannot discharge the other operand.
+  expect(() => compileDaughterPlan({ ...join, daughterPorts: () => ({ left: () => join }) }, undefined)).toThrow(error);
+  expect(compileDaughterPlan({ ...join, admission: "exhaustive" }, undefined).ports).toBeUndefined();
+});
+
+it("distinguishes a missing primary term from a sparse refinement and a zero term", () => {
+  const a = proof("left"), b = proof("right");
+  const term = () => 0;
+  const absent = () => undefined;
+  function index(left: () => number, right: () => number) {
+    return new DaughterRelationIndex<Proof>(compileDaughterPlan({
+      id: "test.primary", admission: "join", daughterPorts: () => nativeDaughterPorts(),
+      daughterRelation: () => [
+        { left, right, admits: (l, r) => l === r },
+        { left: absent, right: term, admits: () => false }
+      ],
+      combine: () => undefined
+    }, undefined));
+  }
+  expect(index(term, term).admits(a.sign, b.sign)).toBe(true);
+  // @ts-expect-error A primary join must be total, even on a singleton.
+  expect(() => index(absent, term).select(a.sign, false, [b], () => {})).toThrow("Missing primary daughter term");
+  // @ts-expect-error Missing observations on either primary input are invalid.
+  expect(() => index(term, absent).admits(a.sign, b.sign)).toThrow("Missing primary daughter term");
+});
 
 function selected(index: DaughterRelationIndex<Proof>, row: Proof[], onLeft = false) {
   const result: string[] = [];
@@ -168,4 +206,91 @@ it("keeps the first reading addressable when one source gains meanings and graph
   expect(ports.intern(reading(1))).toBe(first);
   expect(ports.lookup(reading(2))).toBe(second);
   expect(ports.lookup(reading(3))).toBeUndefined();
+});
+
+it("keeps one empty primary interface before observing any closed payload on either side", () => {
+  for (const width of [1, 2, 4, 8, 16, 32]) {
+    const full = nativeDaughterPorts(undefined, true);
+    const reads = [0, 0], secondary = [0, 0];
+    const term = (s: HpsgSign) => s.synsem.head.dose?.value === 0 ? 0 : 1;
+    const declared = compileDaughterPlan({
+      id: "test.empty-primary", admission: "join",
+      daughterPorts: () => ({
+        left(s) { reads[0]++; return full.left(s); },
+        right(s) { reads[1]++; return full.right(s); },
+        meaning: full.meaning
+      }),
+      daughterRelation: () => [
+        { left: term, right: term, keys: overlapKeys,
+          admits: (a, b) => !!((a as number) & (b as number)) },
+        { left() { secondary[0]++; return 1; }, right() { secondary[1]++; return 1; },
+          admits: () => true }
+      ],
+      combine: () => undefined
+    }, undefined);
+    const index = new DaughterRelationIndex<Proof>(declared);
+    const lefts: Proof[] = [], rights: Proof[] = [];
+    for (let i = 0; i < width; i++) {
+      for (const row of [lefts, rights]) {
+        const item = proof("closed " + i, i + 1);
+        item.sign = { ...item.sign, warnings: ["closed " + i],
+          synsem: { ...item.sign.synsem, head: { dose: { value: 0 } } } };
+        row.push(item);
+      }
+    }
+    expect(index.operands(lefts, true)).toHaveLength(1);
+    expect(index.operands(rights, false)).toHaveLength(1);
+    expect(reads).toEqual([0, 0]);
+    expect(secondary).toEqual([0, 0]);
+    const failed = index.deduction(lefts[0].sign, rights[0].sign);
+    expect(failed.meaning).toBeDefined();
+    for (let i = 0; i < width; i++)
+      expect(index.deduction(lefts[i].sign, rights[width - 1 - i].sign)).toBe(failed);
+    let partners = 0;
+    const fixed = proof("actual nonempty partner").sign;
+    index.select(fixed, false, rights, group => { partners += group.length; });
+    index.select(fixed, true, lefts, group => { partners += group.length; });
+    expect(partners).toBe(0);
+    expect(index.admits(lefts[0].sign, fixed)).toBe(false);
+    if (width > 1) {
+      retire(lefts[0]);
+      expect(index.operands(lefts, true)[0]).toBe(lefts[1]);
+      retire(rights[0]);
+      expect(index.operands(rights, false)[0]).toBe(rights[1]);
+    }
+    const observed: Proof[] = [];
+    for (let i = 0; i < width; i++) {
+      const item = proof("observed " + i);
+      item.sign = { ...item.sign, warnings: ["observed " + i] };
+      observed.push(item);
+    }
+    expect(index.operands(observed, true)).toHaveLength(width);
+    expect(index.operands(observed, false)).toHaveLength(width);
+    expect(reads).toEqual([width, width]);
+    expect(index.admits(observed[0].sign, observed[0].sign)).toBe(true);
+    expect(index.deduction(observed[0].sign, observed[0].sign)).not.toBe(failed);
+    for (const item of observed) {
+      expect(index.deduction(lefts[0].sign, item.sign)).toBe(failed);
+      expect(index.deduction(item.sign, rights[0].sign)).toBe(failed);
+      expect(declared.deductions.get(index.port(lefts[0].sign, true), index.port(item.sign, false))).toBe(failed);
+      expect(declared.deductions.get(index.port(item.sign, true), index.port(rights[0].sign, false))).toBe(failed);
+    }
+  }
+});
+
+it("retains full observed states when zero is an emitted primary key", () => {
+  const full = nativeDaughterPorts();
+  const index = new DaughterRelationIndex<Proof>(compileDaughterPlan({
+    id: "test.emitted-zero", admission: "join", daughterPorts: () => full,
+    daughterRelation: () => ({
+      left: () => 0, right: () => 0,
+      keys(term, _left, emit) { emit(term); },
+      admits: (a, b) => a === b
+    }),
+    combine: () => undefined
+  }, undefined));
+  const a = proof("a"), b = proof("distinct rank", 2);
+  expect(index.operands([a, b], true)).toHaveLength(2);
+  expect(index.operands([a, b], false)).toHaveLength(2);
+  expect(index.admits(a.sign, b.sign)).toBe(true);
 });

@@ -1,0 +1,220 @@
+import type { HpsgUtterance, HpsgUtteranceMember, HpsgUtteranceLink } from "./utterance-model";
+import type { HpsgSign } from "./signature";
+
+// Keep source order on the same binary support as the proof. Reading
+// a root must not force the arrays of every intermediate prefix.
+export type SourceToken = HpsgSign["tokens"][number];
+export type SourceVector<T> = T[] | JoinedVector<T>;
+export class JoinedVector<T> {
+  values?: T[];
+  length: number;
+
+  constructor(readonly left: SourceVector<T>, readonly right: SourceVector<T>) {
+    this.length = left.length + right.length;
+  }
+}
+
+export function materialize<T>(source: SourceVector<T>): T[] {
+  if (Array.isArray(source)) return source;
+  if (source.values) return source.values;
+  const values = new Array<T>(source.length);
+  const stack: SourceVector<T>[] = [source];
+  let at = 0;
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (!Array.isArray(node) && !node.values) {
+      stack.push(node.right, node.left);
+      continue;
+    }
+    for (const item of Array.isArray(node) ? node : node.values!) values[at++] = item;
+  }
+  return source.values = values;
+}
+
+// The actual member and link vectors are independent of the observer.
+// Only the originating deduction scope can reuse cadence closure.
+interface SequenceExtension {
+  scope: object;
+  members: JoinedVector<HpsgUtteranceMember>;
+  links: JoinedVector<HpsgUtteranceLink>;
+  donor: HpsgUtteranceMember;
+  target: HpsgUtteranceMember;
+}
+
+export const phaseSequences = new WeakMap<HpsgUtterance, SequenceExtension>();
+export type PhaseList<T> = JoinedVector<T> | readonly T[];
+
+// Phase vectors append one member or edge. Their materialized arrays
+// can share the same immutable prefix even when a local adjunct changes
+// the last item. Never infer this relationship from a digest or length.
+export const phasePrefixes = new WeakMap<readonly unknown[], SourceVector<unknown>>();
+
+export function phaseArray<T>(source: JoinedVector<T>): T[] {
+  if (source.values) return source.values;
+  const items = materialize(source);
+  phasePrefixes.set(items, source.left);
+  return items;
+}
+
+// Fold each certified prefix once per observational namespace. The first
+// query can be a long root, so also retain its still-unobserved ancestors.
+// A failed necessary predicate remains false for every extension.
+export function foldPhaseRow<T, R extends object | number | false>(
+  input: PhaseList<T>, rows: WeakMap<object, R>, append: (row: R | undefined, item: T) => R
+): R | undefined {
+  const known = rows.get(input);
+  if (known !== undefined) return known;
+  if (input instanceof JoinedVector) {
+    const prior = rows.get(input.left) ??
+      (!Array.isArray(input.left) && input.left.values ? rows.get(input.left.values) : undefined);
+    if (prior !== undefined) {
+      let result = prior;
+      for (const item of materialize(input.right)) {
+        if (result === false) break;
+        result = append(result, item);
+      }
+      rows.set(input, result);
+      return result;
+    }
+  }
+  const list = input instanceof JoinedVector ? phaseArray(input) : input;
+  let row: R | undefined;
+  let prefix = phasePrefixes.get(list);
+  let pending: SourceVector<unknown>[] | undefined;
+  let index = 0;
+  while (prefix?.length) {
+    row = rows.get(prefix) ?? (!Array.isArray(prefix) && prefix.values ? rows.get(prefix.values) : undefined);
+    if (row !== undefined) { index = prefix.length; break; }
+    (pending ??= []).push(prefix);
+    prefix = Array.isArray(prefix) ? undefined : prefix.left;
+  }
+  for (; row !== false && index < list.length; index++) {
+    row = append(row, list[index]);
+    if (pending?.length && pending[pending.length - 1].length === index + 1) rows.set(pending.pop()!, row);
+  }
+  if (row !== undefined) rows.set(list, row);
+  return row;
+}
+
+export function isStrictlyAscending(indices: readonly number[]): boolean {
+  let previous = -1;
+  for (let index = 0; index < indices.length; index++) {
+    const value = indices[index];
+    if (value <= previous) return false;
+    previous = value;
+  }
+  return true;
+}
+
+type Coverage = number[] | JoinedCoverage;
+const orderedIndices = new WeakMap<number[], boolean>();
+function ascending(source: Coverage): boolean {
+  if (!Array.isArray(source)) return source.ascending;
+  let known = orderedIndices.get(source);
+  if (known === undefined) orderedIndices.set(source, known = isStrictlyAscending(source));
+  return known;
+}
+
+export class JoinedCoverage extends JoinedVector<number> {
+  readonly disjoint: boolean;
+  readonly ascending: boolean;
+  readonly first: number;
+  readonly last: number;
+
+  constructor(left: Coverage, right: Coverage) {
+    super(left, right);
+    const first = Array.isArray(right) ? right[0] : right.first;
+    const last = Array.isArray(left) ? left[left.length - 1] : left.last;
+    this.disjoint = ascending(left) && ascending(right) && (!left.length || !right.length || last < first);
+    if (this.disjoint) {
+      this.ascending = true;
+      this.first = left.length ? Array.isArray(left) ? left[0] : left.first : first;
+      this.last = right.length ? Array.isArray(right) ? right[right.length - 1] : right.last : last;
+    } else {
+      const consumed = new Set(materialize(left));
+      for (const index of materialize(right)) consumed.add(index);
+      this.values = Array.from(consumed);
+      this.length = this.values.length;
+      this.ascending = isStrictlyAscending(this.values);
+      this.first = this.values[0];
+      this.last = this.values[this.length - 1];
+    }
+  }
+}
+
+// Competing connectors with the same immutable operands share the
+// result. Token identity and consumed coverage vary independently.
+function sourcePairs<T extends object, U>(join: (left: T, right: T) => U) {
+  const pairs = new WeakMap<T, WeakMap<T, U>>();
+  return (left: T, right: T) => {
+    let row = pairs.get(left);
+    if (!row) pairs.set(left, row = new WeakMap());
+    let result = row.get(right);
+    if (!result) row.set(right, result = join(left, right));
+    return result;
+  };
+}
+export const joinedTokens = sourcePairs<SourceVector<SourceToken>, JoinedVector<SourceToken>>(
+  (left, right) => new JoinedVector(left, right));
+export const joinedCoverage = sourcePairs<Coverage, JoinedCoverage>((left, right) => new JoinedCoverage(left, right));
+export const motherSources = new WeakMap<HpsgSign, { tokens: JoinedVector<SourceToken>; coverage: JoinedCoverage }>();
+
+
+// Ordinary leaf signs already store both arrays. For an utterance
+// mother, neither a count nor an exact interval needs a flat copy.
+export function consumedCount(sign: HpsgSign): number {
+  if (sign.type === "utterance-phrase" || sign.type === "utterance-coordination-tail") {
+    const source = motherSources.get(sign);
+    if (source) return source.coverage.length;
+  }
+  return sign.consumedTokenIndices.length;
+}
+
+// Ascending index vectors contain distinct token ordinals. The two
+// endpoints and cardinality therefore prove there are no holes.
+export function completeCoverage(sign: HpsgSign): boolean {
+  const coverage = motherSources.get(sign)?.coverage;
+  if (coverage) return coverage.ascending && coverage.first === sign.span.start &&
+    coverage.last + 1 === sign.span.end && coverage.length === sign.span.end - sign.span.start;
+  const { start, end } = sign.span, indices = sign.consumedTokenIndices;
+  if (indices.length !== end - start) return false;
+  for (let i = 0; i < indices.length; i++) if (indices[i] !== start + i) return false;
+  return true;
+}
+
+// A plan has one lexical inventory. Certify actual token identity
+// against it once per immutable vector. The offset of a complete
+// nonempty sequence is intrinsic, independent of parent bracketing.
+export function canonicalSource(tokens: readonly SourceToken[]) {
+  const starts = new WeakMap<SourceVector<SourceToken>, number>();
+  function startOf(source: SourceVector<SourceToken>): number {
+    const prior = starts.get(source);
+    if (prior !== undefined) return prior;
+    const stack = [source];
+    while (stack.length) {
+      const node = stack[stack.length - 1];
+      let start: number;
+      if (Array.isArray(node)) {
+        start = node.length ? node[0].index : 0;
+        for (let i = 0; i < node.length; i++) {
+          if (node[i].index !== start + i || tokens[start + i] !== node[i]) { start = -1; break; }
+        }
+      } else {
+        const left = starts.get(node.left);
+        if (left === undefined) { stack.push(node.left); continue; }
+        const right = starts.get(node.right);
+        if (right === undefined) { stack.push(node.right); continue; }
+        start = !node.left.length ? right :
+          !node.right.length || right === left + node.left.length ? left : -1;
+      }
+      starts.set(node, start);
+      stack.pop();
+    }
+    return starts.get(source)!;
+  }
+  return (sign: HpsgSign) => {
+    const source = motherSources.get(sign)?.tokens ?? sign.tokens;
+    return source.length > 0 && source.length === sign.span.end - sign.span.start &&
+      startOf(source) === sign.span.start && completeCoverage(sign);
+  };
+}

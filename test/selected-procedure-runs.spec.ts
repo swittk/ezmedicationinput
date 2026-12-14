@@ -11,16 +11,17 @@ const skin = { site: "the skin", relation: "before", activity: "rinsing with wat
 const wound = { site: "the wound", relation: "after", activity: "rinsing with warm water" };
 
 it.each([
-  { text: "Clean the skin before rinsing with water and clean the wound after rinsing with warm water.", first: skin, second: wound },
-  { text: "Clean the wound after rinsing with warm water and clean the skin before rinsing with water.", first: wound, second: skin }
-])("keeps the Site and its own local Activity on each action in $text", ({ text, first, second }) => {
+  { text: "Clean the skin before rinsing with water and clean the wound after rinsing with warm water.", order: [skin, wound] },
+  { text: "Clean the wound after rinsing with warm water and clean the skin before rinsing with water.", order: [wound, skin] },
+  { text: "Clean the skin before rinsing with water and clean the wound after rinsing with warm water and clean the skin before rinsing with water.", order: [skin, wound, skin] }
+])("keeps the Site and its own local Activity on each action in $text", ({ text, order }) => {
   const parsed = parseSig(text, { locale: "en" });
   const roundTrip = fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)), { locale: "en" });
   for (const graph of [parsed.meta.canonical.clauses[0].instructionGraph!,
     parseInstructionGraphExtension(parsed.fhir[0].extension)!, roundTrip.meta.canonical.clauses[0].instructionGraph!]) {
-    expect(graph.actions).toHaveLength(2);
+    expect(graph.actions).toHaveLength(order.length);
     for (let i = 0; i < graph.actions.length; i++) {
-      const expected = i ? second : first;
+      const expected = order[i];
       const action = graph.actions[i];
       expect(action.predicate.lemma).toBe("clean");
       expect(action.args.find(arg => arg.role === "site")?.text).toBe(expected.site);
@@ -30,6 +31,40 @@ it.each([
     }
   }
 }, 30000);
+
+it.each([
+  {
+    clauses: ["Wash hands before applying the cream", "wash hands after applying the cream",
+      "wash hands before applying the ointment", "wash hands after applying the ointment"],
+    expected: [
+      ["wash", "hands", "before", "applying the cream"],
+      ["wash", "hands", "after", "applying the cream"],
+      ["wash", "hands", "before", "applying the ointment"],
+      ["wash", "hands", "after", "applying the ointment"]
+    ]
+  },
+  {
+    clauses: ["Wash hands before application", "wash feet before application", "wash hands after applying the cream"],
+    expected: [
+      ["wash", "hands", "before", "application"],
+      ["wash", "feet", "before", "application"],
+      ["wash", "hands", "after", "applying the cream"]
+    ]
+  }
+])("keeps each Site and complete Activity on its own Method in $clauses", ({ clauses, expected }) => {
+  const parsed = parseSig(clauses.join(" and ") + ".", { locale: "en" });
+  const restored = fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)), { locale: "en" });
+  expect(parsed.meta.canonical.clauses).toHaveLength(1);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.fhir[0].doseAndRate).toBeUndefined();
+  for (const graph of [parsed.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(parsed.fhir[0].extension)!, restored.meta.canonical.clauses[0].instructionGraph!]) {
+    expect(graph.actions.map(action => [action.predicate.lemma,
+      action.args.find(arg => arg.role === "site")?.text,
+      action.args.find(arg => arg.role === "activity")?.relation,
+      action.args.find(arg => arg.role === "activity")?.text])).toEqual(expected);
+  }
+});
 
 it.each([false, true])("keeps the local rinse and its material off the oral dose with competing Site codes (registered Activity %s)", registered => {
   const site = "external intimate area", activity = "rinse with clean water";

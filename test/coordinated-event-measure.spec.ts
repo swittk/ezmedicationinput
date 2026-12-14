@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const query = {
   orderedAt: "2026-10-21T01:00:00Z", from: "2026-10-21T01:00:00Z", timeZone: "UTC",
-  durationValue: 1, durationUnit: "d" as const, limit: 2, config: { eventClock: { CM: "08:00", CV: "18:00" } }
+  durationValue: 1, durationUnit: FhirPeriodUnit.Day, limit: 2, config: { eventClock: { CM: "08:00", CV: "18:00" } }
 };
 
 function views(source: string) {

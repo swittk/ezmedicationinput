@@ -18,7 +18,7 @@ it("keeps selected Activity translations separate from the complete action under
   try {
     for (const enabled of [["en"], ["th"], ["en", "th"]]) {
       for (const original of saved) {
-        registerInstructionActionLocaleAdapter(enabled.includes(original.locale) ? {
+        registerInstructionActionLocaleAdapter(enabled.indexOf(original.locale) >= 0 ? {
           ...original, render(key, input) { return original.render(key, input); }
         } : original);
       }

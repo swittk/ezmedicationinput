@@ -12,6 +12,13 @@ import { DOSE_TARGET_EVENT_MEMBERS, MEAL_RELATION_BY_TOKEN, MAX_EVENT_TIMING_EXP
 /** Bounded lexical event/measure daughters. Scope and coordination are selected
  * by event constructions; this module does not choose an administration owner. */
 
+export function qualifiesDaypartEvent(broad: EventTiming, specific: EventTiming): boolean {
+  return broad !== specific && (broad === EventTiming.Night && (specific === EventTiming["Before Sleep"] ||
+          specific === EventTiming.Dinner || specific === EventTiming["Before Dinner"] ||
+          specific === EventTiming["After Dinner"]) ||
+        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0);
+}
+
 const BASE_MEAL_EVENTS = new Set<EventTiming>([EventTiming.Breakfast, EventTiming.Lunch, EventTiming.Dinner]);
 export const MEAL_ANCHOR_BY_DAYPART: Partial<Record<EventTiming, EventTiming>> = {};
 for (const [daypart, members] of DOSE_TARGET_EVENT_MEMBERS) {

@@ -7,8 +7,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 import { lexicalSign, type HpsgDoseFeature, type HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgSynsem } from "../signature";
 import type { HpsgClauseContext } from "../rule-context";
 import { connectorLexicalRule, doseLexicalRule } from "./core-rules";
-import { nativeDaughterPorts } from "../native-relation-admission";
-import { adjacentEvidence, combineSigns } from "../unification";
+import { unificationDaughterPorts, combineSigns } from "../unification";
 
 const AMOUNT_RULE = doseLexicalRule();
 const CONNECTOR_RULE = connectorLexicalRule();
@@ -181,8 +180,7 @@ function productLocation(sign: HpsgSign) {
  * daughters own its source instead of treating that whole tail as an opaque noun. */
 export const MEASURED_PRODUCT_SITE_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.action.measured-product-site",
-  daughterPorts: context => nativeDaughterPorts((sign, left) =>
-    adjacentEvidence(sign, left, !!context.options?.routeMap)),
+  daughterPorts: context => unificationDaughterPorts(context.deps, !!context.options?.routeMap),
   admission: "join",
   daughterRelation() {
     return {

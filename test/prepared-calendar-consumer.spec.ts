@@ -88,3 +88,31 @@ it.each([
     }
   }
 });
+
+it("projects one Time per prepared alternative and keeps the conditional hold on the middle one", () => {
+  const source = "Dissolve 1 tablet in water then drink in the morning or in the afternoon or at bedtime, " +
+    "hold the afternoon dose if pulse < 50.";
+  const eventClock = { ...query.eventClock, AFT: "14:00" };
+  for (const input of views(source)) {
+    const rows = importCanonicalCourse(input).stages[0].administrations;
+    expect(rows).toHaveLength(3);
+    const group = rows[0].choice!.groupId;
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["AFT"], ["HS"]]);
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i], choice = row.choice!, actions = row.syntax!.instructionGraph!.actions;
+      expect(choice.groupId).toBe(group);
+      expect(actions.map(a => a.predicate.lemma)).toEqual(i === 1 ? ["dissolve", "drink", "hold"] : ["dissolve", "drink"]);
+      expect(actions[1].args.filter(a => a.role === "time").map(a => a.text)).toEqual(
+        [["the morning"], ["the afternoon"], ["bedtime"]][i]);
+      for (const pulse of [49, 50]) {
+        const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { pulse });
+        const selected = { ...query, eventClock, alternativeChoices: { [group]: choice.branchId }, evaluateCondition };
+        const held = i === 1 && pulse < 50;
+        expect(nextDueDoses(input, { ...selected, limit: 1 })).toEqual(
+          held ? [] : ["2027-01-04T" + ["08", "14", "22"][i] + ":00:00+00:00"]);
+        expect(calculateTotalUnits({ ...selected, dosage: input }).totalUnits).toBe(held ? 0 : 7);
+      }
+    }
+  }
+});

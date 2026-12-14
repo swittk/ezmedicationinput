@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
 import { parseClauseSign } from "../src/parser";
 
 describe("selected Event administration cadence", () => {
@@ -14,12 +14,12 @@ describe("selected Event administration cadence", () => {
     const parsed = parseSig(source);
     const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
       frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] }, byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
-    const selected = parseClauseSign(source).synsem;
+    const selected = parseClauseSign(source)!.synsem;
     const nominal = selected.cont.eventSelections?.find(event => event.daughters[0].nominal.action)?.daughters[0].nominal;
     const local = nominal?.action?.args.find(arg => arg.role === "time");
     expect(local?.span).toBeDefined();
     expect(nominal?.actionSynsem?.valence.temporal?.recurrenceRanges).toContain(local?.span);
-    expect(selected.valence.instructionActions?.some(frame => frame.args.includes(local!))).toBe(false);
+    expect(selected.valence.instructionActions?.some(frame => frame.args.indexOf(local!) >= 0)).toBe(false);
     for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const member = importCanonicalCourse(view).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value, unit });
@@ -27,7 +27,7 @@ describe("selected Event administration cadence", () => {
       expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }).match(/twice daily/giu)).toHaveLength(1);
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }).match(/วันละ 2 ครั้ง/gu)).toHaveLength(1);
       expect(nextDueDoses(view, { ...query, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: view, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: view, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: value * 4, unit });
     }
   });

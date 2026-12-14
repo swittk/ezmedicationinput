@@ -1,9 +1,10 @@
 import { SNOMED_SYSTEM } from "./snomed";
+import { conditionAspectBody, type MedicationConditionAspects } from "./condition-morphology";
 import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOption } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
 import { changeProvider } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { ALTERNATE_INTERVAL_QUANTITY, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
+import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITY, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, mapPeriodUnitLabel, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
@@ -112,6 +113,8 @@ export interface InstructionActionLocaleAdapter {
   render(realizer: MedicationInstructionActionRealizer, input: InstructionActionRealizationInput): string | undefined;
   renderNegated(input: InstructionActionRealizationInput, completeAction?: string): string;
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
+  /** Owning lexical edges shared by recognition and condition endpoint selection. */
+  conditionAspects?: MedicationConditionAspects;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
   /** False suppresses authored source already covered by the selected condition translation. */
@@ -713,6 +716,38 @@ function suppliedTimeContext(label: string, locale: string) {
   return { tokens, limit };
 }
 
+/** Cover one leading gap using its eligible registered action-head boundaries. */
+export function instructionDirectivePrefixCoversSource(
+  source: string, heads: readonly string[], frame: AdviceFrame, locale: string
+): boolean {
+  const matchingHeadStart = (head: string): number | undefined => {
+    const suffix = head.trim();
+    return suffix.length > 0 &&
+      source.slice(-suffix.length).toLowerCase() === suffix.toLowerCase()
+      ? source.length - suffix.length : undefined;
+  };
+  if (!heads.some(head => matchingHeadStart(head) !== undefined)) return false;
+  const tokens = suppliedTimeContext(source, locale).tokens;
+  return ACTION_DIRECTIVE_PREFIXES.some(prefix => {
+    const headStart = tokens[prefix.parts.length]?.sourceStart;
+    // These prefixes need a separate boundary or complement constituent.
+    if (prefix.requiresDirectiveBoundary || prefix.complement ||
+        prefix.polarity !== frame.polarity || prefix.modality !== frame.modality ||
+        headStart === undefined ||
+        !heads.some(head => matchingHeadStart(head) === headStart)) return false;
+    let end = 0;
+    return prefix.parts.every((part, index) => {
+      const token = tokens[index];
+      if ((token.canonical ?? token.lower) !== part ||
+          token.sourceStart === undefined || token.sourceEnd === undefined || token.sourceEnd > headStart ||
+          source.slice(end, token.sourceStart).trim()) return false;
+      end = token.sourceEnd;
+      return true;
+    }) && !source.slice(end, headStart).trim();
+  });
+}
+
+
 /** Match the selected anchor with the existing provider readers, without rendering it. */
 function selectedTimeAnchorEnd(
   context: ReturnType<typeof suppliedTimeContext>, source: string, start: number,
@@ -773,6 +808,28 @@ function suppliedTimeIsMeasure(
   return duration?.end === context.limit && suppliedTimeDurationMatches(duration, quantity);
 }
 
+/** A different numeric cadence cannot replace the selected source qualifier.
+ * This compares only complete constituents after the same measured Time. */
+function translatedMeasuredCadence(
+  selected: AdviceArgument, label: string, locale: string, relation: AdviceRelation
+): { covered: boolean; qualifier: string } | undefined {
+  const sourceLanguage = inferMedicationLocale(selected.text) ?? locale;
+  const source = suppliedTimeContext(selected.text, sourceLanguage);
+  const sourceEnd = selectedTimeEnd(source, selected.text, 0, selected, sourceLanguage, relation) ??
+    selectedTimeAnchorEnd(source, selected.text, selectedClockStart(source.tokens, relation), selected, sourceLanguage, false);
+  if (sourceEnd === undefined || sourceEnd >= source.limit) return undefined;
+  const original = suppliedCadenceQualifier(source, sourceEnd);
+  if (!original || original === true) return undefined;
+  const supplied = suppliedTimeContext(label, locale);
+  const suppliedEnd = selectedTimeEnd(supplied, label, 0, selected, locale, relation) ??
+    selectedTimeAnchorEnd(supplied, label, selectedClockStart(supplied.tokens, relation), selected, locale, false);
+  if (suppliedEnd === undefined) return undefined;
+  const translated = suppliedCadenceQualifier(supplied, suppliedEnd);
+  return { covered: !!translated && translated !== true && original.frequency === translated.frequency &&
+    original.period === translated.period && original.periodMax === translated.periodMax && original.unit === translated.unit,
+    qualifier: selected.text.slice(source.tokens[sourceEnd].sourceStart, source.tokens[source.limit - 1].sourceEnd) };
+}
+
 /** A matching governor may already belong to the supplied event label. */
 function suppliedEventStart(tokens: ReturnType<typeof suppliedTimeContext>["tokens"], relation?: AdviceRelation): number {
   return tokens.length && (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
@@ -823,6 +880,8 @@ function selectedTimeQualifier(
   if (!selected.quantity || !selected.normalized || !selected.text ||
       relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   if (!label || label === selected.text) return undefined;
+  const cadence = translatedMeasuredCadence(selected, label, locale, relation);
+  if (cadence) return cadence.covered ? undefined : cadence.qualifier;
   if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
     const point = suppliedTimeContext(label, locale);
     if (!point.limit) return undefined;
@@ -963,28 +1022,42 @@ export function conditionTimeSuffix(
   return undefined;
 }
 
-/** A complete cadence can qualify the anchor without expressing its displacement. */
+type SuppliedCadenceEvidence = { frequency: number; period: number; periodMax?: number; unit: string };
+
+/** A complete cadence qualifies one selected anchor. Numeric evidence can
+ * establish equivalent translated scope; true alone only licenses wording. */
 function suppliedCadenceQualifier(
   { tokens, limit }: ReturnType<typeof suppliedTimeContext>, start: number
-): boolean {
-  if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(normalizeTokenLower(tokens[start]));
-  if (start >= limit || !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start]))) return false;
-  if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
-  if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
-  // The same alternating interval marker can govern a weekday list.
+): SuppliedCadenceEvidence | true | undefined {
+  if (start >= limit) return undefined;
+  const lead = normalizeTokenLower(tokens[start]);
+  if (start + 1 === limit) {
+    const adverb = FREQUENCY_ADVERB_UNITS_DATA.get(lead);
+    if (adverb) return { frequency: 1, period: 1, unit: mapPeriodUnitLabel(adverb)! };
+    return weeklyWeekdayFromSurface(lead) ? true : undefined;
+  }
+  if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) return undefined;
+  const singleUnit = start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]));
+  if (singleUnit) return { frequency: 1, period: 1, unit: singleUnit };
+  if (start + 2 < limit) {
+    const duration = clinicalDurationAt({ tokens, limit }, start + 1, true);
+    if (duration?.end === limit) return duration.comparator ? true
+      : { frequency: 1, period: duration.value, periodMax: duration.maximum, unit: duration.unit };
+  }
   const alternate = normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY;
-  if (alternate && start + 3 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]))) return true;
+  const alternateUnit = alternate && start + 3 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]));
+  if (alternateUnit) return { frequency: 1, period: 2, unit: alternateUnit };
   let cursor = start + (alternate ? 2 : 1);
   while (cursor < limit) {
-    if (!WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[cursor++]))) return false;
+    if (!WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[cursor++]))) return undefined;
     if (cursor === limit) return true;
     const separator = normalizeTokenLower(tokens[cursor]);
     const punctuation = tokens[cursor].kind === LexKind.Separator && LIST_SEPARATORS.has(separator);
     if (punctuation) cursor++;
     if (cursor < limit && coordinationConnectorKind(normalizeTokenLower(tokens[cursor])) !== "unknown") cursor++;
-    else if (!punctuation) return false;
+    else if (!punctuation) return undefined;
   }
-  return false;
+  return undefined;
 }
 
 function suppliedTimeAnchor(
@@ -2129,10 +2202,11 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
-      const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
+      const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
+      const base = `${c.label}${initial && c.manner ? ` ${c.manner}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
       const time = realizeTimeArgument(c);
-      const qualified = c.manner ? `${body} ${c.manner}` : body;
+      const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;
       return time ? `${qualified} ${time}` : qualified;
     }
     case "object-duration": {
@@ -2251,7 +2325,7 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
     : !relation || stockTimeArgumentHasMeaning(time, selected, locale) ? time : undefined;
 }
 
-function renderThai(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
+function renderThai(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput & SelectedTimeInput): string | undefined {
   switch (realizer) {
     case "source-faithful":
       return /[\u0E00-\u0E7F]/u.test(c.frame.sourceText) ? c.frame.sourceText.trim() : "ปรับการใช้ตามอาการ";
@@ -2308,7 +2382,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
         const target = object && (!c.site || !suppressSite(c)) ? object : "";
         if (c.time) {
           const timePhrase = realizeTimeArgument(c);
-          return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${timePhrase}${activity ?? ""}`;
+          const suffix = c.selectedTime?.authoredPhrase && !c.selectedTime.normalized && !c.selectedTime.i18n &&
+            !c.selectedTime.relation && timePhrase === c.selectedTime.text
+            ? thaiAsciiSeparated(timePhrase) : timePhrase;
+          return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${suffix}${activity ?? ""}`;
         }
         return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${activity}`;
       }
@@ -2335,10 +2412,11 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
-      const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
+      const initial = c.selectedManner && c.frame.args[0] === c.selectedManner;
+      const base = `${c.label}${initial ? thaiAsciiSeparated(c.manner) : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
       const time = realizeTimeArgument(c);
-      const qualified = c.manner ? `${body} ${c.manner}` : body;
+      const qualified = c.manner && !initial ? `${body} ${c.manner}` : body;
       return time ? `${qualified}${time}` : qualified;
     }
     case "object-duration": {
@@ -2636,9 +2714,13 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
     return prefix + (hasSelectedActionWording(frame, this.locale) ? text : lowerInitial(text));
   },
+  conditionAspects: {
+    persists: { suffix: /\s+(?:persists?|continues?|remains?)$/iu, nominal: /^.+$/u },
+    worsens: { suffix: /\s+(?:worsens?|gets? worse)$/iu, nominal: /^.+$/u }
+  },
   parseConditionPersistence(body) {
-    const match = body.match(/^(.+?)\s+(?:persists?|continues?|remains?)$/iu);
-    return match ? { body: match[1].trim(), persists: true } : { body, persists: false };
+    const nominal = conditionAspectBody(body, this.conditionAspects?.persists);
+    return nominal === undefined ? { body, persists: false } : { body: nominal, persists: true };
   },
   renderConditionBody(base, conditionForm, persists) {
     return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
@@ -2647,7 +2729,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return realizeMedicationMeasurement(condition, ENGLISH_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
-    return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
+    return conditionAspectBody(body, this.conditionAspects?.worsens);
   },
   renderConditionWorsening(body) { return `${body} worsens`; },
   parseConditionResolution(body) {
@@ -2929,10 +3011,13 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
     return `${prefix}${text}`;
   },
+  conditionAspects: {
+    persists: { prefix: /^ยัง/u },
+    worsens: { suffix: /(?:มากขึ้น|แย่ลง)$/u, nominal: /^.+$/u }
+  },
   parseConditionPersistence(body) {
-    return /^ยัง/u.test(body)
-      ? { body: body.replace(/^ยัง/u, "").trim(), persists: true }
-      : { body, persists: false };
+    const nominal = conditionAspectBody(body, this.conditionAspects?.persists);
+    return nominal === undefined ? { body, persists: false } : { body: nominal, persists: true };
   },
   renderConditionBody(base, conditionForm, persists) {
     const body = conditionForm ?? base;
@@ -2942,7 +3027,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return realizeMedicationMeasurement(condition, THAI_COURSE, preserveAuthoredWording, normalized);
   },
   parseConditionWorsening(body) {
-    return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
+    return conditionAspectBody(body, this.conditionAspects?.worsens);
   },
   renderConditionWorsening(body) { return body + "มากขึ้น"; },
   parseConditionResolution(body) {

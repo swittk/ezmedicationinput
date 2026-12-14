@@ -1784,3 +1784,8 @@ export function eventTimingForRelation(
     return { timing: EventTiming.Wake, length: 1 };
   return undefined;
 }
+
+/** Decode the canonical atom already produced by the weekday lexicon. */
+export function weeklyWeekdayFromSurface(surface: string): FhirDayOfWeek | undefined {
+  return surface.match(/^weekly-(mon|tue|wed|thu|fri|sat|sun)$/u)?.[1] as FhirDayOfWeek | undefined;
+}

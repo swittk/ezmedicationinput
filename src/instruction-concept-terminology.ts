@@ -381,6 +381,23 @@ function conceptSurfaceLowerBound(ordered: readonly string[], key: string): numb
 }
 
 
+let stockConceptSurfaces: string[] | undefined;
+
+/** Reachable spellings come from the same exact stock and configured inventory. */
+export function medicationInstructionConceptSurfaceState(surface: string, options?: ParseOptions): 0 | 1 | 2 {
+  const key = normalizeConceptSurface(surface);
+  const configured = registeredConceptSurfaceState(surface, options);
+  if (configured === 2 || DEFAULT_BY_ALIAS.has(key)) return 2;
+  let ordered = stockConceptSurfaces;
+  if (!ordered) {
+    ordered = [];
+    for (const term of DEFAULT_BY_ALIAS.keys()) ordered.push(term.toUpperCase());
+    ordered.sort(); stockConceptSurfaces = ordered;
+  }
+  const prefix = key.toUpperCase();
+  return configured || (ordered[conceptSurfaceLowerBound(ordered, prefix)]?.startsWith(prefix) ? 1 : 0);
+}
+
 /** Exact, proper-prefix or absent in the registered concept inventory.
  * Prefix checks retrieve only reachable surfaces, not unrelated definitions. */
 export function registeredConceptSurfaceState(surface: string, options?: ParseOptions): 0 | 1 | 2 {
@@ -391,10 +408,13 @@ export function registeredConceptSurfaceState(surface: string, options?: ParseOp
   if (index.exact.has(key)) return 2;
   let ordered = customConceptSurfaces.get(map);
   if (!ordered) {
-    ordered = Array.from(index.exact.keys()).sort();
-    customConceptSurfaces.set(map, ordered);
+    ordered = [];
+    for (const term of index.exact.keys()) ordered.push(term.toUpperCase());
+    ordered.sort(); customConceptSurfaces.set(map, ordered);
   }
-  return ordered[conceptSurfaceLowerBound(ordered, key)]?.startsWith(key) ? 1 : 0;
+  // Reachability ignores context-sensitive casing; exact identity above does not.
+  const prefix = key.toUpperCase();
+  return ordered[conceptSurfaceLowerBound(ordered, prefix)]?.startsWith(prefix) ? 1 : 0;
 }
 
 function customDefinitionForSurface(

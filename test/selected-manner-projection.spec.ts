@@ -65,3 +65,19 @@ it("preserves a supplied independent translation of the full action", () => {
   for (const view of [[input], { step: [{ component: [input] }] }])
     expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toBe(text + ".");
 });
+
+it("retains both the selected material and the action's temporal relation", () => {
+  check("Rinse thoroughly with water after use.",
+    "Rinse thoroughly with water after use.", "ล้างให้ทั่วด้วยน้ำหลังใช้.");
+  check("Rinse thoroughly with clean water after use.",
+    "Rinse thoroughly with clean water after use.", "ล้างให้ทั่วด้วยน้ำสะอาดหลังใช้.");
+  check("Rinse thoroughly with water before use. Shake well.",
+    "Rinse thoroughly with water before use; shake thoroughly.", "ล้างให้ทั่วด้วยน้ำก่อนใช้; เขย่าให้ทั่ว.");
+});
+
+it("keeps the subsequent action's own time separate from the rinsing material", () => {
+  check("Rinse thoroughly with water. Shake well after use.",
+    "Rinse thoroughly with water; shake thoroughly after use.", "ล้างให้ทั่วด้วยน้ำ; เขย่าให้ทั่วหลังใช้.");
+  check("Do not rinse thoroughly with water after use.",
+    "Do not rinse thoroughly with water after use.", "ห้ามล้างให้ทั่วด้วยน้ำหลังใช้.");
+});

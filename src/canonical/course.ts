@@ -370,6 +370,9 @@ export interface CanonicalAdministration {
     sourceHasStructuredEvents?: boolean;
     /** Original structured primary site ownership; graph-only sites remain independent facts. */
     sourceHasStructuredSite?: boolean;
+    /** Separate exact baselines for one selected generated numeric cadence code. */
+    derivedTimingCode?: string;
+    derivedTimingRepeat?: string;
     /** Original foreign fields retained inside an imported R5 row. Only
      * adapters inspect this source; execution reads the typed fields above. */
     retained?: Partial<import("../types").FhirR6Dosage> };

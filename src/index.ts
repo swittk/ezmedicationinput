@@ -173,7 +173,7 @@ import {
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { canonicalWithholdingOccurrence } from "./instruction-graph";
-import { preferredPreviewTimingCoding, preferredTimingCoding } from "./timing-summary";
+import { derivedTimingCode, preferredPreviewTimingCoding, preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
@@ -617,7 +617,11 @@ function* iterateCoordinatedSegmentStates(
   const transfers = new Map<object, Member | null>();
   const recipients = new Map<object, Map<string, string | null>>();
   function recipientKey(site: NonNullable<Member["synsem"]["valence"]["site"]>) {
-    return JSON.stringify([site.range!.start, site.range!.end, site.coding!.system]);
+    // Two numeric coordinates precede the unmodified system identifier.
+    // The empty system is distinct from an absent one.
+    const { start, end } = site.range!;
+    const system = site.coding!.system;
+    return start + "/" + end + (system == null ? "" : "/" + system);
   }
   for (const member of members) {
     const dose = member.synsem.head.dose, binding = dose?.actionBinding;
@@ -643,14 +647,19 @@ function* iterateCoordinatedSegmentStates(
     return dose && dose !== members[firstMeasured].synsem.head.dose;
   });
   const consumed = new Set(boundaryPlan.selectedHpsgSign!.consumedTokenIndices);
-  let owner = 0;
+  let owner = 0, localIndices: Set<number> | undefined;
   for (const token of whole.tokens) {
-    while (owner + 1 < authored.length && segments[authored[owner + 1]].start <= token.sourceStart) owner++;
+    // The authored cursor only advances. Index this member's selected
+    // support once, retaining the whole stream's original token order.
+    while (owner + 1 < authored.length && segments[authored[owner + 1]].start <= token.sourceStart) {
+      owner++;
+      localIndices = undefined;
+    }
     const index = authored[owner];
     // Whole-utterance connectors and other members are already represented by their selected owners.
     // Retain this member's selected tokens, including any unresolved clinical source.
     const local = token.sourceEnd <= segments[index].end &&
-      selected[index].consumedTokenIndices.indexOf(token.index) >= 0;
+      (localIndices ??= new Set(selected[index].consumedTokenIndices)).has(token.index);
     if (local || !consumed.has(token.index)) sourceTokens[index].push(token);
   }
   for (let index = 0; index < selected.length; index++) {
@@ -1914,7 +1923,8 @@ function buildParseResult(
     ? administration.provenance?.sourceTextAgreed === true &&
       (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
-    !useOriginalText && !customLong);
+    !useOriginalText && !customLong,
+    derivedTimingCode(clause.schedule?.cadenceCodeDerived, fhir.timing?.code, fhir.timing?.repeat));
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>
     sourceRangeUnderstoodByGraph({ start: value.sourceStart, end: value.sourceEnd });
   const consumedTokens: string[] = [];

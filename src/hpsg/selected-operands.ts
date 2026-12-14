@@ -1,5 +1,5 @@
 import { compileDaughterPlan, daughterAlternatives, DaughterRelationIndex } from "./daughter-relation";
-import type { HpsgPhraseRule, HpsgSign } from "./signature";
+import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign } from "./signature";
 
 type Row = readonly { readonly sign?: HpsgSign; readonly open?: boolean }[];
 interface Operand {
@@ -14,7 +14,9 @@ interface Operand {
  * one on replaced chart entries, must bind the actual row again.
  * A known dependency with two named signs does not need a row lookup. */
 export function orderedRightOperands<C>(rule: HpsgPhraseRule<C>, context: C,
-  observe: "ordinal" | "port" = "ordinal") {
+  observe: "ordinal" | "port") {
+  if (observe !== "ordinal" && observe !== "port")
+    throw new TypeError("Missing daughter observation for " + rule.id);
   if (rule.admission !== "join" || rule.left || rule.right || rule.acrossUnparsed)
     throw new TypeError("Expected a local join on actual daughters: " + rule.id);
   // The chart preselects singleton keys when it builds lexical rows.
@@ -24,7 +26,7 @@ export function orderedRightOperands<C>(rule: HpsgPhraseRule<C>, context: C,
   // The occurrence query returns the nominated lexical ordinals themselves,
   // including repeated signs. Grammar consumers request a semantic port and
   // its support summary instead of iterating those ordinals as partners.
-  const lookup = new DaughterRelationIndex<Operand>(observe === "ordinal" ? plan.equations : plan);
+  const lookup = new DaughterRelationIndex<Operand>(plan, observe);
   const axes = [new WeakMap<Row, Operand[]>(), new WeakMap<Row, Operand[]>()];
   function representatives(row: Row | undefined, left: boolean): Operand[] {
     const postings = axes[left ? 0 : 1];
@@ -68,9 +70,8 @@ export function orderedRightOperands<C>(rule: HpsgPhraseRule<C>, context: C,
   }
   // Named pairs and indexed rows use the very same grammar equations.
   // The rule still sees its actual witnesses and any live clause guards.
-  function combine(left: HpsgSign, right: HpsgSign) {
-    if (lookup.admits(left, right))
-      return rule.combine(context, left, right, undefined, lookup.deduction(left, right));
+  function combine(left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance) {
+    return lookup.combine(left, right, acceptMother);
   }
   return Object.assign(select, {
     representatives, combine,

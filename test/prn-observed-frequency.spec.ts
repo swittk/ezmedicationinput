@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, hasUntranslatedText, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const from = "2027-01-01T00:00:00Z";
@@ -140,6 +140,51 @@ const first = "อาเจียนมากกว่า 3 ครั้ง/ว�
 const second = "ชักมากกว่า 2 ครั้ง/วัน";
 const third = "ปวดมากกว่า 4 ครั้ง/สัปดาห์";
 const enLead = "Take 1 tablet every 6 hours if ";
+
+const vomitingObservation = "there is vomiting 3 times in the past 24 hours";
+const nauseaObservation = "you experience nausea 2 times in the previous 12 hours";
+
+it.each([
+  ["If " + vomitingObservation + ", take 1 tablet every 6 hours", vomitingObservation],
+  [enLead + vomitingObservation + " up to 2 doses", vomitingObservation],
+  [enLead + vomitingObservation + " or " + nauseaObservation, vomitingObservation + " or " + nauseaObservation],
+  [enLead + nauseaObservation + " or " + vomitingObservation, nauseaObservation + " or " + vomitingObservation],
+  [enLead + nauseaObservation + " or fever", nauseaObservation + " or for fever"]
+])("keeps each observed IF clause with its own complement in %s", (source, surface) => {
+  for (const dosage of views(source)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("as needed if " + surface + ".");
+    expect(row.predicate).toBeUndefined();
+    for (const text of [vomitingObservation, nauseaObservation]) {
+      const start = source.indexOf(text);
+      if (start < 0) continue;
+      const reason = row.syntax?.prn?.reasons?.find(item => item.text === text);
+      expect(reason?.predicate).toMatchObject({ text, span: { start, end: start + text.length } });
+      expect(reason?.coding).toBeUndefined();
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain(text);
+    }
+    expect(hasUntranslatedText(dosage, "th")).toBe(true);
+    expect(row.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 7 }).totalUnits).toBe(source.endsWith(" doses") ? 2 : 28);
+  }
+});
+
+it("keeps each observed IF distinct from a bare PRN and a complete clinic label", () => {
+  const nominal = "vomiting 3 times in the past 24 hours";
+  for (const v of views("Take 1 tablet every 6 hours PRN " + nominal)) {
+    expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" })).toContain("as needed for " + nominal);
+    expect(importCanonicalCourse(v).stages[0].administrations[0].syntax?.prn?.reason?.predicate).toBeUndefined();
+  }
+  const translated = { en: "three vomiting episodes in the past 24 hours", th: "อาเจียน 3 ครั้งในรอบ 24 ชั่วโมง" };
+  const coding = { system: "urn:clinic", code: "emesis-3" };
+  for (const v of views(enLead + vomitingObservation, { prnReasonMap: { [vomitingObservation]: { text: vomitingObservation, coding, i18n: translated } } })) {
+    expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" })).toContain("as needed for " + translated.en);
+    expect(formatSig(v, "long", { locale: "th", realizationMode: "normalized" })).toContain(translated.th);
+    expect(importCanonicalCourse(v).stages[0].administrations[0].syntax?.prn?.reason?.coding).toMatchObject(coding);
+    expect(hasUntranslatedText(v, "th")).toBe(false);
+  }
+});
 const vomiting = "vomiting more than 3 times / day";
 const seizures = "seizures more than 2 times / day";
 
@@ -186,6 +231,18 @@ it("uses the provider code for the complete second observed symptom", () => {
 });
 
 it.each([
+  [enLead, "Koryl 3 times in the past 24 hours", "", 28],
+  [enLead, "the rash returns 3 times in the past 24 hours", " for 3 days", 12],
+  [enLead, "there is severe vomiting 3 times over the previous two hours", " up to 2 doses", 2],
+  ["กิน 1 เม็ด ทุก 6 ชั่วโมง เมื่อ", "มีอาการวูบ 3 ครั้งในรอบ 24 ชั่วโมง", " ไม่เกิน 2 ครั้ง", 2],
+  [thaiLead, "ผื่นซ้ำ 3 ครั้งในรอบ 24 ชั่วโมง", " เป็นเวลา 3 วัน", 12],
+  [enLead, "there is vomiting 3 times in the past 24 hours", "", 28],
+  [enLead, "experiencing vomiting 3 times over the previous two hours", " up to 2 doses", 2],
+  [enLead, "you experience vomiting 3 times in the past 24 hours", " for 3 days", 12],
+  [enLead, "the patient is experiencing vomiting 3 times in the past 24 hours", "", 28],
+  [enLead, "you develop vomiting 3 times in the past 24 hours", "", 28],
+  ["กิน 1 เม็ด ทุก 6 ชั่วโมง เมื่อ", "เกิดอาเจียน 3 ครั้งในรอบ 24 ชั่วโมง", "", 28],
+  [thaiLead, "เกิดอาการอาเจียน 3 ครั้งในรอบ 24 ชั่วโมง", " ไม่เกิน 2 ครั้ง", 2],
   [enLead, "you have vomiting 3 times in the past 24 hours", " for 3 days", 12],
   [enLead, "you have vomiting 3 times over the previous two hours", " up to 2 doses", 2],
   ["กิน 1 เม็ด ทุก 6 ชั่วโมง เมื่อ", "มีอาเจียน 3 ครั้งในรอบ 24 ชั่วโมง", "", 28],
@@ -195,6 +252,9 @@ it.each([
   [enLead, "vomiting more than 3 times over the previous two hours", " up to 2 doses", 2],
   [enLead, "vomiting no more than 3 episodes during the last two days", "", 28],
   [enLead, "vomiting 3 times within the past 24 hours", " for 3 days", 12],
+  [enLead, "rash on left hand 3 episodes in the last 24 hours", "", 28],
+  [enLead, "hives on arms 3 times in the past 24 hours", " for 3 days", 12],
+  [enLead, "itching on the face more than 3 times a day", " up to 2 doses", 2],
   [enLead, "vomiting 3 episodes over the preceding two days", " for 3 days", 12],
   [enLead, "vomiting more than 3 times", " for 2 days", 8],
   [thaiLead, "อาเจียนมากกว่า 3 ครั้งในช่วง 24 ชั่วโมง", "", 28],
@@ -208,6 +268,8 @@ it.each([
     expect(course.instruction).toBe(source);
     expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
     const row = course.stages[0].administrations[0];
+    expect(row.target).toBeUndefined();
+    expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
     expect(row.syntax?.prn?.reasons?.map(r => r.text)).toEqual([reason]);
     expect(row.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
     expect(row.schedule?.recurrence?.courseLength?.value).toBe(total === 12 ? 3 : total === 8 ? 2 : undefined);
@@ -220,7 +282,21 @@ it.each([
   }
 });
 
-it.each(["Koryl 3 times in the past 24 hours", "you have Koryl 3 times in the past 24 hours"])(
+it.each(["Take 1 tablet if ", "Take 1 tablet PRN "])(
+  "keeps an uncoded observed state without supplying a medication period after %s", lead => {
+    const text = "Koryl 3 times in the past 24 hours";
+    for (const dosage of views(lead + text)) {
+      const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(row.syntax?.prn?.reason?.text).toBe(text);
+      expect(row.syntax?.prn?.reason?.coding).toBeUndefined();
+      expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(nextDueDosesDetailed(dosage, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+it.each(["Koryl 3 times in the past 24 hours", "you have Koryl 3 times in the past 24 hours",
+  "you are experiencing Koryl 3 times in the past 24 hours"])(
   "uses a registered symptom to close a count with a retrospective window in %s", phrase => {
   const options = { symptomMap: { Koryl: { text: "Koryl", coding: { system: "urn:clinic", code: "k1" } } } };
   for (const input of views(enLead + phrase, options)) {
@@ -286,3 +362,76 @@ it.each(["Koryl once daily", "Koryl 2 times daily", "Koryl 3 times in the past 2
       expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
+
+it.each([
+  [enLead, "you experience nausea twice in the past 24 hours", "", 28],
+  [enLead, "vomiting more than twice a day", "", 28],
+  [enLead, "vomiting at least once per day", " for 3 days", 12],
+  [enLead, "vomiting less than thrice a day", "", 28],
+  [enLead, "seizures more than twice a month", "", 28],
+  [enLead, "you have pain more than twice a day", " up to 2 doses", 2],
+  [enLead, "vomiting once over the previous two hours", " up to 2 doses", 2],
+  [enLead, "rash thrice in the last 24 hours", " for 3 days", 12],
+  [enLead, "vomiting 3 times in the past day", "", 28],
+  [enLead, "there is vomiting 3 times in the past week", "", 28],
+  [enLead, "there is vomiting 3 times over the previous hour", " for 3 days", 12],
+  [enLead, "seizures twice during the last day", "", 28],
+  [enLead, "Koryl twice for the past two hours", "", 28],
+  [enLead, "rash on left hand twice in the past 24 hours", "", 28],
+  [enLead, "nausea at most twice in the past 24 hours", " up to 2 doses", 2],
+  [enLead, "you experience nausea no more than 2 times in the past 24 hours", "", 28],
+  [enLead, "vomiting at least twice over the preceding 2 days", "", 28],
+  ["Take 1 tablet every 6 hours PRN ", "vomiting twice in the past 24 hours", "", 28],
+  [thaiLead, "อาเจียน 2 ครั้งในรอบ 24 ชั่วโมง", "", 28]
+] as const)("keeps fused counts and definite retrospective periods with their observation in %s%s%s", (lead, reason, tail, total) => {
+  for (const dosage of views(lead + reason + tail)) {
+    const course = importCanonicalCourse(dosage), row = course.stages[0].administrations[0];
+    expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
+    expect(row.syntax?.prn?.reasons?.map(r => r.text)).toEqual([reason]);
+    expect(row.predicate).toBeUndefined();
+    expect(row.target).toBeUndefined();
+    expect(row.syntax?.site).toBeUndefined();
+    expect(row.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+    expect(row.schedule?.recurrence?.courseLength?.value).toBe(total === 12 ? 3 : undefined);
+    expect(row.schedule?.recurrence?.countMax).toBe(total === 2 ? 2 : undefined);
+    expect(row.schedule?.recurrence?.count).toBeUndefined();
+    expect(nextDueDosesDetailed(dosage, query).map(d => d.asNeeded)).toEqual(total === 2 ? [true, true] : [true, true, true, true]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 7 }).totalUnits).toBe(total);
+    for (const locale of ["en", "th"])
+      expect(formatSig(dosage, "long", { locale, realizationMode: "normalized" })).toContain(reason);
+  }
+});
+
+it("keeps independent retrospective counts in each reason without making either a dose count", () => {
+  const reasons = ["there is vomiting twice in the past 24 hours", "nausea once in the past 2 hours"];
+  for (const dosage of views(enLead + reasons.join(" or "))) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.syntax?.prn?.reasons?.map(r => r.text)).toEqual(reasons);
+    expect(row.schedule?.recurrence?.count).toBeUndefined();
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 7 }).totalUnits).toBe(28);
+  }
+});
+
+it.each(["there is vomiting twice in the past 24 hours", "seizures twice during the last day"])(
+  "keeps an observed count from providing an unauthored medication schedule for %s", reason => {
+  for (const dosage of views("Take 1 tablet if " + reason)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.syntax?.prn?.reason?.text).toBe(reason);
+    expect(row.schedule?.recurrence?.count).toBeUndefined();
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(nextDueDosesDetailed(dosage, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  ["Take 1 tablet if fever twice daily", "fever", 14],
+  ["Take 1 tablet as needed twice a day", undefined, 14],
+  ["Take 1 tablet every 6 hours if vomiting twice for 3 days", "vomiting", 2]
+] as const)("leaves independent medication frequency and treatment duration intact in %s", (source, reason, total) => {
+  for (const dosage of views(source)) {
+    expect(importCanonicalCourse(dosage).stages[0].administrations[0].syntax?.prn?.reason?.text).toBe(reason);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 7 }).totalUnits).toBe(total);
+  }
+});

@@ -1,28 +1,96 @@
 /**
  * Compare acyclic parser/FHIR data directly. Object property order is not
  * meaning; omitted optional fields equal explicit undefined. Array order and
- * primitive types remain significant. No sorting or normalized copy is needed.
+ * primitive types remain significant. Shared values are checked within this call.
  * @param left First structured value.
  * @param right Second structured value.
  */
 export function equalStructuredValues(left: unknown, right: unknown): boolean {
-  if (left === right) return true;
-  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") {
+  return equalStructuredData(left, right);
+}
+
+class ValueClass {
+  parent: ValueClass = this;
+  size = 1;
+  fieldsRead = false;
+  fields?: Record<string, unknown>;
+}
+
+// Equality of plain values permits independent copies and shared nodes.
+// Within one comparison, each successful join checks one pair of local
+// records. Later paths into the same class need no repeated traversal.
+class ValueEquations {
+  private readonly nodes = new WeakMap<object, ValueClass>();
+
+  private root(value: object): ValueClass {
+    let known = this.nodes.get(value);
+    if (!known) this.nodes.set(value, known = new ValueClass());
+    let node: ValueClass = known, root: ValueClass = node;
+    while (root.parent !== root) root = root.parent;
+    while (node.parent !== root) {
+      const next: ValueClass = node.parent;
+      node.parent = root;
+      node = next;
+    }
+    return root;
+  }
+
+  // Optional undefined fields have no semantic positions. Project them
+  // after the first visit so repeated equations cannot rescan one sparse
+  // record for every independent equal record. Values stay on their
+  // actual child objects, and the view expires with this comparison.
+  fieldView(value: Record<string, unknown>): Record<string, unknown> | undefined {
+    const node = this.nodes.get(value)!;
+    if (!node.fieldsRead) { node.fieldsRead = true; return; }
+    if (node.fields !== undefined) return node.fields;
+    const fields: Record<string, unknown> = Object.create(null);
+    for (const key in value) {
+      const part = value[key];
+      if (part === undefined) continue;
+      fields[key] = part;
+    }
+    return node.fields = fields;
+  }
+
+  shared(left: object, right: object): boolean {
+    let first = this.root(left), second = this.root(right);
+    if (first === second) return true;
+    if (first.size < second.size) {
+      const prior = first;
+      first = second;
+      second = prior;
+    }
+    second.parent = first;
+    first.size += second.size;
     return false;
   }
+}
+
+function equalStructuredData(left: unknown, right: unknown, equations?: ValueEquations): boolean {
+  if (left === right) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  if (equations?.shared(left, right)) return true;
   if (Array.isArray(left) || Array.isArray(right)) {
     if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
     for (let index = 0; index < left.length; index++) {
-      if (!equalStructuredValues(left[index], right[index])) return false;
+      const a = left[index], b = right[index];
+      if (a !== b && a !== null && b !== null && typeof a === "object" && typeof b === "object")
+        equations ??= new ValueEquations();
+      if (!equalStructuredData(a, b, equations)) return false;
     }
     return true;
   }
-  const before = left as Record<string, unknown>;
-  const after = right as Record<string, unknown>;
+  const first = equations?.fieldView(left as Record<string, unknown>);
+  const second = equations?.fieldView(right as Record<string, unknown>);
+  const before = first ?? left as Record<string, unknown>, after = second ?? right as Record<string, unknown>;
   for (const key in before) {
-    if (before[key] === undefined) continue;
-    if (!Object.prototype.hasOwnProperty.call(after, key) ||
-        !equalStructuredValues(before[key], after[key])) return false;
+    const a = before[key];
+    if (a === undefined) continue;
+    if (!Object.prototype.hasOwnProperty.call(after, key)) return false;
+    const b = after[key];
+    if (a !== b && a !== null && b !== null && typeof a === "object" && typeof b === "object")
+      equations ??= new ValueEquations();
+    if (!equalStructuredData(a, b, equations)) return false;
   }
   for (const key in after) {
     if (after[key] !== undefined && (!Object.prototype.hasOwnProperty.call(before, key) ||
@@ -63,7 +131,8 @@ function hashText(text: string, seed: number): number {
  * Order-independent object / order-sensitive array hash for candidate buckets.
  * A hash is NOT semantic equality: every consumer must compare bucket members
  * with equalStructuredValues before packing or dropping a candidate. Optional
- * undefined fields are omitted consistently with that comparator.
+ * undefined fields are omitted consistently with that comparator. Without a
+ * supplied cache, nested values share a cache for this call only.
  * @param value Acyclic structured value whose candidate bucket is needed.
  * @param immutableHashes Optional caller-owned cache for values immutable during its lifetime.
  */
@@ -81,31 +150,31 @@ export function hashStructuredValue(value: unknown, immutableHashes?: WeakMap<ob
         const cached = immutableHashes?.get(value);
         if (cached !== undefined) return cached;
         let hash = 0x517cc1b7;
-        let nested = len > 4;
         for (let index = 0; index < len; index++) {
           const item = value[index];
-          if (!nested && item !== null && typeof item === "object") nested = true;
+          if (!immutableHashes && item !== null && typeof item === "object")
+            immutableHashes = new WeakMap();
           hash = Math.imul(hash ^ hashStructuredValue(item, immutableHashes), 0x01000193);
         }
         const result = Math.imul(hash ^ len, 0x01000193) >>> 0;
-        if (nested && immutableHashes) immutableHashes.set(value, result);
+        if (immutableHashes) immutableHashes.set(value, result);
         return result;
       }
       const cached = immutableHashes?.get(value);
       if (cached !== undefined) return cached;
       let hash = 0x6a09e667;
       let count = 0;
-      let nested = false;
       const record = value as Record<string, unknown>;
       for (const key in record) {
         const part = record[key];
         if (part === undefined) continue;
-        if (!nested && part !== null && typeof part === "object") nested = true;
+        if (!immutableHashes && part !== null && typeof part === "object")
+          immutableHashes = new WeakMap();
         hash = (hash + Math.imul(hashText(key, 0x85ebca6b) ^ hashStructuredValue(part, immutableHashes), 0x01000193)) >>> 0;
         count++;
       }
       const result = Math.imul(hash ^ count, 0x01000193) >>> 0;
-      if ((nested || count > 4) && immutableHashes) immutableHashes.set(value, result);
+      if (immutableHashes) immutableHashes.set(value, result);
       return result;
     }
     // Non-data values are unequal unless they share identity; the mandatory

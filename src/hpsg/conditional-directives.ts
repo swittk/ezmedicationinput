@@ -1,4 +1,5 @@
 import { hasAdviceArgumentFacts } from "../advice";
+import { orderedRightOperands } from "./selected-operands";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { selectedConditionPredicateSign } from "./unification";
 import { equalStructuredValues } from "../stable-structure";
@@ -14,6 +15,7 @@ interface Member {
   start: number;
   end: number;
   predicateEnd: number;
+  predicateBodyEnd: number;
   body: number;
   predicates: readonly object[];
   action: AdviceFrame;
@@ -230,7 +232,8 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
       if (terminal?.type === "connector-sign" && terminal.span.end === limit &&
           terminal.synsem.cont.instructionRelationMarkers?.[0]?.implicit) closing = terminal;
     }
-    members.push({ start, end, body, measured, threshold: measuredGuard, predicateEnd: tokens[body - 1].sourceEnd, predicates, action, marker, activity });
+    members.push({ start, end, body, measured, threshold: measuredGuard, predicateEnd: tokens[body - 1].sourceEnd,
+      predicateBodyEnd, predicates, action, marker, activity });
     if (closing || end === limit) break;
     start = end;
     marker = undefined;
@@ -257,6 +260,8 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
   if (crossing) {
     const edges = new Set<number>();
     for (const member of members) {
+      // The guard and its consequent marker each supply an actual boundary.
+      edges.add(tokens[member.predicateBodyEnd - 1].sourceEnd);
       edges.add(member.predicateEnd);
       edges.add(tokens[member.end - 1].sourceEnd);
     }
@@ -402,6 +407,7 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
     completeProduct: localProduct ? (inventory: Daughters,
       uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
       localProduct = false;
+      const combine = orderedRightOperands(production!, context, "ordinal").combine;
       const selected: HpsgSign[] = [];
       for (const m of members) {
         const readings: HpsgSign[] = [];
@@ -428,8 +434,8 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
       }
       function join(left: HpsgSign, right: HpsgSign, index: number) {
         const mark = members[index].marker;
-        const tail = mark ? production!.combine(context, mark, right) : right;
-        return tail && production!.combine(context, left, tail);
+        const tail = mark ? combine(mark, right) : right;
+        return tail && combine(left, tail);
       }
       let root = selected[0];
       if (mixed) {
@@ -458,7 +464,7 @@ export function conditionalDirectives(context: HpsgClauseContext, starts: Daught
         if (!next) return;
         root = next;
       }
-      return closing ? production!.combine(context, root, closing) : root;
+      return closing ? combine(root, closing) : root;
     } : undefined,
     owns(root: HpsgSign) {
       if (mixed) return ownsMixed(root);

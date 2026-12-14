@@ -1,3 +1,5 @@
+import { canonicalSource, completeCoverage, phasePrefixes, foldPhaseRow, phaseSequences, phaseArray, JoinedVector, type PhaseList } from "./source-history";
+import { ArgumentEvidenceIndex, evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
 import type { HpsgDaughterPorts, HpsgMotherSource, HpsgMotherTraits, HpsgSign } from "./signature";
 import { equalFeatureGraphs, type HpsgFeatureNode, type HpsgFeatureValue } from "./type-system";
@@ -1159,10 +1161,20 @@ function equalUtteranceLink(a: HpsgUtteranceLink, b: HpsgUtteranceLink): boolean
   return a.condition === b.condition || equalStructuredValues(a.condition, b.condition);
 }
 
-function equalUtteranceLinkList(a: readonly HpsgUtteranceLink[] | undefined, b: readonly HpsgUtteranceLink[] | undefined): boolean {
+function equalPhaseList<T>(a: PhaseList<T> | undefined, b: PhaseList<T> | undefined,
+    equal: (left: T, right: T) => boolean): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!equalUtteranceLink(a[i], b[i])) return false;
+  const prefix = a instanceof JoinedVector ? a.left : phasePrefixes.get(a);
+  if (prefix && prefix.length + 1 === a.length &&
+      prefix === (b instanceof JoinedVector ? b.left : phasePrefixes.get(b))) {
+    const x = a instanceof JoinedVector ? a.right : a;
+    const y = b instanceof JoinedVector ? b.right : b;
+    if (Array.isArray(x) && Array.isArray(y)) return equal(x[x.length - 1], y[y.length - 1]);
+  }
+  const left = a instanceof JoinedVector ? phaseArray(a) : a;
+  const right = b instanceof JoinedVector ? phaseArray(b) : b;
+  for (let i = 0; i < a.length; i++) if (!equal(left[i], right[i])) return false;
   return true;
 }
 
@@ -1174,15 +1186,8 @@ function equalUtteranceMember(a: HpsgUtteranceMember, b: HpsgUtteranceMember): b
   if (!equalSynsemMeaning(a.synsem, b.synsem)) return false;
   if (a.allowance !== b.allowance && !equalStructuredValues(a.allowance, b.allowance)) return false;
   if (a.choice !== b.choice && !equalStructuredValues(a.choice, b.choice)) return false;
-  if (!equalUtteranceMemberList(a.daughters, b.daughters)) return false;
-  return equalUtteranceLinkList(a.daughterLinks, b.daughterLinks);
-}
-
-function equalUtteranceMemberList(a: readonly HpsgUtteranceMember[] | undefined, b: readonly HpsgUtteranceMember[] | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!equalUtteranceMember(a[i], b[i])) return false;
-  return true;
+  if (!equalPhaseList(a.daughters, b.daughters, equalUtteranceMember)) return false;
+  return equalPhaseList(a.daughterLinks, b.daughterLinks, equalUtteranceLink);
 }
 
 function equalUtteranceAdjunct(a: HpsgUtteranceAdjunct, b: HpsgUtteranceAdjunct): boolean {
@@ -1203,8 +1208,10 @@ function equalUtteranceAdjunctList(a: readonly HpsgUtteranceAdjunct[] | undefine
 function equalUtterance(a: HpsgUtterance | undefined, b: HpsgUtterance | undefined): boolean {
   if (a === b) return true;
   if (!a || !b || a.kind !== b.kind) return false;
-  if (!equalUtteranceMemberList(a.members, b.members)) return false;
-  if (!equalUtteranceLinkList(a.links, b.links)) return false;
+  const x = a.kind === "sequence" ? phaseSequences.get(a) : undefined;
+  const y = b.kind === "sequence" ? phaseSequences.get(b) : undefined;
+  if (!equalPhaseList(x?.members ?? a.members, y?.members ?? b.members, equalUtteranceMember)) return false;
+  if (!equalPhaseList(x?.links ?? a.links, y?.links ?? b.links, equalUtteranceLink)) return false;
   if (!equalUtteranceAdjunctList(a.adjuncts, b.adjuncts)) return false;
   if (a.mealPattern !== b.mealPattern && !equalStructuredValues(a.mealPattern, b.mealPattern)) return false;
   return a.pending === b.pending || equalStructuredValues(a.pending, b.pending);
@@ -1356,9 +1363,16 @@ export function equalNativeRelationMeaning(
  * Every collision requires native full or projected equality before packing. */
 export class NativeRelationAdmissionHash {
   private readonly values = new WeakMap<object, number>();
+  // Boundary refinements can retain these exact immutable child arrays.
+  // Each typed list keeps its own projection within this parse.
+  private utteranceMemberLists?: WeakMap<readonly HpsgUtteranceMember[], number>;
+  private utteranceLinkLists?: WeakMap<readonly HpsgUtteranceLink[], number>;
+  private utteranceAdjunctLists?: WeakMap<readonly HpsgUtteranceAdjunct[], number>;
   private readonly synsems = new WeakMap<object, number>();
   private readonly contents = new WeakMap<object, number>();
   private lastContentCount = 0;
+  private durationLists?: WeakMap<readonly HpsgDurationComplement[], number>;
+  private markerLists?: WeakMap<readonly HpsgInstructionRelationMarker[], number>;
 
   /** A necessary partition for chart lookup only. Both native equalities
    * require matching heads, selected action and instruction rows, sites,
@@ -1805,6 +1819,9 @@ export class NativeRelationAdmissionHash {
 
   private hashDurationList(list: readonly HpsgDurationComplement[]): number {
     if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cache = this.durationLists ??= new WeakMap();
+    const prior = cache.get(list);
+    if (prior !== undefined) return prior;
     let hash = 0x517cc1b7;
     for (let i = 0; i < list.length; i++) {
       const d = list[i];
@@ -1820,7 +1837,9 @@ export class NativeRelationAdmissionHash {
       if (d.phaseOrigin !== undefined) { dh = (dh + Math.imul(K_PHASE_ORIGIN ^ hashStr(d.phaseOrigin), 0x01000193)) >>> 0; cnt++; }
       hash = Math.imul(hash ^ (Math.imul(dh ^ cnt, 0x01000193) >>> 0), 0x01000193);
     }
-    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    cache.set(list, result);
+    return result;
   }
 
   private hashClockList(list: readonly HpsgClockDaughter[]): number {
@@ -2262,6 +2281,10 @@ export class NativeRelationAdmissionHash {
   }
 
   private hashMarkerList(list: readonly HpsgInstructionRelationMarker[]): number {
+    if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cache = this.markerLists ??= new WeakMap();
+    const prior = cache.get(list);
+    if (prior !== undefined) return prior;
     let hash = 0x517cc1b7;
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
@@ -2271,7 +2294,9 @@ export class NativeRelationAdmissionHash {
       if (m.implicit !== undefined) { mh = (mh + Math.imul(K_IMPLICIT ^ hashBool(m.implicit), 0x01000193)) >>> 0; cnt++; }
       hash = Math.imul(hash ^ (Math.imul(mh ^ cnt, 0x01000193) >>> 0), 0x01000193);
     }
-    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    cache.set(list, result);
+    return result;
   }
 
   private hashEndpoint(e: HpsgInstructionRelationEndpoint): number {
@@ -2365,6 +2390,8 @@ export class NativeRelationAdmissionHash {
 
   private hashUtteranceLinkList(list: readonly HpsgUtteranceLink[]): number {
     if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.utteranceLinkLists?.get(list);
+    if (cached !== undefined) return cached;
     let hash = 0x517cc1b7;
     for (let i = 0; i < list.length; i++) {
       const l = list[i];
@@ -2384,11 +2411,15 @@ export class NativeRelationAdmissionHash {
       if (l.condition !== undefined) { lh = (lh + Math.imul(K_CONDITION ^ hashStructuredValue(l.condition, this.values), 0x01000193)) >>> 0; cnt++; }
       hash = Math.imul(hash ^ (Math.imul(lh ^ cnt, 0x01000193) >>> 0), 0x01000193);
     }
-    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    (this.utteranceLinkLists ??= new WeakMap()).set(list, result);
+    return result;
   }
 
   private hashUtteranceMemberList(list: readonly HpsgUtteranceMember[]): number {
     if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.utteranceMemberLists?.get(list);
+    if (cached !== undefined) return cached;
     let hash = 0x517cc1b7;
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
@@ -2410,11 +2441,15 @@ export class NativeRelationAdmissionHash {
       }
       hash = Math.imul(hash ^ mh, 0x01000193);
     }
-    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    (this.utteranceMemberLists ??= new WeakMap()).set(list, result);
+    return result;
   }
 
   private hashUtteranceAdjunctList(list: readonly HpsgUtteranceAdjunct[]): number {
     if (list.length === 0) return Math.imul(0x517cc1b7, 0x01000193) >>> 0;
+    const cached = this.utteranceAdjunctLists?.get(list);
+    if (cached !== undefined) return cached;
     let hash = 0x517cc1b7;
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
@@ -2428,7 +2463,9 @@ export class NativeRelationAdmissionHash {
       if (a.boundaryPending !== undefined) { ah = (ah + Math.imul(K_BOUNDARY_PENDING ^ hashBool(a.boundaryPending), 0x01000193)) >>> 0; cnt++; }
       hash = Math.imul(hash ^ (Math.imul(ah ^ cnt, 0x01000193) >>> 0), 0x01000193);
     }
-    return Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    const result = Math.imul(hash ^ list.length, 0x01000193) >>> 0;
+    (this.utteranceAdjunctLists ??= new WeakMap()).set(list, result);
+    return result;
   }
 
   private hashUtterance(u: HpsgUtterance): number {
@@ -2512,7 +2549,7 @@ export function rankedInterfaceWitnesses(type: HpsgSign["type"], project: (sourc
       const key = classes.intern(ports(sign.span.end, term));
       let live = index.get(key);
       if (!live) index.set(key, live = new ObligationAgenda(better));
-      live.set(entry, { entry, score: sign.score, evidence: sign.evidence.length });
+      live.set(entry, { entry, score: sign.score, evidence: evidenceLength(sign) });
     }
     // Entries append once and retirement clears the sign permanently.
     // Only the strongest live witness can affect the answer. A retired
@@ -2865,6 +2902,9 @@ export class NativePacking extends NativeRelationAdmissionHash {
   }
 
   signSource(sign: HpsgSign): number {
+    if (!sign.selectedScheduleDaughters && sign.ownedScheduleDaughterStart === undefined &&
+        (sign.type === "utterance-phrase" || sign.type === "utterance-coordination-tail") &&
+        completeCoverage(sign)) return 0;
     return this.source(sign.span.start, sign.span.end, sign);
   }
 
@@ -2898,6 +2938,19 @@ export class NativePacking extends NativeRelationAdmissionHash {
   }
 
 
+  // Pending connectors can change the root while keeping the same
+  // ordered member and adjunct vectors. Intern child classes once per
+  // immutable vector, in this packing's lexical identity namespace.
+  private childClasses?: WeakMap<object, number>;
+  private children(items: PhaseList<HpsgUtteranceMember | HpsgUtteranceAdjunct>): number {
+    if (!items.length) return 0;
+    // Both certified and plain vectors enter the same ordered class.
+    // Zero is the empty prefix. Every interned port has a positive id.
+    return foldPhaseRow(items, this.childClasses ??= new WeakMap<object, number>(), (prior, item) =>
+      this.owners.intern([{ kind: "value", value: prior ?? 0 },
+        { kind: "value", value: this.ownership(item.synsem) }]).id)!;
+  }
+
   private ownership(s: HpsgSynsem, view?: HpsgInstructionRelationView): number {
     if (!view) {
       const known = this.ownerClasses.get(s);
@@ -2907,8 +2960,9 @@ export class NativePacking extends NativeRelationAdmissionHash {
     observedOwners(s, ports, view);
     const body = s.cont.utterance;
     if (body) {
-      for (const member of body.members) ports.push({ kind: "value", value: this.ownership(member.synsem) });
-      for (const adjunct of body.adjuncts ?? []) ports.push({ kind: "value", value: this.ownership(adjunct.synsem) });
+      const members = (body.kind === "sequence" ? phaseSequences.get(body)?.members : undefined) ?? body.members;
+      if (members.length) ports.push({ kind: "value", value: this.children(members) });
+      if (body.adjuncts?.length) ports.push({ kind: "value", value: this.children(body.adjuncts) });
     }
     const key = ports.length ? this.owners.intern(ports).id : 0;
     if (!view) this.ownerClasses.set(s, key);
@@ -2927,27 +2981,47 @@ export class NativePacking extends NativeRelationAdmissionHash {
   }
 }
 
-/** For a production that replaces both SYNSEMs with a new authored
- * source interval. The construction combines the actual FS daughters
- * with a SYNSEM override. Only their types and the presence of SYNSEM
- * enter that operation. Carry the lexical proof and coverage of the
- * emitted sign without carrying unused internal predicate readings. */
+/** These daughters have a SYNSEM override. The rule observes a
+ * source endpoint or a selected argument identity, plus the type and
+ * presence checks in combineSignFeatureStructures. Actual FS daughter
+ * links stay on the witness. Consecutive source tokens and coverage
+ * are determined by the span. An interior hole, reordered token, or
+ * noncanonical token identity remains independently observable. */
+export function sourceDaughterPort(
+  tokens: readonly HpsgSign["tokens"][number][],
+  observe: (sign: HpsgSign) => NativeObservedPort,
+  carry?: (sign: HpsgSign, ports: NativeObservedPort[]) => void
+) {
+  const index = new NativePortIndex(), evidence = new ArgumentEvidenceIndex();
+  return (sign: HpsgSign) => {
+    const { start, end } = sign.span;
+    const consumed = sign.consumedTokenIndices;
+    let consecutive = consumed.length === end - start;
+    for (let i = 0; consecutive && i < consumed.length; i++) consecutive = consumed[i] === start + i;
+    const ports: NativeObservedPort[] = [observe(sign), { kind: "value", value: [
+      sign.type, start, end, sign.fs.type, !!sign.fs.features.SYNSEM,
+      consecutive ? undefined : consumed, sign.tokens.length,
+      sign.score, evidenceLength(sign), evidence.read(sign)
+    ] }];
+    carry?.(sign, ports);
+    for (let i = 0; i < sign.tokens.length; i++) {
+      const origin = sign.tokens[i];
+      if (tokens[start + i] === origin) continue;
+      ports.push({ kind: "value", value: i }, { kind: "nominal", origin });
+    }
+    return index.intern(ports);
+  };
+}
+
 export function sourceDaughterPorts(
+  tokens: readonly HpsgSign["tokens"][number][],
   start: (sign: HpsgSign) => number | undefined,
   end: (sign: HpsgSign) => number | undefined
 ): HpsgDaughterPorts {
-  function side(endpoint: typeof start) {
-    const index = new NativePortIndex();
-    return (sign: HpsgSign) => {
-      const ports: NativeObservedPort[] = [{ kind: "value", value: [
-        sign.type, sign.span.start, sign.span.end, sign.fs.type, !!sign.fs.features.SYNSEM,
-        endpoint(sign), sign.consumedTokenIndices, sign.score, sign.evidence.length, observedEvidence(sign)
-      ] }];
-      for (const origin of sign.tokens) ports.push({ kind: "nominal", origin });
-      return index.intern(ports);
-    };
-  }
-  return { left: side(start), right: side(end) };
+  return {
+    left: sourceDaughterPort(tokens, sign => ({ kind: "value", value: start(sign) })),
+    right: sourceDaughterPort(tokens, sign => ({ kind: "value", value: end(sign) }))
+  };
 }
 
 /** A mother retains both actual daughters for the winning derivation.
@@ -2965,50 +3039,79 @@ function observedConstruction(type: HpsgSign["type"], c: HpsgSign["construction"
     (c.rightType === "method-sign" ? 128 : 0);
 }
 
-/** Structural proof labels and their token lists travel on the witness.
- * Retain the actual argument contributions used by semantic projections,
- * the two observed workflow positions and lexical control predicates. */
-function observedEvidence(sign: HpsgSign) {
-  const proof = sign.evidence;
-  let contributions: HpsgSign["evidence"] | undefined, ordered = false;
-  for (const item of proof) {
-    if (item.lexicalCategory || item.scheduleFields || item.scheduleDefault ||
-        item.routeLexeme || item.configuredRoute || item.coordination) (contributions ??= []).push(item);
-    if (item.rule === "hpsg.cx.utterance.ordered-administration-point") ordered = true;
-  }
-  return [contributions, ordered, proof[0]?.rule === "hpsg.lex.action.resultComplement",
-    proof[0]?.lexicalCategory === "workflow", proof[1]?.lexicalCategory === "connector"];
-}
-
 /** Native unification reads FS type and SYNSEM. LEFT_DTR, RIGHT_DTR
  * and the headed daughter links belong to the actual support edge.
  * The evidence projection is specific to the consuming construction. */
 export function nativeDaughterPorts(
   observeEvidence?: (sign: HpsgSign, left: boolean) => unknown,
-  separateRank = false
+  separateRank = false,
+  shared?: (sign: HpsgSign, left: boolean) => NativePortClass,
+  inventory?: readonly HpsgSign["tokens"][number][]
 ): HpsgDaughterPorts {
+  const canonical = inventory && canonicalSource(inventory);
+  let evidence: ArgumentEvidenceIndex | undefined;
+  // Nominal tokens and semantic owners do not depend on proof rank,
+  // sign shell, or side. Distinct vectors still compare by every token
+  // identity. Scope obligations stay open on the enclosing port.
+  let parts: NativePortIndex | undefined;
+  let sources: WeakMap<HpsgSign["tokens"], NativePortClass> | undefined;
+  let owners: WeakMap<HpsgSynsem, NativePortClass> | undefined;
+
+  function source(tokens: HpsgSign["tokens"]) {
+    const known = sources?.get(tokens);
+    if (known) return known;
+    const row: NativeObservedPort[] = [];
+    for (const origin of tokens) row.push({ kind: "nominal", origin });
+    const key = (parts ??= new NativePortIndex()).intern(row);
+    (sources ??= new WeakMap()).set(tokens, key);
+    return key;
+  }
+
+  function ownerPort(synsem: HpsgSynsem): NativeObservedPort {
+    let key = owners?.get(synsem);
+    if (!key) {
+      const row: NativeObservedPort[] = [];
+      observedOwners(synsem, row);
+      key = (parts ??= new NativePortIndex()).intern(row);
+      (owners ??= new WeakMap()).set(synsem, key);
+    }
+    return key.open ? { kind: "open", obligation: key } : { kind: "nominal", origin: key };
+  }
+
   const meanings = separateRank ? new WeakMap<object, object>() : undefined;
   function side(left: boolean) {
     const index = new NativePortIndex(), ranked = meanings && new NativePortIndex();
     return (sign: HpsgSign): NativePortClass => {
       const feature = sign.fs.features.SYNSEM;
-      const ports: NativeObservedPort[] = [
+      // An operand already interned by the consumer carries its own
+      // source, meaning, and observed owner dependencies. The outer
+      // relation adds only its remaining syntactic and witness reads.
+      const operand = shared?.(sign, left);
+      const contiguous = !operand && canonical?.(sign);
+      const ports: NativeObservedPort[] = operand ? [
+        operand.open ? { kind: "open", obligation: operand } : { kind: "nominal", origin: operand },
+        { kind: "value", value: [sign.fs.type, observedConstruction(sign.type, sign.construction),
+          sign.ownedScheduleDaughterStart, sign.siteTokenIndices, sign.warnings,
+          separateRank ? undefined : sign.score, separateRank ? undefined : evidenceLength(sign)] },
+        feature ? { kind: "typed", feature } : { kind: "absent" },
+        { kind: "value", value: observeEvidence?.(sign, left) }
+      ] : [
         { kind: "value", value: [sign.type, sign.span.start, sign.span.end, sign.fs.type,
           observedConstruction(sign.type, sign.construction), sign.ownedScheduleDaughterStart,
-          sign.selectedScheduleDaughters, sign.consumedTokenIndices, sign.siteTokenIndices, sign.warnings,
-          separateRank ? undefined : sign.score, separateRank ? undefined : sign.evidence.length] },
+          sign.selectedScheduleDaughters, contiguous ? undefined : sign.consumedTokenIndices, sign.siteTokenIndices, sign.warnings,
+          separateRank ? undefined : sign.score, separateRank ? undefined : evidenceLength(sign)] },
+        // Keep meaning comparison behind the complete source tuple.
         { kind: "synsem", synsem: sign.synsem },
+        ownerPort(sign.synsem), contiguous ? { kind: "absent" } : { kind: "nominal", origin: source(sign.tokens) },
         feature ? { kind: "typed", feature } : { kind: "absent" },
-        { kind: "value", value: observeEvidence ? observeEvidence(sign, left) : observedEvidence(sign) },
+        { kind: "value", value: observeEvidence ? observeEvidence(sign, left) : (evidence ??= new ArgumentEvidenceIndex()).read(sign) },
         sign.prohibitedAlternative ? { kind: "nominal", origin: sign.prohibitedAlternative } : { kind: "absent" }
       ];
-      for (const origin of sign.tokens) ports.push({ kind: "nominal", origin });
-      observedOwners(sign.synsem, ports);
       const meaning = index.intern(ports);
       if (!ranked) return meaning;
       const port = ranked.intern([
         meaning.open ? { kind: "open", obligation: meaning } : { kind: "nominal", origin: meaning },
-        { kind: "value", value: [sign.score, sign.evidence.length] }
+        { kind: "value", value: [sign.score, evidenceLength(sign)] }
       ]);
       meanings!.set(port, meaning);
       return port;

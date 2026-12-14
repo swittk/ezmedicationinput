@@ -79,8 +79,9 @@ it("leaves the daily tablet independent of an unconsumed weekday preparation", (
     "Mix 1 sachet twice daily in 30 mL Monday or Tuesday and take 1 tablet daily",
     "Mix 1 sachet twice daily in 30 mL Monday or Tuesday. Take 1 tablet every morning."
   ]) for (const dosage of views(parseSig(source))) {
-    const [en] = labels(dosage);
+    const [en, th] = labels(dosage);
     expect(en).toContain("Mix 1 sachet in 30 mL twice daily Monday or Tuesday");
+    expect(th).toContain("วันจันทร์หรือวันอังคาร");
     expect(en.toLowerCase()).toContain("take 1 tablet");
     expect(nextDueDoses(dosage, week)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
     expect(calculateTotalUnits({ dosage, ...week })).toMatchObject({ totalUnits: 7, unit: "tab" });

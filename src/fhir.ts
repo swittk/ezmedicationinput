@@ -9,7 +9,8 @@ import { codingSystemWithSnomedDefault } from "./snomed";
 import {
   setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details, markFreshDoseSource,
   DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, exactConditionBridgeFor, getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
-  retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum
+  retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum,
+  reconcileDerivedTimingCode,
 } from "./dosage-course";
 import type { ParseOptions } from "./types";
 import { normalizeClock } from "./execution/calendar";
@@ -39,7 +40,8 @@ import {
   firstTranslationContent,
   getPrimitiveTranslation,
   getPrimitiveTranslations,
-  mergeTranslationPrimitiveElement
+  mergeTranslationPrimitiveElement,
+  getPrimitiveLanguage, withPrimitiveLanguage,
 } from "./fhir-translations";
 import { formatCanonicalClause } from "./format";
 import {
@@ -49,7 +51,7 @@ import {
 import { clockTargetExtension, readClockTarget, buildConditionExtension, parseConditionExtension, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
+import { currentNominalPrnReason, getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
 import { defaultSymptomTextTranslations, normalizeSymptomKey, readDefaultSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
@@ -1298,8 +1300,10 @@ function buildActivityTimingExtension(
   item: CanonicalActivityTimingExpr,
   options?: FhirProjectionOptions
 ) {
-  const translation = options?.includeTranslationExtensions
+  const suppliedTranslation = options?.includeTranslationExtensions
     ? buildTranslationPrimitiveElement(item.activity.i18n) : undefined;
+  const translation = item.activity.sourceLocale
+    ? withPrimitiveLanguage(suppliedTranslation, item.activity.sourceLocale) : suppliedTranslation;
   const children = [
     { url: "relation", valueCode: item.relation },
     {
@@ -1446,10 +1450,13 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     // the optional base primitive is absent. Keep every locale on that label.
     text ??= i18n.en ?? i18n[Object.keys(i18n)[0]];
     if ((relation !== "before" && relation !== "after") || !text) continue;
+    const sourceLocale = getPrimitiveLanguage(activityConcept?.text !== undefined
+      ? activityConcept._text : coding?._display ?? activityConcept?._text);
     result.push({
       relation,
       activity: {
         text,
+        ...(sourceLocale ? { sourceLocale } : {}),
         i18n: Object.keys(i18n).length ? i18n : undefined,
         coding: coding ? { ...coding } as FhirCoding : undefined
       },
@@ -1595,6 +1602,42 @@ function codeableConceptTranslationI18n(
   return { text: withTranslationFallback(text, textFallback), display };
 }
 
+/** Preserve one selected nominal's exact Coding and translation primitives. */
+function prnReasonConceptFields(reason: CanonicalPrnReasonExpr, options?: FhirProjectionOptions): FhirCodeableConcept {
+  const concept: FhirCodeableConcept = {};
+  if (reason.text) {
+    concept.text = reason.text;
+  }
+  // Complete selected indication wording is data, including caller/provider
+  // translations. Only optional recovery from a coding label needs the
+  // projection flag; a fresh wire must retain the selected reason text.
+  const reasonTextElement = buildTranslationPrimitiveElement(reason.i18n ??
+    (options?.includeTranslationExtensions ? getPrnReasonTextFallbackI18n(reason) : undefined));
+  if (reasonTextElement) {
+    concept._text = reasonTextElement;
+  }
+  if (reason.coding?.code) {
+    const displayElement =
+      options?.includeTranslationExtensions
+        ? mergeTranslationPrimitiveElement(
+          reason.coding._display,
+          reason.coding.i18n
+        )
+        : clonePrimitiveElement(reason.coding._display);
+    concept.coding = [
+      {
+        system: codingSystemWithSnomedDefault(reason.coding),
+        ...(reason.coding._system ? { _system: reason.coding._system } : {}),
+        code: reason.coding.code,
+        display: reason.coding.display,
+        ...(displayElement ? { _display: displayElement } : {}),
+        extension: cloneExtensions(reason.coding.extension)
+      }
+    ];
+  }
+  return concept;
+}
+
 /** Convert one coded reason without deciding whether its caller enables PRN. */
 function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): CanonicalPrnReasonExpr {
   const coding = selectFirstCodingWithCode(concept);
@@ -1646,9 +1689,18 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   const source = concept.extension?.find(field => field.url === PRN_PREDICATE_EXTENSION_URL);
   const nested = source && cloneExtensions([source])?.[0];
-  const predicate = nested && parseConditionExtension(nested);
-  return {
-    ...(predicate && "role" in predicate ? { predicate } : {}),
+  const nominal = nested?.extension?.find(field => field.url === "nominalWording");
+  const nominalPredicateNode = nominal?.extension?.find(field => field.url === "condition");
+  const nominalPredicate = nominalPredicateNode && parseConditionExtension(nominalPredicateNode);
+  const nominalReason = nominal?.extension?.find(field => field.url === "reason")?.valueCodeableConcept;
+  const nominalWording = nominalPredicate && "role" in nominalPredicate && nominalReason
+    ? { ...canonicalPrnReasonFromConcept(nominalReason), predicate: nominalPredicate } : undefined;
+  const currentCondition = nominalWording && nested
+    ? { ...nested, extension: nested.extension?.filter(field => field.url !== "nominalWording") } : nested;
+  const predicate = currentCondition && parseConditionExtension(currentCondition);
+  return currentNominalPrnReason({
+    ...(predicate && ("role" in predicate || predicate.operator === "not") ? { predicate } : {}),
+    ...(nominalWording && predicate && "role" in predicate ? { nominalWording } : {}),
     ...(predicate && "operator" in predicate && predicate.operator === "all"
       ? { conjunction: { ...predicate, operator: "all" as const } } : {}),
     text: companion || concept.text,
@@ -1666,7 +1718,7 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
         i18n: i18n.display
       }
       : undefined
-  };
+  })!;
 }
 
 /** Build a quantity using exact standard terminology when available.
@@ -2096,43 +2148,21 @@ export function serializeCanonicalContext(
     if (reasons.length) {
       dosage.asNeededFor = [];
       for (const reason of reasons) {
-        const concept: FhirCodeableConcept = {};
-        if (reason.text) {
-          concept.text = reason.text;
-        }
-        // Complete selected indication wording is data, including caller/provider
-        // translations. Only optional recovery from a coding label needs the
-        // projection flag; a fresh wire must retain the selected reason text.
-        const reasonTextElement = buildTranslationPrimitiveElement(reason.i18n ??
-          (options?.includeTranslationExtensions ? getPrnReasonTextFallbackI18n(reason) : undefined));
-        if (reasonTextElement) {
-          concept._text = reasonTextElement;
-        }
-        if (reason.coding?.code) {
-          const displayElement =
-            options?.includeTranslationExtensions
-              ? mergeTranslationPrimitiveElement(
-                reason.coding._display,
-                reason.coding.i18n
-              )
-              : clonePrimitiveElement(reason.coding._display);
-          concept.coding = [
-            {
-              system: codingSystemWithSnomedDefault(reason.coding),
-              ...(reason.coding._system ? { _system: reason.coding._system } : {}),
-              code: reason.coding.code,
-              display: reason.coding.display,
-              ...(displayElement ? { _display: displayElement } : {}),
-              extension: cloneExtensions(reason.coding.extension)
-            }
-          ];
-        }
+        const concept = prnReasonConceptFields(reason, options);
         const triggerExtension = prnTriggerPhaseExtension(reason.triggerPhase);
         const predicate = reason.predicate ?? reason.conjunction;
+        const predicateExtension = predicate && { ...buildConditionExtension(predicate), url: PRN_PREDICATE_EXTENSION_URL };
+        if (predicateExtension && reason.nominalWording) {
+          const proof = reason.nominalWording;
+          (predicateExtension.extension ??= []).push({ url: "nominalWording", extension: [
+            buildConditionExtension(proof.predicate),
+            { url: "reason", valueCodeableConcept: prnReasonConceptFields(proof, options) }
+          ] });
+        }
         const reasonExtensions = [
           ...(buildBodySiteSpatialRelationExtensions(reason.spatialRelation) ?? []),
           ...(triggerExtension ? [triggerExtension] : []),
-          ...(predicate ? [{ ...buildConditionExtension(predicate), url: PRN_PREDICATE_EXTENSION_URL }] : [])
+          ...(predicateExtension ? [predicateExtension] : [])
         ];
         concept.extension = reasonExtensions.length ? reasonExtensions : undefined;
         dosage.asNeededFor.push(concept);
@@ -2793,6 +2823,7 @@ function rowInstructionEvidence(graph: CanonicalInstructionGraph | undefined): C
 }
 
 export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): CanonicalSigClause {
+  dosage = reconcileDerivedTimingCode(dosage);
   const clause = deserializeCanonicalContext(dosage, options);
   clause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
   const repeat = dosage.timing?.repeat;
@@ -2976,6 +3007,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
 }
 
 export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions): ParserState {
+  dosage = reconcileDerivedTimingCode(dosage);
   const state = new ParserState(dosage.text ?? "", []);
   state.primaryClause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
   const timingBounds = extractCanonicalTimingBounds(dosage);

@@ -1,6 +1,9 @@
+import { containingRanges } from "./source-ranges";
+import { guardEvidenceBounds } from "./guard-support";
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
 import { dailyClockCountConflict, dailyEventCountConflict, conflictingDailyCadence } from "../timing-summary";
-import { getAdviceRelationRealizations } from "../relation-terminology";
+import { normalizeTokenLower } from "./lexical-classes";
+import { getAdviceRelationRealizations, resolveActionRelationSurface } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
 import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
@@ -13,7 +16,7 @@ import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActi
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
-import { sameInstructionSourceOccurrence } from "./unification";
+import { instructionOccurrenceSpan } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
   AdviceArgumentRole,
@@ -248,38 +251,51 @@ function findTokenByIndex(tokens: Token[], tokenIndex: number): Token | undefine
   return tokens.find((candidate) => candidate.index === tokenIndex);
 }
 
-function appendScheduleEvidence(
-  state: ParserState,
-  evidence: HpsgSign["evidence"][number],
-  tokens: Token[],
-  schedule: HpsgScheduleFeature | undefined
-): void {
-  // Typed lexical schedule ownership, never dispatch by a rule name.
-  if (!evidence.tokenIndices.length ||
-      (!evidence.scheduleFields?.length && !schedule?.sourceRanges?.length)) return;
-  const owned = evidence.tokenIndices
-    .map((tokenIndex) => findTokenByIndex(tokens, tokenIndex))
-    .filter((token): token is Token => token !== undefined);
-  if (!owned.length) return;
-  const start = Math.min(...owned.map((token) => token.sourceStart));
-  const end = Math.max(...owned.map((token) => token.sourceEnd));
-  if (!evidence.scheduleFields?.length && !schedule?.sourceRanges?.some(range =>
-    range.start <= start && end <= range.end
-  )) return;
-  const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
-  const scheduleEvidence = target.evidence ?? (target.evidence = []);
-  if (scheduleEvidence.some((candidate) =>
-    candidate.rule === evidence.rule &&
-    candidate.spans.some((span) => span.start === start && span.end === end)
-  )) return;
-  const canonicalEvidence: CanonicalEvidence = {
-    rule: evidence.rule,
-    spans: [{ start, end, text: state.input.slice(start, end) }]
+/** One projection owns the membership set. Preserve the first proof for
+ * an exact rule and span, including any already present in the clause. */
+function scheduleEvidenceWriter(state: ParserState, tokens: Token[], schedule?: HpsgScheduleFeature) {
+  let contains: ReturnType<typeof containingRanges> | undefined;
+  let seen: Set<string> | undefined;
+  return (evidence: HpsgSign["evidence"][number]) => {
+    // The extrema of a guard proof are actual consumed tokens, even for
+    // discontinuous support. A partial token view can omit either endpoint.
+    if (!evidence.scheduleFields?.length && !schedule?.sourceRanges?.length) return;
+    const range = guardEvidenceBounds(evidence);
+    const first = range && findTokenByIndex(tokens, range.first);
+    const last = range && findTokenByIndex(tokens, range.last);
+    let start: number, end: number;
+    if (first && last) {
+      start = first.sourceStart;
+      end = last.sourceEnd;
+    } else {
+      const owned = evidence.tokenIndices
+        .map((tokenIndex) => findTokenByIndex(tokens, tokenIndex))
+        .filter((token): token is Token => token !== undefined);
+      if (!owned.length) return;
+      start = Math.min(...owned.map((token) => token.sourceStart));
+      end = Math.max(...owned.map((token) => token.sourceEnd));
+    }
+    if (!evidence.scheduleFields?.length &&
+        !(contains ??= containingRanges(schedule!.sourceRanges!))(start, end)) return;
+    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
+    const scheduleEvidence = target.evidence ?? (target.evidence = []);
+    if (!seen) {
+      seen = new Set();
+      for (const item of scheduleEvidence) for (const span of item.spans)
+        seen.add(span.start + "/" + span.end + "/" + item.rule);
+    }
+    const key = start + "/" + end + "/" + evidence.rule;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const canonicalEvidence: CanonicalEvidence = {
+      rule: evidence.rule,
+      spans: [{ start, end, text: state.input.slice(start, end) }]
+    };
+    if (evidence.scheduleFields?.length) {
+      canonicalEvidence.scheduleFields = [...evidence.scheduleFields];
+    }
+    scheduleEvidence.push(canonicalEvidence);
   };
-  if (evidence.scheduleFields?.length) {
-    canonicalEvidence.scheduleFields = [...evidence.scheduleFields];
-  }
-  scheduleEvidence.push(canonicalEvidence);
 }
 
 function cloneClinicalQuantity(value: HpsgClinicalQuantityFeature): HpsgClinicalQuantityFeature {
@@ -477,26 +493,60 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
       // A joint reason occupies one position even inside a disjunction.
       // Its own child requests must be covered in source order.
       if ("operator" in reason) {
+        if (reason.operator === "not") {
+          const operand = reason.operands[0], span = operand.span;
+          // The actual negated daughter owns the whole reason. Its
+          // complement must end at the same bound and follow the negator.
+          if ((daughter.relation === AdviceRelation.If || daughter.relation === AdviceRelation.When) &&
+              form.kind === "negation" && span && span.start > request.range.start && span.end === request.range.end)
+            (state.prnReasonPredicates ??= new Map()).set(request,
+              { ...reason, span: request.range, text: request.text });
+          continue;
+        }
         const conjuncts = prnReading.reasons?.[i]?.conjuncts;
         if (reason.operator !== "all" || !conjuncts || reason.operands.length !== conjuncts.length ||
             form.kind !== "coordination" || form.operator !== "all" || form.parts.length !== conjuncts.length ||
             daughter.relation !== AdviceRelation.If && daughter.relation !== AdviceRelation.When) continue;
-        let finite = false;
+        let finite = false, operands = reason.operands;
         for (let j = 0; j < conjuncts.length; j++) {
           const leaf = reason.operands[j], range = conjuncts[j].range, member = form.parts[j];
-          if (!range || !("role" in leaf) || !leaf.coding?.code || leaf.measurement || leaf.quantity ||
+          if (!range) { finite = false; break; }
+          if ("operator" in leaf && leaf.operator === "not" && member.kind === "negation") {
+            const span = leaf.operands[0].span;
+            if (!span || span.start <= range.start || span.end !== range.end) { finite = false; break; }
+            // Each negation keeps its own complete source extent.
+            // Its finding code remains inside the negative operand.
+            if (operands === reason.operands) operands = operands.slice();
+            operands[j] = { ...leaf, span: range, text: conjuncts[j].text };
+            finite = true;
+            continue;
+          }
+          if (!("role" in leaf) || leaf.measurement || leaf.quantity ||
               !leaf.span || leaf.span.start !== range.start || leaf.span.end !== range.end ||
-              member.kind !== "predicate" || !member.instruction) { finite = false; break; }
-          if (leaf.aspect || member.instruction.bareNominal === false) finite = true;
+              member.kind !== "predicate" || !member.instruction && !member.finiteWording) { finite = false; break; }
+          if (leaf.aspect || member.finiteWording || member.instruction?.bareNominal === false) finite = true;
         }
         if (finite) (state.prnReasonConjunctions ??= new Map()).set(request, { members: conjuncts,
-          predicate: { ...reason, operator: "all", span: request.range, text: request.text } });
+          predicate: { ...reason, operator: "all", operands, span: request.range, text: request.text } });
         continue;
       }
-      if (daughter.relation !== AdviceRelation.If || !reason.coding?.code || !reason.span || reason.measurement ||
-          reason.quantity || reason.span.start !== request.range.start || reason.span.end !== request.range.end ||
-          form.kind !== "predicate" || !form.instruction || (!reason.aspect && form.instruction.bareNominal !== false)) continue;
+      if (daughter.relation !== AdviceRelation.If && daughter.relation !== AdviceRelation.When ||
+          !reason.span || reason.measurement || reason.quantity ||
+          reason.span.start !== request.range.start || reason.span.end !== request.range.end ||
+          form.kind !== "predicate") continue;
+      // A count can close an IF state without a registered finding.
+      // Keep the exact clause of this operand without coding its subject.
+      const authored = prnReading.reasons?.[i]?.observed && !form.instruction && form.value.kind === "state" && form.value.expected &&
+        reason.text === request.text && !request.isProbe;
+      if (!authored && !form.finiteWording && (!form.instruction ||
+          !reason.aspect && form.instruction.bareNominal !== false)) continue;
       (state.prnReasonPredicates ??= new Map()).set(request, reason);
+      // A WHEN reading may retain its full typed state while its complete
+      // PRN atom selects an unqualified nominal finding. This is source
+      // ownership from that same daughter, not a rendering inference.
+      if (daughter.relation === AdviceRelation.When && !reason.aspect &&
+          form.value.kind === "state" && form.value.expected && prnReading.reasons?.[i]?.nominalState)
+        (state.prnNominalReasonRequests ??= new Set()).add(request);
     }
   }
   if (prn.reasonText !== undefined) {
@@ -547,41 +597,112 @@ function projectScopedOpaqueInstruction(
   return instruction;
 }
 
-function projectInstructionsToState(
-  instructions: readonly NonNullable<HpsgSign["synsem"]["valence"]["instructions"]>[number][],
-  state: ParserState, synsem: HpsgSign["synsem"]
-): void {
-  const existing = state.additionalInstructions.slice();
-  for (const instruction of instructions) {
-    if (
-      !existing.some((candidate) =>
-        candidate.text === instruction.text &&
-        candidate.coding?.code === instruction.coding?.code &&
-        sameInstructionSourceOccurrence(candidate, instruction)
-      )
-    ) {
-      const selected = projectScopedOpaqueInstruction(instruction, synsem);
-      const projected: CanonicalAdditionalInstructionExpr = {
-        text: instruction.text,
-        i18n: selected.i18n ? { ...selected.i18n } : undefined,
-        coding: instruction.coding,
-        // Emitted shells receive occurrence IDs after clause projection.
-        frames: instruction.frames?.map(frame => preserveSelectedActionOrigin(frame, { ...frame })),
-        attachment: instruction.attachment,
-        evidence: instruction.evidence,
-        ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {}),
-        ...(instruction.textualMaximum ? { textualMaximum: instruction.textualMaximum } : {})
-      };
-      const sourceStart = instructionSourceStart(projected);
-      const following = sourceStart === undefined ? -1 : existing.findIndex((candidate) => {
-        const candidateStart = instructionSourceStart(candidate);
-        return candidateStart !== undefined && candidateStart > sourceStart;
-      });
-      if (following === -1) existing.push(projected);
-      else existing.splice(following, 0, projected);
+/** Maximum end among earlier rows whose start precedes a given end.
+ * The immutable start order supplies the leaves, only retained occurrences
+ * are published. A missing span intersects every other row. */
+function occupiedSpans(starts: number[]) {
+  const n = starts.length;
+  const ends: number[] = [];
+  function lowerBound(value: number) {
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (starts[mid] < value) lo = mid + 1;
+      else hi = mid;
+    }
+    return n + lo;
+  }
+  return {
+    add(start: number, end: number) {
+      for (let i = lowerBound(start); i; i = Math.floor(i / 2)) {
+        if (ends[i] >= end) break;
+        ends[i] = end;
+      }
+    },
+    overlaps(start: number, end: number) {
+      let lo = n, hi = lowerBound(end);
+      while (lo < hi) {
+        if (lo % 2 && ends[lo++] > start) return true;
+        if (hi % 2 && ends[--hi] > start) return true;
+        lo /= 2;
+        hi /= 2;
+      }
+      return false;
+    }
+  };
+}
+
+/** The pair test in sameInstructionSourceOccurrence is not transitive.
+ * Preserve original offer order and never let a rejected row suppress a
+ * later one. Two framed readings compare the entire ordered span vector.
+ * All other comparisons use the single lexical interval, when present. */
+function newInstructions<T extends CanonicalAdditionalInstructionExpr>(
+  rows: readonly T[], existing: readonly CanonicalAdditionalInstructionExpr[]
+): T[] {
+  const groups = new Map<string | undefined, Map<string | undefined, number[]>>();
+  const at = (i: number) => i < existing.length ? existing[i] : rows[i - existing.length];
+  for (let i = 0; i < existing.length + rows.length; i++) {
+    const row = at(i), code = row.coding?.code;
+    let byCode = groups.get(row.text);
+    if (!byCode) groups.set(row.text, byCode = new Map());
+    let group = byCode.get(code);
+    if (!group) byCode.set(code, group = []);
+    group.push(i);
+  }
+  const rejected = new Set<number>();
+  for (const byCode of groups.values()) for (const group of byCode.values()) {
+    if (group.length < 2 || group[group.length - 1] < existing.length) continue;
+    const spans = group.map(i => instructionOccurrenceSpan(at(i)));
+    const starts = spans.map(span => span?.start ?? -Infinity).sort((a, b) => a - b);
+    const all = occupiedSpans(starts), unframed = occupiedSpans(starts);
+    const framed = new Set<string>();
+    for (let j = 0; j < group.length; j++) {
+      const i = group[j], frames = at(i).frames;
+      const start = spans[j]?.start ?? -Infinity, end = spans[j]?.end ?? Infinity;
+      const key = frames?.length ? frames.map(f => f.span.start + "/" + f.span.end).join(",") : undefined;
+      if (i >= existing.length && (key === undefined ? all.overlaps(start, end) :
+          framed.has(key) || unframed.overlaps(start, end))) {
+        rejected.add(i - existing.length);
+        continue;
+      }
+      all.add(start, end);
+      if (key === undefined) unframed.add(start, end);
+      else framed.add(key);
     }
   }
-  state.additionalInstructions = existing;
+  return rows.filter((_, i) => !rejected.has(i));
+}
+
+function projectInstructionsToState(
+  instructions: readonly CanonicalAdditionalInstructionExpr[],
+  state: ParserState, synsem: HpsgSign["synsem"]
+): void {
+  // Insertion before the first strictly later row keeps original ties.
+  // A row with no source was appended at its then-current right boundary.
+  let boundary = -Infinity;
+  const ordered = state.additionalInstructions.map((row, index) => {
+    boundary = Math.max(boundary, instructionSourceStart(row) ?? boundary);
+    return { row, index, start: boundary };
+  });
+  for (const instruction of instructions) {
+    const selected = projectScopedOpaqueInstruction(instruction, synsem);
+    const projected: CanonicalAdditionalInstructionExpr = {
+      text: instruction.text,
+      i18n: selected.i18n ? { ...selected.i18n } : undefined,
+      coding: instruction.coding,
+      // Emitted shells receive occurrence IDs after clause projection.
+      frames: instruction.frames?.map(frame => preserveSelectedActionOrigin(frame, { ...frame })),
+      attachment: instruction.attachment,
+      evidence: instruction.evidence,
+      ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {}),
+      ...(instruction.textualMaximum ? { textualMaximum: instruction.textualMaximum } : {})
+    };
+    const start = instructionSourceStart(projected) ?? boundary;
+    boundary = Math.max(boundary, start);
+    ordered.push({ row: projected, index: ordered.length, start });
+  }
+  ordered.sort((a, b) => a.start - b.start || a.index - b.index);
+  state.additionalInstructions = ordered.map(item => item.row);
 }
 
 function projectScopedAdministrationsToState(sign: HpsgSign, state: ParserState): void {
@@ -739,11 +860,22 @@ export function projectHpsgSignToState(
   const selectedActions = selectedInstructionActions(sign.synsem);
   if (selectedActions.length) {
     const selected = state.selectedInstructionActions ??= [];
-    for (const action of selectedActions) {
-      if (selected.indexOf(action) >= 0) continue;
-      const sameHead = selected.findIndex(prior => selectedActionOrigin(prior) === selectedActionOrigin(action));
-      if (sameHead >= 0) selected[sameHead] = mergeSelectedActionReadings(selected[sameHead], action)!;
-      else selected.push(action);
+    if (!selected.length && selectedActions.length === 1) selected.push(selectedActions[0]);
+    else {
+      // Keep the first position of each actual head. Its readings are
+      // still composed in selection order, never by equal surface text.
+      const positions = new Map<AdviceFrame, number>();
+      for (let i = 0; i < selected.length; i++) {
+        const origin = selectedActionOrigin(selected[i]);
+        if (!positions.has(origin)) positions.set(origin, i);
+      }
+      for (const action of selectedActions) {
+        const origin = selectedActionOrigin(action), index = positions.get(origin);
+        if (index === undefined) {
+          positions.set(origin, selected.length);
+          selected.push(action);
+        } else selected[index] = mergeSelectedActionReadings(selected[index], action)!;
+      }
     }
   }
   state.selectedInstructionRelations = sign.synsem.cont.instructionRelations;
@@ -757,11 +889,12 @@ export function projectHpsgSignToState(
   const instructions = unresolvedDivision
     ? selectedInstructions?.concat(unresolvedDivision) ?? [unresolvedDivision] : selectedInstructions;
   if (instructions?.length) {
-    projectInstructionsToState(instructions, state, sign.synsem);
+    projectInstructionsToState(newInstructions(instructions, state.additionalInstructions), state, sign.synsem);
   }
 
   // The selected unheaded Amount has no action graph to carry a
   // directional Clock. Project the same daughter as a local qualifier.
+  const qualifiers: CanonicalAdditionalInstructionExpr[] = [];
   if (sign.synsem.head.dose && !selectedActions.length) for (const clock of state.temporalValence?.clocks ?? []) {
     if (clock.owner || clock.selectedScope !== "procedure" ||
         clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) continue;
@@ -769,10 +902,12 @@ export function projectHpsgSignToState(
     const text = state.input.slice(start, end);
     const i18n = composeLocalizedRecords([getAdviceRelationRealizations(clock.relation)],
       ([relation], locale) => joinLocalizedTokens(locale, [relation, clock.values[0]]));
-    projectInstructionsToState([{ text, i18n, attachment: "administration", frames: [],
+    qualifiers.push({ text, i18n, attachment: "administration", frames: [],
       evidence: [{ rule: "hpsg.lex.schedule.relativeClock", lexicalCategory: "instruction",
-        spans: [{ start, end, text }] }] }], state, sign.synsem);
+        spans: [{ start, end, text }] }] });
   }
+  if (qualifiers.length)
+    projectInstructionsToState(newInstructions(qualifiers, state.additionalInstructions), state, sign.synsem);
   const patientInstruction = sign.synsem.valence.patientInstruction;
   if (patientInstruction?.text) {
     state.patientInstruction = state.patientInstruction
@@ -843,6 +978,11 @@ export function projectHpsgSignToState(
   } else if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);
     const temporal = sign.synsem.valence.temporal;
+    if (temporal?.recurrenceRanges?.length === 1 && schedule.frequency !== undefined &&
+        schedule.period === 1 && schedule.periodUnit === "d" &&
+        schedule.frequencyMax === undefined && schedule.periodMax === undefined && schedule.timingCode !== undefined &&
+        schedule.timingCode === timingCodeForDailyFrequency(schedule.frequency))
+      state.primaryClause.schedule!.cadenceCodeDerived = true;
     if (temporal?.recurrenceRanges?.length === 2 && conflictingDailyCadence(schedule.timingCode, schedule)) {
       const [start, end] = temporal.recurrenceRanges;
       state.primaryClause.schedule!.independentCadenceConflict = schedule.timingCode;
@@ -935,13 +1075,24 @@ export function projectHpsgSignToState(
     }
   }
 
+  const writeSchedule = schedule?.attachmentClass === "procedure" ? undefined :
+    scheduleEvidenceWriter(provisional ?? state, tokens, schedule);
+  const locative = site?.locativeGovernor, siteRange = site?.range;
+  let selectedSiteLead: number | undefined;
+  const connectorStarts = locative && siteRange ? new Set<number>() : undefined;
   for (const evidence of sign.evidence) {
-    if (!evidence.tokenIndices.length) {
-      continue;
+    const range = guardEvidenceBounds(evidence);
+    if (range ? range.last < range.first : !evidence.tokenIndices.length) continue;
+    writeSchedule?.(evidence);
+    const startIndex = range ? range.first : Math.min(...evidence.tokenIndices);
+    const endIndex = range ? range.last : Math.max(...evidence.tokenIndices);
+    if (evidence.lexicalCategory === "connector") connectorStarts?.add(startIndex);
+    if (selectedSiteLead === undefined && locative && siteRange && evidence.lexicalCategory === "site") {
+      const lead = findTokenByIndex(tokens, startIndex), end = findTokenByIndex(tokens, endIndex);
+      // A fused anatomical daughter retains its actual authored governor.
+      if (lead && end?.sourceEnd === siteRange.end && lead.sourceEnd <= siteRange.start &&
+          resolveActionRelationSurface(normalizeTokenLower(lead)) === locative) selectedSiteLead = startIndex;
     }
-    if (schedule?.attachmentClass !== "procedure") appendScheduleEvidence(provisional ?? state, evidence, tokens, schedule);
-    const startIndex = Math.min(...evidence.tokenIndices);
-    const endIndex = Math.max(...evidence.tokenIndices);
     deps.recordEvidence(
       state,
       evidence.rule,
@@ -960,19 +1111,41 @@ export function projectHpsgSignToState(
       });
     }
   }
+  if (selectedSiteLead !== undefined && !connectorStarts?.has(selectedSiteLead))
+    deps.recordEvidence(state, "hpsg.lex.site.governor", selectedSiteLead, selectedSiteLead, undefined, "connector");
   // Coded executable Timing cannot carry provisional times. Keep each
   // original timing span with its selected evidence in the review text.
-  if (provisional) for (const range of schedule?.sourceRanges ?? []) {
-    if (schedule?.unresolvedCalendar && schedule.unresolvedCalendar.start === range.start &&
-        schedule.unresolvedCalendar.end === range.end) continue;
-    // The selected earlier Clock remains in provisional evidence. Only
-    // the local reference was authored on this unmeasured continuation.
-    if (dose?.unresolvedAmount === "missing-unit" && sign.tokens.length &&
-        range.end <= sign.tokens[0].sourceStart) continue;
-    const text = state.input.slice(range.start, range.end);
-    const evidence = state.primaryClause.provisionalSchedule?.evidence?.filter(item =>
-      item.spans.some(span => range.start <= span.start && span.end <= range.end));
-    projectInstructionsToState([{ text, attachment: "administration", evidence }], state, sign.synsem);
+  if (provisional && schedule?.sourceRanges?.length) {
+    const ranges: TextRange[] = [];
+    for (const range of schedule.sourceRanges) {
+      if (schedule.unresolvedCalendar && schedule.unresolvedCalendar.start === range.start &&
+          schedule.unresolvedCalendar.end === range.end) continue;
+      // The earlier Clock remains in provisional evidence. Only the local
+      // reference was authored on this unmeasured continuation.
+      if (dose?.unresolvedAmount === "missing-unit" && sign.tokens.length &&
+          range.end <= sign.tokens[0].sourceStart) continue;
+      ranges.push(range);
+    }
+    const evidence = state.primaryClause.provisionalSchedule?.evidence;
+    // Schedule evidence carries no lexical instruction category. Its
+    // membership cannot separate otherwise equal provisional text rows.
+    const pending = ranges.map(range => ({ range, text: state.input.slice(range.start, range.end),
+      attachment: "administration" as const, evidence: evidence && new Array<CanonicalEvidence>() }));
+    const rows = newInstructions(pending, state.primaryClause.additionalInstructions ?? []);
+    if (evidence?.length && rows.length) {
+      const owners = containingRanges(rows.map(row => row.range));
+      const last = new Map<number, number>();
+      // Visit in proof order. A row gets a proof only once even if several
+      // of its spans lie inside the same authored range.
+      for (let i = 0; i < evidence.length; i++) {
+        const item = evidence[i];
+        for (const span of item.spans) owners(span.start, span.end, index => {
+          if (last.get(index) !== i) rows[index].evidence!.push(item);
+          last.set(index, i);
+        });
+      }
+    }
+    if (rows.length) projectInstructionsToState(rows, state, sign.synsem);
   }
 }
 
