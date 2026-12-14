@@ -5,6 +5,8 @@ import { arrayIncludes } from "./utils/array";
 
 interface SymptomSource {
   names: string[];
+  /** Declared predicates remain parser aliases but do not fill a noun slot. */
+  conditionAliases?: readonly string[];
   definition: SymptomDefinition;
 }
 
@@ -40,6 +42,25 @@ function cloneDefinition(definition: SymptomDefinition): SymptomDefinition {
   };
 }
 
+/** The lexical declaration, rather than a surface grammar guess, separates
+ * proposition-only names from labels that also serve as ordinary nouns. */
+export function conditionOnlySymptomKeys(
+  definition: SymptomDefinition, conditionAliases: readonly string[] = []
+): Set<string> {
+  const keys = new Set<string>(conditionAliases.map(normalizeSymptomKey));
+  for (const locale in definition.conditionI18n ?? {}) {
+    const label = definition.conditionI18n?.[locale];
+    if (label) keys.add(normalizeSymptomKey(label));
+  }
+  const nominal = definition.text ?? definition.coding?.display;
+  if (nominal) keys.delete(normalizeSymptomKey(nominal));
+  for (const locale in definition.i18n ?? {}) {
+    const label = definition.i18n?.[locale];
+    if (label) keys.delete(normalizeSymptomKey(label));
+  }
+  return keys;
+}
+
 // A condition proposition can identify a symptom during parsing, but it
 // cannot be inserted as the noun phrase after a PRN preposition.
 export const DEFAULT_NOMINAL_SYMPTOMS: Record<string, SymptomDefinition> = {};
@@ -65,23 +86,17 @@ export const DEFAULT_SYMPTOM_ENTRIES: SymptomDictionaryEntry[] =
         pushTerm(symptom.definition.i18n?.[locale]);
       }
     }
-    const nominalLabels = new Set<string>([normalizeSymptomKey(canonicalTerm ?? "")]);
-    for (const locale in symptom.definition.i18n ?? {}) {
-      const label = symptom.definition.i18n?.[locale];
-      if (label) nominalLabels.add(normalizeSymptomKey(label));
-    }
-    const propositions = new Set<string>();
-    for (const locale in symptom.definition.conditionI18n ?? {}) {
-      const label = symptom.definition.conditionI18n?.[locale];
-      if (label) propositions.add(normalizeSymptomKey(label));
-    }
-    for (const key of seen) if (!propositions.has(key) || nominalLabels.has(key))
+    const propositions = conditionOnlySymptomKeys(symptom.definition, symptom.conditionAliases);
+    propositions.delete(normalizeSymptomKey(canonicalTerm ?? ""));
+    for (const key of seen) if (!propositions.has(key))
       DEFAULT_NOMINAL_SYMPTOMS[key] = symptom.definition;
     for (const locale in symptom.definition.conditionI18n ?? {}) {
       if (Object.prototype.hasOwnProperty.call(symptom.definition.conditionI18n, locale)) {
         pushTerm(symptom.definition.conditionI18n?.[locale]);
       }
     }
+
+    for (const alias of symptom.conditionAliases ?? []) pushTerm(alias);
 
     return {
       canonical: normalizeSymptomKey(canonicalTerm ?? ""),

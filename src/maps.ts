@@ -239,7 +239,11 @@ export function routeDisplayForFormat(
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   const coding = routeCodingForDisplay(route.coding, locale);
   const selectedWording = translated ?? routeCodingTranslation(coding, locale);
-  const labelCode = routeWordingCode(coding, translated, code, locale);
+  // An uncoded route can still name a registered technique. Classify its
+  // wording before a generic translation; this never adds Coding to the order.
+  const textCode = !code && !coding && route.text?.trim()
+    ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(route.text)]?.code : undefined;
+  const labelCode = routeWordingCode(coding, translated, code, locale) ?? textCode;
   if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
   if (!code && labelCode) {
     const specific = routePrimitiveQualification(route.text, route._text, labelCode, route.coding, locale);

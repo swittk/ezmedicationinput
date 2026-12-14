@@ -34,7 +34,7 @@ import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import { instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
+  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence
 } from "./types";
 
 type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
@@ -580,6 +580,19 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
     untranslatedWording(role, locale, "concept", undefined, undefined, standard);
 }
 
+/** A separate reason does not inherit the language of unrelated directions.
+ * Only its selected PRN source occurrence can borrow the graph's locale. */
+function prnReasonSourceLocale(reason: CanonicalPrnReasonExpr, a: CanonicalAdministration): string | undefined {
+  const syntax = a.syntax, graph = syntax?.instructionGraph;
+  const range = graph && instructionSourceRange(graph, reason.text);
+  if (!range || !syntax) return undefined;
+  const covers = (entry: CanonicalEvidence) =>
+    entry.spans.some(span => span.start <= range.start && range.end <= span.end);
+  return syntax.prn?.evidence?.some(covers) ||
+    syntax.evidence.some(entry => entry.lexicalCategory === "prn" && covers(entry))
+    ? graph?.sourceLocale : undefined;
+}
+
 function untranslatedPrnReason(
   reason: CanonicalPrnReasonExpr, raw: Wording | undefined, locale: string, sourceLocale?: string
 ): boolean {
@@ -688,11 +701,11 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (reasons?.length) {
     for (let i = 0; i < reasons.length; i++) {
       const reason = reasons[i];
-      if (untranslatedPrnReason(reason, rawReasons?.[i], locale, sourceLocale)) return true;
+      if (untranslatedPrnReason(reason, rawReasons?.[i], locale, prnReasonSourceLocale(reason, a))) return true;
     }
   } else if (syntax?.prn?.reason) {
     const reason = syntax.prn.reason;
-    if (untranslatedPrnReason(reason, rawReasons?.[0], locale, sourceLocale)) return true;
+    if (untranslatedPrnReason(reason, rawReasons?.[0], locale, prnReasonSourceLocale(reason, a))) return true;
   }
 
   let graphOwnsAdviceWording: ReturnType<typeof createInstructionGraphAdviceWordingChecker> | undefined;

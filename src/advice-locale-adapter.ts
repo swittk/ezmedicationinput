@@ -455,6 +455,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   locale: "th",
   medicationConditions: {
     ...STOCK_MEDICATION_CONDITIONS, activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u,
+    absentStateName: text => /^(?:(?:เฉพาะเมื่อ|เมื่อ|หาก|ถ้า)\s*)?ไม่มี\s*(.+?)[.。]?$/u.exec(text)?.[1],
     qualifiesFindingWording(text, finding) {
       const phrase = text.trim(), nominal = finding.trim();
       return Boolean(nominal && phrase !== nominal && phrase.includes(nominal));

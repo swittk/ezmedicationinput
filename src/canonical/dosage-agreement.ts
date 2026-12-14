@@ -387,7 +387,6 @@ function sameSelectedStateWording(
         !secondCodes.every(y => firstCodes.some(x => matches(x, y))))
       return !!state && uncertain(state, path, a, b, "uncompared-modifier");
   }
-  if (!state && !a.wording && !b.wording) return true;
   // A generic display need not repeat a qualifier from the observation.
   // Require agreement on that independent text as well as the selected label.
   if (a.text !== b.text && (a.wording && a.text && a.text !== a.name && a.text !== a.wording.text ||

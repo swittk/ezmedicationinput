@@ -4830,3 +4830,175 @@ describe("C40 registered whole-finding wording", () => {
     } finally { registerAdviceLocaleAdapter(original); }
   });
 });
+
+import * as C41 from "../src/index";
+import { buildInstructionGraphExtension as c41GraphExtension } from "../src/instruction-graph-fhir";
+
+describe("C41 condition and independent wording owners", () => {
+  const day = C41.FhirPeriodUnit.Day;
+  const daily = { repeat: { frequency: 1, period: 1, periodUnit: day, timeOfDay: ["08:00:00"] } };
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: daily };
+  const fresh41 = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query41 = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 1 };
+  const label41 = (input: Parameters<typeof C41.formatSig>[0], locale: string) =>
+    C41.formatSig(input, "long", { locale, realizationMode: "normalized" });
+  function inputs41(component: C41.FhirR6Dosage) {
+    const wire = { step: [{ component: [component] }] };
+    const native = C41.importCanonicalCourse(fresh41(wire));
+    const projected = C41.projectCanonicalCourse(native);
+    return [native, fresh41(projected.fhir), fresh41(projected.fhirNext)];
+  }
+  function state41(text: string, expected = true, name = "dizziness", code = "404640003") {
+    return { ...tablet, condition: [{
+      code: { coding: [{ system: "http://hl7.org/fhir/CodeSystem/dosage-condition-code", code: "problem-presents" }] },
+      details: { text: name, coding: [{ system: "http://snomed.info/sct", code }] },
+      operation: "eq" as const, valueBoolean: expected, text
+    }] };
+  }
+  function trace41(id: string, input: Parameters<typeof C41.formatSig>[0]) {
+    const member = C41.importCanonicalCourse(input).stages[0].administrations[0];
+    const en = label41(input, "en"), th = label41(input, "th");
+    console.info("C41", JSON.stringify({ id, en, th, predicate: member.predicate, route: member.route,
+      reasons: member.syntax?.prn, amounts: member.amounts, limits: member.limits, safety: member.safety }));
+    return { member, en, th };
+  }
+
+  it("I01 distinguishes fresh state posture text without a separate wording object", () => {
+    const order = (text: string) => ({ step: [{ component: [state41(text)] }] });
+    const standing = order("dizziness while standing"), seated = order("dizziness while seated");
+    for (const wire of [standing, seated]) {
+      const predicate = C41.importCanonicalCourse(wire).stages[0].administrations[0].predicate;
+      expect(predicate).toMatchObject({ kind: "state", name: "dizziness",
+        finding: { system: "http://snomed.info/sct", code: "404640003" } });
+      expect(predicate && "wording" in predicate ? predicate.wording : undefined).toBeUndefined();
+    }
+    for (const [left, right] of [[standing, seated], [seated, standing]]) {
+      const result = C41.combineMultilingualDosages({ en: left, th: right });
+      console.info("C41-I01", JSON.stringify(result));
+      expect(result.ok).toBe(false);
+      expect(C41.compareDosages(left, right).status).toBe("indeterminate");
+    }
+  });
+
+  it.each(["dizziness while standing", "เวียนศีรษะ"])("I01 preserves identical or registered translated state wording: %s", text => {
+    const left = { step: [{ component: [state41(text === "เวียนศีรษะ" ? "dizziness" : text)] }] };
+    const right = { step: [{ component: [state41(text)] }] };
+    expect(C41.combineMultilingualDosages({ en: left, th: right }).ok).toBe(true);
+  });
+
+  it.each([
+    ["ไม่มีอาการปวด", false],
+    ["ไม่มีอาการปวดรุนแรง", false],
+    ["มีอาการปวดรุนแรง", true]
+  ] as const)("I05 preserves Thai finding polarity once: %s", (text, expected) => {
+    for (const input of inputs41(state41(text, expected, "pain", "22253000"))) {
+      const { member, en, th } = trace41("I05-" + text, input);
+      expect(member.predicate).toMatchObject({ kind: "state", name: "pain", text, expected });
+      expect(th.split(text)).toHaveLength(2);
+      expect(th).not.toContain("ไม่ ไม่มี");
+      expect(en).not.toContain("not ไม่มี");
+      expect(C41.evaluateMedicationCondition(member.predicate!, { pain: true })).toBe(expected);
+      expect(C41.evaluateMedicationCondition(member.predicate!, { pain: false })).toBe(!expected);
+    }
+  });
+
+  function infusion41(): C41.FhirR6Dosage {
+    return { doseAndRate: [{
+      type: { text: "For the loading dose only",
+        _text: C41.withPrimitiveTranslation(undefined, "th", "เฉพาะขนาดยาเริ่มต้น") },
+      doseQuantity: { value: 100, unit: "mL" }, rateQuantity: { value: 25, unit: "mL/h" }
+    }], safety: { doseLimit: [{ scope: "administration", valueQuantity: { value: 200, unit: "mL" } }],
+      ifExceeded: "Call the clinic", _ifExceeded: C41.withPrimitiveTranslation(undefined, "th", "โทรติดต่อคลินิก") } };
+  }
+  it("M08 keeps component maximum and response outside the paired loading-dose label", () => {
+    for (const input of inputs41(infusion41())) {
+      const { member, en, th } = trace41("M08", input);
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 100, unit: "mL" });
+      expect(member.amounts?.[0].rate).toMatchObject({ value: 25, unit: "mL/h" });
+      for (const [text, role, response] of [[en, "For the loading dose only", "Call the clinic"],
+          [th, "เฉพาะขนาดยาเริ่มต้น", "โทรติดต่อคลินิก"]]) {
+        const close = text.indexOf(")", text.indexOf(role));
+        expect(close).toBeGreaterThan(text.indexOf("25 mL/h"));
+        expect(text.indexOf("200")).toBeGreaterThan(close);
+        expect(text.indexOf(response)).toBeGreaterThan(close);
+        expect(text.split(response)).toHaveLength(2);
+      }
+    }
+  });
+  it("M08 leaves the complete custom clause callback in charge of its return", () => {
+    const input = { step: [{ component: [infusion41()] }] };
+    expect(C41.formatSig(input, "long", { locale: "en", realizationMode: "normalized",
+      i18n: { formatLong: context => {
+        expect(context.defaultText).toContain("100");
+        expect(context.defaultText).toContain("25 mL/h");
+        expect(context.defaultText).toContain("200");
+        expect(context.formatDefault("long")).toContain("Call the clinic");
+        return "Clinic-selected complete infusion instructions.";
+      } } })).toBe("Clinic-selected complete infusion instructions.");
+  });
+
+  it.each([false, true])("M09 retains uncoded IV push qualification with complete translation=%s", complete => {
+    const translated = complete ? "ฉีดเข้าหลอดเลือดดำโดยตรง" : "เข้าหลอดเลือดดำ";
+    for (const input of inputs41({ ...tablet,
+      route: { text: "IV push", _text: C41.withPrimitiveTranslation(undefined, "th", translated) } })) {
+      const { member, en, th } = trace41("M09-" + complete, input);
+      expect(member.route?.text).toBe("IV push");
+      expect(member.route?.coding?.length ?? 0).toBe(0);
+      expect(en).toContain("IV push");
+      expect(th).toContain(complete ? translated : "IV push");
+      expect(C41.hasUntranslatedText(input, "th")).toBe(!complete);
+      expect(C41.nextDueDoses(input, query41)).toEqual(["2027-01-01T08:00:00+00:00"]);
+    }
+  });
+
+  it("M10 keeps the declared Thai predicate alias out of nominal suggestions", () => {
+    const nominal = C41.suggestSig("take 1 tablet as needed for เป็", { locale: "th", limit: 20 });
+    const conditional = C41.suggestSig("เมื่อเป็", { locale: "th", limit: 20 });
+    console.info("C41-M10", JSON.stringify({ nominal, conditional }));
+    expect(nominal).not.toContain("take 1 tablet as needed for เป็นไข้");
+    expect(conditional).toContain("เมื่อเป็นไข้");
+    expect(C41.suggestSig("take 1 tablet as needed for ไ", { locale: "th", limit: 20 }))
+      .toContain("take 1 tablet as needed for ไข้");
+  });
+
+  it.each(["key", "alias"] as const)("M12 keeps a configured proposition in its declared conditional vocabulary: %s", position => {
+    const proposition = "you have a migraine";
+    const options = { locale: "en", limit: 20, symptomMap: {
+      [position === "key" ? proposition : "migraine"]: { text: "migraine",
+        aliases: position === "alias" ? [proposition] : undefined, conditionI18n: { en: proposition } }
+    } };
+    const nominal = C41.suggestSig("take 1 tablet as needed for you", options);
+    console.info("C41-M12", JSON.stringify({ position, nominal }));
+    expect(nominal).not.toContain("take 1 tablet as needed for " + proposition);
+    expect(C41.suggestSig("take 1 tablet as needed for migr", options))
+      .toContain("take 1 tablet as needed for migraine");
+  });
+
+  it.each([false, true])("M11 uses the independent reason's own language evidence, translated=%s", translated => {
+    const reason = "ปวดบริเวณสายระบาย";
+    const graph: C41.CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "Call the clinic.",
+      actions: [{ force: C41.AdviceForce.Instruction,
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        args: [{ role: C41.AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }],
+        sourceText: "Call the clinic", span: { start: 0, end: 15 } }] };
+    for (const input of inputs41({ ...tablet, asNeeded: true, asNeededFor: [{ text: reason,
+      ...(translated ? { _text: C41.withPrimitiveTranslation(undefined, "en", "pain around the drain") } : {}) }],
+      extension: [c41GraphExtension(graph)!] })) {
+      const { en } = trace41("M11-" + translated, input);
+      expect(en).toContain(translated ? "pain around the drain" : reason);
+      expect(C41.hasUntranslatedText(input, "en")).toBe(!translated);
+    }
+  });
+
+  it("M11 accepts language metadata owned by the independent reason", () => {
+    const reason = { text: "drain discomfort", _text: { extension: [{
+      url: "http://hl7.org/fhir/StructureDefinition/language", valueCode: "en"
+    }] } };
+    for (const input of inputs41({ ...tablet, asNeeded: true, asNeededFor: [reason] })) {
+      trace41("M11-metadata", input);
+      expect(label41(input, "en")).toContain("drain discomfort");
+      expect(C41.hasUntranslatedText(input, "en")).toBe(false);
+    }
+  });
+});

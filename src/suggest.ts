@@ -27,7 +27,7 @@ import {
   ROUTE_TEXT,
   TIMING_ABBREVIATIONS,
 } from "./maps";
-import { DEFAULT_NOMINAL_SYMPTOMS, DEFAULT_SYMPTOM_DEFINITIONS } from "./symptom-terminology";
+import { DEFAULT_NOMINAL_SYMPTOMS, DEFAULT_SYMPTOM_DEFINITIONS, conditionOnlySymptomKeys, normalizeSymptomKey } from "./symptom-terminology";
 import { ParseOptions, RouteCode } from "./types";
 
 export interface SuggestSigOptions extends ParseOptions {
@@ -453,8 +453,8 @@ function buildPrnReasons(options: SuggestSigOptions | undefined, conditional = f
     return defaultPrnReasonsForLocale(locale, conditional);
   const reasons = new Set<string>();
   const adapter = getSuggestLocaleAdapter(locale);
-  const add = (reason: string | undefined) => {
-    if (!reason) return;
+  const add = (reason: string | undefined, excluded?: ReadonlySet<string>) => {
+    if (!reason || excluded?.has(normalizeSymptomKey(reason))) return;
     const normalized = normalizeSpacing(reason.toLowerCase());
     if (normalized && adapter.acceptsSurface(normalized)) reasons.add(normalized);
   };
@@ -466,10 +466,11 @@ function buildPrnReasons(options: SuggestSigOptions | undefined, conditional = f
     for (const surface in custom) {
       if (!Object.prototype.hasOwnProperty.call(custom, surface)) continue;
       const definition = custom[surface];
+      const propositions = conditional ? undefined : conditionOnlySymptomKeys(definition);
       if (conditional) add(localizedValue(definition.conditionI18n, wordingLocale));
-      add(localizedValue(definition.i18n, wordingLocale) ?? definition.text ?? surface);
-      add(surface);
-      for (const alias of definition.aliases ?? []) add(alias);
+      add(localizedValue(definition.i18n, wordingLocale) ?? definition.text ?? surface, propositions);
+      add(surface, propositions);
+      for (const alias of definition.aliases ?? []) add(alias, propositions);
     }
   }
   for (const reason of defaultPrnReasonsForLocale(locale, conditional)) reasons.add(reason);

@@ -1596,7 +1596,7 @@ function formatCanonicalBaseNative(
   sharedCountAlreadyDisplayed = false,
   sharedInstructions?: { alreadyRendered: boolean; rendered: boolean },
   primaryRateLabelled = false,
-  independentAdvice?: { patient?: string; additional?: string }
+  independentAdvice?: { patient?: string; additional?: string; safety?: string }
 ): string {
   // Member bounds and safety limits qualify the directions; they cannot
   // replace the only authored dose, manner and cadence.
@@ -1619,6 +1619,12 @@ function formatCanonicalBaseNative(
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;
   const sourceSafety = a.provenance?.data.safety ?? a.provenance?.retained?.safety;
   const ifExceeded = a.safety || sourceSafety ? safetyActionText(a.safety, sourceSafety, env.locale) : undefined;
+  // A component limit qualifies every amount in this administration.
+  // A label on one ordered pair cannot narrow that independent safety scope.
+  if (independentAdvice && (a.limits?.length || ifExceeded))
+    independentAdvice.safety = appendDoseLimits("", a.limits, style, env, undefined, ifExceeded);
+  const limits = independentAdvice ? undefined : a.limits;
+  const response = independentAdvice ? undefined : ifExceeded;
   if (authoredDirectionsOnly && !a.limits?.length && !ifExceeded &&
       !a.additionalInstructions?.length && !patient) {
     if (deferredDirections) deferredDirections.authoredPrimary = true;
@@ -1634,8 +1640,8 @@ function formatCanonicalBaseNative(
     const advice = a.additionalInstructions?.length || patient
       ? formatNativeCanonicalClause(clause, covered ? "long" : style, env.localization, options) : "";
     if (covered && advice.trim())
-      return appendDoseLimits(advice, a.limits, style, env, undefined, ifExceeded);
-    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, ifExceeded);
+      return appendDoseLimits(advice, limits, style, env, undefined, response);
+    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), limits, style, env, undefined, response);
   }
   if (source.provenance?.format !== "r6" && clause.sourceProjectionVerified !== false &&
       options?.realizationMode !== "normalized" && !a.predicate && !ifExceeded && a.text?.trim()) {
@@ -1798,8 +1804,8 @@ function formatCanonicalBaseNative(
     for (const event of events) if (!represented.has(event)) remaining.push(event);
     if (remaining.length) rendered = joinGeneratedClauses([rendered, words.calendarEvents(remaining)]);
   }
-  if (a.limits?.length || ifExceeded)
-    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, ifExceeded);
+  if (limits?.length || response)
+    rendered = appendDoseLimits(rendered, limits, style, env, undefined, response);
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.
@@ -2656,7 +2662,7 @@ function formatCourseStages(
             const { count: _count, countMax: _countMax, ...recurrence } = display.schedule.recurrence;
             display = { ...display, schedule: { ...display.schedule, recurrence } };
           }
-          const independentAdvice: { patient?: string; additional?: string } | undefined = sharedAmountLabel ? {} : undefined;
+          const independentAdvice: { patient?: string; additional?: string; safety?: string } | undefined = sharedAmountLabel ? {} : undefined;
           const recognized = formatCanonicalBaseNative(
             display,
             style,
@@ -2680,6 +2686,7 @@ function formatCourseStages(
           }
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
+          if (independentAdvice?.safety) body = joinGeneratedClauses([body, independentAdvice.safety]);
           if (independentAdvice?.additional) body = joinGeneratedClauses([body, independentAdvice.additional]);
           if (independentAdvice?.patient) body = joinGeneratedClauses([body, independentAdvice.patient]);
           const memberTiming = component.phaseStart || component.phaseEnd || origin || component.phasePredecessors?.length
