@@ -1,6 +1,6 @@
 import type { TextRange } from "../types";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
-import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
+import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
 
 type Term = object | number;
 const negativeZero: object = {};
@@ -106,7 +106,7 @@ export interface CompiledConstraintPlan {
   compose(left: HpsgActiveConstraint, right: HpsgActiveConstraint,
     start: number, split: number, end: number): HpsgActiveConstraint | undefined;
   readonly project?: (producer: object, active: HpsgActiveConstraint,
-    start: number, end: number) => HpsgActiveConstraint | undefined | null;
+    start: number, end: number, inputs?: HpsgDaughterProjectionInputs) => HpsgActiveConstraint | undefined | null;
 }
 
 export interface CompiledDaughterPlan {
@@ -250,8 +250,8 @@ export function compileDaughterPlan<TContext>(
       compose(left, right, start, split, end) {
         return constraint.compose(context, left, right, start, split, end);
       },
-      project: constraint.project && ((producer, active, start, end) =>
-        constraint.project!(context, producer, active, start, end)),
+      project: constraint.project && ((producer, active, start, end, inputs) =>
+        constraint.project!(context, producer, active, start, end, inputs)),
       constructedRoles: constraint.constructedRoles && (producer => constraint.constructedRoles!(context, producer))
     },
     equations: !declared ? [union ?? exhaustive] : union ? [...equations, union] : equations, ports, deductions,

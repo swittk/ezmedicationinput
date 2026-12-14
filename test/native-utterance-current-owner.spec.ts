@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import { selectedActionOccurrences } from "../src/hpsg/action-binding";
+import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 import type { UtteranceSourceCurrent } from "../src/hpsg/utterance";
@@ -171,13 +172,23 @@ describe("actual native current Site owner query", () => {
     for (let i = 0; i < f.arms.length; i++) {
       const arm = f.arms[i], body = source(arm.root);
       const nativeMother = required(utterance.combine(f.context, marker, arm.root), "native pending Utterance");
-      const active = required(receiver.compose(f.context, markerActive,
-        required(receiver.classify(f.context, arm.root, i + 2), "body active"),
+      const bodyActive = required(receiver.classify(f.context, arm.root, i + 2), "body active");
+      const bodyI = required(query.classify(body), "body interface");
+      const active = required(receiver.compose(f.context, markerActive, bodyActive,
         marker.span.start, arm.root.span.start, arm.root.span.end),
         "pure pending Utterance");
-      const pure = required(query.compose(receiver, active, markerI,
-        required(query.classify(body), "body interface"), marker.span.start, arm.root.span.start, arm.root.span.end),
-        "pending query interface");
+      const project = required(compileDaughterPlan(utterance, f.context).constraint?.project, "compiled own projection");
+      expect(project(receiver, active, marker.span.start, arm.root.span.end)).toBeNull();
+      expect(project(receiver, active, marker.span.start, arm.root.span.end,
+        { left: markerActive, right: bodyActive })).toBe(active);
+      expect(project(receiver, active, marker.span.start, arm.root.span.end,
+        { left: markerActive, right: bodyActive, leftCurrent: null })).toBeNull();
+      expect(project(receiver, active, marker.span.start, arm.root.span.end,
+        { left: markerActive, right: bodyActive, rightCurrent: null })).toBeNull();
+      expect(project(receiver, active, marker.span.start, arm.root.span.end,
+        { left: markerActive, right: bodyActive, leftCurrent: markerI, rightCurrent: bodyI })).toBeNull();
+      const pure = required(query.compose(receiver, active, markerI, bodyI,
+        marker.span.start, arm.root.span.start, arm.root.span.end), "pending query interface");
       const transferred = required(query.transfer(receiver, active, markerCurrent, body,
         marker.span.start, arm.root.span.start, arm.root.span.end), "pending selected transfer");
       const native = required(query.native(nativeMother), "native pending observation");

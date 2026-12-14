@@ -220,8 +220,14 @@ interface QueryDomainSlot {
   readonly parents: Set<() => void>;
   invalidate(edge?: ConstraintEdge): void;
 }
+type QueryObligation = "plain" | "required";
 interface QueryPartition {
   readonly node: ConstraintNode;
+  readonly identity: number;
+  queryReady: boolean;
+  sourceThrough: number;
+  readonly sourceFacts: Set<QueryJointFact>;
+  readonly sourceDomains: Set<QueryDomainSlot>;
   readonly rows: ConstraintQueryRow[];
   readonly keys: Map<string, ConstraintQueryRow>;
   readonly dependents: QueryEdgeState[];
@@ -256,6 +262,8 @@ interface QueryJointEdge {
   readonly pairs: Map<QueryJointFact, Map<QueryJointFact, QueryJointPair>>;
 }
 interface QueryJointFact {
+  readonly node: ConstraintNode;
+  readonly obligation?: QueryObligation;
   readonly rows: readonly ConstraintQueryRow[];
   readonly compatible: boolean;
   readonly waiters: Set<QueryPairState>;
@@ -289,7 +297,7 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     domainSnapshots: 0, domainPairs: 0, domainEdgeVisits: 0, domainArmVisits: 0, domainOutputPairs: 0 };
   const jointIds = new WeakMap<ConstraintQueryRow, number>();
   const jointFacts = new Map<string, QueryJointFact>();
-  let nextJointId = 0;
+  let nextJointId = 0, nextPartitionId = 0;
   const domains = new WeakMap<QueryJointFact, QueryDomainSlot>();
 
   function term(active: HpsgActiveConstraint, start: number, end: number) {
@@ -367,11 +375,29 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     left.dependents.push(state); right.dependents.push(state);
     schedule(state); stats.sourceEdges++;
   }
-  function ensure(node: ConstraintNode): QueryPartition {
+  function sourcePartition(node: ConstraintNode): QueryPartition {
     let partition = partitions.get(node);
     if (!partition) {
-      partitions.set(node, partition = { node, rows: [], keys: new Map(),
-        dependents: [], through: 0, get unresolved() { return this.unknown !== undefined; } });
+      partition = { node, identity: nextPartitionId++, queryReady: false,
+        sourceThrough: node.edges.length, sourceFacts: new Set(), sourceDomains: new Set(),
+        rows: [], keys: new Map(), dependents: [], through: 0,
+        get unresolved() { return this.unknown !== undefined; } };
+      partitions.set(node, partition);
+    }
+    return partition;
+  }
+  function advanceSource(partition: QueryPartition) {
+    for (; partition.sourceThrough < partition.node.edges.length; partition.sourceThrough++) {
+      const edge = partition.node.edges[partition.sourceThrough];
+      for (const fact of partition.sourceFacts) fact.invalidate(edge);
+      for (const slot of partition.sourceDomains) slot.invalidate(edge);
+    }
+  }
+  function ensure(node: ConstraintNode): QueryPartition {
+    const partition = sourcePartition(node);
+    advanceSource(partition);
+    if (!partition.queryReady) {
+      partition.queryReady = true;
       const choices = node.nativeChoices ?? (node.leaf ? [node.leaf] : undefined);
       if (choices) for (let i = 0; i < choices.length; i++) {
         const sign = choices[i];
@@ -397,6 +423,11 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
    * Retrying a changed child conjunction is owned by its exact paired record. */
   function newArmTuples(through: number[], rows: readonly ConstraintQueryRow[], edge: ConstraintEdge,
     visit: (left: ConstraintQueryRow[], right: ConstraintQueryRow[]) => boolean): boolean {
+    if (!rows.length) {
+      if (through.length) return false;
+      through.push(1);
+      return visit(edge.leftQuery ? [edge.leftQuery] : [], edge.rightQuery ? [edge.rightQuery] : []);
+    }
     const arms: ConstraintQueryArm[][] = [], before: number[] = [];
     let available = true;
     for (let i = 0; i < rows.length; i++) {
@@ -434,7 +465,30 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     }
     return false;
   }
-  function joint(rows: readonly ConstraintQueryRow[]): QueryJointFact {
+  function* nativeIndices(node: ConstraintNode): Iterable<number> {
+    const length = node.nativeChoices?.length ?? (node.leaf ? 1 : 0);
+    for (let i = 0; i < length; i++) yield i;
+  }
+  // This structural obligation is orthogonal to semantic query I. A seeded
+  // original incidence is required; an unseeded incidence uses a disjoint
+  // partition of its actual paired source supports. No native arm is deleted
+  // merely because the current semantic view is empty.
+  function childFacts(left: readonly ConstraintQueryRow[], right: readonly ConstraintQueryRow[],
+    edge: ConstraintEdge, obligation: QueryObligation | undefined,
+    visit: (left: QueryJointFact, right: QueryJointFact) => boolean): boolean {
+    const seeded = edge.leftQuery?.query.operation === query.operation ||
+      edge.rightQuery?.query.operation === query.operation;
+    if (!obligation || seeded) {
+      if (seeded && obligation === "plain") return false;
+      return visit(joint(left, edge.left), joint(right, edge.right));
+    }
+    if (obligation === "plain")
+      return visit(joint(left, edge.left, "plain"), joint(right, edge.right, "plain"));
+    return visit(joint(left, edge.left, "required"), joint(right, edge.right)) ||
+      visit(joint(left, edge.left, "plain"), joint(right, edge.right, "required"));
+  }
+  function joint(rows: readonly ConstraintQueryRow[], node = rows[0].node,
+    obligation?: QueryObligation): QueryJointFact {
     const ordered: { id: number; row: ConstraintQueryRow }[] = [];
     for (const value of rows) {
       let duplicate = false;
@@ -445,17 +499,18 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       ordered.push({ id, row: value });
     }
     ordered.sort((a, b) => a.id - b.id);
-    const key = ordered.map(value => value.id).join(",");
+    const partition = sourcePartition(node);
+    const key = partition.identity + ":" + (obligation ?? "all") + ":" + ordered.map(value => value.id).join(",");
     let fact = jointFacts.get(key);
     if (!fact) {
       const values = ordered.map(value => value.row);
       let compatible = true;
       for (let i = 0; i < values.length; i++) {
-        if (values[i].node !== values[0].node) compatible = false;
+        if (values[i].node !== node) compatible = false;
         for (let j = 0; j < i; j++)
           if (values[i].query === values[j].query) compatible = false;
       }
-      fact = { rows: values, compatible, waiters: new Set(), pending: new Set(), edges: new Map(),
+      fact = { node, obligation, rows: values, compatible, waiters: new Set(), pending: new Set(), edges: new Map(),
         readers: new Set(), snapshots: new Set(), invalidate: edge => invalidate(fact!, edge),
         valid: false, value: false };
       jointFacts.set(key, fact); stats.jointFacts++;
@@ -463,23 +518,29 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         for (const value of values) {
           (value.supportReaders ??= new Set()).add(fact.invalidate); stats.jointRows++;
         }
-        if (values.length > 1)
+        if (!values.length) {
+          partition.sourceFacts.add(fact);
+          for (const edge of node.edges) fact.pending.add(edge);
+        } else if (values.length > 1 || obligation) {
           for (const edge of values[0].arms.keys()) fact.pending.add(edge);
+        }
       }
     }
     if (fact.valid) return fact;
     const values = fact.rows;
     function possible(): boolean {
       if (!fact!.compatible) return false;
-      if (!values.length) return true;
-      const source = values[0].node;
-      // A published row has an actual native support or a previously checked
-      // original joint arm. Its own nonemptiness is already inductive.
-      if (values.length === 1) return values[0].native.size > 0 || values[0].arms.size > 0;
+      const source = fact!.node;
+      // An unrestricted published semantic row is already nonempty by
+      // induction. Structural plain/required support needs its actual edges.
+      if (values.length === 1 && !obligation)
+        return values[0].native.size > 0 || values[0].arms.size > 0;
       if (source.nativeChoices || source.leaf) {
-        for (const index of values[0].native.keys()) {
+        if (obligation === "required") return false;
+        const indices = values.length ? values[0].native.keys() : nativeIndices(source);
+        for (const index of indices) {
           let found = true;
-          for (let i = 1; i < values.length; i++) if (!values[i].native.has(index)) { found = false; break; }
+          for (let i = 0; i < values.length; i++) if (!values[i].native.has(index)) { found = false; break; }
           if (found) return true;
         }
         return false;
@@ -495,7 +556,8 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         }
         function possiblePair(pair: QueryJointPair): boolean {
           pair.left.readers.delete(pair.invalidate); pair.right.readers.delete(pair.invalidate);
-          const a = joint(pair.left.rows), b = joint(pair.right.rows);
+          const a = joint(pair.left.rows, pair.left.node, pair.left.obligation),
+            b = joint(pair.right.rows, pair.right.node, pair.right.obligation);
           if (!a.value) a.readers.add(pair.invalidate);
           if (!b.value) b.readers.add(pair.invalidate);
           return a.value && b.value;
@@ -506,16 +568,18 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
         }
         if (newArmTuples(state.through, values, edge, (left, right) => {
           stats.jointArms++; stats.jointArmVisits += values.length;
-          const a = joint(left), b = joint(right);
-          let rights = state!.pairs.get(a);
-          if (!rights) state!.pairs.set(a, rights = new Map());
-          let pair = rights.get(b);
-          if (pair) return false;
-          pair = { left: a, right: b, invalidate: () => {
-            state!.pending.add(pair!); fact!.invalidate(edge);
-          } };
-          rights.set(b, pair);
-          return possiblePair(pair);
+          return childFacts(left, right, edge, obligation, (a, b) => {
+            let rights = state!.pairs.get(a);
+            if (!rights) state!.pairs.set(a, rights = new Map());
+            let pair = rights.get(b);
+            if (pair) return false;
+            pair = { left: a, right: b, invalidate: () => {
+              if (fact!.value) return;
+              state!.pending.add(pair!); fact!.invalidate(edge);
+            } };
+            rights.set(b, pair);
+            return possiblePair(pair);
+          });
         })) return true;
       }
       return false;
@@ -531,8 +595,9 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     slot.dirty = true;
     for (const notify of slot.parents) notify();
   }
-  function domainSlot(rows: readonly ConstraintQueryRow[]): QueryDomainSlot {
-    const fact = joint(rows);
+  function domainSlot(rows: readonly ConstraintQueryRow[], node = rows[0].node,
+    obligation?: QueryObligation): QueryDomainSlot {
+    const fact = joint(rows, node, obligation);
     let slot = domains.get(fact);
     if (!slot) {
       slot = { fact, dirty: true, revision: 0, pending: new Set(), buckets: new Map(),
@@ -540,21 +605,25 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       domains.set(fact, slot);
       if (fact.compatible) {
         for (const value of fact.rows) (value.supportReaders ??= new Set()).add(slot.invalidate);
-        for (const edge of fact.rows[0].arms.keys()) slot.pending.add(edge);
+        if (!fact.rows.length) {
+          sourcePartition(node).sourceDomains.add(slot);
+          for (const edge of node.edges) slot.pending.add(edge);
+        } else for (const edge of fact.rows[0].arms.keys()) slot.pending.add(edge);
       }
     }
     return slot;
   }
   function readDomain(slot: QueryDomainSlot): ConstraintQueryDomain {
     if (!slot.dirty) return slot.current!;
-    const rows = slot.fact.rows, node = rows[0].node;
+    const rows = slot.fact.rows, node = slot.fact.node, obligation = slot.fact.obligation;
     const revision = slot.revision + 1;
     let changed = !slot.current;
     if (!slot.native) {
       const choices: number[] = [];
       // Native bags are immutable. Their original positions are selected once.
-      if (slot.fact.compatible && (node.nativeChoices || node.leaf)) {
-        for (const index of rows[0].native.keys()) {
+      if (slot.fact.compatible && obligation !== "required" && (node.nativeChoices || node.leaf)) {
+        const indices = rows.length ? rows[0].native.keys() : nativeIndices(node);
+        for (const index of indices) {
           let found = true;
           for (let i = 1; i < rows.length; i++) if (!rows[i].native.has(index)) { found = false; break; }
           if (found) choices.push(index);
@@ -572,14 +641,16 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       }
       let revised = false;
       function revise(entry: QueryDomainEntry) {
-        const a = joint(entry.left.rows), b = joint(entry.right.rows);
+        const a = joint(entry.left.rows, entry.left.node, entry.left.obligation),
+          b = joint(entry.right.rows, entry.right.node, entry.right.obligation);
         if (!a.value || !b.value) {
           if (!a.value) a.snapshots.add(entry.invalidate);
           if (!b.value) b.snapshots.add(entry.invalidate);
           return;
         }
         a.snapshots.delete(entry.invalidate); b.snapshots.delete(entry.invalidate);
-        const leftSlot = entry.leftSlot ??= domainSlot(a.rows), rightSlot = entry.rightSlot ??= domainSlot(b.rows);
+        const leftSlot = entry.leftSlot ??= domainSlot(a.rows, a.node, a.obligation),
+          rightSlot = entry.rightSlot ??= domainSlot(b.rows, b.node, b.obligation);
         const l = readDomain(leftSlot), r = readDomain(rightSlot);
         leftSlot.parents.add(entry.invalidate); rightSlot.parents.add(entry.invalidate);
         const versions = entry.versions, previous = versions.length ? versions[versions.length - 1].pair : undefined;
@@ -593,16 +664,17 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
       }
       newArmTuples(bucket.through, rows, edge, (left, right) => {
         stats.domainArmVisits++;
-        const a = joint(left), b = joint(right);
-        let rights = bucket!.pairs.get(a);
-        if (!rights) bucket!.pairs.set(a, rights = new Map());
-        let entry = rights.get(b);
-        if (entry) return false;
-        entry = { left: a, right: b, versions: [], eligible: false, invalidate: () => {
-          bucket!.pending.add(entry!); slot.invalidate(edge);
-        } };
-        rights.set(b, entry); revise(entry);
-        return false;
+        return childFacts(left, right, edge, obligation, (a, b) => {
+          let rights = bucket!.pairs.get(a);
+          if (!rights) bucket!.pairs.set(a, rights = new Map());
+          let entry = rights.get(b);
+          if (entry) return false;
+          entry = { left: a, right: b, versions: [], eligible: false, invalidate: () => {
+            bucket!.pending.add(entry!); slot.invalidate(edge);
+          } };
+          rights.set(b, entry); revise(entry);
+          return false;
+        });
       });
       if (revised) {
         bucket.cuts.push({ revision, length: bucket.entries.length }); changed = true;
@@ -744,12 +816,24 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
   }
   return {
     stats, accepts, selected,
-    intersects(rows: readonly ConstraintQueryRow[]) { return joint(rows).value; },
-    domain(rows: readonly ConstraintQueryRow[]) { drain(); return readDomain(domainSlot(rows)); },
+    intersects(rows: readonly ConstraintQueryRow[], obligation?: QueryObligation) {
+      return !rows.length || joint(rows, rows[0].node, obligation).value;
+    },
+    domain(rows: readonly ConstraintQueryRow[], obligation?: QueryObligation) {
+      drain(); return readDomain(domainSlot(rows, rows[0].node, obligation));
+    },
+    sourceDomain(node: ConstraintNode, obligation?: QueryObligation) {
+      drain(); return readDomain(domainSlot([], node, obligation));
+    },
     rows(node: ConstraintNode) { const value = ensure(node); drain(); return value; },
     // An undemanded source creates no query work. The ordinary carrier owns
     // notification and native source revision, including support retirement.
-    sourceEdge(node: ConstraintNode) { if (partitions.has(node)) ensure(node); drain(); },
+    sourceEdge(node: ConstraintNode) {
+      const partition = partitions.get(node);
+      if (partition?.queryReady) ensure(node);
+      else if (partition) advanceSource(partition);
+      drain();
+    },
     project(row: ConstraintQueryRow) {
       return row.active ? query.project(descriptor(row.node), row.node.active, row.active, row.node.start, row.node.end) : null;
     }

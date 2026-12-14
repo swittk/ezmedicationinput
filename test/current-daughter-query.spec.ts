@@ -43,10 +43,10 @@ function fixture() {
   }
   return { leaf, join, proofs, orders };
 }
-function view(parity = false, changed?: Parameters<typeof constraintCurrentQuery>[1]) {
+function view(parity = false, changed?: Parameters<typeof constraintCurrentQuery>[1], operation: object = view) {
   let transfers = 0;
   const query: HpsgCurrentDaughterQuery<Current> = {
-    operation: view,
+    operation,
     native: sign => ({ sign }),
     classify: current => ({ key: parity ? String(Number(current.sign!.synsem.head.dose!.value) % 2) : "0" }),
     compose(source, _active, left, right) {
@@ -331,4 +331,98 @@ it("adds distinct query arms to one original edge without replaying its pair pre
   expect(oldCursor.take()).toBe(exactFirst);
   expect(exactFirst?.left?.edge).toBe(growing.edges[0]);
   expect(oldCursor.take()).toBeUndefined();
+});
+
+it("keeps plain original support without evaluating a current semantic query", () => {
+  const f = fixture(), a = f.leaf(0, [0, 1]), b = f.leaf(1, [2, 3]), parent = f.join(a, b);
+  const q = view();
+  q.query.native = () => { throw new Error("Plain support must not evaluate native current"); };
+  const plain = q.relation.sourceDomain(parent, "plain"), required = q.relation.sourceDomain(parent, "required");
+  expect(Array.from(plain.originalEdges())).toEqual([parent.edges[0]]);
+  const pair = Array.from(plain.daughters(parent.edges[0]))[0];
+  expect(pair.left.leafChoices()).toEqual([0, 1]);
+  expect(pair.right.leafChoices()).toEqual([0, 1]);
+  expect(Array.from(required.originalEdges())).toHaveLength(0);
+  expect(q.relation.stats.native).toBe(0);
+  expect(q.relation.stats.pairs).toBe(0);
+  expect(q.relation.stats.rows).toBe(0);
+});
+
+it("preserves plain support when the required current view is empty", () => {
+  const f = fixture(), a = f.leaf(0, [0, 1]), b = f.leaf(1, [0]);
+  const parent = f.join(a, b), plainEdge = parent.edges[0];
+  const binder = view(true), unrelated = view(true, undefined, {});
+  const marked = f.join(a, b).edges[0];
+  marked.leftQuery = binder.relation.rows(a).keys.get("0")!;
+  marked.mother = parent; parent.edges.push(marked);
+  const foreign = f.join(a, b).edges[0];
+  foreign.leftQuery = unrelated.relation.rows(a).keys.get("1")!;
+  foreign.mother = parent; parent.edges.push(foreign);
+  const q = view(true);
+  q.query.compose = () => undefined;
+  expect(q.relation.rows(parent).rows).toHaveLength(0);
+  const plain = q.relation.sourceDomain(parent, "plain"), required = q.relation.sourceDomain(parent, "required");
+  expect(Array.from(plain.originalEdges())).toEqual([plainEdge, foreign]);
+  expect(Array.from(required.originalEdges())).toEqual([marked]);
+  expect(Array.from(plain.daughters(foreign))[0].left.leafChoices()).toEqual([1]);
+  expect(Array.from(required.daughters(marked))[0].left.leafChoices()).toEqual([0]);
+  expect(Array.from(plain.daughters(marked))).toHaveLength(0);
+  expect(Array.from(required.daughters(plainEdge))).toHaveLength(0);
+});
+
+it("partitions obligations over both original daughters without independent masks", () => {
+  const f = fixture(), binder = view(true), q = view(true);
+  function mixed(start: number) {
+    const a = f.leaf(start, [0]), b = f.leaf(start + 1, [0]), node = f.join(a, b);
+    const marked = f.join(a, b).edges[0];
+    marked.leftQuery = binder.relation.rows(a).rows[0]; marked.mother = node; node.edges.push(marked);
+    return node;
+  }
+  const left = mixed(0), right = mixed(2), parent = f.join(left, right), edge = parent.edges[0];
+  const plain = Array.from(q.relation.sourceDomain(parent, "plain").daughters(edge));
+  expect(plain).toHaveLength(1);
+  expect(Array.from(plain[0].left.originalEdges())).toEqual([left.edges[0]]);
+  expect(Array.from(plain[0].right.originalEdges())).toEqual([right.edges[0]]);
+  const required = Array.from(q.relation.sourceDomain(parent, "required").daughters(edge));
+  expect(required).toHaveLength(2);
+  expect(Array.from(required[0].left.originalEdges())).toEqual([left.edges[1]]);
+  expect(Array.from(required[0].right.originalEdges())).toEqual(right.edges);
+  expect(Array.from(required[1].left.originalEdges())).toEqual([left.edges[0]]);
+  expect(Array.from(required[1].right.originalEdges())).toEqual([right.edges[1]]);
+  const row = q.relation.rows(parent).rows[0];
+  const scoped = Array.from(q.relation.domain([row], "required").daughters(edge));
+  expect(scoped).toHaveLength(2);
+  expect(Array.from(scoped[0].left.originalEdges())).toEqual([left.edges[1]]);
+  expect(Array.from(scoped[0].right.originalEdges())).toEqual(right.edges);
+  expect(Array.from(scoped[1].left.originalEdges())).toEqual([left.edges[0]]);
+  expect(Array.from(scoped[1].right.originalEdges())).toEqual([right.edges[1]]);
+  expect(q.relation.domain([row], "plain").scope).not.toBe(q.relation.domain([row], "required").scope);
+});
+
+it("advances required source support through an unchanged parent with immutable old cuts", () => {
+  const f = fixture(), binder = view(true), q = view(true);
+  const a = f.leaf(0, [0]), b = f.leaf(1, [0]), source = f.join(a, b);
+  const parent = f.join(source, f.leaf(2, [0])), edge = parent.edges[0];
+  const oldPlain = q.relation.sourceDomain(parent, "plain");
+  const oldRequired = q.relation.sourceDomain(parent, "required");
+  expect(Array.from(oldRequired.originalEdges())).toHaveLength(0);
+  const before = q.relation.stats.domainPairs;
+  for (let i = 1; i <= 32; i++) {
+    const child = f.leaf(0, [2 * i]), added = f.join(child, b).edges[0];
+    added.leftQuery = binder.relation.rows(child).rows[0];
+    added.mother = source; source.edges.push(added);
+    q.relation.sourceEdge(source);
+    const required = q.relation.sourceDomain(parent, "required");
+    expect(required.scope).toBe(oldRequired.scope);
+    const pairs = Array.from(required.daughters(edge));
+    expect(pairs).toHaveLength(1);
+    expect(Array.from(pairs[0].left.originalEdges())).toHaveLength(i);
+    expect(Array.from(oldRequired.originalEdges())).toHaveLength(0);
+    if ((i & (i - 1)) === 0)
+      expect(q.relation.stats.domainPairs - before).toBeLessThanOrEqual(2 * i);
+  }
+  expect(q.relation.sourceDomain(parent, "plain")).toBe(oldPlain);
+  expect(q.relation.stats.native).toBe(0);
+  expect(q.relation.stats.pairs).toBe(0);
+  expect(q.relation.stats.rows).toBe(0);
 });

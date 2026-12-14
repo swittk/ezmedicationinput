@@ -2957,6 +2957,72 @@ function conditionOperandsCoverBody(
   });
 }
 
+/** The same selected guard has separate wording, comparison and aspect
+ * obligations. An aspect on one operand cannot cover a different operand. */
+function conditionGuardCoverage(
+  condition: CanonicalInstructionCondition, body: string, locale: string,
+  translated = false, requireComparisons = false
+): { wording: boolean; aspects: boolean } {
+  if (!("operator" in condition)) {
+    const predicate = conditionPredicateBody(condition, body, locale);
+    let wording = requireComparisons && condition.measurement
+      ? measurementConditionWordingCovered(condition, locale, predicate)
+      : selectedConditionCoversBody(condition, body, locale);
+    if (!wording && !(requireComparisons && condition.measurement) && translated) {
+      const label = localizedValue(condition.i18n, locale) ?? conditionDisplayTranslation(condition, locale);
+      wording = Boolean(label && normalizedInstructionSurface(predicate) === normalizedInstructionSurface(label));
+    }
+    return { wording, aspects: !condition.aspect || conditionBodyHasAspect(body, condition.aspect, locale) };
+  }
+  if (condition.operator === "not") {
+    const length = conditionNegationPrefixLength(body, medicationConditionLexicalFeatures(locale));
+    const child = condition.operands[0];
+    if (length === undefined || !child) return { wording: false, aspects: false };
+    let part = body.slice(length).trim();
+    if (part.startsWith("(") && part.endsWith(")")) part = part.slice(1, -1).trim();
+    return conditionGuardCoverage(child, part, locale, translated, requireComparisons);
+  }
+  const span = condition.span;
+  if (span && span.end - span.start === body.length && condition.text === body && condition.operands.length) {
+    let end = 0, complete = true, aspects = true;
+    for (const child of condition.operands) {
+      if (!child.span || "operator" in child) { complete = false; break; }
+      const start = child.span.start - span.start, stop = child.span.end - span.start;
+      const gap = body.slice(end, start);
+      if (start < end || stop > body.length || stop <= start ||
+          (/[^\s,]/u.test(gap) && coordinationConnectorKind(gap) !==
+            (condition.operator === "any" ? "disjunction" : "conjunction"))) { complete = false; break; }
+      const coverage = conditionGuardCoverage(child, body.slice(start, stop), locale, translated, requireComparisons);
+      if (!coverage.wording) { complete = false; break; }
+      if (child.aspect && !coverage.aspects) {
+        const last = condition.operands[condition.operands.length - 1];
+        const unqualified = conditionPredicateBody(child, body, locale);
+        // A selected final configured finding can own the closing aspect in
+        // its full wording, without a redundant aspect field. Earlier prefixes
+        // do not prove a shared closing suffix.
+        const closing = !("operator" in last) && (!last.aspect || last.aspect === child.aspect) &&
+          last.span?.end === span.end && unqualified !== body && body.startsWith(unqualified) &&
+          conditionBodyHasAspect(body.slice(last.span.start - span.start), child.aspect, locale);
+        if (!closing) aspects = false;
+      }
+      end = stop;
+    }
+    if (complete && end === body.length) return { wording: true, aspects };
+  }
+  const terms = conditionSourceLexemes(body, 0, body.length, medicationConditionLexicalFeatures(locale));
+  if (terms.length !== condition.operands.length * 2 - 1) return { wording: false, aspects: false };
+  let wording = true, aspects = true;
+  for (let index = 0; index < condition.operands.length; index++) {
+    const child = condition.operands[index], term = terms[index * 2];
+    if ("operator" in child || term.operator || index && terms[index * 2 - 1].operator !== condition.operator)
+      return { wording: false, aspects: false };
+    const coverage = conditionGuardCoverage(child, body.slice(term.start, term.end), locale, translated, requireComparisons);
+    if (!coverage.wording) wording = false;
+    if (!coverage.aspects) aspects = false;
+  }
+  return { wording, aspects };
+}
+
 /** A compound can own wording that belongs to neither selected operand. */
 export function retainedCompoundWording(
   condition: CanonicalInstructionCondition | undefined, locale?: string
@@ -3273,6 +3339,28 @@ function measurementWordingExtent(
     sameMeasurement(expression.value) ? "complete" : undefined;
 }
 
+function conditionBodyHasAspect(body: string, aspect: "persists" | "worsens", locale: string): boolean {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  return aspect === "persists" ? adapter.parseConditionPersistence(body).persists
+    : Boolean(adapter.parseConditionWorsening?.(body));
+}
+
+function conditionPredicateBody(condition: CanonicalInstructionCondition, body: string, locale: string): string {
+  if ("operator" in condition || !condition.aspect) return body;
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  return condition.aspect === "persists" ? adapter.parseConditionPersistence(body).body
+    : adapter.parseConditionWorsening?.(body) ?? body;
+}
+
+function qualifyConditionAspect(
+  body: string | undefined, condition: CanonicalInstructionCondition, locale: string, retainSourceWording = false
+): string | undefined {
+  if (!body || "operator" in condition || !condition.aspect || conditionBodyHasAspect(body, condition.aspect, locale)) return body;
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  return condition.aspect === "persists" ? adapter.renderConditionBody(body, undefined, true)
+    : adapter.renderConditionWorsening?.(body) || (retainSourceWording ? condition.text.trim() : undefined);
+}
+
 export function realizeCodedCondition(condition: CanonicalInstructionCondition, locale: string, words?: CourseLanguage,
   retainSourceWording = false): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
@@ -3292,13 +3380,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     const supplied = localizedValue(condition.i18n, locale);
     // The aspect qualifies the complete comparison, including any supplied
     // label. A locale may already express the aspect in that same wording.
-    const qualified = (body: string) => {
-      if (!condition.aspect || !body) return body;
-      if (condition.aspect === "persists") return adapter.parseConditionPersistence(body).persists
-        ? body : adapter.renderConditionBody(body, undefined, true);
-      if (adapter.parseConditionWorsening?.(body)) return body;
-      return adapter.renderConditionWorsening?.(body) || (retainSourceWording ? condition.text.trim() : undefined);
-    };
+    const qualified = (body: string) => qualifyConditionAspect(body, condition, locale, retainSourceWording);
     if (supplied && measurementConditionWordingCovered(condition, locale)) return qualified(supplied);
     const translated = measurementTextTranslation(condition, locale);
     if (translated) {
@@ -3468,7 +3550,8 @@ function missingGuardMeasurement(
   const condition = relation.condition;
   if (!condition || !instructionConditionHasMeasurement(condition)) return undefined;
   if ("operator" in condition) {
-    if (body && conditionOperandsCoverBody(condition, body, wordingLocale, true)) return undefined;
+    const coverage = body && conditionGuardCoverage(condition, body, wordingLocale, false, true);
+    if (coverage && coverage.wording && coverage.aspects) return undefined;
     const measured = realizeCodedCondition(condition, targetLocale);
     return measured !== body ? measured : undefined;
   }
@@ -3478,7 +3561,9 @@ function missingGuardMeasurement(
   // consequent has no medication nominal to bind.
   if (boundAlternativeCue(relation) && condition.text &&
       measurementConditionWordingCovered(condition, wordingLocale, condition.text)) return undefined;
-  if (body && measurementConditionWordingCovered(condition, wordingLocale, body)) return undefined;
+  const coverage = body && conditionGuardCoverage(condition, body, wordingLocale, false, true);
+  if (coverage && coverage.wording && coverage.aspects) return undefined;
+  if (condition.aspect) return realizeCodedCondition(condition, targetLocale);
   return getInstructionActionLocaleAdapter(targetLocale).renderConditionMeasurement?.(
     condition.measurement!, condition.normalized, false)?.trim() ||
     realizeMedicationMeasurement(condition.measurement!, resolveCourseLanguage(targetLocale));
@@ -3545,7 +3630,13 @@ function localizeConditionRelationText(
   if (translated) {
     const lead = relation.restrictive && relation.kind === AdviceRelation.If
       ? resolveCourseLanguage(targetLocale).onlyIf : localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
-    return targetAdapter.joinConditionLead(lead, translated);
+    const condition = relation.condition!;
+    const comparisons = instructionConditionHasMeasurement(condition);
+    const coverage = conditionGuardCoverage(condition, translated, targetLocale, true, comparisons);
+    const missing = !coverage.aspects || comparisons && !coverage.wording
+      ? realizeCodedCondition(condition, targetLocale) : undefined;
+    return targetAdapter.joinConditionLead(lead, missing && missing !== translated
+      ? joinLocalizedTokens(targetLocale, [translated, "(" + missing + ")"]) : translated);
   }
   const node = selectedInlineBody === undefined && retainedCompoundWording(relation.condition, sourceLocale);
   let text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
@@ -3583,13 +3674,33 @@ function localizeConditionRelationText(
       instructionConditionRetainsAuthoredQualifier(relation, sourceLocale, targetLocale))) {
     const separateTiming = timing && (remainder ?? realizeConditionTiming(timing, sourceLocale, targetLocale));
     const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
-    if (selectedInlineBody !== undefined || !relation.condition) return retained;
+    const condition = relation.condition;
+    if (condition && instructionConditionHasAspect(condition)) {
+      // Prove the predicate independently of its already selected final Time.
+      const suffix = timing && conditionTimeSuffix(text, timing, wordingLocale, false, sourceLocale);
+      const spanStart = timing?.span && relation.span && text === relation.text &&
+        timing.span.end === relation.span.end && relation.span.end - relation.span.start === text.length
+        ? timing.span.start - relation.span.start : undefined;
+      const prefix = text.slice(0, suffix?.start ?? spanStart).trim();
+      const body = conditionRelationBody(prefix, relation.kind) ?? prefix;
+      const comparisons = instructionConditionHasMeasurement(condition);
+      const coverage = conditionGuardCoverage(condition, body, wordingLocale, selectedInlineBody !== undefined, comparisons);
+      if (coverage.aspects && (!comparisons || coverage.wording)) return retained;
+      if (!("operator" in condition) && condition.measurement && !coverage.aspects) {
+        const qualified = coverage.wording ? qualifyConditionAspect(body, condition, targetLocale)
+          : realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale);
+        if (qualified) return retained.replace(body, () => qualified);
+      }
+      const missing = realizeCodedCondition(condition, targetLocale);
+      if (missing && missing !== body) return joinLocalizedTokens(targetLocale, [retained, "(" + missing + ")"]);
+    }
+    if (selectedInlineBody !== undefined || !condition) return retained;
     const body = conditionRelationBody(text, relation.kind);
     const measured = missingGuardMeasurement(relation, body, wordingLocale, targetLocale);
     if (!measured) return retained;
     // The comparison belongs inside its selected predicate, before the
     // action it governs. Preserve independent opaque wording below.
-    if (preposed && body && !("operator" in relation.condition))
+    if (preposed && body && !("operator" in condition))
       return joinLocalizedTokens(targetLocale, [retained, "(" + measured + ")"]);
     // The selected authored sentence remains intact. Its live comparison
     // is additional wording, never a replacement for that sentence.
@@ -3929,23 +4040,19 @@ function coveredConditionSupplement(
   const guardWording = direct?.guard ?? wording;
   const body = guardWording && conditionRelationBody(guardWording, relation.kind);
   const condition = relation.condition;
-  // Compare the full selected finding and aspect. Another predicate with
-  // the same aspect cannot cover this one. Reuse the Time already selected
-  // for the row so that a covered suffix is never printed twice.
-  if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
-    const guard = localizeConditionRelationText(
-      { ...relation, text: undefined, conditionTiming: undefined }, sourceLocale, locale);
-    if (typeof guard === "string" && guard) {
-      const expected = normalizedInstructionSurface(guard);
-      const actual = normalizedInstructionSurface(guardWording ?? "");
-      if (actual !== expected) {
-        if (timing && actual.startsWith(expected)) {
-          const suffix = time ?? realizeConditionTiming(timing, sourceLocale, locale);
-          if (suffix && actual === normalizedInstructionSurface(joinLocalizedTokens(locale, [guard, suffix])))
-            return undefined;
-        }
+  // The selected Time cannot discharge an independent aspect on the guard.
+  // Another finding with the same aspect cannot cover this selected finding.
+  if (condition && instructionConditionHasAspect(condition)) {
+    const suffix = timing && body ? conditionTimeSuffix(body, timing, wordingLocale, false, sourceLocale) : undefined;
+    const predicate = suffix && body ? body.slice(0, suffix.start).trim() : body;
+    const coverage = predicate && conditionGuardCoverage(condition, predicate, wordingLocale, true,
+      instructionConditionHasMeasurement(condition));
+    if (!coverage || !coverage.wording || !coverage.aspects) {
+      const selected = "operator" in condition ? { ...condition, text: undefined } : condition;
+      const guard = localizeConditionRelationText(
+        { ...relation, condition: selected, text: undefined, conditionTiming: undefined }, sourceLocale, locale);
+      if (typeof guard === "string" && guard)
         return "(" + (time ? joinLocalizedTokens(locale, [guard, time]) : guard) + ")";
-      }
     }
   }
   const measured = missingGuardMeasurement(relation, body, wordingLocale, locale);
@@ -3996,9 +4103,17 @@ function selectedInlineConditionBody(
           return source && !selected.includes(source)
             ? joinLocalizedTokens(targetLocale, [selected, "(" + source + ")"]) : selected;
         }
-        const edge = leaf && !leaf.measurement && !leaf.aspect && localizedValue(leaf.i18n, targetLocale)?.trim();
-        return leaf?.measurement ? realizeCodedCondition(leaf, targetLocale)
-          : edge && !selected.includes(edge) ? edge : selected;
+        if (leaf?.measurement) {
+          const timing = relation.conditionTiming;
+          const suffix = timing && conditionTimeSuffix(selected, timing, targetLocale, false, sourceLocale);
+          const body = suffix?.start ? selected.slice(0, suffix.start).trim() : selected;
+          // A matched comparison can retain its independently supplied
+          // qualification. The common guard owner adds an absent aspect.
+          if (conditionGuardCoverage(leaf, body, targetLocale, false, true).wording) return selected;
+          return realizeCodedCondition(leaf, targetLocale);
+        }
+        const edge = leaf && !leaf.aspect && localizedValue(leaf.i18n, targetLocale)?.trim();
+        return edge && !selected.includes(edge) ? edge : selected;
       }
     }
   }
@@ -5379,7 +5494,8 @@ function realizeInstructionGraphInternal(
             const condition = relation.condition;
             const qualifier = instructionConditionRetainsAuthoredQualifier(relation, sourceLocale, locale)
               ? relation.text?.trim() : undefined;
-            if (qualifier || relation.conditionTiming || condition && instructionConditionHasMeasurement(condition)) {
+            if (qualifier || relation.conditionTiming || condition &&
+                (instructionConditionHasMeasurement(condition) || instructionConditionHasAspect(condition))) {
               const target = graph.actions[relation.toActionIndex];
               const slot = localizedStockGuardClause(localizedOwner.instruction.coding!, locale,
                 text, relation.kind, target);
@@ -5667,10 +5783,11 @@ function realizeInstructionGraphInternal(
     if (direct) {
       const condition = relation.condition;
       const measured = condition && instructionConditionHasMeasurement(condition);
-      const finding = !measured && !relation.text?.trim() && condition && !("operator" in condition) &&
+      const finding = !measured && (!condition && relation.text?.trim() ||
+        !relation.text?.trim() && condition && !("operator" in condition) &&
         !condition.text.trim() && !condition.normalized?.trim() &&
         (codedInstructionConditionDefinition(condition) || argumentTextFallback(condition) ||
-          conditionDisplayTranslation(condition, locale) || localizedValue(condition.i18n, locale)?.trim());
+          conditionDisplayTranslation(condition, locale) || localizedValue(condition.i18n, locale)?.trim()));
       const needsGuard = measured || relation.conditionTiming || finding ||
         condition && !("operator" in condition) && condition.aspect;
       // Shared rows must leave the supplement on the actual target below.

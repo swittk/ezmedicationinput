@@ -1027,6 +1027,16 @@ export interface HpsgSourceBoundProof {
   unchanged(from: number): boolean;
   sameInput(prior: HpsgSign, next: HpsgSign): boolean;
 }
+/** Premises of this exact original producing incidence for one bound
+ * current relation. Omitted current fields mean no inherited obligation;
+ * null means required but unproved, never an uncomputed plain support. */
+export interface HpsgDaughterProjectionInputs {
+  readonly left: HpsgActiveConstraint;
+  readonly right: HpsgActiveConstraint;
+  readonly leftCurrent?: HpsgActiveConstraint | null;
+  readonly rightCurrent?: HpsgActiveConstraint | null;
+}
+
 export interface HpsgRestrictedProduction<TContext> {
   /** Native compose is a pure relation on the classified daughter nodes.
    * Its compiled edges may supply obligations between all live values. */
@@ -1105,7 +1115,7 @@ export interface HpsgRestrictedProduction<TContext> {
    * Null or a missing projection leaves this receiver interface unproved;
    * neither supplies a license to inspect or reconstruct concrete payloads. */
   project?(context: TContext, producer: object, active: HpsgActiveConstraint,
-    start: number, end: number): HpsgActiveConstraint | undefined | null;
+    start: number, end: number, inputs?: HpsgDaughterProjectionInputs): HpsgActiveConstraint | undefined | null;
   /** Non-terminal results of this rule remain in the ordinary typed agenda. */
   seed?(context: TContext, left: HpsgSign, right: HpsgSign,
     acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;

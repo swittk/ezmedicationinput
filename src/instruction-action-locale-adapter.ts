@@ -2723,7 +2723,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return nominal === undefined ? { body, persists: false } : { body: nominal, persists: true };
   },
   renderConditionBody(base, conditionForm, persists) {
-    return persists ? `${lowerInitial(base)} persists` : lowerInitial(conditionForm ?? base);
+    if (!persists) return lowerInitial(conditionForm ?? base);
+    const subject = /^[A-Z]{2}/u.test(base) ? base : lowerInitial(base);
+    return subject + " persists";
   },
   renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
     return realizeMedicationMeasurement(condition, ENGLISH_COURSE, preserveAuthoredWording, normalized);

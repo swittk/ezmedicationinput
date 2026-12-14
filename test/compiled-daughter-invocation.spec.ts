@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { compileDaughterPlan, DaughterRelationIndex } from "../src/hpsg/daughter-relation";
 import { orderedRightOperands } from "../src/hpsg/selected-operands";
-import { lexicalSign, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance } from "../src/hpsg/signature";
+import { lexicalSign, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance, type HpsgDaughterProjectionInputs } from "../src/hpsg/signature";
 import { tokenize } from "../src/parser";
 import { ParserState } from "../src/parser-state";
 import { lexInput } from "../src/lexer/lex";
@@ -538,4 +538,37 @@ it("shares immutable ports while each reader retains its own live supports", () 
   expect(a.current()).toBeUndefined();
   expect(b.current()).toBe(late);
   expect(reads).toBe(1);
+});
+
+
+it("preserves exact own-edge current obligations through compiled projection", () => {
+  const context = { tokens }, active = { key: "source" };
+  const left = { key: "left" }, right = { key: "right" }, current = { key: "current" };
+  const seen: (HpsgDaughterProjectionInputs | undefined)[] = [];
+  const rule: HpsgPhraseRule<typeof context> = {
+    id: "test.compiled-projection-inputs", admission: "join",
+    daughterPorts: () => ({ left: sign => sign, right: sign => sign }),
+    daughterRelation: () => ({ left: () => 1, right: () => 1, admits: () => true }),
+    combine: () => undefined,
+    restricted: {
+      classify: () => active, compose: () => active,
+      project(actualContext, producer, value, start, end, inputs) {
+        expect(actualContext).toBe(context); expect(producer).toBe(rule.restricted);
+        expect(value).toBe(active); expect([start, end]).toEqual([0, 2]);
+        seen.push(inputs);
+        if (!inputs || inputs.leftCurrent !== undefined || inputs.rightCurrent !== undefined) return null;
+        return value;
+      }
+    }
+  };
+  const project = compileDaughterPlan(rule, context).constraint!.project!;
+  const plain: HpsgDaughterProjectionInputs = { left, right };
+  const cases: (HpsgDaughterProjectionInputs | undefined)[] = [
+    plain, { left, right, leftCurrent: null }, { left, right, rightCurrent: null },
+    { left, right, leftCurrent: current }, { left, right, rightCurrent: current }, undefined, plain
+  ];
+  for (const inputs of cases) {
+    expect(project(rule.restricted!, active, 0, 2, inputs)).toBe(inputs === plain ? active : null);
+    expect(seen[seen.length - 1]).toBe(inputs);
+  }
 });

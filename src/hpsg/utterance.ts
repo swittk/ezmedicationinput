@@ -24,7 +24,7 @@ import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
-import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgSourceBoundProof, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
+import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
@@ -20918,7 +20918,14 @@ export function utterancePhraseRule(
       if (markedApplicationDaughters(context, left, right))
         return rule.combine(context, left, right, acceptMother);
     },
-    project(_context, producer, active) {
+    project(_context, producer, active, _start, _end, inputs?: HpsgDaughterProjectionInputs) {
+      if (producer === rule.restricted) {
+        // Only an explicit premise for this original support can prove that
+        // the ordinary interface carries no current-query obligation.
+        // A required but unproved current interface is null, not absent.
+        if (!inputs || inputs.leftCurrent !== undefined || inputs.rightCurrent !== undefined) return null;
+        return active;
+      }
       // The actual grammar binds its producer once. Unknown producers carry
       // no receiving license; they are never treated as a typed exclusion.
       return independentActions && producer === independentActions ? projectIndependentActions(active) : null;
