@@ -1,9 +1,9 @@
 import { orderedRightOperands } from "./selected-operands";
-import type { IndependentActionConstraint } from "./guarded-directive-domains";
+import { independentActionConstraint, type IndependentActionConstraint } from "./guarded-directive-domains";
 import { JoinedVector, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
-import { applicationSupportDaughters } from "./action-binding";
+import { applicationSupportDaughters, selectedSiteOwnerView, appendIndependentSiteOwnerViews, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
 import { NativePortIndex, nativeDaughterPorts, sourceDaughterPort, type NativeObservedPort } from "./native-relation-admission";
@@ -24,7 +24,7 @@ import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
-import type { HpsgActiveConstraint, HpsgSourceBoundProof, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
+import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgSourceBoundProof, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
@@ -10078,6 +10078,41 @@ export interface ProcedureMemberInputs {
   readonly antecedent?: HpsgSynsem;
 }
 
+/** Current semantic observations required before the local native procedure
+ * operation. Source signs, feature structures and proof histories are not
+ * eligibility fields; the actual source adjacency is checked separately. */
+export interface ProcedureMemberObservation {
+  readonly synsem: Pick<HpsgSynsem, "head" | "valence">;
+  readonly choice?: HpsgUtteranceMember["choice"];
+}
+
+/** Zero declines only this local procedure operation. The two positive modes
+ * distinguish an ordinary selected link from an independent measured step. */
+export function procedureMemberMode(
+  left: ProcedureMemberObservation, right: ProcedureMemberObservation,
+  link: Pick<HpsgUtteranceLink, "kind" | "implicit" | "condition" | "sourceRange">,
+  completeSource: boolean
+): 0 | 1 | 2 {
+  const independent = completeSource && link.kind === "independent" && link.implicit && !link.condition && right.synsem.head.dose &&
+    left.synsem.valence.site?.actionOwner && left.synsem.head.method?.procedureHead;
+  if (!independent && link.kind !== "sequence" && link.kind !== "coordination" ||
+      !equalStructuredValues(left.choice, right.choice)) return 0;
+  const a = left.synsem, b = right.synsem;
+  // A fronted Clock introduces an independently timed Method.
+  // Its delimiter is not an implicit preparation link.
+  const head = b.head.method?.sourceRange;
+  if (link.implicit && a.head.method && head && b.head.dose?.actionBinding &&
+      b.valence.temporal?.clocks?.some(clock =>
+        link.sourceRange.end <= clock.sourceRange.start && clock.sourceRange.end <= head.start)) return 0;
+  // Necessary valence projections avoid indexing ordinary medication pairs.
+  if (!(a.valence.site?.actionOwner && b.head.method?.applicationVerb && !a.head.dose && !a.head.schedule ||
+      a.head.method && !a.head.dose && !a.head.schedule && b.head.dose?.actionBinding?.preparation && !b.head.method ||
+      a.head.dose && b.head.method?.procedureHead && !b.head.dose ||
+      b.head.dose && a.head.method?.procedureHead && !a.head.dose ||
+      !a.head.dose && !b.head.dose && a.valence.site?.actionOwner && b.head.method?.procedureHead)) return 0;
+  return independent ? 2 : 1;
+}
+
 /** Read the current members at the native procedure operation, after the
  * caller's scope and member refinements. The actual signed sources and
  * selected owners stay on this correlated tuple; it is not a first-leaf
@@ -10086,26 +10121,11 @@ export function procedureMemberInputs(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
   completeSource: boolean, antecedent?: HpsgSynsem
 ): ProcedureMemberInputs | undefined {
-  const independent = completeSource && link.kind === "independent" && link.implicit && !link.condition && right.synsem.head.dose &&
-    left.synsem.valence.site?.actionOwner && left.synsem.head.method?.procedureHead;
-  if (!independent && link.kind !== "sequence" && link.kind !== "coordination" ||
-      !equalStructuredValues(left.choice, right.choice)) return undefined;
-  const a = left.synsem, b = right.synsem;
-  // A fronted Clock introduces an independently timed Method.
-  // Its delimiter is not an implicit preparation link.
-  const head = b.head.method?.sourceRange;
-  if (link.implicit && a.head.method && head && b.head.dose?.actionBinding &&
-      b.valence.temporal?.clocks?.some(clock =>
-        link.sourceRange.end <= clock.sourceRange.start && clock.sourceRange.end <= head.start)) return;
-  // Necessary valence projections avoid indexing ordinary medication pairs.
-  if (!(a.valence.site?.actionOwner && b.head.method?.applicationVerb && !a.head.dose && !a.head.schedule ||
-      a.head.method && !a.head.dose && !a.head.schedule && b.head.dose?.actionBinding?.preparation && !b.head.method ||
-      a.head.dose && b.head.method?.procedureHead && !b.head.dose ||
-      b.head.dose && a.head.method?.procedureHead && !a.head.dose ||
-      !a.head.dose && !b.head.dose && a.valence.site?.actionOwner && b.head.method?.procedureHead)) return undefined;
+  const mode = procedureMemberMode(left, right, link, completeSource);
+  if (!mode) return undefined;
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start) return undefined;
-  return { left, right, link, first, second, connector, independent, completeSource, antecedent };
+  return { left, right, link, first, second, connector, independent: mode === 2, completeSource, antecedent };
 }
 
 /** One native daughter operation owns boundary, acceptance, materialization
@@ -20238,6 +20258,10 @@ function projectIndependentActions(input: HpsgActiveConstraint): UtteranceConstr
   // after scope/Amount closure is not yet factored. Semantic closure owns
   // replacing this explicit unknown with that bounded correlated reader.
   if (active.treatment) return null;
+  return independentActionsObservation(active);
+}
+
+function independentActionsObservation(active: IndependentActionConstraint): UtteranceConstraint {
   // Each constructed Action group is one actual constituent. The producer
   // proves exact directive/source closure; only its incoming coordinator
   // and terminal relation can leave the outer scope open.
@@ -20256,6 +20280,208 @@ function projectIndependentActions(input: HpsgActiveConstraint): UtteranceConstr
     nativeRoles: {
       left: UtteranceRole.BeforePhrase | frontedPendingRight,
       right: UtteranceRole.AfterPhrase | UtteranceRole.Following | acceptsMarker
+    }
+  };
+}
+
+/** Current source parameters are closed data. A Site and its exact current
+ * Action remain correlated on the selected original source support. This
+ * view does not stand for a refined Utterance member or a native Sign. */
+export interface UtteranceSourceCurrent {
+  readonly stage: "independent-source";
+  readonly source: IndependentActionConstraint;
+  readonly owner: SelectedSiteOwnerView & { readonly tail: AdviceFrame };
+}
+
+interface UtteranceSequenceCurrent {
+  readonly stage: "sequence-marker";
+  readonly sign: HpsgSign;
+  readonly pending: NonNullable<HpsgUtterance["pending"]>;
+}
+
+interface UtterancePendingCurrent {
+  readonly stage: "pending-member";
+  readonly body: UtteranceSourceCurrent;
+  readonly marker: UtteranceSequenceCurrent;
+}
+
+interface UtteranceAmountCurrent {
+  readonly stage: "scalar-amount";
+  readonly sign: HpsgSign;
+}
+
+export type UtteranceCurrent =
+  UtteranceSourceCurrent | UtteranceSequenceCurrent | UtterancePendingCurrent | UtteranceAmountCurrent;
+
+interface UtteranceSourceQuery extends HpsgActiveConstraint {
+  readonly stage: "independent-source";
+  readonly source: IndependentActionConstraint;
+  readonly ownerAtTail: boolean;
+}
+
+interface UtteranceSequenceQuery extends HpsgActiveConstraint {
+  readonly stage: "sequence-marker";
+}
+
+interface UtterancePendingQuery extends HpsgActiveConstraint {
+  readonly stage: "pending-member";
+  readonly body: UtteranceSourceQuery;
+  readonly marker: UtteranceSequenceQuery;
+}
+
+interface UtteranceAmountQuery extends HpsgActiveConstraint {
+  readonly stage: "scalar-amount";
+}
+
+export type UtteranceCurrentConstraint =
+  UtteranceSourceQuery | UtteranceSequenceQuery | UtterancePendingQuery | UtteranceAmountQuery;
+
+function independentSourceQuery(
+  source: IndependentActionConstraint, ownerAtTail: boolean
+): UtteranceSourceQuery {
+  return {
+    key: "utterance-current:" + source.key + ":" + Number(ownerAtTail),
+    stage: "independent-source", source, ownerAtTail
+  };
+}
+
+function currentIndependentSource(sign: HpsgSign): UtteranceSourceCurrent | null {
+  const source = independentActionConstraint(sign);
+  if (!source) return null;
+  const owner = selectedSiteOwnerView(sign.synsem.valence);
+  if (!owner.tail) return null;
+  return { stage: "independent-source", source,
+    owner: { site: owner.site, tail: owner.tail, ownerAtTail: owner.ownerAtTail } };
+}
+
+function currentSequenceMarker(sign: HpsgSign): UtteranceSequenceCurrent | null {
+  const s = sign.synsem;
+  if (!onlyDefinedFields(s.head, []) || !onlyDefinedFields(s.valence, []) ||
+      !onlyDefinedFields(s.cont, ["clauseKind", "instructionRelationMarkers"]) ||
+      s.nonlocal && !onlyDefinedFields(s.nonlocal, [])) return null;
+  const pending = marker(sign);
+  return pending?.kind === "sequence" && !pending.implicit && !pending.condition
+    ? { stage: "sequence-marker", sign, pending } : null;
+}
+
+function pendingSourceQuery(
+  body: UtteranceSourceQuery, marker: UtteranceSequenceQuery
+): UtterancePendingQuery {
+  return { key: "utterance-current-pending:" + marker.key + ":" + body.key,
+    stage: "pending-member", body, marker };
+}
+
+function acceptsSourceSequence(source: IndependentActionConstraint): boolean {
+  return source.site && source.amountFree && !source.incoming && !source.terminal;
+}
+
+/** Bind one native current relation to the original source descriptors.
+ * Source transport and the subsequent receiving operation are different
+ * stages of this same query; a source observation cannot certify a later
+ * scope or Amount refinement. */
+export function utteranceCurrentQuery(
+  independentActions: HpsgRestrictedProduction<HpsgClauseContext>,
+  utteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
+): HpsgCurrentDaughterQuery<UtteranceCurrent> {
+  return {
+    operation: procedureMemberInputs,
+    native(sign) {
+      const source = currentIndependentSource(sign);
+      if (source) return source;
+      const value = sign.synsem.cont.utterance;
+      if (value?.pending && value.members.length === 1 && !value.links.length && !value.adjuncts?.length) {
+        const member = value.members[0], selected = memberSigns.get(member);
+        const connector = connectiveSigns.get(value.pending);
+        if (!selected || member.synsem !== selected.synsem || member.choice || member.allowance ||
+            member.phase !== 0 || !connector) return null;
+        const body = currentIndependentSource(selected), marker = currentSequenceMarker(connector);
+        if (body && marker && equalStructuredValues(value.pending, marker.pending) &&
+            acceptsSourceSequence(body.source))
+          // The current native member owns this actual pending link. Its
+          // original connective remains the source parameter; do not replace
+          // the link with the structurally equal lexical observation.
+          return { stage: "pending-member", body, marker: { ...marker, pending: value.pending } };
+      }
+      if (scalarFields(sign) === ScalarField.Amount && administration(sign))
+        return { stage: "scalar-amount", sign };
+      return currentSequenceMarker(sign);
+    },
+    classify(current): UtteranceCurrentConstraint {
+      if (current.stage === "scalar-amount")
+        // Numeric value, unit, range and comparator are not read by this
+        // native headless-ellipsis rejection. They stay on the actual leaf.
+        return { stage: "scalar-amount", key: "utterance-current-scalar-amount" };
+      if (current.stage === "independent-source")
+        return independentSourceQuery(current.source, current.owner.ownerAtTail);
+      if (current.stage === "pending-member") {
+        const body = this.classify(current.body) as UtteranceSourceQuery;
+        const marker = this.classify(current.marker) as UtteranceSequenceQuery;
+        return pendingSourceQuery(body, marker);
+      }
+      const range = current.pending.sourceRange, span = current.sign.span;
+      return { stage: "sequence-marker",
+        key: "utterance-current-sequence:" + span.start + ":" + span.end + ":" + range.start + ":" + range.end };
+    },
+    compose(producer, active, leftInput, rightInput) {
+      const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
+      if (producer === utteranceProduction) {
+        if (left.stage === "scalar-amount" && right.stage === "pending-member" &&
+            isConstructedUtterance(active))
+          // Original join rejects at eventEllipsis: this predecessor has no
+          // Method, Site, Action binding or temporal head, and the certified
+          // headless successor supplies none of its ellipsis alternatives.
+          // No current member refinement or procedure fusion is reached.
+          return undefined;
+        if (left.stage === "sequence-marker" && right.stage === "independent-source" &&
+            isConstructedUtterance(active) && acceptsSourceSequence(right.source))
+          return pendingSourceQuery(right, left);
+        // MUST_REMOVE_BEFORE_033_MERGE: actual current member/link transfer
+        // after scope and Amount refinement is not yet represented. Source
+        // Site observations do not justify an unchanged receiving state.
+        return null;
+      }
+      if (producer !== independentActions) return null;
+      const source = active as IndependentActionConstraint;
+      if (source.kind !== "independent-actions" ||
+          left.stage !== "independent-source" || right.stage !== "independent-source") return null;
+      // The original V9 operation has nonempty, ordered, disjoint Action
+      // daughters and at most one Site. Its native treatment step preserves
+      // that Site object and owner. Only a right-owned Site can stay at tail.
+      return independentSourceQuery(source, right.source.site && right.ownerAtTail);
+    },
+    transfer(producer, active, left, right) {
+      if (producer === utteranceProduction) {
+        if (left.stage === "scalar-amount" && right.stage === "pending-member" &&
+            isConstructedUtterance(active)) return undefined;
+        if (left.stage === "sequence-marker" && right.stage === "independent-source" &&
+            isConstructedUtterance(active) && acceptsSourceSequence(right.source))
+          // The native branch creates one pending member. Its duration
+          // selector is unchanged for this certified headless source, and
+          // closeUtteranceDependencies returns a pending value untouched.
+          return { stage: "pending-member", body: right, marker: left };
+        return null;
+      }
+      if (producer !== independentActions || (active as IndependentActionConstraint).kind !== "independent-actions" ||
+          left.stage !== "independent-source" || right.stage !== "independent-source") return null;
+      return {
+        stage: "independent-source", source: active as IndependentActionConstraint,
+        owner: appendIndependentSiteOwnerViews(left.owner, right.owner)
+      };
+    },
+    project(producer, active, queryInput) {
+      const query = queryInput as UtteranceCurrentConstraint;
+      if (producer === utteranceProduction && query.stage === "pending-member" && isConstructedUtterance(active))
+        // This is the proved one-member, explicit pending branch, with no
+        // closed dependency or selected output synsem. Later receiving
+        // edges must still advance this current view at their own stage.
+        return active;
+      if (producer !== independentActions || query.stage !== "independent-source" ||
+          (active as IndependentActionConstraint).kind !== "independent-actions" ||
+          query.source.key !== active.key || query.source.members < 2) return null;
+      // This licenses the current source constituent only. The carrier must
+      // also advance the query on its actual receiving producing edge and
+      // retain every joint source restriction for the selected Site/owner.
+      return independentActionsObservation(query.source);
     }
   };
 }
@@ -20646,6 +20872,9 @@ export function utterancePhraseRule(
   const rule: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.utterance",
   admission: "join",
+  currentQuery() {
+    return independentActions && utteranceCurrentQuery(independentActions, rule.restricted!);
+  },
   // Every branch requires a connector, an existing utterance, or an
   // administration daughter. Full closure, scope and pairing remain below.
   daughterKeys: [

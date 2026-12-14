@@ -1171,8 +1171,44 @@ export interface HpsgDaughterPorts {
   right(sign: HpsgSign): object;
 }
 
+/** One current-stage relation on the original source expression.
+ * Query interfaces describe every observation needed by later query
+ * composition. Closed current values retain original native parameters
+ * and unchanged prefixes by reference. Their joint source restrictions
+ * stay on the original receiving incidences, not independent axis masks. */
+export interface HpsgCurrentDaughterQuery<TCurrent extends object = object> {
+  /** Identity of the existing native operation at this precise stage. */
+  readonly operation: object;
+  native(sign: HpsgSign): TCurrent | null;
+  /** A complete query interface for this actual current value. Known
+   * negative premises remain explicit states; null is still unproved. */
+  classify(current: TCurrent): HpsgActiveConstraint | null;
+  /** Pure interface equation, evaluated before any closed-value product.
+   * Producer is the original descriptor used by the receiving projection.
+   * Undefined proves an empty query domain, not rejection of this source
+   * for every other receiver. Null leaves this transfer unproved. */
+  compose(producer: object, active: HpsgActiveConstraint,
+    left: HpsgActiveConstraint, right: HpsgActiveConstraint,
+    start: number, split: number, end: number): HpsgActiveConstraint | undefined | null;
+  /** Late local native transfer on one selected, jointly supported reading.
+   * Retain unchanged closed prefixes; do not replay whole source histories.
+   * Undefined is an actual native absence and null is an unproved transfer.
+   * Actual current scope identities stay in the declared interface/support;
+   * operation identity alone does not certify a retained scope. */
+  transfer(producer: object, active: HpsgActiveConstraint,
+    left: TCurrent, right: TCurrent, start: number, split: number, end: number): TCurrent | undefined | null;
+  /** Project the query interface, never a concrete representative.
+   * Undefined proves receiving exclusion; null remains unproved.
+   * The caller retains every supporting joint source restriction. */
+  project(producer: object, active: HpsgActiveConstraint, query: HpsgActiveConstraint,
+    start: number, end: number): HpsgActiveConstraint | undefined | null;
+}
+
 interface PhraseBody<TContext> {
   daughterPorts?(context: TContext): HpsgDaughterPorts;
+  /** Bind this rule's native current observation once in its fixed context.
+   * The same contract is available to ordinary and restricted receivers. */
+  currentQuery?(context: TContext): HpsgCurrentDaughterQuery | undefined;
   /** The producer reads only its inputs and fixed lexical context.
    * An admission decision is never a negative grammatical proof. */
   readonly immutableDaughters?: true;

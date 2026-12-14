@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import { orderedActionMembers, preserveSelectedActionOrigin, selectActionArguments, selectedActionOccurrences, selectedActionOwnsMethod } from "../src/hpsg/action-binding";
+import { appendIndependentSiteOwnerViews, orderedActionMembers, preserveSelectedActionOrigin, selectActionArguments, selectedActionOccurrences, selectedActionOwnsMethod, selectedSiteOwnerView } from "../src/hpsg/action-binding";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
+import type { HpsgSiteFeature } from "../src/hpsg/signature";
 
 it("retains exact precedence, current aliases and ordered origin fibers", () => {
   const make = (i: number): AdviceFrame => ({
@@ -83,6 +84,83 @@ it("keeps explicit Method and current-owner membership exact through long branch
       expect(selected.get(owner)).toBe(expected ? 0 : undefined);
     }
   }
+});
+
+it("observes exact current Site ownership without borrowing a sibling or an ambiguous owner", () => {
+  const action: AdviceFrame = {
+    predicate: { lemma: "clean", semanticClass: "cleanse" },
+    args: [{ role: AdviceArgumentRole.Site, text: "skin", span: { start: 6, end: 10 } }],
+    force: AdviceForce.Sequence, sourceText: "clean skin", span: { start: 0, end: 10 }
+  };
+  const current = preserveSelectedActionOrigin(action, { ...action });
+  const sibling = preserveSelectedActionOrigin(action, { ...action });
+  const site: HpsgSiteFeature = {
+    text: "skin", range: action.args[0].span, actionOwner: action,
+    attachmentClass: "procedure", treatmentLocus: true
+  };
+  const selected = selectedSiteOwnerView({ site, instructionActions: [current] });
+  expect(selected.site).toBe(site);
+  expect(selected.tail).toBe(current);
+  expect(selected.ownerAtTail).toBe(true);
+
+  const siblingSite = { ...site, actionOwner: sibling };
+  const independent = selectedSiteOwnerView({ site: siblingSite, instructionActions: [current] });
+  expect(independent.site).toBe(siblingSite);
+  expect(independent.ownerAtTail).toBe(false);
+  expect(selectedSiteOwnerView({ site, instructionActions: [current, sibling] }).ownerAtTail).toBe(false);
+  expect(selectedSiteOwnerView({ site, instructionActions: [] }).ownerAtTail).toBe(false);
+  expect(selectedSiteOwnerView({ site: { ...site, actionOwner: undefined }, instructionActions: [current] })
+    .ownerAtTail).toBe(false);
+  expect(selectedSiteOwnerView({ instructionActions: [current] }).ownerAtTail).toBe(false);
+});
+
+it("exhausts the nine admitted Site-state pairs against actual joined current ownership", () => {
+  const group = (start: number) => {
+    const roots: AdviceFrame[] = [];
+    const actions: AdviceFrame[] = [];
+    for (let i = 0; i < 2; i++) {
+      const begin = start + i * 15;
+      const frame: AdviceFrame = {
+        predicate: { lemma: "clean", semanticClass: "cleanse" },
+        args: [{ role: AdviceArgumentRole.Site, text: "skin", span: { start: begin + 6, end: begin + 10 } }],
+        force: AdviceForce.Sequence, sourceText: "clean skin", span: { start: begin, end: begin + 10 }
+      };
+      roots.push(frame);
+      actions.push(preserveSelectedActionOrigin(frame, { ...frame }));
+    }
+    const variants: {
+      site?: HpsgSiteFeature; actions: AdviceFrame[];
+      view: ReturnType<typeof selectedSiteOwnerView> & { tail: AdviceFrame };
+    }[] = [];
+    // No Site, or one exact Site with each current-tail/treatment state.
+    for (let owner = -1; owner < 2; owner++) {
+      for (let treatment = 0; treatment < (owner < 0 ? 1 : 2); treatment++) {
+        const site: HpsgSiteFeature | undefined = owner < 0 ? undefined : {
+          text: "skin", range: roots[owner].args[0].span, actionOwner: roots[owner],
+          attachmentClass: "procedure", treatmentLocus: treatment ? true : undefined
+        };
+        const value = selectedSiteOwnerView({ site, instructionActions: actions });
+        expect(value.tail).toBe(actions[actions.length - 1]);
+        variants.push({ site, actions, view: { ...value, tail: actions[actions.length - 1] } });
+      }
+    }
+    return variants;
+  };
+  const left = group(0), right = group(30);
+  let admitted = 0;
+  for (const first of left) for (const second of right) {
+    // The original independent-Action producer excludes two Site operands.
+    if (first.site && second.site) continue;
+    const actual = appendIndependentSiteOwnerViews(first.view, second.view);
+    const expected = selectedSiteOwnerView({
+      site: first.site ?? second.site, instructionActions: first.actions.concat(second.actions)
+    });
+    expect(actual.site).toBe(expected.site);
+    expect(actual.tail).toBe(expected.tail);
+    expect(actual.ownerAtTail).toBe(expected.ownerAtTail);
+    admitted++;
+  }
+  expect(admitted).toBe(9);
 });
 
 it("retains every owner relation on certified ordered Action sources", () => {

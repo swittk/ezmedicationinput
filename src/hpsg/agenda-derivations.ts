@@ -9,6 +9,8 @@ interface Entry<T extends OrderedDerivation> { value: T; cursor: Cursor<T> }
  * their parent's demand has never requested. */
 class AgendaAlternativeMerge<T extends OrderedDerivation> {
   private readonly heap: Entry<T>[] = [];
+  constructor(private readonly compare: (a: T, b: T) => number = (a, b) =>
+    compareAgendaOrder(a.order, b.order)) {}
 
   add(cursor: Cursor<T>): void {
     const value = cursor.peek();
@@ -18,7 +20,7 @@ class AgendaAlternativeMerge<T extends OrderedDerivation> {
     q.push(entry);
     while (i > 0) {
       const pi = (i - 1) >>> 1;
-      if (compareAgendaOrder(value.order, q[pi].value.order) >= 0) break;
+      if (this.compare(value, q[pi].value) >= 0) break;
       q[i] = q[pi];
       i = pi;
     }
@@ -44,8 +46,8 @@ class AgendaAlternativeMerge<T extends OrderedDerivation> {
       for (;;) {
         let child = i * 2 + 1;
         if (child >= q.length) break;
-        if (child + 1 < q.length && compareAgendaOrder(q[child + 1].value.order, q[child].value.order) < 0) child++;
-        if (compareAgendaOrder(last.value.order, q[child].value.order) <= 0) break;
+        if (child + 1 < q.length && this.compare(q[child + 1].value, q[child].value) < 0) child++;
+        if (this.compare(last.value, q[child].value) <= 0) break;
         q[i] = q[child];
         i = child;
       }
@@ -74,11 +76,31 @@ export interface NativeDerivation<N, E extends NativeDerivationEdge<N> = NativeD
   right?: NativeDerivation<N, E>;
 }
 
+/** Immutable support of one original node in an ordered read. Each
+ * producing edge retains a union of joint child restrictions. Replace
+ * a changed source view on the original source-support notification. */
+export interface NativeDerivationDomain<N, E extends NativeDerivationEdge<N>> {
+  readonly node: N;
+  leafChoices(): readonly number[];
+  daughters(edge: E): readonly NativeDerivationArm<N, E>[];
+  /** Complete, unique original edge keys from this immutable support.
+   * The source must provide its actual edge positions to use this view. */
+  originalEdges?(): Iterable<E>;
+}
+export interface NativeDerivationArm<N, E extends NativeDerivationEdge<N>> {
+  readonly left: NativeDerivationDomain<N, E>;
+  readonly right: NativeDerivationDomain<N, E>;
+}
+
 export interface StructuralDerivationSource<N, E extends NativeDerivationEdge<N> = NativeDerivationEdge<N>> {
   /** An array contains original native orders in source-choice index order.
    * Keep it immutable for this reader; a new source revision needs a new reader. */
   leaf(node: N): AgendaOrder | readonly AgendaOrder[] | undefined;
   daughters(node: N): readonly E[];
+  /** Sparse native reads address the registered source by its original index. */
+  nativeOrder?(node: N, leafChoice: number): AgendaOrder | undefined;
+  /** Original source incidence position, consulted only for actual ties. */
+  edgePosition?(node: N, edge: E): number;
   /** Mixed-family forests supply the original registered rule ordinal per edge. */
   ruleIndex(edge: E): number;
   /** Use a shared identity only when the declared child observations are equal. */
@@ -187,7 +209,9 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
   // Agenda order compares the owner chain before any phase, partner or
   // rule. If its terminal lexical slot lies entirely outside this node's
   // owner slots, all such requests cut the same depth of the forest.
-  const spans = new WeakMap<N, { low: number; high: number; height: number; grouped?: boolean }>();
+  type Domain = NativeDerivationDomain<N, E>;
+  type Span = { low: number; high: number; height: number; grouped?: boolean };
+  type State = { read: Seek; span: Span };
   const levels: AgendaOrder[] = [{ kind: "lexical", index: -1 }];
   function firstAtDepth(depth: number): AgendaOrder {
     while (depth >= levels.length) {
@@ -196,7 +220,9 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
     }
     return levels[depth];
   }
-  const memo = new WeakMap<N, Seek>();
+  const memo = new WeakMap<N, State>();
+  let restricted: WeakMap<Domain, State> | undefined;
+  let edgePositions: WeakMap<E, number> | undefined;
   const compare = compareAgendaOrder;
   const release = releaseBound();
 
@@ -220,9 +246,7 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
   }
   const commonObservation = observationState();
   const consumerObservations = new WeakMap<object, ReturnType<typeof observationState>>();
-  function operand(node: N, left: boolean, mother: N, accepts?: Premise): Seek {
-    const raw = make(node);
-    const span = spans.get(node)!;
+  function operand({ read: raw, span }: State, left: boolean, mother: N, accepts?: Premise): Seek {
     if (!accepts && (!source.observe || !span.height && !span.grouped)) return raw;
     let state = commonObservation;
     const scope = source.observationScope?.(mother);
@@ -299,69 +323,119 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
     return read;
   }
 
-  function make(node: N): Seek {
-    const prior = memo.get(node);
+  function edgePosition(node: N, edge: E): number {
+    const at = edgePositions?.get(edge) ?? source.edgePosition?.(node, edge);
+    if (at === undefined || at < 0) throw new TypeError("Restricted proof has no original edge position");
+    return at;
+  }
+
+  // Equal agenda events retain original within-event edge/daughter order.
+  // Descend only through compared witnesses, not unissued alternatives.
+  function compareWitness(left: D, right: D): number {
+    if (left === right) return 0;
+    const pending: [D, D][] = [];
+    for (;;) {
+      if (left !== right) {
+        if (left.edge !== right.edge) {
+          if (!left.edge || !right.edge || left.node !== right.node)
+            throw new TypeError("Restricted witnesses do not share the original source");
+          return edgePosition(left.node, left.edge) - edgePosition(right.node, right.edge);
+        }
+        if (left.edge) {
+          pending.push([left.right!, right.right!]);
+          left = left.left!; right = right.left!;
+          continue;
+        }
+        const cmp = (left.leafChoice ?? 0) - (right.leafChoice ?? 0);
+        if (cmp) return cmp;
+      }
+      const next = pending.pop();
+      if (!next) return 0;
+      left = next[0]; right = next[1];
+    }
+  }
+
+  function make(node: N, domain?: Domain): State {
+    if (domain && domain.node !== node) throw new TypeError("Restricted reader domain has a foreign source node");
+    const prior = domain ? restricted?.get(domain) : memo.get(node);
     if (prior) return prior;
-    const leaf = source.leaf(node);
-    if (leaf && "kind" in leaf) {
+    function store(read: Seek, span: Span) {
+      const state = { read, span };
+      if (domain) (restricted ??= new WeakMap()).set(domain, state);
+      else memo.set(node, state);
+      return state;
+    }
+    const leaf = domain && source.nativeOrder ? undefined : source.leaf(node);
+    if (!domain && leaf && "kind" in leaf) {
       const path = ownerChain(leaf);
-      spans.set(node, { low: path.origin.index, high: path.origin.index, height: path.depth });
       const value: D = { order: leaf, node };
       const row: Band = { order: leaf, at: i => i === 0 ? value : undefined };
       const read: Seek = (floor, after) => permits(leaf, floor, after) ? row : undefined;
-      memo.set(node, read);
-      return read;
+      return store(read, { low: path.origin.index, high: path.origin.index, height: path.depth });
     }
-    if (leaf) {
-      const choices: readonly AgendaOrder[] = leaf;
-      // Keep the original ordinal-to-sign relation even if native events
-      // were appended out of order or several share the same agenda event.
-      const span = { low: Infinity, high: -Infinity, height: 0, grouped: choices.length > 1 };
-      let sort = false;
-      for (let i = 0; i < choices.length; i++) {
-        const order = choices[i], path = ownerChain(order);
+    const indices = domain?.leafChoices();
+    if (indices?.length || !domain && leaf) {
+      const choices = leaf && "kind" in leaf ? [leaf] : leaf;
+      const selector = indices?.slice();
+      const count = selector?.length ?? choices!.length;
+      const scoped = domain && source.nativeOrder ? new Map<number, AgendaOrder>() : undefined;
+      if (scoped) for (const index of selector!) {
+        const order = source.nativeOrder!(node, index);
+        if (!order) throw new TypeError("Restricted native choice has no original agenda order");
+        scoped.set(index, order);
+      }
+      const orderAt = (index: number) => (scoped ? scoped.get(index) : choices?.[index])!;
+      const span = { low: Infinity, high: -Infinity, height: 0, grouped: count > 1 };
+      let unsorted = false, previous: AgendaOrder | undefined, previousIndex = -1;
+      for (let i = 0; i < count; i++) {
+        const index = selector ? selector[i] : i;
+        const order = orderAt(index);
+        if (!order) throw new TypeError("Restricted native choice has no original agenda order");
+        const path = ownerChain(order);
         span.low = Math.min(span.low, path.origin.index);
         span.high = Math.max(span.high, path.origin.index);
         span.height = Math.max(span.height, path.depth);
-        if (i && compare(choices[i - 1], order) > 0) sort = true;
+        const cmp = previous ? compare(previous, order) : -1;
+        if (cmp > 0 || !cmp && previousIndex > index) unsorted = true;
+        previous = order; previousIndex = index;
       }
-      const orderIndices: number[] | undefined = sort ? [] : undefined;
-      if (orderIndices) {
-        for (let i = 0; i < choices.length; i++) orderIndices.push(i);
-        orderIndices.sort((a, b) => compare(choices[a], choices[b]) || a - b);
+      let orderIndices = selector;
+      if (unsorted) {
+        if (!orderIndices) {
+          orderIndices = [];
+          for (let i = 0; i < count; i++) orderIndices.push(i);
+        }
+        orderIndices.sort((a, b) => compare(orderAt(a), orderAt(b)) || a - b);
       }
       const choice = (i: number) => orderIndices ? orderIndices[i] : i;
       const bands = new Map<number, Band>();
       function seek(floor?: AgendaOrder, after = false, from = 0): number {
-        let lo = from, hi = choices.length;
+        let lo = from, hi = count;
         while (lo < hi) {
           const mid = (lo + hi) >>> 1;
-          if (permits(choices[choice(mid)], floor, after)) hi = mid;
+          if (permits(orderAt(choice(mid)), floor, after)) hi = mid;
           else lo = mid + 1;
         }
         return lo;
       }
       const read: Seek = (floor, after) => {
         const start = floor ? seek(floor, after) : 0;
-        if (start === choices.length) return;
+        if (start === count) return;
         let band = bands.get(start);
         if (band) return band;
-        const order = choices[choice(start)], end = seek(order, true, start + 1);
+        const order = orderAt(choice(start)), end = seek(order, true, start + 1);
         const values: D[] = [];
         band = { order, at(i) {
           if (start + i >= end) return;
           const leafChoice = choice(start + i);
-          return values[i] ?? (values[i] = { order: choices[leafChoice], node, leafChoice });
+          return values[i] ?? (values[i] = { order: orderAt(leafChoice), node, leafChoice });
         } };
         bands.set(start, band);
         return band;
       };
-      spans.set(node, span);
-      memo.set(node, read);
-      return read;
+      return store(read, span);
     }
     const span = { low: Infinity, high: -Infinity, height: 0 };
-    spans.set(node, span);
     type Input = { edge: E; rule: number; left: Seek; right: Seek };
     const edges: Input[] = [];
     function minimum(floor?: AgendaOrder, strict = false, depth = 0): Band | undefined {
@@ -379,6 +453,31 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
       }
       if (!best) return;
       const order = best, values: D[] = [];
+      if (domain && choices.length > 1) {
+        const tied = new AgendaAlternativeMerge<D>(compareWitness);
+        for (const pair of choices) {
+          let i = 0, j = 0, next: D | undefined;
+          function peek(): D | undefined {
+            if (next) return next;
+            let left = pair.left.at(i);
+            if (!left) return;
+            let right = pair.right.at(j);
+            if (!right) { left = pair.left.at(++i); right = pair.right.at(j = 0); }
+            if (left && right) next = { node, order, edge: pair.source, left, right };
+            return next;
+          }
+          tied.add({ peek, take() { const value = peek(); if (value) j++; next = undefined; return value; } });
+        }
+        return { order, at(index) {
+          while (values.length <= index) {
+            const value = tied.take();
+            if (!value) break;
+            const previous = values[values.length - 1];
+            if (!previous || compareWitness(previous, value)) values.push(value);
+          }
+          return values[index];
+        } };
+      }
       let edge = 0, i = 0, j = 0;
       return { order, at(index) {
         while (index >= values.length && edge < choices.length) {
@@ -417,27 +516,46 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
       table.set(floor, result ?? null);
       return result;
     };
-    memo.set(node, read);
-    for (const edge of source.daughters(node)) {
+    const state = store(read, span);
+    function addInput(edge: E, left?: Domain, right?: Domain) {
+      const a = make(edge.left, left), b = make(edge.right, right);
       const accepts = source.rightPremise?.(node, edge.left, edge.right, edge);
       edges.push({ edge, rule: source.ruleIndex(edge),
-        left: operand(edge.left, true, node), right: operand(edge.right, false, node, accepts) });
-      const a = spans.get(edge.left)!, b = spans.get(edge.right)!;
-      span.low = Math.min(span.low, a.low, b.low);
-      span.high = Math.max(span.high, a.high, b.high);
-      span.height = Math.max(span.height, a.height + 1, b.height + 1);
+        left: operand(a, true, node), right: operand(b, false, node, accepts) });
+      span.low = Math.min(span.low, a.span.low, b.span.low);
+      span.high = Math.max(span.high, a.span.high, b.span.high);
+      span.height = Math.max(span.height, a.span.height + 1, b.span.height + 1);
     }
-    return read;
+    const original = source.daughters(node);
+    if (domain) {
+      const selected = source.edgePosition && domain.originalEdges?.();
+      if (selected) {
+        for (const edge of selected) {
+          const index = edgePosition(node, edge);
+          if (original[index] !== edge) throw new TypeError("Restricted proof has a foreign producing edge");
+          (edgePositions ??= new WeakMap()).set(edge, index);
+          for (const arm of domain.daughters(edge)) addInput(edge, arm.left, arm.right);
+        }
+      } else {
+        for (let index = 0; index < original.length; index++) {
+          const edge = original[index], arms = domain.daughters(edge);
+          if (!arms.length) continue;
+          (edgePositions ??= new WeakMap()).set(edge, index);
+          for (const arm of arms) addInput(edge, arm.left, arm.right);
+        }
+      }
+    } else for (const edge of original) addInput(edge);
+    return state;
   }
 
-  return (roots: readonly N[]): Cursor<D> => {
+  return (roots: readonly N[], domains?: readonly (Domain | undefined)[]): Cursor<D> => {
     const out = new AgendaAlternativeMerge<D>();
     let started = false;
     function start() {
       if (started) return;
       started = true;
-      for (const root of roots) {
-        const read = make(root);
+      for (let index = 0; index < roots.length; index++) {
+        const { read } = make(roots[index], domains?.[index]);
         let row = read(), i = 0;
         const peek = () => {
           const value = row?.at(i);

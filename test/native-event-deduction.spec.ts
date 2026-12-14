@@ -1,3 +1,12 @@
+import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
+import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
+import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
+import { bareSiteLexicalRule } from "../src/hpsg/rules/site-rules";
+import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
+import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
+import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
+import { eventConstituentPhraseRule } from "../src/hpsg/event-constituents";
+import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { parseHpsgChart, type HpsgLexicalClosure } from "../src/hpsg/chart";
 import { registerIntrinsicActionDirective } from "../src/hpsg/action-binding";
 import type { HpsgEventComplement, HpsgEventNominal } from "../src/hpsg/event-constituents";
@@ -567,4 +576,91 @@ it.each([
     { when: ["PCM", "PCD"], offset: minutes }
   ]);
   for (const daughter of original.selection.daughters) expect(daughter.quantity).toBeUndefined();
+});
+
+function independentEventInputs() {
+  const source = "clean the skin before rinsing with water and clean the wound after rinsing with water";
+  const context = eventContext(lexInput(source), undefined, { locale: "en" }, source);
+  context.deps = nativeUnificationContext({ ...context.deps,
+    normalizeSiteText: text => text, isCompatibleRouteRefinement: (current, next) => !current || current === next,
+    sourceTokens: context.tokens, sourceLocale: "en" });
+  prepareInstructionCandidates(context);
+  context.clinicalCache.eventDaughters = { words: [] };
+  const actionRule = proceduralActionLexicalRule(), eventLexical = eventConstituentLexicalRule();
+  function body(start: number, end: number, located: boolean) {
+    const actions = actionRule.match(context, start);
+    const word = actions.find(sign => sign.span.end === start + 1)!;
+    const bare = actions.find(sign => sign.span.end === start + 3)!;
+    const head = eventLexical.match(context, start + 3).find(sign => sign.synsem.cont.eventSyntax?.kind === "head")!;
+    const reference = actionRule.match(context, start + 4).find(sign => sign.span.end === end)!;
+    expect(reference, "complete original reference Action").toBeDefined();
+    const selected = event.combine(context, head, reference)!;
+    expect(selected, "original selected Event").toBeDefined();
+    let base = bare;
+    if (located) {
+      const site = bareSiteLexicalRule().match(context, start + 2).find(sign => sign.span.end === start + 3)!;
+      const article = eventLexical.match(context, start + 1).find(sign => {
+        const syntax = sign.synsem.cont.eventSyntax;
+        return syntax?.kind === "modifier" && syntax.article;
+      })!;
+      expect(site, "original Site lexical daughter").toBeDefined();
+      expect(article, "original Site article").toBeDefined();
+      const nominal = event.combine(context, article, site)!;
+      expect(nominal, "original article-selected Site").toBeDefined();
+      base = UNIFY_ADJACENT.combine(context, word, nominal)!;
+    }
+    expect(base, "original Action body").toBeDefined();
+    const value = UNIFY_ADJACENT.combine(context, base, selected)!;
+    expect(value, "original Event-qualified Action").toBeDefined();
+    return { value, head, reference };
+  }
+  const first = body(0, 7, true), following = body(8, 15, false);
+  const marker = connectorLexicalRule().match(context, 7)
+    .find(sign => sign.synsem.cont.coordinationMarker?.coordination === "conjunction")!;
+  const right = UNIFY_ADJACENT.combine(context, marker, following.value)!;
+  expect(right?.type).toBe("head-marker-phrase");
+  const bound = eventConstituentPhraseRule(() => UNIFY_ADJACENT.restricted!);
+  const plan = compileDaughterPlan(bound, context);
+  return { context, left: first.value, right, bound, plan, head: first.head, reference: first.reference };
+}
+
+it("excludes the certified native Action group without selecting its closed payload", () => {
+  const { context, left, right, plan } = independentEventInputs();
+  const source = UNIFY_ADJACENT.restricted!, a = independentActionConstraint(left), b = independentActionConstraint(right);
+  expect(a).toMatchObject({ kind: "independent-actions", members: 1, incoming: false });
+  expect(b).toMatchObject({ kind: "independent-actions", members: 1, incoming: true });
+  const active = source.compose(context, a!, b!, left.span.start, left.span.end, right.span.end)!;
+  expect(active).toMatchObject({ kind: "independent-actions", members: 2 });
+  const mother = UNIFY_ADJACENT.combine(context, left, right)!;
+  expect(mother).toBeDefined();
+  expect(independentActionConstraint(mother)?.key).toBe(active.key);
+  expect(plan.constraint).toBeUndefined();
+  const query = plan.currentQuery!;
+  expect(query).toBeDefined();
+  const l = query.native(left)!, r = query.native(right)!;
+  const value = query.compose(source, active, query.classify(l)!, query.classify(r)!,
+    left.span.start, left.span.end, right.span.end)!;
+  expect(value).toBeDefined();
+  expect(query.project(source, active, value, left.span.start, right.span.end)).toBeUndefined();
+  const current = query.transfer(source, active, l, r, left.span.start, left.span.end, right.span.end)!;
+  expect(query.classify(current)?.key).toBe(value.key);
+  expect(mother.synsem.valence.instructionActions).toEqual([
+    left.synsem.valence.instructionActions![0], right.synsem.valence.instructionActions![0]
+  ]);
+  expect(mother.synsem.valence.site?.actionOwner).toBe(left.synsem.valence.site!.actionOwner);
+});
+
+it("retains native Event admission and unknown source modes beside the proved group exclusion", () => {
+  const { context, left, right, bound, plan, head, reference } = independentEventInputs();
+  const source = UNIFY_ADJACENT.restricted!, single = independentActionConstraint(left)!;
+  const query = plan.currentQuery!, native = query.native(left)!, input = query.classify(native)!;
+  expect(bound.combine(context, head, reference)).toBeDefined();
+  expect(query.project(source, single, input, left.span.start, left.span.end)).toBeNull();
+  expect(query.compose(source, single, input, input, left.span.start, left.span.end, right.span.end)).toBeNull();
+  const active = source.compose(context, single, independentActionConstraint(right)!,
+    left.span.start, left.span.end, right.span.end)!;
+  expect(query.project(source, active, input, left.span.start, right.span.end)).toBeNull();
+  expect(query.compose({ ...source }, active, input, input, left.span.start, left.span.end, right.span.end)).toBeNull();
+  const closed = query.compose(source, active, input, input, left.span.start, left.span.end, right.span.end)!;
+  expect(query.project({ ...source }, active, closed, left.span.start, right.span.end)).toBeNull();
 });

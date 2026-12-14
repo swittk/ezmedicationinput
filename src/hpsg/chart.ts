@@ -4098,7 +4098,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         right: sign => refine(ports.right(sign), factors!.project(sign)?.right)
       } };
     }
-    if (stagedRules.has(rule)) (forestRelations ??= new Map()).set(rule, plan);
+    // Ordinary current-query receivers use this same bound relation.
+    // They do not become restricted source families merely by observing one.
+    if (stagedRules.has(rule) || plan.currentQuery) (forestRelations ??= new Map()).set(rule, plan);
     const index = new DaughterRelationIndex<ChartEntry>(plan);
     let priorities: DaughterRelationIndex<EarlierNomination> | undefined;
     item.precedence = () => priorities ??= new DaughterRelationIndex<EarlierNomination>(plan);
@@ -4108,8 +4110,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     return index;
   }
   // A forest may have its first actual pair before any ordinary neighbor.
+  // Bind its declared ordinary receivers before those source cells arrive.
   if (stagedRules.size) for (const item of daughterRetrievals.concat(selectedRules))
-    if (stagedRules.has(item.rule)) indexFor(item);
+    if (stagedRules.has(item.rule) || item.rule.currentQuery) indexFor(item);
   let offeredMother = false;
   const makeAcceptance = (): HpsgMotherAcceptance => {
     if (observe) return () => true;

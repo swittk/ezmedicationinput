@@ -1125,6 +1125,38 @@ export function selectedActionOccurrences(actions: readonly AdviceFrame[]): Sele
 }
 
 
+/** Exact source parameters of the current selected Site/Action reading.
+ * The carrier retains their correlated original support separately. */
+export interface SelectedSiteOwnerView {
+  readonly site?: HpsgSiteFeature;
+  readonly tail?: AdviceFrame;
+  readonly ownerAtTail: boolean;
+}
+
+/** Observe actual current native owners, never a same-origin substitute.
+ * No Site owner or no current Action is an explicit negative observation. */
+export function selectedSiteOwnerView(
+  valence: Pick<HpsgSynsem["valence"], "site" | "instructionActions">
+): SelectedSiteOwnerView {
+  const site = valence.site, actions = valence.instructionActions;
+  const tail = actions?.[actions.length - 1];
+  const ownerAtTail = Boolean(site?.actionOwner && tail &&
+    selectedActionOccurrences(actions!).current(site.actionOwner) === tail);
+  return { site, tail, ownerAtTail };
+}
+
+/** The caller proves the existing independent-Action AND certificate:
+ * nonempty ordered/disjoint Actions, no Method, and at most one Site.
+ * This advances only that source view; later scope/Amount refinements
+ * require their actual current operation. No Action prefix is rebuilt. */
+export function appendIndependentSiteOwnerViews(
+  left: SelectedSiteOwnerView & { readonly tail: AdviceFrame },
+  right: SelectedSiteOwnerView & { readonly tail: AdviceFrame }
+): SelectedSiteOwnerView & { readonly tail: AdviceFrame } {
+  return { site: left.site ?? right.site, tail: right.tail,
+    ownerAtTail: !left.site && right.ownerAtTail };
+}
+
 /** The selected weekday must still supply the scheduled Calendar field. */
 export function scheduledWeekday(s: HpsgSynsem): TextRange | undefined {
   const days = s.head.schedule?.dayOfWeek;

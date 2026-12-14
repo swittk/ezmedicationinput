@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { nativeDerivationReader, type NativeDerivation, type NativeDerivationEdge } from "../src/hpsg/agenda-derivations";
+import { nativeDerivationReader, type NativeDerivation, type NativeDerivationDomain, type NativeDerivationArm, type NativeDerivationEdge } from "../src/hpsg/agenda-derivations";
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder } from "../src/hpsg/agenda-order";
 
 interface Node { orders?: readonly AgendaOrder[]; edges: Edge[]; scope: object }
@@ -57,4 +57,189 @@ it("a new reader binds the replacement native choice snapshot", () => {
   expect(collect(before).map(value => value.order)).toEqual([atom(2)]);
   const current = collect(nativeDerivationReader(source)([a]));
   expect(current.map(value => value.leafChoice)).toEqual([1,0,2]);
+});
+
+type Domain = NativeDerivationDomain<Node, Edge>;
+function choices(node: Node, ...indices: number[]): Domain {
+  return { node, leafChoices: () => indices, daughters: () => [] };
+}
+function support(node: Node, arms: ReadonlyMap<Edge, readonly NativeDerivationArm<Node,Edge>[]>): Domain {
+  return { node, leafChoices: () => [], daughters: edge => arms.get(edge) ?? [] };
+}
+
+it.each([8, 32, 192])("seeks jointly allowed original supports, not the native product at width %i", count => {
+  const a = leaf(Array.from({ length: count }, (_, index) => atom(index)));
+  const b = leaf(Array.from({ length: count }, (_, index) => atom(index + count)));
+  const target = join(a, b, 4), edge = target.edges[0];
+  const left = choices(a, count - 1), right = choices(b, count - 1);
+  const admitted = support(target, new Map([[edge, [{ left, right }]]]));
+  const opened: Array<[Node, number]> = [];
+  const read = nativeDerivationReader<Node, Edge>({
+    ...source,
+    leaf() { throw Error("scanned the whole lexical source"); },
+    daughters: node => node.edges,
+    nativeOrder(node, index) {
+      opened.push([node, index]);
+      return node.orders?.[index];
+    },
+    edgePosition() { return 0; }
+  });
+  const first = read([target], [admitted]);
+  expect(first.peek()?.node).toBe(target);
+  const proofs = collect(first);
+  expect(opened).toEqual([[a, count - 1], [b, count - 1]]);
+  expect(proofs).toHaveLength(1);
+  expect(proofs[0].edge).toBe(edge);
+  expect(proofs[0].left?.node).toBe(a);
+  expect(proofs[0].right?.node).toBe(b);
+  expect(proofs[0].left?.leafChoice).toBe(count - 1);
+  expect(proofs[0].right?.leafChoice).toBe(count - 1);
+  expect(proofs[0].order).toBe(pairAgendaOrder(a.orders![count - 1], b.orders![count - 1], 4));
+  expect(read([target], [admitted]).take()).toBe(proofs[0]);
+  expect(opened).toHaveLength(2);
+});
+
+it("retains source-edge and tie order through nested correlated restrictions", () => {
+  const a = leaf([atom(0), atom(0), atom(0)]), b = leaf([atom(1), atom(1), atom(1)]);
+  const side = leaf([atom(5), atom(5)]);
+  const child = join(a, b, 1), [e0] = child.edges;
+  const e1 = { left: a, right: b, ordinal: 1 };
+  child.edges.push(e1);
+  const root = join(child, side, 9), [r0] = root.edges;
+  const low = support(child, new Map([
+    [e1, [{ left: choices(a, 0), right: choices(b, 1) }]],
+    [e0, [{ left: choices(a, 1), right: choices(b, 0) }]],
+  ]));
+  const high = support(child, new Map([
+    [e0, [{ left: choices(a, 0, 2), right: choices(b, 2) }, { left: choices(a, 1), right: choices(b, 1) }]],
+  ]));
+  const joint = support(root, new Map([[r0, [
+    { left: high, right: choices(side, 1) },
+    { left: low, right: choices(side, 0) }
+  ]]]));
+  const orders = nativeDerivationReader<Node, Edge>({
+    ...source, nativeOrder: (node, index) => node.orders?.[index],
+    edgePosition: (node, edge) => node.edges.indexOf(edge)
+  });
+  function key(proof: NativeDerivation<Node, Edge>) {
+    return [child.edges.indexOf(proof.left!.edge!), proof.left!.left!.leafChoice,
+      proof.left!.right!.leafChoice, proof.right!.leafChoice].join(":");
+  }
+  const allow = new Set(["0:0:2:1","0:1:0:0","0:1:1:1","0:2:2:1","1:0:1:0"]);
+  const standard = collect(orders([root])).filter(proof => allow.has(key(proof)));
+  const selected = collect(orders([root], [joint]));
+  expect(selected.map(key)).toEqual(standard.map(key));
+  expect(selected).toHaveLength(5);
+  for (let i = 0; i < selected.length; i++) {
+    expect(selected[i].node).toBe(root);
+    expect(selected[i].edge).toBe(r0);
+    expect(selected[i].left?.edge).toBe(standard[i].left?.edge);
+    expect(compareAgendaOrder(selected[i].order, standard[i].order)).toBe(0);
+  }
+  // The same original node can have a new exact support snapshot while
+  // an existing reader remains bound to its earlier requested support.
+  const revised = support(root, new Map([[r0,[{ left: low, right: choices(side, 1) }]]]));
+  expect(collect(orders([root], [revised])).map(key)).toEqual(["0:1:0:1","1:0:1:1"]);
+  expect(collect(orders([root], [joint])).map(key)).toEqual(standard.map(key));
+});
+
+it.each([4, 8, 16, 32])("reads original support linearly across %i mutually correlated constituents", count => {
+  function make(start: number, end: number): [Domain, Domain] {
+    if (start + 1 === end) {
+      const node = leaf([atom(start * 2 + 1), atom(start * 2)]);
+      return [choices(node, 0), choices(node, 1)];
+    }
+    const mid = (start + end) >>> 1, a = make(start, mid), b = make(mid, end);
+    const node = join(a[0].node, b[0].node, 3), [edge] = node.edges;
+    return [support(node, new Map([[edge, [{ left: a[0], right: b[0] }]]])),
+      support(node, new Map([[edge, [{ left: a[1], right: b[1] }]]]))];
+  }
+  const [a, b] = make(0, count), root = a.node, edge = root.edges[0];
+  const domain = support(root, new Map([[edge, [
+    ...a.daughters(edge), ...b.daughters(edge),
+  ]]]));
+  const touched: number[] = [];
+  const orders = nativeDerivationReader<Node, Edge>({
+    ...source,
+    leaf() { throw Error("scanned the unrestricted input"); },
+    nativeOrder(node, index) {
+      touched.push(index);
+      return node.orders?.[index];
+    }
+  });
+  const proofs = collect(orders([root], [domain]));
+  expect(proofs).toHaveLength(2);
+  expect(touched).toHaveLength(2 * count);
+  const actual = proofs.map(proof => {
+    const pending = [proof], leaves: number[] = [];
+    while (pending.length) {
+      const current = pending.pop()!;
+      if (current.edge) pending.push(current.right!, current.left!);
+      else leaves.push(current.leafChoice!);
+    }
+    return leaves;
+  });
+  expect(actual).toEqual([new Array(count).fill(1), new Array(count).fill(0)]);
+});
+
+it("visits only declared source-edge keys across sparse requests, without changing exact tie order", () => {
+  const a = leaf([atom(0)]), b = leaf([atom(1)]);
+  const root: Node = { scope: {}, edges: [] };
+  const ordinal = new Map<Edge, number>();
+  for (let i = 0; i < 192; i++) {
+    const edge = { left: a, right: b, ordinal: 0 };
+    root.edges.push(edge);
+    ordinal.set(edge, i);
+  }
+  const left = choices(a, 0), right = choices(b, 0);
+  const selected: Edge[] = [];
+  let requests = 0, unscopedReads = 0, actualReads = 0;
+  const counted = new Proxy(root.edges, {
+    get(edges, key) {
+      if (typeof key === "string" && /^\d+$/.test(key)) actualReads++;
+      return Reflect.get(edges, key);
+    }
+  });
+  const read = nativeDerivationReader<Node, Edge>({
+    ...source,
+    daughters(node) {
+      if (node !== root) unscopedReads++;
+      return node === root ? counted : node.edges;
+    },
+    nativeOrder: (node, index) => node.orders?.[index],
+    edgePosition: (_node, edge) => ordinal.get(edge) ?? -1
+  });
+  function domain(indexed: boolean, ...edges: Edge[]): Domain {
+    const picked = new Map(edges.map(edge => [edge, [{ left, right }]]));
+    return {
+      node: root, leafChoices: () => [],
+      originalEdges: indexed ? () => picked.keys() : undefined,
+      daughters(edge) {
+        requests++;
+        if (indexed && !picked.has(edge)) throw Error("visited an unrelated original edge");
+        return picked.get(edge) ?? [];
+      }
+    };
+  }
+  for (let i = 128; i < 192; i++) {
+    const edge = root.edges[i];
+    expect(collect(read([root], [domain(false, edge)]))[0].edge).toBe(edge);
+  }
+  expect(requests).toBe(192 * 64);
+  expect(actualReads).toBe(192 * 64);
+  requests = 0; actualReads = 0;
+  for (let i = 128; i < 192; i++) {
+    const edge = root.edges[i];
+    selected.push(collect(read([root], [domain(true, edge)]))[0].edge!);
+  }
+  expect(selected).toEqual(root.edges.slice(128));
+  expect(requests).toBe(64);
+  expect(actualReads).toBe(64);
+  expect(unscopedReads).toBe(0);
+  const ties = collect(read([root], [domain(true, root.edges[191], root.edges[14], root.edges[78])]));
+  expect(ties.map(value => value.edge)).toEqual([root.edges[14], root.edges[78], root.edges[191]]);
+  expect(requests).toBe(67);
+  expect(actualReads).toBe(67);
+  const foreign = { ...root.edges[14] };
+  expect(() => read([root], [domain(true, foreign)]).take()).toThrow(TypeError);
 });

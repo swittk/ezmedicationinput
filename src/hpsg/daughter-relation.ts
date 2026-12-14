@@ -1,6 +1,6 @@
 import type { TextRange } from "../types";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
-import type { HpsgActiveConstraint, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
+import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
 
 type Term = object | number;
 const negativeZero: object = {};
@@ -102,6 +102,8 @@ export interface CompiledDaughterPlan {
   readonly production: object | undefined;
   readonly deductions: Deductions;
   readonly constraint?: CompiledConstraintPlan;
+  /** Original native stage, bound once with this receiving plan. */
+  readonly currentQuery?: HpsgCurrentDaughterQuery;
   readonly equations: readonly HpsgDaughterRelation[];
   readonly ports?: HpsgDaughterPorts;
   /** Invoke one named pair in this lexical context. The producer still
@@ -226,6 +228,7 @@ export function compileDaughterPlan<TContext>(
   const constraint = rule.restricted;
   const plan: CompiledDaughterPlan = {
     production: rule.admission === "exhaustive" ? undefined : rule,
+    currentQuery: rule.currentQuery?.(context),
     constraint: constraint && {
       production: constraint,
       classify(sign, identity, rankFeatureLimit, sharedSources) {

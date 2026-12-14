@@ -47,7 +47,7 @@ import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, 
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
-import { admittedActivity, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
+import { admittedActivity, isCalendarGovernor, openEventDisplacement, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
@@ -126,6 +126,8 @@ import {
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
   sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, isConstructedUtterance
 } from "./utterance";
+
+const EVENT_CONSTITUENT_PHRASE_RULE = eventConstituentPhraseRule(() => UNIFY_ADJACENT.restricted!);
 
 /** A registered, negative, governed or longer object cannot be a split
  * reading of a distribution marker. Independent temporal adjuncts follow it. */
@@ -12675,6 +12677,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     };
   },
   ...lexicalSubstanceClosure,
+  rule: EVENT_CONSTITUENT_PHRASE_RULE,
   completedNativeRoot(context) {
     const cut = closedCoordinations.get(context);
     if (!cut?.membership) return;
