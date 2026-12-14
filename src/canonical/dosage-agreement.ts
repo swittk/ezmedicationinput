@@ -23,6 +23,7 @@ import {
   R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL
 } from "../adapters/canonical-course";
 import { administrationHasAmountFacts, completeClockWindow } from "./course";
+import { missingClockOptions } from "../instruction-graph-ownership";
 import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, ParseBatchResult, ParseResult } from "../types";
 import {
   adviceTemplateRepresentedActions, buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions,
@@ -798,12 +799,21 @@ function sameClockAlternatives(
   return matched(agree);
 }
 
+/** Absent clock alternatives remain unknown alongside the complete windows. */
+function sameMissingClockOptions(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {
+  const a = missingClockOptions(left), b = missingClockOptions(right);
+  if (!a && !b || state?.policy.unknownContent === "ignore") return true;
+  if (state?.policy.unknownContent === "exact") return equalStructuredValues(a, b);
+  return !!state && uncertain(state, comparisonPath(state, path, "clockAlternatives"), a, b, "unknown-value");
+}
+
 function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {
   return left.relation === right.relation && left.administrationTargetCount === right.administrationTargetCount &&
     left.conceptId === right.conceptId &&
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
     sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
+    sameMissingClockOptions(left, right, state, path) &&
     (left.role !== AdviceArgumentRole.Time || !left.clockAlternatives?.length ||
       (state?.policy.unknownContent === "exact" ? left.normalized === right.normalized :
         comparisonClock(left.normalized) === comparisonClock(right.normalized))) &&

@@ -1882,7 +1882,7 @@ function administrationToWire(
   const oldDuration = modifiers?.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL);
   const oldMemberLength = oldDuration?.extension?.find(child => child.url === "courseLength");
   const memberLength = calendarBounds && !a.anchoredLength &&
-    (a.schedule?.recurrence?.courseLength || a.schedule?.recurrence?.courseLengthRange);
+    (retainedTiming?.recurrence?.courseLength || retainedTiming?.recurrence?.courseLengthRange);
   const projection = currentRange ? projectCourseDurationRange(currentRange) : undefined;
   if (projection?.source || oldDuration && (wireTiming?.repeat?.boundsRange || wireTiming?.repeat?.boundsDuration) ||
       oldDuration?.extension?.some(child => child.url === "projectedRange") ||

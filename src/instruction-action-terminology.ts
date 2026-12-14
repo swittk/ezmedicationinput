@@ -597,17 +597,20 @@ export function resolveMedicationInstructionActionCandidates(
     }
   }
   const last = ordinary?.index ?? surfaces.length - 1;
-  if (sequence && sequence.index <= last) return {
-    surface: surfaces[sequence.index],
-    definition: normalizeCustomDefinition(sequence.configuredSurface, sequence.input)
-  };
   if (includeSequence) {
-    for (let index = 0; index <= last; index++) {
+    // An earlier canonical candidate owns its stock sequence action before
+    // a configured sequence alias on a later authored spelling.
+    const stockLast = sequence ? Math.min(last, sequence.index - 1) : last;
+    for (let index = 0; index <= stockLast; index++) {
       const surface = surfaces[index];
       const definition = resolveMedicationInstructionSequenceAction(surface);
       if (definition) return { surface, definition };
     }
   }
+  if (sequence && sequence.index <= last) return {
+    surface: surfaces[sequence.index],
+    definition: normalizeCustomDefinition(sequence.configuredSurface, sequence.input)
+  };
   return ordinary && {
     surface: surfaces[ordinary.index],
     definition: normalizeCustomDefinition(ordinary.configuredSurface, ordinary.input)

@@ -979,6 +979,7 @@
   "compactListSeparators": [
     "/"
   ],
+  "alternateIntervalQuantities": ["other"],
   "everyIntervalTokens": [
     "q",
     "every",

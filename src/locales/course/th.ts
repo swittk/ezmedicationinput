@@ -27,6 +27,7 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   pulse: "ชีพจร", ชีพจร: "ชีพจร",
 };
 export const THAI_COURSE: CourseLanguage = {
+  cycleScheduleWarning: reason => `ตารางเวลายังไม่ชัดเจน: ไม่สามารถคำนวณวันในรอบ (${reason}) โปรดยืนยันหรือแก้ไขรอบโดยคงขนาดยาที่สั่งไว้`,
   dailyPositionConflict: kind => ({
     clocks: "ตารางเวลายังไม่ชัดเจน (frequency-clock-count-conflict) มีเวลารับยาที่ต่างกันมากกว่าจำนวนครั้งต่อวันที่กำหนด โปรดยืนยันเวลาหรือจำนวนครั้งต่อวันก่อนคำนวณ",
     mixed: "ตารางเวลายังไม่ชัดเจน (frequency-clock-count-conflict) มีเวลารับยาและเหตุการณ์อิสระมากกว่าจำนวนครั้งต่อวันที่กำหนด โปรดยืนยันเวลาและเหตุการณ์ก่อนคำนวณ",

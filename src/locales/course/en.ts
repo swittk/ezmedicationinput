@@ -29,6 +29,7 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
+  cycleScheduleWarning: reason => `Unresolved schedule: cycle day offsets cannot execute (${reason}); confirm or correct the cycle while retaining the prescribed dose.`,
   dailyPositionConflict: kind => ({
     clocks: "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.",
     mixed: "Unresolved schedule (frequency-clock-count-conflict). More independent clocks and events than prescribed daily doses. Confirm the times and events before execution.",

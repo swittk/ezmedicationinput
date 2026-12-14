@@ -1186,7 +1186,8 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
 /** A complete dose nominal owns the clock or event in the exception,
  * even when the same modifier could begin a positive cadence. */
 function excludedDoseNominal(
-  context: HpsgClauseContext, start: number, afterCue: number, end: number, beforeCourse: boolean
+  context: HpsgClauseContext, start: number, afterCue: number, end: number, beforeCourse: boolean,
+  clockBoundary?: HpsgClauseContext["tokens"][number]
 ): HpsgSign | undefined {
   const nominal = overlappingAvailableTokens(context, afterCue, end);
   // A verified course duration closes the preceding dose nominal.
@@ -1197,7 +1198,16 @@ function excludedDoseNominal(
   if (!nominal.length || nominal[0].sourceStart < afterCue) return;
   const words = nominal.map(token => normalizeTokenLower(token));
   const clockStart = INSTRUCTION_NOMINAL_ARTICLES.has(words[0]) ? 1 : 0;
-  const clock = parseClockAt(nominal, clockStart);
+  // Only a provider-licensed clock may consume its adjacent terminal dot.
+  // Other nominal readers retain the original sentence boundary.
+  const suffix = clockBoundary?.sourceStart === end && clockBoundary.original === "." ? clockBoundary : undefined;
+  const clockTokens = suffix ? [...nominal, suffix] : nominal;
+  const pointClockAt = (index: number) => {
+    const extended = suffix ? parseClockAt(clockTokens, index) : undefined;
+    return extended && index + extended.tokens.length === clockTokens.length
+      ? extended : parseClockAt(nominal, index);
+  };
+  const clock = pointClockAt(clockStart);
   // The anchor inside a dose nominal cannot double as a positive schedule.
   // If its trailing qualification has no unique attachment, keep a local
   // exception for review instead of applying it to every occurrence.
@@ -1216,11 +1226,12 @@ function excludedDoseNominal(
   // governor or an incomplete complement cannot identify that slot.
   const headFirst = !clock && doseHead(words[clockStart]);
   const point = clockStart + 1 + (CLOCK_LEAD_TOKENS.has(words[clockStart + 1]) ? 1 : 0);
-  const selectedClock = clock ?? (headFirst ? parseClockAt(nominal, point) : undefined);
+  const selectedClock = clock ?? (headFirst ? pointClockAt(point) : undefined);
   if (selectedClock) {
+    if (suffix && selectedClock.tokens.indexOf(suffix) >= 0) nominal.push(suffix);
     const count = (headFirst ? point : clockStart + 1) + selectedClock.tokens.length;
     if (!headFirst && !doseHead(words[count - 1])) return;
-    return own(count, count === words.length ? { timeOfDay: [selectedClock.value] } : { allocationUnresolved: true });
+    return own(count, count === nominal.length ? { timeOfDay: [selectedClock.value] } : { allocationUnresolved: true });
   } else {
     const selected: MedicationDoseSlotEventSelection = {};
     const count = medicationDoseSlotNominalEnd(words, context.options, true, selected);
@@ -1296,7 +1307,8 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       const targeted = targetedWithholdingCalendarAt(context, start);
       if (targeted) return [targeted];
       const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd,
-        durationBoundary ?? clauseEnd, durationBoundary !== undefined);
+        durationBoundary ?? clauseEnd, durationBoundary !== undefined,
+        durationBoundary === undefined ? clauseBoundary : undefined);
       if (slot) return [slot];
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before

@@ -1,3 +1,4 @@
+import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { clinicalMassTerm, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
 import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
@@ -7,7 +8,7 @@ import { getInstructionActionLocaleAdapter } from "../../instruction-action-loca
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
-import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt, weeklyWeekdayFromSurface } from "../lexical-classes";
+import { ALTERNATE_INTERVAL_QUANTITIES, courseContinuationDurationAt, weeklyWeekdayFromSurface } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -555,7 +556,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     ? normalizeTokenLower(context.tokens[start + 2]) : undefined;
   const unit = unitSurface && mapIntervalUnit(unitSurface);
   const when = unitSurface ? DAYPART_INTERVAL_TOKENS.get(unitSurface) : undefined;
-  const alternateDays = quantityLower === ALTERNATE_INTERVAL_QUANTITY && unitSurface && weekdayRangeAt(context, start + 2);
+  const alternateDays = ALTERNATE_INTERVAL_QUANTITIES.has(quantityLower) && unitSurface && weekdayRangeAt(context, start + 2);
   if (alternateDays) {
     return {
       end: alternateDays.end,
@@ -565,7 +566,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
       score: 16
     };
   }
-  if (quantityLower === ALTERNATE_INTERVAL_QUANTITY && unit) {
+  if (ALTERNATE_INTERVAL_QUANTITIES.has(quantityLower) && unit) {
     return {
       end: start + 3,
       schedule: buildPeriodScheduleFeature(2, unit, when),
@@ -2862,7 +2863,8 @@ function measuredEventOffsetSign(
     ...eventTokens
   ];
   if (!schedule || sharedQuantity) return authoredEventOffset(context, tokens,
-    quantity.ranged || sharedQuantity?.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison");
+    quantity.ranged || sharedQuantity?.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison",
+    sharedQuantity !== undefined);
 
   const sign = lexicalSign({
     type: "schedule-sign",
@@ -4950,10 +4952,6 @@ export function cycleSchedulesForContext(context: CycleClauseContext): readonly 
 }
 /** Finite cycles emit exact events; recurring active/rest cycles emit their
  * typed active duration and whole-course repeat interval on the same sign. */
-export function cycleScheduleWarning(reason: string): string {
-  return `Unresolved schedule: cycle day offsets cannot execute (${reason}); confirm or correct the cycle while retaining the prescribed dose.`;
-}
-
 export function cycleScheduleRule() {
   return lexicalRule('hpsg.lex.schedule.finiteCycle', (context, start) => {
     const first = context.tokens[start];
@@ -4991,7 +4989,9 @@ export function cycleScheduleRule() {
           cont: { clauseKind: 'administration' }
         },
         scheduleFields: ['cycleDayConstraint'],
-        warnings: [cycleScheduleWarning(cycle.error)],
+        warnings: [formatCycleScheduleWarning(cycle.error,
+          resolveCourseLanguage(context.options?.locale, context.options?.i18n,
+            resolveSigLocalization(context.options?.locale, context.options?.i18n)))],
         score: 30 + tokens.length
       })];
     }

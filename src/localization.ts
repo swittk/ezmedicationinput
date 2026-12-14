@@ -176,6 +176,8 @@ export function quantityComparatorText(
 export interface CourseLanguage {
   /** Localized explanation of a typed daily position-count conflict. */
   dailyPositionConflict?(kind: import("./timing-summary").DailyPositionConflict): string;
+  /** Localized explanation of a recognized but unresolved cycle constraint. */
+  cycleScheduleWarning?(reason: string): string;
   readonly notPrefix: string;
   readonly allSeparator: string;
   readonly anySeparator: string;

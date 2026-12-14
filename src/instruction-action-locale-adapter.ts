@@ -3,7 +3,7 @@ import { getMedicationInstructionAction, medicationInstructionActionLocaleRealiz
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
-  ALTERNATE_INTERVAL_QUANTITY, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
+  ALTERNATE_INTERVAL_QUANTITIES, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
   compactFrequencyParts, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, weeklyWeekdayFromSurface, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
@@ -690,7 +690,7 @@ function suppliedCadenceQualifier(
   // Consume the entire qualifier so a later instruction stays independent.
   const singleUnit = start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]));
   if (singleUnit) return { frequency: 1, period: 1, unit: singleUnit };
-  const alternate = normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY;
+  const alternate = ALTERNATE_INTERVAL_QUANTITIES.has(normalizeTokenLower(tokens[start + 1]));
   const alternateUnit = start + 3 === limit && alternate && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]));
   if (alternateUnit) return { frequency: 1, period: 2, unit: alternateUnit };
   if (start + 2 < limit) {

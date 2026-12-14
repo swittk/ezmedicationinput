@@ -762,11 +762,6 @@ export function projectHpsgSignToState(
   const rejectedClinicalRanges = sign.synsem.cont.clinicalAdjunct
     ? applyClinicalAdjunct(state, sign.synsem.cont.clinicalAdjunct)
     : [];
-  if (sign.synsem.cont.clinicalAdjunct?.unresolvedTiming && state.primaryClause.schedule) {
-    state.primaryClause.provisionalSchedule = state.primaryClause.schedule;
-    delete state.primaryClause.schedule;
-  }
-
   if (sign.warnings?.length) {
     for (const warning of sign.warnings) {
       if (state.warnings.indexOf(warning) === -1) {
@@ -807,6 +802,12 @@ export function projectHpsgSignToState(
       evidence.lexicalCategory,
       evidence.coordination
     );
+  }
+  // The selected cadence and its source evidence have the same owner even
+  // when an unresolved timing constituent prevents execution.
+  if (sign.synsem.cont.clinicalAdjunct?.unresolvedTiming && state.primaryClause.schedule) {
+    state.primaryClause.provisionalSchedule = state.primaryClause.schedule;
+    delete state.primaryClause.schedule;
   }
 }
 

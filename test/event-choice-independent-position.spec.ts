@@ -1,3 +1,8 @@
+import { resolveCourseLanguage as c40CourseLanguage } from "../src/i18n";
+import { parseInstructionActions as c40ParseInstructionActions,
+  resolveMedicationInstructionSequenceAction as c40SequenceAction,
+  buildInstructionGraphExtension as c40BuildInstructionGraph,
+  AdviceForce as C40Force, areDosagesEquivalent as c40Equivalent } from "../src";
 import { clauseForAdministration as c38ClauseForAdministration } from "../src/canonical/compile";
 import type { FhirDosage as C38FhirDosage } from "../src";
 import type { ParseOptions as C38ParseOptions } from "../src";
@@ -5159,6 +5164,9 @@ describe("C38 unresolved temporal constituents", () => {
     });
     expect(parsed.meta.canonical.clauses[0].provisionalSchedule)
       .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    const retainedEvidence = parsed.meta.canonical.clauses[0].provisionalSchedule?.evidence ?? [];
+    expect(retainedEvidence.some(item => (item.scheduleFields?.indexOf("frequency") ?? -1) >= 0 &&
+      item.spans.some(span => span.text === "every day"))).toBe(true);
     const step = parsed.fhirNext.step?.[0];
     expect(step).toBeDefined();
     if (!step) throw new Error("Expected the selected R6 administration step");
@@ -5257,5 +5265,241 @@ describe("C38 provisional Timing modifier ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("once daily");
       expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 1 })).toEqual([]);
     }
+  });
+});
+
+describe("C40 selected timing and retained clinical meaning", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 2 };
+  const projectedViews = (course: CanonicalCourse) => {
+    const output = projectCanonicalCourse(course);
+    return [course, fresh(output.fhir), fresh(output.fhirNext)] as const;
+  };
+  const parsedViews = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)
+  ] as const;
+
+  function ring(missing: boolean, time = "06:00:00"): C38FhirDosage {
+    const text = "Reinsert the ring";
+    return {
+      method: { text: "Reinsert" },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "ring" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      extension: [c40BuildInstructionGraph({
+        sourceText: text, sourceLocale: "en",
+        actions: [{ force: C40Force.Sequence,
+          predicate: { lemma: "reinsert", display: "Reinsert" },
+          sourceText: text, span: { start: 0, end: text.length },
+          args: [{ role: AdviceArgumentRole.Object, text: "the ring" },
+            { role: AdviceArgumentRole.Time, text: "",
+              clockAlternatives: [{ relation: C38Relation.After, time }],
+              ...(missing ? { sourceExtensions: [{ url: "beforeClockOption", _valueTime: { extension: [
+                { url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }
+              ] } }] } : {}) }]
+        }]
+      })!]
+    };
+  }
+
+  it("I01 keeps an absent separate clock option indeterminate beside a known window", () => {
+    const unknown = projectedViews(importCanonicalCourse([ring(true)]));
+    const known = projectedViews(importCanonicalCourse([ring(false)]));
+    for (let index = 0; index < unknown.length; index++) {
+      const result = compareDosages(unknown[index], known[index]);
+      console.info("C40-I01", index, result.status);
+      expect.soft(result.status).toBe("indeterminate");
+      expect.soft(c40Equivalent(unknown[index], known[index])).toBe(false);
+      const member = importCanonicalCourse(unknown[index]).stages[0].administrations[0];
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "ring" });
+      const time = member.syntax?.instructionGraph?.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Time);
+      expect.soft(time?.clockAlternatives).toMatchObject([{ relation: C38Relation.After, time: "06:00:00" }]);
+      expect.soft(time?.sourceExtensions).toContainEqual(expect.objectContaining({ url: "beforeClockOption" }));
+    }
+  });
+
+  it("I01 preserves agreement of complete clock options and a different known bound", () => {
+    const first = projectedViews(importCanonicalCourse([ring(false)]));
+    const same = projectedViews(importCanonicalCourse([ring(false)]));
+    const later = projectedViews(importCanonicalCourse([ring(false, "07:00:00")]));
+    for (let index = 0; index < first.length; index++) {
+      expect(compareDosages(first[index], same[index]).status).toBe("equivalent");
+      expect(compareDosages(first[index], later[index]).status).toBe("different");
+    }
+  });
+
+  it.each(["น.", "นาฬิกา"])("I07 selects only the evening dose exception with clock suffix %s", suffix => {
+    const source = "รับประทาน 1 เม็ด เวลา 08:00 และ 20:00 ยกเว้นมื้อ 20 " + suffix;
+    const parsed = parseSig(source, { locale: "th" });
+    for (const input of parsedViews(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const due = nextDueDoses(input, query);
+      console.info("C40-I07", suffix, { due, target: member.conditionTarget });
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(due).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect.soft(calculateTotalUnits({ dosage: input, ...query, durationValue: 2,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect.soft(label).toMatch(locale === "en" ? /8:00 am/u : /08:00/u);
+        expect.soft(label).not.toMatch(locale === "en" ? /8:00 pm/u : /20:00/u);
+      }
+    }
+  });
+
+  it("I07 keeps a sentence boundary outside a complete clock exception", () => {
+    const source = "รับประทาน 1 เม็ด เวลา 08:00 และ 20:00 ยกเว้นมื้อ 20:00. ห้ามขับรถ";
+    const parsed = parseSig(source, { locale: "th" });
+    for (const dosage of parsedViews(parsed)) {
+      expect(nextDueDoses(dosage, query)).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      const english = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toMatch(/8:00 am/u);
+      expect(english).not.toMatch(/8:00 pm/u);
+      expect(english).toMatch(/(?:do not|avoid) driving|do not drive/iu);
+      expect(thai).toContain("ห้ามขับรถ");
+    }
+  });
+
+  it("I08 preserves the complete ranged offset choice and a non-executable daily cadence", () => {
+    const source = "Take 1 tablet daily 30 to 45 minutes or 1 hour before breakfast";
+    const parsed = parseSig(source);
+    for (const input of parsedViews(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      console.info("C40-I08", { schedule: member.schedule, provisional: member.provisionalSchedule,
+        en: formatSig(input, "long", { locale: "en", realizationMode: "normalized" }) });
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect.soft(member.schedule).toBeUndefined();
+      expect.soft(member.provisionalSchedule?.recurrence)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect.soft(nextDueDoses(input, { ...query, eventClock: { CM: "08:00" },
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } })).toEqual([]);
+      expect.soft(() => calculateTotalUnits({ dosage: input, ...query, eventClock: { CM: "08:00" },
+        durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toThrow(/timing|frequency/i);
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect.soft(label).toContain("30"); expect.soft(label).toContain("45");
+        expect.soft(label).toMatch(locale === "en" ? /once daily/i : /วันละครั้ง/u);
+        if (locale === "en") expect.soft(label).toContain("30 to 45 minutes or 1 hour before breakfast");
+        else {
+          expect.soft(label).toMatch(/(?:1 ชั่วโมง|1 hour)/u);
+          expect.soft(label).toMatch(/(?:หรือ|\bor\b)/u);
+        }
+      }
+    }
+  });
+
+  it("I08 retains both exact alternatives when both authored offsets are executable", () => {
+    const parsed = parseSig("Take 1 tablet daily 30 minutes or 1 hour before breakfast");
+    for (const input of parsedViews(parsed)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect.soft(members).toHaveLength(2);
+      expect.soft(members.map(member => member.schedule?.recurrence?.offset)).toEqual([30, 60]);
+      expect.soft(members.every(member => member.provisionalSchedule === undefined)).toBe(true);
+      for (const [index, clock] of ["07:30", "07:00"].entries()) {
+        const choice = members[index]?.choice;
+        expect(choice).toBeDefined();
+        if (!choice) throw new Error("Expected both complete event choices");
+        const options = { ...query, eventClock: { CM: "08:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect.soft(nextDueDoses(input, options)).toEqual([
+          "2027-01-01T" + clock + ":00+00:00", "2027-01-02T" + clock + ":00+00:00"
+        ]);
+        expect.soft(calculateTotalUnits({ dosage: input, ...options, durationValue: 2,
+          durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, unit: "tab" });
+      }
+    }
+  });
+
+  it.each([true, false])("M01 preserves member versus anchored course length, member=%s", memberLength => {
+    const quantity = { value: 5, unit: "d", system: "http://unitsofmeasure.org", code: "d" };
+    const row: C38FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
+        boundsPeriod: { start: "2027-01-01" } } },
+      modifierExtension: [
+        { url: "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing", valueBoolean: true },
+        { url: "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration",
+          ...(memberLength ? { extension: [{ url: "courseLength", valueQuantity: quantity }] }
+            : { valueQuantity: quantity }) }
+      ]
+    };
+    for (const input of projectedViews(importCanonicalCourse([row]))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      console.info("C40-M01", memberLength, { provisional: member.provisionalSchedule, anchored: member.anchoredLength });
+      expect.soft(member.schedule).toBeUndefined();
+      expect.soft(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (memberLength) {
+        expect.soft(member.provisionalSchedule?.recurrence?.courseLength).toMatchObject(quantity);
+        expect.soft(member.anchoredLength).toBeUndefined();
+      } else {
+        expect.soft(member.anchoredLength?.quantity).toMatchObject(quantity);
+        expect.soft(member.provisionalSchedule?.recurrence?.courseLength).toBeUndefined();
+      }
+      expect.soft(nextDueDoses(input, query)).toEqual([]);
+      expect.soft(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 5,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(/timing|frequency/i);
+    }
+  });
+
+  it.each(["en", "th"])("M05 uses the selected %s provider for the typed cycle warning", locale => {
+    const source = "1 tablet on days 1, 8 and 15 of every 28-day cycle";
+    const parsed = parseSig(source, { locale });
+    const clause = parsed.meta.canonical.clauses[0];
+    const reason = parsed.meta.canonical.administration?.cycleDays?.reason ?? clause.schedule?.cycleDayConstraint?.reason;
+    expect(reason).toBeTruthy();
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].amounts?.[0].quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
+    const warnings = parsed.warnings.filter(warning => warning.includes(reason!));
+    expect(warnings).toHaveLength(1);
+    expect.soft(warnings[0]).toMatch(locale === "th" ? /ตารางเวลายังไม่ชัดเจน/u : /^Unresolved schedule: cycle/u);
+    const lint = lintSig(source, { locale });
+    expect.soft(lint.issues.filter(issue => issue.message.includes(reason!)).map(issue => issue.message)).toEqual(warnings);
+    console.info("C40-M05", locale, reason, warnings);
+  });
+
+  it("M05 retains a configured cycle explanation without changing its typed reason", () => {
+    const words = { ...c40CourseLanguage("en"),
+      cycleScheduleWarning: (reason: string) => "Clinic cycle requires confirmation: " + reason };
+    const options = { locale: "en", i18n: { course: words } };
+    const source = "1 tablet on days 1, 8 and 15 of every 28-day cycle";
+    const parsed = parseSig(source, options);
+    const reason = parsed.meta.canonical.administration?.cycleDays?.reason ??
+      parsed.meta.canonical.clauses[0].schedule?.cycleDayConstraint?.reason;
+    expect(reason).toBeTruthy();
+    const expected = "Clinic cycle requires confirmation: " + reason;
+    expect.soft(parsed.warnings).toContain(expected);
+    expect.soft(lintSig(source, options).issues.map(issue => issue.message)).toContain(expected);
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].amounts?.[0].quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
+  });
+
+  it("M07 keeps an earlier stock sequence alias ahead of a later configured authored spelling", () => {
+    const previous = getMedicationLexerLocalePack("en")!;
+    registerMedicationLexerLocalePack({ ...previous, locale: "en",
+      apply(tokens, input, probe) {
+        return previous.apply(tokens, input, probe).map(token => token.lower === "pause"
+          ? { ...token, canonical: "off" } : token);
+      } });
+    const configured: NonNullable<C38ParseOptions["instructionActionMap"]>[string] = {
+      code: "clinic-sequence", display: "Stop", procedural: true, sequenceAliases: ["pause"],
+      semanticClass: "stop", argumentParser: "duration-activity", realizer: "activity",
+      argumentParserConfig: { implicitMatchedConcept: "use", implicitMatchedRole: AdviceArgumentRole.Activity },
+      coding: { system: "urn:clinic:instructions", code: "clinic-sequence" }
+    };
+    try {
+      const actions = c40ParseInstructionActions("then pause for 2 days", 0, {
+        locale: "en", instructionActionMap: { custom: configured }
+      });
+      console.info("C40-M07", actions.map(action => ({ predicate: action.predicate, codings: action.predicate.codings })));
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("stop");
+      expect(actions[0].predicate.codings).toContainEqual(expect.objectContaining({ system: "http://snomed.info/sct", code: "421286000" }));
+    } finally {
+      registerMedicationLexerLocalePack(previous);
+    }
+    const selected = c40SequenceAction("pause", { instructionActionMap: { custom: configured } });
+    expect(selected?.code).toBe("clinic-sequence");
   });
 });

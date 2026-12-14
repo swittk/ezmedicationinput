@@ -431,6 +431,11 @@ export function formatDailyPositionConflict(kind: DailyPositionConflict, words =
   return (words.dailyPositionConflict ?? ENGLISH_COURSE.dailyPositionConflict!)(kind);
 }
 
+/** The typed cycle reason is shared; its wording follows the selected provider. */
+export function formatCycleScheduleWarning(reason: string, words = resolveCourseLanguage()): string {
+  return (words.cycleScheduleWarning ?? ENGLISH_COURSE.cycleScheduleWarning!)(reason);
+}
+
 /** Resolve the course facet once at a public formatting boundary. Reuse the
  * existing registry and inheritance contract; no new pack registry or parser. */
 export function resolveCourseLanguage(locale?: string, config?: SigLocalizationConfig,
