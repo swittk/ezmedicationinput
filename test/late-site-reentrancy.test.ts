@@ -2,8 +2,10 @@ import { expect, it } from "vitest";
 import { HpsgTypeSystem, canonicalFeatureStructure, equalFeatureGraphs, featureAtom, featureNode,
   unifyFeatureStructures, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import { parseHpsgChart } from "../src/hpsg/chart";
-import { emptySynsem, lexicalSign } from "../src/hpsg/signature";
+import { emptySynsem, lexicalSign, type HpsgActiveConstraint, type HpsgPhraseRule, type HpsgSign, type HpsgGrammar } from "../src/hpsg/signature";
 import { tokenize } from "../src/parser";
+import { constraintForest } from "../src/hpsg/constraint-forest";
+import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 
 const types = new HpsgTypeSystem([
   { name: "top" }, { name: "string", parents: ["top"] },
@@ -92,4 +94,74 @@ it("does not erase concrete leaf sharing in a declared projection", () => {
   expect(equalFeatureGraphs(shared, separate)).toBe(false);
   const renamed = featureAtom("site");
   expect(equalFeatureGraphs(shared, featureNode("pair", { RIGHT: renamed, LEFT: renamed }))).toBe(true);
+});
+
+
+it.each([[false, false], [true, false], [false, true], [true, true]])(
+  "retains observed constructed Site bindings through a late reader (early proposal %s, chart %s)", (early, chart) => {
+  const tokens = tokenize("wash then left");
+  const prefix = lexicalSign({ type: "instruction-sign", rule: "test.start", tokens: tokens.slice(0, 1), synsem: emptySynsem() });
+  const suffix = lexicalSign({ type: "instruction-sign", rule: "test.end", tokens: tokens.slice(2), synsem: emptySynsem() });
+  const leaf = (shared: boolean, score: number) => ({
+    ...lexicalSign({ type: "instruction-sign", rule: "test.site-program", tokens: tokens.slice(1, 2), synsem: emptySynsem(), score }),
+    fs: unconstrained(shared),
+  });
+  const native = [prefix, leaf(true, 10), leaf(false, 8), leaf(false, 9), suffix];
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let index = 0; index < native.length; index++) {
+    const order = { kind: "lexical" as const, index };
+    orders.set(native[index], { created: order, first: order });
+  }
+  interface Active extends HpsgActiveConstraint { program?: HpsgFeatureNode }
+  const active = (program: HpsgFeatureNode): Active => ({ key: JSON.stringify(canonicalFeatureStructure(program)), program });
+  const visited: number[] = [];
+  const rule: HpsgPhraseRule<{ tokens: typeof tokens }> = {
+    admission: "exhaustive", id: "test.construct-and-bind-sites",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      classify: (_context, sign) => sign.span.start === 1 ? active(sign.fs) : { key: sign === prefix ? "prefix" : "suffix" },
+      compose(_context, a: Active, b: Active, start, split, end) {
+        if (start === 0 && split === 1 && end === 2 && a.key === "prefix" && b.program) return b;
+        if (start === 0 && split === 2 && end === 3 && a.program && b.key === "suffix") {
+          const bound = unifyFeatureStructures(a.program, late("right-site"), types).value;
+          if (bound?.kind === "node") return active(bound);
+        }
+      }
+    },
+    combine(_context, left, right, accept) {
+      let fs: HpsgFeatureNode | undefined;
+      let score: number;
+      if (left === prefix && right.span.start === 1) { fs = right.fs; score = right.score; }
+      else if (left.span.start === 0 && left.span.end === 2 && right === suffix) {
+        visited.push(left.score);
+        const bound = unifyFeatureStructures(left.fs, late("right-site"), types).value;
+        if (bound?.kind !== "node") return;
+        fs = bound; score = 100;
+      } else return;
+      const synsem = emptySynsem();
+      if (early && accept && !accept("phrase-sign", left.span.start, right.span.end, synsem,
+          right.span.end - left.span.start, score, 1, undefined, undefined, {})) return;
+      return { ...lexicalSign({ type: "phrase-sign", rule: "test.construct-and-bind-sites",
+        tokens: left.tokens.concat(right.tokens), synsem, score }), fs };
+    }
+  };
+  const context = { tokens };
+  const grammar: HpsgGrammar<typeof context> = { phraseRules: [rule], observedFeatureStructure: sign => sign.fs,
+    lexicalRules: [{ id: "test.observed-forest", type: "instruction-sign",
+      match: (_context, index) => native.filter(sign => sign.span.start === index) }] };
+  let output: HpsgSign[];
+  if (chart) output = parseHpsgChart(context, grammar).signs;
+  else {
+    const forest = constraintForest(context, grammar, new Set([rule]), native, tokens.length,
+      (_type, _synsem, _consumed, score, _evidence, prior) => score - prior.score, orders);
+    forest.all();
+    output = forest.output;
+  }
+  const partial = output.filter(sign => sign.span.start === 0 && sign.span.end === 2);
+  expect(partial.map(sign => sign.score).sort((a, b) => a - b)).toEqual([9, 10]);
+  const complete = output.filter(sign => sign.span.start === 0 && sign.span.end === 3);
+  expect(complete).toHaveLength(1);
+  expect(visited).toContain(9);
+  expect(canonicalFeatureStructure(complete[0].fs)).toEqual(
+    canonicalFeatureStructure(unifyFeatureStructures(unconstrained(false), late("right-site"), types).value!));
 });

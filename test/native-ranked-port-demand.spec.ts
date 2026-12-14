@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { constraintForest } from "../src/hpsg/constraint-forest";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
-import { emptySynsem, type HpsgNativePhraseRule, type HpsgSign } from "../src/hpsg/signature";
+import { emptySynsem, type HpsgNativePhraseRule, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 
 function sign(start: number, end: number, amount: number): HpsgSign {
   const synsem = emptySynsem();
@@ -77,7 +77,7 @@ function select(n: number, m: number, reverse: boolean, mode: "closed" | "last" 
   };
   const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
     leaves, 4, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true,
-    undefined, undefined, undefined, { features: 4, ownedSource: 4, scope: { bodyEnd: 2, complete: 4 } }, new Map());
+    undefined, undefined, undefined, { rule, features: 4, ownedSource: 4, scope: { bodyEnd: 2, complete: 4 } }, new Map());
   const goals: number[] = [];
   forest.selectComplete(value => goals.push(value.synsem.head.dose!.value!), () => false, undefined, () => mode !== "tie");
   // A declined rank certificate must preserve both the original FIFO
@@ -116,4 +116,131 @@ it.each([false, true])("retains exact tied roots in the original order on declin
     expect(attempts).toBeLessThanOrEqual(pairs + 1);
     expect(checks).toBeLessThanOrEqual(pairs + 1);
   }
+});
+
+
+it("keeps a rank receipt with its producer while a second family uses its own constituent count", () => {
+  const native = [sign(0, 1, 1), sign(1, 2, 2)];
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let index = 0; index < native.length; index++) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(native[index], { first: event, created: event });
+  }
+  function family(id: string, members: number, amount: number): HpsgPhraseRule<object> {
+    return {
+      id, admission: "exhaustive",
+      restricted: {
+        nativeConstraintEdges: () => true,
+        ranking: { memberFeatures: () => 1,
+          memberCount: active => active.key === "leaf" ? 1 : members,
+          scoreIncrement: 0, evidenceIncrement: 0 },
+        classify: (_context, leaf) => leaf.span.end - leaf.span.start === 1 ? { key: "leaf" } : undefined,
+        compose(_context, left, right, start, split, end) {
+          if (left.key === "leaf" && right.key === "leaf" && start === 0 && split === 1 && end === 2)
+            return { key: "complete" };
+        }
+      },
+      combine(_context, left, right) {
+        if (left !== native[0] || right !== native[1]) return;
+        return sign(0, 2, amount);
+      }
+    };
+  }
+  const counted = family("test.counted-reading", 2, 3);
+  const single = family("test.single-reading", 1, 4);
+  const envelope = { rule: counted, features: 2, ownedSource: 2,
+    memberCount: (start: number, end: number) => start === 0 && end === 2 ? 2 : undefined };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [counted, single] }, new Set([counted, single]),
+    native, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true,
+    undefined, undefined, undefined, envelope);
+  const complete: number[] = [];
+  forest.selectComplete(value => complete.push(value.synsem.head.dose!.value!), () => false);
+  expect(complete).toEqual([3, 4]);
+});
+
+
+it.each([
+  [false, false, false], [false, true, false], [true, false, false], [true, true, false],
+  [true, false, true], [true, true, true]
+])(
+  "routes mixed source deductions through each original producer (rank %s, reverse %s, fragment %s)", (rank, reverse, fragment) => {
+  const native = [sign(0, 1, 1), sign(0, 1, 2), sign(1, 2, 0), sign(2, 3, 10)];
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let index = 0; index < native.length; index++) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(native[index], { first: event, created: event });
+  }
+  const hiddenGroup = {};
+  let localCalls = 0, rootCalls = 0;
+  const source: HpsgNativePhraseRule<object> = {
+    id: "test.mixed-local", admission: "join",
+    daughterPorts: () => ({ left: value => value.span.end === 2 ? hiddenGroup : value, right: value => value }),
+    daughterRelation: () => ({ left: value => value.span.end, right: value => value.span.start,
+      admits: (left, right) => left === 1 && right === 1 }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: { memberFeatures: () => rank ? 1 : undefined, memberCount: () => 1,
+        scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: (_context, leaf) => leaf.span.end <= 2 ? { key: "local-leaf" } : undefined,
+      project: () => undefined,
+      compose: (_context, left, right, start, split, end) =>
+        left.key === "local-leaf" && right.key === "local-leaf" && start === 0 && split === 1 && end === 2
+          ? { key: "local-group" } : undefined,
+    },
+    combine(_context, left, right, accept) {
+      localCalls++;
+      expect(left.span).toEqual({ start: 0, end: 1 });
+      expect(right).toBe(native[2]);
+      const value = sign(0, 2, left.synsem.head.dose!.value!);
+      if (!accept || accept(value.type, 0, 2, value.synsem, 2, value.score, 0, undefined, value, value)) return value;
+    }
+  };
+  const receiver: HpsgNativePhraseRule<object> = {
+    id: "test.mixed-root", admission: "join",
+    daughterPorts: () => ({ left: value => value, right: value => value }),
+    daughterRelation: () => ({ left: value => value.synsem.head.dose!.value!,
+      right: value => value.synsem.head.dose!.value!, admits: (left, right) => left === 2 && right === 10 }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: { memberFeatures: () => rank ? 1 : undefined, memberCount: () => 1,
+        scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: (_context, leaf) => leaf === native[3] ? { key: "tail" } : undefined,
+      project: (_context, producer, active) => producer === source.restricted && active.key === "local-group"
+        ? { key: "prefix" } : undefined,
+      compose: (_context, left, right, start, split, end) =>
+        left.key === "prefix" && right.key === "tail" && start === 0 && split === 2 && end === 3
+          ? { key: "root" } : undefined,
+      prepareContinuation: () => synsem => (synsem.head.dose?.value ?? 0) >= 10,
+    },
+    combine(_context, left, right, accept) {
+      rootCalls++;
+      expect(left.span).toEqual({ start: 0, end: 2 });
+      expect(left.synsem.head.dose?.value).toBe(2);
+      expect(right).toBe(native[3]);
+      const value = sign(0, 3, 12);
+      if (!accept || accept(value.type, 0, 3, value.synsem, 3, value.score, 0, undefined, value, value)) return value;
+    }
+  };
+  const rules = reverse ? [receiver, source] : [source, receiver];
+  const deductions = new Map();
+  const plans = new Map();
+  for (let wave = 0; wave < 2; wave++) {
+    const forest = constraintForest({}, { lexicalRules: [], phraseRules: rules }, new Set(rules), native, fragment ? 4 : 3,
+      (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score,
+      orders, rank, undefined, undefined, plans, undefined, deductions);
+    expect(forest.completeInterfaces).toBe(true);
+    const complete: HpsgSign[] = [];
+    if (fragment) {
+      forest.selectFragments(undefined, (slots, slot) => {
+        if (slots[slot].span.end === 3) complete.push(slots[slot]);
+      });
+    } else if (rank) forest.selectComplete(value => complete.push(value), () => false, undefined, () => false);
+    else { forest.all(); complete.push(...forest.output.filter(value => value.span.end === 3)); }
+    expect(complete.map(value => value.synsem.head.dose!.value)).toEqual([12]);
+    const event = orders.get(complete[0])!.created;
+    expect(event.kind === "phrase" && event.rule).toBe(rules.indexOf(receiver));
+    if (wave) expect(forest.stats.retainedVisits).toBeGreaterThan(0);
+  }
+  expect(localCalls).toBe(2);
+  expect(rootCalls).toBe(1);
 });

@@ -1046,6 +1046,11 @@ export interface HpsgRestrictedProduction<TContext> {
   /** Each possible binary construction has a role bit. Native daughters
    * must share a possible construction in the indicated direction. */
   daughterRoles?(active: HpsgActiveConstraint): { left: number; right: number };
+  /** Necessary receiving roles of every constructed result from this
+   * bound producer. Native seed results remain separately classified leaves.
+   * This proof covers the fixed lexical context and every continuation;
+   * undefined leaves both roles unknown, while zero proves exclusion. */
+  constructedRoles?(context: TContext, producer: object): { left: number; right: number } | undefined;
   /** Optional necessary selection properties of complete, correlated inputs.
    * Zero leaves an obligation open. All derivations of a packed daughter
    * must agree before its property can constrain another daughter. */
@@ -1095,6 +1100,12 @@ export interface HpsgRestrictedProduction<TContext> {
     sharedSources?: readonly TextRange[]): HpsgActiveConstraint | undefined;
   compose(context: TContext, left: HpsgActiveConstraint, right: HpsgActiveConstraint,
     start: number, split: number, end: number): HpsgActiveConstraint | undefined;
+  /** Derive this consumer's open interface from a foreign production's
+   * already factored interface. Undefined proves it cannot be consumed.
+   * Null or a missing projection leaves this receiver interface unproved;
+   * neither supplies a license to inspect or reconstruct concrete payloads. */
+  project?(context: TContext, producer: object, active: HpsgActiveConstraint,
+    start: number, end: number): HpsgActiveConstraint | undefined | null;
   /** Non-terminal results of this rule remain in the ordinary typed agenda. */
   seed?(context: TContext, left: HpsgSign, right: HpsgSign,
     acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;

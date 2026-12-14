@@ -131,7 +131,7 @@ it.each(["declined", "absent", "continuation"])("reuses immutable daughters afte
   const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
     leaves, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true,
     undefined, undefined, undefined, mode === "continuation" ? undefined :
-      { features: 1, ownedSource: 2, scope: { bodyEnd: 2, complete: 2 } });
+      { rule, features: 1, ownedSource: 2, scope: { bodyEnd: 2, complete: 2 } });
   const complete: HpsgSign[] = [];
   forest.selectComplete(value => complete.push(value), () => false, undefined, () => {
     witnesses++;

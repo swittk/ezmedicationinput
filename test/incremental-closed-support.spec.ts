@@ -470,7 +470,7 @@ it.each([false, true])("retains an open measured owner after composing a unit (s
     const forest = constraintForest({ tokens }, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
       native, tokens.length, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders,
       true, undefined, undefined, undefined, scoped ? {
-        features: 3, ownedSource: tokens.length, scope: { bodyEnd: tokens.length, complete: tokens.length }
+        rule, features: 3, ownedSource: tokens.length, scope: { bodyEnd: tokens.length, complete: tokens.length }
       } : undefined);
     const roots: HpsgSign[] = [];
     forest.selectComplete(sign => roots.push(sign), () => false, undefined,
@@ -559,7 +559,7 @@ it.each([
       const forest = constraintForest({ tokens }, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
         native, tokens.length, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders,
         true, undefined, undefined, undefined, scoped ? {
-          features: 3, ownedSource: tokens.length, scope: { bodyEnd: tokens.length, complete: tokens.length }
+          rule, features: 3, ownedSource: tokens.length, scope: { bodyEnd: tokens.length, complete: tokens.length }
         } : undefined);
       const roots: HpsgSign[] = [];
       forest.selectComplete(sign => roots.push(sign), () => false, undefined,

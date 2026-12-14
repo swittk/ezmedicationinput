@@ -729,7 +729,7 @@ it.each([1, 2, 3, 4, 8, 16, 32])("checks each observed signed proof pair before 
   };
   const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
     leaves, 4, () => 0, orders, true, undefined, undefined, undefined,
-    { features: 1, ownedSource: 4, scope: { bodyEnd: 2, complete: 4 } });
+    { rule, features: 1, ownedSource: 4, scope: { bodyEnd: 2, complete: 4 } });
   forest.selectComplete(() => {}, () => false, undefined, () => false);
   expect(constructed).toBe(1);
   expect(comparisons).toBe(1);
@@ -924,4 +924,49 @@ it("retains immutable admission observations across live forest extensions", () 
   expect(guards).toBe(3);
   expect(bodies).toBe(1);
   expect({ leftReads, rightReads, decisions }).toEqual({ leftReads: 1, rightReads: 1, decisions: 1 });
+});
+
+it("keeps current chart admission separate from a retained supported mother", () => {
+  const left = sign(0, 1, 1, 1), right = sign(1, 2, 2, 1);
+  const context = {}, orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, leaf] of [left, right].entries()) {
+    const order = { kind: "lexical" as const, index };
+    orders.set(leaf, { first: order, created: order });
+  }
+  let allowed = false, bodies = 0, gates = 0;
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.current-chart-admission", admission: "join",
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: value => value, right: value => value }),
+    restricted: {
+      nativeConstraintEdges: () => true, stableDaughters: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "leaf" }), compose: () => ({ key: "mother" }),
+      daughterRoles: () => ({ left: 1, right: 1 })
+    },
+    combine() { bodies++; return sign(0, 2, 3, 2); }
+  };
+  const deductions: ForestDeductions<object> = new Map();
+  function read() {
+    const forest = constraintForest(context, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+      [left, right], 2, () => 0, orders, true, undefined, undefined, undefined, undefined, deductions,
+      (current, a, b, accept) => {
+        expect(current).toBe(rule); expect(a).toBe(left); expect(b).toBe(right);
+        expect(typeof accept).toBe("function"); gates++; return allowed;
+      });
+    forest.selectComplete(() => {}, () => false);
+    expect(forest.extendClosed).toBeUndefined();
+    return forest.output;
+  }
+  expect(read()).toEqual([]);
+  expect(bodies).toBe(0);
+  allowed = true;
+  const admitted = read();
+  expect(admitted.map(value => value.synsem.head.dose!.value)).toEqual([3]);
+  allowed = false;
+  expect(read()).toEqual([]);
+  allowed = true;
+  expect(read()[0]).toBe(admitted[0]);
+  expect(bodies).toBe(1);
+  expect(gates).toBe(4);
 });

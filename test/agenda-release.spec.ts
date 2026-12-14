@@ -149,8 +149,8 @@ it("indexes a shared leaf owner history once across distinct proof nodes", () =>
     const nodes: { order: AgendaOrder }[] = [];
     for (let i = 0; i < width; i++) nodes.push({ order });
     const reader = nativeDerivationReader<{ order: AgendaOrder }>({
-      leaf: node => node.order, daughters: () => [],
-    }, 0)(nodes);
+      leaf: node => node.order, daughters: () => [], ruleIndex: () => 0
+    })(nodes);
     let count = 0;
     for (let value = reader.take(); value; value = reader.take()) {
       expect(value.order).toBe(order);
@@ -214,4 +214,45 @@ it("keeps distinct productions ordered after transitive history equality", () =>
   expect(compareAgendaOrder(later, a)).toBeGreaterThan(0);
   expect(compareAgendaOrder(a, later)).toBeLessThan(0);
   expect(compareAgendaOrder(c, later)).toBeLessThan(0);
+});
+
+
+it("uses each producer ordinal and retains distinct consumer observations of one child", () => {
+  interface Node {
+    order?: AgendaOrder;
+    rule: number;
+    scope: object;
+    edges: Edge[];
+  }
+  interface Edge { left: Node; right: Node; ordinal: number }
+  function leaf(index: number): Node {
+    return { order: { kind: "lexical", index }, rule: -1, scope: {}, edges: [] };
+  }
+  const a = leaf(0), b = leaf(1), alternative = leaf(1), c = leaf(2);
+  const child: Node = { rule: 3, scope: {}, edges: [
+    { left: a, right: b, ordinal: 3 }, { left: a, right: alternative, ordinal: 3 }
+  ] };
+  const folded: Node = { rule: 7, scope: {}, edges: [{ left: child, right: c, ordinal: 7 }] };
+  const distinct: Node = { rule: 11, scope: {}, edges: [{ left: child, right: c, ordinal: 11 }] };
+  const shared = {};
+  const read = nativeDerivationReader<Node, Edge>({
+    leaf: node => node.order,
+    daughters: node => node.edges,
+    ruleIndex: edge => edge.ordinal,
+    observationScope: mother => mother.scope,
+    observe: (proof, mother) => () => mother === folded ? shared : proof.right?.node ?? proof.node,
+  })([folded, distinct]);
+  const found = [];
+  for (let proof = read.take(); proof; proof = read.take()) found.push(proof);
+  expect(found.filter(proof => proof.node === folded)).toHaveLength(1);
+  const separate = found.filter(proof => proof.node === distinct);
+  expect(separate).toHaveLength(2);
+  expect(new Set(separate.map(proof => proof.left!.right!.node))).toEqual(new Set([b, alternative]));
+  for (const proof of found) {
+    const childOrder = pairAgendaOrder(a.order!, b.order!, 3);
+    expect(compareAgendaOrder(proof.left!.order, childOrder)).toBe(0);
+    expect(proof.edge).toBe(proof.node.edges[0]);
+    expect(proof.left!.edge?.right).toBe(proof.left!.right!.node);
+    expect(compareAgendaOrder(proof.order, pairAgendaOrder(childOrder, c.order!, proof.node.rule))).toBe(0);
+  }
 });

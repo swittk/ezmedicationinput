@@ -1,5 +1,6 @@
+import type { TextRange } from "../types";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
-import type { HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
+import type { HpsgActiveConstraint, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
 
 type Term = object | number;
 const negativeZero: object = {};
@@ -82,11 +83,25 @@ type DaughterInvocation = (index: Pick<DaughterRelationIndex<Operand>, "admits" 
 // retains the refined ports and support of its actual receiving plan.
 const invocations = new WeakMap<CompiledDaughterPlan["combine"], DaughterInvocation>();
 
+/** The grammar's existing open-interface relation, bound to this parse.
+ * Actual native daughters are used only by classification and realization. */
+export interface CompiledConstraintPlan {
+  readonly production: object;
+  readonly constructedRoles?: (producer: object) => { left: number; right: number } | undefined;
+  classify(sign: HpsgSign, identity: number, rankFeatureLimit?: number,
+    sharedSources?: readonly TextRange[]): HpsgActiveConstraint | undefined;
+  compose(left: HpsgActiveConstraint, right: HpsgActiveConstraint,
+    start: number, split: number, end: number): HpsgActiveConstraint | undefined;
+  readonly project?: (producer: object, active: HpsgActiveConstraint,
+    start: number, end: number) => HpsgActiveConstraint | undefined | null;
+}
+
 export interface CompiledDaughterPlan {
   /** The first relation of a relational production is a total join.
    * Sparse values are legal only on its subsequent refinements. */
   readonly production: object | undefined;
   readonly deductions: Deductions;
+  readonly constraint?: CompiledConstraintPlan;
   readonly equations: readonly HpsgDaughterRelation[];
   readonly ports?: HpsgDaughterPorts;
   /** Invoke one named pair in this lexical context. The producer still
@@ -208,8 +223,21 @@ export function compileDaughterPlan<TContext>(
   const views = new WeakMap<CompiledDaughterPlan, {
     semantic?: DaughterRelationIndex<Operand>; ordinal?: DaughterRelationIndex<Operand>;
   }>();
+  const constraint = rule.restricted;
   const plan: CompiledDaughterPlan = {
     production: rule.admission === "exhaustive" ? undefined : rule,
+    constraint: constraint && {
+      production: constraint,
+      classify(sign, identity, rankFeatureLimit, sharedSources) {
+        return constraint.classify(context, sign, identity, rankFeatureLimit, sharedSources);
+      },
+      compose(left, right, start, split, end) {
+        return constraint.compose(context, left, right, start, split, end);
+      },
+      project: constraint.project && ((producer, active, start, end) =>
+        constraint.project!(context, producer, active, start, end)),
+      constructedRoles: constraint.constructedRoles && (producer => constraint.constructedRoles!(context, producer))
+    },
     equations: !declared ? [union ?? exhaustive] : union ? [...equations, union] : equations, ports, deductions,
     combine(left, right, acceptMother, observation = "port") {
       if (observation !== "port" && observation !== "ordinal")

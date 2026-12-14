@@ -18,7 +18,7 @@ import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomai
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
-import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
+import { guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -124,7 +124,7 @@ import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, Advi
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, isConstructedUtterance
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -16042,7 +16042,7 @@ function calendarArgumentRelation(bounds: ReadonlyMap<number, number>): HpsgDaug
   };
 }
 
-const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
+export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   daughterPorts(context) {
     // Membership in an exterior source domain can distinguish signs
     // with equal structural values. Preserve the identities queried by
@@ -16105,6 +16105,35 @@ const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   },
   id: "hpsg.phrase.unify-adjacent",
   admission: "join",
+  restricted: {
+    ...independentActionProduction(),
+    project(_context, producer, active) {
+      if (producer === UNIFY_ADJACENT.restricted) return active;
+      // The receiver's actual factored output is an Utterance. Its separate
+      // bounded marked-application seed publishes a native sign for classify.
+      if (producer === UTTERANCE_RULE.restricted && isConstructedUtterance(active)) return undefined;
+      return null;
+    },
+    constructedRoles(_context, producer) {
+      // Every successful AND equation consumes its incoming marker. A
+      // constructed result cannot be the marked right operand of this rule.
+      if (producer === UNIFY_ADJACENT.restricted) return { left: 1, right: 0 };
+      // The one non-Utterance result mode belongs to the actual native seed,
+      // so every constructed result of this bound producer is excluded.
+      if (producer === UTTERANCE_RULE.restricted) return { left: 0, right: 0 };
+      return undefined;
+    },
+    // The declared Action equation owns matching daughter roles. Other
+    // native transitions still use this registered production unchanged.
+    seed(context, left, right, acceptMother) {
+      const a = independentActionConstraint(left), b = independentActionConstraint(right);
+      if (a && b && !a.incoming && !a.terminal && b.incoming) return;
+      // MUST_REMOVE_BEFORE_033_MERGE: SW owns this temporary undeclared
+      // native catch-all; replace it with common factor interfaces or
+      // certify each remaining operation as a bounded local construction.
+      return UNIFY_ADJACENT.combine(context, left, right, acceptMother);
+    }
+  },
   dominated(context, left, right, accept) {
     accept.observeLive?.(() => {
       const active = context.clinicalCache.scheduleConstituents;
@@ -16401,7 +16430,7 @@ const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     return result;
   }
 };
-const UTTERANCE_RULE = { ...utterancePhraseRule(), outside: outsideBindings };
+const UTTERANCE_RULE = { ...utterancePhraseRule(UNIFY_ADJACENT.restricted), outside: outsideBindings };
 const MARKED_ADJUNCT_RULE = markedAdjunctRule();
 const PHRASE_RULES: ClauseGrammar["phraseRules"] = [MARKED_ADJUNCT_RULE, UTTERANCE_RULE, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,

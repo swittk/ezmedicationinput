@@ -17,7 +17,7 @@ const join = (left: Packed, right: Packed): Packed => ({ pairs: [{ left, right }
 function pairStream(left: Packed[], right: Packed[], rule: number) {
   const pairs: { left: Packed; right: Packed }[] = [];
   for (const l of left) for (const r of right) pairs.push({ left: l, right: r });
-  return nativeDerivationReader<Packed>({ leaf, daughters }, rule)([{ pairs }]);
+  return nativeDerivationReader<Packed>({ leaf, daughters, ruleIndex: () => rule })([{ pairs }]);
 }
 
 it("streams every native daughter pair in FIFO order despite owner switches and ties", () => {
@@ -60,8 +60,9 @@ it("shares native subtrees across consumers without sharing cursor position", ()
   const parent: Node = { pairs: [{ left: first, right: third }, { left: second, right: third }] };
   const demand = nativeDerivationReader<Node>({
     leaf: node => node.index === undefined ? undefined : { kind: "lexical", index: node.index },
-    daughters: node => node.pairs
-  }, 0);
+    daughters: node => node.pairs,
+    ruleIndex: () => 0
+  });
   const a = demand([parent]), b = demand([parent]);
   const earliest = a.take(), later = a.take();
   expect(earliest).toBeDefined();
@@ -117,7 +118,7 @@ it("seeks the first live partner across a packed family of earlier visits", () =
   const partner = pairAgendaOrder(build(6, 500), { kind: "lexical", index: 2000 }, 0);
   level[0].pairs!.push(live);
   const root = join(level[0], { order: partner });
-  const stream = nativeDerivationReader<Packed>({ leaf, daughters }, 0)([root]);
+  const stream = nativeDerivationReader<Packed>({ leaf, daughters, ruleIndex: () => 0 })([root]);
   const first = stream.peek()!;
   expect(stream.take()).toBe(first);
   expect(first.left!.left!.node).toBe(live.left);
@@ -129,8 +130,9 @@ it("keeps distinct tied alternatives and tests the right premise before pairing"
   const choices: Packed = { pairs: [{ left: a, right: end }, { left: b, right: end }] };
   const root = join(atom(0), choices);
   const read = nativeDerivationReader<Packed>({
-    leaf, daughters, rightPremise: node => node === root ? proof => proof.left?.node === b : undefined
-  }, 0);
+    leaf, daughters, rightPremise: node => node === root ? proof => proof.left?.node === b : undefined,
+    ruleIndex: () => 0
+  });
   const parent = read([root]);
   expect(parent.take()!.right!.left!.node).toBe(b);
   expect(parent.peek()).toBeUndefined();
@@ -147,8 +149,9 @@ it("only realizes requested proofs in an exponentially tied family", () => {
     leaf, daughters, rightPremise: () => () => {
       if (++touches > 256) throw Error("expanded the tied product");
       return true;
-    }
-  }, 1);
+    },
+    ruleIndex: () => 1
+  });
   const stream = read([node]);
   const a = stream.take()!, b = stream.take()!;
   expect(a).not.toBe(b);
@@ -167,8 +170,9 @@ it("shares an exhausted right premise across left partners without affecting ano
   const reject = () => { checked++; return false; };
   const read = nativeDerivationReader<Packed>({
     leaf, daughters, rightPremise: node => node === other ? proof => proof.left?.node === choices[8] :
-      roots.indexOf(node) >= 0 ? reject : undefined
-  }, 0);
+      roots.indexOf(node) >= 0 ? reject : undefined,
+    ruleIndex: () => 0
+  });
   expect(read(roots).peek()).toBeUndefined();
   expect(checked).toBe(choices.length);
   const accepted = read([other]);
@@ -189,8 +193,9 @@ it.each([false, true])("discards a failed subtree before joining independent ope
       if (proof.node === failed) { misses++; return undefined; }
       peers++;
       return () => proof.node;
-    }
-  }, 0);
+    },
+    ruleIndex: () => 0
+  });
   expect(read(roots).take()).toBeUndefined();
   expect(misses).toBe(32);
   expect(peers).toBeLessThanOrEqual(8);
@@ -208,8 +213,9 @@ it("keeps distinct observations on either side and projects a premise before pac
   const read = nativeDerivationReader<Packed>({
     leaf, daughters,
     observe: proof => left => keys[proof.left!.node.id! % (left ? 2 : 3)],
-    rightPremise: node => node === other ? proof => proof.left!.node.id! >= 12 : undefined
-  }, 0);
+    rightPremise: node => node === other ? proof => proof.left!.node.id! >= 12 : undefined,
+    ruleIndex: () => 0
+  });
   for (const target of [first, other, first]) {
     const cursor = read([target]);
     const pairs: number[] = [];

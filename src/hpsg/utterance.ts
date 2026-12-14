@@ -1,4 +1,5 @@
 import { orderedRightOperands } from "./selected-operands";
+import type { IndependentActionConstraint } from "./guarded-directive-domains";
 import { JoinedVector, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
@@ -9660,6 +9661,20 @@ function selectedProcedureMother(
   }
   return !constraint.endpoint || selectedProcedureEndpoint(synsem, index, constraint.endpoint);
 }
+/** These projections observe the current selected members after Amount,
+ * cadence, scope and complement closure. Original source-leaf observations
+ * do not substitute for these values. The selected owner and Method remain
+ * correlated transport parameters in the existing construction below. */
+export function procedureTreatmentLeft(synsem: Pick<HpsgSynsem, "head" | "valence">): boolean {
+  const site = synsem.valence.site;
+  return Boolean(!synsem.head.dose && !synsem.head.schedule && site?.treatmentLocus &&
+    site.actionOwner && !site.administrationOwner);
+}
+
+export function procedureTreatmentRight(synsem: Pick<HpsgSynsem, "head" | "valence">): boolean {
+  return !synsem.valence.site && Boolean(synsem.head.method?.applicationVerb);
+}
+
 /** Existing selected application/material valence, without local re-scoping.
  * The treatment-locus and measured-application proofs can overlap; they share
  * the same daughter operation and retain their original first valid proof. */
@@ -9673,9 +9688,8 @@ function selectedProcedureRecipient(
   if (!sequence && !coordinated) return undefined;
   const site = a.valence.site, priorMethod = a.head.method, method = b.head.method, binding = b.head.dose?.actionBinding;
   const alternatives: ProcedureMotherConstraints[] = [];
-  if (sequence && site?.treatmentLocus && site.actionOwner && !site.administrationOwner &&
-      !b.valence.site && method?.applicationVerb)
-    alternatives.push({ recipient: left, site: { owner: site.actionOwner, administration: method } });
+  if (sequence && procedureTreatmentLeft(a) && procedureTreatmentRight(b))
+    alternatives.push({ recipient: left, site: { owner: site!.actionOwner!, administration: method! } });
   const preparation = site?.actionOwner;
   if (priorMethod?.procedureHead && method?.applicationVerb && preparation && binding &&
       !hasProcedureTiming(preparation) && selectedActionOwnsMethod(preparation, priorMethod)) {
@@ -18349,6 +18363,15 @@ function openLocatedApplication(sign: HpsgSign): boolean {
     s.valence.site?.actionOwner && selectedActionOwnsMethod(s.valence.site.actionOwner, method));
 }
 
+/** This local operation produces a marked native application rather than
+ * an Utterance. Its actual Method/Site daughter cannot be a constructed
+ * member of either current factored production. */
+function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
+  const connective = marker(left);
+  return Boolean(connective?.implicit && connective.kind === "independent" &&
+    !displacedPosition(context, left, right) && !connective.condition && openLocatedApplication(right));
+}
+
 /** An explicit sequence can receive a completed undosed procedural
  * body, including locally coordinated Actions, as its own member. */
 function sequencedProcedureOperand(sign: HpsgSign): boolean {
@@ -18755,6 +18778,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
 
 function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: number } {
   const active = input as UtteranceConstraint;
+  if (active.nativeRoles) return active.nativeRoles;
   const a = active.native, n = active.nativeConstraints;
   if (!a || !n) {
     const left = UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
@@ -18927,6 +18951,8 @@ export const positionAgreement = {
   }
 };
 interface UtteranceConstraint extends HpsgActiveConstraint {
+  /** Present only for the pure producer mode realized through makeMother. */
+  kind?: "utterance";
   position?: WeekdayPosition;
   members: number;
   rankMode?: 4 | 5 | 6 | 7 | 8 | 9 | 12;
@@ -18938,10 +18964,20 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
   hasExternalRange?: boolean;
   native?: HpsgSign;
   nativeConstraints?: NativeUtteranceConstraints;
+  /** A foreign producer transports these exact receiving observations
+   * without materializing a native sign or pretending to be an Utterance. */
+  nativeRoles?: { left: number; right: number };
+  featureBound?: number;
   identity?: number;
   pending?: HpsgUtterance["pending"];
   pendingIdentity?: number;
 }
+/** A native marked application is owned by the explicit local seed and
+ * therefore cannot masquerade as this factored constructed output. */
+export function isConstructedUtterance(active: HpsgActiveConstraint): boolean {
+  return (active as UtteranceConstraint).kind === "utterance";
+}
+
 function joinedLiteralDoseRun(left: UtteranceConstraint, right: UtteranceConstraint): LiteralDoseRun | undefined {
   const a = left.literalDoseRun, b = right.literalDoseRun;
   if (!a || !b) return undefined;
@@ -18955,6 +18991,7 @@ function joinedLiteralDoseRun(left: UtteranceConstraint, right: UtteranceConstra
 }
 function featureMaskBound(active: HpsgActiveConstraint): number {
   const state = active as UtteranceConstraint;
+  if (state.featureBound !== undefined) return state.featureBound;
   // General heads and selected adjuncts can distribute through later joins.
   // Their finite boundary masks do not bound every recipient's features.
   if (state.rankMode === 12) return Infinity;
@@ -19945,6 +19982,10 @@ enum DirectiveInput {
   Unknown, Administration, Recipient, Pending, Connective, Terminal, Prefix, Suffix, Prohibition
 }
 function directiveInput(active: UtteranceConstraint): DirectiveInput {
+  // A certified foreign Action group has only instruction Events with an
+  // actionSynsem. That excludes the bare directive witness below, including
+  // a marked group; its receiving observation is known without realizing it.
+  if (active.nativeRoles) return DirectiveInput.Unknown;
   const sign = active.native!, ac = active.nativeConstraints!;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const marker = cont.coordinationMarker, links = cont.instructionRelationMarkers;
@@ -20140,6 +20181,35 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
   };
 }
 
+function projectIndependentActions(input: HpsgActiveConstraint): UtteranceConstraint | null {
+  const active = input as IndependentActionConstraint;
+  if (active.kind !== "independent-actions" || active.members < 2) return null;
+  // MUST_REMOVE_BEFORE_033_MERGE: the selected member/link treatment query
+  // after scope/Amount closure is not yet factored. Semantic closure owns
+  // replacing this explicit unknown with that bounded correlated reader.
+  if (active.treatment) return null;
+  // Each constructed Action group is one actual constituent. The producer
+  // proves exact directive/source closure; only its incoming coordinator
+  // and terminal relation can leave the outer scope open.
+  const closed = !active.incoming && !active.terminal;
+  const acceptsMarker = active.site && active.amountFree && closed ? 4 : 0;
+  const frontedPendingRight = active.preparation && closed ? UtteranceRole.BeforeIndependent : 0;
+  return {
+    key: "foreign:" + active.key,
+    members: 1, rankMode: 12, actionCount: active.members,
+    ownCore: active.owned, ownFull: active.owned, hasExternalRange: false,
+    featureBound: active.features,
+    nativeConstraints: {
+      administration: false, juxtaposition: false, terminalBody: false,
+      adjunct: true, terminal: false, acceptsMarker, frontedPendingRight
+    },
+    nativeRoles: {
+      left: UtteranceRole.BeforePhrase | frontedPendingRight,
+      right: UtteranceRole.AfterPhrase | UtteranceRole.Following | acceptsMarker
+    }
+  };
+}
+
 const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext> = {
   liveAdmits: utteranceLiveAdmits,
   unchangedAdmission(context) {
@@ -20170,8 +20240,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     !(right.synsem.cont.utterance?.adjuncts && left.synsem.cont.instructionRelationMarkers?.length),
   closedDependencies: closedAdjunctDependencies,
   needsNativeLeft(right) {
-    const value = right.synsem.cont.utterance!;
-    if (value.pending) return false;
+    const value = right.synsem.cont.utterance;
+    if (!value || value.pending) return false;
     // Two constructed utterances cannot extend one another as adjuncts.
     // Without an open link only juxtaposition remains. Both licenses read
     // the first actual member, not an aggregate or inherited phrase head.
@@ -20192,9 +20262,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const s = sign.synsem;
     const guarded = !isAdministration && !connective && guardedInstruction(sign);
     const measuredWarning = frontedMeasuredWarning(sign);
-    const frontedPendingRight = general || guarded || measuredWarning || independentPreparationWarning(sign) ||
-      postposedMeasuredWarning(sign)
-      ? frontedSlots(sign, guarded) | (measuredWarning ? UtteranceRole.BeforeIndependent : 0) : 0;
+    // Daughter licensing is independent of whether rank bounds are available.
+    const frontedPendingRight = frontedSlots(sign, guarded) |
+      (measuredWarning ? UtteranceRole.BeforeIndependent : 0);
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
       juxtaposition: juxtapositionOperand(sign) ||
@@ -20226,6 +20296,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
   compose(context, leftInput, rightInput, _start, _split, end): UtteranceConstraint | undefined {
     const left = leftInput as UtteranceConstraint, right = rightInput as UtteranceConstraint;
     const a = left.native, b = right.native, ac = left.nativeConstraints, bc = right.nativeConstraints;
+    // Native observations also describe a transported foreign constituent.
+    // Only a state without them is an already constructed Utterance.
+    const leftComposed = ac === undefined, rightComposed = bc === undefined;
     const ranked = left.rankMode !== undefined || right.rankMode !== undefined;
     const hasExternalRange = ranked ? Boolean(left.hasExternalRange || right.hasExternalRange) : undefined;
     const ownCore = ranked && !hasExternalRange && left.ownCore !== undefined && right.ownCore !== undefined
@@ -20236,6 +20309,10 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       members = left.members, rankMode = left.rankMode,
       actionCount = rankMode === 7 ? left.actionCount! + right.actionCount! : undefined,
       doseRun?: LiteralDoseRun, hasLiteralClock = false, position?: WeekdayPosition): UtteranceConstraint => {
+      // The homogeneous recipient bounds do not cover an arbitrary number
+      // of foreign Actions. The general rank domain also persists when a
+      // later native leaf has no finite rank certificate.
+      if (left.rankMode === 12 || right.rankMode === 12) rankMode = 12;
       const ownKey = !hasExternalRange && ownCore !== undefined
         ? ":" + ownCore + (ownFull !== ownCore ? "/" + ownFull : "") : ":x";
       const role = pending ? "p" + owner : "c";
@@ -20249,7 +20326,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (position ? ":w/" + position.day + "/" + position.time + "/" + position.firstDay + "/" +
           position.lastDay + "/" + position.firstTime + "/" + position.lastTime : "");
       const active: UtteranceConstraint = {
-        key, pending, pendingIdentity: owner, members, rankMode, ownCore, ownFull, hasExternalRange
+        kind: "utterance", key, pending, pendingIdentity: owner, members, rankMode, ownCore, ownFull, hasExternalRange
       };
       // General families stay in mode 12. Their feature bound is
       // unbounded, source widths add (unknown propagates), and only
@@ -20266,6 +20343,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return active;
     };
     if (a && b && exclusivelyAdjunct(context, a, b)) return undefined;
+    // The explicit native seed owns the one non-Utterance result mode.
+    if (a && b && markedApplicationDaughters(context, a, b)) return undefined;
     if (a && b && b.synsem.cont.eventSyntax?.kind === "positions" &&
         (ac?.terminalBody || ac?.administration && displacedEventConflict(a, b.synsem.cont.eventSyntax.shared)))
       return make(undefined, undefined, 1, undefined);
@@ -20273,11 +20352,11 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         clockRecipient(b.synsem) && clockPositionChoice(a.synsem) ||
         ac?.administration && b.synsem.cont.eventSyntax?.kind === "positions"))
       return make(undefined, undefined, 2, undefined);
-    if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
+    if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock), left.position);
     const connective = ac?.connective;
-    const linker = !b && punctuatedLinker(connective, right.pending);
+    const linker = rightComposed && punctuatedLinker(connective, right.pending);
     if (linker)
       return make(linker, linker === connective ? left.identity : right.pendingIdentity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock));
@@ -20287,7 +20366,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         b && connective.kind === "coordination" ? right.position : undefined);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
-    if (!b && right.pending && (leftAdministration || a && leadingProcedureOperand(a, right.pending, context))) {
+    if (rightComposed && right.pending && (leftAdministration || a && leadingProcedureOperand(a, right.pending, context))) {
       // The headless coordination must satisfy pairedWeekdayPositions.
       // There are no exclusions, offsets, Sites or other ellipsis licenses
       // in this family. A missing local Day or Time cannot be inherited.
@@ -20310,36 +20389,39 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
-    const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
-      a && markedInstructionWarning(b) && independentInstructionBody(a, b)) &&
-      (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b :
-      a && b && rightAdministration && frontedCalendarWarning(a) ? a : undefined;
-    const adjunctConstraints = adjunct === a ? ac : bc;
-    if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
+    const adjunctInput = leftComposed && bc ? right : ac && rightComposed ? left :
+      b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
+        a && markedInstructionWarning(b) && independentInstructionBody(a, b)) &&
+      (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? right :
+      a && b && rightAdministration && frontedCalendarWarning(a) ? left : undefined;
+    const adjunctConstraints = adjunctInput?.nativeConstraints;
+    if (!adjunctInput || !adjunctConstraints?.adjunct) return undefined;
+    const adjunct = adjunctInput.native;
     // Connector/administration joins have already been considered. A
     // pending utterance has no outer conditional or calendar adjunct; its
     // only remaining route is that same fronted-adjunct construction.
-    if (a && !b && right.pending && (!(adjunctConstraints.frontedPendingRight & pendingSlots(right.pending)) ||
-        !allowsFrontedPendingAdjunct(right.pending, a) &&
+    if (ac && rightComposed && right.pending && (!(adjunctConstraints.frontedPendingRight & pendingSlots(right.pending)) ||
+        a && !allowsFrontedPendingAdjunct(right.pending, a) &&
         !(right.pending.kind === "coordination" && !right.pending.implicit && !right.pending.condition &&
           guardedInstruction(a)) && canPlanNativeUnification(context.deps)))
       return undefined;
-    const nextPending = !a ? left.pending : undefined;
-    const nextOwner = !a ? left.pendingIdentity : undefined;
-    const body = adjunct === a ? right : left;
-    const adjunctHead = adjunct.synsem.head, adjunctValence = adjunct.synsem.valence;
+    const nextPending = leftComposed ? left.pending : undefined;
+    const nextOwner = leftComposed ? left.pendingIdentity : undefined;
+    const body = adjunctInput === left ? right : left;
+    const adjunctHead = adjunct?.synsem.head, adjunctValence = adjunct?.synsem.valence;
+    const adjunctActions = adjunctValence?.instructionActions?.length ?? adjunctInput.actionCount ?? 0;
     // In the certified same-phase fragment, an existing Clock prevents a
     // Clock adjunct from distributing beyond its edge recipient. A fused
     // recipient can contain at most the preserved equal-Dose run width.
     const recipients = body.rankMode === 7 && body.literalDoseRun && body.hasLiteralClock &&
-      hasAnchors(adjunctHead.schedule) ? body.literalDoseRun.widest : body.members;
-    const preservesDose = !adjunctHead.method && !adjunctHead.dose &&
-      !adjunctValence.instructionActions?.length && !adjunctValence.instructionAmounts?.length;
+      hasAnchors(adjunctHead?.schedule) ? body.literalDoseRun.widest : body.members;
+    const preservesDose = !adjunctHead?.method && !adjunctHead?.dose &&
+      !adjunctActions && !adjunctValence?.instructionAmounts?.length;
     let position: WeekdayPosition | undefined;
-    if (!a && b && left.position && right.position) {
+    if (leftComposed && b && left.position && right.position) {
       position = positionUnion(left.position, right.position);
       if (!position) return undefined;
-    } else if (!a && left.position && b?.type === "connector-sign" &&
+    } else if (leftComposed && left.position && b?.type === "connector-sign" && adjunctHead && adjunctValence &&
         onlyDefinedFields(adjunctHead, []) && onlyDefinedFields(adjunctValence, []) &&
         !b.synsem.cont.eventSelections?.length) {
       // A bare linker can be a local adjunct without supplying a new
@@ -20348,9 +20430,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     }
     return make(nextPending, nextOwner, body.members, body.rankMode,
       body.rankMode === 7 ? body.actionCount! + recipients *
-        (adjunctValence.instructionActions?.length ?? 0) : undefined,
+        adjunctActions : undefined,
       preservesDose ? body.literalDoseRun : undefined,
-      preservesDose && Boolean(body.hasLiteralClock || adjunctHead.schedule?.timeOfDay?.length), position);
+      preservesDose && Boolean(body.hasLiteralClock || adjunctHead?.schedule?.timeOfDay?.length), position);
   }
 };
 
@@ -20508,7 +20590,10 @@ function sharedEventPositions(
 }
 
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
-export function utterancePhraseRule(): HpsgNativePhraseRule<HpsgClauseContext> { return {
+export function utterancePhraseRule(
+  independentActions?: HpsgRestrictedProduction<HpsgClauseContext>
+): HpsgNativePhraseRule<HpsgClauseContext> {
+  const rule: HpsgNativePhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.utterance",
   admission: "join",
   // Every branch requires a connector, an existing utterance, or an
@@ -20531,7 +20616,35 @@ export function utterancePhraseRule(): HpsgNativePhraseRule<HpsgClauseContext> {
       !sign.synsem.head.dose && !sign.synsem.head.method && sign.synsem.cont.eventSelections?.length === 1 ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
   ],
-  restricted: restrictedUtteranceProduction,
+  restricted: {
+    ...restrictedUtteranceProduction,
+    constructedRoles(_context, producer) {
+      if (producer === rule.restricted) return {
+        left: UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
+          UtteranceRole.Pending | UtteranceRole.Juxtaposition,
+        right: UtteranceRole.Link | UtteranceRole.Pending | UtteranceRole.Juxtaposition |
+          UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination |
+          UtteranceRole.BeforeConjunction | UtteranceRole.BeforeCalendar | UtteranceRole.BeforeSequence |
+          UtteranceRole.LeadingChoice
+      };
+      // Every constructed Action group has at least two Actions, no heads,
+      // and one receiving constituent. An unresolved treatment query does
+      // not enlarge these necessary immediate daughter roles.
+      if (independentActions && producer === independentActions) return {
+        left: UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent,
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | 4
+      };
+    },
+    seed(context, left, right, acceptMother) {
+      if (markedApplicationDaughters(context, left, right))
+        return rule.combine(context, left, right, acceptMother);
+    },
+    project(_context, producer, active) {
+      // The actual grammar binds its producer once. Unknown producers carry
+      // no receiving license; they are never treated as a typed exclusion.
+      return independentActions && producer === independentActions ? projectIndependentActions(active) : null;
+    }
+  },
   daughterRelation(context) {
     const relation = utteranceDaughterRelation(context);
     const interval = context.clinicalCache.measuredInterval;
@@ -20673,7 +20786,9 @@ export function utterancePhraseRule(): HpsgNativePhraseRule<HpsgClauseContext> {
       left.span.start === 0 && right.span.end === context.limit);
     return selected && makeMother(left, right, selected, context, this.id, acceptMother);
   }
-}; }
+  };
+  return rule;
+}
 
 const enum ScalarField { Amount = 1, Cadence = 2, Duration = 4, Route = 8, Site = 16, Clock = 32, Event = 64 }
 

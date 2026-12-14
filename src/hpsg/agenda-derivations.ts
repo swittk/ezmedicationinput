@@ -57,23 +57,36 @@ class AgendaAlternativeMerge<T extends OrderedDerivation> {
   }
 }
 
-export interface NativeDerivation<N> extends OrderedDerivation {
-  node: N;
-  order: AgendaOrder;
-  left?: NativeDerivation<N>;
-  right?: NativeDerivation<N>;
+export interface NativeDerivationEdge<N> {
+  readonly left: N;
+  readonly right: N;
 }
 
-export interface StructuralDerivationSource<N> {
+export interface NativeDerivation<N, E extends NativeDerivationEdge<N> = NativeDerivationEdge<N>>
+    extends OrderedDerivation {
+  node: N;
+  order: AgendaOrder;
+  /** The actual producing edge, not the receiving family of this read. */
+  edge?: E;
+  left?: NativeDerivation<N, E>;
+  right?: NativeDerivation<N, E>;
+}
+
+export interface StructuralDerivationSource<N, E extends NativeDerivationEdge<N> = NativeDerivationEdge<N>> {
   leaf(node: N): AgendaOrder | undefined;
-  daughters(node: N): readonly { left: N; right: N }[];
+  daughters(node: N): readonly E[];
+  /** Mixed-family forests supply the original registered rule ordinal per edge. */
+  ruleIndex(edge: E): number;
+  /** Use a shared identity only when the declared child observations are equal. */
+  observationScope?(mother: N): object;
   /** A consumer may distinguish only selected features of a proof.
    * Missing support cannot join any partner. Explicit enumeration of
    * proofs observes the derivation itself. */
-  observe?(proof: NativeDerivation<N>): ((left: boolean) => object) | undefined;
+  observe?(proof: NativeDerivation<N, E>, mother: N): ((left: boolean) => object) | undefined;
   /** Optional unary obligation for an edge's right input. Keep this
    * projection separate from the Cartesian product of admissible peers. */
-  rightPremise?(mother: N, left: N, right: N): ((right: NativeDerivation<N>) => boolean) | undefined;
+  rightPremise?(mother: N, left: N, right: N, edge: E):
+    ((right: NativeDerivation<N, E>) => boolean) | undefined;
 }
 
 type SeekOrder<T> = (floor?: AgendaOrder, after?: boolean) => T | undefined;
@@ -161,8 +174,10 @@ export function visitNativeSuccessor<T extends OrderedDerivation>(
 /** In the packed forest the reader asks each node for the first event
  * meeting an order boundary. Derivations tied at that event stay factored
  * until requested. No stream has to expose the rejected prefix. */
-export function nativeDerivationReader<N extends object>(source: StructuralDerivationSource<N>, rule: number) {
-  type D = NativeDerivation<N>;
+export function nativeDerivationReader<N extends object, E extends NativeDerivationEdge<N> = NativeDerivationEdge<N>>(
+  source: StructuralDerivationSource<N, E>
+) {
+  type D = NativeDerivation<N, E>;
   type Band = { order: AgendaOrder; at(index: number): D | undefined };
   type Seek = (floor?: AgendaOrder, after?: boolean) => Band | undefined;
   // Agenda order compares the owner chain before any phase, partner or
@@ -191,27 +206,40 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
   // the original node stream for requests that observe the proof itself.
   // A right premise refines the eligible witnesses before publication.
   type Premise = (d: D) => boolean;
-  const observations = new WeakMap<D, ((left: boolean) => object) | false>();
-  function observedPort(proof: D, left: boolean) {
-    if (!source.observe) return proof;
-    let read = observations.get(proof);
-    if (read === undefined) {
-      read = source.observe(proof) ?? false;
-      observations.set(proof, read);
-    }
-    return read && read(left);
+  function observationState() {
+    return {
+      observations: new WeakMap<D, ((left: boolean) => object) | false>(),
+      leftPorts: new WeakMap<Seek, Seek>(),
+      rightPorts: new WeakMap<Seek, Seek>(),
+      narrowed: new WeakMap<Premise, WeakMap<Seek, Seek>>()
+    };
   }
-  const leftPorts = new WeakMap<Seek, Seek>();
-  const rightPorts = new WeakMap<Seek, Seek>();
-  const narrowed = new WeakMap<Premise, WeakMap<Seek, Seek>>();
-  function operand(node: N, left: boolean, accepts?: Premise): Seek {
+  const commonObservation = observationState();
+  const consumerObservations = new WeakMap<object, ReturnType<typeof observationState>>();
+  function operand(node: N, left: boolean, mother: N, accepts?: Premise): Seek {
     const raw = make(node);
     if (!accepts && (!source.observe || !spans.get(node)!.height)) return raw;
-    let index = left ? leftPorts : rightPorts;
+    let state = commonObservation;
+    const scope = source.observationScope?.(mother);
+    if (scope) {
+      const prior = consumerObservations.get(scope);
+      if (prior) state = prior;
+      else consumerObservations.set(scope, state = observationState());
+    }
+    function observedPort(proof: D) {
+      if (!source.observe) return proof;
+      let read = state.observations.get(proof);
+      if (read === undefined) {
+        read = source.observe(proof, mother) ?? false;
+        state.observations.set(proof, read);
+      }
+      return read && read(left);
+    }
+    let index = left ? state.leftPorts : state.rightPorts;
     if (accepts) {
-      const existing = narrowed.get(accepts);
+      const existing = state.narrowed.get(accepts);
       if (existing) index = existing;
-      else narrowed.set(accepts, index = new WeakMap());
+      else state.narrowed.set(accepts, index = new WeakMap());
     }
     const cached = index.get(raw);
     if (cached) return cached;
@@ -233,7 +261,7 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
             const proof = row.at(at++);
             if (!proof) { done = true; break; }
             if (accepts && !accepts(proof)) continue;
-            const key = observedPort(proof, left);
+            const key = observedPort(proof);
             if (!key || offered.has(key)) continue;
             offered.add(key);
             values.push(proof);
@@ -281,20 +309,20 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     }
     const span = { low: Infinity, high: -Infinity, height: 0 };
     spans.set(node, span);
-    const edges: { left: Seek; right: Seek }[] = [];
+    type Input = { edge: E; rule: number; left: Seek; right: Seek };
+    const edges: Input[] = [];
     function minimum(floor?: AgendaOrder, strict = false, depth = 0): Band | undefined {
       const boundary = floor?.kind === "phrase" ? floor : undefined;
       let best: AgendaOrder | undefined;
-      const choices: { left: Band; right: Band }[] = [];
-      function offer(left: Band, right: Band) {
-        const order = pairAgendaOrder(left.order, right.order, rule);
-        const cmp = best ? compare(order, best) : -1;
-        if (cmp > 0) return;
-        if (cmp < 0) { choices.length = 0; best = order; }
-        choices.push({ left, right });
-      }
-      for (const { left, right } of edges) {
-        visitNativeSuccessor(left, right, rule, boundary, strict, release, offer, levels[depth]);
+      const choices: { source: E; left: Band; right: Band }[] = [];
+      for (const input of edges) {
+        visitNativeSuccessor(input.left, input.right, input.rule, boundary, strict, release, (left, right) => {
+          const order = pairAgendaOrder(left.order, right.order, input.rule);
+          const cmp = best ? compare(order, best) : -1;
+          if (cmp > 0) return;
+          if (cmp < 0) { choices.length = 0; best = order; }
+          choices.push({ source: input.edge, left, right });
+        }, levels[depth]);
       }
       if (!best) return;
       const order = best, values: D[] = [];
@@ -306,7 +334,7 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
           if (!left) { edge++; i = j = 0; continue; }
           const right = pair.right.at(j);
           if (!right) { i++; j = 0; continue; }
-          values.push({ node, order, left, right });
+          values.push({ node, order, edge: pair.source, left, right });
           j++;
         }
         return values[index];
@@ -338,8 +366,9 @@ export function nativeDerivationReader<N extends object>(source: StructuralDeriv
     };
     memo.set(node, read);
     for (const edge of source.daughters(node)) {
-      const accepts = source.rightPremise?.(node, edge.left, edge.right);
-      edges.push({ left: operand(edge.left, true), right: operand(edge.right, false, accepts) });
+      const accepts = source.rightPremise?.(node, edge.left, edge.right, edge);
+      edges.push({ edge, rule: source.ruleIndex(edge),
+        left: operand(edge.left, true, node), right: operand(edge.right, false, node, accepts) });
       const a = spans.get(edge.left)!, b = spans.get(edge.right)!;
       span.low = Math.min(span.low, a.low, b.low);
       span.high = Math.max(span.high, a.high, b.high);

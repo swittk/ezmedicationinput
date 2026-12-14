@@ -1,9 +1,13 @@
 import { preparedRecipientDomains } from "./procedure-sequence-domains";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin } from "./action-binding";
+import { selectedActionOrigin, selectedActionOccurrences, intrinsicActionDirective } from "./action-binding";
+import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
+import { selectedDirectiveClosure } from "./unification";
+import { scopeSelectedSite } from "./action-scope";
+import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgInstructionWithholdingDaughter, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgActiveConstraint, HpsgInstructionWithholdingDaughter, HpsgRestrictedProduction, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 interface Port { start: number; end: number; origin: AdviceFrame; quantity?: { value: number; unit: string } }
@@ -1028,6 +1032,180 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
       const member = members.find(m => owns(m.synsem));
       return !!member && (!calendar || calendar.owns(root, undefined,
         member.synsem.cont.scopedAdministrations![0].condition.boundWithholdingActions![0]));
+    }
+  };
+}
+
+
+/** The ordinary coordinate-actions operation reads these open facts. The
+ * complete Action/Event/Site values, token annotations and every actual
+ * proof stay on the existing correlated forest leaves and edges. */
+export interface IndependentActionConstraint extends HpsgActiveConstraint {
+  readonly kind: "independent-actions";
+  readonly members: number;
+  readonly type: HpsgSign["type"];
+  readonly amountFree: boolean;
+  readonly preparation: boolean;
+  readonly site: boolean;
+  readonly treatment: boolean;
+  readonly incoming: boolean;
+  readonly terminal: boolean;
+  readonly clause: HpsgSynsem["cont"]["clauseKind"];
+  readonly features: number;
+  readonly owned: number;
+}
+
+function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
+  clause: IndependentActionConstraint["clause"], owned: number, amountFree: boolean, preparation: boolean, treatment: boolean): IndependentActionConstraint {
+  const features = members * 2 + Number(site) + Number(!!clause);
+  // Member/source rank is an actual coupled observation until the rank
+  // fold discharges it. Neither key names a semantic payload or a proof.
+  const key = ["independent-actions", type, members, Number(site), Number(incoming), Number(terminal), clause, owned, Number(amountFree), Number(preparation), Number(treatment)].join("|");
+  return { key, countFreeKey: key, kind: "independent-actions", type, members, site, incoming, terminal, clause, features, owned, amountFree, preparation, treatment };
+}
+
+function onlyProcedureFields(value: object, fields: readonly string[]): boolean {
+  for (const name of Object.keys(value))
+    if ((value as Record<string, unknown>)[name] !== undefined && fields.indexOf(name) < 0) return false;
+  return true;
+}
+
+/** Classify the actual local native proof once. An unresolved scope,
+ * selected clock, guard, relative argument or unowned source remains a
+ * typed native obligation; it is never admitted as an unknown wildcard. */
+export function independentActionConstraint(sign: HpsgSign): IndependentActionConstraint | undefined {
+  const { head, valence: v, cont: c, nonlocal } = sign.synsem;
+  if (sign.fs.type !== sign.type || !sign.fs.features.SYNSEM || !sign.tokens.length || c.clauseKind !== "administration" ||
+      !onlyProcedureFields(head, []) ||
+      !onlyProcedureFields(v, ["site", "instructions", "instructionActions", "instructionDirectives", "instructionCoordinations"]) ||
+      !onlyProcedureFields(c, ["clauseKind", "eventSelections", "coordinationMarker", "instructionRelationMarkers"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) || sign.selectedScheduleDaughters?.length ||
+      sign.ownedScheduleDaughterStart !== undefined || sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.warnings?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      sign.tokens.length !== sign.consumedTokenIndices.length) return;
+  for (let i = 0; i < sign.tokens.length; i++)
+    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
+  const actions = v.instructionActions, events = c.eventSelections, directives = v.instructionDirectives;
+  if (!actions?.length || events?.length !== actions.length || directives?.length !== actions.length ||
+      v.instructions?.length !== actions.length) return;
+  const closure = selectedDirectiveClosure(sign);
+  if (!closure.closed || closure.heads.length !== directives.length ||
+      hasOpenInstructionDirective(sign.synsem) || hasDirectiveGovernor(actions)) return;
+  const occurrences = selectedActionOccurrences(actions);
+  const low = sign.tokens[0].sourceStart, high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  let amountFree = true, preparation = true;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i], event = events[i], directive = directives[i];
+    const origin = selectedActionOrigin(action);
+    if (action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "prepare_device") preparation = false;
+    let bareCleansing = action.predicate.semanticClass === "cleanse";
+    for (const argument of action.args) {
+      // Object/Theme can supply a medication antecedent to a different
+      // Action. Such groups still need their material-reference interface.
+      if (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) return;
+      if (argument.role === AdviceArgumentRole.Amount) amountFree = false;
+      if (argument.role === AdviceArgumentRole.Site ||
+          argument.role === AdviceArgumentRole.Amount && argument.quantity) bareCleansing = false;
+    }
+    // A bare cleansing Action can extend an earlier treatment Site's
+    // preparationHeads. Its interface remains open to that constructor.
+    if (bareCleansing) return;
+    if (action.force !== AdviceForce.Sequence || action.polarity || action.modality || !action.args.length ||
+        intrinsicActionDirective(action)?.terminalMethodManner ||
+        action.span.start < low || action.span.end > high || action.span.start >= action.span.end ||
+        origin.span.start < action.span.start || origin.span.end > action.span.end ||
+        i && actions[i - 1].span.end > action.span.start ||
+        event.owner !== action || event.representation !== "instruction" ||
+        event.daughters.length !== 1 || !event.daughters[0].nominal.actionSynsem || event.condition || event.timing ||
+        event.source.start < action.span.start || event.source.end > action.span.end ||
+        event.instruction !== v.instructions[i] || directive.frame !== action ||
+        directive.dependent || directive.complementRelation || directive.pendingCalendar || directive.safetyScopeTarget ||
+        directive.independentRightBoundary || !onlyProcedureFields(directive, ["frame", "head"]) ||
+        directive.head.start !== action.span.start || directive.head.end <= directive.head.start ||
+        directive.head.end > action.span.end) return;
+  }
+  // A composed coding must have an instruction-row witness for each
+  // selected main Action. Event-only rows have no such support. Keep
+  // their frames source-local so an opposite daughter cannot supply it.
+  for (let i = 0; i < v.instructions!.length; i++) {
+    const row = v.instructions![i], owner = actions[i];
+    if (!row.frames?.length) return;
+    for (const frame of row.frames) {
+      const origin = selectedActionOrigin(frame);
+      if (occurrences.current(frame) || frame.span.start >= frame.span.end ||
+          origin.span.start >= origin.span.end ||
+          frame.span.start < owner.span.start || frame.span.end > owner.span.end ||
+          origin.span.start < owner.span.start || origin.span.end > owner.span.end) return;
+    }
+  }
+  const links = v.instructionCoordinations ?? [];
+  if (links.length !== actions.length - 1) return;
+  for (let i = 0; i < links.length; i++) {
+    const link = links[i];
+    if (link.implicit || link.coordination !== "conjunction" ||
+        occurrences.current(link.left) !== actions[i] || occurrences.current(link.right) !== actions[i + 1] ||
+        link.sourceRange.start < actions[i].span.end || link.sourceRange.end > actions[i + 1].span.start) return;
+  }
+  const marker = c.coordinationMarker;
+  if (marker && (marker.implicit || marker.coordination !== "conjunction" || !marker.sourceRange ||
+      marker.sourceRange.start < low || marker.sourceRange.end > actions[0].span.start)) return;
+  const tails = c.instructionRelationMarkers;
+  if (tails?.length && (tails.length !== 1 || !tails[0].implicit || tails[0].kind !== AdviceRelation.Then ||
+      tails[0].sourceRange.start < actions[actions.length - 1].span.end || tails[0].sourceRange.end > high)) return;
+  const site = v.site;
+  if (site && (!site.actionOwner || !occurrences.current(site.actionOwner) || site.attachmentClass !== "procedure" ||
+      !site.range || site.coordination || site.administrationOwner || site.destination || site.restrictions?.length ||
+      site.distributive || site.administrationTargetCount || site.lateralComplement || site.lateralComplementRequired)) return;
+  // A receiver reads the stored Site owner as well as its current Action.
+  // Its selected complement must be local before that source slot is closed.
+  if (site) {
+    const owner = occurrences.current(site.actionOwner!)!;
+    if (site.range!.start >= site.range!.end || site.range!.start < owner.span.start ||
+        site.range!.end > owner.span.end || site.preparationHeads?.length ||
+        scopeSelectedSite(site, actions, undefined, undefined) !== site) return;
+    for (const argument of site.actionOwner!.args)
+      if (argument.span && (argument.span.start < low || argument.span.end > high)) return;
+  }
+  const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
+  const actionSource = sourceLength(actions.map(action => action.span), sign.tokens);
+  // Site alternatives cannot change source rank after their complete
+  // Action/Event already owns exactly the same authored local material.
+  if (owned !== actionSource) return;
+  return actionConstraint(sign.type, actions.length, !!site, !!marker, !!tails?.length, c.clauseKind, owned, amountFree, preparation, !!site?.treatmentLocus);
+}
+
+/** Existing native factor declaration. compose receives only open
+ * constraints. Realization still invokes the registered ordinary rule on
+ * its selected actual daughter edge; it never constructs from this key. */
+export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
+  return {
+    nativeConstraintEdges: () => true,
+    daughterRoles(active) {
+      const state = active as IndependentActionConstraint;
+      return { left: !state.incoming && !state.terminal ? 1 : 0, right: state.incoming ? 1 : 0 };
+    },
+    ranking: {
+      memberFeatures(_context, signs) {
+        let bound: number | undefined;
+        for (const sign of signs) {
+          const state = independentActionConstraint(sign);
+          if (state && (bound === undefined || state.features > bound)) bound = state.features;
+        }
+        return bound;
+      },
+      memberCount: active => (active as IndependentActionConstraint).members,
+      featureBound: active => (active as IndependentActionConstraint).features,
+      ownedSourceBound: active => (active as IndependentActionConstraint).owned,
+      scoreIncrement: 1,
+      evidenceIncrement: 1
+    },
+    classify(_context, sign) { return independentActionConstraint(sign); },
+    compose(_context, left, right) {
+      const a = left as IndependentActionConstraint, b = right as IndependentActionConstraint;
+      if (a.kind !== "independent-actions" || b.kind !== "independent-actions" ||
+          a.incoming || a.terminal || !b.incoming || a.site && b.site || a.clause !== b.clause) return;
+      return actionConstraint("coordination-phrase", a.members + b.members, a.site || b.site, false, b.terminal, a.clause, a.owned + b.owned,
+        a.amountFree && b.amountFree, a.preparation && b.preparation, a.treatment || b.treatment);
     }
   };
 }
