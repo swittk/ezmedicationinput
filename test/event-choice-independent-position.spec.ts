@@ -4740,6 +4740,17 @@ describe("Same-times references after a named exclusion", () => {
 
   it("retains the surviving clock in the preserved ordinary mixed meal source", () => {
     const parsed = parseSig(exactSource);
+    const completeQuery = { ...query, from: query.orderedAt, limit: 32 };
+    const expectedTimes: string[] = [], expectedAmounts: number[] = [];
+    for (let date = 1; date <= 14; date++) {
+      const prefix = "2027-01-" + ("0" + date).slice(-2);
+      if (date <= 7) {
+        expectedTimes.push(prefix + "T07:30:00+00:00");
+        expectedAmounts.push(1);
+      }
+      expectedTimes.push(prefix + "T20:00:00+00:00");
+      expectedAmounts.push(date <= 7 ? 1 : 2);
+    }
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const course = importCanonicalCourse(input), successor = course.stages[1].administrations;
       expect(course.stages).toHaveLength(2);
@@ -4755,6 +4766,13 @@ describe("Same-times references after a named exclusion", () => {
         (member.schedule?.recurrence?.anchors?.indexOf(Q628Event["Before Breakfast"]) ?? -1) >= 0);
       expect(meal?.amounts?.[0]?.quantity?.value).toBe(1);
       expect(meal?.schedule?.recurrence?.offset).toBe(30);
+      expect(course.stages[0].administrations.map(member =>
+        member.schedule?.recurrence?.courseLength?.value)).toEqual([7, 7]);
+      const due = nextDueDosesDetailed(input, completeQuery);
+      expect(due.map(dose => dose.time)).toEqual(expectedTimes);
+      expect(due.map(dose => dose.administration.amounts?.[0]?.quantity?.value)).toEqual(expectedAmounts);
+      expect(calculateTotalUnits({ dosage: input, ...completeQuery, durationValue: 14, durationUnit: day }))
+        .toMatchObject({ totalUnits: 28, unit: "tab" });
       const labels = { en: formatSig(input, "long", { locale: "en", realizationMode: "normalized" }),
         th: formatSig(input, "long", { locale: "th", realizationMode: "normalized" }) };
       expect(labels.en).toContain("8:00 pm");
