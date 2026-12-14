@@ -3775,14 +3775,11 @@ function independentAppointmentOpening(
   const nominalCutoff = clippedAt && displacement > 0
     ? new Date(clippedAt.getTime() - displacement) : clippedAt;
   // A bare date does not locate a round after a clipped predecessor.
-  // An exact appointment can still admit this uncounted list. Keep its
-  // open dates for the event reader to check against the supply interval.
+  // The uncounted visit retains its admission window so the precision-aware
+  // reader can distinguish unresolved supply on that date from a disjoint query.
   if (visitFloor && !repeat?.clocks?.length && !repeat?.anchors?.length &&
-      !repeat?.activityTiming?.length && events.some(event => event.length === 10)) {
-    const located = firstExplicitOpening(events.filter(event => event.length !== 10), zone,
-      Math.min(0, displacement), false, true, nominalCutoff);
-    return located && { instant: visitFloor, clinicalOpeningKnown: false, unlocatedVisitDate: true };
-  }
+      !repeat?.activityTiming?.length && events.some(event => event.length === 10))
+    return { instant: visitFloor, clinicalOpeningKnown: false, unlocatedVisitDate: true };
   const first = firstExplicitOpening(events, zone, Math.min(0, displacement), false,
     !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor && nominalCutoff, nominalCutoff);
   return !visitFloor && first && nominalCutoff && first.instant < nominalCutoff ? null : first;
@@ -4133,24 +4130,35 @@ function treatmentStepWindow(
     for (let member = 1; member < administrations.length; member++)
       if (administrations[member].eligibleFrom < opening) opening = administrations[member].eligibleFrom;
     const visitFloor = !end && independentVisitFloor({ administrations, dependencies }, nextStage);
-    let replacement: Date | undefined, successorIndex = -1;
+    let replacement: Date | undefined, independentOpening: Date | undefined, successorIndex = -1;
+    let allIndependent = true;
     for (const successor of nextStage.administrations) {
       successorIndex++;
       // Undated concurrent members inherit the phase opening, not an invented
       // calendar start. An authored clock refines its date's opening.
-      if (!successor.schedule?.recurrence?.calendarWindow?.start && !successor.schedule?.explicitEvents?.length) continue;
-      // A clock on an independent appointment still belongs to its date.
-      // A clipped predecessor must not transfer that opening to undated
-      // siblings. Resolve this list with the other independent visits below.
+      if (!successor.schedule?.recurrence?.calendarWindow?.start && !successor.schedule?.explicitEvents?.length) {
+        allIndependent = false;
+        continue;
+      }
+      // Resolve an appointment beside calendar starts in the same minimum.
+      // It may open the whole stage only when every sibling owns an opening;
+      // otherwise the existing isolated-visit path retains its local admission.
       if (visitFloor && !successor.phasePredecessors?.length && successor.schedule?.explicitEvents?.length &&
-          !successor.schedule.recurrence?.calendarWindow?.start) continue;
+          !successor.schedule.recurrence?.calendarWindow?.start) {
+        const first = independentAppointmentOpening(successor, timeZone, visitFloor, options);
+        if (!first?.clinicalOpeningKnown) allIndependent = false;
+        else if (!independentOpening || first.instant < independentOpening) independentOpening = first.instant;
+        continue;
+      }
       const boundary = datedSuccessorBoundary(successor, opening, timeZone, options, false,
         retainedDatedAdmissions === undefined ? undefined
           : retainedDatedAdmissions?.find(item => item.edge === "next" && item.sourceIndex === successorIndex)?.admission ?? null,
         captureDated && (admission => captureDated("next", successorIndex, admission)));
-      if (!boundary) { replacement = undefined; break; }
+      if (!boundary) { replacement = undefined; allIndependent = false; break; }
       if (!replacement || boundary < replacement) replacement = boundary;
     }
+    if (allIndependent && independentOpening && (!replacement || independentOpening < replacement))
+      replacement = independentOpening;
     if (replacement && (!end || replacement < end)) {
       end = replacement;
       completionPoint = undefined;

@@ -2038,7 +2038,12 @@ export function remainingDosePositions(
         ({ ...option, when: subtract({ ...source, schedule: option }, index).when }));
       return { ...schedule, ...remaining, eventAlternatives: options.some(option => option.when) ? options : undefined };
     }
-    return remaining.when || remaining.timeOfDay ? { ...schedule, ...remaining } : undefined;
+    if (!remaining.when && !remaining.timeOfDay) return undefined;
+    // A removed Event takes its own lead with it. A clock-only donor's
+    // independently supplied offset is not owned by the excluded meal.
+    return schedule.when?.length && !remaining.when
+      ? { ...schedule, ...remaining, offset: undefined, offsetMin: undefined, offsetMax: undefined }
+      : { ...schedule, ...remaining };
   });
   // Independent positions participate in every option. Count them once
   // alongside each option, whether already split or still on one schedule.

@@ -6228,3 +6228,196 @@ describe("dated administration offset ownership under provisional timing", () =>
     }
   });
 });
+
+import { ParserState as AppointmentPhaseState } from "../src/parser-state";
+import { scopeSequentialPhaseSemantics, type RegimenGraph as AppointmentRegimenGraph } from "../src/regimen/regimen";
+import { administrationFromClause as appointmentAdministration, courseFromAdministrations as appointmentCourse } from "../src/canonical/compile";
+
+describe("FULL6329123948 appointment admission and retained event offsets", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const start = "2027-01-02T00:00:00Z", jan4 = "2027-01-04T00:00:00Z";
+  const options = { orderedAt: start, from: jan4, timeZone: "UTC", limit: 5 };
+  const tab = (value: number): Member => ({
+    kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }]
+  });
+  const induction = (): Member => ({ ...tab(1), schedule: { recurrence: {
+    frequency: 1, period: 1, periodUnit: day, clocks: ["08:00:00"],
+    courseLength: { value: 1, unit: "d", comparator: "~" }
+  } } });
+  const forms = (course: CanonicalCourse) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  it("reports an overlapping date-only appointment as unresolved supply and disjoint dates as zero", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [induction()] },
+      { administrations: [{ ...tab(2), schedule: { explicitEvents: ["2027-01-04"] } }] }
+    ] };
+    for (const dosage of forms(course)) {
+      expect(nextDueDoses(dosage, options)).toEqual([]);
+      expect(nextDueDosesDetailed(dosage, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+      for (const from of ["2027-01-03T00:00:00Z", "2027-01-05T00:00:00Z"])
+        expect(calculateTotalUnits({ dosage, ...options, from, durationValue: 1, durationUnit: day }))
+          .toMatchObject({ totalUnits: 0, unit: "tab" });
+      expect(importCanonicalCourse(dosage).stages[1].administrations[0].schedule?.explicitEvents)
+        .toEqual(["2027-01-04"]);
+    }
+  });
+  it("keeps an independently located clock on that appointment executable", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [induction()] }, { administrations: [{ ...tab(2),
+        schedule: { explicitEvents: ["2027-01-04"], recurrence: { clocks: ["09:00:00"] } } }] }
+    ] };
+    for (const dosage of forms(course)) {
+      expect(nextDueDoses(dosage, options)).toEqual(["2027-01-04T09:00:00+00:00"]);
+      expect(nextDueDosesDetailed(dosage, options).map(row =>
+        [row.time, row.administration.amounts?.[0].quantity?.value]))
+        .toEqual([["2027-01-04T09:00:00+00:00", 2]]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+  it("takes the earliest independent opening beside a later absolute calendar start in either order", () => {
+    const visit: Member = { ...tab(2), schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] } };
+    const calendar: Member = { ...tab(3), schedule: { recurrence: {
+      frequency: 1, period: 1, periodUnit: day, count: 1, clocks: ["20:00:00"],
+      calendarWindow: { start: "2027-01-04T20:00:00Z" }
+    } } };
+    for (const members of [[visit, calendar], [calendar, visit]]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [induction()] }, { administrations: members }
+      ] };
+      for (const dosage of forms(course)) {
+        const due = [["2027-01-04T09:00:00+00:00", 2], ["2027-01-04T20:00:00+00:00", 3]];
+        expect(nextDueDoses(dosage, options)).toEqual(due.map(row => row[0]));
+        expect(nextDueDosesDetailed(dosage, options).map(row =>
+          [row.time, row.administration.amounts?.[0].quantity?.value])).toEqual(due);
+        expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day }))
+          .toMatchObject({ totalUnits: 5, unit: "tab" });
+      }
+    }
+  });
+  it("does not lend an isolated appointment opening to an undated sibling", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [induction()] }, { administrations: [
+        { ...tab(2), schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] } },
+        { ...tab(4), schedule: { recurrence: {
+          frequency: 1, period: 1, periodUnit: day, count: 1, clocks: ["20:00:00"]
+        } } }
+      ] }
+    ] };
+    for (const dosage of forms(course)) {
+      expect(nextDueDoses(dosage, options)).toEqual(["2027-01-04T09:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+  it("removes the excluded meal's lead from a same-times clock successor", () => {
+    const first = "1 tablet twice daily 30 minutes before breakfast and at 20:00 for 7 days";
+    const next = "2 tablets at the same times except the before-breakfast dose for 7 days";
+    const source = first + "; then " + next, nextStart = first.length + 7;
+    const states = [new AppointmentPhaseState(first, []), new AppointmentPhaseState(next, [])];
+    // The phase owner receives the already selected common donor positions.
+    states[0].primaryClause.dose = { value: 1, unit: "tab" };
+    states[0].primaryClause.schedule = {
+      frequency: 2, period: 1, periodUnit: day, duration: 7, durationUnit: day,
+      when: [EventTiming["Before Breakfast"]], offset: 30, timeOfDay: ["20:00:00"]
+    };
+    states[1].primaryClause.dose = { value: 2, unit: "tab" };
+    states[1].primaryClause.schedule = { timingReference: "previous", duration: 7, durationUnit: day };
+    states[1].primaryClause.clinicalAdjuncts = {
+      conditionTarget: { localException: true, when: [EventTiming["Before Breakfast"]] }
+    };
+    states[1].primaryClause.raw = { text: next, start: nextStart, end: source.length };
+    const segments = [
+      { text: first, start: 0, end: first.length },
+      { text: next, start: nextStart, end: source.length }
+    ];
+    const graph: AppointmentRegimenGraph = {
+      phases: [{ id: 0, members: [0] }, { id: 1, members: [1] }],
+      sequences: [{ from: 0, to: 1, relation: {
+        from: 0, to: 1, kind: "sequence", connectorKind: "conjunction",
+        rule: "typed-regimen-sequence", range: { start: first.length, end: nextStart }
+      } }]
+    };
+    scopeSequentialPhaseSemantics(states, segments, graph, source);
+    expect(states[1].primaryClause.schedule).toMatchObject({
+      frequency: 1, period: 1, periodUnit: day, timeOfDay: ["20:00:00"]
+    });
+    expect(states[1].primaryClause.clinicalAdjuncts?.conditionTarget).toBeUndefined();
+    const typed = appointmentCourse(states.map((state, index) =>
+      appointmentAdministration(state.primaryClause, undefined, index + 1)), source);
+    for (const dosage of forms(typed)) {
+      const course = importCanonicalCourse(dosage);
+      expect(course.stages).toHaveLength(2);
+      const successor = course.stages[1].administrations;
+      expect(successor).toHaveLength(1);
+      expect(successor[0].amounts?.[0]?.quantity?.value).toBe(2);
+      expect(successor[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      expect(successor[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(successor[0].schedule?.recurrence?.offset).toBeUndefined();
+      expect(successor[0].schedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(successor[0].schedule?.recurrence?.offsetMax).toBeUndefined();
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z",
+        timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 2 };
+      expect(nextDueDoses(dosage, query)).toEqual([
+        "2027-01-08T20:00:00+00:00", "2027-01-09T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: day }))
+        .toMatchObject({ totalUnits: 14, unit: "tab" });
+    }
+  });
+});
+
+import { remainingDosePositions as remainingMealPositions } from "../src/regimen/coordination-scope";
+describe("FULL6329123948 selected local event-offset ownership", () => {
+  type Clause = Parameters<typeof remainingMealPositions>[0];
+  const clause = (text: string, schedule?: Clause["schedule"]): Clause => ({
+    kind: "administration", rawText: text, raw: { text, start: 0, end: text.length }, schedule,
+    leftovers: [], evidence: [], confidence: 1
+  });
+  const exception = () => ({
+    ...clause("2 tablets at the same times except the before-breakfast dose"),
+    clinicalAdjuncts: { conditionTarget: { localException: true as const, when: [EventTiming["Before Breakfast"]] } }
+  });
+  it("removes only an excluded Event's scalar or ranged lead from retained clock positions", () => {
+    for (const offset of [{ offset: 30 }, { offsetMin: 30, offsetMax: 60 }]) {
+      const donor = clause("1 tablet before breakfast and at 20:00", {
+        frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+        when: [EventTiming["Before Breakfast"]], timeOfDay: ["20:00:00"], ...offset
+      });
+      const retained = remainingMealPositions(exception(), [{ primaryClause: donor }]);
+      expect(retained).toHaveLength(1);
+      expect(retained![0]?.timeOfDay).toEqual(["20:00:00"]);
+      expect(retained![0]?.when).toBeUndefined();
+      expect(retained![0]?.offset).toBeUndefined();
+      expect(retained![0]?.offsetMin).toBeUndefined();
+      expect(retained![0]?.offsetMax).toBeUndefined();
+    }
+  });
+  it("retains independently supplied clock offsets and offsets on an Event that remains", () => {
+    const meal = clause("1 tablet 30 minutes before breakfast", {
+      when: [EventTiming["Before Breakfast"]], offset: 30
+    });
+    const clock = clause("1 tablet with a separately supplied clock displacement", {
+      timeOfDay: ["20:00:00"], offset: 15
+    });
+    const keptClock = remainingMealPositions(exception(), [{ primaryClause: meal }, { primaryClause: clock }]);
+    expect(keptClock).toHaveLength(2);
+    expect(keptClock![0]).toBeUndefined();
+    expect(keptClock![1]).toMatchObject({ timeOfDay: ["20:00:00"], offset: 15 });
+    const clockException: Clause = {
+      ...clause("2 tablets at the same times except the 20:00 dose"),
+      clinicalAdjuncts: { conditionTarget: { localException: true, timeOfDay: ["20:00:00"] } }
+    };
+    const keptMeal = remainingMealPositions(clockException, [{ primaryClause: {
+      ...meal, schedule: { ...meal.schedule, timeOfDay: ["20:00:00"] }
+    } }]);
+    expect(keptMeal).toHaveLength(1);
+    expect(keptMeal![0]).toMatchObject({ when: [EventTiming["Before Breakfast"]], offset: 30 });
+    expect(keptMeal![0]?.timeOfDay).toBeUndefined();
+  });
+});
