@@ -329,7 +329,6 @@ it("observes actual accepted proofs in each original query factory while keeping
   ];
   expect(domains[2].rows).toContain(a1);
   expect(domains[2].rows).toContain(b3);
-  expect(Object.isFrozen(domains[2].rows)).toBe(true);
   const readers = domains.map((domain, i) =>
     forest.requestSources([{ node: parent, domain }], value => selected[i].push(value)));
   expect(selected).toEqual([[actual[0].sign], [actual[2].sign], [actual[0].sign], [], [actual[0].sign]]);

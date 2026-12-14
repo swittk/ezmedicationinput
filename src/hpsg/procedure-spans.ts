@@ -1,11 +1,14 @@
 import { evidenceLength } from "./evidence-history";
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
-import { bindTreatmentSiteDaughters, scopeSelectedSite } from "./action-scope";
+import { hasTreatmentSiteDaughters, scopeSelectedSite } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin, selectedActionDescendsFrom, selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgInstructionRelationMarker } from "./signature";
+import type { IndependentActionSource } from "./unification";
+import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceIdentity } from "./source-history";
+import type { PhaseList, SourceVector } from "./source-history";
 
 /** Per-chart actual, contiguous directive projections. A chain can be
  * shared only after native unification has admitted that precise meaning. */
@@ -620,20 +623,26 @@ export function resolveProcedurePairs(
  * Extend a prefix only through actual immutable daughter identities,
  * including the connectors, so a span with many readings never scans
  * their Cartesian product to find its own witness. */
+type ProcedureOperand = HpsgSign | IndependentActionSource;
 interface ProcedurePrefix {
-  next?: Map<HpsgSign, ProcedurePrefix>;
-  witness?: HpsgSign;
+  next?: Map<ProcedureOperand, ProcedurePrefix>;
+  witness?: ProcedureOperand;
 }
 
 interface SelectedRun {
   prefix: ProcedurePrefix;
-  parts: HpsgSign[];
+  parts: SourceVector<ProcedureOperand>;
 }
 
 export interface SelectedProcedureRuns {
   /** An agenda rewind discards admissions made in the discarded suffix. */
   accept?: HpsgMotherAcceptance;
-  selected: Map<HpsgSign, SelectedRun | null>;
+  selected: Map<ProcedureOperand, SelectedRun | null>;
+  /** This consumer's immutable source observations, independent of extent. */
+  sourceRows?: {
+    arguments: WeakMap<object, { start: number; end: number } | false>;
+    events: WeakMap<object, number | false>;
+  };
   terminalSites?: boolean;
   /** A new Method, Amount or timing owner makes a new constituent. */
   preserveHead?: boolean;
@@ -738,11 +747,62 @@ function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean 
   return true;
 }
 
-function fixedParts(table: SelectedProcedureRuns, sign: HpsgSign): SelectedRun | null {
+function sourceHead(source: ProcedureOperand): HpsgSynsem["head"] {
+  return "synsem" in source ? source.synsem.head : source.head;
+}
+function sourceSite(source: ProcedureOperand): HpsgSynsem["valence"]["site"] {
+  return "synsem" in source ? source.synsem.valence.site : source.site;
+}
+function sourceEvidenceLength(source: ProcedureOperand): number {
+  return "synsem" in source ? evidenceLength(source) : source.history.proof.length;
+}
+function sourceMembers(source: ProcedureOperand, field: "instructionActions" | "instructionDirectives" | "instructions"): PhaseList<unknown> | undefined {
+  if ("synsem" in source) return source.synsem.valence[field];
+  return field === "instructionActions" ? source.actions :
+    field === "instructionDirectives" ? source.directives : source.instructions;
+}
+function sourceEvents(source: ProcedureOperand): PhaseList<unknown> | undefined {
+  return "synsem" in source ? source.synsem.cont.eventSelections : source.events;
+}
+
+function closedRunSource(source: ProcedureOperand, table: SelectedProcedureRuns): boolean {
+  if ("synsem" in source) return closedRunMember(source, table);
+  // This original consumer excludes a defined technique path. The source
+  // constructor otherwise preserves the certified closed field set, ordered
+  // current Actions/directives and exact Site ownership. Its final native
+  // coordination edges select those same actual current neighbours.
+  if (source.path !== undefined) return false;
+  const rows = table.sourceRows ??= { arguments: new WeakMap(), events: new WeakMap() };
+  const bounds = foldPhaseRow(source.actions, rows.arguments, (prior, action) => {
+    if (prior === false) return false;
+    let start = prior?.start ?? Infinity, end = prior?.end ?? -Infinity;
+    for (const argument of action.args) {
+      if (!argument.span) return false;
+      if (argument.span.start < start) start = argument.span.start;
+      if (argument.span.end > end) end = argument.span.end;
+    }
+    return { start, end };
+  });
+  // An old right overhang can become contained by a later mother. Retain
+  // the actual extrema, never a failed Boolean for an earlier extent.
+  if (!bounds || bounds.start < source.firstToken.sourceStart || bounds.end > source.lastToken.sourceEnd) return false;
+  const events = foldPhaseRow(source.events, rows.events, (_prior, event) => {
+    const owner = event.owner;
+    if (!owner || !event.arguments?.length) return false;
+    for (const argument of event.arguments) if (owner.args.indexOf(argument) < 0) return false;
+    return 1;
+  });
+  // Actual retained Events have no timing and keep their original current
+  // owner in the Action source; membership above is the remaining native read.
+  return events !== false;
+}
+
+function fixedParts(table: SelectedProcedureRuns, value: ProcedureOperand): SelectedRun | null {
+  const sign = nativeSourceIdentity(value);
   const known = table.selected.get(sign);
   if (known !== undefined) return known;
-  const result = closedRunMember(sign, table) ? { prefix: {}, parts: [sign] } : null;
-  if (result && sign.type === "connector-sign") {
+  const result = closedRunSource(sign, table) ? { prefix: {}, parts: [sign] } : null;
+  if (result && "synsem" in sign && sign.type === "connector-sign") {
     const { coordinationMarker, instructionRelationMarkers: markers } = sign.synsem.cont;
     const marker = coordinationMarker ?? markers?.[0];
     if (marker && !marker.implicit && !(coordinationMarker && markers) && (!markers || markers.length === 1))
@@ -752,12 +812,26 @@ function fixedParts(table: SelectedProcedureRuns, sign: HpsgSign): SelectedRun |
   return result;
 }
 
-function unchangedMembers(all: readonly unknown[] | undefined, left: readonly unknown[] | undefined,
-  right: readonly unknown[] | undefined): boolean {
-  const n = left?.length ?? 0;
-  if ((all?.length ?? 0) !== n + (right?.length ?? 0)) return false;
-  for (let i = 0; i < n; i++) if (all![i] !== left![i]) return false;
-  if (right) for (let i = 0; i < right.length; i++) if (all![n + i] !== right[i]) return false;
+function unchangedMembers(all: PhaseList<unknown> | undefined, left: PhaseList<unknown> | undefined,
+  right: PhaseList<unknown> | undefined): boolean {
+  const n = left?.length ?? 0, m = right?.length ?? 0;
+  if ((all?.length ?? 0) !== n + m) return false;
+  if (!n && !m) return true;
+  if (all instanceof JoinedVector && all.left === left && all.right === right) return true;
+  if (!(all instanceof JoinedVector) && !(left instanceof JoinedVector) && !(right instanceof JoinedVector)) {
+    for (let i = 0; i < n; i++) if (all![i] !== left![i]) return false;
+    for (let i = 0; i < m; i++) if (all![n + i] !== right![i]) return false;
+    return true;
+  }
+  const output = new SourceCursor(all!);
+  if (left) {
+    const input = new SourceCursor(left);
+    for (let i = 0; i < n; i++) if (output.next() !== input.next()) return false;
+  }
+  if (right) {
+    const input = new SourceCursor(right);
+    for (let i = 0; i < m; i++) if (output.next() !== input.next()) return false;
+  }
   return true;
 }
 
@@ -924,52 +998,77 @@ function boundEndpoint(table: SelectedProcedureRuns, sign: HpsgSign): void {
 }
 
 export function recordSelectedProcedure(table: SelectedProcedureRuns,
-  left: HpsgSign, right: HpsgSign, sign: HpsgSign): void {
-  if (sign.type === "coordination-phrase" && sign.synsem.cont.scopedAdministrations?.length === 2 &&
-      !sign.synsem.cont.coordinationMarker && !sign.synsem.nonlocal?.scopeRequirements?.length &&
-      left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed)
+  left: ProcedureOperand, right: ProcedureOperand, sign: ProcedureOperand): void {
+  left = nativeSourceIdentity(left);
+  right = nativeSourceIdentity(right);
+  sign = nativeSourceIdentity(sign);
+  const m = "synsem" in sign ? sign.synsem : undefined;
+  const l = "synsem" in left ? left.synsem : undefined;
+  const r = "synsem" in right ? right.synsem : undefined;
+  if ("synsem" in sign && "synsem" in left && "synsem" in right &&
+      sign.type === "coordination-phrase" && m!.cont.scopedAdministrations?.length === 2 &&
+      !m!.cont.coordinationMarker && !m!.nonlocal?.scopeRequirements?.length &&
+      l!.cont.scopeClosed && r!.cont.scopeClosed)
     guardedPair(table, left, right, sign);
-  if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunMember(sign, table)) return;
-  if (sign.synsem.cont.eventSelections || sign.synsem.head.dose) boundEndpoint(table, sign);
+  if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunSource(sign, table)) return;
+  // A constructed source contains at least two Actions, so the original
+  // one-Action endpoint publication is inapplicable. Native leaves stay Signs.
+  if ("synsem" in sign && (m!.cont.eventSelections || m!.head.dose)) boundEndpoint(table, sign);
   const a = fixedParts(table, left);
   if (!a) return;
   const b = fixedParts(table, right);
   if (!b) return;
-  const m = sign.synsem, l = left.synsem, r = right.synsem;
-  // A new Event binding, Action refinement or directive replacement
-  // creates a new atom, even when the eventual wording is identical.
-  if ((m.cont.scopedAdministrations || l.cont.scopedAdministrations || r.cont.scopedAdministrations) && (
-      !unchangedMembers(m.cont.scopedAdministrations, l.cont.scopedAdministrations, r.cont.scopedAdministrations) ||
-      !unchangedMembers(m.valence.instructionConditionAntecedents, l.valence.instructionConditionAntecedents,
-        r.valence.instructionConditionAntecedents))) return;
-  if (table.preserveHead && (r.head.dose || l.head.dose !== m.head.dose ||
-      l.head.method && m.head.method !== l.head.method || l.head.schedule && m.head.schedule !== l.head.schedule)) return;
-  if (l.valence.site && r.valence.site || m.valence.site !== (l.valence.site ?? r.valence.site) ||
-      !unchangedMembers(m.valence.instructionActions, l.valence.instructionActions, r.valence.instructionActions) ||
-      !unchangedMembers(m.valence.instructionDirectives, l.valence.instructionDirectives, r.valence.instructionDirectives) ||
-      !unchangedMembers(m.valence.instructions, l.valence.instructions, r.valence.instructions) ||
-      !unchangedMembers(m.cont.eventSelections, l.cont.eventSelections, r.cont.eventSelections)) return;
+  // A new Event binding, Action refinement or directive replacement creates
+  // a new atom, even when the eventual wording is identical.
+  if ((m?.cont.scopedAdministrations || l?.cont.scopedAdministrations || r?.cont.scopedAdministrations) && (
+      !unchangedMembers(m?.cont.scopedAdministrations, l?.cont.scopedAdministrations, r?.cont.scopedAdministrations) ||
+      !unchangedMembers(m?.valence.instructionConditionAntecedents, l?.valence.instructionConditionAntecedents,
+        r?.valence.instructionConditionAntecedents))) return;
+  const mh = sourceHead(sign), lh = sourceHead(left), rh = sourceHead(right);
+  if (table.preserveHead && (rh.dose || lh.dose !== mh.dose ||
+      lh.method && mh.method !== lh.method || lh.schedule && mh.schedule !== lh.schedule)) return;
+  const site = sourceSite(left), target = sourceSite(right);
+  if (site && target || sourceSite(sign) !== (site ?? target) ||
+      !unchangedMembers(sourceMembers(sign, "instructionActions"), sourceMembers(left, "instructionActions"), sourceMembers(right, "instructionActions")) ||
+      !unchangedMembers(sourceMembers(sign, "instructionDirectives"), sourceMembers(left, "instructionDirectives"), sourceMembers(right, "instructionDirectives")) ||
+      !unchangedMembers(sourceMembers(sign, "instructions"), sourceMembers(left, "instructions"), sourceMembers(right, "instructions")) ||
+      !unchangedMembers(sourceEvents(sign), sourceEvents(left), sourceEvents(right))) return;
   recordParts(table, sign, a, b.parts);
 }
 
-function recordParts(table: SelectedProcedureRuns, sign: HpsgSign, a: SelectedRun, tail: HpsgSign[]): void {
-  let prefix = a.prefix;
-  for (const part of tail) {
-    const next: Map<HpsgSign, ProcedurePrefix> = prefix.next ??= new Map();
-    let item = next.get(part);
-    if (!item) next.set(part, item = {});
-    prefix = item;
+function selectedPrefix(
+  prefix: ProcedurePrefix, parts: SourceVector<ProcedureOperand>, create: boolean,
+  observe?: HpsgMotherAcceptance["observeLive"]
+): ProcedurePrefix | undefined {
+  const reader = new SourceCursor(parts);
+  for (let i = 0; i < parts.length; i++) {
+    const part = nativeSourceIdentity(reader.next()!), parent = prefix;
+    if (!create) observe?.(() => parent.next?.get(part));
+    let next = parent.next?.get(part);
+    if (!next) {
+      if (!create) return;
+      (parent.next ??= new Map()).set(part, next = {});
+    }
+    prefix = next;
   }
-  prefix.witness = sign;
-  table.selected.set(sign, { prefix, parts: a.parts.concat(tail) });
+  return prefix;
+}
+
+function recordParts(table: SelectedProcedureRuns, sign: ProcedureOperand, a: SelectedRun,
+  tail: SourceVector<ProcedureOperand>): void {
+  const prefix = selectedPrefix(a.prefix, tail, true)!;
+  prefix.witness = nativeSourceIdentity(sign);
+  table.selected.set(nativeSourceIdentity(sign), { prefix, parts: new JoinedVector(a.parts, tail) });
 }
 
 export function admittedSelectedProcedure(table: SelectedProcedureRuns,
-  left: HpsgSign, right: HpsgSign): boolean {
-  if (left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed)
+  left: ProcedureOperand, right: ProcedureOperand): boolean {
+  left = nativeSourceIdentity(left);
+  right = nativeSourceIdentity(right);
+  if ("synsem" in left && "synsem" in right && left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed) {
     table.accept?.observeLive?.(() => table.markers);
-  if (table.markers && left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed &&
-      guardedPair(table, left, right)) return true;
+    if (table.markers && guardedPair(table, left, right)) return true;
+  }
   const observe = table.accept?.observeLive;
   observe?.(() => table.selected.get(left));
   const a = table.selected.get(left);
@@ -980,44 +1079,24 @@ export function admittedSelectedProcedure(table: SelectedProcedureRuns,
   }
   observe?.(() => table.selected.get(right));
   const b = table.selected.get(right);
-  let prefix = a.prefix;
-  // An unknown right daughter can still be the last indivisible sign.
-  if (b) {
-    for (const part of b.parts) {
-      const parent = prefix;
-      observe?.(() => parent.next?.get(part));
-      const next = prefix.next?.get(part);
-      if (!next) return false;
-      prefix = next;
-    }
-  } else {
-    const parent = prefix;
-    observe?.(() => parent.next?.get(right));
-    const next = prefix.next?.get(right);
-    if (!next) return false;
-    prefix = next;
-  }
+  // An unknown right daughter can still be the last indivisible source.
+  const prefix = selectedPrefix(a.prefix, b ? b.parts : [right], false, observe);
+  if (!prefix) return false;
   observe?.(() => prefix.witness);
   const sign = prefix.witness;
   if (!sign || sign.score !== left.score + right.score + 1 ||
-      evidenceLength(sign) !== evidenceLength(left) + evidenceLength(right) + 1) return false;
+      sourceEvidenceLength(sign) !== sourceEvidenceLength(left) + sourceEvidenceLength(right) + 1) return false;
   // An endpoint recorded through its complement can have the same
   // argument sequence as the marked head. Keep both typed mothers.
   if (table.terminalSites && (left.type === "connector-sign" || right.type === "connector-sign") &&
       sign.type !== "head-marker-phrase") return false;
-  const site = left.synsem.valence.site;
-  const target = right.synsem.valence.site;
-  // A selected administration is shareable only at the end of a
-  // neutral prefix. Reuse the exact head, Amount, schedule and route.
+  const site = sourceSite(left), target = sourceSite(right);
   if (site?.attachmentClass === "administration") return false;
   if (target?.attachmentClass === "administration") {
-    const l = left.synsem.head, r = right.synsem.head, bound = sign.synsem.head;
+    const l = sourceHead(left), r = sourceHead(right), bound = sourceHead(sign);
     if (l.method || l.dose || l.schedule || l.route || bound.method !== r.method || bound.dose !== r.dose ||
         bound.schedule !== r.schedule || bound.route !== r.route) return false;
   }
-  // A treatment Site can select a preparation even if its own owner
-  // stays identical. Preserve both readings when that dependency exists.
-  return !(site && target) &&
-    sign.synsem.valence.site === (site ?? right.synsem.valence.site) &&
-    (!site?.treatmentLocus || !bindTreatmentSiteDaughters(left, right));
+  return !(site && target) && sourceSite(sign) === (site ?? target) &&
+    (!site?.treatmentLocus || !hasTreatmentSiteDaughters(left, right));
 }

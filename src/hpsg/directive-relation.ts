@@ -32,6 +32,9 @@ export function directiveDaughterRelation(context: HpsgClauseContext): HpsgDaugh
     const head = sign.synsem.head, binding = head.dose?.actionBinding;
     const preparation = closed && !!binding?.preparation && !binding.administration;
     const consumer = !closed && !!head.method?.sourceRange;
+    return intern(origin, closed, preparation, consumer);
+  }
+  function intern(origin: AdviceFrame | undefined, closed: boolean, preparation: boolean, consumer: boolean) {
     let forms = terms.get(origin);
     if (!forms) terms.set(origin, forms = []);
     const shape = closed ? preparation ? 3 : 2 : consumer ? 1 : 0;
@@ -40,6 +43,9 @@ export function directiveDaughterRelation(context: HpsgClauseContext): HpsgDaugh
   return {
     left: project,
     right: project,
+    // The native constructor retains at least two disjoint ordered origins,
+    // closed selected directives and no Dose/Method. Use this SAME term.
+    sourceTerm: () => intern(undefined, true, false, false),
     keys(term, left, emit) {
       const value = term as DirectiveTerm;
       if (value.origin) emit(value.origin);

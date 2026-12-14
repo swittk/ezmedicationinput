@@ -141,7 +141,7 @@ it("propagates an unknown late source arm instead of silently excluding it", () 
   const q = view();
   const original = q.query.compose;
   q.query.compose = (source, active, left, right, start, split, end) =>
-    active.key === "unknown" ? null : original(source, active, left, right, start, split, end);
+    !active || active.key === "unknown" ? null : original(source, active, left, right, start, split, end);
   expect(q.relation.rows(parent).unresolved).toBe(false);
   const arm = f.join(f.leaf(0, [0]), f.leaf(1, [0])).edges[0];
   arm.active = { key: "unknown" }; arm.mother = pair; pair.edges.push(arm);
@@ -292,7 +292,7 @@ it("adds distinct query arms to one original edge without replaying its pair pre
     operation: {},
     native: sign => ({sign}),
     classify: current => ({key: String(current.sign!.synsem.head.dose!.value)}),
-    compose: (_source, active, left) => ({key: active.key === "collapse" ? "result" : left.key}),
+    compose: (_source, active, left) => active ? {key: active.key === "collapse" ? "result" : left.key} : null,
     transfer: (_source, _active, left, right) => ({left, right}),
     project: (_source, _active, current) => current
   };
@@ -780,3 +780,49 @@ for (const width of [1, 2, 4, 8, 16, 32]) {
     expect(q.relation.stats.sourceProofNativeChoices).toBe(width);
   });
 }
+
+
+it("uses a sufficient current relation on the original edge with no primary interface", () => {
+  const f = fixture(), left = f.leaf(0, [2, 4]), right = f.leaf(1, [6, 8]);
+  const parent = f.join(left, right), edge = parent.edges[0], q = view();
+  parent.active = { key: "packed-cell" };
+  edge.active = undefined;
+  const compose = q.query.compose, transfer = q.query.transfer;
+  q.query.compose = (producer, active, left, right, start, split, end) => {
+    expect(active).toBeUndefined();
+    return compose(producer, active, left, right, start, split, end);
+  };
+  q.query.transfer = (producer, active, left, right, start, split, end) => {
+    expect(active).toBeUndefined();
+    return transfer(producer, active, left, right, start, split, end);
+  };
+  const domain = q.relation.rows(parent);
+  expect(domain.unresolved).toBe(false);
+  expect(domain.rows).toHaveLength(1);
+  expect(q.relation.stats.pairs).toBe(1);
+  expect(q.transfers()).toBe(0);
+  const proofs = f.proofs(parent);
+  expect(proofs).toHaveLength(4);
+  for (const proof of proofs) {
+    const current = q.relation.selected(domain.rows[0], proof) as Current;
+    expect(current.left!.sign).toBe(left.nativeChoices![proof.left!.leafChoice!]);
+    expect(current.right!.sign).toBe(right.nativeChoices![proof.right!.leafChoice!]);
+    expect(proof.edge).toBe(edge);
+  }
+  expect(q.transfers()).toBe(4);
+  expect(edge.active).toBeUndefined();
+});
+
+it("keeps a query requiring the absent primary interface unknown", () => {
+  const f = fixture(), parent = f.join(f.leaf(0, [2]), f.leaf(1, [4])), q = view();
+  parent.active = { key: "packed-cell" };
+  parent.edges[0].active = undefined;
+  const compose = q.query.compose;
+  q.query.compose = (source, active, left, right, start, split, end) =>
+    active ? compose(source, active, left, right, start, split, end) : null;
+  const domain = q.relation.rows(parent);
+  expect(domain.unresolved).toBe(true);
+  expect(domain.rows).toHaveLength(1);
+  expect(q.relation.selected(domain.rows[0], f.proofs(parent)[0])).toBeNull();
+  expect(q.transfers()).toBe(0);
+});

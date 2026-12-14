@@ -19046,8 +19046,8 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
 }
 /** A native marked application is owned by the explicit local seed and
  * therefore cannot masquerade as this factored constructed output. */
-export function isConstructedUtterance(active: HpsgActiveConstraint): boolean {
-  return (active as UtteranceConstraint).kind === "utterance";
+export function isConstructedUtterance(active: HpsgActiveConstraint | undefined): boolean {
+  return (active as UtteranceConstraint | undefined)?.kind === "utterance";
 }
 
 function joinedLiteralDoseRun(left: UtteranceConstraint, right: UtteranceConstraint): LiteralDoseRun | undefined {
@@ -20665,8 +20665,8 @@ export function utteranceCurrentQuery(
         return null;
       }
       if (producer !== independentActions) return null;
-      const source = active as IndependentActionConstraint;
-      if (source.kind !== "independent-actions" ||
+      const source = active as IndependentActionConstraint | undefined;
+      if (source?.kind !== "independent-actions" ||
           left.stage !== "independent-source" || right.stage !== "independent-source") return null;
       // The original V9 operation has nonempty, ordered, disjoint Action
       // daughters and at most one Site. Its native treatment step preserves
@@ -20693,7 +20693,7 @@ export function utteranceCurrentQuery(
         }
         return null;
       }
-      if (producer !== independentActions || (active as IndependentActionConstraint).kind !== "independent-actions" ||
+      if (producer !== independentActions || !active || (active as IndependentActionConstraint).kind !== "independent-actions" ||
           left.stage !== "independent-source" || right.stage !== "independent-source") return null;
       return {
         stage: "independent-source", source: active as IndependentActionConstraint,

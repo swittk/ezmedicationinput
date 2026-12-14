@@ -120,6 +120,8 @@ describe("actual native current Site owner query", () => {
     expect(query.transfer({}, a.source, a, b, 0, 1, 2)).toBeNull();
     expect(query.compose(receiver, a.source, ai, bi, 0, 1, 2)).toBeNull();
     expect(query.transfer(receiver, a.source, a, b, 0, 1, 2)).toBeNull();
+    expect(query.compose(production, undefined, ai, bi, 0, 1, 2)).toBeNull();
+    expect(query.transfer(production, undefined, a, b, 0, 1, 2)).toBeNull();
   });
 
   it("rejects the actual scalar Amount followed by either pending headless Site-owner reading", () => {

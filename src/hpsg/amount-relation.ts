@@ -48,6 +48,8 @@ export function amountDaughterRelation(): HpsgDaughterRelation {
   return {
     left: project,
     right: project,
+    // The certified Action source has no Dose slot.
+    sourceTerm: () => undefined,
     keys(term, _, emit) {
       emit(value(term));
       if (typeof term !== "number") emit(independent);

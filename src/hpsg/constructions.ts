@@ -1,3 +1,4 @@
+import type { IndependentActionSource } from "./unification";
 import { conditionAffixEnd } from "../condition-morphology";
 import { EvidenceHistory, evidenceHistory } from "./evidence-history";
 import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
@@ -601,7 +602,8 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
 
 /** Generic construction cannot discharge an unfinished Event head or nominal.
  * The same intrinsic obligation is available to staged daughter restriction. */
-export function generalEventOperandClosed(sign: HpsgSign): boolean {
+export function generalEventOperandClosed(sign: HpsgSign | IndependentActionSource): boolean {
+  if ("producing" in sign) return sign.nativeSign ? generalEventOperandClosed(sign.nativeSign) : true;
   return !sign.synsem.cont.eventSyntax || sign.synsem.cont.eventSyntax.kind === "phrase";
 }
 
@@ -734,6 +736,13 @@ export function constructionDaughterJoin(
     const pendingMarkerEnd = !predicate && !cont.condition && !cont.eventSyntax &&
       sign.synsem.head.dose?.clinicalQuantity?.representation !== "rate-quantity" && cont.coordinationMarker
       ? cont.coordinationMarker.sourceRange?.end ?? null : undefined;
+    return intern(traits, condition, indication, marked, adjustment, postfix, excludesPostfix, intrinsicCondition, unownedBoundary,
+      plainPredicateStart, indicationPredicate, pendingMarkerEnd);
+  }
+  function intern(traits: number, condition: number, indication: number, marked: boolean,
+    adjustment: boolean, postfix: boolean, excludesPostfix: boolean, intrinsicCondition: boolean,
+    unownedBoundary: boolean, plainPredicateStart: number | undefined, indicationPredicate: boolean,
+    pendingMarkerEnd: number | null | undefined): ConstructionOperand {
     const role = (traits << 9) | (indication << 2) | (marked ? 1 : 0) | (adjustment ? 2 : 0) |
       (postfix ? 32 : 0) | (excludesPostfix ? 64 : 0) |
       (intrinsicCondition ? 128 : 0) | (unownedBoundary ? 256 : 0);
@@ -759,8 +768,27 @@ export function constructionDaughterJoin(
     });
     return operand;
   }
+  function sourceTerm(value: object): ConstructionOperand {
+    const source = value as IndependentActionSource;
+    if (source.nativeSign) return project(source.nativeSign);
+    let traits = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["instruction-action"] |
+      SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["scope-target"];
+    if (source.site) traits |= SIGN_TRAIT_BITS.complement | SIGN_TRAIT_BITS.site;
+    if (source.incoming) traits |= SIGN_TRAIT_BITS["marked-action"];
+    if (source.traits.construction?.kind === "procedure-sequence" ||
+        source.coverage.length === source.span.end - source.span.start && source.tokens.length &&
+        source.firstToken.sourceStart <= source.firstAction.span.start &&
+        source.firstAction.span.end <= source.lastToken.sourceEnd)
+      traits |= SIGN_TRAIT_BITS.procedure;
+    if (source.traits.construction?.kind === "head-marker" && source.type !== "site-relative-clause")
+      traits |= SIGN_TRAIT_BITS.marked;
+    // Closed Actions have no Condition, indication, Dose binding, or incoming
+    // marker. Their actual lexical punctuation still constrains a later scope.
+    return intern(traits, traits, 0, false, false, false, false, false,
+      separated && nonlocalConditionTarget(source), undefined, false, undefined);
+  }
   return {
-    left: project, right: project,
+    left: project, right: project, sourceTerm,
     admits(a, b) {
       const left = a as ConstructionOperand, right = b as ConstructionOperand;
       // The rule can first coordinate a marked indication. At most

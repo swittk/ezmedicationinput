@@ -1,6 +1,7 @@
 import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
-import { EvidenceHistory, evidenceLength, evidenceAt, routeMembership, TimingEvidenceIndex } from "./evidence-history";
+import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMembership, TimingEvidenceIndex } from "./evidence-history";
+import { materialize, phaseArray, foldPhaseRow, joinedTokens, joinedCoverage, JoinedVector, JoinedCoverage, motherSources, type SourceVector } from "./source-history";
 import { weekdayListLabels } from "../instruction-action-locale-adapter";
 import { NativePortIndex, nativeDaughterPorts, observedOwners, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
 import { selectsWithholdingTime } from "./withholding-source";
@@ -17,19 +18,19 @@ import { onsetArgument, repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompan
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
-import { composeAdministrationTechnique } from "./administration-technique";
+import { composeAdministrationTechnique, composeIndependentActionTechnique, composeIndependentActionTechniquePayload, type IndependentActionTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
-import { requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { scopeDirectiveHead, selectedDirectiveEdge, selectedDirectiveCoordination, requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedGuardedSequence, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
+import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
-import { directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -50,7 +51,7 @@ import {
   HpsgDaughterRelation,
   HpsgInstructionRelation,
   HpsgMotherAcceptance,
-  HpsgMotherSource, HpsgMotherTraits,
+  HpsgMotherSource, HpsgMotherTraits, HpsgNativePayload, HpsgActiveConstraint,
   HpsgClinicalQuantityDimension,
   HpsgAdministrationTargetFeature,
   HpsgMethodFeature,
@@ -70,9 +71,10 @@ import {
   HpsgScopedAdministrationFeature,
   HpsgSynsem
 } from "./signature";
-import { combineSignFeatureStructures } from "./feature-structure";
+import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
 import { refineSelectedAction, selectedCalendarArgument } from "./action-binding";
 import { selectHpsgConstruction } from "./constructions";
+import type { IndependentActionConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
 import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
 
@@ -7192,6 +7194,33 @@ export function selectedPositionCadence(
   return schedule;
 }
 
+function constructUnifiedContent(value: HpsgSynsem["cont"]): HpsgSynsem["cont"] {
+  const { clauseKind, administrationTechnique, regimenAdjustment, condition, clinicalAdjunct,
+    scopedAdministrations, scopeClosed, coordinationMarker } = value;
+  return { clauseKind, administrationTechnique, regimenAdjustment, condition, clinicalAdjunct,
+    scopedAdministrations, scopeClosed, coordinationMarker };
+}
+
+/** The original default valence record. Every value is an actual selected
+ * native value; source materialization uses this same constructor. */
+function constructUnifiedValence(value: HpsgSynsem["valence"]): HpsgSynsem["valence"] {
+  const { site, prn, temporal, instructionActions, instructionDirectives, instructionCoordinations,
+    instructionAmounts, instructionReferences, instructionCondition,
+    instructionConditionAntecedents, instructionWithholding } = value;
+  const result: HpsgSynsem["valence"] = {
+    site, prn, temporal, instructionActions, instructionDirectives, instructionCoordinations,
+    instructionAmounts, instructionReferences, instructionCondition,
+    instructionConditionAntecedents, instructionWithholding
+  };
+  if (value.instructionSupports !== undefined) result.instructionSupports = value.instructionSupports;
+  if (value.instructionManners !== undefined) result.instructionManners = value.instructionManners;
+  if (value.relativeInterval !== undefined) result.relativeInterval = value.relativeInterval;
+  result.opaqueInstruction = value.opaqueInstruction;
+  result.instructions = value.instructions;
+  result.patientInstruction = value.patientInstruction;
+  return result;
+}
+
 function buildUnifiedSynsem(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -7273,19 +7302,14 @@ function buildUnifiedSynsem(
       right.valence.patientInstruction === patientInstruction) {
     valence = right.valence;
   } else {
-    valence = {
+    valence = constructUnifiedValence({
       site, prn, temporal, instructionActions, instructionDirectives, instructionCoordinations,
       instructionAmounts, instructionReferences, instructionCondition,
-      instructionConditionAntecedents, instructionWithholding
-    };
-    if (instructionSupports !== undefined) valence.instructionSupports = instructionSupports;
-    if (instructionManners !== undefined) valence.instructionManners = instructionManners;
-    if (relativeInterval !== undefined) valence.relativeInterval = relativeInterval;
-    valence.opaqueInstruction = opaqueInstruction;
-    valence.instructions = instructions;
-    valence.patientInstruction = patientInstruction;
+      instructionConditionAntecedents, instructionWithholding, instructionSupports,
+      instructionManners, relativeInterval, opaqueInstruction, instructions, patientInstruction
+    });
   }
-  const content: HpsgSynsem["cont"] = {
+  const content = constructUnifiedContent({
     clauseKind: left.cont.clauseKind ?? right.cont.clauseKind,
     administrationTechnique: left.cont.administrationTechnique ?? right.cont.administrationTechnique,
     regimenAdjustment: adjunct?.regimenAdjustment,
@@ -7298,7 +7322,7 @@ function buildUnifiedSynsem(
     ),
     scopeClosed: left.cont.scopeClosed || right.cont.scopeClosed ? true : undefined,
     coordinationMarker: adjunct?.coordinationMarker
-  };
+  });
   if (left.cont.instructionRelations?.length || right.cont.instructionRelations?.length ||
       left.cont.instructionRelationMarkers?.length || right.cont.instructionRelationMarkers?.length) {
     Object.assign(content, mergeInstructionRelationContent(left, right));
@@ -8117,9 +8141,10 @@ function resultComplement(sign: HpsgSign): boolean {
 /** The adjunct equations read membership in three token sets. Different
  * proof counts and interleavings of the same ownership are not different
  * timing arguments. The winning edge retains the original proof order. */
-function adjacentEvidence(sign: HpsgSign, left: boolean, index: TimingEvidenceIndex) {
-  const { when, clock, bridge } = index.read(sign);
-  const result = !left && resultComplement(sign);
+function adjacentEvidence(sign: HpsgSign | IndependentActionSource, left: boolean, index: TimingEvidenceIndex) {
+  const native = "producing" in sign;
+  const { when, clock, bridge } = index.read(native ? sign.history : sign);
+  const result = !left && (native ? !!sign.nativeSign && resultComplement(sign.nativeSign) : resultComplement(sign));
   return when || clock || bridge ? [result, when?.id, clock?.id, bridge?.id] : result;
 }
 
@@ -9204,7 +9229,9 @@ function nativeConsumedTokenCount(
 }
 
 /** Whole-clause and open maximum daughters have their own construction owner. */
-export function generalConstructionDaughter(sign: HpsgSign): boolean {
+export function generalConstructionDaughter(sign: HpsgSign | IndependentActionSource): boolean {
+  if ("producing" in sign) return sign.nativeSign ? generalConstructionDaughter(sign.nativeSign)
+    : sign.type !== "utterance-adjunct-phrase";
   return !sign.synsem.cont.utterance && sign.type !== "utterance-adjunct-phrase" &&
     !sign.synsem.valence.maximumBound;
 }
@@ -9347,7 +9374,18 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
 
 /** A command takes an utterance boundary unless it is a closed
  * warning list on the right or a completed effect on the left. */
-export function commandRole(daughter: HpsgSign, before: boolean): BoundaryRole {
+const nativeCommandRows = new WeakMap<object, number>();
+export function commandRole(daughter: HpsgSign | IndependentActionSource, before: boolean): BoundaryRole {
+  if ("producing" in daughter) {
+    if (daughter.nativeSign) return commandRole(daughter.nativeSign, before);
+    // The same independentCommand predicate on this certified source:
+    // all Actions are positive and local, with no withholding target or
+    // Schedule. Only its existing withhold-administration branch can fire.
+    // Zero is a continuing row; false would incorrectly absorb later heads.
+    const command = foldPhaseRow(daughter.actions, nativeCommandRows, (prior = 0, action) =>
+      prior || Number(action.predicate.semanticClass === "withhold-administration"));
+    return command ? BoundaryRole.Command : BoundaryRole.Open;
+  }
   if (!independentCommand(daughter, before)) return BoundaryRole.Open;
   return !before && explicitWarningList(daughter) ? BoundaryRole.WarningList : BoundaryRole.Command;
 }
@@ -10135,6 +10173,9 @@ function overtSequenceBetween(s: HpsgSynsem, start: number, end: number): boolea
  * still use the exact two-sided constraint with the original signs. */
 export function measuredIndicationRelation(tokens: HpsgSign["tokens"]): HpsgDaughterRelation {
   return {
+    // Neither measuredCourseEnd nor indicatedAdministrationStart exists
+    // on a certified source with no Dose, Method or PRN.
+    sourceTerm: () => undefined,
     left(sign) {
       if (sign.type === "prn-sign" || sign.type === "medication-guard-phrase") return;
       const amount = measuredCourseEnd(sign.synsem), last = tokens[sign.span.end - 1];
@@ -12678,23 +12719,244 @@ function materializeCombinedSign(
     tokenIndices: unresolvedSourceTokenIndices(left, right, finalized.unresolvedSource) });
   evidence.push({ rule, tokenIndices });
   const history = new EvidenceHistory(left, right, evidence);
-  return history.attach({
-    type: selectedConstruction.motherType,
-    span: {
-      start: Math.min(left.span.start, right.span.start),
-      end: Math.max(left.span.end, right.span.end)
-    },
-    tokens: left.tokens.concat(right.tokens),
+  return materializeSelectedSign(selectedConstruction.motherType, {
+    start: Math.min(left.span.start, right.span.start),
+    end: Math.max(left.span.end, right.span.end)
+  }, left.tokens.concat(right.tokens), synsem, fs, history, score, traits,
+  tokenIndices, source?.selectedScheduleDaughters);
+}
+
+/** The native result shell also publishes a selected source without
+ * materializing any intermediate daughter arrays. Its inputs retain the
+ * original construction, typed graph, evidence and source identities. */
+function materializeSelectedSign(
+  type: HpsgSign["type"], span: HpsgSign["span"],
+  tokens: SourceVector<HpsgSign["tokens"][number]>, synsem: HpsgSynsem,
+  fs: HpsgSign["fs"], history: EvidenceHistory, score: number, traits: HpsgMotherTraits,
+  coverage: SourceVector<number>, selectedScheduleDaughters?: HpsgSign["selectedScheduleDaughters"]
+): HpsgSign {
+  const sign = history.attach({
+    type,
+    span,
+    tokens: materialize(tokens),
     synsem,
     fs,
     construction: traits.construction,
-    consumedTokenIndices: tokenIndices,
-    selectedScheduleDaughters: source?.selectedScheduleDaughters,
+    consumedTokenIndices: materialize(coverage),
+    selectedScheduleDaughters,
     siteTokenIndices: traits.siteTokenIndices,
     warnings: traits.warnings,
     get evidence() { return history.read(); },
     score
   });
+  if (tokens instanceof JoinedVector && coverage instanceof JoinedCoverage)
+    motherSources.set(sign, { tokens, coverage });
+  return sign;
+}
+
+type IndependentDirective = NonNullable<HpsgSynsem["valence"]["instructionDirectives"]>[number];
+type IndependentCoordination = NonNullable<HpsgSynsem["valence"]["instructionCoordinations"]>[number];
+type IndependentInstruction = NonNullable<HpsgSynsem["valence"]["instructions"]>[number];
+
+/** Native-owned closed payload. No field is exposed as an array-shaped Sign.
+ * The original selected proof keeps its typed graph and evidence separately
+ * from the ordinary dense arrays requested at publication. */
+export interface IndependentActionSource {
+  readonly producing: HpsgActiveConstraint;
+  readonly nativeSign?: HpsgSign;
+  readonly type: HpsgSign["type"];
+  readonly span: HpsgSign["span"];
+  readonly tokens: SourceVector<HpsgSign["tokens"][number]>;
+  readonly firstToken: HpsgSign["tokens"][number];
+  readonly lastToken: HpsgSign["tokens"][number];
+  readonly coverage: number[] | JoinedCoverage;
+  readonly fs: HpsgSign["fs"];
+  readonly history: ReturnType<typeof evidenceHistory>;
+  readonly score: number;
+  readonly traits: HpsgMotherTraits;
+  readonly selection?: SelectedConstruction;
+  readonly head: HpsgSynsem["head"];
+  readonly clause: HpsgSynsem["cont"]["clauseKind"];
+  readonly actions: SourceVector<AdviceFrame>;
+  readonly instructions: SourceVector<IndependentInstruction>;
+  readonly events: SourceVector<HpsgEventSelection>;
+  readonly directives: SourceVector<IndependentDirective>;
+  readonly coordinations: SourceVector<IndependentCoordination>;
+  readonly firstAction: AdviceFrame;
+  readonly lastAction: AdviceFrame;
+  readonly firstDirective: IndependentDirective;
+  readonly lastDirective: IndependentDirective;
+  readonly incoming: HpsgSynsem["cont"]["coordinationMarker"];
+  readonly terminal: HpsgSynsem["cont"]["instructionRelationMarkers"];
+  readonly site: HpsgSiteFeature | undefined;
+  readonly siteIndices: SourceVector<number> | undefined;
+  readonly technique: IndependentActionTechnique;
+  readonly path: HpsgSynsem["cont"]["administrationTechnique"];
+  readonly selected?: () => HpsgSynsem;
+  sign?: HpsgSign;
+}
+
+function independentSourceArray<T>(source: SourceVector<T>): T[] {
+  return source instanceof JoinedVector ? phaseArray(source) : source;
+}
+
+/** appendUnique's exact first-occurrence order, observed only at the
+ * requested native result. No retained prefix array is forced. */
+function selectedSourceIndices(source: SourceVector<number> | undefined): number[] | undefined {
+  if (!source?.length) return undefined;
+  const values = materialize(source), seen = new Set<number>();
+  let result: number[] | undefined;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    // Native indices are integers. Keeping NaN distinct also retains the
+    // original strict-equality rule if this helper receives arbitrary input.
+    if (value === value && seen.has(value)) {
+      result ??= values.slice(0, i);
+      continue;
+    }
+    if (value === value) seen.add(value);
+    if (result) result.push(value);
+  }
+  return result ?? values;
+}
+
+function independentSourceSynsem(source: IndependentActionSource): HpsgSynsem {
+  const actions = source.actions instanceof JoinedVector
+    ? materializeOrderedActionSource(source.actions) : source.actions;
+  const directives = independentSourceArray(source.directives);
+  const links = independentSourceArray(source.coordinations);
+  const coordinations: IndependentCoordination[] = new Array(links.length);
+  for (let i = 0; i < links.length; i++)
+    coordinations[i] = selectedDirectiveEdge(links[i], directives[i].frame, directives[i + 1].frame);
+  const valence = constructUnifiedValence({
+    site: scopeSelectedSite(source.site, actions, undefined, undefined),
+    instructionActions: actions,
+    instructionDirectives: directives,
+    instructionCoordinations: coordinations,
+    instructions: independentSourceArray(source.instructions)
+  });
+  const cont = constructUnifiedContent({ clauseKind: source.clause, administrationTechnique: source.path });
+  cont.eventSelections = independentSourceArray(source.events);
+  const synsem = { head: source.head, valence, cont, nonlocal: EMPTY_UNIFIED_NONLOCAL };
+  return source.terminal?.length
+    ? withSelectedInstructionRelations(synsem, [], source.terminal.slice()) : synsem;
+}
+
+/** Native source operation for the existing independent Action declaration.
+ * Readiness of the complete declared family and its registered-rule wrapper
+ * is qualified before the original plan binds this factory. An absent source
+ * certificate is not a negative grammatical fact or permission to drop it. */
+export function independentActionPayload(_context: HpsgUnificationContext,
+  classify: (sign: HpsgSign) => IndependentActionConstraint | undefined
+): Omit<HpsgNativePayload<IndependentActionSource>, "compose"> & {
+  compose(producing: HpsgActiveConstraint, left: IndependentActionSource, right: IndependentActionSource,
+    start: number, split: number, end: number): IndependentActionSource;
+} {
+  return {
+    native(sign) {
+      const producing = classify(sign);
+      if (!producing) return;
+      const { valence, cont } = sign.synsem;
+      const actions = valence.instructionActions!, events = cont.eventSelections!;
+      const instructions = valence.instructions!, directives = valence.instructionDirectives!;
+      // Original native publication has already installed each exact Event
+      // and uncoded local row on its current Action. The native source proof
+      // covers measured Activity too; no second binder or readiness filter
+      // may narrow the declaration before these records enter the same graph.
+      const n = actions.length;
+      const originalLinks = (valence.instructionCoordinations ?? []) as IndependentCoordination[];
+      let coordinations = originalLinks;
+      for (let i = 0; i < originalLinks.length; i++) {
+        const link = originalLinks[i], left = directives[i].frame, right = directives[i + 1].frame;
+        if (link.left === left && link.right === right) continue;
+        if (coordinations === originalLinks) coordinations = originalLinks.slice();
+        coordinations[i] = selectedDirectiveEdge(link, left, right);
+      }
+      return {
+        producing, nativeSign: sign, sign, type: sign.type, span: sign.span,
+        tokens: sign.tokens, firstToken: sign.tokens[0], lastToken: sign.tokens[sign.tokens.length - 1],
+        coverage: sign.consumedTokenIndices, fs: sign.fs,
+        history: evidenceHistory(sign), score: sign.score,
+        traits: { construction: sign.construction, siteTokenIndices: sign.siteTokenIndices, warnings: sign.warnings },
+        head: sign.synsem.head, clause: cont.clauseKind, actions, instructions,
+        events: events as HpsgEventSelection[], directives: directives as IndependentDirective[],
+        coordinations,
+        firstAction: actions[0], lastAction: actions[n - 1],
+        firstDirective: directives[0], lastDirective: directives[n - 1],
+        incoming: cont.coordinationMarker, terminal: cont.instructionRelationMarkers,
+        site: valence.site, siteIndices: sign.siteTokenIndices, technique: producing.technique,
+        path: cont.administrationTechnique
+      };
+    },
+    compose(producing, left, right, start, split, end) {
+      if (left.span.start !== start || left.span.end !== split || right.span.start !== split || right.span.end !== end)
+        throw new TypeError("Native Action payload requires the original adjacent source support");
+      const marker = right.incoming;
+      if (left.incoming || left.terminal?.length || !marker?.sourceRange || marker.implicit ||
+          marker.coordination !== "conjunction")
+        throw new TypeError("Native Action payload requires its certified selected conjunction");
+      // A constructed result has consumed its incoming marker, so the right
+      // input remains an actual native marked source. The first operation
+      // selects the original registered construction on actual native Signs;
+      // subsequent left extensions retain that same declared construction.
+      const selection = left.selection ?? (left.nativeSign && right.nativeSign
+        ? selectHpsgConstruction(left.nativeSign, right.nativeSign) : undefined);
+      if (!selection || selection.construction.operation !== "coordinate-actions")
+        throw new TypeError("Native Action payload is missing its original selected construction");
+      const boundary = selectedDirectiveCoordination(left.lastDirective.frame, right.firstDirective.frame,
+        marker.coordination, marker.sourceRange, marker.implicit);
+      const tokens = joinedTokens(left.tokens, right.tokens);
+      const coverage = joinedCoverage(left.coverage, right.coverage);
+      const history = EvidenceHistory.withRule(left.history, right.history, "hpsg.phrase.unify-adjacent", coverage);
+      const head = scopeDirectiveHead(left.head);
+      const path = composeIndependentActionTechniquePayload(left.technique, right.technique,
+        left.lastAction, right.firstAction, left.path, right.path);
+      const technique = composeIndependentActionTechnique(left.technique, right.technique,
+        left.actions.length, right.actions.length);
+      const traits: HpsgMotherTraits = {
+        construction: {
+          kind: selection.construction.kind, operation: selection.construction.operation,
+          headSide: selection.construction.headSide, leftType: left.type, rightType: right.type
+        },
+        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+      };
+      let source: IndependentActionSource;
+      const selected = deferSelectedSynsem(() => independentSourceSynsem(source));
+      const fs = combineSignFeatureStructures(left.fs, right.fs, selection.motherType,
+        selection.construction.headSide, selected);
+      if (!fs) throw new TypeError("Certified native Action source did not unify its original typed graph");
+      source = {
+        producing, type: selection.motherType, span: { start, end }, tokens, coverage,
+        firstToken: left.firstToken, lastToken: right.lastToken,
+        fs, history, score: left.score + right.score + 1, traits, selection, head,
+        clause: left.clause ?? right.clause,
+        actions: joinOrderedActionSources(left.actions, right.actions),
+        instructions: new JoinedVector(left.instructions, right.instructions),
+        events: new JoinedVector(left.events, right.events),
+        directives: new JoinedVector(left.directives, right.directives),
+        coordinations: new JoinedVector(left.coordinations, new JoinedVector([boundary], right.coordinations)),
+        firstAction: left.firstAction, lastAction: right.lastAction,
+        firstDirective: left.firstDirective, lastDirective: right.lastDirective,
+        incoming: undefined, terminal: right.terminal,
+        site: left.site ?? right.site,
+        siteIndices: left.siteIndices?.length && right.siteIndices?.length
+          ? new JoinedVector(left.siteIndices, right.siteIndices) : left.siteIndices?.length ? left.siteIndices : right.siteIndices,
+        technique, path, selected
+      };
+      return source;
+    },
+    materialize(source) {
+      if (source.sign) return source.sign;
+      const synsem = source.selected!();
+      const traits = { ...source.traits, siteTokenIndices: selectedSourceIndices(source.siteIndices) };
+      const sign = materializeSelectedSign(source.type, source.span, source.tokens, synsem,
+        source.fs, source.history as EvidenceHistory, source.score, traits, source.coverage);
+      const original = motherSources.get(sign);
+      if (!original) throw new TypeError("Constructed native Action Sign lost its original source record");
+      original.nativePayload = source;
+      return source.sign = sign;
+    }
+  };
 }
 
 /** A procedure Method cannot be promoted by selectedMethodScopePair

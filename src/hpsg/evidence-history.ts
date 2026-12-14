@@ -300,12 +300,12 @@ export class ArgumentEvidenceIndex extends ProofIndex<Observation> {
       ordered: a.ordered || b.ordered, args: this.concat(a.args, b.args) };
   }
 
-  argumentsOf(sign: HpsgSign): number {
-    return this.summarize(histories.get(sign)?.proof ?? sign.evidence).args?.id ?? 0;
+  argumentsOf(sign: HpsgSign | EvidenceSource): number {
+    return this.summarize("proof" in sign ? sign.proof : histories.get(sign)?.proof ?? sign.evidence).args?.id ?? 0;
   }
 
-  read(sign: HpsgSign) {
-    const value = this.summarize(histories.get(sign)?.proof ?? sign.evidence);
+  read(sign: HpsgSign | EvidenceSource) {
+    const value = this.summarize("proof" in sign ? sign.proof : histories.get(sign)?.proof ?? sign.evidence);
     return [value.args?.id, value.ordered, value.first?.rule === "hpsg.lex.action.resultComplement",
       value.first?.lexicalCategory === "workflow", value.second?.lexicalCategory === "connector"];
   }
@@ -401,8 +401,8 @@ export class TimingEvidenceIndex extends ProofTokenIndex<TimingOwnership> {
       bridge: this.union(a.bridge, b.bridge) };
   }
 
-  read(sign: HpsgSign): TimingOwnership {
-    const root = source(sign).active;
+  read(sign: HpsgSign | EvidenceSource): TimingOwnership {
+    const root = ("proof" in sign ? sign : source(sign)).active;
     return root ? this.summarize(root) : empty;
   }
 }

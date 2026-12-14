@@ -1,5 +1,6 @@
 import type { HpsgUtterance, HpsgUtteranceMember, HpsgUtteranceLink } from "./utterance-model";
 import type { HpsgSign } from "./signature";
+import type { IndependentActionSource } from "./unification";
 
 // Keep source order on the same binary support as the proof. Reading
 // a root must not force the arrays of every intermediate prefix.
@@ -44,6 +45,30 @@ interface SequenceExtension {
 export const phaseSequences = new WeakMap<HpsgUtterance, SequenceExtension>();
 export type PhaseList<T> = JoinedVector<T> | readonly T[];
 
+/** Read actual retained items without forcing a vector or any of its prefixes. */
+export class SourceCursor<T> {
+  private readonly pending: PhaseList<T>[];
+  private leaf?: readonly T[];
+  private index = 0;
+
+  constructor(source: PhaseList<T>) { this.pending = [source]; }
+
+  next(): T | undefined {
+    for (;;) {
+      if (this.leaf && this.index < this.leaf.length) return this.leaf[this.index++];
+      const node = this.pending.pop();
+      if (!node) return;
+      if (node instanceof JoinedVector && !node.values) {
+        this.pending.push(node.right, node.left);
+        this.leaf = undefined;
+      } else {
+        this.leaf = node instanceof JoinedVector ? node.values! : node;
+        this.index = 0;
+      }
+    }
+  }
+}
+
 // Phase vectors append one member or edge. Their materialized arrays
 // can share the same immutable prefix even when a local adjunct changes
 // the last item. Never infer this relationship from a digest or length.
@@ -65,19 +90,43 @@ export function foldPhaseRow<T, R extends object | number | false>(
   const known = rows.get(input);
   if (known !== undefined) return known;
   if (input instanceof JoinedVector) {
-    const prior = rows.get(input.left) ??
-      (!Array.isArray(input.left) && input.left.values ? rows.get(input.left.values) : undefined);
-    if (prior !== undefined) {
-      let result = prior;
-      for (const item of materialize(input.right)) {
-        if (result === false) break;
-        result = append(result, item);
+    // Only a left prefix shares this fold's initial state. A cached row for
+    // a right subtree cannot replace appending its items after that prefix.
+    const pending: JoinedVector<T>[] = [];
+    let prefix: SourceVector<T> = input;
+    let row: R | undefined;
+    for (;;) {
+      row = rows.get(prefix) ??
+        (!Array.isArray(prefix) && prefix.values ? rows.get(prefix.values) : undefined);
+      if (row !== undefined || Array.isArray(prefix)) break;
+      pending.push(prefix);
+      prefix = prefix.left;
+    }
+    const work: SourceVector<T>[] = row === undefined ? [prefix] : [];
+    for (;;) {
+      while (row !== false && work.length) {
+        const source = work.pop()!;
+        if (!Array.isArray(source) && !source.values) {
+          work.push(source.right, source.left);
+          continue;
+        }
+        const values = Array.isArray(source) ? source : source.values!;
+        for (const item of values) {
+          if (row === false) break;
+          row = append(row, item);
+        }
       }
-      rows.set(input, result);
-      return result;
+      if (row !== undefined) {
+        rows.set(prefix, row);
+        if (!Array.isArray(prefix) && prefix.values) rows.set(prefix.values, row);
+      }
+      if (!pending.length) return row;
+      const parent = pending.pop()!;
+      prefix = parent;
+      if (row !== false) work.push(parent.right);
     }
   }
-  const list = input instanceof JoinedVector ? phaseArray(input) : input;
+  const list = input;
   let row: R | undefined;
   let prefix = phasePrefixes.get(list);
   let pending: SourceVector<unknown>[] | undefined;
@@ -157,7 +206,19 @@ function sourcePairs<T extends object, U>(join: (left: T, right: T) => U) {
 export const joinedTokens = sourcePairs<SourceVector<SourceToken>, JoinedVector<SourceToken>>(
   (left, right) => new JoinedVector(left, right));
 export const joinedCoverage = sourcePairs<Coverage, JoinedCoverage>((left, right) => new JoinedCoverage(left, right));
-export const motherSources = new WeakMap<HpsgSign, { tokens: JoinedVector<SourceToken>; coverage: JoinedCoverage }>();
+export const motherSources = new WeakMap<HpsgSign, {
+  tokens: JoinedVector<SourceToken>; coverage: JoinedCoverage;
+  /** The one actual native source whose requested Sign this record owns. */
+  nativePayload?: IndependentActionSource;
+}>();
+
+/** Materializing one native source must not create a second table witness.
+ * Ordinary/native leaf Signs retain their identity. The already-existing
+ * source record binds a constructed payload to its one eventual actual Sign. */
+export function nativeSourceIdentity(value: HpsgSign | IndependentActionSource): HpsgSign | IndependentActionSource {
+  const sign = "synsem" in value ? value : value.nativeSign;
+  return sign ? motherSources.get(sign)?.nativePayload ?? sign : value;
+}
 
 
 // Ordinary leaf signs already store both arrays. For an utterance

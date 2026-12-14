@@ -956,6 +956,17 @@ function retainsDirectiveOwners(
   return true;
 }
 
+/** Original directive head constructor, shared by its dense and source inputs. */
+export function scopeDirectiveHead(head: HpsgSynsem["head"],
+  selected?: ReadonlyMap<AdviceFrame, AdviceFrame>, localDirectiveHead = false, negativeMethod = false
+): HpsgSynsem["head"] {
+  return Object.assign({}, head, {
+    method: localDirectiveHead ? undefined : negativeMethod ? Object.assign({}, head.method!, { headClass: "procedure" as const, doseReference: undefined }) : head.method,
+    dose: selected ? scopeDirectiveDose(selected, head.dose) : head.dose,
+    route: localDirectiveHead ? undefined : negativeMethod && head.route ? Object.assign({}, head.route, { attachmentClass: "procedure" as const }) : head.route
+  });
+}
+
 function scopeDirectiveSynsem(
   synsem: HpsgSynsem,
   keepCoordinations: boolean,
@@ -1080,11 +1091,7 @@ function scopeDirectiveSynsem(
         : Object.assign({}, row, { frames });
     }
   }
-  const head = Object.assign({}, synsem.head, {
-    method: localDirectiveHead ? undefined : negativeMethod ? Object.assign({}, synsem.head.method!, { headClass: "procedure" as const, doseReference: undefined }) : synsem.head.method,
-    dose: selected ? scopeDirectiveDose(selected, synsem.head.dose) : synsem.head.dose,
-    route: localDirectiveHead ? undefined : negativeMethod && synsem.head.route ? Object.assign({}, synsem.head.route, { attachmentClass: "procedure" as const }) : synsem.head.route
-  });
+  const head = scopeDirectiveHead(synsem.head, selected, localDirectiveHead, negativeMethod);
   const valence = Object.assign({}, synsem.valence, {
     instructionActions: actions,
     instructionCoordinations: keepCoordinations ? coordinations : undefined,
@@ -1337,6 +1344,21 @@ export function hasWithoutComplement(directives: readonly HpsgInstructionDirecti
   return false;
 }
 
+/** The original selected boundary link, before endpoint publication. */
+export function selectedDirectiveCoordination(left: AdviceFrame, right: AdviceFrame,
+  coordination: HpsgInstructionCoordination["coordination"],
+  sourceRange: HpsgInstructionCoordination["sourceRange"], implicit?: boolean
+): HpsgInstructionCoordination {
+  return implicit ? { left, right, coordination, sourceRange, implicit: true }
+    : { left, right, coordination, sourceRange };
+}
+
+/** Retain the original link data while publishing its actual directive endpoints. */
+export function selectedDirectiveEdge(edge: HpsgInstructionCoordination,
+  left: AdviceFrame, right: AdviceFrame): HpsgInstructionCoordination {
+  return Object.assign({}, edge, { left, right });
+}
+
 /** Disjoint daughters already give both boundary orders. For a merged
  * row with overlapping or repeated heads, keep the first fact at each
  * boundary independently. Sorting only those witnesses preserves the
@@ -1384,7 +1406,7 @@ function directiveEdges(
       }
       after = startAt(lo);
     }
-    if (after) edges[i] = Object.assign({}, edge, { left: before.frame, right: after.frame });
+    if (after) edges[i] = selectedDirectiveEdge(edge, before.frame, after.frame);
   }
   return edges;
 }
@@ -1466,9 +1488,7 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
         }
       }
       if (before && after) coordinations = mergeInstructionCoordinations(coordinations, [
-        marker.implicit
-          ? { left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range, implicit: true as const }
-          : { left: before.frame, right: after.frame, coordination: marker.coordination, sourceRange: range }
+        selectedDirectiveCoordination(before.frame, after.frame, marker.coordination, range, marker.implicit)
       ]);
     }
   }

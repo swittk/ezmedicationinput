@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { orderedActionMembers, orderedOriginPosition, methodOwnerPosition,
   joinOrderedActionSources, materializeOrderedActionSource, hasOrderedActionOrigins,
   preserveSelectedActionOrigin, selectActionArguments } from "../src/hpsg/action-binding";
-import { JoinedVector, type SourceVector } from "../src/hpsg/source-history";
+import { JoinedVector, foldPhaseRow, phasePrefixes, type SourceVector } from "../src/hpsg/source-history";
 import { selectedActionScope } from "../src/hpsg/action-scope";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 
@@ -106,4 +106,93 @@ it.each([2, 4, 8, 16])("materializes only the requested %s-Action source while k
   expect(extension.values).toBeUndefined();
   expect(materializeOrderedActionSource(extension)[count]).toBe(next);
   expect(flat).toHaveLength(count);
+});
+
+
+it.each([2, 4, 8, 16])("folds %s original Action owners without materializing joined source arrays", count => {
+  const actions: AdviceFrame[] = [];
+  for (let i = 0; i < count + 2; i++) actions.push(sourceAction(i * 20));
+  const joins: JoinedVector<AdviceFrame>[] = [];
+  let source: SourceVector<AdviceFrame> = [actions[0]];
+  for (let i = 1; i < count; i++) {
+    const joined = joinOrderedActionSources(source, [actions[i]]);
+    joins.push(joined);
+    source = joined;
+  }
+  interface Row { owners: AdviceFrame[] }
+  const rows = new WeakMap<object, Row>();
+  const visited: AdviceFrame[] = [];
+  const append = (row: Row | undefined, item: AdviceFrame): Row => {
+    visited.push(item);
+    return { owners: (row?.owners ?? []).concat(item) };
+  };
+  const root = joins[joins.length - 1];
+  const result = foldPhaseRow(root, rows, append)!;
+  expect(result.owners).toHaveLength(count);
+  for (let i = 0; i < count; i++) expect(result.owners[i]).toBe(actions[i]);
+  expect(visited).toEqual(actions.slice(0, count));
+  visited.length = 0;
+  for (let i = 0; i < joins.length; i++) {
+    const prefix = foldPhaseRow(joins[i], rows, append)!;
+    expect(prefix.owners).toHaveLength(i + 2);
+    for (let j = 0; j < prefix.owners.length; j++) expect(prefix.owners[j]).toBe(actions[j]);
+  }
+  expect(visited).toHaveLength(0);
+  // A right subtree's independent row starts from a different fold state.
+  const right = new JoinedVector([actions[count]], [actions[count + 1]]);
+  expect(foldPhaseRow(right, rows, append)!.owners).toEqual(actions.slice(count));
+  visited.length = 0;
+  const extension = new JoinedVector(root, right);
+  const extended = foldPhaseRow(extension, rows, append)!;
+  expect(extended.owners).toEqual(actions);
+  expect(visited).toEqual(actions.slice(count));
+  for (const joined of joins.concat(right, extension)) expect(joined.values).toBeUndefined();
+});
+
+it("preserves zero, empty and failed phase folds without reading later owners", () => {
+  const rows = new WeakMap<object, number | false>();
+  const visited: number[] = [];
+  const append = (row: number | false | undefined, item: number): number | false => {
+    visited.push(item);
+    return item < 0 ? false : (row === false ? 0 : row ?? 0) + item;
+  };
+  const empty = new JoinedVector<number>([], []);
+  expect(foldPhaseRow(empty, rows, append)).toBeUndefined();
+  expect(rows.has(empty)).toBe(false);
+  const zero = [0];
+  expect(foldPhaseRow(zero, rows, append)).toBe(0);
+  visited.length = 0;
+  const right = new JoinedVector([1], [-1, 99]);
+  const root = new JoinedVector(zero, right);
+  expect(foldPhaseRow(root, rows, append)).toBe(false);
+  expect(visited).toEqual([1, -1]);
+  visited.length = 0;
+  const extension = new JoinedVector(root, [100]);
+  expect(foldPhaseRow(extension, rows, append)).toBe(false);
+  expect(visited).toHaveLength(0);
+  for (const source of [empty, right, root, extension]) expect(source.values).toBeUndefined();
+});
+
+it("reuses certified array prefixes while keeping independent observation namespaces", () => {
+  const first = sourceAction(0), second = sourceAction(20), oldTail = sourceAction(40), newTail = sourceAction(60);
+  const prefix = new JoinedVector([first], [second]);
+  const root = new JoinedVector(prefix, [oldTail]);
+  interface Row { owners: AdviceFrame[] }
+  const rows = new WeakMap<object, Row>();
+  const visited: AdviceFrame[] = [];
+  const append = (row: Row | undefined, item: AdviceFrame): Row => {
+    visited.push(item);
+    return { owners: (row?.owners ?? []).concat(item) };
+  };
+  expect(foldPhaseRow(root, rows, append)!.owners).toEqual([first, second, oldTail]);
+  const revised = [first, second, newTail];
+  phasePrefixes.set(revised, prefix);
+  visited.length = 0;
+  expect(foldPhaseRow(revised, rows, append)!.owners).toEqual(revised);
+  expect(visited).toEqual([newTail]);
+  visited.length = 0;
+  expect(foldPhaseRow(root, new WeakMap<object, Row>(), append)!.owners).toEqual([first, second, oldTail]);
+  expect(visited).toEqual([first, second, oldTail]);
+  expect(prefix.values).toBeUndefined();
+  expect(root.values).toBeUndefined();
 });

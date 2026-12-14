@@ -1,6 +1,6 @@
 import type { TextRange } from "../types";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
-import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
+import type { HpsgActiveConstraint, HpsgNativePayload, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgRestrictedProduction, HpsgMotherAcceptance, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgPhraseRule, HpsgDaughterKeyValue, HpsgDaughterRelation, HpsgDaughterValueKey, HpsgPhraseDaughterKeys, HpsgSign } from "./signature";
 
 type Term = object | number;
 const negativeZero: object = {};
@@ -25,12 +25,12 @@ class TermMap<T> {
   }
 }
 
-type PortAxes = readonly [WeakMap<HpsgSign, object>, WeakMap<HpsgSign, object>];
+type PortAxes = readonly [WeakMap<object, object>, WeakMap<object, object>];
 
 class Observations {
   private projections?: WeakMap<HpsgDaughterPorts, PortAxes>;
-  readonly left = new WeakMap<HpsgSign, Binding>();
-  readonly right: WeakMap<HpsgSign, Binding>;
+  readonly left = new WeakMap<object, Binding>();
+  readonly right: WeakMap<object, Binding>;
   readonly decisions: TermMap<TermMap<boolean>>[] = [];
   constructor(relations: readonly HpsgDaughterRelation[]) {
     this.right = relations.every(relation => relation.left === relation.right) ? this.left : new WeakMap();
@@ -100,6 +100,7 @@ const invocations = new WeakMap<CompiledDaughterPlan["combine"], DaughterInvocat
  * Actual native daughters are used only by classification and realization. */
 export interface CompiledConstraintPlan {
   readonly production: object;
+  readonly nativePayload?: HpsgNativePayload;
   readonly constructedRoles?: (producer: object) => { left: number; right: number } | undefined;
   classify(sign: HpsgSign, identity: number, rankFeatureLimit?: number,
     sharedSources?: readonly TextRange[]): HpsgActiveConstraint | undefined;
@@ -127,9 +128,28 @@ export interface CompiledDaughterPlan {
     observation?: "port" | "ordinal"): HpsgSign | undefined;
 }
 
-type Operand = { readonly sign?: HpsgSign; readonly live?: boolean };
+type Operand = { readonly sign?: HpsgSign; readonly payload?: object; readonly payloadOwner?: object; readonly live?: boolean };
+type DaughterInput = HpsgSign | Operand;
+
+function daughterPayload(value: DaughterInput, owner: object | undefined): object | undefined {
+  return owner !== undefined && "payload" in value && value.payloadOwner === owner ? value.payload : undefined;
+}
+
+function daughterSign(value: DaughterInput): HpsgSign {
+  const sign = "synsem" in value ? value : value.sign;
+  if (!sign) throw new TypeError("Foreign daughter observation requires its original Sign");
+  return sign;
+}
+
+// Own sources keep their identity after materialization. A foreign receiver
+// observes the genuine Sign published by the original producing operation.
+// The mutable live entry is support, never the semantic cache key.
+function daughterIdentity(value: DaughterInput, owner: object | undefined): object {
+  return daughterPayload(value, owner) ?? daughterSign(value);
+}
+
 function active(value: Operand): boolean {
-  return !!value.sign && value.live !== false;
+  return !!(value.payload ?? value.sign) && value.live !== false;
 }
 
 /** The active term may outlive its first proof. An earlier demand
@@ -242,11 +262,13 @@ export function compileDaughterPlan<TContext>(
     semantic?: DaughterRelationIndex<Operand>; ordinal?: DaughterRelationIndex<Operand>;
   }>();
   const constraint = rule.restricted;
+  const finalEquations = !declared ? [union ?? exhaustive] : union ? [...equations, union] : equations;
   const plan: CompiledDaughterPlan = {
     production: rule.admission === "exhaustive" ? undefined : rule,
     currentQuery: rule.currentQuery?.(context),
     constraint: constraint && {
       production: constraint,
+      nativePayload: constraint.nativePayload?.(context, ports, finalEquations),
       classify(sign, identity, rankFeatureLimit, sharedSources) {
         return constraint.classify(context, sign, identity, rankFeatureLimit, sharedSources);
       },
@@ -257,7 +279,7 @@ export function compileDaughterPlan<TContext>(
         constraint.project!(context, producer, active, start, end, inputs)),
       constructedRoles: constraint.constructedRoles && (producer => constraint.constructedRoles!(context, producer))
     },
-    equations: !declared ? [union ?? exhaustive] : union ? [...equations, union] : equations, ports, deductions,
+    equations: finalEquations, ports, deductions,
     combine(left, right, acceptMother, observation = "port") {
       if (observation !== "port" && observation !== "ordinal")
         throw new TypeError("Missing daughter observation for " + rule.id);
@@ -400,15 +422,16 @@ function indexGroup<T>(columns: Column<T>[], relations: readonly HpsgDaughterRel
 /** Shared typed constraints are conjuncts, never independent branches.
  * A projected key supplies a necessary incidence only. All surviving
  * tuples must also satisfy every observed exact relation. */
-export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
+export class DaughterRelationIndex<T extends Operand> {
   private readonly primary?: HpsgDaughterRelation;
   private readonly relations: readonly HpsgDaughterRelation[];
-  private readonly left: WeakMap<HpsgSign, Binding>;
-  private readonly right: WeakMap<HpsgSign, Binding>;
+  private readonly left: WeakMap<object, Binding>;
+  private readonly right: WeakMap<object, Binding>;
   private readonly starts = new WeakMap<T[], Boundary<T>>();
   private readonly ends = new WeakMap<T[], Boundary<T>>();
 
   private readonly ports?: HpsgDaughterPorts;
+  private readonly nativePayload?: HpsgNativePayload<object>;
   private readonly deductions: Deductions;
   private readonly decisions: TermMap<TermMap<boolean>>[];
   private readonly axes?: PortAxes;
@@ -427,6 +450,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       this.relations = plan.equations;
       if (plan.production) this.primary = this.relations[0];
       this.ports = observation === "ordinal" ? undefined : plan.ports;
+      this.nativePayload = plan.constraint?.nativePayload;
       this.invoke = invocations.get(plan.combine);
     } else this.relations = "admits" in plan ? [plan] : plan;
     const facts = this.deductions.observations(this.relations, !!this.primary);
@@ -436,22 +460,29 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     this.axes = this.ports && facts.ports(this.ports);
   }
 
-  port(sign: HpsgSign, left: boolean): object {
-    if (!this.ports) return sign;
+  port(input: HpsgSign | T, left: boolean): object {
+    const native = this.nativePayload, payload = daughterPayload(input, native);
+    const identity = daughterIdentity(input, native);
+    if (!this.ports) return identity;
+    // The chart may refine the compiled ports with original signed obligations.
+    // Observe the final receiving namespace, including that same refinement.
+    if (payload !== undefined && !this.ports.source) throw new TypeError("Missing native daughter port observer");
     const axis = this.axes![left ? 0 : 1];
-    const known = axis.get(sign);
+    const known = axis.get(identity);
     if (known) return known;
     if (this.primary?.keys) {
-      const term = this.primaryTerm(sign, left);
+      const term = this.primaryTerm(input, left);
       let inhabited = false;
       this.primary.keys(term, left, () => { inhabited = true; });
       if (!inhabited) {
-        axis.set(sign, emptyDaughterPort);
+        axis.set(identity, emptyDaughterPort);
         return emptyDaughterPort;
       }
     }
-    const key = left ? this.ports.left(sign) : this.ports.right(sign);
-    axis.set(sign, key);
+    const sign = payload === undefined ? daughterSign(input) : undefined;
+    const key = payload !== undefined ? this.ports.source!(payload, left)
+      : left ? this.ports.left(sign!) : this.ports.right(sign!);
+    axis.set(identity, key);
     return key;
   }
 
@@ -463,7 +494,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     return this.invoke(this, left, right, acceptMother, checkedGuard);
   }
 
-  deduction(left: HpsgSign, right: HpsgSign): HpsgDaughterDeduction {
+  deduction(left: HpsgSign | T, right: HpsgSign | T): HpsgDaughterDeduction {
     return this.deductions.bind(this.port(left, true), this.port(right, false), this.ports?.meaning);
   }
 
@@ -471,7 +502,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     const axis = this.supports[left ? 0 : 1];
     let domain = axis.get(scope);
     if (!domain) axis.set(scope, domain = new WeakMap());
-    const key = this.port(entry.sign!, left);
+    const key = this.port(entry, left);
     let state = domain.get(key);
     if (!state) domain.set(key, state = new DaughterFactor<T>(key));
     state.retain(entry);
@@ -503,29 +534,37 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
 
   // Port publication needs only the necessary primary incidence. Fill
   // secondary observations only when a complete binding is requested.
-  private primaryTerm(sign: HpsgSign, left: boolean): Term {
+  private primaryTerm(input: HpsgSign | T, left: boolean): Term {
+    const native = this.nativePayload, payload = daughterPayload(input, native);
+    if (payload !== undefined && !native?.term) throw new TypeError("Missing native daughter term observer");
+    const identity = daughterIdentity(input, native);
     const cache = left ? this.left : this.right;
-    const known = cache.get(sign);
+    const known = cache.get(identity);
     if (known) return known[0]!;
-    const relation = this.primary!;
-    const term = left ? relation.left(sign) : relation.right(sign);
+    const relation = this.primary!, sign = payload === undefined ? daughterSign(input) : undefined;
+    const term = payload !== undefined ? native!.term!(payload, relation, left)
+      : left ? relation.left(sign!) : relation.right(sign!);
     if (term == null) throw new TypeError("Missing primary daughter term");
-    cache.set(sign, [term]);
+    cache.set(identity, [term]);
     return term;
   }
 
-  private project(sign: HpsgSign, left: boolean): Binding {
+  private project(input: HpsgSign | T, left: boolean): Binding {
+    const native = this.nativePayload, payload = daughterPayload(input, native);
+    if (payload !== undefined && !native?.term) throw new TypeError("Missing native daughter term observer");
+    const identity = daughterIdentity(input, native), sign = payload === undefined ? daughterSign(input) : undefined;
     const cache = left ? this.left : this.right;
-    const known = cache.get(sign);
+    const known = cache.get(identity);
     if (known?.length === this.relations.length) return known;
     const terms: Binding = known ?? [];
     for (let i = terms.length; i < this.relations.length; i++) {
       const relation = this.relations[i];
-      const term = left ? relation.left(sign) : relation.right(sign);
+      const term = payload !== undefined ? native!.term!(payload, relation, left)
+        : left ? relation.left(sign!) : relation.right(sign!);
       if (term == null && relation === this.primary) throw new TypeError("Missing primary daughter term");
       terms.push(term ?? null);
     }
-    if (!known) cache.set(sign, terms);
+    if (!known) cache.set(identity, terms);
     return terms;
   }
 
@@ -553,7 +592,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     return -1;
   }
 
-  admits(left: HpsgSign, right: HpsgSign): boolean {
+  admits(left: HpsgSign | T, right: HpsgSign | T): boolean {
     return this.rejection(this.project(left, true), this.project(right, false)) < 0;
   }
 
@@ -765,7 +804,7 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
 
   /** Delivers original posting groups and their licensed prefix lengths.
    * through is an exclusive index in the original append-only source. */
-  select(sign: HpsgSign, neighborsOnLeft: boolean, entries: T[],
+  select(input: HpsgSign | T, neighborsOnLeft: boolean, entries: T[],
     deliver: (group: T[], licensedThrough: number) => void, through = entries.length): void {
     if (through < 0 || through > entries.length || !Number.isInteger(through))
       throw new RangeError("Invalid daughter source prefix");
@@ -774,13 +813,13 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
     // used when the forest has already selected both daughters.
     if (entries.length === 1) {
       if (!active(entries[0])) return;
-      const other = entries[0].sign;
-      if (other && (neighborsOnLeft ? this.admits(other, sign) : this.admits(sign, other))) deliver(entries, 1);
+      const other = entries[0];
+      if (neighborsOnLeft ? this.admits(other, input) : this.admits(input, other)) deliver(entries, 1);
       return;
     }
     // Key the index by the append-only source boundary. Replacing one
     // visible witness cannot invalidate a different tuple's admission.
-    const terms = this.project(sign, !neighborsOnLeft);
+    const terms = this.project(input, !neighborsOnLeft);
     const postings = neighborsOnLeft ? this.ends : this.starts;
     let row = postings.get(entries);
     if (!row) {
@@ -788,8 +827,8 @@ export class DaughterRelationIndex<T extends { readonly sign?: HpsgSign }> {
       postings.set(entries, row);
     }
     while (row.through < through) {
-      const position = row.through++, entry = entries[position], neighbor = entry.sign;
-      if (!neighbor || !active(entry)) continue;
+      const position = row.through++, entry = entries[position], neighbor = entry;
+      if (!active(entry)) continue;
       const port = this.ports && this.port(neighbor, neighborsOnLeft);
       const leaf = port && row.leaves?.get(port);
       if (leaf) {

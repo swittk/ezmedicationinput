@@ -1,3 +1,4 @@
+import type { IndependentActionSource } from "./unification";
 import { bareConditionOperand } from "./constructions";
 import { conditionTargetIsAdministration, conditionTargetToken, permitsIndicationCadence, unguardedIndication } from "./action-scope";
 import { EventTiming } from "../types";
@@ -111,6 +112,13 @@ export function scheduleDaughterRelation(context: HpsgClauseContext): HpsgDaught
   return {
     left: sign => project(sign, true, positions),
     right: sign => project(sign, false, positions),
+    sourceTerm(payload, left) {
+      // Constructed coordinate-actions has no Dose, Method, Schedule,
+      // condition, unresolved marker or clinical adjunct. Carried terminal
+      // Then has no Dose, so implicitBoundaryRoles is also Open. The actual
+      // original command predicate is the only surviving observation.
+      return commandRole(payload as IndependentActionSource, left) || undefined;
+    },
     admits(left, right) {
       const a = left as number, b = right as number;
       return !((a >> fields & b | b >> fields & a) & mask);
@@ -161,6 +169,8 @@ export function eventPositionRelation(context: HpsgClauseContext): HpsgDaughterR
   return {
     left: project,
     right: project,
+    // The original project rejects every selected Action operand.
+    sourceTerm: () => undefined,
     keys(term, left, emit) {
       // A marker alone can only select the opposite unmarked role.
       if (term === marker) { emit(left ? marker : open); return; }

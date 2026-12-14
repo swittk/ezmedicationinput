@@ -1,4 +1,5 @@
-import type { HpsgUnificationContext } from "./unification";
+import type { HpsgUnificationContext, IndependentActionSource } from "./unification";
+import { JoinedVector, SourceCursor } from "./source-history";
 import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
@@ -1580,58 +1581,124 @@ export function scopeSelectedRoute(
 }
 
 
+interface TreatmentSiteSelection {
+  continuing?: AdviceFrame[];
+  application?: AdviceFrame;
+}
+
+/** The native constructor and its admission observer read the same actual
+ * source operands. A retained source supplies its certified closed fields,
+ * not an array-shaped substitute Sign. */
+function selectedTreatmentSiteDaughters(
+  left: HpsgSign | IndependentActionSource, right: HpsgSign | IndependentActionSource,
+  leftSynsem?: HpsgSynsem, rightSynsem?: HpsgSynsem, collect = false
+): TreatmentSiteSelection | undefined {
+  const a = "synsem" in left ? leftSynsem ?? left.synsem : undefined;
+  const b = "synsem" in right ? rightSynsem ?? right.synsem : undefined;
+  const l = "synsem" in left ? undefined : left;
+  const r = "synsem" in right ? undefined : right;
+  const site = a ? a.valence.site : l!.site;
+  const rightSite = b ? b.valence.site : r!.site;
+  const method = b ? b.head.method : r!.head.method;
+  const leftActions = a ? a.valence.instructionActions : l!.actions;
+  const rightActions = b ? b.valence.instructionActions : r!.actions;
+  if (left.span.end !== right.span.start || !site?.treatmentLocus || !site.actionOwner ||
+      site.administrationOwner || rightSite ||
+      a?.nonlocal?.scopeRequirements?.length || a?.cont.scopeClosed) return;
+  const origin = selectedActionOrigin(site.actionOwner);
+  if (origin.predicate.semanticClass !== "cleanse" || origin.polarity === AdvicePolarity.Negate ||
+      !leftActions) return;
+  // The source certificate and native publication keep this exact Site owner
+  // on its current Action. Ordinary operands retain their original lookup.
+  if (a) {
+    let owns = false;
+    for (const action of a.valence.instructionActions ?? []) {
+      if (selectedActionOrigin(action) === origin) { owns = true; break; }
+    }
+    if (!owns) return;
+  }
+  if (!method?.applicationVerb || !method.sourceRange) {
+    if (!rightActions?.length) return;
+    const continuing = collect ? [] as AdviceFrame[] : undefined;
+    const array = rightActions instanceof JoinedVector ? undefined : rightActions;
+    const reader = array ? undefined : new SourceCursor(rightActions);
+    let count = 0;
+    for (let i = 0; i < rightActions.length; i++) {
+      const action = array ? array[i] : reader!.next()!;
+      if (selectedActionOrigin(action) === origin) continue;
+      if (action.predicate.semanticClass !== "cleanse" || action.polarity === AdvicePolarity.Negate)
+        return;
+      for (const argument of action.args)
+        if (argument.role === AdviceArgumentRole.Site ||
+            argument.role === AdviceArgumentRole.Amount && argument.quantity) return;
+      count++;
+      if (continuing) continuing.push(action);
+    }
+    return count ? { continuing } : undefined;
+  }
+  let application: AdviceFrame | undefined;
+  if (rightActions) {
+    const array = rightActions instanceof JoinedVector ? undefined : rightActions;
+    const reader = array ? undefined : new SourceCursor(rightActions);
+    for (let i = 0; i < rightActions.length; i++) {
+      const action = array ? array[i] : reader!.next()!;
+      if (selectedActionOwnsMethod(action, method)) { application = action; break; }
+    }
+  }
+  if (!application || application.polarity === AdvicePolarity.Negate ||
+      application.args.some(argument => argument.role === AdviceArgumentRole.Site)) return;
+  if (l) {
+    // Every retained source Action owns an Event. In the original loop below
+    // any distinct later Action therefore fails the Event condition. Ordered
+    // source endpoints answer that same question without scanning a prefix.
+    const last = l.lastAction;
+    if (selectedActionOrigin(last) !== origin && last.span.start >= origin.span.end) return;
+  } else {
+    // A sequenced container preparation keeps its own participant.
+    for (const action of a!.valence.instructionActions!) {
+      const head = selectedActionOrigin(action);
+      if (head === origin || action.span.start < origin.span.end ||
+          site.preparationHeads?.some(prior => selectedActionOrigin(prior) === head)) continue;
+      const link = a!.cont.coordinationMarker ?? b?.cont.coordinationMarker ?? r?.incoming;
+      const sequence = a!.cont.instructionRelationMarkers ?? b?.cont.instructionRelationMarkers ?? r?.terminal;
+      const rightSchedule = b ? b.head.schedule : r!.head.schedule;
+      if (!(link?.coordination === "conjunction" && !link.implicit ||
+            !link && sequence?.length === 1 && sequence[0].kind === AdviceRelation.Then && !sequence[0].implicit) ||
+          origin.modality || application.modality || a!.head.dose || a!.head.schedule ||
+          a!.valence.prn || a!.cont.eventSelections?.length || a!.cont.condition ||
+          a!.cont.guard || rightSchedule?.sourceRanges?.some(range => range.start < method.sourceRange!.start) ||
+          action.predicate.semanticClass !== "prepare" || action.force !== AdviceForce.Sequence ||
+          action.polarity || action.modality || action.args.length !== 1 ||
+          action.args[0].role !== AdviceArgumentRole.Container || !action.args[0].span || action.args[0].quantity ||
+          !a!.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+            !edge.implicit && edge.from.action && selectedActionOrigin(edge.from.action) === origin &&
+            edge.to.action && selectedActionOrigin(edge.to.action) === head)) return;
+    }
+  }
+  return { application };
+}
+
+export function hasTreatmentSiteDaughters(
+  left: HpsgSign | IndependentActionSource, right: HpsgSign | IndependentActionSource
+): boolean {
+  return selectedTreatmentSiteDaughters(left, right) !== undefined;
+}
+
 /** A declared treatment locus is an open recipient of the following actual
  * application head. Both selected daughters are required; no later head scan. */
 export function bindTreatmentSiteDaughters(
   left: HpsgSign, right: HpsgSign, leftSynsem = left.synsem, rightSynsem = right.synsem
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
-  const site = leftSynsem.valence.site, method = rightSynsem.head.method;
-  if (left.span.end !== right.span.start || !site?.treatmentLocus || !site.actionOwner ||
-      site.administrationOwner || rightSynsem.valence.site ||
-      leftSynsem.nonlocal?.scopeRequirements?.length || leftSynsem.cont.scopeClosed) return undefined;
-  const origin = selectedActionOrigin(site.actionOwner);
-  if (origin.predicate.semanticClass !== "cleanse" || origin.polarity === AdvicePolarity.Negate ||
-      !leftSynsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === origin))
-    return undefined;
-  const continuing = rightSynsem.valence.instructionActions?.filter(action =>
-    selectedActionOrigin(action) !== origin);
-  if (!method?.applicationVerb || !method.sourceRange) {
-    if (!continuing?.length || continuing.some(action => action.predicate.semanticClass !== "cleanse" ||
-        action.polarity === AdvicePolarity.Negate || action.args.some(argument =>
-          argument.role === AdviceArgumentRole.Site || argument.role === AdviceArgumentRole.Amount && argument.quantity)))
-      return undefined;
+  const selected = selectedTreatmentSiteDaughters(left, right, leftSynsem, rightSynsem, true);
+  if (!selected) return;
+  const site = leftSynsem.valence.site!;
+  if (!selected.application)
     return { left: { ...leftSynsem, valence: { ...leftSynsem.valence, site: { ...site,
-      preparationHeads: [...(site.preparationHeads ?? []), ...continuing] } } }, right: rightSynsem };
-  }
-  const application = rightSynsem.valence.instructionActions?.find(action =>
-    selectedActionOwnsMethod(action, method));
-  if (!application || application.polarity === AdvicePolarity.Negate ||
-      application.args.some(argument => argument.role === AdviceArgumentRole.Site)) return undefined;
-  // A sequenced container preparation keeps its own participant. When
-  // linked to the application it contributes no competing patient Site.
-  for (const action of leftSynsem.valence.instructionActions) {
-    const head = selectedActionOrigin(action);
-    if (head === origin || action.span.start < origin.span.end ||
-        site.preparationHeads?.some(prior => selectedActionOrigin(prior) === head)) continue;
-    const link = leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker;
-    const sequence = leftSynsem.cont.instructionRelationMarkers ?? rightSynsem.cont.instructionRelationMarkers;
-    if (!(link?.coordination === "conjunction" && !link.implicit ||
-          !link && sequence?.length === 1 && sequence[0].kind === AdviceRelation.Then && !sequence[0].implicit) ||
-        origin.modality || application.modality || leftSynsem.head.dose || leftSynsem.head.schedule ||
-        leftSynsem.valence.prn || leftSynsem.cont.eventSelections?.length || leftSynsem.cont.condition ||
-        leftSynsem.cont.guard || rightSynsem.head.schedule?.sourceRanges?.some(range =>
-          range.start < method.sourceRange!.start) ||
-        action.predicate.semanticClass !== "prepare" || action.force !== AdviceForce.Sequence ||
-        action.polarity || action.modality || action.args.length !== 1 ||
-        action.args[0].role !== AdviceArgumentRole.Container || !action.args[0].span || action.args[0].quantity ||
-        !leftSynsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
-          !edge.implicit && edge.from.action && selectedActionOrigin(edge.from.action) === origin &&
-          edge.to.action && selectedActionOrigin(edge.to.action) === head)) return undefined;
-  }
-  const localMethod = leftSynsem.head.method && selectedActionOwnsMethod(site.actionOwner, leftSynsem.head.method)
+      preparationHeads: [...(site.preparationHeads ?? []), ...selected.continuing!] } } }, right: rightSynsem };
+  const localMethod = leftSynsem.head.method && selectedActionOwnsMethod(site.actionOwner!, leftSynsem.head.method)
     ? { ...leftSynsem.head.method, headClass: "procedure" as const } : leftSynsem.head.method;
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, method: localMethod },
-    valence: { ...leftSynsem.valence, site: { ...site, administrationOwner: application,
+    valence: { ...leftSynsem.valence, site: { ...site, administrationOwner: selected.application,
       attachmentClass: "administration" } } }, right: rightSynsem };
 }
 

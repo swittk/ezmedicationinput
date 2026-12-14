@@ -1,3 +1,4 @@
+import type { IndependentActionSource } from "./unification";
 import { completeCoverage, consumedCount } from "./source-history";
 import { evidenceLength } from "./evidence-history";
 import { ObligationAgenda, ObligationBucket, ObligationCoverage, type ObligationLink } from "./obligation-agenda";
@@ -1659,30 +1660,43 @@ function isBetterDerivation(
   return candidateSpecific && !existingSpecific;
 }
 
-function compareDerivation(
-  type: HpsgType, synsem: HpsgSynsem, consumedTokenCount: number,
-  score: number, evidenceCount: number, existing: HpsgSign
+function compareDerivationRank(
+  type: HpsgType, openDose: boolean, scopes: number, consumed: number, score: number, evidence: number,
+  existingType: HpsgType, existingOpenDose: boolean, existingScopes: number,
+  existingConsumed: number, existingScore: number, existingEvidence: number
 ): number {
-  const candidateOpenDose = hasOpenActionDose(synsem), existingOpenDose = hasOpenActionDose(existing.synsem);
-  if (candidateOpenDose !== existingOpenDose) return candidateOpenDose ? -1 : 1;
-  const candidateScopes = synsem.nonlocal?.scopeRequirements?.length ?? 0;
-  const existingScopes = existing.synsem.nonlocal?.scopeRequirements?.length ?? 0;
-  if (candidateScopes !== existingScopes) return candidateScopes < existingScopes ? 1 : -1;
-  const existingCount = consumedCount(existing);
-  if (consumedTokenCount !== existingCount) {
-    return consumedTokenCount > existingCount ? 1 : -1;
-  }
-  if (score !== existing.score) {
-    return score > existing.score ? 1 : -1;
-  }
-  if (evidenceCount !== evidenceLength(existing)) {
-    return evidenceCount < evidenceLength(existing) ? 1 : -1;
-  }
-  const candidateSpecific = type !== "clause-sign" && type !== "phrase-sign";
-  const existingSpecific = existing.type !== "clause-sign" && existing.type !== "phrase-sign";
-  if (candidateSpecific !== existingSpecific) return candidateSpecific ? 1 : -1;
-  return 0;
+  if (openDose !== existingOpenDose) return openDose ? -1 : 1;
+  if (scopes !== existingScopes) return scopes < existingScopes ? 1 : -1;
+  if (consumed !== existingConsumed) return consumed > existingConsumed ? 1 : -1;
+  if (score !== existingScore) return score > existingScore ? 1 : -1;
+  if (evidence !== existingEvidence) return evidence < existingEvidence ? 1 : -1;
+  const specific = type !== "clause-sign" && type !== "phrase-sign";
+  const existingSpecific = existingType !== "clause-sign" && existingType !== "phrase-sign";
+  return specific === existingSpecific ? 0 : specific ? 1 : -1;
 }
+
+/** One original comparison order for dense Signs and their certified native
+ * source representation. No representative Synsem or evidence array is built. */
+export const compareDerivation = Object.assign((
+  type: HpsgType, synsem: HpsgSynsem, consumed: number,
+  score: number, evidence: number, existing: HpsgSign
+): number => compareDerivationRank(type, hasOpenActionDose(synsem), synsem.nonlocal?.scopeRequirements?.length ?? 0,
+  consumed, score, evidence, existing.type, hasOpenActionDose(existing.synsem),
+  existing.synsem.nonlocal?.scopeRequirements?.length ?? 0, consumedCount(existing),
+  existing.score, evidenceLength(existing)), {
+  native(type: HpsgType, meaning: HpsgSynsem | IndependentActionSource, consumed: number,
+    score: number, evidence: number, existing: HpsgSign | IndependentActionSource): number {
+    const source = "producing" in meaning, prior = "producing" in existing;
+    // This actual closed family has no Dose binding or nonlocal scope. Its
+    // native classifier and original mother equation establish both facts.
+    return compareDerivationRank(type, source ? false : hasOpenActionDose(meaning),
+      source ? 0 : meaning.nonlocal?.scopeRequirements?.length ?? 0, consumed, score, evidence,
+      existing.type, prior ? false : hasOpenActionDose(existing.synsem),
+      prior ? 0 : existing.synsem.nonlocal?.scopeRequirements?.length ?? 0,
+      prior ? existing.coverage.length : consumedCount(existing), existing.score,
+      prior ? existing.history.proof.length : evidenceLength(existing));
+  }
+});
 
 interface ChartEntry {
   /** Replaced entries remain lightweight index tombstones, without retaining a feature DAG. */

@@ -1,3 +1,4 @@
+import type { IndependentActionSource } from "./unification";
 import type { HpsgFeatureValue } from "./type-system";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgUtterance } from "./utterance-model";
@@ -999,6 +1000,8 @@ export type HpsgMotherAcceptance = ((
    * The reader must be pure and return a stable identity or scalar.
    * Never rebuild a sign, invoke a provider or run admission here. */
   readonly observeLive?: (current: () => unknown) => void;
+  /** The same mother competition over an actual certified native source. */
+  readonly native?: (payload: IndependentActionSource) => boolean;
   /** Only these consumers compare deferred native relation fields exactly. */
   readonly nativeInstructionRelations?: true;
   /** Compare a licensed constituent against a previously admitted realization. */
@@ -1037,7 +1040,30 @@ export interface HpsgDaughterProjectionInputs {
   readonly rightCurrent?: HpsgActiveConstraint | null;
 }
 
+/** The original native operation on one certified source family. The
+ * graph retains the actual producing edge and correlated daughter proofs.
+ * Payloads retain their original source, feature and evidence identities;
+ * only an actual native consumer requests the final sign. */
+export interface HpsgNativePayload<TPayload extends object = IndependentActionSource> {
+  /** Absence means this native source has no transport certificate. It is
+   * not a negative grammatical fact or permission to discard the source. */
+  native(sign: HpsgSign): TPayload | undefined;
+  /** The certified producing interface must imply this actual native
+   * construction, including its original rule constraints and source facts. */
+  compose(producing: HpsgActiveConstraint, left: TPayload, right: TPayload,
+    start: number, split: number, end: number, accept?: HpsgMotherAcceptance): TPayload | undefined;
+  materialize(payload: TPayload): HpsgSign;
+  /** Original bound daughter equations and port observations on this source.
+   * Constructor-only qualification may omit these. An executing caller must
+   * bind the complete observation set before admitting a payload value. */
+  term?(payload: TPayload, relation: HpsgDaughterRelation, left: boolean): object | number | undefined;
+}
+
 export interface HpsgRestrictedProduction<TContext> {
+  /** Bind the same native operation for this certified pure family once.
+   * This does not replace currentQuery or relax ordinary rule admission. */
+  nativePayload?(context: TContext, ports: HpsgDaughterPorts | undefined,
+    equations: readonly HpsgDaughterRelation[]): HpsgNativePayload;
   /** Native compose is a pure relation on the classified daughter nodes.
    * Its compiled edges may supply obligations between all live values. */
   nativeConstraintEdges?(context: TContext): boolean;
@@ -1134,6 +1160,8 @@ export interface HpsgDaughterValueKey {
 }
 
 export interface HpsgPhraseDaughterKeys {
+  /** The same whole alternative, including any value key, on a certified source. */
+  source?(payload: object, left: boolean): boolean;
   readonly leftValue?: HpsgDaughterValueKey;
   readonly rightValue?: HpsgDaughterValueKey;
   left?(sign: HpsgSign): boolean;
@@ -1144,6 +1172,9 @@ export interface HpsgPhraseDaughterKeys {
  * equation. It cannot supply the positive witness of the construction.
  * All compatible observed pairs share a key if keys are declared. */
 export interface HpsgDaughterRelation {
+  /** Exact projection of the producer-certified native source through this
+   * same equation and its existing interned term namespace. */
+  sourceTerm?(payload: object, left: boolean): object | number | undefined;
   keys?(term: object | number, left: boolean, emit: (key: object | number) => void): void;
   left(sign: HpsgSign): object | number | undefined;
   right(sign: HpsgSign): object | number | undefined;
@@ -1177,6 +1208,8 @@ export interface HpsgDaughterPorts {
   /** Only a producer that re-evaluates rank and live witness selection
    * after semantic composition can share this smaller deduction. */
   meaning?(port: object): object;
+  /** The same observed native port, with its source retained explicitly. */
+  source?(payload: object, left: boolean): object;
   left(sign: HpsgSign): object;
   right(sign: HpsgSign): object;
 }
@@ -1196,8 +1229,9 @@ export interface HpsgCurrentDaughterQuery<TCurrent extends object = object> {
   /** Pure interface equation, evaluated before any closed-value product.
    * Producer is the original descriptor used by the receiving projection.
    * Undefined proves an empty query domain, not rejection of this source
-   * for every other receiver. Null leaves this transfer unproved. */
-  compose(producer: object, active: HpsgActiveConstraint,
+   * for every other receiver. Null leaves this transfer unproved. A declined
+   * primary interface is absent; keep unknown unless the query inputs suffice. */
+  compose(producer: object, active: HpsgActiveConstraint | undefined,
     left: HpsgActiveConstraint, right: HpsgActiveConstraint,
     start: number, split: number, end: number): HpsgActiveConstraint | undefined | null;
   /** Late local native transfer on one selected, jointly supported reading.
@@ -1205,7 +1239,7 @@ export interface HpsgCurrentDaughterQuery<TCurrent extends object = object> {
    * Undefined is an actual native absence and null is an unproved transfer.
    * Actual current scope identities stay in the declared interface/support;
    * operation identity alone does not certify a retained scope. */
-  transfer(producer: object, active: HpsgActiveConstraint,
+  transfer(producer: object, active: HpsgActiveConstraint | undefined,
     left: TCurrent, right: TCurrent, start: number, split: number, end: number): TCurrent | undefined | null;
   /** Project the query interface, never a concrete representative.
    * Undefined proves receiving exclusion; null remains unproved.

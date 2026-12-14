@@ -21,14 +21,21 @@ function required(sign: HpsgSign | undefined, stage: string): HpsgSign {
 /** Two actual, equal-interface source readings whose Site belongs to different
  * current Actions. Every sign comes from the registered lexical/native rules.
  * No chart, reconstructed JSON, invented owner, or copied feature structure. */
-export function nativeIndependentOwnerReadings(withSequence = false, withAmount = false, withEvent = false, amountText = "1 tablet") {
-  const source = (withEvent ? "after " : "") + (withAmount ? amountText + " " : "") + (withSequence ? "then " : "") + [
+export function nativeIndependentOwnerReadings(withSequence = false, withAmount = false, withEvent = false,
+  amountText = "1 tablet", trailingSource = "") {
+  const bodySource = (withEvent ? "after " : "") + (withAmount ? amountText + " " : "") + (withSequence ? "then " : "") + [
     "clean the skin before rinsing with water",
     "clean the wound after rinsing with warm water",
     "clean the skin before rinsing with water",
     "clean the wound after rinsing with warm water"
   ].join(" and ");
+  const source = bodySource + trailingSource;
   const tokens = tokenize(source);
+  let bodyEnd = tokens.length;
+  for (let i = 0; i < tokens.length; i++) if (tokens[i].sourceStart >= bodySource.length) {
+    bodyEnd = i;
+    break;
+  }
   const context: HpsgClauseContext = {
     state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source),
     options: { locale: "en" }, limit: tokens.length, dateSpans: [], clinicalCache: {},
@@ -39,14 +46,14 @@ export function nativeIndependentOwnerReadings(withSequence = false, withAmount 
   prepareInstructionCandidates(context);
   context.clinicalCache.eventDaughters = { words: [] };
   const starts: number[] = [];
-  for (let i = 0; i < tokens.length; i++) if (tokens[i].original === "clean") starts.push(i);
+  for (let i = 0; i < bodyEnd; i++) if (tokens[i].original === "clean") starts.push(i);
   const bodies: {
     bare: HpsgSign; word: HpsgSign; articleSite: HpsgSign; event: HpsgSign;
     absent: HpsgSign; located: HpsgSign;
   }[] = [];
   const actionRule = proceduralActionLexicalRule(), eventRule = eventConstituentLexicalRule();
   for (let i = 0; i < starts.length; i++) {
-    const start = starts[i], end = i + 1 < starts.length ? starts[i + 1] - 1 : tokens.length;
+    const start = starts[i], end = i + 1 < starts.length ? starts[i + 1] - 1 : bodyEnd;
     const actions = actionRule.match(context, start);
     const word = required(actions.find(s => s.span.end === start + 1), "Action word");
     const bare = required(actions.find(s => s.span.end === start + 3), "Action with lexical Site");
@@ -109,5 +116,5 @@ export function nativeIndependentOwnerReadings(withSequence = false, withAmount 
   }
   const eventHead = withEvent ? required(eventRule.match(context, 0)
     .find(s => s.synsem.cont.eventSyntax?.kind === "head"), "prefix Event head") : undefined;
-  return { source, tokens, context, starts, bodies, connectors, arms, sequence, amount, eventHead };
+  return { source, tokens, context, starts, bodies, connectors, arms, sequence, amount, eventHead, bodyEnd };
 }

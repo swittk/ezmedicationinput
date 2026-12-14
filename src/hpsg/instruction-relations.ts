@@ -45,6 +45,8 @@ export function measuredSequenceRelation(): HpsgDaughterRelation {
   return {
     left: sign => project(sign, true),
     right: sign => project(sign, false),
+    // A constructed Action source has no administration Dose endpoint.
+    sourceTerm: () => undefined,
     keys(role, _, emit) { if (role === Role.Amount) emit(role); },
     admits: (a, b) => a === Role.Amount && b === Role.Amount
   };
@@ -589,6 +591,17 @@ function nativeBoundaryEndpoint(sign: HpsgSign, boundary: number, before: boolea
   return selected;
 }
 
+/** Original relation-result constructor. Selected arrays are fresh containers;
+ * their actual relation and marker records retain their source identities. */
+export function withSelectedInstructionRelations(
+  synsem: HpsgSynsem, relations: HpsgInstructionRelation[], markers: HpsgInstructionRelationMarker[]
+): HpsgSynsem {
+  return { ...synsem, cont: { ...synsem.cont,
+    instructionRelations: relations.length ? relations : undefined,
+    instructionRelationMarkers: markers.length ? markers : undefined
+  } };
+}
+
 /** One native edge change plus inherited components. Slots borrow actual
  * records; filtering and insertion need no speculative parent arrays. */
 class NativeInstructionRelationView implements HpsgInstructionRelationView {
@@ -653,10 +666,7 @@ class NativeInstructionRelationView implements HpsgInstructionRelationView {
       const marker = this.markerAtSlot(index);
       if (marker) markers.push(marker);
     }
-    return { ...synsem, cont: { ...synsem.cont,
-      instructionRelations: relations.length ? relations : undefined,
-      instructionRelationMarkers: markers.length ? markers : undefined
-    } };
+    return withSelectedInstructionRelations(synsem, relations, markers);
   }
 }
 
@@ -947,10 +957,7 @@ export function composeInstructionRelations(
             relationHasSemanticClass(link.kind, "temporal") && relationHasGrammarFeature(link.kind, "timeComplement"))
           return undefined;
     }
-  return Object.assign({}, synsem, { cont: Object.assign({}, synsem.cont, {
-    instructionRelations: selected.length ? selected : undefined,
-    instructionRelationMarkers: remaining.length ? remaining : undefined
-  }) });
+  return withSelectedInstructionRelations(synsem, selected, remaining);
 }
 
 /** Lower only actions selected by the chart, including event daughters. */

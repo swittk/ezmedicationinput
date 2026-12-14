@@ -1,3 +1,4 @@
+import type { IndependentActionSource } from "./unification";
 import { clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter, elapsedDurationInUnit, type ClinicalDurationMatch } from "./lexical-classes";
 import { selectedActionValenceAt } from "./procedural-context";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, type IntrinsicConditionMarker } from "./constructions";
@@ -99,6 +100,9 @@ export const UNRESOLVED_CALENDAR_WARNING = "Unresolved calendar restriction. Con
 type ChartGuard = ((left: HpsgSign, right: HpsgSign,
   observe?: (current: () => unknown) => void) => boolean) & {
   readonly sources?: readonly (readonly { readonly sign?: HpsgSign }[])[];
+  /** Same live guard on the original closed Action source representation. */
+  native?(left: IndependentActionSource, right: IndependentActionSource,
+    observe?: (current: () => unknown) => void): boolean;
 };
 
 export interface HpsgClauseContext {
