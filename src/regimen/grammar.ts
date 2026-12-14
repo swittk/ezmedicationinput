@@ -607,12 +607,12 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('left.complete-administration', f => f.left.complete && (f.left.hasDose || f.inheritedAdministration) && f.left.hasSchedule),
     constraint('right.complete-timing', f => f.right.complete && f.right.hasSchedule),
     constraint('right.elliptic-dose', f => !f.right.hasDose && !f.right.method),
-    constraint('events.independent-offsets', f => Boolean(
-      f.left.clause.schedule?.when?.length && f.right.clause.schedule?.when?.length &&
-      (f.left.clause.schedule.offset !== f.right.clause.schedule.offset ||
-       f.left.clause.schedule.offsetMin !== f.right.clause.schedule.offsetMin ||
-       f.left.clause.schedule.offsetMax !== f.right.clause.schedule.offsetMax)
-    )),
+    constraint('events.independent-offsets', f => {
+      const left = f.left.clause.schedule, right = f.right.clause.schedule;
+      return Boolean(left && right && hasEventScheduleAnchor(left) && hasEventScheduleAnchor(right) &&
+        (left.offset !== right.offset || left.offsetMin !== right.offsetMin ||
+         left.offsetMax !== right.offsetMax));
+    }),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
   { id: 'regimen.disjunctive-dosage-choice', priority: 900, relation: 'alternative', constraints: [
