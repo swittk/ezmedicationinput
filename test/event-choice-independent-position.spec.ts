@@ -4656,6 +4656,185 @@ describe("Complete lexical arguments at medication boundaries", () => {
   });
 });
 
+
+import { ParserState as SelectedReferenceState } from "../src/parser-state";
+import { scopeSequentialPhaseSemantics as selectReferencePhase, type RegimenGraph as SelectedReferenceGraph } from "../src/regimen/regimen";
+import { administrationFromClause as selectedReferenceAdministration } from "../src/canonical/compile";
+
+describe("Same-times references after a named exclusion", () => {
+  const day = FhirPeriodUnit.Day;
+  const exactSource = "Take 1 tablet 30 minutes before breakfast and at 20:00 for 7 days, then take 2 tablets at the same times except the before-breakfast dose for 7 days.";
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z",
+    timeZone: "UTC", eventClock: { CM: "08:00" }, limit: 2 };
+  const forms = (course: CanonicalCourse) => {
+    const output = projectCanonicalCourse(course);
+    return [course, fresh(output.fhir), fresh(output.fhirNext)];
+  };
+  function selected(
+    reverse: boolean, bounded: boolean,
+    change?: "absent-target" | "duplicate-target" | "explicit-count" | "different-cadence",
+    partition?: "packed" | "split", donorCount?: number
+  ) {
+    const sourceParts = [
+      "Take 1 tablet 30 minutes before breakfast",
+      "at 20:00 for 7 days",
+      "then take 2 tablets at the same times except the before-breakfast dose for 3 days"
+    ];
+    const first = new SelectedReferenceState(sourceParts[0], []);
+    first.primaryClause.dose = { value: 1, unit: "tab" };
+    first.primaryClause.schedule = {
+      when: [Q628Event["Before Breakfast"]], offset: 30,
+      ...(bounded ? { duration: 7, durationUnit: day } : {})
+    };
+    const second = new SelectedReferenceState(sourceParts[1], []);
+    second.primaryClause.dose = { value: 1, unit: "tab" };
+    second.primaryClause.schedule = { timeOfDay: ["20:00:00"], duration: 7, durationUnit: day };
+    const target = new SelectedReferenceState(sourceParts[2], []);
+    target.primaryClause.dose = { value: 2, unit: "tab" };
+    target.primaryClause.schedule = { timingReference: "previous", duration: 3, durationUnit: day };
+    target.primaryClause.clinicalAdjuncts = {
+      conditionTarget: { localException: true, when: [Q628Event["Before Breakfast"]] }
+    };
+    if (change === "absent-target")
+      target.primaryClause.clinicalAdjuncts.conditionTarget!.when = [Q628Event["Before Dinner"]];
+    if (change === "duplicate-target")
+      second.primaryClause.schedule.when = [Q628Event["Before Breakfast"]];
+    if (change === "explicit-count")
+      Object.assign(target.primaryClause.schedule, { frequency: 2, period: 1, periodUnit: day });
+    if (change === "different-cadence")
+      Object.assign(second.primaryClause.schedule, { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Week });
+    const predecessors = reverse ? [second, first] : [first, second];
+    if (partition === "packed") second.primaryClause.schedule.timeOfDay = ["08:00:00", "20:00:00"];
+    else if (partition === "split") {
+      const morning = new SelectedReferenceState("at 08:00 for 7 days", []);
+      morning.primaryClause.dose = { value: 1, unit: "tab" };
+      morning.primaryClause.schedule = { timeOfDay: ["08:00:00"], duration: 7, durationUnit: day };
+      predecessors.push(morning);
+    }
+    if (donorCount !== undefined) for (const prior of predecessors)
+      Object.assign(prior.primaryClause.schedule!, { frequency: donorCount, period: 1, periodUnit: day });
+    const states = [...predecessors, target];
+    const targetIndex = states.length - 1;
+    let cursor = 0;
+    const segments = states.map(state => {
+      const text = state.input, start = cursor;
+      cursor += text.length + 2;
+      return { text, start, end: start + text.length };
+    });
+    const source = segments.map(segment => segment.text).join("; ");
+    const graph: SelectedReferenceGraph = {
+      phases: [{ id: 0, members: predecessors.map((_, index) => index) }, { id: 1, members: [targetIndex] }],
+      sequences: [{ from: 0, to: 1, relation: {
+        from: targetIndex - 1, to: targetIndex, kind: "sequence", connectorKind: "conjunction",
+        semanticLicense: "dose-continuation", rule: "typed-regimen-sequence",
+        range: { start: segments[targetIndex - 1].end, end: segments[targetIndex].start }
+      } }]
+    };
+    selectReferencePhase(states, segments, graph, source);
+    const members = states.map((state, index) => selectedReferenceAdministration(state.primaryClause, undefined, index + 1));
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: members.slice(0, targetIndex) }, { administrations: [members[targetIndex]] }
+    ] };
+    return { course, target: target.primaryClause };
+  }
+
+  it("retains the surviving clock in the preserved ordinary mixed meal source", () => {
+    const parsed = parseSig(exactSource);
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), successor = course.stages[1].administrations;
+      expect(course.stages).toHaveLength(2);
+      expect(successor).toHaveLength(1);
+      expect(successor[0].amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(successor[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      expect(successor[0].schedule?.recurrence?.anchors).toBeUndefined();
+      expect(successor[0].schedule?.recurrence?.offset).toBeUndefined();
+      expect(successor[0].schedule?.recurrence?.courseLength?.value).toBe(7);
+      expect(successor[0].schedule?.recurrence?.courseLength?.code ??
+        successor[0].schedule?.recurrence?.courseLength?.unit).toBe("d");
+      const meal = course.stages[0].administrations.find(member =>
+        (member.schedule?.recurrence?.anchors?.indexOf(Q628Event["Before Breakfast"]) ?? -1) >= 0);
+      expect(meal?.amounts?.[0]?.quantity?.value).toBe(1);
+      expect(meal?.schedule?.recurrence?.offset).toBe(30);
+      const labels = { en: formatSig(input, "long", { locale: "en", realizationMode: "normalized" }),
+        th: formatSig(input, "long", { locale: "th", realizationMode: "normalized" }) };
+      expect(labels.en).toContain("8:00 pm");
+      expect(labels.th).toContain("20:00");
+    }
+  });
+
+  it.each([false, true])("keeps the destination duration and selected clock with reversed donors %s", reverse => {
+    const { course, target } = selected(reverse, true);
+    expect(target.schedule?.timeOfDay).toEqual(["20:00:00"]);
+    expect(target.clinicalAdjuncts?.conditionTarget).toBeUndefined();
+    for (const input of forms(course)) {
+      const successor = importCanonicalCourse(input).stages[1].administrations[0];
+      expect(successor.amounts?.[0]?.quantity?.value).toBe(2);
+      expect(successor.schedule?.recurrence?.courseLength?.value).toBe(3);
+      expect(successor.schedule?.recurrence?.courseLength?.code ??
+        successor.schedule?.recurrence?.courseLength?.unit).toBe("d");
+      expect(successor.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      expect(successor.schedule?.recurrence?.offset).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual([
+        "2027-01-08T20:00:00+00:00", "2027-01-09T20:00:00+00:00"
+      ]);
+      expect(nextDueDosesDetailed(input, query).map(dose => dose.administration.amounts?.[0]?.quantity?.value))
+        .toEqual([2, 2]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: day }))
+        .toMatchObject({ totalUnits: 6, unit: "tab" });
+    }
+    for (const partition of ["packed", "split"] as const) {
+      for (const donorCount of [undefined, 3]) {
+        const retained = selected(reverse, true, undefined, partition, donorCount);
+        expect(retained.target.schedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+        expect(retained.target.clinicalAdjuncts?.conditionTarget).toBeUndefined();
+        expect(retained.target.schedule?.frequency).toBe(donorCount === undefined ? undefined : 2);
+        expect(retained.target.schedule?.offset).toBeUndefined();
+        expect(retained.target.schedule?.duration).toBe(3);
+        for (const input of forms(retained.course)) {
+          const current = importCanonicalCourse(input).stages[1].administrations[0];
+          expect(current.amounts?.[0]?.quantity?.value).toBe(2);
+          expect(current.schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+          expect(current.schedule?.recurrence?.frequency).toBe(donorCount === undefined ? undefined : 2);
+          expect(current.schedule?.recurrence?.courseLength?.value).toBe(3);
+        }
+      }
+      const incomplete = selected(reverse, true, undefined, partition, 2).target;
+      expect(incomplete.schedule?.timingReference).toBe("previous");
+      expect(incomplete.schedule?.timeOfDay).toBeUndefined();
+      expect(incomplete.clinicalAdjuncts?.conditionTarget?.localException).toBe(true);
+    }
+  });
+
+  it("does not let the surviving clock complete an unbounded predecessor", () => {
+    const { course, target } = selected(false, false);
+    expect(target.schedule?.timeOfDay).toEqual(["20:00:00"]);
+    expect(target.schedule?.boundsStart).toBeUndefined();
+    expect(target.schedule?.treatmentStartOffsetDays).toBeUndefined();
+    for (const input of forms(course)) {
+      const current = importCanonicalCourse(input);
+      expect(current.stages[0].administrations[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(current.stages[1].administrations[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      const due = nextDueDosesDetailed(input, query);
+      expect(due.map(dose => dose.time)).toEqual([
+        "2027-01-08T07:30:00+00:00", "2027-01-09T07:30:00+00:00"
+      ]);
+      expect(due.map(dose => dose.administration.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
+    }
+  });
+
+  it.each(["absent-target", "duplicate-target", "explicit-count", "different-cadence"] as const)(
+    "retains unresolved reference ownership for %s", change => {
+      const { target } = selected(false, true, change);
+      expect(target.schedule?.timingReference).toBe("previous");
+      expect(target.schedule?.timeOfDay).toBeUndefined();
+      expect(target.clinicalAdjuncts?.conditionTarget?.localException).toBe(true);
+      expect(target.schedule?.duration).toBe(3);
+      expect(target.dose).toMatchObject({ value: 2, unit: "tab" });
+      if (change === "explicit-count") expect(target.schedule?.frequency).toBe(2);
+    }
+  );
+});
+
 describe("Clock references after a selective adjustment", () => {
   const query = { orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", durationValue: 7,
     durationUnit: FhirPeriodUnit.Day, from: "2027-01-18T00:00:00Z" };
