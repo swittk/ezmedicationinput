@@ -24,6 +24,8 @@ export interface MedicationConditionLexicalFeatures {
   sharedAspectName?(subject: string, suffix: string): string;
   /** Nominal in a complete negative condition statement. */
   absentStateName?(text: string): string | undefined;
+  /** A complete supplied label qualifies this finding rather than merely containing its letters. */
+  qualifiesFindingWording?(text: string, finding: string): boolean;
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];

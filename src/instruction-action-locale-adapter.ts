@@ -1104,14 +1104,12 @@ function qualifiedMeasuredSource(
   if (!duration) {
     // The quantity and governor may be independent fields. Retain only a
     // qualified nominal of this same point that the offset renderer accepts.
-    if (partialAnchor) {
-      const start = suppliedEventAnchorStart(context.tokens, relation);
-      const end = selectedTimeAnchorEnd(context, source, start, selected, sourceLocale, false);
-      if (end !== undefined && end < context.limit &&
-          suppliedTimeAnchor(source, selected.normalized, sourceLocale, selected.quantity, relation) !== undefined &&
-          (!suppliedPoint || !translatedCadenceCoversSource(context, end, suppliedPoint, selected, locale)))
-        return source;
-    }
+    const start = suppliedEventAnchorStart(context.tokens, relation);
+    const end = selectedTimeAnchorEnd(context, source, start, selected, sourceLocale, false);
+    if (end !== undefined && end < context.limit &&
+        suppliedTimeAnchor(source, selected.normalized, sourceLocale, selected.quantity, relation) !== undefined &&
+        (!suppliedPoint || !translatedCadenceCoversSource(context, end, suppliedPoint, selected, locale)))
+      return source;
     const relative = eventRelativeTimeAt(context, 0, true);
     return relative && relative.timing === selected.normalized && relative.relation === relation &&
       (relative.anchorEnd > relative.eventEnd || relative.end < context.limit) &&

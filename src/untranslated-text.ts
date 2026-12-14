@@ -441,13 +441,16 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
   return Boolean(text && graph?.actions.length && graph.coverage?.complete && graph.sourceText.includes(text));
 }
 
+function untranslatedDisplacementUnit(value: CanonicalMeasure | undefined, locale: string): boolean {
+  return untranslatedCourseUnit(value, locale) && !measureUnitTranslation(value, locale) ||
+    untranslatedPeriodQualifier(value, locale);
+}
+
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
-  const missingOffsetUnit = (value: CanonicalMeasure | undefined) =>
-    untranslatedCourseUnit(value, locale) && !measureUnitTranslation(value, locale) ||
-    untranslatedPeriodQualifier(value, locale);
-  if (missingOffsetUnit(boundary.displacement) || missingOffsetUnit(boundary.displacementRange?.low) ||
-      missingOffsetUnit(boundary.displacementRange?.high)) return true;
+  if (untranslatedDisplacementUnit(boundary.displacement, locale) ||
+      untranslatedDisplacementUnit(boundary.displacementRange?.low, locale) ||
+      untranslatedDisplacementUnit(boundary.displacementRange?.high, locale)) return true;
   const coding = boundaryContextCoding(boundary, locale);
   const { context: event, whole, separateReference } = boundaryEventWording(boundary, coding, locale);
   if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange) {
@@ -644,6 +647,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedCondition(a.predicate, locale, sourceLocale) ||
       untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||
       untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
+      untranslatedDisplacementUnit(a.phaseOrigin, locale) ||
       untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;
 
   const reference = a.siteReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
@@ -728,7 +732,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     }
   }
 
-  const timing = a.schedule?.code as Wording | undefined;
+  const knownTiming = a.schedule ?? a.provisionalSchedule;
+  const timing = knownTiming?.code as Wording | undefined;
   if (timing) {
     const coding = (preferredPreviewTimingCoding({ code: timing }) ??
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
@@ -743,7 +748,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
-  const repeat = a.schedule?.recurrence;
+  const repeat = knownTiming?.recurrence;
   if (repeat && (untranslatedCourseUnit(repeat.startOffset, locale) && !measureUnitTranslation(repeat.startOffset, locale) ||
       untranslatedPeriodQualifier(repeat.startOffset, locale) ||
       untranslatedCourseUnit(repeat.endOffset, locale) && !measureUnitTranslation(repeat.endOffset, locale) ||
@@ -755,7 +760,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const occurrenceDuration = repeat?.occurrenceDurationRange;
   if (untranslatedVerbatimMeasure(occurrenceDuration?.low, locale) ||
       untranslatedVerbatimMeasure(occurrenceDuration?.high, locale)) return true;
-  for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {
+  for (const placement of repeat?.activityTiming ?? []) {
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },
         locale, "activity", activity.i18n, activity.sourceLocale ?? sourceLocale)) return true;

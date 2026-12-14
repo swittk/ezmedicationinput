@@ -192,8 +192,9 @@ function buildClauseConfidence(internal: ParserState, leftovers: CanonicalSource
   return clampConfidence(confidence);
 }
 
+/** Known administration facts for presentation; provisional timing does not authorize execution. */
 export function canonicalClauseHasAdministrationSemantics(clause: CanonicalSigClause, includeConstraints = true): boolean {
-  const schedule = clause.schedule;
+  const schedule = clause.schedule ?? clause.provisionalSchedule;
   const hasSchedule = Boolean(schedule && (
     schedule.frequency !== undefined ||
     schedule.frequencyMax !== undefined ||

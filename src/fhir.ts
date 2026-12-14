@@ -47,7 +47,7 @@ import {
 import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
+import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom, hasQualifiedPrnWording } from "./prn";
 import { defaultSymptomTextTranslations, normalizeSymptomKey, readDefaultSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
@@ -1374,7 +1374,7 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   // An ordinary translation of a coding is not a new concept label. With
   // a stock scalar, replace it only when the concept primitive expands the
   // named finding itself. Preserve regional synonyms and Coding translations.
-  const expandsFinding = (text: string) => {
+  const expandsFinding = (text: string, locale?: string) => {
     if (!stock || !independent(text)) return false;
     // A complete presence predicate can introduce the same finding as
     // its nominal form. A regional alias merely containing the stock
@@ -1382,14 +1382,7 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
     const sameFinding = (label: string) =>
       resolveWholePrnSymptom(label, readDefaultSymptomDefinition)?.i18n === stock;
     if (sameFinding(text)) return false;
-    const label = normalizeSymptomKey(text);
-    return [authoredText, ...Object.keys(stock).map(locale => stock[locale])].some(name => {
-      if (!name) return false;
-      const head = normalizeSymptomKey(name);
-      const index = label.indexOf(head), end = index + head.length;
-      return head.length > 0 && index >= 0 && end < label.length &&
-        (index === 0 || sameFinding(label.slice(0, end)));
-    });
+    return hasQualifiedPrnWording(text, authoredText, stock, locale);
   };
   const companion = !authoredText ? firstTranslationContent(concept._text, independent) ??
     firstTranslationContent(coding?._display, independent) :

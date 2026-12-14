@@ -138,8 +138,9 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       if (retainedFinding && findingName && !name.toLowerCase().includes(findingName.toLowerCase()))
         name = words.withAuthoredDirections(findingName, name);
       const qualifier = !wording && definition && retainedStateQualifier(condition.name, condition.text, finding, definition, condition.expected);
-      if (qualifier) name = qualifier.toLowerCase().includes(name.toLowerCase())
-        ? qualifier : words.withAuthoredDirections(name, qualifier);
+      if (qualifier && qualifier.coversAbsence) return qualifier.text;
+      if (qualifier) name = qualifier.text.toLowerCase().includes(name.toLowerCase())
+        ? qualifier.text : words.withAuthoredDirections(name, qualifier.text);
       if (condition.expected) return name;
       if (!qualifier && !wording && findingName !== undefined) {
         const negative = words.negateConditionFinding?.(findingName, words);
@@ -2758,8 +2759,10 @@ function formatLongThai(
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
+  const stopPhrases: string[] | undefined = richPrimaryPreparations ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options,
+        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const prnCanAttachToVerb = segments.length === 0;
@@ -2809,7 +2812,8 @@ function formatLongThai(
       })
     : [];
   const richGraphAdministrationText = richPrimaryGraphText
-    ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
+    ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? []), ...(stopPhrases ?? [])]
+        .filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
     : undefined;
   const roundTrip = options?.realizationMode === "roundtrip";
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
