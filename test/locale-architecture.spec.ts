@@ -6055,7 +6055,7 @@ describe("FULL625273 selected wording and residual annotations", () => {
           expect(long).toBe("Take 1 tablet orally until " + expected.wording + ".");
           expect(long.match(/\buntil\b/giu)).toHaveLength(1);
           expect(release625273.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-            .toBe("รับประทาน 1 เม็ดจนกว่า" + expected.thai + ".");
+            .toBe("รับประทาน 1 เม็ด จนกว่า" + expected.thai + ".");
           expect(calls).toHaveLength(2);
           expect(member.amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
           expect(member.schedule).toBeUndefined();
