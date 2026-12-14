@@ -1706,7 +1706,9 @@ function provisionalFhirDisplay(
   const nativeDefault = (target: "short" | "long") => {
     const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
     const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words, locale }) : "";
-    let body = joinGeneratedClauses([recognized, limitText, ...maximums].filter(Boolean));
+    // The condition qualifies the administration and its amount expressions.
+    // Independent maxima follow the qualified primary, in either preview style.
+    let body = joinGeneratedClauses([recognized, ...maximums].filter(Boolean));
     if (target === "short") {
       const adjuncts = clause.clinicalAdjuncts;
       if (adjuncts?.condition) body = appendMedicationConditionText(body, adjuncts.condition, options);
@@ -1715,6 +1717,7 @@ function provisionalFhirDisplay(
       if (adjuncts?.excludedWeekdays?.length)
         body = appendMedicationExcludedWeekdaysText(body, adjuncts.excludedWeekdays, options);
     }
+    body = joinGeneratedClauses([body, limitText].filter(Boolean));
     if (!showIncompleteLabel) return body || words.retainedStructure;
     return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;
   };

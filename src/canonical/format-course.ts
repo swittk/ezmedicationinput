@@ -1734,9 +1734,9 @@ function formatCanonicalBaseNative(
     ...primaryDirections,
     current: joinGeneratedClauses(primaryDirections?.current ? [primaryDirections.current, ...ranges] : ranges)
   };
-  const authoredDelay = authoredQualifiers ? displayClause.schedule?.administrationOffsetMinutes : undefined;
+  const authoredDelay = authoredQualifiers ? displayClause[displayTimingKey]?.administrationOffsetMinutes : undefined;
   if (authoredDelay !== undefined) displayClause = { ...displayClause,
-    schedule: { ...displayClause.schedule, administrationOffsetMinutes: undefined } };
+    [displayTimingKey]: { ...displayClause[displayTimingKey], administrationOffsetMinutes: undefined } };
   const repeat = sourceTiming?.recurrence;
   let administrationTimingNote: string | undefined;
   if (repeat?.frequencyUnresolved) {
@@ -2122,7 +2122,7 @@ export function formatCanonicalCourse(
     !administration.phasePredecessors?.length &&
     !administration.choice
   ) {
-    const recurrence = administration.schedule?.recurrence;
+    const recurrence = (administration.schedule ?? administration.provisionalSchedule)?.recurrence;
     const amount = administration.amounts?.[0];
     if (
       (administration.amounts?.length ?? 0) <= 1 &&
@@ -2406,7 +2406,8 @@ function appendOffsetWindow(
 function offsetAdministrationView(
   display: CanonicalAdministration, clause: CanonicalSigClause
 ): CanonicalAdministration {
-  const timing = display.schedule;
+  const timingKey = display.schedule ? "schedule" : "provisionalSchedule";
+  const timing = display[timingKey];
   if (!timing?.recurrence) return display;
   const {
     frequency: _frequency,
@@ -2425,14 +2426,15 @@ function offsetAdministrationView(
   const codeAgrees = !(_period === undefined && _periodMax !== undefined) &&
     timingCodeMatchesRecurrence(timing.recurrence,
       coding?.code ?? timingCode?.text);
-  const independentText = clause.schedule?.timingTextIsLiteral ? clause.schedule.timingText
+  const clauseTiming = clause.schedule ?? clause.provisionalSchedule;
+  const independentText = clauseTiming?.timingTextIsLiteral ? clauseTiming.timingText
     : independentTimingText(timingCode?.text, timing.recurrence);
   // Select a compatible event from the complete timing before the
   // display view removes cadence. Explicit events/clocks still own it.
-  const eventSchedule = timingEventPreviewSchedule(clause.schedule);
-  if (eventSchedule !== clause.schedule && eventSchedule?.when)
+  const eventSchedule = timingEventPreviewSchedule(clauseTiming);
+  if (eventSchedule !== clauseTiming && eventSchedule?.when)
     rest.anchors = eventSchedule.when;
-  return { ...display, schedule: {
+  return { ...display, [timingKey]: {
     ...(!literalCode && (structuredCount || !codeAgrees)
       ? { ...withoutCode, ...(independentText ? { code: { text: independentText } } : {}) }
       : timing), recurrence: rest
@@ -2552,7 +2554,8 @@ function formatCourseStages(
           generatedPrimary = Boolean(clause.dose && !clause.instructionGraph && !clause.patientInstruction &&
             (!clause.method || resolveMedicationInstructionActionForMethod(clause.method, options)));
         const nativeDefault = (style: "short" | "long"): string => {
-          const repeat = component.schedule?.recurrence;
+          const timingKey = component.schedule ? "schedule" : "provisionalSchedule";
+          const repeat = component[timingKey]?.recurrence;
           const hasOffsets = repeat?.startOffset !== undefined || repeat?.endOffset !== undefined;
           let display = component;
           const origin = component.phaseOrigin, length = repeat?.courseLength;
@@ -2581,7 +2584,7 @@ function formatCourseStages(
               // The matching end, or a later copied phase, is bounded by its heading.
               // A length beginning here remains visible across an earlier global cut.
               const { courseLength: _length, ...cadence } = repeat!;
-              display = { ...display, schedule: { ...display.schedule, recurrence: cadence } };
+              display = { ...display, [timingKey]: { ...display[timingKey], recurrence: cadence } };
             }
           }
           // Once R6 offsets restrict the active window, a plain R5 formatter
