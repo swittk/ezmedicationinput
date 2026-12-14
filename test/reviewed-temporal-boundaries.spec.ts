@@ -6470,6 +6470,14 @@ describe("known timing remains visible without becoming executable", () => {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.schedule).toBeUndefined();
       expect(member.provisionalSchedule?.recurrence).toMatchObject({ ...daily, frequency: 2, ...offsets });
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(en).toMatch(/Dosing starts 1 hour after the period begins/iu);
+        expect(en).toMatch(/No doses during the final 6 hours of each period/iu);
+        expect(th).toContain("เริ่มให้ยาหลังเริ่มรอบ 1 ชั่วโมง");
+        expect(th).toContain("งดยาในช่วง 6 ชั่วโมงสุดท้ายของแต่ละรอบ");
+      }
       expect(nextDueDoses(input, options)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 1,
         durationUnit: FhirPeriodUnit.Day })).toThrow(expect.objectContaining({ code: "timing-required" }));
@@ -6483,7 +6491,7 @@ describe("known timing remains visible without becoming executable", () => {
       sourceText: "On days 2–4 of the menstrual cycle" };
     const marker = q628220Cycle(constraint);
     const source: FhirDosage = { doseAndRate: dose,
-      timing: { repeat: { ...daily, when: [EventTiming.AfterMeal] } },
+      timing: { repeat: { ...daily, when: [EventTiming["After Meal"]] } },
       modifierExtension: [provisional, marker] };
     const clause = canonicalFromFhir(source);
     expect(clause.schedule).toBeUndefined();
@@ -6502,7 +6510,8 @@ describe("known timing remains visible without becoming executable", () => {
         expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
           .toContain("วันที่ 2-4 ของรอบเดือน");
       }
-      expect(nextDueDoses(input, options)).toEqual([]);
+      expect(() => nextDueDoses(input, options))
+        .toThrow(expect.objectContaining({ code: "unresolved-cycle-eligibility" }));
     }
   });
 
