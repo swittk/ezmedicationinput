@@ -29,6 +29,7 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
+  cycleScheduleWarning: reason => `Unresolved schedule: cycle day offsets cannot execute (${reason}); confirm or correct the cycle while retaining the prescribed dose.`,
   conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,
   negateConditionFinding(name, words) {
     // Inheriting a different finding renderer or prefix leaves that wording

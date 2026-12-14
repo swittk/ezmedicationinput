@@ -9,7 +9,7 @@ import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview, formatDoseLimits, independentTimingDisplay } from "./canonical/format-course";
+  defaultAmountRoleWording, rateRangePreview, formatDoseLimits, independentTimingDisplay } from "./canonical/format-course";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
@@ -175,7 +175,7 @@ import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingTe
 import { canonicalWithholdingOccurrence } from "./instruction-graph";
 import { derivedTimingCode, preferredPreviewTimingCoding, preferredTimingCoding } from "./timing-summary";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
-import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
+import { formatCycleScheduleWarning, resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
   applyPrnReasonCoding,
@@ -1003,7 +1003,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
         ...buildSemanticLintIssues(result, input, {
           start: segment.start,
           end: segment.start + segment.text.length
-        })
+        }, options)
       );
       results.push({ result, issues });
       resultSegments.push(segment);
@@ -1133,9 +1133,12 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // Native quantities retain opaque duration units and independent endpoints.
   const duration = dosage.timing?.repeat?.boundsDuration;
   const durationRange = dosage.timing?.repeat?.boundsRange;
-  if (duration?.value !== undefined && !getQuantityDurationUnit(duration) ||
-      durationRange?.low?.value !== undefined && !getQuantityDurationUnit(durationRange.low) ||
-      durationRange?.high?.value !== undefined && !getQuantityDurationUnit(durationRange.high)) return true;
+  if (duration?.value !== undefined &&
+        (!getQuantityDurationUnit(duration) || firstTranslationContent(duration._unit)) ||
+      durationRange?.low?.value !== undefined &&
+        (!getQuantityDurationUnit(durationRange.low) || firstTranslationContent(durationRange.low._unit)) ||
+      durationRange?.high?.value !== undefined &&
+        (!getQuantityDurationUnit(durationRange.high) || firstTranslationContent(durationRange.high._unit))) return true;
   const missingSite = !dosage.site?.text && !dosage.site?.coding?.some(coding => coding.code);
   if (missingSite && dosage.siteReference) {
     const site = dosage.siteReference as typeof dosage.siteReference & { _display?: FhirR6PrimitiveElement };
@@ -1170,7 +1173,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // The compact clause has no slot for a supplied primary role translation.
   if (primary?.type?._text) {
     const locale = options?.i18n?.locale ?? options?.locale ?? resolveSigLocalization(undefined, options?.i18n)?.locale ?? "en";
-    if (getPrimitiveTranslation(primary.type._text, locale)) return true;
+    if (getPrimitiveTranslation(primary.type._text, locale) || defaultAmountRoleWording(primary.type)) return true;
   }
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;
@@ -2042,7 +2045,8 @@ function resolvePrimaryParseResult(
 function buildSemanticLintIssues(
   result: ParseResult,
   input: string,
-  fallbackRange?: TextRange
+  fallbackRange?: TextRange,
+  options?: ParseOptions
 ): LintIssue[] {
   const issues: LintIssue[] = [];
   const clause = result.meta.canonical.clauses[0];
@@ -2052,6 +2056,14 @@ function buildSemanticLintIssues(
     : input;
   const trimmedText = text.trim() || text;
   const tokens = trimmedText ? trimmedText.split(/\s+/).filter((part) => part.length > 0) : [];
+
+  const cycleReason = result.meta.canonical.administration?.cycleDays?.reason ??
+    clause?.schedule?.cycleDayConstraint?.reason ?? clause?.provisionalSchedule?.cycleDayConstraint?.reason;
+  if (cycleReason) issues.push({
+    message: formatCycleScheduleWarning(cycleReason, resolveCourseLanguage(options?.locale, options?.i18n,
+      resolveSigLocalization(options?.locale, options?.i18n))),
+    text: trimmedText, tokens: [], range
+  });
 
   for (const warning of result.warnings) {
     if (!warning.startsWith("Incomplete sig:")) {
@@ -2092,6 +2104,6 @@ function resolvePrimaryLintResult(
       range: group.range
     };
   });
-  issues.push(...buildSemanticLintIssues(result, input));
+  issues.push(...buildSemanticLintIssues(result, input, undefined, options));
   return { result, issues };
 }

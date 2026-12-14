@@ -1077,11 +1077,48 @@ function onlyProcedureFields(value: object, fields: readonly string[]): boolean 
  * selected clock, guard, relative argument or unowned source remains a
  * typed native obligation; it is never admitted as an unknown wildcard. */
 export function independentActionConstraint(sign: HpsgSign): IndependentActionConstraint | undefined {
+  return independentActionSource(sign, "source");
+}
+
+/** A real marked source has its own open leading relation. Its observation
+ * shares native Action/source validation, but is not an admitted V9 state. */
+export type MarkedIndependentActionConstraint = Omit<IndependentActionConstraint, "kind"> & {
+  readonly kind: "marked-independent-actions";
+};
+
+export function markedIndependentActionConstraint(sign: HpsgSign): MarkedIndependentActionConstraint | undefined {
+  if (sign.type !== "head-marker-phrase") return;
+  const source = independentActionSource(sign, "marked");
+  if (!source) return;
+  const key = "marked:" + source.key;
+  return { ...source, kind: "marked-independent-actions", key, countFreeKey: key };
+}
+
+/** Observe a real Amount-bearing member through the same native Action
+ * checks. This is a current shape predicate, not V9 admission or a rank
+ * certificate: the Amount can own source outside the Action spans. */
+export function measuredIndependentActionSource(sign: HpsgSign): boolean {
+  return sign.type === "clause-sign" && independentActionSource(sign, "measured") === true;
+}
+
+function independentActionSource(sign: HpsgSign, form: "source" | "marked"): IndependentActionConstraint | undefined;
+function independentActionSource(sign: HpsgSign, form: "measured"): boolean | undefined;
+function independentActionSource(
+  sign: HpsgSign, form: "source" | "marked" | "measured"
+): IndependentActionConstraint | boolean | undefined {
   const { head, valence: v, cont: c, nonlocal } = sign.synsem;
+  const leading = form === "marked", measured = form === "measured";
+  if (measured && (!head.dose?.unit || head.dose.value === undefined && !head.dose.range ||
+      !onlyProcedureFields(head.dose, ["unit", "value", "range", "comparator"]) ||
+      v.temporal && !onlyProcedureFields(v.temporal, ["doseRanges"]))) return;
   if (sign.fs.type !== sign.type || !sign.fs.features.SYNSEM || !sign.tokens.length || c.clauseKind !== "administration" ||
-      !onlyProcedureFields(head, []) ||
-      !onlyProcedureFields(v, ["site", "instructions", "instructionActions", "instructionDirectives", "instructionCoordinations"]) ||
-      !onlyProcedureFields(c, ["clauseKind", "eventSelections", "coordinationMarker", "instructionRelationMarkers", "administrationTechnique"]) ||
+      !onlyProcedureFields(head, measured ? ["dose"] : []) ||
+      !onlyProcedureFields(v, measured
+        ? ["site", "instructions", "instructionActions", "instructionDirectives", "instructionCoordinations", "temporal"]
+        : ["site", "instructions", "instructionActions", "instructionDirectives", "instructionCoordinations"]) ||
+      !onlyProcedureFields(c, measured
+        ? ["clauseKind", "eventSelections", "instructionRelations", "administrationTechnique"]
+        : ["clauseKind", "eventSelections", "coordinationMarker", "instructionRelationMarkers", "administrationTechnique"]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) || sign.selectedScheduleDaughters?.length ||
       sign.ownedScheduleDaughterStart !== undefined || sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.warnings?.length ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
@@ -1149,12 +1186,18 @@ export function independentActionConstraint(sign: HpsgSign): IndependentActionCo
         occurrences.current(link.left) !== actions[i] || occurrences.current(link.right) !== actions[i + 1] ||
         link.sourceRange.start < actions[i].span.end || link.sourceRange.end > actions[i + 1].span.start) return;
   }
-  const marker = c.coordinationMarker;
-  if (marker && (marker.implicit || marker.coordination !== "conjunction" || !marker.sourceRange ||
-      marker.sourceRange.start < low || marker.sourceRange.end > actions[0].span.start)) return;
-  const tails = c.instructionRelationMarkers;
-  if (tails?.length && (tails.length !== 1 || !tails[0].implicit || tails[0].kind !== AdviceRelation.Then ||
-      tails[0].sourceRange.start < actions[actions.length - 1].span.end || tails[0].sourceRange.end > high)) return;
+  const marker = c.coordinationMarker, tails = c.instructionRelationMarkers;
+  if (measured) {
+    if (marker || tails?.length) return;
+  } else if (leading) {
+    if (marker || tails?.length !== 1 || !tails[0].implicit || tails[0].kind !== AdviceRelation.Then ||
+        tails[0].sourceRange.start < low || tails[0].sourceRange.end > actions[0].span.start) return;
+  } else {
+    if (marker && (marker.implicit || marker.coordination !== "conjunction" || !marker.sourceRange ||
+        marker.sourceRange.start < low || marker.sourceRange.end > actions[0].span.start)) return;
+    if (tails?.length && (tails.length !== 1 || !tails[0].implicit || tails[0].kind !== AdviceRelation.Then ||
+        tails[0].sourceRange.start < actions[actions.length - 1].span.end || tails[0].sourceRange.end > high)) return;
+  }
   const site = v.site;
   if (site && (!site.actionOwner || !occurrences.current(site.actionOwner) || site.attachmentClass !== "procedure" ||
       !site.range || site.coordination || site.administrationOwner || site.destination || site.restrictions?.length ||
@@ -1169,6 +1212,29 @@ export function independentActionConstraint(sign: HpsgSign): IndependentActionCo
     for (const argument of site.actionOwner!.args)
       if (argument.span && (argument.span.start < low || argument.span.end > high)) return;
   }
+  if (measured) {
+    // The native scope discharges one leading marker from the scalar Dose
+    // endpoint to this actual first Action. Observe that closed local edge;
+    // never erase it or admit arbitrary inherited relations as V9 content.
+    const relations = c.instructionRelations, doses = v.temporal?.doseRanges;
+    if (actions.length < 2 || !amountFree || relations?.length !== 1 || !doses?.length) return;
+    const relation = relations[0], first = actions[0], origin = selectedActionOrigin(first);
+    if (relation.kind !== AdviceRelation.Then || !relation.implicit ||
+        !onlyProcedureFields(relation, ["kind", "from", "to", "sourceRange", "implicit"]) ||
+        relation.from.administration !== true || !onlyProcedureFields(relation.from, ["sourceRange", "administration"]) ||
+        relation.to.action !== first || !onlyProcedureFields(relation.to, ["sourceRange", "action"]) ||
+        relation.to.sourceRange.start !== origin.span.start || relation.to.sourceRange.end !== origin.span.end ||
+        relation.to.sourceRange.start >= relation.to.sourceRange.end ||
+        relation.sourceRange.start >= relation.sourceRange.end ||
+        relation.from.sourceRange.end > relation.sourceRange.start ||
+        relation.sourceRange.end > relation.to.sourceRange.start) return;
+    let ownsFrom = false;
+    for (const dose of doses) {
+      if (dose.start < low || dose.start >= dose.end || dose.end > relation.sourceRange.start) return;
+      if (dose.start === relation.from.sourceRange.start && dose.end === relation.from.sourceRange.end) ownsFrom = true;
+    }
+    return ownsFrom;
+  }
   const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
   const actionSource = sourceLength(actions.map(action => action.span), sign.tokens);
   // Site alternatives cannot change source rank after their complete
@@ -1176,7 +1242,7 @@ export function independentActionConstraint(sign: HpsgSign): IndependentActionCo
   if (owned !== actionSource) return;
   const technique = independentActionTechnique(sign.synsem);
   if (!technique) return;
-  return actionConstraint(sign.type, actions.length, !!site, !!marker, !!tails?.length, c.clauseKind, owned, amountFree, preparation,
+  return actionConstraint(sign.type, actions.length, !!site, !!marker, !leading && !!tails?.length, c.clauseKind, owned, amountFree, preparation,
     !!site?.treatmentLocus, technique);
 }
 

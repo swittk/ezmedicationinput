@@ -1,4 +1,5 @@
-import { localizedValue } from "./localization";
+import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
+import { inferMedicationLocale } from "./locale-detection";
 import { anchoredScheduleDurationEnd } from "./regimen/regimen";
 import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
@@ -51,7 +52,7 @@ import {
 import { clockTargetExtension, readClockTarget, buildConditionExtension, parseConditionExtension, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { currentNominalPrnReason, getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
+import { normalizedPrnReasonText, currentNominalPrnReason, getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
 import { defaultSymptomTextTranslations, normalizeSymptomKey, readDefaultSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
@@ -1564,12 +1565,24 @@ function getFallbackSiteText(site: FhirR6CodeableConcept | undefined, coding: Fh
 /** A compatible supplied label must win before a lower tier's exact key.
  * Keep the original locale tags, including independent regional variants. */
 function withTranslationFallback(
-  supplied: Record<string, string> | undefined, fallback: Record<string, string> | undefined
+  supplied: Record<string, string> | undefined, fallback: Record<string, string> | undefined,
+  display?: Record<string, string>
 ): Record<string, string> | undefined {
   if (!supplied || !fallback) return supplied ?? fallback;
   const selected = { ...supplied };
-  for (const locale of Object.keys(fallback))
-    if (localizedValue(supplied, locale) === undefined) selected[locale] = fallback[locale];
+  // A regional label can serve its parent, but cannot supply siblings.
+  // A supplied parent, on the other hand, covers every descendant.
+  for (const locale of Object.keys(fallback)) {
+    const target = normalizeLocaleTag(locale);
+    const covered = target && Object.keys(supplied).some(key => {
+      const tag = normalizeLocaleTag(key);
+      return tag && (tag === target || target.startsWith(tag + "-")) && supplied[key]?.trim();
+    });
+    // A parent Coding label must not mask a compatible regional concept.
+    // It remains available on the Coding for other regional requests.
+    if (!covered && !(display?.[locale] && display[locale] === fallback[locale] && localizedValue(supplied, locale)))
+      selected[locale] = fallback[locale];
+  }
   return selected;
 }
 
@@ -1587,22 +1600,24 @@ function codeableConceptTranslationI18n(
   let textFallback = fallback;
   if (fallback && display) {
     const source = concept?.text?.trim();
-    if (!source || coding?.display && normalizeSymptomKey(source) === normalizeSymptomKey(coding.display)) {
+    if (!source || !coding?.display || normalizeSymptomKey(source) === normalizeSymptomKey(coding.display)) {
       textFallback = withTranslationFallback(display, fallback);
     } else if (coding?.display &&
         defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback) {
       // Distinct aliases may name the same finding. The authored name
       // still wins in its own language over a translated coding display.
       const translated: Record<string, string> = {};
+      const sourceLanguage = baseLanguageTag(inferMedicationLocale(source));
       for (const locale in display) {
         const label = localizedValue(fallback, locale);
-        if (!label || normalizeSymptomKey(source) !== normalizeSymptomKey(label)) translated[locale] = display[locale];
+        if (sourceLanguage !== baseLanguageTag(locale) &&
+            (!label || normalizeSymptomKey(source) !== normalizeSymptomKey(label))) translated[locale] = display[locale];
       }
       textFallback = withTranslationFallback(translated, fallback);
     }
   }
   const text = getPrimitiveTranslations(concept?._text);
-  return { text: withTranslationFallback(text, textFallback), display };
+  return { text: withTranslationFallback(text, textFallback, coding?.code ? display : undefined), display };
 }
 
 /** Preserve one selected nominal's exact Coding and translation primitives. */
@@ -1651,29 +1666,19 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const stock = defaultSymptomTextTranslations(system, coding?.code, authoredText);
   const independent = (text: string) => !stock || defaultSymptomTextTranslations(system, coding?.code, text) !== stock;
   const generic = stock && stock === defaultSymptomTextTranslations(system, coding?.code, undefined);
-  // An ordinary translation of a coding is not a new concept label. With
-  // a stock scalar, replace it only when the concept primitive expands the
-  // named finding itself. Preserve regional synonyms and Coding translations.
-  const expandsFinding = (text: string) => {
-    if (!stock || !independent(text)) return false;
-    // A complete presence predicate can introduce the same finding as
-    // its nominal form. A regional alias merely containing the stock
-    // noun is not sufficient evidence of a qualified symptom.
-    const sameFinding = (label: string) =>
-      resolveWholePrnSymptom(label, readDefaultSymptomDefinition)?.i18n === stock;
-    if (sameFinding(text)) return false;
-    const label = normalizeSymptomKey(text);
-    return [authoredText, ...Object.keys(stock).map(locale => stock[locale])].some(name => {
-      if (!name) return false;
-      const head = normalizeSymptomKey(name);
-      const index = label.indexOf(head), end = index + head.length;
-      return head.length > 0 && index >= 0 && end < label.length &&
-        (index === 0 || sameFinding(label.slice(0, end)));
-    });
-  };
+  // Locale alternatives do not establish one replacement scalar. Reuse
+  // the existing complete-label owner so import and normalized metadata
+  // require the same unambiguous qualification before promoting wording.
+  // Apply the same authored-language ownership before assessing a companion.
+  const supplied = generic ? codeableConceptTranslationI18n(concept, coding, stock) : undefined;
+  const qualified = generic && authoredText ? normalizedPrnReasonText({
+    text: authoredText,
+    i18n: withTranslationFallback(supplied?.text, supplied?.display),
+    coding: coding?.code ? { code: coding.code, display: coding.display, system: coding.system } : undefined
+  }) : undefined;
   const companion = !authoredText ? firstTranslationContent(concept._text, independent) ??
     firstTranslationContent(coding?._display, independent) :
-    generic ? firstTranslationContent(concept._text, expandsFinding) : undefined;
+    qualified && qualified !== authoredText ? qualified : undefined;
   const i18n = codeableConceptTranslationI18n(concept, coding, companion ? undefined : stock);
   if (companion) {
     // Either primitive may repeat the broad code while the other locale
@@ -1687,7 +1692,7 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
       return labels;
     };
     i18n.text = withTranslationFallback(complete(i18n.text), withTranslationFallback(complete(i18n.display),
-      defaultSymptomTextTranslations(system, coding?.code, companion)));
+      defaultSymptomTextTranslations(system, coding?.code, companion)), coding?.code ? i18n.display : undefined);
   }
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   const source = concept.extension?.find(field => field.url === PRN_PREDICATE_EXTENSION_URL);

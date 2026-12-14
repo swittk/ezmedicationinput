@@ -2322,6 +2322,35 @@ export function procedureAdministrationConjunction(target: HpsgSynsem, frames: r
     !procedure.args.some(argument => argument.role === AdviceArgumentRole.Amount);
 }
 
+/** An unresolved Event keeps its actual temporal daughters and governing Action.
+ * Only the measured administration that owns that Event depends on its pending
+ * Time. A later reference, procedure or negative Action cannot suspend another
+ * head's independently selected cadence. */
+export function selectedUnresolvedEventTiming(
+  sign: HpsgSign, actions: readonly AdviceFrame[]
+): HpsgEventSelection | undefined {
+  const { synsem } = sign, { dose, method } = synsem.head;
+  const binding = dose?.actionBinding;
+  if (!binding || dose?.attachmentClass === "procedure") return;
+  const primary = binding.preparation ? binding.administration : binding.frame;
+  if (!primary) return;
+  const occurrences = selectedActionOccurrences(actions), administration = occurrences.current(primary);
+  if (!administration) return;
+  for (const event of synsem.cont.eventSelections ?? []) {
+    if (!event.owner || event.condition || event.timing || event.representation !== "instruction" ||
+        event.instruction?.coding || occurrences.current(event.owner) !== administration) continue;
+    const time = event.arguments?.find(argument => argument.role === AdviceArgumentRole.Time ||
+      argument.role === AdviceArgumentRole.MealState);
+    if (!time || selectedActionAttachment(administration, dose, method, time) !== "administration") continue;
+    if (event.daughters.some(daughter => !daughter.nominalRelation &&
+        (daughter.nominal.event || daughter.nominal.modifiedMealState ||
+          daughter.nominal.argument?.role === AdviceArgumentRole.MealState) &&
+        (daughter.relation === "before" || daughter.relation === "after" || daughter.relation === "with" ||
+          daughter.recurring || daughter.quantity && daughter.relation !== "without"))) return event;
+  }
+  return;
+}
+
 /** The actual complete head determines whether this predicate is a dose guard
  * or an instruction condition. A reference Time keeps its measured follow-up local. */
 export function conditionTargetIsAdministration(

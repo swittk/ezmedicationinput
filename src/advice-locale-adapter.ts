@@ -416,6 +416,15 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
   locale: "en",
   medicationConditions: {
     ...STOCK_MEDICATION_CONDITIONS,
+    absentStateName: text => /^(?:only\s+if\s+|if\s+)?(.+?)\s+(?:is|are)\s+absent[.]?$/iu.exec(text)?.[1] ??
+      /^no\s+(.+?)[.]?$/iu.exec(text)?.[1],
+    qualifiesFindingWording(text, finding) {
+      const phrase = text.trim().toLowerCase(), nominal = finding.trim().toLowerCase();
+      const start = nominal ? phrase.indexOf(nominal) : -1, end = start + nominal.length;
+      return start >= 0 && (start > 0 || end < phrase.length) &&
+        (start === 0 || !/[\p{L}\p{N}_]/u.test(phrase[start - 1])) &&
+        (end === phrase.length || !/[\p{L}\p{N}_]/u.test(phrase[end]));
+    },
     medicationTargetReferences: new Map([["it", { en: "it", th: "ยานี้" }]]),
     activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
   },
@@ -469,6 +478,10 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   medicationConditions: {
     ...STOCK_MEDICATION_CONDITIONS,
     medicationTargetReferences: new Map([["ยานี้", { en: "this medication", th: "ยานี้" }]]),
+    qualifiesFindingWording(text, finding) {
+      const phrase = text.trim(), nominal = finding.trim();
+      return Boolean(nominal && phrase !== nominal && phrase.includes(nominal));
+    },
     activityConcernTail: /(?:ลำบาก|ไม่ได้)$/u
   },
   realizeModality(modality) { return modality ? TH_MODALITY[modality] ?? modality : undefined; },

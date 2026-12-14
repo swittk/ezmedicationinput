@@ -1,4 +1,6 @@
+import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "../../i18n";
 import { weeklyWeekdayFromSurface } from "../lexical-classes";
+import { preserveSelectedActionOrigin } from "../action-binding";
 import { treatmentPeriodLabels } from "../../locale-realization";
 import type { ActionValenceSelection } from "../action-valence";
 import { prepareInstructionCandidates, preposedProcedureTime, selectedActionValenceAt } from "../procedural-context";
@@ -20,7 +22,7 @@ import { frameActionDefinition } from "../../instruction-graph";
 import { isRepeatOccurrence } from "../cadence-argument";
 import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
 import { isAdviceConditionCue } from "../../advice-locale-adapter";
-import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt } from "../lexical-classes";
+import { ALTERNATE_INTERVAL_QUANTITIES, courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -589,7 +591,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     ? normalizeTokenLower(context.tokens[start + 2]) : undefined;
   const unit = unitSurface && mapIntervalUnit(unitSurface);
   const when = unitSurface ? DAYPART_INTERVAL_TOKENS.get(unitSurface) : undefined;
-  if (quantityLower === ALTERNATE_INTERVAL_QUANTITY && unitSurface) {
+  if (ALTERNATE_INTERVAL_QUANTITIES.has(quantityLower) && unitSurface) {
     // The named weekday or range selects positions in a two-week
     // period. A separately stated frequency retains its own authority.
     const days = weekdayRangeAt(context, start + 2);
@@ -3974,6 +3976,17 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
     // registered labels supply equivalent wording for other locales.
     i18n[inferMedicationLocale(sourceText, context.options?.locale)] = sourceText;
   }
+  // The same selected Result can be carried by the Action and by this
+  // lexical end instruction. Record only that actual argument subset;
+  // downstream occurrence matching decides whether its Action was selected.
+  const owner = selectedActionValenceAt(context, lead.sourceStart, end);
+  let frames: AdviceFrame[] | undefined;
+  if (owner?.attachmentClass === "administration") {
+    const result = owner.frame.args.find(argument => argument.role === AdviceArgumentRole.Result &&
+      argument.relation === AdviceRelation.Until &&
+      argument.span?.start === context.tokens[start + 1]?.sourceStart && argument.span?.end === end);
+    if (result) frames = [preserveSelectedActionOrigin(owner.frame, { ...owner.frame, args: [result] })];
+  }
   return lexicalSign({
     type: 'instruction-sign',
     rule: 'hpsg.lex.instruction.openEndedCourseCondition',
@@ -3986,6 +3999,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
       valence: { instructions: [{
         text,
         i18n,
+        ...(frames ? { frames, attachment: "administration" as const } : {}),
         evidence: [{
           rule: 'hpsg.lex.instruction.openEndedCourseCondition',
           spans: [{ start: lead.sourceStart, end, text: sourceText }]
@@ -4470,9 +4484,9 @@ export function cycleScheduleRule() {
           cont: { clauseKind: 'administration' }
         },
         scheduleFields: ['cycleDayConstraint'],
-        warnings: [
-`Unresolved schedule: cycle day offsets cannot execute (${cycle.error}); confirm or correct the cycle while retaining the prescribed dose.`
-        ],
+        warnings: [formatCycleScheduleWarning(cycle.error,
+          resolveCourseLanguage(context.options?.locale, context.options?.i18n,
+            resolveSigLocalization(context.options?.locale, context.options?.i18n)))],
         score: 30 + tokens.length
       })];
     }

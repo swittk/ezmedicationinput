@@ -646,24 +646,18 @@ export function resolveMedicationInstructionActionCandidates(
       }
     }
   }
-  let last = surfaces.length - 1;
-  let row: ActionRow | undefined;
   for (let i = 0; i < surfaces.length; i++) {
-    const target = normalizeActionSurface(surfaces[i]);
+    const surface = surfaces[i], target = normalizeActionSurface(surface);
     const alias = includeSequence && sequence.get(target);
-    if (alias) return { surface: surfaces[i], definition: normalizeCustomDefinition(alias.surface, alias.input) };
-    row = ordinary.exact.get(target);
-    if (row) { last = i; break; }
+    if (alias) return { surface, definition: normalizeCustomDefinition(alias.surface, alias.input) };
+    // Candidate order precedes dictionary fallback. A configured sequence
+    // wins within this candidate, never over an earlier stock candidate.
+    const stock = includeSequence && resolveMedicationInstructionSequenceAction(surface);
+    if (stock) return { surface, definition: stock };
+    const row = ordinary.exact.get(target);
+    if (row) return { surface, definition: normalizeCustomDefinition(row.surface, row.input) };
   }
-  // A configured sequence up to the first ordinary match takes priority
-  // over the stock sequence fallback at any earlier position.
-  if (includeSequence) {
-    for (let i = 0; i <= last; i++) {
-      const surface = surfaces[i], definition = resolveMedicationInstructionSequenceAction(surface);
-      if (definition) return { surface, definition };
-    }
-  }
-  return row && { surface: surfaces[last], definition: normalizeCustomDefinition(row.surface, row.input) };
+  return undefined;
 }
 
 export function resolveMedicationInstructionSequenceAction(

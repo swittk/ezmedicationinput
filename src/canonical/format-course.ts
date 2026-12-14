@@ -183,6 +183,13 @@ export function unevaluatedExpressionText(
       : expression.name);
   return (words ?? resolveCourseLanguage()).expression(kind, detail);
 }
+/** Select only the actual Quantity's unit translation, retaining its coded unit identity. */
+function selectedCourseTimeUnit(quantity: CanonicalMeasure | undefined, locale?: string): string | undefined {
+  if (!quantity || !locale) return undefined;
+  const unit = getQuantityDurationUnit(quantity);
+  const selected = measureUnitTranslation(quantity, locale);
+  return selected && (!unit || !conflictsWithDurationUnit(selected, unit)) ? selected : undefined;
+}
 /** Preserve temporal units exactly. Locale rules own wording; calendar
  * months/years are never approximated as day counts by realization. */
 function formatCourseTimeQuantity(
@@ -190,10 +197,9 @@ function formatCourseTimeQuantity(
   comparator: string | null = getQuantityComparator(quantity) ?? null
 ): string {
   const unit = getQuantityDurationUnit(quantity);
-  const selected = locale ? measureUnitTranslation(quantity, locale) : undefined;
+  const selected = selectedCourseTimeUnit(quantity, locale);
   const stock = unit ? words.timeUnit(unit, quantity.value) : undefined;
-  const label = selected && (!unit || !conflictsWithDurationUnit(selected, unit))
-    ? selected : stock ?? quantity.unit ?? quantity.code ?? "";
+  const label = selected ?? stock ?? quantity.unit ?? quantity.code ?? "";
   return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
 }
 function formatRecurrencePeriod(
@@ -1084,7 +1090,7 @@ function administrationHasClinicalFacts(a: CanonicalAdministration, includeMembe
       (includeSafety && (a.limits?.length || safetyHasClinicalFacts(a.safety))) || a.phaseOrigin ||
       (includeMemberBounds && (a.phaseStart || a.phaseEnd)) || a.anchoredLength ||
       a.onsetDays !== undefined || a.delayMinutes !== undefined || a.cycleDays) return true;
-  const timing = a.schedule;
+  const timing = a.schedule ?? a.provisionalSchedule;
   if (timing?.explicitEvents?.length || timing?.code) return true;
   const r = timing?.recurrence;
   return !!r && (r.count !== undefined || r.countMax !== undefined || r.countUnresolved || !!r.sharedCount ||
@@ -1181,6 +1187,13 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   return stock;
 }
 
+/** A companion-only role retains the default locale, then its actual supplied wording. */
+export function defaultAmountRoleWording(role: NonNullable<CanonicalAmount["role"]>): string | undefined {
+  const element = (role as { _text?: FhirR6PrimitiveElement })._text;
+  return role.text ? undefined :
+    getPrimitiveTranslation(element, resolveSigLocalization()?.locale) ?? firstTranslationContent(element);
+}
+
 /** Independent role wording qualifies the selected coded amount itself. */
 export function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string,
   words?: CourseLanguage): string | undefined {
@@ -1211,7 +1224,7 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   const role = amount.role;
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
-  const translated = suppliedAmountRoleWording(role, locale, words);
+  const translated = suppliedAmountRoleWording(role, locale, words) ?? defaultAmountRoleWording(role);
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
     if (standardRole) {
@@ -1248,7 +1261,13 @@ export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
 export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string, concept: { text?: string; _text?: FhirR6PrimitiveElement }
 ): { text: string; retained?: boolean; scalarDisplay?: boolean; scalarConcept?: boolean; note?: string } | undefined {
-  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text)) return undefined;
+  if (!coding?.code) {
+    const selected = getPrimitiveTranslation(concept._text, locale);
+    if (selected !== undefined) return { text: selected };
+    const text = concept.text?.trim() || firstTranslationContent(concept._text);
+    return text ? { text, scalarConcept: Boolean(concept.text?.trim()), retained: !concept.text?.trim() } : undefined;
+  }
+  if (!(coding.display || coding._display || coding.i18n || concept._text)) return undefined;
   if (!isPreviewTimingCoding(coding)) {
     // A local identifier is opaque even when it spells a standard cadence.
     // Its complete display translation belongs to this Coding alone.
@@ -1454,17 +1473,40 @@ function formatCanonicalBaseNative(
   let eventQualification: string | undefined;
   // An offset display copy omits the Coding to suppress its unrestricted
   // cadence. Only the original component can supply its independent wording.
-  if (displayClause.schedule && source.schedule?.code?.coding?.length) {
-    const coding = preferredTimingCoding(source.schedule) as FhirCoding | undefined;
-    const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", source.schedule.code);
+  const sourceTiming = source.schedule ?? source.provisionalSchedule;
+  const displayTimingKey = displayClause.schedule ? "schedule" : "provisionalSchedule";
+  const displayTiming = displayClause[displayTimingKey];
+  if (displayTiming && sourceTiming?.code &&
+      (sourceTiming.code.coding?.length || "_text" in sourceTiming.code)) {
+    const coding = preferredTimingCoding(sourceTiming) as FhirCoding | undefined;
+    const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", sourceTiming.code);
     // The event label qualifies this administration. It must not add an
     // occasion alongside an explicit clock, shifted event or recurrence.
     if (label && coding?.code && isPreviewTimingCoding(coding) && timingPreviewDescriptor(coding.code)?.when?.length)
       eventQualification = label.text;
     else if (label) {
       eventQualification = label.note;
-      displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText: label.text, timingTextIsLiteral: true } };
+      displayClause = { ...displayClause, [displayTimingKey]: { ...displayTiming, timingText: label.text, timingTextIsLiteral: true } };
     }
+  }
+  // The native Quantity owns any supplied unit qualification. Its compact
+  // display clause has existing label slots; change only this display copy,
+  // leaving the actual coded duration and provisional eligibility untouched.
+  if (displayTiming && (displayTiming.duration !== undefined || displayTiming.durationMax !== undefined)) {
+    const repeat = sourceTiming?.recurrence;
+    const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
+    const lower = repeat?.courseLength ?? a.anchoredLength?.quantity ?? range?.low;
+    const qualifiedUnit = (quantity: CanonicalMeasure | undefined) => {
+      const selected = selectedCourseTimeUnit(quantity, env.locale);
+      return selected && getQuantityDurationUnit({ unit: selected }) !== getQuantityDurationUnit(quantity)
+        ? selected : undefined;
+    };
+    const lowUnit = qualifiedUnit(lower ?? range?.high), highUnit = qualifiedUnit(range?.high);
+    if (lowUnit || highUnit) displayClause = { ...displayClause, [displayTimingKey]: {
+      ...displayClause[displayTimingKey],
+      ...(lowUnit ? { durationUnit: undefined, durationUnitLabel: lowUnit } : {}),
+      ...(highUnit ? { durationMaxUnit: undefined, durationMaxUnitLabel: highUnit } : {})
+    } };
   }
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? selectedText : undefined;
@@ -1480,7 +1522,7 @@ function formatCanonicalBaseNative(
   const primaryRole = primaryAmount?.role;
   const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
   const primaryRoleText = orderedRole && independentAmountRoleText(primaryRole, orderedRole,
-    suppliedAmountRoleWording(primaryRole, env.locale, words), words);
+    suppliedAmountRoleWording(primaryRole, env.locale, words) ?? defaultAmountRoleWording(primaryRole!), words);
   if (primaryRoleText && !pairedRate) ranges.push(primaryRoleText);
   // A single labelled amount can have explicit allocation. In a mixed
   // vector the discrete and metric entries retain their own unit defaults.
@@ -1534,7 +1576,7 @@ function formatCanonicalBaseNative(
   // A primary dose can carry its only role wording on a primitive.
   // A rate, expression or rich endpoint label already includes that wording.
   if (primaryRole && !orderedRole && !primaryRateLabelled && !ranges.length) {
-    const wording = suppliedAmountRoleWording(primaryRole, env.locale, words);
+    const wording = suppliedAmountRoleWording(primaryRole, env.locale, words) ?? defaultAmountRoleWording(primaryRole);
     if (wording) ranges.push(wording);
   }
   let primaryDirections = deferredDirections?.current || deferredDirections?.postInstructions ? deferredDirections
@@ -1546,7 +1588,7 @@ function formatCanonicalBaseNative(
   const authoredDelay = authoredQualifiers ? displayClause.schedule?.administrationOffsetMinutes : undefined;
   if (authoredDelay !== undefined) displayClause = { ...displayClause,
     schedule: { ...displayClause.schedule, administrationOffsetMinutes: undefined } };
-  const repeat = source.schedule?.recurrence;
+  const repeat = sourceTiming?.recurrence;
   let administrationTimingNote: string | undefined;
   if (repeat?.frequencyUnresolved) {
     // The native unknown fact qualifies the known period; it cannot license
@@ -1554,8 +1596,8 @@ function formatCanonicalBaseNative(
     // their wording, and the authored period remains visible in the note.
     administrationTimingNote = words.reviewTiming(
       words.administrations(words.unspecified, formatRecurrencePeriod(repeat, words)));
-    if (displayClause.schedule) displayClause = { ...displayClause, schedule: {
-      ...displayClause.schedule, frequency: undefined, frequencyMax: undefined,
+    if (displayClause[displayTimingKey]) displayClause = { ...displayClause, [displayTimingKey]: {
+      ...displayClause[displayTimingKey], frequency: undefined, frequencyMax: undefined,
       period: undefined, periodMax: undefined, periodUnit: undefined
     } };
   }
@@ -1585,7 +1627,8 @@ function formatCanonicalBaseNative(
   // dateTimes (for example YYYY-MM) remain useful authored information; show
   // their original values instead of inventing a missing month/day or hiding
   // them when the native-to-clause projection cannot represent them.
-  const events = a.schedule?.explicitEvents, calendarEvents = clause.schedule?.calendarEvents;
+  const events = (a.schedule ?? a.provisionalSchedule)?.explicitEvents;
+  const calendarEvents = (clause.schedule ?? clause.provisionalSchedule)?.calendarEvents;
   if (events?.length && events.length > (calendarEvents?.length ?? 0)) {
     const represented = new Set<string | undefined>();
     for (const event of calendarEvents ?? []) represented.add(event.fhirDateTime ?? event.isoDate);
@@ -2229,8 +2272,8 @@ export function formatCanonicalCourse(
             if (role && component.amounts?.length === 1 && (amount.quantity || amount.range) &&
                 (amount.rate || amount.rateRatio || amount.rateRange) && !clause.instructionGraph?.primaryAdministrationSpan &&
                 (roleAlreadyCovered || !role.coding?.length)) {
-              const selected = suppliedAmountRoleWording(role, environment.locale, words) ?? (role.text?.trim() ||
-                getPrimitiveTranslation((role as { _text?: FhirR6PrimitiveElement })._text, resolveSigLocalization()?.locale));
+              const selected = suppliedAmountRoleWording(role, environment.locale, words) ??
+                (role.text?.trim() || defaultAmountRoleWording(role));
               const ordered = role.coding?.find(c => standardAmountRoleCode(c) === "ordered");
               label = ordered ? independentAmountRoleText(role, ordered, selected, words) : selected;
             }

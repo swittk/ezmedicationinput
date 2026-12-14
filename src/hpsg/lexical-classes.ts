@@ -429,7 +429,7 @@ export const MILLION_DOSE_MULTIPLIER_TOKENS = setOf(source.millionDoseMultiplier
 export const SCHEDULE_UNIT_SEPARATOR_TOKENS = setOf(source.scheduleUnitSeparatorTokens);
 export const COMPACT_LIST_SEPARATORS = setOf(source.compactListSeparators);
 /** Shared marker of an alternating interval or weekday recurrence. */
-export const ALTERNATE_INTERVAL_QUANTITY = "other";
+export const ALTERNATE_INTERVAL_QUANTITIES = setOf(source.alternateIntervalQuantities);
 export const EVERY_INTERVAL_TOKENS_DATA = setOf(source.everyIntervalTokens);
 export const COUNT_MARKER_TOKENS_DATA = setOf(source.countMarkerTokens);
 export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);

@@ -8,7 +8,7 @@ import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
 import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
-import { selectedReviewOnlyFollowUp } from "./action-scope";
+import { selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
 import { mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOccurrences,
@@ -970,7 +970,7 @@ export function projectHpsgSignToState(
   // Unresolved explicit quantities retain their selected Time and its evidence
   // for review only. Do not publish a schedule to execution or supply.
   const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
-      schedule?.unresolvedClock || schedule?.unresolvedCalendar) &&
+      schedule?.unresolvedClock || schedule?.unresolvedCalendar || selectedUnresolvedEventTiming(sign, selectedActions)) &&
     schedule && schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);

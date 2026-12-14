@@ -23,7 +23,7 @@ import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
-import { prnReasonCodingCoversText, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { retainedStateQualifier, prnReasonCodingCoversText, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
@@ -303,7 +303,11 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     case "state": {
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
       const definition = condition.finding && resolveConditionFindingWording(condition.finding.system, condition.finding.code, condition.name);
-      if (definition) return !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
+      if (definition) {
+        const qualifier = retainedStateQualifier(condition.name, condition.text, condition.finding, definition, condition.expected);
+        return Boolean(qualifier && untranslatedWording({ text: qualifier.text }, locale, "concept", undefined, sourceLocale)) ||
+          !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
+      }
       // An uncoded observation name is emitted unchanged. Available translations
       // of a recognized symptom do not translate that independent label.
       const wording = resolveWholePrnSymptom(condition.name);
@@ -519,6 +523,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedCondition(a.predicate, locale, sourceLocale) ||
       untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||
       untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
+      (untranslatedCourseUnit(a.phaseOrigin, locale) && !measureUnitTranslation(a.phaseOrigin, locale) ||
+        untranslatedPeriodQualifier(a.phaseOrigin, locale)) ||
       untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;
 
   const reference = a.siteReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
@@ -600,7 +606,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     }
   }
 
-  const timing = a.schedule?.code as Wording | undefined;
+  const knownTiming = a.schedule ?? a.provisionalSchedule;
+  const timing = knownTiming?.code as Wording | undefined;
   if (timing) {
     const coding = (preferredPreviewTimingCoding({ code: timing }) ??
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
@@ -612,16 +619,17 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if ((!selected || selected.scalarConcept) && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
-  const repeat = a.schedule?.recurrence;
+  const repeat = knownTiming?.recurrence;
   if (untranslatedPeriodQualifier(repeat?.startOffset, locale) ||
       untranslatedPeriodQualifier(repeat?.endOffset, locale)) return true;
   const length = repeat?.courseLength ?? a.anchoredLength?.quantity;
   const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
-  if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedCourseUnit(range?.high, locale)) return true;
+  if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedPeriodQualifier(length ?? range?.low, locale) ||
+      untranslatedCourseUnit(range?.high, locale) || untranslatedPeriodQualifier(range?.high, locale)) return true;
   const occurrenceDuration = repeat?.occurrenceDurationRange;
   if (untranslatedVerbatimMeasure(occurrenceDuration?.low, locale) ||
       untranslatedVerbatimMeasure(occurrenceDuration?.high, locale)) return true;
-  for (const placement of a.schedule?.recurrence?.activityTiming ?? []) {
+  for (const placement of repeat?.activityTiming ?? []) {
     const activity = placement.activity;
     if (untranslatedWording({ text: activity.text, coding: activity.coding ? [activity.coding] : undefined },
         locale, "activity", activity.i18n, activity.sourceLocale ?? sourceLocale)) return true;

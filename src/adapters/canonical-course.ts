@@ -1917,7 +1917,7 @@ function administrationToWire(
   const oldMemberLength = oldDuration?.extension?.find(child => child.url === "courseLength");
   const oldAnchoredLength = oldDuration?.extension?.find(child => child.url === "anchoredLength");
   const memberLength = calendarBounds && !a.anchoredLength &&
-    (a.schedule?.recurrence?.courseLength || a.schedule?.recurrence?.courseLengthRange);
+    (retainedTiming?.recurrence?.courseLength || retainedTiming?.recurrence?.courseLengthRange);
   const projection = currentRange ? projectCourseDurationRange(currentRange) : undefined;
   if (projection?.source || oldDuration && (wireTiming?.repeat?.boundsRange || wireTiming?.repeat?.boundsDuration) ||
       oldDuration?.extension?.some(child => child.url === "projectedRange") ||

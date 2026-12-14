@@ -40,6 +40,7 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   pulse: "ชีพจร", ชีพจร: "ชีพจร",
 };
 export const THAI_COURSE: CourseLanguage = {
+  cycleScheduleWarning: reason => `ตารางเวลายังไม่ชัดเจน: ไม่สามารถคำนวณวันในรอบ (${reason}) โปรดยืนยันหรือแก้ไขรอบโดยคงขนาดยาที่สั่งไว้`,
   conditionFindingName: (fallback, translations) => translations?.th ?? fallback,
   cycleDayOneDefinition: event => `นับ${event}เป็นวันที่ 1`,
   namedCycleTiming: (cycle, days, startDay, maximum) => {

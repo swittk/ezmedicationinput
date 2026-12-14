@@ -4,7 +4,7 @@ import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOptio
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
 import { changeProvider } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITY, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, mapPeriodUnitLabel, weeklyWeekdayFromSurface,
+import { ACTION_DIRECTIVE_PREFIXES, ALTERNATE_INTERVAL_QUANTITIES, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind, mapPeriodUnitLabel, weeklyWeekdayFromSurface,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
@@ -885,7 +885,8 @@ function selectedTimeQualifier(
   if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
     const point = suppliedTimeContext(label, locale);
     if (!point.limit) return undefined;
-    if (!suppliedTimeIsMeasure(point, selected.quantity)) {
+    if (selectedTimeEnd(point, label, 0, selected, locale, relation) !== point.limit &&
+        !suppliedTimeIsMeasure(point, selected.quantity)) {
       if (CLOCK_ARGUMENT.test(selected.normalized)) {
         if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, relation, point) === undefined)
           return undefined;
@@ -1044,7 +1045,7 @@ function suppliedCadenceQualifier(
     if (duration?.end === limit) return duration.comparator ? true
       : { frequency: 1, period: duration.value, periodMax: duration.maximum, unit: duration.unit };
   }
-  const alternate = normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY;
+  const alternate = ALTERNATE_INTERVAL_QUANTITIES.has(normalizeTokenLower(tokens[start + 1]));
   const alternateUnit = alternate && start + 3 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]));
   if (alternateUnit) return { frequency: 1, period: 2, unit: alternateUnit };
   let cursor = start + (alternate ? 2 : 1);
@@ -1067,6 +1068,15 @@ function suppliedTimeAnchor(
   const { tokens, limit } = context;
   if (suppliedTimeIsMeasure(context, quantity))
     return localizedTimeArgument(normalized, locale) ?? (CLOCK_ARGUMENT.test(normalized) ? normalized : undefined);
+  // The same selected measure and governor can precede a complete anchor.
+  // Strip only that proven prefix; the existing anchor reader owns its
+  // remaining qualification and rejects a second displacement.
+  if (quantity && relation) {
+    const duration = clinicalDurationAt(context, 0, true);
+    if (duration && suppliedTimeDurationMatches(duration, quantity) && duration.end + 1 < limit &&
+        resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) === relation)
+      return suppliedTimeAnchor(label.slice(tokens[duration.end + 1].sourceStart), normalized, locale, quantity);
+  }
   if (!CLOCK_ARGUMENT.test(normalized)) {
     const start = suppliedEventStart(tokens, relation);
     const event = eventTimingExpressionAt(tokens, start);

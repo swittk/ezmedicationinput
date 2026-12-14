@@ -39,6 +39,10 @@ export function conditionNominalForm(source: string, start: number,
 export interface MedicationConditionLexicalFeatures {
   /** Complete object references; medication meaning still requires a selected action and dose target. */
   medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
+  /** Nominal in a complete negative condition statement. */
+  absentStateName?(text: string): string | undefined;
+  /** A complete supplied label qualifies this finding rather than merely containing its letters. */
+  qualifiesFindingWording?(text: string, finding: string): boolean;
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];

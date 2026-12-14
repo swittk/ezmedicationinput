@@ -1,5 +1,5 @@
 import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
-import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type SymptomDefinition } from "./types";
+import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type SymptomDefinition, type FhirCoding } from "./types";
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
@@ -101,6 +101,25 @@ export function resolveConditionFindingWording(
 ): Readonly<SymptomDefinition> | undefined {
   const selected = conditionFindingSelection(system, code, name);
   return locale && selected?.predicateLanguage === baseLanguageTag(locale) ? undefined : selected?.definition;
+}
+
+/** A finding translation does not cover independently supplied state wording.
+ * A complete same-finding absent sentence can cover the negative wording;
+ * an absent sentence about another finding remains independent. */
+export function retainedStateQualifier(
+  name: string, text: string, coding: FhirCoding | undefined,
+  definition: Readonly<SymptomDefinition>, expected: boolean
+): { text: string; coversAbsence: boolean } | undefined {
+  const source = text?.trim();
+  if (!source || source === name) return undefined;
+  const locale = inferMedicationLocale(source);
+  const absent = !expected && medicationConditionLexicalFeatures(locale).absentStateName?.(source);
+  const system = codingSystemWithSnomedDefault(coding);
+  const selected = system && coding?.code && conditionFindingSelection(system, coding.code, absent || source)?.definition;
+  return selected && selected.text === definition.text ? undefined : {
+    text: source,
+    coversAbsence: Boolean(absent && hasQualifiedPrnWording(absent, definition.text, definition.i18n ?? {}, locale))
+  };
 }
 
 /** Match the complete registered symptom, allowing only its existing predicative state lead. */
@@ -254,17 +273,16 @@ export function getPrnReasonTextFallbackI18n(
   return { ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text };
 }
 
-/** The entire stock finding must remain a word at the end of the
- * qualified label. The scalar can name it in a language absent from
- * the translation map. Callers first exclude whole-symptom aliases. */
-function hasPrefixedPrnQualifier(label: string, scalar: string | undefined,
-  translations: Readonly<Record<string, string>>): boolean {
-  const phrase = normalizeSymptomKey(label);
-  if (scalar && phrase.endsWith(" " + normalizeSymptomKey(scalar))) return true;
-  for (const key in translations) {
-    const noun = normalizeSymptomKey(translations[key]);
-    if (noun && phrase.endsWith(" " + noun)) return true;
-  }
+/** Whole supplied finding wording is qualified by its language owner.
+ * Import and realization use the same decision; a stock noun translation
+ * cannot replace a complete qualified label. Callers exclude whole aliases. */
+export function hasQualifiedPrnWording(label: string, scalar: string | undefined,
+  translations: Readonly<Record<string, string>>, locale?: string): boolean {
+  const qualifies = medicationConditionLexicalFeatures(locale ?? inferMedicationLocale(label, "en")).qualifiesFindingWording;
+  if (!qualifies) return false;
+  if (scalar && qualifies(label, scalar)) return true;
+  for (const key in translations)
+    if (qualifies(label, translations[key])) return true;
   return false;
 }
 
@@ -281,7 +299,7 @@ export function normalizedPrnReasonText(reason?: CanonicalPrnReasonExpr): string
     const label = reason.i18n[locale];
     if (!label || label === reason.text || label === qualified ||
         resolveWholePrnSymptom(label, readDefaultSymptomDefinition)?.i18n === finding.i18n) continue;
-    if (qualified || !hasPrefixedPrnQualifier(label, reason.text, finding.i18n)) return reason.text;
+    if (qualified || !hasQualifiedPrnWording(label, reason.text, finding.i18n, locale)) return reason.text;
     qualified = label;
   }
   return qualified ?? reason.text;
@@ -298,10 +316,17 @@ export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, loc
     return selected;
   const same = (name: string) => resolveWholePrnSymptom(name, readDefaultSymptomDefinition)?.i18n === finding.i18n;
   if (selected && !same(selected)) return selected;
+  // A complete Coding label in the requested language remains available
+  // when the concept's own regional label does not cover that request.
+  if (!selected && reason.coding?.i18n) {
+    const label = localizedValue(reason.coding.i18n, locale);
+    if (label && !same(label) && label === localizedValue(getPrnReasonTextFallbackI18n(reason, locale), locale))
+      return undefined;
+  }
   for (const key in reason.i18n) {
     const name = reason.i18n[key];
     if (!name || name === selected || same(name)) continue;
-    if (hasPrefixedPrnQualifier(name, reason.text, finding.i18n)) return name;
+    if (hasQualifiedPrnWording(name, reason.text, finding.i18n, key)) return name;
   }
   return selected;
 }

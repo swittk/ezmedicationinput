@@ -172,6 +172,8 @@ export function quantityComparatorText(
  * external serialization, or locale checks belong in the canonical course.
  */
 export interface CourseLanguage {
+  /** Localized explanation of a recognized but unresolved cycle constraint. */
+  cycleScheduleWarning?(reason: string): string;
   readonly notPrefix: string;
   readonly allSeparator: string;
   readonly anySeparator: string;

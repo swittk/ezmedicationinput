@@ -60,7 +60,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
-import { prnPredicateWording, getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { retainedStateQualifier, prnPredicateWording, getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
@@ -123,11 +123,16 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const findingName = definition
         ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
         : undefined;
-      const name = condition.wording
+      let name = condition.wording
         ? realizeCodedCondition(condition.wording, locale, words) ?? condition.name
         : findingName ?? condition.name;
+      const qualifier = !condition.wording && definition &&
+        retainedStateQualifier(condition.name, condition.text, finding, definition, condition.expected);
+      if (qualifier && qualifier.coversAbsence) return qualifier.text;
+      if (qualifier) name = qualifier.text.toLowerCase().includes(name.toLowerCase())
+        ? qualifier.text : words.withAuthoredDirections(name, qualifier.text);
       if (condition.expected) return name;
-      if (findingName !== undefined) {
+      if (!qualifier && findingName !== undefined) {
         const negative = words.negateConditionFinding?.(findingName, words);
         if (negative !== undefined) return negative;
       }
@@ -389,6 +394,11 @@ export function resolveSigLocalization(
 // An actual override must receive complete member defaults independently of
 // how earlier callbacks chose to present their shared allowance.
 function defaultClauseFormatter({ defaultText }: SigFormatContext): string { return defaultText; }
+
+/** The typed cycle reason is shared; its wording follows the selected provider. */
+export function formatCycleScheduleWarning(reason: string, words = resolveCourseLanguage()): string {
+  return (words.cycleScheduleWarning ?? ENGLISH_COURSE.cycleScheduleWarning!)(reason);
+}
 
 export function hasClauseFormatOverride(localization: SigLocalization | undefined, style: "short" | "long"): boolean {
   const formatter = style === "short" ? localization?.formatShort : localization?.formatLong;
@@ -2494,6 +2504,7 @@ function formatLongThai(
   let richPrimaryCoverage: ActionRealizationCoverage | undefined;
   let amountOwner: ReturnType<typeof primaryDoseAmountOwner> | null | undefined;
   let richPrimaryPreparations: string[] | undefined;
+  let richPrimaryStopPhrases: string[] | undefined;
   let richPrimaryGraphText: string | undefined;
   let richPrimaryCoversSingleEvent = false;
   let primaryConditions: InstructionGraphPrimaryCondition[] | undefined;
@@ -2507,6 +2518,7 @@ function formatLongThai(
     richPrimaryCoverage = preview.richPrimaryCoverage;
     amountOwner = preview.amountOwner;
     richPrimaryPreparations = preview.richPrimaryPreparations;
+    richPrimaryStopPhrases = preview.richPrimaryStopPhrases;
     richPrimaryGraphText = preview.richPrimaryGraphText;
     richPrimaryCoversSingleEvent = preview.richPrimaryCoversSingleEvent;
     primaryConditions = preview.primaryConditions;
@@ -2657,7 +2669,7 @@ function formatLongThai(
     frequencyPart, temporalQualifiers, timingText, clockPart, asNeeded, timingParts,
     administrationTimingNote, authoredPrimary, deferredDirections, roundTrip,
     richPrimaryGraphAction, richPrimaryGraphText, richPrimaryCoversSingleEvent,
-    richPrimaryPreparations, primaryConditions,
+    richPrimaryPreparations, richPrimaryStopPhrases, primaryConditions,
     instructionPreview ?? {}
   );
 }
@@ -2682,8 +2694,9 @@ function prepareRichThaiInstructions(
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && !roundTrip ? [] : undefined;
+  const richPrimaryStopPhrases: string[] | undefined = richPrimaryGraphAction && !roundTrip ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options, richPrimaryCoverage, amountOwner, richPrimaryPreparations, richPrimaryStopPhrases)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
@@ -2711,7 +2724,7 @@ function prepareRichThaiInstructions(
     [...(richPrimaryGraphText ? [] : integratedQualifiers.keys()), ...(temporalQualifiers?.keys() ?? [])],
     formatPatientInstructionSentence);
   return {
-    richPrimaryGraphAction, richPrimaryCoverage, amountOwner, richPrimaryPreparations,
+    richPrimaryGraphAction, richPrimaryCoverage, amountOwner, richPrimaryPreparations, richPrimaryStopPhrases,
     richPrimaryGraphText, richPrimaryCoversSingleEvent, primaryConditions, instructionPreview
   };
 }
@@ -2744,6 +2757,7 @@ function finalizeLongThaiComplex(
   richPrimaryGraphText: string | undefined,
   richPrimaryCoversSingleEvent: boolean,
   richPrimaryPreparations: string[] | undefined,
+  richPrimaryStopPhrases: string[] | undefined,
   primaryConditions: InstructionGraphPrimaryCondition[] | undefined,
   instructionPreview: ReturnType<typeof realizeClauseInstructions>
 ): string {
@@ -2772,7 +2786,7 @@ function finalizeLongThaiComplex(
       })
     : [];
   const richGraphAdministrationText = richPrimaryGraphText
-    ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
+    ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? []), ...(richPrimaryStopPhrases ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
     : undefined;
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
