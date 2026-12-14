@@ -1,3 +1,4 @@
+import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { isRepeatTime } from "../cadence-argument";
 import { framesStartingAt, licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
 import { medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable } from "../quantity-lexicon";
@@ -1987,7 +1988,7 @@ function terminalIndicationModifier(context: HpsgClauseContext, end: number): bo
 /** The two sides of a repeated indication have the same lexical type
  * and mode. Read only already-selected source and reason facts here.
  * Terminal scope and registered reason lookup belong to the bound pair. */
-export function indicationMember(sign: HpsgSign) {
+export function indicationMember(sign: HpsgConditionInput & Pick<HpsgSign, "construction" | "warnings">) {
   const marked = sign.type === "head-marker-phrase";
   const type = marked ? sign.construction?.rightType : sign.type;
   if (type !== "prn-sign" && type !== "medication-guard-phrase" ||
@@ -1995,16 +1996,16 @@ export function indicationMember(sign: HpsgSign) {
   const edge = sign.synsem.cont.coordinationMarker;
   const all = edge?.coordination === "conjunction";
   if (marked ? !edge?.sourceRange || edge.implicit || sign.construction?.leftType !== "connector-sign" ||
-      sign.tokens.length < 2 || edge.sourceRange.start !== sign.tokens[0].sourceStart ||
-      edge.sourceRange.end !== sign.tokens[0].sourceEnd : !sign.span.start) return;
+      sign.tokens.length < 2 || edge.sourceRange.start !== conditionInputToken(sign.tokens, 0)!.sourceStart ||
+      edge.sourceRange.end !== conditionInputToken(sign.tokens, 0)!.sourceEnd : !sign.span.start) return;
   const v = sign.synsem.valence;
   const reading = v.instructionCondition?.prnReading ?? v.prn;
   const request = reading?.lookupRequest;
   if (!reading?.reasonText || !request?.range || reading.reasons?.length !== 1 ||
       marked && !reading.conditional && !all || reading.reasons[0].conjuncts ||
       reading.triggerPhase || reading.observedFrequency || request.isProbe ||
-      reading.sourceRange?.start !== sign.tokens[marked ? 1 : 0].sourceStart ||
-      reading.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      reading.sourceRange?.start !== conditionInputToken(sign.tokens, marked ? 1 : 0)!.sourceStart ||
+      reading.sourceRange.end !== conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd ||
       request.range.end !== reading.sourceRange.end) return;
   const key = (type === "prn-sign" ? 1 : 2) + (reading.conditional ? 2 : 0);
   return { key, marked, all, request, range: request.range, source: reading.sourceRange,

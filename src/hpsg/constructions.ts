@@ -2,7 +2,7 @@ import type { NativeUnificationSource, IndependentActionSource } from "./unifica
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { SourceCursor, nativeSourceMeaning } from "./source-history";
 
-type HpsgConstructionInput = HpsgConditionInput & Pick<HpsgSign, "construction">;
+export type HpsgConstructionInput = HpsgConditionInput & Pick<HpsgSign, "construction" | "warnings">;
 import { conditionAffixEnd } from "../condition-morphology";
 import { EvidenceHistory, evidenceHistory } from "./evidence-history";
 import { guardSupport, guardNominalCount, withGuardNominals, withoutGuardNominals } from "./guard-support";
@@ -59,7 +59,7 @@ export interface HpsgConstructionSelection {
 }
 
 /** Intrinsic grammar facts fit in one compact mask; no source or scope is cached. */
-const SIGN_TRAIT_BITS = {
+export const SIGN_TRAIT_BITS = {
   "any": 1 << 0,
   "condition": 1 << 1,
   "marker": 1 << 2,
@@ -100,7 +100,7 @@ interface ConstructionSchema {
 }
 
 
-function signTraits(sign: HpsgConstructionInput, selectedCondition = false): number {
+export function signTraits(sign: HpsgConstructionInput, selectedCondition = false): number {
   const s = sign.synsem, construction = sign.construction;
   const coverage = conditionInputCoverage(sign).length;
   const first = conditionInputToken(sign.tokens, 0)!;
@@ -673,7 +673,7 @@ export function selectHpsgConstruction(left: HpsgConstructionInput, right: HpsgC
 /** Admission sees the same ordered schemas and head ambiguity as
  * construction. Only the actual signs can witness a scope or Action
  * link, so those obligations remain on the surviving pair. */
-function selectSchema(leftTraits: number, rightTraits: number,
+export function selectSchema(leftTraits: number, rightTraits: number,
   left?: HpsgConstructionInput, right?: HpsgConstructionInput, scopePossible = true,
   selectedCondition?: SelectedConditionScope): HpsgConstructionSelection | undefined {
   let ambiguousHeadedMatch = false;
@@ -714,7 +714,7 @@ function selectSchema(leftTraits: number, rightTraits: number,
  * a WITHOUT complement. Clipping a lexical argument does not change
  * its selected origin. Preparation, references and shared prohibitions
  * keep their full target equation in selectedInstructionCondition. */
-function excludesPostfixTarget(sign: HpsgSign, traits: number): boolean {
+function excludesPostfixTarget(sign: HpsgConditionInput, traits: number): boolean {
   const { valence, head, cont } = sign.synsem;
   if (hasTrait(traits, "marker") || valence.instructionCondition || cont.condition ||
       cont.eventSyntax?.kind === "phrase") return false;
@@ -757,7 +757,7 @@ export function constructionDaughterJoin(
   type Roles = Map<number, Conditions>;
   const unscoped = new Map<number, Conditions>();
   let scoped: Map<number, Roles> | undefined;
-  function project(sign: HpsgSign): ConstructionOperand {
+  function project(sign: HpsgConstructionInput): ConstructionOperand {
     const { valence, cont } = sign.synsem;
     const traits = signTraits(sign);
     const condition = (valence.instructionCondition && !valence.instructionCondition.alternative ||
@@ -771,7 +771,7 @@ export function constructionDaughterJoin(
       !cont.eventSyntax && !(traits & ~(SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.condition | SIGN_TRAIT_BITS.marked)) &&
       ordered[sign.span.start]?.sourceStart <= predicate.sourceStart && predicate.sourceStart < predicate.sourceEnd);
     const excludesPostfix = !!(ordered && sign.tokens.length &&
-      sign.tokens[sign.tokens.length - 1].sourceEnd <= ordered[sign.span.end - 1]?.sourceEnd &&
+      conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd <= ordered[sign.span.end - 1]?.sourceEnd &&
       excludesPostfixTarget(sign, traits));
     // Already selected scope, Activity predicates and a rate whose
     // consequent can be reified are different observed operand plans.
@@ -822,8 +822,13 @@ export function constructionDaughterJoin(
     return operand;
   }
   function sourceTerm(value: object): ConstructionOperand {
-    const source = value as IndependentActionSource;
+    const source = value as NativeUnificationSource;
     if (source.nativeSign) return project(source.nativeSign);
+    // Every semantic operation retains its actual Dose, Condition, source
+    // boundaries and warnings for this same original construction equation.
+    if ("conditionInput" in source) return project(source.conditionInput);
+    if (!("firstAction" in source))
+      throw new TypeError("Native construction source has no original semantic input");
     const traits = independentActionSourceTraits(source);
     // Closed Actions have no Condition, indication, Dose binding, or incoming
     // marker. Their actual lexical punctuation still constrains a later scope.

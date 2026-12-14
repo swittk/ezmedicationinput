@@ -1,3 +1,4 @@
+import { signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { preparedRecipientDomains } from "./procedure-sequence-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
@@ -1134,6 +1135,82 @@ export function composePreparedTransferConstraint(left: PreparedTransferConstrai
   if (b.stage !== "recipient") return;
   return preparedTransferState("administration", "coordination-phrase",
     a.members + b.members, a.features + b.features, a.owned + b.owned);
+}
+
+/** The scalar operation has no Action, owner, Condition or Site dependency.
+ * Only original construction roles and clinical rank bounds live in I.
+ * Actual values, source positions, tokens and semantic history stay in D;
+ * their original coupled daughter equations must be bound before execution. */
+export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  readonly kind: "scalar-unification";
+  readonly type: HpsgSign["type"];
+  readonly traits: number;
+  readonly schedule: boolean;
+  readonly prn: boolean;
+  readonly cycle: boolean;
+  readonly clause: HpsgSynsem["cont"]["clauseKind"];
+  readonly members: 0;
+  readonly features: number;
+  readonly owned: number;
+}
+
+function scalarConstraint(
+  type: HpsgSign["type"], traits: number, schedule: boolean, prn: boolean, cycle: boolean,
+  clause: HpsgSynsem["cont"]["clauseKind"], owned: number
+): ScalarUnificationConstraint {
+  const features = Number(!!(traits & SIGN_TRAIT_BITS.dose)) + Number(schedule) + Number(prn) +
+    Number(cycle) + Number(!!clause);
+  const key = ["scalar-unification", type, traits, Number(schedule), Number(prn), Number(cycle),
+    clause, owned].join("|");
+  return { kind: "scalar-unification", type, traits, schedule, prn, cycle, clause, members: 0,
+    features, owned, key, countFreeKey: key };
+}
+
+export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  if (!sign.tokens.length || sign.tokens.length !== sign.span.end - sign.span.start ||
+      sign.consumedTokenIndices.length !== sign.tokens.length || sign.fs.type !== sign.type ||
+      !sign.fs.features.SYNSEM ||
+      !onlyProcedureFields(head, ["dose", "schedule"]) ||
+      !onlyProcedureFields(valence, ["prn", "temporal"]) ||
+      !onlyProcedureFields(cont, ["clauseKind", "coordinationMarker"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      head.dose?.actionBinding || head.dose?.attachmentClass === "procedure" ||
+      head.schedule?.attachmentClass === "procedure" ||
+      valence.prn?.conditional || valence.prn?.instructionArguments?.length ||
+      sign.type === "utterance-adjunct-phrase") return;
+  // These are actual selected owners, not a spelling or locale exclusion.
+  const temporal = valence.temporal;
+  for (const list of [temporal?.constraints, temporal?.clocks, temporal?.eventAnchors]) {
+    if (!list) continue;
+    for (const value of list) if (value.owner || value.selectedScope === "procedure") return;
+  }
+  if (!head.dose && !head.schedule && !valence.prn && sign.type !== "connector-sign") return;
+  let owned = 0, previousEnd = -Infinity;
+  for (let index = 0; index < sign.tokens.length; index++) {
+    const token = sign.tokens[index];
+    if (token.index !== sign.span.start + index || sign.consumedTokenIndices[index] !== token.index ||
+        token.sourceStart < previousEnd) return;
+    owned += token.sourceEnd - token.sourceStart;
+    previousEnd = token.sourceEnd;
+  }
+  return scalarConstraint(sign.type, signTraits(sign), !!head.schedule, !!valence.prn,
+    !!head.schedule?.repeatCycle, cont.clauseKind, owned);
+}
+
+/** The original ordered schema selection supplies the producing role.
+ * This is the construction part of I; it does not replace the existing
+ * value/ownership/current daughter equations with a role-only acceptance. */
+export function composeScalarUnificationConstraint(
+  left: ScalarUnificationConstraint, right: ScalarUnificationConstraint
+): ScalarUnificationConstraint | undefined {
+  const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
+  if (!selected || selected.construction.operation !== "unify" ||
+      selected.motherType === "site-coordination-phrase") return;
+  let traits = (left.traits | right.traits) & ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked);
+  if (selected.construction.kind === "head-marker") traits |= SIGN_TRAIT_BITS.marked;
+  return scalarConstraint(selected.motherType, traits, left.schedule || right.schedule,
+    left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, left.owned + right.owned);
 }
 
 export interface IndependentActionConstraint extends HpsgActiveConstraint {

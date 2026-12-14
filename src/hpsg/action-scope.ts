@@ -1,6 +1,6 @@
 import type { HpsgUnificationContext, IndependentActionSource } from "./unification";
-import { JoinedVector, SourceCursor } from "./source-history";
-import { completeConditionInput, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+import { JoinedCoverage, JoinedVector, SourceCursor } from "./source-history";
+import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
 export { conditionTargetToken, hardConditionDelimiter } from "./condition-source";
@@ -278,7 +278,7 @@ export function unmeasuredRepeat(frame: AdviceFrame): boolean {
  * remains that administration's instruction. The overt sequence and complete
  * adjacent daughters supply the license; no inherited source scan is needed. */
 export function recurringProcedureDaughters(
-  left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem
+  left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   if (left.span.end !== right.span.start ||
       !(leftSynsem.cont.instructionRelationMarkers?.length || rightSynsem.cont.instructionRelationMarkers?.length) ||
@@ -288,13 +288,21 @@ export function recurringProcedureDaughters(
       marker.kind === AdviceRelation.Then && !marker.implicit);
   if (!sequences.length) return undefined;
   // Only an actual explicit sequence with recurrence needs the complete-cover proof.
-  if (new Set(left.consumedTokenIndices).size !== left.span.end - left.span.start ||
-      new Set(right.consumedTokenIndices).size !== right.span.end - right.span.start) return undefined;
+  for (const daughter of [left, right]) {
+    const coverage = conditionInputCoverage(daughter);
+    if (coverage instanceof JoinedCoverage && coverage.ascending) {
+      if (coverage.length !== daughter.span.end - daughter.span.start) return undefined;
+    } else {
+      const consumed = new Set<number>(), cursor = new SourceCursor(coverage);
+      for (let index = cursor.next(); index !== undefined; index = cursor.next()) consumed.add(index);
+      if (consumed.size !== daughter.span.end - daughter.span.start) return undefined;
+    }
+  }
   const recurrences = [...(leftSynsem.valence.temporal?.recurrenceRanges ?? []),
     ...(rightSynsem.valence.temporal?.recurrenceRanges ?? [])];
   const actions = [...(leftSynsem.valence.instructionActions ?? []), ...(rightSynsem.valence.instructionActions ?? [])];
-  const sourceStart = left.tokens[0]?.sourceStart;
-  const sourceEnd = right.tokens[right.tokens.length - 1]?.sourceEnd;
+  const sourceStart = conditionInputToken(left.tokens, 0)?.sourceStart;
+  const sourceEnd = conditionInputToken(right.tokens, right.tokens.length - 1)?.sourceEnd;
   if (sourceStart === undefined || sourceEnd === undefined) return undefined;
   const scope = (synsem: HpsgSynsem): HpsgSynsem => {
     const method = synsem.head.method;

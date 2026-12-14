@@ -107,6 +107,22 @@ function conditionTokenSome(
   return false;
 }
 
+function conditionTokenFilter(
+  source: SourceVector<HpsgSign["tokens"][number]>, predicate: (token: HpsgSign["tokens"][number]) => unknown
+): HpsgSign["tokens"] {
+  const selected: HpsgSign["tokens"] = [], cursor = new SourceCursor(source);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) if (predicate(token)) selected.push(token);
+  return selected;
+}
+
+function conditionTokenFind(
+  source: SourceVector<HpsgSign["tokens"][number]>, predicate: (token: HpsgSign["tokens"][number]) => unknown
+): HpsgSign["tokens"][number] | undefined {
+  const cursor = new SourceCursor(source);
+  for (let token = cursor.next(); token !== undefined; token = cursor.next()) if (predicate(token)) return token;
+  return undefined;
+}
+
 function conditionTokenEvery(
   source: SourceVector<HpsgSign["tokens"][number]>, predicate: (token: HpsgSign["tokens"][number]) => unknown
 ): boolean {
@@ -3001,7 +3017,7 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
  * a predicate. Discharge the schedule only with this procedural
  * reading. A separate measured administration keeps its calendar. */
 function indicatedRepeatCalendar(
-  sign: HpsgSign, target: HpsgSynsem, adjunct: HpsgSynsem, context: HpsgUnificationContext
+  sign: HpsgConditionInput, target: HpsgSynsem, adjunct: HpsgSynsem, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const prn = adjunct.valence.prn, actions = target.valence.instructionActions;
   if (!prn?.enabled || prn.conditional || !prn.sourceRange || prn.instructionArguments?.length !== 1 ||
@@ -3013,7 +3029,7 @@ function indicatedRepeatCalendar(
   // A calendar can close with the indication before it meets the
   // timed nominal. Select the same complete window on either daughter.
   const calendar = adjunct.head.schedule;
-  let edge = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  let edge = conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd;
   if (calendar) {
     if (target.head.schedule || target.valence.temporal || !timedNominalRepeat(action) ||
         adjunct.head.dose || adjunct.head.method || adjunct.valence.site || adjunct.valence.instructionActions ||
@@ -4764,7 +4780,7 @@ export function signedEventTime(event: HpsgEventSelection): boolean {
  * a predicate arrives. A separate dose reading stays available for
  * a measured nominal unless the provider excludes that reading. */
 function proceduralRepeatWindow(
-  sign: HpsgSign, restriction: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem,
+  sign: HpsgConditionInput, restriction: HpsgConditionInput, target: HpsgSynsem, calendar: HpsgSynsem,
   context: HpsgUnificationContext
 ) {
   const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
@@ -4774,9 +4790,9 @@ function proceduralRepeatWindow(
       calendar.cont.instructionRelationMarkers?.length || calendar.cont.eventSelections?.length || !context.sourceText) return;
   const frame = target.valence.instructionActions![0];
   const window = repeatWindow(calendar, frame);
-  if (!window || window.cadence || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+  if (!window || window.cadence || frame.span.end !== conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd ||
       context.sourceText(frame.span.end, schedule.sourceRanges[0].start).trim() ||
-      window.edge !== restriction.tokens[restriction.tokens.length - 1].sourceEnd) return;
+      window.edge !== conditionInputToken(restriction.tokens, restriction.tokens.length - 1)!.sourceEnd) return;
   if (temporal) for (const key of Object.keys(temporal)) {
     if (key !== "independentPhaseOrigin" && key !== "durations" && key !== "recurrenceRanges" &&
         temporal[key as keyof typeof temporal] !== undefined) return;
@@ -4798,10 +4814,10 @@ function proceduralRepeatWindow(
  * Medication withholding retains its target operation; an ordinary procedure
  * owns the same authored constituent without conditioning another Dose. */
 function selectedActionCalendarDaughters(
-  left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   context: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
-  const bind = (targetSign: HpsgSign, calendarSign: HpsgSign, target: HpsgSynsem, calendar: HpsgSynsem) => {
+  const bind = (targetSign: HpsgConditionInput, calendarSign: HpsgConditionInput, target: HpsgSynsem, calendar: HpsgSynsem) => {
     let constraints = calendar.valence.temporal?.constraints;
     // A leading position or interval selects the adjacent procedure.
     // Its single Time cannot also bound the preceding preparation.
@@ -4822,7 +4838,7 @@ function selectedActionCalendarDaughters(
             !target.head.method && !target.valence.site && action.args.some(a =>
               a.role === AdviceArgumentRole.Object && !a.relation && !a.quantity)) ||
           calendarSign.span.end !== targetSign.span.start || period.sourceRange.end > action.span.start ||
-          action.span.end !== targetSign.tokens[targetSign.tokens.length - 1].sourceEnd) return null;
+          action.span.end !== conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)!.sourceEnd) return null;
       const span = period.sourceRange;
       // Preserve the same argument order when the postposed Activity
       // has already closed and when it is still a separate daughter.
@@ -4850,7 +4866,7 @@ function selectedActionCalendarDaughters(
     // Event daughter supplies the arguments through selectEventDaughters.
     const postposed = targetSign.span.end === calendarSign.span.start &&
       calendar.cont.eventSelections?.length === 1 ? calendar.cont.eventSelections[0] : undefined;
-    const last = targetSign.tokens[targetSign.tokens.length - 1];
+    const last = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)!;
     const owner = targetSign.span.end === calendarSign.span.start && !calendar.head.method &&
       !calendar.head.dose && !calendar.valence.instructionActions?.length
       ? target.valence.instructionActions?.find(frame =>
@@ -4898,8 +4914,8 @@ function selectedActionCalendarDaughters(
       (interval.relation === AdviceRelation.After || interval.relation === AdviceRelation.In) &&
       temporal?.durations?.length === 1 && temporal.durations[0].kind === "relative-interval" &&
       !temporal.durations[0].treatmentOrigin && !temporal.durations[0].phaseOrigin &&
-      calendarSign.tokens.length > 1 && calendarSign.tokens[0].sourceStart === interval.sourceRange.start &&
-      calendarSign.tokens[calendarSign.tokens.length - 1].sourceEnd === interval.sourceRange.end &&
+      calendarSign.tokens.length > 1 && conditionInputToken(calendarSign.tokens, 0)!.sourceStart === interval.sourceRange.start &&
+      conditionInputToken(calendarSign.tokens, calendarSign.tokens.length - 1)!.sourceEnd === interval.sourceRange.end &&
       schedule.sourceRanges?.length === 1 && schedule.sourceRanges[0].start === interval.sourceRange.start &&
       schedule.sourceRanges[0].end === interval.sourceRange.end &&
       Object.keys(schedule).every(key => key === "sourceRanges" ||
@@ -4916,8 +4932,8 @@ function selectedActionCalendarDaughters(
       !owner.args.some(arg => arg.role === AdviceArgumentRole.Duration) &&
       !constraints?.length && !calendar.cont.coordinationMarker && schedule?.sourceRanges?.length === 1 &&
       schedule.sourceRanges[0].start === duration.start && schedule.sourceRanges[0].end === duration.end &&
-      calendarSign.tokens[0].sourceStart === duration.start &&
-      calendarSign.tokens[calendarSign.tokens.length - 1].sourceEnd === duration.end &&
+      conditionInputToken(calendarSign.tokens, 0)!.sourceStart === duration.start &&
+      conditionInputToken(calendarSign.tokens, calendarSign.tokens.length - 1)!.sourceEnd === duration.end &&
       Object.keys(schedule).every(key => key === "sourceRanges" || key === "duration" ||
         key === "durationUnit" || key === "durationMax" || key === "attachmentClass") ? duration : undefined;
     const anchor = temporal?.eventAnchors?.length === 1 ? temporal.eventAnchors[0] : undefined;
@@ -4942,7 +4958,7 @@ function selectedActionCalendarDaughters(
     // A lexical weekday complement can already cover the full phrase.
     // Its selected weekday and the adjacent Window close two distinct
     // Time slots on that same measured directive.
-    const covered = directHead && directHead.span.end === calendarSign.tokens[calendarSign.tokens.length - 1]?.sourceEnd &&
+    const covered = directHead && directHead.span.end === conditionInputToken(calendarSign.tokens, calendarSign.tokens.length - 1)?.sourceEnd &&
       target.valence.temporal?.constraints?.some(day => day.owner === directHead &&
         day.selectedScope === "procedure" && day.value.dayOfWeek?.length && day.sourceRange.end <= last.sourceEnd);
     const activity = schedule?.clockWindow && targetSign.span.end === calendarSign.span.start &&
@@ -4970,8 +4986,8 @@ function selectedActionCalendarDaughters(
     const incomplete = pending && pendingOwner && calendarSign.type === "schedule-sign" &&
       !constraints?.length && !calendar.cont.coordinationMarker &&
       schedule.sourceRanges?.length === 1 && calendar.valence.instructions?.length === 1 &&
-      calendarSign.tokens[0].sourceStart === pending.start &&
-      calendarSign.tokens[calendarSign.tokens.length - 1].sourceEnd === pending.end &&
+      conditionInputToken(calendarSign.tokens, 0)!.sourceStart === pending.start &&
+      conditionInputToken(calendarSign.tokens, calendarSign.tokens.length - 1)!.sourceEnd === pending.end &&
       Object.keys(schedule).every(key => key === "sourceRanges" || key === "unresolvedClock")
       ? pending : undefined;
     const relative = !schedule && !constraints?.length && temporal?.clocks?.length === 1 &&
@@ -4980,7 +4996,7 @@ function selectedActionCalendarDaughters(
       schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
       frame.polarity === AdvicePolarity.Negate
         ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
-          frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
+          frame.span.end === conditionInputToken(targetSign.tokens, targetSign.tokens.length - 2)?.sourceEnd) &&
           frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
             d.frame === frame && !d.dependent &&
             (d.activityForm !== "nonfinite" || signedActionAmount(target, frame) || signedActivity(target, frame)))
@@ -5114,7 +5130,7 @@ function selectedActionCalendarDaughters(
     const guard = (point || weekdays && restricted) && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
       independent && procedureObjectHead(independent) ? independent : undefined) : undefined);
     if (restricted) {
-      if (member && selectedActionOrigin(member.frame) !== selectedActionOrigin(restricted)) return undefined;
+      if (member && selectedActionOrigin(member.frame)!== selectedActionOrigin(restricted)) return undefined;
       action = restricted;
     } else if (member) {
       // A withholding sense view has a recorded constructor input. It is not
@@ -5144,7 +5160,7 @@ function selectedActionCalendarDaughters(
       // An ordinary procedure has no medication-withholding target. Its actual
       // edge Action may select this Day phrase, never a preceding Dose owner.
       const edge = targetSign.span.end === calendarSign.span.start
-        ? targetSign.tokens[targetSign.tokens.length - 1] : targetSign.tokens[0];
+        ? conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)! : conditionInputToken(targetSign.tokens, 0)!;
       if (edge) for (const candidate of actions) {
         if (candidate.span.start <= edge.sourceStart && edge.sourceEnd <= candidate.span.end &&
             selectedActionAttachment(candidate, target.head.dose, target.head.method) === "procedure") {
@@ -5169,20 +5185,20 @@ function selectedActionCalendarDaughters(
       const start = ranges[0].start, end = last.end;
       if (!action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
           arg.span?.start === start && arg.span.end === end)) return undefined;
-      constraints = [{ sourceRange: { start: calendarSign.tokens[0].sourceStart, end }, value: schedule }];
+      constraints = [{ sourceRange: { start: conditionInputToken(calendarSign.tokens, 0)!.sourceStart, end }, value: schedule }];
       // This actual conjunction relates the two selected calendar operands.
       // It cannot remain open to coordinate the directive with another head.
       calendar = { ...calendar, head: { ...calendar.head, schedule: undefined },
         cont: { ...calendar.cont, coordinationMarker: undefined } };
     }
-    const tokens = calendarSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
+    const tokens = conditionTokenFilter(calendarSign.tokens, token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
-    const localHead = !!restricted || actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||
+    const localHead = !!restricted || actions.length === 1 && conditionTokenEvery(targetSign.tokens, token => /^[,;.!?:]$/u.test(token.original) ||
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end ||
       guard && guard.sourceStart <= token.sourceStart && token.sourceEnd <= guard.sourceEnd);
     if (timeRange) {
       if (!guard && !indicated && !independent && (!member || member.requiresNegation) && !prohibitiveHead(action) && !modalRepeat(action) ||
-          !(window && covered) && Math.max(guard?.sourceEnd ?? 0, action.span.end) !== last.sourceEnd ||
+          !(window && covered) && Math.max(guard?.sourceEnd ?? 0, action.span.end)!== last.sourceEnd ||
           !tokens.every(token => timeRange.start <= token.sourceStart && token.sourceEnd <= timeRange.end ||
             duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end ||
             anchored && anchored.sourceRange.start <= token.sourceStart &&
@@ -5195,7 +5211,7 @@ function selectedActionCalendarDaughters(
       if (activityDay && !weekdays) {
         const range = activityDay.localRanges[0];
         const edge = targetSign.span.end === calendarSign.span.start
-          ? targetSign.tokens[targetSign.tokens.length - 1] : targetSign.tokens[0];
+          ? conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)! : conditionInputToken(targetSign.tokens, 0)!;
         // This actual adjacent withholding head must fill its own Time valence
         // first. Attaching the same daughter to a larger administration would
         // change the qualifier's recipient merely through association order.
@@ -5230,7 +5246,7 @@ function selectedActionCalendarDaughters(
     // restrict the same negative argument. A narrower meal selector
     // stays directional. Neither daughter supplies a new dose.
     const name = member && weekdays && !restricted && calendarSign.span.end === targetSign.span.start &&
-      !calendarSign.tokens.some(token => token.sourceStart >= nominalStart && token.kind === LexKind.Separator) &&
+      !conditionTokenSome(calendarSign.tokens, token => token.sourceStart >= nominalStart && token.kind === LexKind.Separator) &&
       schedule?.when?.length === 1 && schedule.sourceRanges?.length &&
       Object.keys(schedule).every(key => key === "dayOfWeek" || key === "when" ||
           key === "sourceRanges" || key === "attachmentClass") ? schedule.when[0] : undefined;
@@ -5244,7 +5260,7 @@ function selectedActionCalendarDaughters(
       calendar = { ...calendar, head: { ...calendar.head, schedule: undefined } };
       target = { ...target, valence: { ...target.valence,
           instructionWithholding: target.valence.instructionWithholding!.map(value => {
-            if (selectedActionOrigin(value.frame) !== selectedActionOrigin(member.frame)) return value;
+            if (selectedActionOrigin(value.frame)!== selectedActionOrigin(member.frame)) return value;
             const events = value.target.when;
             if (events?.length && events.some(event => family.indexOf(event) < 0)) return value;
             return { ...value, target: { ...value.target,
@@ -5276,7 +5292,7 @@ function selectedActionCalendarDaughters(
             key === "conditionTarget" || key === "localRanges" || key === "evidence") &&
           selected!.localRanges.every(range => owned.some(value =>
             value.sourceRange.start === range.start && value.sourceRange.end === range.end)) &&
-          calendarSign.tokens.every(token =>
+          conditionTokenEvery(calendarSign.tokens, token =>
             boundary.start <= token.sourceStart && token.sourceEnd <= boundary.end ||
             constraints!.some(value =>
               value.sourceRange.start <= token.sourceStart && token.sourceEnd <= value.sourceRange.end))) {
@@ -5284,8 +5300,7 @@ function selectedActionCalendarDaughters(
           end: Math.max(span.end, previous.span.end) };
         choice = { previous, argument: { role: AdviceArgumentRole.Time, relation: AdviceRelation.On,
           span: complete, text: context.sourceText?.(complete.start, complete.end) ??
-            calendarSign.tokens.concat(targetSign.tokens)
-              .filter(token => complete.start <= token.sourceStart && token.sourceEnd <= complete.end)
+            conditionTokenFilter(new JoinedVector(calendarSign.tokens, targetSign.tokens), token => complete.start <= token.sourceStart && token.sourceEnd <= complete.end)
               .sort((a, b) => a.sourceStart - b.sourceStart).map(token => token.original).join(" ") } };
       }
     }
@@ -5303,7 +5318,7 @@ function selectedActionCalendarDaughters(
       argument = selectedCalendarArgument(context, action, procedureDuration(schedule, course, text, courseBound?.relation));
     }
     if (elapsed && measure) {
-      const nominal = { start: calendarSign.tokens[1].sourceStart, end: span.end };
+      const nominal = { start: conditionInputToken(calendarSign.tokens, 1)!.sourceStart, end: span.end };
       argument = { role: AdviceArgumentRole.Duration, span: nominal, relation: elapsed.relation,
         quantity: measure, normalized: String(measure.value) + " " + measure.unit,
         text: context.sourceText?.(nominal.start, nominal.end) ?? tokens.slice(1).map(t => t.original).join(" ") };
@@ -5351,8 +5366,7 @@ function selectedActionCalendarDaughters(
         : action.sourceText + " " + calendarText;
     }
     if (choice && context.sourceText?.(source.start, source.end) == null) {
-      selectedSourceText = calendarSign.tokens.concat(targetSign.tokens)
-        .filter(token => source.start <= token.sourceStart && token.sourceEnd <= source.end)
+      selectedSourceText = conditionTokenFilter(new JoinedVector(calendarSign.tokens, targetSign.tokens), token => source.start <= token.sourceStart && token.sourceEnd <= source.end)
         .sort((a, b) => a.sourceStart - b.sourceStart).map(token => token.original).join(" ");
     }
     let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
@@ -5397,7 +5411,7 @@ function selectedActionCalendarDaughters(
     // The actual preposed calendar has filled this head's Time valence. Its
     // terminal comma is grammatical provenance, not a remaining Then/AND.
     const delimiter = calendarSign.span.end === targetSign.span.start && span.end <= action.span.start &&
-      calendarSign.tokens.find(token => token.index === calendarSign.span.end - 1 && token.original === "," &&
+      conditionTokenFind(calendarSign.tokens, token => token.index === calendarSign.span.end - 1 && token.original === "," &&
         span.end <= token.sourceStart && token.sourceEnd <= action.span.start);
     const marker = delimiter && calendar.cont.instructionRelationMarkers?.find(value => value.implicit &&
       value.kind === AdviceRelation.Then && value.sourceRange.start === delimiter.sourceStart &&
@@ -5480,7 +5494,7 @@ function selectedActionCalendarDaughters(
           constraints: target.valence.temporal!.constraints!.map(value => ({ ...value, owner: frame })) } } : {}),
         instructionActions: target.valence.instructionActions!.map(replace),
         instructionDirectives: target.valence.instructionDirectives?.map(value => {
-          if (occurrences.current(value.frame) !== action) return value;
+          if (occurrences.current(value.frame)!== action) return value;
           // The actual Day daughter has filled this directive's Time valence.
           // Publish its current frame and owned complement together, preserving
           // a separately selected complement already carried by the directive.
@@ -5663,15 +5677,15 @@ function siteOwnsMethod(
 /** A procedural Site already selected by an overt argument cannot move
  * across an independent head. Keep provisional, material and application
  * readings open, as well as preparation/use pairs with a shared support. */
-function independentProcedureSite(source: HpsgSign | NativeUnificationSource,
+function independentProcedureSite(source: HpsgConditionInput | NativeUnificationSource,
   meaning: HpsgSynsem | IndependentActionSource): AdviceFrame | undefined {
   const site = "producing" in meaning ? meaning.site : meaning.valence.site, owner = site?.actionOwner;
   const head = meaning.head;
   if (!owner || !site.range || site.attachmentClass !== "procedure" || site.administrationOwner ||
       siteOwnsMethod(site, head.method) || head.method?.applicationVerb ||
       head.dose?.actionBinding?.preparation) return;
-  const first = "synsem" in source ? source.tokens[0] : source.firstToken;
-  const last = "synsem" in source ? source.tokens[source.tokens.length - 1] : source.lastToken;
+  const first = "synsem" in source ? conditionInputToken(source.tokens, 0) : source.firstToken;
+  const last = "synsem" in source ? conditionInputToken(source.tokens, source.tokens.length - 1) : source.lastToken;
   if (!first || owner.span.start < first.sourceStart || owner.span.end > last.sourceEnd) return;
   if ("producing" in meaning) {
     // Only retained coordinate/leading meaning has no opaque or nonlocal scope.
@@ -5720,14 +5734,18 @@ function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
 /** With two distinct actual owners, unifySelectedSite needs a Method
  * governed by one of them. Only exclude disjoint closed projections. */
 export function incompatibleProcedureSites(
-  left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource
+  left: HpsgConditionInput | NativeUnificationSource, right: HpsgConditionInput | NativeUnificationSource
 ): boolean {
-  const leftMeaning = nativeSourceMeaning(left), a = independentProcedureSite(left, leftMeaning);
-  if (!a) return false;
-  const rightMeaning = nativeSourceMeaning(right), b = independentProcedureSite(right, rightMeaning);
-  if (!b) return false;
+  const leftMeaning = "synsem" in left ? left.synsem : nativeSourceMeaning(left);
   const leftSite = "producing" in leftMeaning ? leftMeaning.site : leftMeaning.valence.site;
+  if (!leftSite) return false;
+  const rightMeaning = "synsem" in right ? right.synsem : nativeSourceMeaning(right);
   const rightSite = "producing" in rightMeaning ? rightMeaning.site : rightMeaning.valence.site;
+  if (!rightSite) return false;
+  const a = independentProcedureSite(left, leftMeaning);
+  if (!a) return false;
+  const b = independentProcedureSite(right, rightMeaning);
+  if (!b) return false;
   // Retained coordinate/leading meaning has an owned Event per Action, which
   // excludes closedSequenceSites. Every actual semantic source keeps the full
   // original sequence equation, including its Condition and Method fields.
@@ -8044,7 +8062,7 @@ function completeReferencedLocationHead(
  * clinical head, with its measured Amount when one is present. */
 function selectedActionEventDaughters(
   left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext,
-  leftSign: HpsgSign, rightSign: HpsgSign
+  leftSign: HpsgConditionInput, rightSign: HpsgConditionInput
 ): { left: HpsgSynsem; right: HpsgSynsem } | null | undefined {
   let selectedLeft = left, selectedRight = right, changed = false;
   for (const side of ["left", "right"] as const) {
@@ -8060,7 +8078,7 @@ function selectedActionEventDaughters(
         !innerAction && !inner.valence.instructionActions?.length;
       if (!inner || !headless && (!innerAction || !inner.head.method ||
           (binding
-            ? selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(innerAction)
+            ? selectedActionOrigin(binding.administration ?? binding.frame)!== selectedActionOrigin(innerAction)
             : inner.head.method.headClass !== "administration" || inner.head.method.procedureHead) ||
           !selectedActionOwnsMethod(innerAction, inner.head.method))) continue;
       const origin = selectedActionOrigin(event.owner);
@@ -8109,8 +8127,8 @@ function selectedActionEventDaughters(
           site.range?.end === innerOrigin.span.end && nextAction && nextSite &&
           nextAction.predicate.lemma === innerAction.predicate.lemma &&
           event.source.end <= nextAction.span.start &&
-          currentSign.tokens[currentSign.tokens.length - 1]?.sourceEnd === event.source.end &&
-          nextSign.tokens[0]?.sourceStart === selectedActionOrigin(nextAction).span.start &&
+          conditionInputToken(currentSign.tokens, currentSign.tokens.length - 1)?.sourceEnd === event.source.end &&
+          conditionInputToken(nextSign.tokens, 0)?.sourceStart === selectedActionOrigin(nextAction).span.start &&
           other.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(nextAction)) &&
           other.head.method && selectedActionOwnsMethod(nextAction, other.head.method)) {
         const referenceSite = completeReferencedLocationHead(site, nextSite, nextAction) ?? nextSite;
@@ -8134,9 +8152,9 @@ function selectedActionEventDaughters(
             head: { ...current.head, ...(ownsMethod ? { method: undefined } : {}),
               ...(ownsRoute ? { route: undefined } : {}) },
             valence: { ...current.valence, ...(ownsSite ? { site: undefined } : {}),
-              instructionActions: current.valence.instructionActions?.filter(action => selectedActionOrigin(action) !== innerOrigin),
+              instructionActions: current.valence.instructionActions?.filter(action => selectedActionOrigin(action)!== innerOrigin),
               instructionDirectives: current.valence.instructionDirectives?.filter(directive =>
-                selectedActionOrigin(directive.frame) !== innerOrigin) },
+                selectedActionOrigin(directive.frame)!== innerOrigin) },
             cont: { ...current.cont,
               eventSelections: current.cont.eventSelections?.map(value => value === event ? reference : value),
               ...(syntax?.kind === "phrase" && syntax.selection === event
@@ -8157,7 +8175,7 @@ function selectedActionEventDaughters(
               if (!span || argument.role !== AdviceArgumentRole.Object || argument.conceptId ||
                   argument.coding || argument.codings?.length || argument.quantity ||
                   argument.components?.length || argument.relation) return false;
-              const tokens = nextSign.tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
+              const tokens = conditionTokenFilter(nextSign.tokens, token => span.start <= token.sourceStart && token.sourceEnd <= span.end);
               return tokens.length > 0 && tokens[0].sourceStart === span.start &&
                 tokens[tokens.length - 1].sourceEnd === span.end && tokens.every(token =>
                   ranges.some(range => range.start <= token.sourceStart && token.sourceEnd <= range.end));
@@ -8182,8 +8200,8 @@ function selectedActionEventDaughters(
       // Its Activity relation does not make it a second primary head.
       if (binding && innerAction && currentBinding && nextAction && other.head.method?.headClass === "administration" &&
           selectedActionOrigin(currentBinding.administration ?? currentBinding.frame) === selectedActionOrigin(innerAction) &&
-          selectedActionOrigin(nextAction) !== origin &&
-          selectedActionOrigin(nextAction) !== selectedActionOrigin(innerAction) &&
+          selectedActionOrigin(nextAction)!== origin &&
+          selectedActionOrigin(nextAction)!== selectedActionOrigin(innerAction) &&
           event.source.end <= nextAction.span.start &&
           selectedActionOwnsMethod(nextAction, other.head.method) &&
           other.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(nextAction))) {
@@ -9064,21 +9082,21 @@ function actionCoordinationSynsem(
  * The competing unitless Amount remains admissible only with its open action
  * binding or an already selected administration head; existing binding closure
  * still requires that exact head in the completed mother. */
-function selectedCountCadenceAcceptsAmount(amount: HpsgSign, cadence: HpsgSign): boolean {
+function selectedCountCadenceAcceptsAmount(amount: HpsgConditionInput, cadence: HpsgConditionInput): boolean {
   // A local count immediately followed by its count-selecting period cannot
   // close early and donate the period to a different administration. Test
   // actual adjacent daughters, including a larger right-hand constituent.
   if (amount.span.end === cadence.span.start &&
       cadence.synsem.valence.temporal?.countCadences?.some(range =>
-        range.start === cadence.tokens[0]?.sourceStart)) {
-    const last = amount.tokens[amount.tokens.length - 1];
+        range.start === conditionInputToken(cadence.tokens, 0)?.sourceStart)) {
+    const last = conditionInputToken(amount.tokens, amount.tokens.length - 1)!;
     // A count word and its adjacent period supply one counted cadence.
     // The first few Clocks can already match the count, allowing two
     // separate recurrences to unify and lose the explicit frequency.
     const schedule = amount.synsem.head.schedule;
     if (schedule?.frequency && amount.synsem.valence.temporal?.recurrenceRanges?.some(range =>
         range.start === last?.sourceStart && range.end === last.sourceEnd)) {
-      const counted = countFrequencyNominalAt({ tokens: [last, cadence.tokens[0]] }, 0);
+      const counted = countFrequencyNominalAt({ tokens: [last, conditionInputToken(cadence.tokens, 0)!] }, 0);
       if (counted?.end === 2 && counted.schedule?.frequency === schedule.frequency &&
           counted.schedule.period === schedule.period && counted.schedule.periodUnit === schedule.periodUnit) return false;
     }
@@ -9088,17 +9106,17 @@ function selectedCountCadenceAcceptsAmount(amount: HpsgSign, cadence: HpsgSign):
             prior.sourceRange.end !== last?.sourceEnd || prior.sourceRange.start !== last.sourceStart ||
             prior.value.frequency === undefined || prior.value.period === undefined ||
             prior.value.periodUnit === undefined) continue;
-        if (countFrequencyNominalAt({ tokens: [last, cadence.tokens[0]] }, 0)?.end === 2) return false;
+        if (countFrequencyNominalAt({ tokens: [last, conditionInputToken(cadence.tokens, 0)!] }, 0)?.end === 2) return false;
       }
     }
   }
   const dose = amount.synsem.head.dose;
   if (!dose || dose.unit || dose.actionBinding || amount.synsem.head.method ||
       amount.tokens.length !== 1 ||
-      amount.tokens[0].kind !== LexKind.Number && amount.tokens[0].kind !== LexKind.NumberRange ||
+      conditionInputToken(amount.tokens, 0)!.kind !== LexKind.Number && conditionInputToken(amount.tokens, 0)!.kind !== LexKind.NumberRange ||
       amount.span.end !== cadence.span.start ||
       !cadence.synsem.valence.temporal?.countCadences?.some(range =>
-        range.start === cadence.tokens[0]?.sourceStart)) return true;
+        range.start === conditionInputToken(cadence.tokens, 0)?.sourceStart)) return true;
   if (dose.comparator || dose.clinicalQuantity || dose.divisionCount !== undefined || dose.allocation) return true;
   const low = dose.value ?? dose.range?.low;
   const high = dose.range?.high;
@@ -9154,7 +9172,7 @@ export function selectedDirectiveClosure(
   sign: HpsgConditionInput, directives?: readonly SelectedDirectiveHead[]
 ): SelectedDirectiveClosure;
 export function selectedDirectiveClosure(
-  sign: HpsgConditionInput | NativeUnificationSource
+  sign: HpsgConditionInput | NativeUnificationSource, directives?: readonly SelectedDirectiveHead[]
 ): SourceSelectedDirectiveClosure;
 export function selectedDirectiveClosure(
   sign: HpsgConditionInput | NativeUnificationSource, directives?: readonly SelectedDirectiveHead[]
@@ -9883,10 +9901,18 @@ export function nestedProcedureTiming(nested: HpsgSynsem, action: AdviceFrame): 
 export function detachedProcedureActivity(
   left: Pick<HpsgConditionInput, "span" | "tokens">,
   right: Pick<HpsgConditionInput, "span" | "tokens">,
-  head: HpsgSynsem, dependent: HpsgSynsem, context: HpsgUnificationContext
+  head: HpsgSynsem | IndependentActionSource, dependent: HpsgSynsem | IndependentActionSource,
+  context: HpsgUnificationContext
 ): boolean {
-  if (left.span.end !== right.span.start || !head.valence.instructionActions?.length ||
-      !dependent.cont.eventSelections?.length || head.valence.opaqueInstruction ||
+  head = nativeSourceMeaning(head);
+  dependent = nativeSourceMeaning(dependent);
+  // Retained Action Events are owned instruction rows, so none can satisfy
+  // the original free Activity predicate. Other native meanings remain exact.
+  if (!("valence" in dependent)) return false;
+  const semanticHead = "valence" in head ? head : undefined;
+  const actions = "valence" in head ? head.valence.instructionActions : head.actions;
+  if (left.span.end !== right.span.start || !actions?.length ||
+      !dependent.cont.eventSelections?.length || semanticHead?.valence.opaqueInstruction ||
       dependent.valence.opaqueInstruction) return false;
   const end = conditionInputToken(left.tokens, left.tokens.length - 1)?.sourceEnd;
   const start = conditionInputToken(right.tokens, 0)?.sourceStart;
@@ -9898,6 +9924,8 @@ export function detachedProcedureActivity(
     if (!arg.span || arg.role !== AdviceArgumentRole.Activity || daughter.quantity ||
         arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) continue;
     if (event.timing) {
+      // Retained coordinate/marked content has no instructionRelations.
+      if (!semanticHead) continue;
       // Keep potential administrations and observable callback paths
       // open. A preparation amount alone cannot license a medication time.
       const dose = head.head.dose, binding = dose?.actionBinding;
@@ -9913,13 +9941,13 @@ export function detachedProcedureActivity(
       // The same overt sequence target already owns the argument at
       // this boundary. A prior join cannot turn its following procedural
       // Activity into a free administration. Keep shared scopes open.
-      for (const link of head.cont.instructionRelations ?? []) {
+      for (const link of semanticHead.cont.instructionRelations ?? []) {
         const owner = link.to.action;
         if (link.implicit || link.kind !== AdviceRelation.Then || !owner || owner.span.end !== end ||
             owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
-            head.valence.instructionActions.indexOf(owner) < 0 ||
-            selectedActionAttachment(owner, dose, head.head.method) !== "procedure") continue;
-        for (const prior of head.cont.eventSelections ?? []) {
+            semanticHead.valence.instructionActions!.indexOf(owner) < 0 ||
+            selectedActionAttachment(owner, dose, head.head.method)!== "procedure") continue;
+        for (const prior of semanticHead.cont.eventSelections ?? []) {
           if (prior.owner === owner && prior.source.end === end && prior.arguments?.length &&
               prior.arguments.every(a => owner.args.indexOf(a) >= 0)) return true;
         }
@@ -9930,14 +9958,19 @@ export function detachedProcedureActivity(
     const body = nested?.valence.instructionActions;
     if (!nested || nested.head.dose || body?.length !== 1 || !nestedProcedureTiming(nested, body[0]) ||
         body[0].span.start !== arg.span.start || body[0].span.end !== arg.span.end ||
-        selectedActionAttachment(body[0], undefined, nested.head.method) !== "procedure") continue;
-    for (const action of head.valence.instructionActions) {
-      if (action.span.end === end && action.force === AdviceForce.Sequence &&
-          action.polarity !== AdvicePolarity.Negate && !action.modality &&
-          selectedActionAttachment(action, head.head.dose, head.head.method) === "procedure" &&
-          action.args.some(a => a.span?.end === end &&
-            (a.role === AdviceArgumentRole.Site || a.role === AdviceArgumentRole.Substance ||
-             a.role === AdviceArgumentRole.Object || a.role === AdviceArgumentRole.Activity))) return true;
+        selectedActionAttachment(body[0], undefined, nested.head.method)!== "procedure") continue;
+    const selectedTail = (action: AdviceFrame) => action.span.end === end && action.force === AdviceForce.Sequence &&
+      action.polarity !== AdvicePolarity.Negate && !action.modality &&
+      selectedActionAttachment(action, head.head.dose, head.head.method) === "procedure" &&
+      action.args.some(a => a.span?.end === end &&
+        (a.role === AdviceArgumentRole.Site || a.role === AdviceArgumentRole.Substance ||
+         a.role === AdviceArgumentRole.Object || a.role === AdviceArgumentRole.Activity));
+    if ("valence" in head) {
+      for (const action of head.valence.instructionActions!) if (selectedTail(action)) return true;
+    } else {
+      // Original admission proves positive, ordered nonoverlapping Action
+      // spans inside this source. Only the real last Action can end here.
+      if (selectedTail(head.lastAction)) return true;
     }
   }
   return false;
@@ -10729,7 +10762,7 @@ function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean 
 /** Two already selected procedural loci cannot fill a third, separately
  * measured Method's Site. A treatment or support head can consume a
  * preparation. References and open nominal readings can change owners. */
-function fixedPreparationSites(first: HpsgSign, second: HpsgSign): boolean {
+function fixedPreparationSites(first: HpsgConditionInput, second: HpsgConditionInput): boolean {
   const left = first.synsem, right = second.synsem, method = right.head.method;
   const source = left.head.dose?.actionBinding, target = right.head.dose?.actionBinding;
   if (!source?.preparation || source.administration || left.head.method ||
@@ -10746,7 +10779,7 @@ function fixedPreparationSites(first: HpsgSign, second: HpsgSign): boolean {
   if (!owner || !site.range || site.treatmentLocus || site.administrationOwner ||
       !left.valence.instructionActions || left.valence.instructionActions.indexOf(owner) < 0 ||
       owner.span.end > other.span.start || selectedActionOrigin(owner) === selectedActionOrigin(other) ||
-      owner.span.start < first.tokens[0].sourceStart || owner.span.end > first.tokens[first.tokens.length - 1].sourceEnd)
+      owner.span.start < conditionInputToken(first.tokens, 0)!.sourceStart || owner.span.end > conditionInputToken(first.tokens, first.tokens.length - 1)!.sourceEnd)
     return false;
   for (const argument of owner.args) {
     if ((argument.role === AdviceArgumentRole.Site ||
@@ -10759,7 +10792,7 @@ function fixedPreparationSites(first: HpsgSign, second: HpsgSign): boolean {
 /** Check a selected Amount against the actual Method source before building
  * an Action product. A still-open reference or measured Event can change
  * ownership. A disjoint affirmative sequence cannot change it by association. */
-function fixedAmountOwnerConflict(a: HpsgSign, b: HpsgSign): boolean {
+function fixedAmountOwnerConflict(a: HpsgConditionInput, b: HpsgConditionInput): boolean {
   const left = a.synsem, right = b.synsem;
   const dose = left.head.dose ?? right.head.dose;
   const method = left.head.method ?? right.head.method;
@@ -11056,8 +11089,8 @@ export function prepareConditionScopeDaughters(
 }
 
 function prepareComplexCombineDaughters(
-  left: HpsgSign,
-  right: HpsgSign,
+  left: HpsgFinalizationInput,
+  right: HpsgFinalizationInput,
   selectedConstruction: SelectedConstruction,
   leftHeads: boolean,
   requiresPreparationUse: boolean,
@@ -11153,8 +11186,8 @@ function prepareComplexCombineDaughters(
 }
 
 function prepareCombineDaughters(
-  left: HpsgSign,
-  right: HpsgSign,
+  left: HpsgFinalizationInput,
+  right: HpsgFinalizationInput,
   selectedConstruction: SelectedConstruction,
   leftHeads: boolean,
   requiresPreparationUse: boolean,
@@ -11236,11 +11269,13 @@ function combineSpecialOperation(
   selectedLeft: HpsgSynsem,
   selectedRight: HpsgSynsem,
   context: HpsgUnificationContext,
-  selectedCondition?: HpsgConditionFeature
+  selectedCondition?: HpsgConditionFeature,
+  predicateSource?: HpsgSign
 ): HpsgSynsem | undefined {
   const operation = selectedConstruction.construction.operation;
   if (operation === "scope") return scopeInstructionCondition(
-    selectedCondition ?? nonHead.synsem.cont.condition, nonHead, target, leftHeads ? right : left, context);
+    selectedCondition ?? nonHead.synsem.cont.condition, nonHead, target,
+    predicateSource ?? (leftHeads ? right : left), context);
   if (operation === "form-site-relative") return siteRelativeSynsem(left, right, context);
   if (operation === "restrict-site") return restrictedSiteSynsem(target, nonHead, context);
   if (operation === "locate-site") return locatedSiteSynsem(target, nonHead, context);
@@ -12948,23 +12983,13 @@ export function finalizeCombinedSynsem(
   return { synsem, relationView, consumed, consumedCount, relativePoint, scopedGuardEvidence, unresolvedSource };
 }
 
-function materializeCombinedSign(
-  left: HpsgSign,
-  right: HpsgSign,
-  selectedConstruction: SelectedConstruction,
-  prepared: PreparedCombineDaughters,
-  finalized: FinalizedCombinedSynsem,
-  score: number, rule: string, traits: HpsgMotherTraits, source?: HpsgMotherSource
-): HpsgSign | undefined {
+function combinedFeatureSelection(
+  left: HpsgConditionInput, right: HpsgConditionInput, selectedConstruction: SelectedConstruction,
+  prepared: PreparedCombineDaughters, finalized: FinalizedCombinedSynsem, synsem: HpsgSynsem
+): HpsgSynsem | undefined {
   const operation = selectedConstruction.construction.operation;
-  const { relationView, consumed, relativePoint, scopedGuardEvidence } = finalized;
-  const synsem = relationView ? relationView.materialize(finalized.synsem) : finalized.synsem;
-  const fs = combineSignFeatureStructures(
-    left.fs,
-    right.fs,
-    selectedConstruction.motherType,
-    selectedConstruction.construction.headSide,
-    relativePoint || prepared.hasOpaque || Boolean(finalized.unresolvedSource) ||
+  const relativePoint = finalized.relativePoint;
+  return relativePoint || prepared.hasOpaque || Boolean(finalized.unresolvedSource) ||
     left.synsem.valence.opaqueInstruction !== undefined || right.synsem.valence.opaqueInstruction !== undefined ||
     operation === "scope" ||
       operation === "form-site-relative" ||
@@ -12983,26 +13008,50 @@ function materializeCombinedSign(
       synsem.cont.instructionRelations?.length || synsem.cont.instructionRelationMarkers?.length ||
       prepared.refined
       ? synsem
-      : undefined
+      : undefined;
+}
+
+function combinedEvidenceSources(
+  left: HpsgConditionInput, right: HpsgConditionInput, prepared: PreparedCombineDaughters,
+  finalized: FinalizedCombinedSynsem, coverage: SourceVector<number>, rule: string
+): NativeEvidenceSource[] {
+  const evidence: NativeEvidenceSource[] = [];
+  if (finalized.scopedGuardEvidence) evidence.push({ rule: "hpsg.cx.guard.administration-scope", coverage });
+  if (prepared.hasPreparation) evidence.push({ rule: "hpsg.cx.preparation-use", coverage });
+  if (finalized.relativePoint) evidence.push({ rule: RELATIVE_ADMINISTRATION_POINT_RULE, coverage, scheduleFields: ["count"] });
+  if (prepared.qualifiedDaypartTokens)
+    evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, coverage: prepared.qualifiedDaypartTokens });
+  if (finalized.unresolvedSource) evidence.push({ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction",
+    coverage: unresolvedSourceTokenIndices(left, right, finalized.unresolvedSource) });
+  evidence.push({ rule, coverage });
+  return evidence;
+}
+
+function materializeCombinedSign(
+  left: HpsgSign,
+  right: HpsgSign,
+  selectedConstruction: SelectedConstruction,
+  prepared: PreparedCombineDaughters,
+  finalized: FinalizedCombinedSynsem,
+  score: number, rule: string, traits: HpsgMotherTraits, source?: HpsgMotherSource
+): HpsgSign | undefined {
+  const operation = selectedConstruction.construction.operation;
+  const { relationView, consumed, relativePoint, scopedGuardEvidence } = finalized;
+  const synsem = relationView ? relationView.materialize(finalized.synsem) : finalized.synsem;
+  const fs = combineSignFeatureStructures(
+    left.fs,
+    right.fs,
+    selectedConstruction.motherType,
+    selectedConstruction.construction.headSide,
+    combinedFeatureSelection(left, right, selectedConstruction, prepared, finalized, synsem)
   );
   if (!fs) {
     return undefined;
   }
   const tokenIndices = source?.consumedTokenIndices ?? materializeConsumedTokens(left.consumedTokenIndices, right.consumedTokenIndices,
     prepared.actionAdjunctTokens, consumed);
-  const evidence: HpsgSign["evidence"] = [];
-  if (scopedGuardEvidence)
-    evidence.push({ rule: "hpsg.cx.guard.administration-scope", tokenIndices });
-  if (prepared.hasPreparation) evidence.push({ rule: "hpsg.cx.preparation-use", tokenIndices });
-  if (relativePoint) evidence.push({ rule: RELATIVE_ADMINISTRATION_POINT_RULE, tokenIndices, scheduleFields: ["count"] });
-  if (prepared.qualifiedDaypartTokens) {
-    evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
-      tokenIndices: prepared.qualifiedDaypartTokens });
-  }
-  if (finalized.unresolvedSource) evidence.push({ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction",
-    tokenIndices: unresolvedSourceTokenIndices(left, right, finalized.unresolvedSource) });
-  evidence.push({ rule, tokenIndices });
-  const history = new EvidenceHistory(left, right, evidence);
+  const history = EvidenceHistory.withRules(left, right,
+    combinedEvidenceSources(left, right, prepared, finalized, tokenIndices, rule));
   return materializeSelectedSign(selectedConstruction.motherType, {
     start: Math.min(left.span.start, right.span.start),
     end: Math.max(left.span.end, right.span.end)
@@ -13059,6 +13108,7 @@ export interface NativePayloadSource {
   readonly score: number;
   readonly traits: HpsgMotherTraits;
   readonly selection?: SelectedConstruction;
+  readonly siteIndices?: SourceVector<number>;
   sign?: HpsgSign;
 }
 
@@ -13111,7 +13161,8 @@ export interface MarkedIndependentActionSource extends IndependentActionSource {
 /** Actual source alternatives carried by the one registered native operation.
  * A lexical marker retains its own native fields and has no Action placeholders. */
 export type NativeUnificationSource = IndependentActionSource | NativeMarkerSource |
-  NativeConditionScopeSource | PreparedTransferSource | ProcedureEventInputSource;
+  NativeConditionScopeSource | PreparedTransferSource | ProcedureEventInputSource |
+  BoundProcedureEventSource | NativeScalarSource;
 
 export function nativeMarkerSource(sign: HpsgSign, producing: HpsgActiveConstraint): NativeMarkerSource {
   if (sign.type !== "connector-sign" || !sign.tokens.length)
@@ -13175,6 +13226,134 @@ export function leadingIndependentActionSource(
   return source;
 }
 
+/** An ordinary selected unification retains its semantic record separately
+ * from its source vectors. The operation input exposes only the original
+ * readers' fields; the payload itself is never a Sign. */
+interface NativeScalarSourceBase extends NativePayloadSource {
+  readonly producing: import("./guarded-directive-domains").ScalarUnificationConstraint;
+  readonly semantic: HpsgSynsem;
+  readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
+  readonly selectedScheduleDaughters?: HpsgSign["selectedScheduleDaughters"];
+}
+
+export interface NativeScalarInputSource extends NativeScalarSourceBase {
+  readonly kind: "scalar-input";
+  readonly nativeSign: HpsgSign;
+}
+
+export interface NativeScalarUnificationSource extends NativeScalarSourceBase {
+  readonly kind: "scalar-unification";
+  readonly history: EvidenceHistory;
+}
+
+export type NativeScalarSource = NativeScalarInputSource | NativeScalarUnificationSource;
+
+export function nativeScalarSource(sign: HpsgSign,
+  producing: import("./guarded-directive-domains").ScalarUnificationConstraint): NativeScalarInputSource {
+  return {
+    kind: "scalar-input", producing, nativeSign: sign, semantic: sign.synsem, conditionInput: sign,
+    type: sign.type, span: sign.span, tokens: sign.tokens,
+    firstToken: sign.tokens[0], lastToken: sign.tokens[sign.tokens.length - 1],
+    coverage: sign.consumedTokenIndices, fs: sign.fs, history: evidenceHistory(sign), score: sign.score,
+    traits: { construction: sign.construction, siteTokenIndices: sign.siteTokenIndices, warnings: sign.warnings },
+    siteIndices: sign.siteTokenIndices, selectedScheduleDaughters: sign.selectedScheduleDaughters, sign
+  };
+}
+
+function openSelectedScheduleSources(
+  left: HpsgConditionInput, right: HpsgConditionInput, coverage: JoinedCoverage
+): HpsgSign["selectedScheduleDaughters"] {
+  if (!left.selectedScheduleDaughters?.length && !right.selectedScheduleDaughters?.length) return undefined;
+  const start = Math.min(left.span.start, right.span.start), end = Math.max(left.span.end, right.span.end);
+  const complete = coverage.ascending && coverage.first === start && coverage.last + 1 === end &&
+    coverage.length === end - start;
+  let consumed: Set<number> | undefined;
+  const has = (index: number) => {
+    if (complete) return start <= index && index < end;
+    if (!consumed) {
+      consumed = new Set<number>();
+      const cursor = new SourceCursor(coverage);
+      for (let value = cursor.next(); value !== undefined; value = cursor.next()) consumed.add(value);
+    }
+    return consumed.has(index);
+  };
+  let selected: Array<NonNullable<HpsgSign["selectedScheduleDaughters"]>[number]> | undefined;
+  for (const slots of [left.selectedScheduleDaughters, right.selectedScheduleDaughters]) {
+    if (!slots) continue;
+    for (const slot of slots) {
+      for (const index of slot.tokenIndices) if (!has(index)) {
+        (selected ??= []).push(slot);
+        break;
+      }
+    }
+  }
+  return selected;
+}
+
+/** Run the original ordinary selection, preparation, unification and
+ * finalization on actual source operands. The certified producing interface
+ * and shared Work admission remain the existing caller's responsibility. */
+export function composeNativeScalarSource(
+  producing: import("./guarded-directive-domains").ScalarUnificationConstraint,
+  leftSource: NativePayloadSource, rightSource: NativePayloadSource,
+  leftInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
+  rightInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
+  context: HpsgUnificationContext, completeSourceLimit?: number
+): NativeScalarUnificationSource | undefined {
+  if (!generalConstructionDaughter(leftInput) || !generalConstructionDaughter(rightInput)) return;
+  const selection = selectUnification(leftInput, rightInput, context);
+  if (!selection?.ordinary) return;
+  const raw = unifySynsem(selection.prepared.selectedLeft, selection.prepared.selectedRight, context);
+  if (!raw) return;
+  const fact = finalizedUnification(selection, raw, context, undefined, completeSourceLimit);
+  if (!fact) return;
+  const { construction, prepared, meaning: finalized } = fact;
+  const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
+  const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, construction.motherType,
+    construction.construction.headSide, combinedFeatureSelection(leftInput, rightInput, construction, prepared, finalized, semantic));
+  if (!fs) return;
+  const tokens = joinedTokens(leftSource.tokens, rightSource.tokens);
+  let coverage = joinedCoverage(leftSource.coverage, rightSource.coverage);
+  if (prepared.actionAdjunctTokens?.length) coverage = joinedCoverage(coverage, prepared.actionAdjunctTokens.slice());
+  if (coverage.length !== finalized.consumedCount)
+    throw new TypeError("Native unification lost its selected source coverage");
+  const span = { start: Math.min(leftInput.span.start, rightInput.span.start),
+    end: Math.max(leftInput.span.end, rightInput.span.end) };
+  const traits: HpsgMotherTraits = {
+    construction: { kind: construction.construction.kind, operation: construction.construction.operation,
+      headSide: construction.construction.headSide, leftType: leftInput.type, rightType: rightInput.type },
+    warnings: appendUnique(leftSource.traits.warnings, rightSource.traits.warnings)
+  };
+  const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
+  const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
+  const siteIndices = a?.length && b?.length ? new JoinedVector(a, b) : a?.length ? a : b;
+  const history = EvidenceHistory.withRules(leftSource.history, rightSource.history,
+    combinedEvidenceSources(leftInput, rightInput, prepared, finalized, coverage, "hpsg.phrase.unify-adjacent"));
+  const selectedScheduleDaughters = openSelectedScheduleSources(leftInput, rightInput, coverage);
+  const conditionInput: NativeScalarSource["conditionInput"] = {
+    type: construction.motherType, span, tokens, coverage, synsem: semantic, history,
+    construction: traits.construction, warnings: traits.warnings, selectedScheduleDaughters
+  };
+  const source: NativeScalarUnificationSource = {
+    kind: "scalar-unification", producing, semantic, conditionInput, type: construction.motherType,
+    span, tokens, coverage, firstToken: leftSource.firstToken, lastToken: rightSource.lastToken,
+    fs, history, score: leftSource.score + rightSource.score + 1, traits, selection: construction,
+    siteIndices, selectedScheduleDaughters
+  };
+  recordConditionInput(source, conditionInput);
+  return source;
+}
+
+export function materializeNativeScalarSource(source: NativeScalarSource): HpsgSign {
+  if (source.kind === "scalar-input") return source.nativeSign;
+  if (source.sign) return source.sign;
+  const traits = { ...source.traits, siteTokenIndices: selectedUniqueSourceIndices(source.siteIndices) };
+  const sign = materializeSelectedSign(source.type, source.span, source.tokens, source.semantic,
+    source.fs, source.history, source.score, traits, source.coverage, source.selectedScheduleDaughters);
+  motherSources.get(sign)!.nativePayload = source;
+  return source.sign = sign;
+}
+
 /** The scoped operation owns an actual semantic record and original native
  * support. Its operation input is a stable semantic/source view, never a Sign
  * used by Work or a projected independent-Action source. */
@@ -13182,7 +13361,7 @@ export interface NativeConditionScopeSource extends NativePayloadSource {
   readonly history: EvidenceHistory;
   readonly operation: "scope";
   readonly semantic: HpsgSynsem;
-  readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">;
+  readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
   readonly conditionPredicate: HpsgSign;
   readonly selectedScheduleDaughters?: HpsgSign["selectedScheduleDaughters"];
   readonly siteIndices?: SourceVector<number>;
@@ -13195,8 +13374,8 @@ export interface NativeConditionScopeSource extends NativePayloadSource {
 export function composeNativeConditionScope(
   producing: HpsgActiveConstraint,
   leftSource: NativePayloadSource, rightSource: NativePayloadSource,
-  leftInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
-  rightInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
+  leftInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">,
+  rightInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">,
   predicateSources: { readonly left?: HpsgSign; readonly right?: HpsgSign },
   context: HpsgUnificationContext, completeSourceLimit?: number
 ): NativeConditionScopeSource | undefined {
@@ -13234,7 +13413,8 @@ export function composeNativeConditionScope(
       headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
     warnings: appendUnique(leftSource.traits.warnings, rightSource.traits.warnings)
   };
-  const a = leftSource.traits.siteTokenIndices, b = rightSource.traits.siteTokenIndices;
+  const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
+  const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
   const siteIndices = a?.length && b?.length ? new JoinedVector(a, b) : a?.length ? a : b;
   const evidence: NativeEvidenceSource[] = [];
   if (finalized.scopedGuardEvidence) evidence.push({ rule: "hpsg.cx.guard.administration-scope", coverage });
@@ -13273,9 +13453,9 @@ export function composeNativeConditionScope(
       if (open) (selectedScheduleDaughters ??= []).push(slot);
     }
   }
-  const conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction"> = {
+  const conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings"> = {
     type: selection.motherType, span, tokens, coverage, synsem: semantic, history,
-    selectedScheduleDaughters, construction: traits.construction
+    selectedScheduleDaughters, construction: traits.construction, warnings: traits.warnings
   };
   const source: NativeConditionScopeSource = {
     operation: "scope", producing, type: selection.motherType, span, tokens, coverage,
@@ -13292,7 +13472,9 @@ export function composeNativeConditionScope(
  * their original source vectors and are never materialized by this operation. */
 export function materializeNativeConditionScope(source: NativeConditionScopeSource): HpsgSign {
   if (source.sign) return source.sign;
-  const traits = { ...source.traits, siteTokenIndices: selectedSourceIndices(source.siteIndices) };
+  // Scope retains the original appendUnique equation. Its source contract
+  // does not imply the independent-Action family's disjoint Site supports.
+  const traits = { ...source.traits, siteTokenIndices: selectedUniqueSourceIndices(source.siteIndices) };
   const sign = materializeSelectedSign(source.type, source.span, source.tokens, source.semantic,
     source.fs, source.history, source.score, traits, source.coverage,
     source.selectedScheduleDaughters);
@@ -13304,7 +13486,7 @@ export function materializeNativeConditionScope(source: NativeConditionScopeSour
  * pair of selected Action owners. Later Time/Site operations retain these
  * records; independent command prefixes are not assembled by this operation. */
 interface PreparedTransferFields extends NativePayloadSource {
-  readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">;
+  readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
   readonly kind: "prepared-transfer";
   readonly producing: PreparedTransferConstraint;
   readonly semantic: HpsgSynsem;
@@ -13373,8 +13555,9 @@ function selectedPreparedTransferSource<TStage extends "marked" | "administratio
     selection.construction.headSide, semantic);
   if (!fs) return;
   const span = { start: Math.min(left.span.start, right.span.start), end: Math.max(left.span.end, right.span.end) };
-  const conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction"> = {
-    type: selection.motherType, span, tokens, coverage, synsem: semantic, history, construction: traits.construction
+  const conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings"> = {
+    type: selection.motherType, span, tokens, coverage, synsem: semantic, history,
+    construction: traits.construction, warnings: traits.warnings
   };
   const source = {
     kind: "prepared-transfer" as const, stage, producing, type: selection.motherType,
@@ -13450,6 +13633,7 @@ export interface BoundProcedureEventSource extends IndependentActionSource {
   readonly type: "head-adjunct-phrase";
   readonly kind: "bound-procedure-event";
   readonly semantic: HpsgSynsem;
+  readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
 }
 
 export function procedureEventPayload(context: HpsgUnificationContext,
@@ -13499,9 +13683,14 @@ export function procedureEventPayload(context: HpsgUnificationContext,
         siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
         warnings: appendUnique(left.traits.warnings, right.traits.warnings)
       };
+      const span = { start, end };
+      const conditionInput: BoundProcedureEventSource["conditionInput"] = {
+        type: selection.motherType, span, tokens, coverage, synsem: semantic, history,
+        construction: traits.construction, warnings: traits.warnings
+      };
       const source: BoundProcedureEventSource = {
-        kind: "bound-procedure-event", producing, semantic,
-        type: selection.motherType, span: { start, end }, tokens, coverage,
+        kind: "bound-procedure-event", producing, semantic, conditionInput,
+        type: selection.motherType, span, tokens, coverage,
         firstToken: left.firstToken, lastToken: right.lastToken, fs, history, score, traits, selection,
         head: semantic.head, clause: cont.clauseKind, actions,
         instructions, events: events as HpsgEventSelection[], directives: directives as IndependentDirective[],
@@ -13528,6 +13717,20 @@ function independentSourceArray<T>(source: SourceVector<T>): T[] {
  * selected output requests the retained array. */
 function selectedSourceIndices(source: SourceVector<number> | undefined): number[] | undefined {
   return source?.length ? materialize(source) : undefined;
+}
+
+/** General original operations retain appendUnique ordering. Their actual
+ * Site supports need not have the independent Action family's disjointness. */
+function selectedUniqueSourceIndices(source: SourceVector<number> | undefined): number[] | undefined {
+  if (!source?.length) return;
+  const seen = new Set<number>(), cursor = new SourceCursor(source);
+  let values: number[] | undefined;
+  for (let index = cursor.next(); index !== undefined; index = cursor.next()) {
+    if (seen.has(index)) continue;
+    seen.add(index);
+    (values ??= []).push(index);
+  }
+  return values;
 }
 
 function independentSourceSynsem(source: IndependentActionSource): HpsgSynsem {
@@ -13726,8 +13929,9 @@ interface UnificationFact {
   recordSchedule: boolean;
 }
 
-function selectUnification(left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext,
+function selectUnification<T extends HpsgFinalizationInput>(left: T, right: T, context: HpsgUnificationContext,
   requiredHead?: "administration" | "preparation-use") {
+  const originalLeft = left, originalRight = right;
   let leftCondition: HpsgConditionFeature | undefined;
   let rightCondition: HpsgConditionFeature | undefined;
   let requiresPreparationUse = false;
@@ -13846,6 +14050,7 @@ function selectUnification(left: HpsgSign, right: HpsgSign, context: HpsgUnifica
       conflictingSiteDemands(prepared.selectedLeft, prepared.selectedRight, context)) return undefined;
   return { left, right, target, nonHead, selectedConstruction, prepared, ordinary, leftHeads,
     selectedCondition: (leftHeads ? rightCondition : leftCondition) ?? nonHead.synsem.cont.condition,
+    predicateSource: leftHeads ? originalRight : originalLeft,
     compareSchedule, recordSchedule };
 }
 
@@ -13859,10 +14064,19 @@ function deduceUnification(selection: UnificationSelection, cell: UnificationCel
     rawSynsem = (ordinary
       ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
       : combineSpecialOperation(selectedConstruction, left, right, target, nonHead, leftHeads,
-          prepared.selectedLeft, prepared.selectedRight, context, selection.selectedCondition)) ?? false;
+          prepared.selectedLeft, prepared.selectedRight, context, selection.selectedCondition, selection.predicateSource)) ?? false;
     if (cell) cell.raw = rawSynsem;
   }
   if (!rawSynsem) return;
+  return finalizedUnification(selection, rawSynsem, context, acceptMother, completeSourceLimit);
+}
+
+function finalizedUnification(
+  selection: NonNullable<ReturnType<typeof selectUnification<HpsgFinalizationInput>>>,
+  rawSynsem: HpsgSynsem, context: HpsgUnificationContext,
+  acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number
+): UnificationFact | undefined {
+  const { left, right, target, nonHead, selectedConstruction, prepared, recordSchedule } = selection;
   const finalized = finalizeCombinedSynsem(
     left, right, target, nonHead, selectedConstruction, prepared, rawSynsem,
     context, acceptMother, completeSourceLimit, selection.selectedCondition
@@ -13876,7 +14090,7 @@ function deduceUnification(selection: UnificationSelection, cell: UnificationCel
  * The parser supplies a fresh dependency context for each operation. */
 const unificationPlan = Symbol("unificationPlan");
 
-type UnificationSelection = NonNullable<ReturnType<typeof selectUnification>>;
+type UnificationSelection = NonNullable<ReturnType<typeof selectUnification<HpsgSign>>>;
 type UnificationCell = {
   inputs: readonly [HpsgSynsem, HpsgSynsem];
   selection?: UnificationSelection | false;
@@ -13897,7 +14111,7 @@ function supportedMeaning(meaning: FinalizedCombinedSynsem, inputs: readonly Hps
   // A scope closes on the actual predicate sign. Ranking can replace
   // that sign without changing a single field of its SYNSEM.
   const scope = selection.selectedConstruction.construction.operation === "scope";
-  const prior = scope ? (selection.leftHeads ? selection.right : selection.left) : undefined;
+  const prior = scope ? selection.predicateSource : undefined;
   const current = selection.leftHeads ? b : a;
   const replaced = prior && prior !== current && prior.synsem === inputs[selection.leftHeads ? 1 : 0];
   if (!replaced && inputs[0] === left && inputs[1] === right) return meaning;

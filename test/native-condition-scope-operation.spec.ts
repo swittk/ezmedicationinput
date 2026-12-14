@@ -1,0 +1,219 @@
+import "../src/index";
+import { expect, it } from "vitest";
+import { tokenize } from "../src/parser";
+import { ParserState } from "../src/parser-state";
+import { lexInput } from "../src/lexer/lex";
+import { FhirPeriodUnit } from "../src/types";
+import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
+import { constructionDaughterJoin } from "../src/hpsg/constructions";
+import { nonlocalConditionTarget, selectedFinalArgumentPeriod } from "../src/hpsg/condition-source";
+import { evidenceHistory } from "../src/hpsg/evidence-history";
+import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
+import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
+import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
+import { doseLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
+import { prnLexicalRule } from "../src/hpsg/rules/prn-rules";
+import { separatedIntervalRule } from "../src/hpsg/rules/timing-rules";
+import { JoinedVector, joinedCoverage } from "../src/hpsg/source-history";
+import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
+import {
+  composeNativeConditionScope, materializeNativeConditionScope, selectedConditionPredicateSign,
+  type HpsgFinalizationInput, type NativePayloadSource
+} from "../src/hpsg/unification";
+import type { HpsgClauseContext } from "../src/hpsg/rule-context";
+import type { HpsgActiveConstraint, HpsgSign } from "../src/hpsg/signature";
+
+function required<T>(value: T | undefined, name: string): T {
+  if (value === undefined) throw new TypeError("Missing original scope fixture: " + name);
+  return value;
+}
+
+// This file qualifies the semantic operation and original proof transport.
+// The opaque witness below makes no claim about producing-I admission, Work,
+// source induction, or binding in the shared native payload factory.
+const operationWitness: HpsgActiveConstraint = { key: "test.scope-operation-only" };
+
+function clause(source: string, locale: "en" | "th", tokens = tokenize(source)): HpsgClauseContext {
+  const context: HpsgClauseContext = {
+    state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source),
+    options: { locale }, limit: tokens.length, dateSpans: [], clinicalCache: {},
+    deps: nativeUnificationContext({
+      sourceText: (start: number, end: number) => source.slice(start, end), sourceTokens: tokens,
+      sourceLocale: locale, options: { locale },
+      normalizeSiteText: (text: string) => text, isCompatibleRouteRefinement: () => false
+    } as HpsgClauseContext["deps"])
+  };
+  prepareInstructionCandidates(context);
+  return context;
+}
+
+// Every daughter and the reference mother come from existing registered
+// rules. Ordinary composition is used only here to establish a real fixture.
+function administration(source: string, locale: "en" | "th", unit = "tab") {
+  const context = clause(source, locale);
+  const methods = methodLexicalRule(), doses = doseLexicalRule();
+  const intervals = separatedIntervalRule(), predicates = prnLexicalRule();
+  for (const method of methods.match(context, 0)) {
+    for (const dose of doses.match(context, method.span.end)) {
+      if (dose.synsem.head.dose?.value !== 1 || dose.synsem.head.dose.unit !== unit) continue;
+      const measured = UNIFY_ADJACENT.combine(context, method, dose);
+      if (!measured) continue;
+      for (const interval of intervals.match(context, measured.span.end)) {
+        if (interval.synsem.head.schedule?.period !== 6 ||
+            interval.synsem.head.schedule.periodUnit !== FhirPeriodUnit.Hour) continue;
+        const target = UNIFY_ADJACENT.combine(context, measured, interval);
+        if (!target) continue;
+        for (const guard of predicates.match(context, target.span.end)) {
+          if (guard.span.end !== context.limit || !guard.synsem.valence.instructionCondition?.prnReading?.observedFrequency)
+            continue;
+          const expected = UNIFY_ADJACENT.combine(context, target, guard);
+          if (expected?.construction?.operation === "scope" && expected.synsem.valence.prn)
+            return { source, locale, context, target, interval, guard, expected };
+        }
+      }
+    }
+  }
+  throw new TypeError("Original registered rules did not construct the observed-frequency scope: " + source);
+}
+
+type ScopeFixture = ReturnType<typeof administration>;
+
+function nativeInput(sign: HpsgSign) {
+  const tokenSplit = Math.max(1, Math.floor(sign.tokens.length / 2));
+  const supportSplit = Math.max(1, Math.floor(sign.consumedTokenIndices.length / 2));
+  const tokens = new JoinedVector(sign.tokens.slice(0, tokenSplit), sign.tokens.slice(tokenSplit));
+  const coverage = joinedCoverage(sign.consumedTokenIndices.slice(0, supportSplit),
+    sign.consumedTokenIndices.slice(supportSplit));
+  const history = evidenceHistory(sign);
+  const source: NativePayloadSource = {
+    producing: operationWitness, type: sign.type, span: sign.span, tokens, coverage,
+    firstToken: required(sign.tokens[0], "first token"),
+    lastToken: required(sign.tokens[sign.tokens.length - 1], "last token"),
+    fs: sign.fs, history, score: sign.score,
+    traits: { construction: sign.construction, siteTokenIndices: sign.siteTokenIndices,
+      warnings: sign.warnings, prohibitedAlternative: sign.prohibitedAlternative }
+  };
+  const input: HpsgFinalizationInput & Pick<HpsgSign, "construction"> = {
+    type: sign.type, span: sign.span, synsem: sign.synsem, tokens, coverage, history,
+    construction: sign.construction, choiceClockStops: sign.choiceClockStops,
+    selectedScheduleDaughters: sign.selectedScheduleDaughters, prohibitedAlternative: sign.prohibitedAlternative
+  };
+  return { source, input, tokens, coverage };
+}
+
+function runScope(fixture: ScopeFixture, guard = fixture.guard, context = fixture.context) {
+  const left = nativeInput(fixture.target), right = nativeInput(guard);
+  const source = required(composeNativeConditionScope(operationWitness,
+    left.source, right.source, left.input, right.input, { right: guard }, context.deps, context.limit),
+  "native scope operation");
+  expect(source.producing).toBe(operationWitness);
+  expect(source.conditionPredicate).toBe(guard);
+  for (const daughter of [left, right]) {
+    expect(daughter.source.sign).toBeUndefined();
+    expect(daughter.tokens.values).toBeUndefined();
+    expect(daughter.coverage.values).toBeUndefined();
+  }
+  expect(source.tokens).toBeInstanceOf(JoinedVector);
+  expect(source.tokens instanceof JoinedVector && source.tokens.values).toBeUndefined();
+  expect(source.coverage instanceof JoinedVector && source.coverage.values).toBeUndefined();
+  const predicate = required(guard.synsem.valence.instructionCondition, "predicate daughter");
+  const closed = required(source.semantic.valence.instructionConditionAntecedents?.find(value =>
+    value.sourceStart === predicate.sourceStart && value.predicate === predicate.predicate), "closed antecedent");
+  expect(selectedConditionPredicateSign(closed)).toBe(guard);
+  expect(source.conditionInput.synsem).toBe(source.semantic);
+  expect(source.conditionInput.tokens).toBe(source.tokens);
+  return { source, left, right, closed };
+}
+
+it.each([
+  { label: "English", source: "Take 1 tablet every 6 hours if vomiting more than 3 times a day", locale: "en" as const, unit: "tab",
+    observation: "3 times a day" },
+  { label: "English registered unit abbreviation", source: "Take 1 mg. every 6 hours if vomiting more than 3 times a day", locale: "en" as const, unit: "mg",
+    observation: "3 times a day" },
+  { label: "Thai", source: "กิน 1 เม็ด ทุก 6 ชั่วโมง ถ้าอาเจียนมากกว่า 3 ครั้งต่อวัน", locale: "th" as const, unit: "tab",
+    observation: "3 ครั้งต่อวัน" }
+])("retains native observation, Q6H, current predicate and original proof in $label", scenario => {
+  const fixture = administration(scenario.source, scenario.locale, scenario.unit);
+  const reading = required(fixture.guard.synsem.valence.instructionCondition?.prnReading, "intrinsic PRN reading");
+  const observation = required(reading.observedFrequency, "observation extent");
+  expect(scenario.source.slice(observation.start, observation.end)).toBe(scenario.observation);
+  const request = required(reading.lookupRequest ?? reading.reasons?.[0]?.lookupRequest, "original reason request");
+  const { source, left, right } = runScope(fixture);
+  expect(source.semantic).toEqual(fixture.expected.synsem);
+  expect(source.semantic.head.dose).toMatchObject({ value: 1, unit: scenario.unit });
+  expect(source.semantic.head.schedule).toMatchObject({ period: 6, periodUnit: FhirPeriodUnit.Hour });
+  expect(source.semantic.head.schedule?.countMax).toBeUndefined();
+  expect(source.semantic.head.schedule?.duration).toBeUndefined();
+  const prn = required(source.semantic.valence.prn, "executable indication");
+  expect(reading.reasonText).toBeTruthy();
+  expect(prn.enabled).toBe(true);
+  expect(prn.reasonText).toBe(reading.reasonText);
+  expect(prn.reasons).toEqual(reading.reasons);
+  expect(prn.conditional).toBeUndefined();
+  expect(prn.observedFrequency).toBe(observation);
+  expect(prn.lookupRequest ?? prn.reasons?.[0]?.lookupRequest).toBe(request);
+  expect(source.score).toBe(fixture.expected.score);
+  expect(source.score).toBe(fixture.target.score + fixture.guard.score + 1);
+  expect(source.fs.type).toBe(fixture.expected.fs.type);
+  expect(source.fs.features.LEFT_DTR).toBe(fixture.target.fs);
+  expect(source.fs.features.RIGHT_DTR).toBe(fixture.guard.fs);
+  // Conditional scope is a phrase-sign. Its original typed graph owns
+  // LEFT_DTR/RIGHT_DTR; HEAD_DTR is present only on headed-phrase types.
+  expect(Object.keys(source.fs.features).sort()).toEqual(Object.keys(fixture.expected.fs.features).sort());
+  expect(source.fs.features.HEAD_DTR).toBe(fixture.expected.fs.features.HEAD_DTR);
+  expect(source.fs.features.NON_HEAD_DTR).toBe(fixture.expected.fs.features.NON_HEAD_DTR);
+  expect(source.traits.construction).toEqual(fixture.expected.construction);
+  expect(source.fs.features.SYNSEM).toBe(synsemFeatureStructure(source.semantic));
+  expect(validateFeatureStructure(source.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
+  const construction = constructionDaughterJoin("adjacent", fixture.context.tokens);
+  const nativeConstruction = construction.sourceTerm!(source);
+  const conditionBoundary = nonlocalConditionTarget(source);
+  const finalArgumentPeriod = selectedFinalArgumentPeriod(source);
+  expect(source.tokens instanceof JoinedVector && source.tokens.values).toBeUndefined();
+  expect(source.coverage instanceof JoinedVector && source.coverage.values).toBeUndefined();
+  const selected = materializeNativeConditionScope(source);
+  expect(nativeConstruction).toBe(construction.left(selected));
+  expect(nativeConstruction).toBe(construction.right(selected));
+  expect(conditionBoundary).toBe(nonlocalConditionTarget(selected));
+  expect(finalArgumentPeriod).toBe(selectedFinalArgumentPeriod(selected));
+  expect(selected.synsem).toBe(source.semantic);
+  expect(selected.fs).toBe(source.fs);
+  expect(selected.evidence).toEqual(fixture.expected.evidence);
+  expect(selected.tokens).toEqual(fixture.expected.tokens);
+  expect(selected.consumedTokenIndices).toEqual(fixture.expected.consumedTokenIndices);
+  for (const daughter of [left, right]) {
+    expect(daughter.source.sign).toBeUndefined();
+    expect(daughter.tokens.values).toBeUndefined();
+    expect(daughter.coverage.values).toBeUndefined();
+  }
+});
+
+it("does not promote the adjacent bare Q6H Time into the condition's administration", () => {
+  const fixture = administration("Take 1 tablet every 6 hours if vomiting more than 3 times a day", "en");
+  expect(UNIFY_ADJACENT.combine(fixture.context, fixture.interval, fixture.guard)).toBeUndefined();
+  const left = nativeInput(fixture.interval), right = nativeInput(fixture.guard);
+  expect(composeNativeConditionScope(operationWitness, left.source, right.source,
+    left.input, right.input, { right: fixture.guard }, fixture.context.deps, fixture.context.limit)).toBeUndefined();
+  expect(left.tokens.values).toBeUndefined();
+  expect(right.tokens.values).toBeUndefined();
+});
+
+it("retains each actual lexical predicate and request when the same source is read again", () => {
+  const fixture = administration("Take 1 tablet every 6 hours if vomiting more than 3 times a day", "en");
+  const fresh = clause(fixture.source, fixture.locale, fixture.context.tokens);
+  const guard = required(prnLexicalRule().match(fresh, fixture.guard.span.start).find(value =>
+    value.span.end === fresh.limit && !!value.synsem.valence.instructionCondition?.prnReading?.observedFrequency),
+  "fresh real predicate");
+  expect(guard).not.toBe(fixture.guard);
+  const first = runScope(fixture), next = runScope(fixture, guard, fresh);
+  const expected = required(UNIFY_ADJACENT.combine(fresh, fixture.target, guard), "fresh registered scope");
+  expect(next.source.semantic).toEqual(expected.synsem);
+  expect(next.source.score).toBe(expected.score);
+  expect(next.source.fs.features.RIGHT_DTR).toBe(guard.fs);
+  expect(selectedConditionPredicateSign(first.closed)).toBe(fixture.guard);
+  expect(selectedConditionPredicateSign(next.closed)).toBe(guard);
+  const reading = required(guard.synsem.valence.instructionCondition?.prnReading, "fresh PRN reading");
+  const prn = required(next.source.semantic.valence.prn, "fresh executable PRN");
+  expect(prn.lookupRequest ?? prn.reasons?.[0]?.lookupRequest)
+    .toBe(reading.lookupRequest ?? reading.reasons?.[0]?.lookupRequest);
+});

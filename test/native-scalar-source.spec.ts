@@ -1,0 +1,144 @@
+import { expect, it } from "vitest";
+import { tokenize } from "../src/parser";
+import { FhirPeriodUnit } from "../src/types";
+import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
+import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
+import { JoinedCoverage, JoinedVector, nativeSourceIdentity } from "../src/hpsg/source-history";
+import { nonlocalConditionTarget } from "../src/hpsg/condition-source";
+import { canonicalFeatureStructure } from "../src/hpsg/type-system";
+import { composeScalarUnificationConstraint, scalarUnificationConstraint } from "../src/hpsg/guarded-directive-domains";
+import {
+  combineSigns, composeNativeScalarSource, materializeNativeScalarSource, nativeScalarSource,
+  type HpsgUnificationContext, type NativeScalarSource, type NativeScalarUnificationSource
+} from "../src/hpsg/unification";
+
+const rule = "hpsg.phrase.unify-adjacent";
+function native(sign: HpsgSign) {
+  const producing = scalarUnificationConstraint(sign);
+  expect(producing).toBeDefined();
+  return nativeScalarSource(sign, producing!);
+}
+
+function operands(parts: Array<{ text: string; type: HpsgSign["type"]; synsem: HpsgSynsem }>) {
+  const text = parts.map(part => part.text).join(" "), tokens = tokenize(text);
+  const context: HpsgUnificationContext = nativeUnificationContext({
+    normalizeSiteText: value => value,
+    isCompatibleRouteRefinement: (current, next) => current === undefined || current === next,
+    sourceTokens: tokens, sourceText: (start, end) => text.slice(start, end)
+  });
+  const signs: HpsgSign[] = [];
+  let start = 0;
+  for (const part of parts) {
+    const end = start + part.text.length;
+    signs.push(lexicalSign({ type: part.type, rule: "test.scalar-lexical", synsem: part.synsem,
+      tokens: tokens.filter(token => start <= token.sourceStart && token.sourceEnd <= end) }));
+    start = end + 1;
+  }
+  return { context, signs };
+}
+
+function join(left: NativeScalarSource, right: NativeScalarSource, context: HpsgUnificationContext) {
+  const producing = composeScalarUnificationConstraint(left.producing, right.producing);
+  expect(producing).toBeDefined();
+  const source = composeNativeScalarSource(producing!, left, right, left.conditionInput, right.conditionInput, context);
+  expect(source).toBeDefined();
+  return source!;
+}
+
+function unforced(source: NativeScalarUnificationSource) {
+  expect(source.tokens).toBeInstanceOf(JoinedVector);
+  expect(source.coverage).toBeInstanceOf(JoinedCoverage);
+  if (source.tokens instanceof JoinedVector) expect(source.tokens.values).toBeUndefined();
+  if (source.coverage instanceof JoinedCoverage) expect(source.coverage.values).toBeUndefined();
+  expect(source.sign).toBeUndefined();
+}
+
+function parity(source: NativeScalarUnificationSource, ordinary: HpsgSign) {
+  expect(nonlocalConditionTarget(source)).toBe(nonlocalConditionTarget(ordinary));
+  expect(source.sign).toBeUndefined();
+  const selected = materializeNativeScalarSource(source);
+  expect(nativeSourceIdentity(selected)).toBe(source);
+  expect(nativeSourceIdentity(source)).toBe(source);
+  expect(selected.synsem).toEqual(ordinary.synsem);
+  expect(scalarUnificationConstraint(selected)).toEqual(source.producing);
+  // Compare the actual typed graph, including shared daughter edges, rather
+  // than the private lazy observation cache on a SYNSEM node.
+  expect(canonicalFeatureStructure(selected.fs)).toEqual(canonicalFeatureStructure(ordinary.fs));
+  expect(selected.consumedTokenIndices).toEqual(ordinary.consumedTokenIndices);
+  expect(selected.tokens).toEqual(ordinary.tokens);
+  expect(selected.evidence).toEqual(ordinary.evidence);
+  expect(selected.score).toBe(ordinary.score);
+  expect(selected.construction).toEqual(ordinary.construction);
+  expect(selected.siteTokenIndices).toEqual(ordinary.siteTokenIndices);
+  expect(selected.warnings).toEqual(ordinary.warnings);
+  expect(selected.selectedScheduleDaughters).toEqual(ordinary.selectedScheduleDaughters);
+  expect(materializeNativeScalarSource(source)).toBe(selected);
+  return selected;
+}
+
+it.each([
+  ["1 tablet", "twice daily", "for 7 days"],
+  ["1 เม็ด", "วันละ 2 ครั้ง", "นาน 7 วัน"]
+])("retains the authored amount, cadence and course through native source joins: %s", (amount, cadence, course) => {
+  const { context, signs } = operands([
+    { text: amount, type: "dose-sign", synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } },
+    { text: cadence, type: "schedule-sign", synsem: { head: { schedule: {
+      frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day
+    } }, valence: {}, cont: {} } },
+    { text: course, type: "schedule-sign", synsem: { head: { schedule: {
+      duration: 7, durationUnit: FhirPeriodUnit.Day
+    } }, valence: {}, cont: {} } }
+  ]);
+  const leaves = signs.map(native);
+  const first = join(leaves[0], leaves[1], context);
+  const last = join(first, leaves[2], context);
+  unforced(first); unforced(last);
+  expect(last.semantic.head.dose).toMatchObject({ value: 1, unit: "tab" });
+  expect(last.semantic.head.schedule).toMatchObject({
+    frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, duration: 7, durationUnit: FhirPeriodUnit.Day
+  });
+  const firstSign = combineSigns(signs[0], signs[1], context, rule)!;
+  const ordinary = combineSigns(firstSign, signs[2], context, rule)!;
+  expect(ordinary).toBeDefined();
+  parity(last, ordinary);
+  // Publishing the requested result must not publish an intermediate Sign.
+  expect(first.sign).toBeUndefined();
+  expect(leaves[0].semantic).toBe(signs[0].synsem);
+  expect(leaves[0].fs).toBe(signs[0].fs);
+});
+
+it("preserves the exact clock and PRN while retaining an unmaterialized amount prefix", () => {
+  const { context, signs } = operands([
+    { text: "1 tablet", type: "dose-sign", synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } },
+    { text: "at 08:00", type: "schedule-sign", synsem: { head: { schedule: { timeOfDay: ["08:00:00"] } }, valence: {}, cont: {} } },
+    { text: "as needed", type: "prn-sign", synsem: { head: {}, valence: { prn: { enabled: true } }, cont: {} } }
+  ]);
+  const leaves = signs.map(native);
+  const prefix = join(leaves[0], leaves[1], context);
+  const source = join(prefix, leaves[2], context);
+  unforced(prefix); unforced(source);
+  expect(source.semantic.head.dose).toMatchObject({ value: 1, unit: "tab" });
+  expect(source.semantic.head.schedule?.timeOfDay).toEqual(["08:00:00"]);
+  expect(source.semantic.valence.prn?.enabled).toBe(true);
+  const first = combineSigns(signs[0], signs[1], context, rule)!;
+  parity(source, combineSigns(first, signs[2], context, rule)!);
+  expect(prefix.sign).toBeUndefined();
+});
+
+it("keeps supported opaque plain metadata and source warnings on the selected native result", () => {
+  const vendorQuantity = { display: "clinic scoop", calibration: { volume: 5, unit: "mL" } };
+  const dose = { value: 1, unit: "scoop", vendorQuantity };
+  const { context, signs } = operands([
+    { text: "1 scoop", type: "dose-sign", synsem: { head: { dose }, valence: {}, cont: {} } },
+    { text: "daily", type: "schedule-sign", synsem: { head: { schedule: {
+      frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day
+    } }, valence: {}, cont: {} } }
+  ]);
+  signs[0] = { ...signs[0], warnings: ["original-source-warning"], score: signs[0].score + 3 };
+  const source = join(native(signs[0]), native(signs[1]), context);
+  unforced(source);
+  const selected = parity(source, combineSigns(signs[0], signs[1], context, rule)!);
+  expect(selected.synsem.head.dose).toMatchObject({ value: 1, unit: "scoop", vendorQuantity });
+  expect(selected.warnings).toEqual(["original-source-warning"]);
+  expect(source.conditionInput.warnings).toBe(source.traits.warnings);
+});

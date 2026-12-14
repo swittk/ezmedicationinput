@@ -1,5 +1,6 @@
 import type { HpsgChartContext } from "./chart";
 import type { NativeUnificationSource } from "./unification";
+import type { HpsgMotherAcceptance } from "./signature";
 import { clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter, elapsedDurationInUnit, type ClinicalDurationMatch } from "./lexical-classes";
 import { selectedActionValenceAt } from "./procedural-context";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, type IntrinsicConditionMarker } from "./constructions";
@@ -98,8 +99,8 @@ export const UNRESOLVED_CALENDAR_WARNING = "Unresolved calendar restriction. Con
 
 /** Only guards with known append-only chart rows can certify an unchanged
  * result. Replacing a cell retires its entry and appends in the same row. */
-type ChartGuard = ((left: HpsgSign, right: HpsgSign,
-  observe?: (current: () => unknown) => void) => boolean) & {
+type ChartGuard<T = HpsgSign> = ((left: T, right: T,
+  observe?: HpsgMotherAcceptance["observeLive"]) => boolean) & {
   readonly sources?: readonly (readonly { readonly sign?: HpsgSign }[])[];
   /** Same live guard on the original closed Action source representation. */
   native?(left: NativeUnificationSource, right: NativeUnificationSource,
@@ -244,7 +245,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     hasPendingCalendar?: true;
     /** A signed relation immediately after a parallel measured head. */
     openCalendar?: { owner: AdviceFrame; governor: HpsgSign };
-    crossesSelectedTime?: ChartGuard;
+    crossesSelectedTime?: ChartGuard<HpsgSign | NativeUnificationSource>;
     /** Only a unique selected Object constrains later Event closure. */
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
     /** Delimiters following a locally displaced Event can coordinate
@@ -255,7 +256,7 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
     /** Live chart admission of the opening Action and all of its arguments. */
-    measuredOpening?: ChartGuard;
+    measuredOpening?: ChartGuard<HpsgSign | NativeUnificationSource>;
     measuredInterval?: HpsgDaughterRelation;
     /** Live dose entries for a locative whose interior has no other governor. */
     measuredLocatives?: Map<number, {

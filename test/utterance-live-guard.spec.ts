@@ -1,3 +1,4 @@
+import { canonicalSource } from "../src/hpsg/source-history";
 import { AdviceForce, AdviceArgumentRole, type AdviceFrame } from "../src/types";
 import { registerIntrinsicActionDirective } from "../src/hpsg/action-binding";
 import { memberSigns } from "../src/hpsg/utterance-model";
@@ -176,7 +177,7 @@ it("observes only the current recipient cell while its registry grows", () => {
   if (!phrase || !marker) throw new Error("Expected native phrase and pending sequence");
   const watching = liveReadCollector(false);
   const table = context.clinicalCache.procedureSpans = {
-    accept: watching.accept, shareQualifiedEdges: true, runs: new Map(), admitted: new Map(),
+    accept: watching.accept, source: canonicalSource(context.tokens), shareQualifiedEdges: true, runs: new Map(), admitted: new Map(),
     tails: new Map(), recipients: new Map<number, HpsgSign[]>()
   };
   const key = phrase.span.start * (context.limit + 1) + marker.span.end;

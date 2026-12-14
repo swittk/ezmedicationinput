@@ -1,3 +1,4 @@
+import { canonicalSource } from "../src/hpsg/source-history";
 import { expect, it } from "vitest";
 import { parseHpsgChart } from "../src/hpsg/chart";
 import { emptySynsem, lexicalSign, type HpsgPhraseRule } from "../src/hpsg/signature";
@@ -83,7 +84,7 @@ it("consumes a declined procedure link once and keeps its replacement distinct",
   const marked = { type: "head-marker-phrase" as const, synsem, fs, tokens: [...bare.tokens, ...link.tokens],
     span: { start: bare.span.start, end: link.span.end }, consumedTokenIndices, score: bare.score + link.score + 1,
     evidence: [...bare.evidence, ...link.evidence, { rule: "marked", tokenIndices: consumedTokenIndices }] };
-  const table: ProcedureSpans = { accept: () => true, pending: [], runs: new Map(),
+  const table: ProcedureSpans = { accept: () => true, source: canonicalSource(tokens), pending: [], runs: new Map(),
     admitted: new Map(), tails: new Map() };
   expect(hasProcedureSpan(procedureRun(table, bare)!, procedureRun(table, link)!,
     procedureRun(table, marked)!)).toBe(true);

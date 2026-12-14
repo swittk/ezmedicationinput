@@ -7,16 +7,17 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type A
 import { selectedActionOrigin, selectedActionDescendsFrom, selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgInstructionRelationMarker } from "./signature";
 import type { BoundProcedureEventSource, NativeUnificationSource } from "./unification";
-import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceIdentity, nativeSourceMeaning } from "./source-history";
+import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceIdentity, nativeSourceMeaning, canonicalSource } from "./source-history";
 import type { PhaseList, SourceVector } from "./source-history";
 
 /** Per-chart actual, contiguous directive projections. A chain can be
  * shared only after native unification has admitted that precise meaning. */
 interface ProcedureRun {
-  sign: HpsgSign;
+  sign: ProcedureOperand;
+  semantic: HpsgSynsem;
   firstMarker?: HpsgInstructionRelationMarker;
   lastMarker?: HpsgInstructionRelationMarker;
-  tail?: HpsgSign;
+  tail?: ProcedureOperand;
   warning?: AdviceFrame;
   scheduled?: AdviceFrame;
   measured: boolean;
@@ -25,12 +26,13 @@ interface ProcedureRun {
 
 export interface ProcedureSpans {
   accept: HpsgMotherAcceptance;
-  tails: Map<number, HpsgSign[]>;
+  source: ReturnType<typeof canonicalSource>;
+  tails: Map<number, ProcedureOperand[]>;
   shareQualifiedEdges?: boolean;
   pending?: [HpsgSign, HpsgSign][];
   /** A declined proof may have put its new operands on the ordinary agenda. */
-  offered?: WeakMap<HpsgSign, WeakSet<HpsgSign>>;
-  runs: Map<HpsgSign, ProcedureRun | null>;
+  offered?: WeakMap<ProcedureOperand, WeakSet<ProcedureOperand>>;
+  runs: Map<ProcedureOperand, ProcedureRun | null>;
   admitted: Map<number, ProcedureRun[]>;
   recipients?: Map<number, HpsgSign[]>;
 }
@@ -44,12 +46,11 @@ function onlyFields(source: object, ...keys: string[]): boolean {
 /** Group immutable bound instruction Events by their projection. Share
  * expensive comparisons once per immutable sign. Different row, Method,
  * temporal or Event selections keep their own native projection. */
-function procedureTail(table: ProcedureSpans, sign: HpsgSign): HpsgSign {
-  const a = sign.synsem;
+function procedureTail(table: ProcedureSpans, sign: ProcedureOperand, a: HpsgSynsem): ProcedureOperand {
   let tails = table.tails.get(sign.span.end);
   if (!tails) table.tails.set(sign.span.end, tails = []);
   for (const tail of tails) {
-    const b = tail.synsem;
+    const b = sourceSynsem(tail)!;
     if (a.head.method === b.head.method && equalStructuredValues(a.head.schedule, b.head.schedule) &&
         equalStructuredValues(a.valence.temporal, b.valence.temporal) &&
         equalStructuredValues(a.valence.instructions, b.valence.instructions) &&
@@ -106,11 +107,49 @@ export function selectedLocalSite(synsem: HpsgSynsem): AdviceFrame | undefined {
   return selected ? owner : undefined;
 }
 
-export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRun | undefined {
+function procedureMarkers(sign: ProcedureOperand): HpsgSynsem["cont"]["instructionRelationMarkers"] {
+  const meaning = nativeSourceMeaning(sign);
+  return "valence" in meaning ? meaning.cont.instructionRelationMarkers : meaning.terminal;
+}
+
+function procedureSiteIndices(sign: ProcedureOperand): PhaseList<number> | undefined {
+  if ("synsem" in sign) return sign.siteTokenIndices;
+  return "siteIndices" in sign ? sign.siteIndices ?? sign.traits.siteTokenIndices : sign.traits.siteTokenIndices;
+}
+
+/** Read the last original token before the boundary without flattening a
+ * joined source. This is the same reverse token observation as a native Sign. */
+function procedurePreviousToken(sign: ProcedureOperand, end: number): HpsgSign["tokens"][number] | undefined {
+  const pending = [sign.tokens];
+  while (pending.length) {
+    const source = pending.pop()!;
+    if (source instanceof JoinedVector && !source.values) {
+      pending.push(source.left, source.right);
+      continue;
+    }
+    const values = source instanceof JoinedVector ? source.values! : source;
+    for (let i = values.length - 1; i >= 0; i--)
+      if (values[i].sourceEnd <= end) return values[i];
+  }
+  return undefined;
+}
+
+export function procedureRun(table: ProcedureSpans, operand: ProcedureOperand): ProcedureRun | undefined {
+  const sign = nativeSourceIdentity(operand);
   const known = table.runs.get(sign);
   if (known !== undefined) return known ?? undefined;
   table.runs.set(sign, null);
-  const { head, valence, cont, nonlocal } = sign.synsem;
+  const semantic = sourceSynsem(sign);
+  // The only retained source without an actual semantic record is the
+  // declared coordinate Action source (including its leading marker).
+  // Its admitted constructed operations contain coordination rows, which
+  // this original procedure predicate excludes. Native leaves and fixed
+  // bound Event, scope and preparation sources use their real semantics.
+  if (!semantic) return;
+  const traits = "synsem" in sign ? sign : sign.traits;
+  const selectedScheduleDaughters = "synsem" in sign ? sign.selectedScheduleDaughters :
+    "selectedScheduleDaughters" in sign ? sign.selectedScheduleDaughters : undefined;
+  const { head, valence, cont, nonlocal } = semantic;
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
   const links = cont.instructionRelations, markers = cont.instructionRelationMarkers;
   const binding = head.dose?.actionBinding;
@@ -139,16 +178,15 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
         method.headClass !== head.method!.headClass) return;
   }
   const siteOwner = table.shareQualifiedEdges && !measured && valence.site
-    ? selectedLocalSite(sign.synsem) : undefined;
+    ? selectedLocalSite(semantic) : undefined;
   // A separate warning can also follow a procedure with a local Site
   // and bound instruction Events. The terminal owner must still close
   // before the warning and retain those same rows.
   const terminalOwner = scheduled ?? (siteOwner && terminal && actions && !head.schedule
     ? actions[actions.length - 2] : undefined);
   if (scope && !terminalOwner) return;
-  if (sign.warnings?.length || !measured && !siteOwner && sign.siteTokenIndices?.length || sign.selectedScheduleDaughters?.length ||
-      sign.span.end - sign.span.start !== sign.consumedTokenIndices.length ||
-      sign.tokens.length !== sign.consumedTokenIndices.length || nonlocal && !onlyFields(nonlocal) ||
+  if (traits.warnings?.length || !measured && !siteOwner && procedureSiteIndices(sign)?.length || selectedScheduleDaughters?.length ||
+      !table.source(sign) || nonlocal && !onlyFields(nonlocal) ||
       !sign.tokens.length || head.method && !scheduled && !siteOwner && (!terminal || head.method.headClass !== "procedure") ||
       (measured ? !onlyFields(head, "dose", "schedule", "method") ||
         !scheduled && (head.method || valence.instructionWithholding) ||
@@ -159,9 +197,8 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
           !onlyFields(valence, "instructions", "temporal", "instructionActions", "instructionDirectives", "instructionWithholding") ||
           !scheduled && valence.instructionWithholding) ||
       !onlyFields(cont, "clauseKind", "instructionRelations", "instructionRelationMarkers", "eventSelections", "clinicalAdjunct")) return;
-  const first = sign.tokens[0].sourceStart, last = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  for (let i = 0; i < sign.tokens.length; i++)
-    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return;
+  const first = "synsem" in sign ? sign.tokens[0].sourceStart : sign.firstToken.sourceStart;
+  const last = "synsem" in sign ? sign.tokens[sign.tokens.length - 1].sourceEnd : sign.lastToken.sourceEnd;
   for (const marker of markers ?? []) if (marker.kind !== AdviceRelation.Then) return;
   const independent = table.shareQualifiedEdges && !terminal && !measured &&
     sign.type === "instruction-sign" && actions?.length === 1 && actions[0].force === AdviceForce.Warning &&
@@ -208,10 +245,9 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
           directive.frame !== frame || directive.head.start < frame.span.start ||
           directive.head.end > frame.span.end || frame.span.end !== last) return;
       if (!independent) {
-        let i = sign.tokens.length - 1;
-        while (i >= 0 && sign.tokens[i].sourceEnd > frame.span.start) i--;
-        if (i < 0 || sign.tokens[i].sourceStart < actions[end - 1].span.end ||
-            !/^[.!?]$/u.test(sign.tokens[i].original)) return;
+        const prior = procedurePreviousToken(sign, frame.span.start);
+        if (!prior || prior.sourceStart < actions[end - 1].span.end ||
+            !/^[.!?]$/u.test(prior.original)) return;
       }
       warning = frame;
     }
@@ -254,19 +290,20 @@ export function procedureRun(table: ProcedureSpans, sign: HpsgSign): ProcedureRu
   if (firstMarker && markers![0].sourceRange.start !== first ||
       lastMarker && markers![markers!.length - 1].sourceRange.end !== last) return;
   const run = {
-    sign,
+    sign, semantic,
     firstMarker: firstMarker ? markers![0] : undefined,
     lastMarker: lastMarker ? markers![markers!.length - 1] : undefined,
-    tail: siteOwner || scheduled ? sign : terminal ? procedureTail(table, sign) : undefined, warning, measured, scheduled, siteOwner
+    tail: siteOwner || scheduled ? sign : terminal ? procedureTail(table, sign, semantic) : undefined, warning, measured, scheduled, siteOwner
   };
   table.runs.set(sign, run);
   return run;
 }
 
-function sameMembers(a?: readonly unknown[], b?: readonly unknown[]): boolean {
+function sameMembers(a?: PhaseList<unknown>, b?: PhaseList<unknown>): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  const left = new SourceCursor(a), right = new SourceCursor(b);
+  for (let i = 0; i < a.length; i++) if (left.next() !== right.next()) return false;
   return true;
 }
 
@@ -287,35 +324,35 @@ function samePartition(actual: readonly unknown[] | undefined,
 
 /** Match every Action and directive in order, and each already closed
  * edge. The sole new edge is fixed by the intervening actual marker. */
-export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun, connector?: HpsgSign,
+export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: ProcedureRun, connector?: ProcedureOperand,
   recipient?: HpsgSynsem): boolean {
   const left = a.sign, right = b.sign, existing = run.sign;
   if (a.scheduled || b.scheduled !== run.scheduled || a.siteOwner && b.siteOwner || (a.siteOwner ?? b.siteOwner) !== run.siteOwner) return false;
-  if (b.measured || a.measured !== run.measured || b.warning && !left.synsem.valence.instructionActions?.length)
+  if (b.measured || a.measured !== run.measured || b.warning && !a.semantic.valence.instructionActions?.length)
     return false;
   // A separately supplied connector first marks the right daughter.
   // Selecting an administration for the preparation adds one more proof.
   const mark = connector ? 1 : 0;
   const proofs = 1 + mark + Number(a.measured && !!b.scheduled);
   if (existing.score !== left.score + right.score + 1 + mark + (connector?.score ?? 0) ||
-      evidenceLength(existing) !== evidenceLength(left) + evidenceLength(right) + proofs + (connector ? evidenceLength(connector) : 0) ||
+      sourceEvidenceLength(existing) !== sourceEvidenceLength(left) + sourceEvidenceLength(right) + proofs + (connector ? sourceEvidenceLength(connector) : 0) ||
       a.firstMarker !== run.firstMarker || b.lastMarker !== run.lastMarker ||
       (!a.tail && !a.measured && !b.scheduled && !b.siteOwner && b.tail !== run.tail) ||
       b.warning !== run.warning) return false;
-  const s = existing.synsem, l = left.synsem, r = right.synsem;
+  const s = run.semantic, l = a.semantic, r = b.semantic;
   if (recipient && recipient !== s) return false;
   // An exterior marker or independent prohibition may close the
   // right edge without replacing a selected local Site or its Method.
   if (a.siteOwner && (connector || recipient || b.tail ||
       r.valence.instructionActions?.length && !b.warning ||
-      !sameMembers(left.siteTokenIndices, existing.siteTokenIndices) ||
+      !sameMembers(procedureSiteIndices(left), procedureSiteIndices(existing)) ||
       !equalStructuredValues(l.valence.site, s.valence.site) || !equalStructuredValues(l.head, s.head) ||
       !sameMembers(l.valence.instructionWithholding, s.valence.instructionWithholding))) return false;
   // A bare prefix can contribute only its own Actions and links.
   // The complete Site-bearing daughter must survive in the admitted
   // mother, including all its clinical slots and instruction rows.
   if (b.siteOwner && (a.measured || a.tail || connector || recipient ||
-      !sameMembers(right.siteTokenIndices, existing.siteTokenIndices) ||
+      !sameMembers(procedureSiteIndices(right), procedureSiteIndices(existing)) ||
       !equalStructuredValues(r.valence.site, s.valence.site) || !equalStructuredValues(r.head, s.head) ||
       !sameMembers(r.valence.instructionWithholding, s.valence.instructionWithholding) ||
       !equalStructuredValues(r.valence.instructions, s.valence.instructions) ||
@@ -347,7 +384,7 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         !onlyFields(bound, "actionBinding", "attachmentClass", "range", "unit", "value") ||
         dose.unit !== bound.unit || dose.range !== bound.range || dose.value !== bound.value ||
         l.head.schedule && l.head.schedule.attachmentClass !== "procedure" ||
-        !equalStructuredValues(left.siteTokenIndices, existing.siteTokenIndices) ||
+        !sameMembers(procedureSiteIndices(left), procedureSiteIndices(existing)) ||
         s.head.schedule !== r.head.schedule || s.head.method !== r.head.method ||
         !sameMembers(s.valence.instructionWithholding, r.valence.instructionWithholding)) return false;
     if (dose.attachmentClass !== "administration" || l.valence.site !== s.valence.site) {
@@ -371,7 +408,7 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
         s.head.schedule !== l.head.schedule || r.head.schedule ||
         !sameMembers(s.valence.instructionAmounts, l.valence.instructionAmounts) ||
         s.valence.site !== l.valence.site ||
-        !equalStructuredValues(existing.siteTokenIndices, left.siteTokenIndices)) return false;
+        !sameMembers(procedureSiteIndices(existing), procedureSiteIndices(left))) return false;
     if (!b.tail && (s.valence.temporal !== l.valence.temporal &&
         (!recipient || !equalStructuredValues(s.valence.temporal, l.valence.temporal)) ||
         !sameMembers(s.valence.instructions, l.valence.instructions) ||
@@ -418,7 +455,7 @@ export function hasProcedureSpan(a: ProcedureRun, b: ProcedureRun, run: Procedur
     if (!i || i === actions.length - 1 && run.warning) continue;
     const edge = s.cont.instructionRelations![i - 1];
     const part = j ? child.cont.instructionRelations![j - 1]
-      : a.lastMarker ?? b.firstMarker ?? connector?.synsem.cont.instructionRelationMarkers?.[0];
+      : a.lastMarker ?? b.firstMarker ?? (connector ? procedureMarkers(connector)?.[0] : undefined);
     if (!part) return false;
     // A relation retained from an earlier projection must preserve
     // the selected predecessor and all its arguments.
@@ -481,10 +518,11 @@ export function resolveProcedurePairs(
   // A replacement has a new identity and must receive its own visit.
   let offered: ProcedureSpans["offered"];
   function offer(left: HpsgSign, right: HpsgSign) {
-    let row = offered?.get(left);
-    if (!row) (offered ??= new WeakMap()).set(left, row = new WeakSet());
-    if (row.has(right)) return;
-    row.add(right);
+    const l = nativeSourceIdentity(left), r = nativeSourceIdentity(right);
+    let row = offered?.get(l);
+    if (!row) (offered ??= new WeakMap()).set(l, row = new WeakSet());
+    if (row.has(r)) return;
+    row.add(r);
     return submit(left, right);
   }
   const resume = () => {
@@ -504,7 +542,7 @@ export function resolveProcedurePairs(
     // Keep that order. A balanced link may also be a later agenda pair.
     table.offered = offered;
     for (const [left, right] of pending)
-      if (!offered?.get(left)?.has(right) && live(left) && live(right)) submit(left, right);
+      if (!offered?.get(nativeSourceIdentity(left))?.has(nativeSourceIdentity(right)) && live(left) && live(right)) submit(left, right);
     return false;
   };
   const prefix: Operand[] = [];

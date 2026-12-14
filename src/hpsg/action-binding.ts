@@ -47,7 +47,7 @@ export function selectedVerbalActivitySite(nominal: HpsgEventNominal, site?: Hps
 // The shorter verbal Activity cannot borrow the preceding temporal
 // relation while shedding its own treatment Site. A locative can stay
 // on the Site or join as the last marker of the left daughter.
-export function detachedVerbalTreatmentSite(left: HpsgSign, right: HpsgSign): boolean {
+export function detachedVerbalTreatmentSite(left: HpsgConditionInput, right: HpsgConditionInput): boolean {
   const site = right.synsem.valence.site, events = left.synsem.cont.eventSelections;
   if (!site?.treatmentLocus || !site.range || !events ||
       right.synsem.head.method || right.synsem.head.dose || right.synsem.valence.instructionActions?.length ||
@@ -60,9 +60,9 @@ export function detachedVerbalTreatmentSite(left: HpsgSign, right: HpsgSign): bo
     if (event.end !== right.span.start) {
       if (event.end + 1 !== right.span.start || left.synsem.cont.coordinationMarker ||
           left.synsem.cont.instructionRelationMarkers?.some(marker => marker.sourceRange.end > event.source.end) ||
-          (site.nominalRange ?? site.range).start !== right.tokens[0]?.sourceStart) continue;
-      const connector = left.tokens[left.tokens.length - 1];
-      if (!connector || resolveActionRelationSurface(normalizeTokenLower(connector)) !== AdviceRelation.To) continue;
+          (site.nominalRange ?? site.range).start !== conditionInputToken(right.tokens, 0)?.sourceStart) continue;
+      const connector = conditionInputToken(left.tokens, left.tokens.length - 1)!;
+      if (!connector || resolveActionRelationSurface(normalizeTokenLower(connector))!== AdviceRelation.To) continue;
     }
     if (selectedVerbalActivitySite(last.nominal, site)) return true;
   }
@@ -702,10 +702,10 @@ export function selectLocalActionAdjuncts(
 /** Actual PRN, count and cadence daughters fill the adjacent local action's
  * manner valence. Their selected owner determines execution before projection. */
 export function selectedActionAdjunctDaughters(
-  left: HpsgSign, right: HpsgSign, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
+  left: HpsgConditionInput, right: HpsgConditionInput, leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem,
   sourceText?: (start: number, end: number) => string, indicationMarker?: TextRange
 ): { left: HpsgSynsem; right: HpsgSynsem; consumedTokenIndices: number[] } | undefined {
-  const bind = (targetSign: HpsgSign, adjunctSign: HpsgSign, target: HpsgSynsem, adjunct: HpsgSynsem) => {
+  const bind = (targetSign: HpsgConditionInput, adjunctSign: HpsgConditionInput, target: HpsgSynsem, adjunct: HpsgSynsem) => {
     const prn = adjunct.valence.prn, temporal = adjunct.valence.temporal;
     let constraints = temporal?.constraints;
     const schedule = adjunct.head.schedule;
@@ -807,7 +807,7 @@ export function selectedActionAdjunctDaughters(
     for (const action of actions ?? []) {
       if (action.span.end <= first.start && (!owner || owner.span.end < action.span.end)) owner = action;
     }
-    if (!owner || !actions || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
+    if (!owner || !actions || selectedActionAttachment(owner, target.head.dose, target.head.method)!== "procedure")
       return undefined;
     // A Repeat can retain a lexical PRN even under negation. This
     // selects its local adjunct without authorizing a medication dose.
@@ -877,7 +877,7 @@ export function selectedActionAdjunctDaughters(
       // Only the actual marker of a complete trailing indication can
       // separate the last timed Repeat from its local Manner.
       if (owner.predicate.semanticClass !== "repeat" || owner.polarity === AdvicePolarity.Negate ||
-          owner !== actions[actions.length - 1] || end !== targetSign.tokens[targetSign.tokens.length - 1].sourceEnd ||
+          owner !== actions[actions.length - 1] || end !== conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1)!.sourceEnd ||
           !prn?.sourceRange || prn.sourceRange.start !== first.start || prn.conditional ||
           !owner.args.some(arg => isElapsedRepeatReference(arg) || isIndicatedRepeatEvent(arg) || isCadenceArgument(arg)) ||
           end > indicationMarker.start || indicationMarker.end > first.start ||
@@ -922,10 +922,12 @@ export function selectedActionAdjunctDaughters(
     // Event-local rows retain their own arguments, even with a common origin.
     const selected = publishSelectedActionOccurrences(target, target.head.method,
       actions.map(value => value === owner ? frame : value));
-    const consumedTokenIndices = adjunctSign.tokens.filter(token =>
-      clockSpan && clockSpan.start <= token.sourceStart && token.sourceEnd <= clockSpan.end || arguments_.some(argument =>
-      argument.span!.start <= token.sourceStart && token.sourceEnd <= argument.span!.end))
-      .map(token => token.index);
+    const consumedTokenIndices: number[] = [], tokens = new SourceCursor(adjunctSign.tokens);
+    for (let token = tokens.next(); token !== undefined; token = tokens.next()) {
+      if (clockSpan && clockSpan.start <= token.sourceStart && token.sourceEnd <= clockSpan.end ||
+          arguments_.some(argument => argument.span!.start <= token!.sourceStart && token!.sourceEnd <= argument.span!.end))
+        consumedTokenIndices.push(token.index);
+    }
     return {
       consumedTokenIndices,
       target: selected,
@@ -3936,16 +3938,16 @@ function preposedActivityRelation(event: HpsgEventSelection): AdviceRelation | u
  * constituent of [Site Event]. Both associations require the same Site. */
 function adjacentSiteHead(
   actions: AdviceFrame[], head: HpsgSynsem, adjunct: HpsgSynsem,
-  headSign: HpsgSign, adjunctSign: HpsgSign, event: HpsgEventSelection, side: "left" | "right",
+  headSign: HpsgConditionInput, adjunctSign: HpsgConditionInput, event: HpsgEventSelection, side: "left" | "right",
   delimited: boolean
 ): AdviceFrame | undefined {
   const site = head.valence.site;
   if (site?.actionOwner && !site.administrationOwner && site.range) {
     const touches = side === "left"
-      ? headSign.tokens[headSign.tokens.length - 1]?.sourceEnd === site.range.end &&
-        adjunctSign.tokens[0]?.sourceStart === event.source.start
-      : (delimited || adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd === event.source.end) &&
-        headSign.tokens[0]?.sourceStart === site.actionOwner.span.start;
+      ? conditionInputToken(headSign.tokens, headSign.tokens.length - 1)?.sourceEnd === site.range.end &&
+        conditionInputToken(adjunctSign.tokens, 0)?.sourceStart === event.source.start
+      : (delimited || conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceEnd === event.source.end) &&
+        conditionInputToken(headSign.tokens, 0)?.sourceStart === site.actionOwner.span.start;
     return touches ? selectedActionOccurrences(actions).current(site.actionOwner) : undefined;
   }
   // A selected Site argument can include a determiner. Match the whole
@@ -3953,10 +3955,10 @@ function adjacentSiteHead(
   const range = adjunct.valence.site?.nominalRange ?? adjunct.valence.site?.range;
   if (side !== "left" || site || !range || actions.length !== 1 ||
       adjunct.valence.site?.actionOwner || adjunct.valence.site?.administrationOwner ||
-      adjunctSign.tokens[0]?.sourceStart !== range.start) return undefined;
+      conditionInputToken(adjunctSign.tokens, 0)?.sourceStart !== range.start) return undefined;
   const index = event.daughters[0].start - adjunctSign.span.start;
-  if (adjunctSign.tokens[index - 1]?.sourceEnd !== range.end ||
-      adjunctSign.tokens[index]?.sourceStart !== event.source.start) return undefined;
+  if (conditionInputToken(adjunctSign.tokens, index - 1)?.sourceEnd !== range.end ||
+      conditionInputToken(adjunctSign.tokens, index)?.sourceStart !== event.source.start) return undefined;
   const owner = actions[0];
   return owner.args.some(arg => arg.role === AdviceArgumentRole.Site &&
     arg.span?.start === range.start && arg.span.end === range.end) ? owner : undefined;
@@ -4038,7 +4040,7 @@ function headedEvent(event: HpsgEventSelection, owner: AdviceFrame, context?: Hp
  * An opaque head must discharge its own obligation first. Ambiguous action
  * heads retain their separate event rather than choosing a source neighbour. */
 export function eventHeadDaughters(
-  left: HpsgSign, right: HpsgSign, headSide: "left" | "right",
+  left: HpsgConditionInput, right: HpsgConditionInput, headSide: "left" | "right",
   leftSynsem = left.synsem, rightSynsem = right.synsem,
   sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
   context?: HpsgUnificationContext
@@ -4062,16 +4064,16 @@ export function eventHeadDaughters(
     !adjunct.cont.condition && !adjunct.cont.scopeClosed &&
     links?.length === 1 && links[0].implicit && links[0].kind === AdviceRelation.Then &&
     links[0].sourceRange.start === comma.start && links[0].sourceRange.end === comma.end &&
-    adjunctSign.tokens[0]?.sourceStart === event.source.start &&
-    adjunctSign.tokens[adjunctSign.tokens.length - 2]?.sourceEnd === event.source.end &&
-    adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceStart === comma.start &&
-    adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd === comma.end;
+    conditionInputToken(adjunctSign.tokens, 0)?.sourceStart === event.source.start &&
+    conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 2)?.sourceEnd === event.source.end &&
+    conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceStart === comma.start &&
+    conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceEnd === comma.end;
   const delimited = marked && event.timing &&
     (event.timing.schedule.activityTiming?.length || event.timing.schedule.when?.length);
   if (delimited) {
     const dose = head.head.dose, method = head.head.method;
     const recipient = dose?.actionBinding?.administration ?? dose?.actionBinding?.frame;
-    const first = headSign.tokens[0]?.sourceStart;
+    const first = conditionInputToken(headSign.tokens, 0)?.sourceStart;
     // A direct quantity may stand alone. An overt method must select
     // that same quantity; a later procedure cannot consume the boundary.
     if (dose && dose.attachmentClass !== "procedure" && !dose.defaulted &&
@@ -4100,22 +4102,22 @@ export function eventHeadDaughters(
     (!head.head.method || head.head.method.procedureHead && selectedActionOwnsMethod(actions[0], head.head.method));
   const fronted = headSide === "right" && event && !event.owner && !adjunct.head.dose && !adjunct.head.method &&
     !adjunct.cont.coordinationMarker && !links?.length &&
-    event.source.start === adjunctSign.tokens[0]?.sourceStart &&
-    event.source.end === adjunctSign.tokens[adjunctSign.tokens.length - 1]?.sourceEnd &&
+    event.source.start === conditionInputToken(adjunctSign.tokens, 0)?.sourceStart &&
+    event.source.end === conditionInputToken(adjunctSign.tokens, adjunctSign.tokens.length - 1)?.sourceEnd &&
     args?.[0]?.role === AdviceArgumentRole.Activity && !event.administration &&
     (adjunctSign.span.start === 0 || /^[,;.!?]$/u.test(sourceTokens?.[adjunctSign.span.start - 1]?.original ?? "") ||
       cleansing && intrinsicActionDirective(actions[0])?.explicit);
   const advice = event && (marked && event.initialActivity || fronted) && actions.length === 1 &&
     activityAdviceHead(actions[0], !!cleansing) &&
     (!fronted || !actions[0].polarity && !actions[0].modality && event.representation === "instruction") &&
-    actions[0].span.start === headSign.tokens[0]?.sourceStart &&
-    actions[0].span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd &&
+    actions[0].span.start === conditionInputToken(headSign.tokens, 0)?.sourceStart &&
+    actions[0].span.end === conditionInputToken(headSign.tokens, headSign.tokens.length - 1)?.sourceEnd &&
     !head.head.dose && (!head.head.method || cleansing) && !head.head.schedule && frontedAdviceComplement(event);
   // Binding this Event discharges only the fronted Activity. The Site
   // and its Method remain the head of the original administration.
   const initialSite = initial && (fronted || marked) && local && actions.length === 1 &&
     !head.head.dose && !local.polarity && !local.modality &&
-    local.span.end === headSign.tokens[headSign.tokens.length - 1]?.sourceEnd;
+    local.span.end === conditionInputToken(headSign.tokens, headSign.tokens.length - 1)?.sourceEnd;
   const localActivity = advice || initialSite ? actions[0] : local && local.predicate.semanticClass === "cleanse" &&
     args?.length && args.every(arg => arg.role === AdviceArgumentRole.Activity &&
       (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) &&
@@ -4123,17 +4125,17 @@ export function eventHeadDaughters(
     !local.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
     !head.valence.temporal?.recurrenceRanges?.some(range => local.span.start <= range.start) &&
     (!head.head.dose || head.head.dose.actionBinding &&
-      selectedActionOrigin(head.head.dose.actionBinding.administration ?? head.head.dose.actionBinding.frame) !==
+      selectedActionOrigin(head.head.dose.actionBinding.administration ?? head.head.dose.actionBinding.frame)!==
         selectedActionOrigin(local)) ? local : undefined;
   if (actions.length !== 1 && !localActivity) return undefined;
   const owner = localActivity ?? actions[0], origin = selectedActionOrigin(owner), binding = head.head.dose?.actionBinding;
   const adjunctBinding = adjunct.head.dose?.actionBinding;
   if (!events?.some(event => !event.owner) ||
       adjunct.head.method && !selectedActionOwnsMethod(owner, adjunct.head.method) ||
-      adjunct.head.dose && (!adjunctBinding || selectedActionOrigin(adjunctBinding.administration ?? adjunctBinding.frame) !== origin) ||
-      adjunct.valence.instructionActions?.some(action => selectedActionOrigin(action) !== origin) ||
+      adjunct.head.dose && (!adjunctBinding || selectedActionOrigin(adjunctBinding.administration ?? adjunctBinding.frame)!== origin) ||
+      adjunct.valence.instructionActions?.some(action => selectedActionOrigin(action)!== origin) ||
       adjunct.cont.condition || adjunct.cont.scopeClosed ||
-      adjunctSign.consumedTokenIndices.length !== adjunctSign.span.end - adjunctSign.span.start)
+      conditionInputCoverage(adjunctSign).length !== adjunctSign.span.end - adjunctSign.span.start)
     return undefined;
   // A following head can select its own preposed complement. It cannot
   // acquire an earlier standing schedule outside that authored head's valence.
@@ -4141,7 +4143,7 @@ export function eventHeadDaughters(
       (event.source.start < origin.span.start || origin.span.end < event.source.end))) return undefined;
   if (!head.valence.instructionDirectives?.some(directive => selectedActionOrigin(directive.frame) === selectedActionOrigin(owner)) &&
       !(head.head.method && selectedActionOwnsMethod(owner, head.head.method)) &&
-      (!binding || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(owner)))
+      (!binding || selectedActionOrigin(binding.administration ?? binding.frame)!== selectedActionOrigin(owner)))
     return undefined;
   let retained = events;
   let valence = adjunct.valence;
@@ -4158,8 +4160,12 @@ export function eventHeadDaughters(
       const directive = synsem.valence.instructionDirectives?.find(value =>
         selectedActionOrigin(value.frame) === selectedActionOrigin(original));
       if (!directive) return undefined;
-      const governor = !daughter.bare
-        ? adjunctSign.tokens.find(token => token.index === daughter.start) : undefined;
+      let governor: HpsgSign["tokens"][number] | undefined;
+      if (!daughter.bare) {
+        const tokens = new SourceCursor(adjunctSign.tokens);
+        for (let token = tokens.next(); token !== undefined; token = tokens.next())
+          if (token.index === daughter.start) { governor = token; break; }
+      }
       const span = governor && governor.sourceStart < original.span.start
         ? { start: governor.sourceStart, end: original.span.end } : original.span;
       const frame = original.polarity === AdvicePolarity.Negate ? original
