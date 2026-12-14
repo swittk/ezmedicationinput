@@ -68,12 +68,16 @@ export interface NativeDerivation<N, E extends NativeDerivationEdge<N> = NativeD
   order: AgendaOrder;
   /** The actual producing edge, not the receiving family of this read. */
   edge?: E;
+  /** Index in this reader's immutable native source choice snapshot. */
+  leafChoice?: number;
   left?: NativeDerivation<N, E>;
   right?: NativeDerivation<N, E>;
 }
 
 export interface StructuralDerivationSource<N, E extends NativeDerivationEdge<N> = NativeDerivationEdge<N>> {
-  leaf(node: N): AgendaOrder | undefined;
+  /** An array contains original native orders in source-choice index order.
+   * Keep it immutable for this reader; a new source revision needs a new reader. */
+  leaf(node: N): AgendaOrder | readonly AgendaOrder[] | undefined;
   daughters(node: N): readonly E[];
   /** Mixed-family forests supply the original registered rule ordinal per edge. */
   ruleIndex(edge: E): number;
@@ -183,7 +187,7 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
   // Agenda order compares the owner chain before any phase, partner or
   // rule. If its terminal lexical slot lies entirely outside this node's
   // owner slots, all such requests cut the same depth of the forest.
-  const spans = new WeakMap<N, { low: number; high: number; height: number }>();
+  const spans = new WeakMap<N, { low: number; high: number; height: number; grouped?: boolean }>();
   const levels: AgendaOrder[] = [{ kind: "lexical", index: -1 }];
   function firstAtDepth(depth: number): AgendaOrder {
     while (depth >= levels.length) {
@@ -218,7 +222,8 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
   const consumerObservations = new WeakMap<object, ReturnType<typeof observationState>>();
   function operand(node: N, left: boolean, mother: N, accepts?: Premise): Seek {
     const raw = make(node);
-    if (!accepts && (!source.observe || !spans.get(node)!.height)) return raw;
+    const span = spans.get(node)!;
+    if (!accepts && (!source.observe || !span.height && !span.grouped)) return raw;
     let state = commonObservation;
     const scope = source.observationScope?.(mother);
     if (scope) {
@@ -298,12 +303,60 @@ export function nativeDerivationReader<N extends object, E extends NativeDerivat
     const prior = memo.get(node);
     if (prior) return prior;
     const leaf = source.leaf(node);
-    if (leaf) {
+    if (leaf && "kind" in leaf) {
       const path = ownerChain(leaf);
       spans.set(node, { low: path.origin.index, high: path.origin.index, height: path.depth });
       const value: D = { order: leaf, node };
       const row: Band = { order: leaf, at: i => i === 0 ? value : undefined };
       const read: Seek = (floor, after) => permits(leaf, floor, after) ? row : undefined;
+      memo.set(node, read);
+      return read;
+    }
+    if (leaf) {
+      const choices: readonly AgendaOrder[] = leaf;
+      // Keep the original ordinal-to-sign relation even if native events
+      // were appended out of order or several share the same agenda event.
+      const span = { low: Infinity, high: -Infinity, height: 0, grouped: choices.length > 1 };
+      let sort = false;
+      for (let i = 0; i < choices.length; i++) {
+        const order = choices[i], path = ownerChain(order);
+        span.low = Math.min(span.low, path.origin.index);
+        span.high = Math.max(span.high, path.origin.index);
+        span.height = Math.max(span.height, path.depth);
+        if (i && compare(choices[i - 1], order) > 0) sort = true;
+      }
+      const orderIndices: number[] | undefined = sort ? [] : undefined;
+      if (orderIndices) {
+        for (let i = 0; i < choices.length; i++) orderIndices.push(i);
+        orderIndices.sort((a, b) => compare(choices[a], choices[b]) || a - b);
+      }
+      const choice = (i: number) => orderIndices ? orderIndices[i] : i;
+      const bands = new Map<number, Band>();
+      function seek(floor?: AgendaOrder, after = false, from = 0): number {
+        let lo = from, hi = choices.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (permits(choices[choice(mid)], floor, after)) hi = mid;
+          else lo = mid + 1;
+        }
+        return lo;
+      }
+      const read: Seek = (floor, after) => {
+        const start = floor ? seek(floor, after) : 0;
+        if (start === choices.length) return;
+        let band = bands.get(start);
+        if (band) return band;
+        const order = choices[choice(start)], end = seek(order, true, start + 1);
+        const values: D[] = [];
+        band = { order, at(i) {
+          if (start + i >= end) return;
+          const leafChoice = choice(start + i);
+          return values[i] ?? (values[i] = { order: choices[leafChoice], node, leafChoice });
+        } };
+        bands.set(start, band);
+        return band;
+      };
+      spans.set(node, span);
       memo.set(node, read);
       return read;
     }

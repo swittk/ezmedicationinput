@@ -1,7 +1,9 @@
 import { compareAgendaOrder, pairAgendaOrder, visitBeforeBirth, type AgendaOrder } from "./agenda-order";
 import { releaseBound, visitNativeSuccessor } from "./agenda-derivations";
 
-interface Projection<T> { fixed: T[]; rows: T[]; through: number; onLeft: boolean }
+interface Projection<T> {
+  /** Already demanded input factors share this ledger without becoming postponed work. */
+  ready?: true; fixed: T[]; rows: T[]; through: number; onLeft: boolean }
 type Obligation<K, E, T> =
   { key: K; ordinal: number; event: E } | { key: K; ordinal: number; factor: Projection<T> };
 
@@ -18,16 +20,18 @@ export class NativeDemandLedger<K, E, T> {
     return list;
   }
   event(key: K, event: E): void { this.list(key).push({ key, event, ordinal: this.ordinal++ }); }
-  factor(key: K, value: T, rows: T[], through: number, onLeft: boolean): void {
+  factor(key: K, value: T, rows: T[], through: number, onLeft: boolean, ready = false): void {
     const list = this.list(key), last = list[list.length - 1];
     if (last && "factor" in last) {
       const prior = last.factor;
-      if (prior.rows === rows && prior.through === through && prior.onLeft === onLeft) {
+      if (prior.rows === rows && prior.through === through && prior.onLeft === onLeft && !!prior.ready === ready) {
         prior.fixed.push(value);
         return;
       }
     }
-    list.push({ key, factor: { fixed: [value], rows, through, onLeft }, ordinal: this.ordinal++ });
+    const factor: Projection<T> = { fixed: [value], rows, through, onLeft };
+    if (ready) factor.ready = true;
+    list.push({ key, factor, ordinal: this.ordinal++ });
   }
 
   request(keys: Iterable<K>, visitEvent: (event: E) => void,

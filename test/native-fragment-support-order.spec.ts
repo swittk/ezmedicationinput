@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { constraintForest, fragmentSupportBounds, type ConstraintNode, type ConstraintProducer } from "../src/hpsg/constraint-forest";
+import { constraintForest, fragmentNativeOrderIndex, fragmentSupportBounds, type ConstraintNode, type ConstraintProducer } from "../src/hpsg/constraint-forest";
 import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
-import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "../src/hpsg/agenda-order";
+import { compareAgendaOrder, pairAgendaOrder, phraseAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "../src/hpsg/agenda-order";
 
 function sign(start: number, end: number, amount: number, score: number): HpsgSign {
   const synsem = emptySynsem();
@@ -14,9 +14,10 @@ function sign(start: number, end: number, amount: number, score: number): HpsgSi
   };
 }
 
-it.each([false, true])("merges actual native support into fragment visits (many on left %s)", manyLeft => {
+it.each([[false, false], [true, false], [false, true], [true, true]])(
+  "merges actual native support into fragment visits (many on left %s, only last eligible %s)", (manyLeft, late) => {
   const leads = manyLeft ? 0 : 1;
-  const leaves = [sign(1 - leads, 2 - leads, 0, 1)];
+  const leaves = [sign(1 - leads, 2 - leads, late ? 1 : 0, 1)];
   for (let n = 192; n > 0; n--) leaves.push(sign(leads, leads + 1, n, 1));
   const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
   for (let index = 0; index < leaves.length; index++) {
@@ -25,14 +26,16 @@ it.each([false, true])("merges actual native support into fragment visits (many 
   }
   const amounts: number[] = [];
   let composed = 0, compiled = 0;
-  const parity = (value: HpsgSign) => value.synsem.head.dose!.value! % 2;
+  const value = (item: HpsgSign) => item.synsem.head.dose!.value!;
+  const parity = (item: HpsgSign) => value(item) % 2;
   const rule: HpsgPhraseRule<object> = {
     id: "test.fragment-binding-order",
     daughterPorts: () => ({ left: s => s, right: s => s }),
     admission: "join",
     daughterRelation() {
       compiled++;
-      return { left: parity, right: parity, admits: (a, b) => a === b };
+      return late ? { left: value, right: value, keys: (term, _left, emit) => emit(term),
+        admits: (a, b) => a === b } : { left: parity, right: parity, admits: (a, b) => a === b };
     },
     restricted: {
       nativeConstraintEdges: () => true,
@@ -49,14 +52,20 @@ it.each([false, true])("merges actual native support into fragment visits (many 
   const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
     leaves, 3, () => 0, orders, true);
   forest.selectFragments(() => amounts.length > 0);
-  expect(amounts).toEqual([192]);
-  expect(forest.stats.fragmentKeys).toBe(3);
+  expect(amounts).toEqual([late ? 2 : 192]);
+  if (!late) expect(forest.stats.fragmentKeys).toBe(3);
   expect(forest.stats.releasedLeaves).toBe(2);
   expect(forest.stats.queuedConstructions).toBe(1);
   forest.all();
   expect(compiled).toBe(1);
-  expect(composed).toBe(96);
-  expect(amounts).toEqual(Array.from({ length: 96 }, (_, i) => 192 - i * 2));
+  if (late) {
+    expect(amounts).toEqual([2]);
+    expect(forest.stats.releasedLeaves).toBe(2);
+  } else {
+    // All actual pairs share this one declared interface tuple.
+    expect(composed).toBe(1);
+    expect(amounts).toEqual(Array.from({ length: 96 }, (_, i) => 192 - i * 2));
+  }
 });
 
 it("bounds a requested fragment through foreign producers without visiting unrelated cells", () => {
@@ -81,7 +90,7 @@ it("bounds a requested fragment through foreign producers without visiting unrel
   const never = leaf(300, 4, 4);
   for (const roots of [[extended, otherDependency], [otherDependency, extended]]) {
     const earliest: AgendaOrder[] = [], widths: number[] = [];
-    const graph = fragmentSupportBounds(roots, value => orders.get(value), earliest, widths);
+    const graph = fragmentSupportBounds(roots, fragmentNativeOrderIndex(value => orders.get(value)), earliest, widths);
     expect(new Set(graph)).toEqual(new Set([a, b, tail, foreign, receiving, other, extended, otherDependency]));
     expect(graph).toHaveLength(8);
     expect(widths[never.id]).toBeUndefined();
@@ -92,4 +101,74 @@ it("bounds a requested fragment through foreign producers without visiting unrel
     expect([widths[a.id], widths[foreign.id], widths[receiving.id], widths[tail.id], widths[otherDependency.id]])
       .toEqual([4, 4, 4, 4, 2]);
   }
+});
+
+it("seeks the first feasible event of native choice bags with original phrase births", () => {
+  const orders = new WeakMap<HpsgSign, AgendaOrder>();
+  const a = { kind: "lexical" as const, index: 0 };
+  const b = { kind: "lexical" as const, index: 1 };
+  const c = { kind: "lexical" as const, index: 2 };
+  const late = phraseAgendaOrder(c, 2, b, 1, 0);
+  const mid = phraseAgendaOrder(a, 4, c, 0, 0);
+  function group(id: number, start: number, choices: AgendaOrder[]): ConstraintNode {
+    const nativeChoices = choices.map((order, i) => {
+      const value = sign(start, start + 1, i + 1, 1);
+      orders.set(value, order);
+      return value;
+    });
+    return { id, start, end: start + 1, active: { key: "bag" }, nativeChoices, edges: [] };
+  }
+  for (const leftOrders of [[late, a, mid], [late, c], [late, mid], [a]]) {
+    for (const rightOrders of [[late,b], [mid,c,b], [a,late], [late]]) {
+      const left = group(10, 0, leftOrders), right = group(30, 1, rightOrders);
+      const mother: ConstraintNode = { id: 60, start: 0, end: 2, active: { key: "root" },
+        producer: { rule: 7 } as ConstraintProducer, edges: [] };
+      mother.edges.push({ left, right, mother });
+      const earliest: AgendaOrder[] = [], width: number[] = [];
+      const support = fragmentSupportBounds([mother], fragmentNativeOrderIndex(value => orders.get(value)), earliest, width);
+      const candidates: AgendaOrder[] = [];
+      for (const x of leftOrders) for (const y of rightOrders) candidates.push(pairAgendaOrder(x, y, 7));
+      const literal = candidates.sort(compareAgendaOrder)[0];
+      expect(compareAgendaOrder(earliest[mother.id], literal)).toBe(0);
+      expect(earliest[left.id]).toBe(earliest[mother.id]);
+      expect(earliest[right.id]).toBe(earliest[mother.id]);
+      expect(support).toEqual([left, right, mother]);
+      expect(width[left.id]).toBe(2);
+      expect(width[right.id]).toBe(2);
+    }
+  }
+});
+
+it("indexes each original native input once across successive fragment bands", () => {
+  const orders = new WeakMap<HpsgSign, AgendaOrder>();
+  let reads = 0;
+  const orderIndex = fragmentNativeOrderIndex(value => { reads++; return orders.get(value); });
+  function choices(id: number, start: number, length: number): ConstraintNode {
+    const nativeChoices: HpsgSign[] = [];
+    for (let index = 0; index < length; index++) {
+      const value = sign(start, start + 1, index, 1);
+      orders.set(value, { kind: "lexical", index: id + length - index });
+      nativeChoices.push(value);
+    }
+    return { id, start, end: start + 1, active: { key: "bag" }, nativeChoices: Object.freeze(nativeChoices), edges: [] };
+  }
+  const left = choices(1, 0, 192);
+  const right = choices(2, 1, 192);
+  for (let rule = 0; rule < 16; rule++) {
+    const root: ConstraintNode = { id: rule + 3, start: 0, end: 2,
+      active: { key: "root" }, producer: { rule } as ConstraintProducer, edges: [] };
+    root.edges.push({ left, right, mother: root });
+    const earliest: AgendaOrder[] = [];
+    expect(fragmentSupportBounds([root], orderIndex, earliest, [])).toEqual([left, right, root]);
+    const originalLeft = orders.get(left.nativeChoices![191])!;
+    const originalRight = orders.get(right.nativeChoices![191])!;
+    expect(compareAgendaOrder(earliest[root.id], pairAgendaOrder(originalLeft, originalRight, rule))).toBe(0);
+  }
+  expect(reads).toBe(384);
+  const replacement = choices(1, 0, 1);
+  const root: ConstraintNode = { id: 3, start: 0, end: 2,
+    active: { key: "root" }, producer: { rule: 0 } as ConstraintProducer, edges: [] };
+  root.edges.push({ left: replacement, right, mother: root });
+  fragmentSupportBounds([root], orderIndex, [], []);
+  expect(reads).toBe(385);
 });

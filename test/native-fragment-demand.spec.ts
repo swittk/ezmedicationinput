@@ -65,7 +65,8 @@ it.each([{ gap: false, width: 4 }, ...[1, 2, 4, 8, 16, 32].map(width => ({ gap: 
   expect(forest.stats.skippedFragmentKeys).toBeGreaterThan(0);
   if (width <= 4) {
     forest.all();
-    expect(shortJoins).toBe(width * width);
+    // One declared interface tuple supports every distinct native pair below.
+    expect(shortJoins).toBe(1);
     expect(pairs).toHaveLength(2 + width * width);
     expect(new Set(pairs).size).toBe(2 + width * width);
   }
@@ -278,13 +279,14 @@ function joinRoleLeaves(leaves: HpsgSign[], hold = false) {
 it.each([1, 2, 4, 8, 16, 32])("intersects role masks before examining %i incompatible neighbours", width => {
   const leaves: HpsgSign[] = [];
   for (let i = 0; i < width; i++) leaves.push(sign(0, 1, 100 + i, 1));
-  // Matches both roles on the right. Multiple shared bits still give
-  // just one correlated pairing per right daughter.
+  // Both shared role bits address one interface pair. Every actual right
+  // daughter still produces its own result below.
   leaves.push(sign(0, 1, 9, 1));
   for (let i = 0; i < width; i++) leaves.push(sign(1, 2, i, 1));
   const forest = joinRoleLeaves(leaves);
   expect(forest.output.map(s => s.synsem.head.dose!.value)).toEqual(Array.from({ length: width }, (_, i) => 9 + i));
-  expect(forest.stats.roleMatches).toBe(width);
+  expect(forest.stats.roleMatches).toBe(1);
+  expect(forest.stats.filteringPairs).toBe(1);
   expect(forest.stats.roleProbes).toBe(2);
   expect(forest.stats.roleEntries).toBe(3);
   expect(forest.stats.constructivePairs).toBe(width);
@@ -298,7 +300,10 @@ it("reads appended partners after both sides have already requested the split", 
   ]);
   const doses = forest.output.map(s => s.synsem.head.dose!.value!);
   expect(doses.sort((a, b) => a - b)).toEqual([11, 12, 13, 21, 22, 23, 31, 32, 33]);
-  expect(forest.stats.roleMatches).toBe(9);
+  // Three actual choices on each side retain nine constructions under
+  // one shared interface decision.
+  expect(forest.stats.roleMatches).toBe(1);
+  expect(forest.stats.filteringPairs).toBe(1);
   expect(forest.stats.constructivePairs).toBe(9);
 });
 
@@ -369,5 +374,7 @@ it.each([1, 2, 4, 8, 16, 32])("reads unranked live postings at width %i in nativ
   }
   expected.sort((a, b) => compareAgendaOrder(a.event, b.event));
   expect(forest.output.map(s => s.synsem.head.dose!.value)).toEqual(expected.map(row => row.value));
-  expect(joined).toBe(width * width);
+  // Unranked demand keeps every actual ordered payload under the same
+  // already-tested projected interface tuple.
+  expect(joined).toBe(1);
 });
