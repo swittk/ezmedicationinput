@@ -966,19 +966,21 @@ export function courseFromAdministrations(
       minutes !== undefined &&
       minutes > 0 &&
       Number.isFinite(minutes) &&
-      administrations.every(
-        (a) =>
-          a.delayMinutes === minutes &&
+      administrations.every(a => {
+        // Recognized dates and positions retain their member's offset even
+        // while the timing's eligibility remains unresolved.
+        const timing = a.schedule ?? a.provisionalSchedule;
+        return a.delayMinutes === minutes &&
           // An independently stated origin owns the member delay. Promoting
           // it here would consume it before the contextual boundary replaces it.
           !a.phaseStart && a.onsetDays === undefined && !a.onsetReference &&
           // Even an end-only calendar window keeps its own recurrence origin.
           // Leave the elapsed delay on that member so its grid moves with it.
-          !a.schedule?.recurrence?.calendarWindow &&
-          !a.schedule?.recurrence?.clocks?.length &&
-          !a.schedule?.recurrence?.anchors?.length &&
-          !a.schedule?.explicitEvents?.length
-      )
+          !timing?.recurrence?.calendarWindow &&
+          !timing?.recurrence?.clocks?.length &&
+          !timing?.recurrence?.anchors?.length &&
+          !timing?.explicitEvents?.length;
+      })
     ) {
       // A delay stated in minutes/hours is elapsed time, including full 24h
       // multiples. Calendar-relative onsetDays has its separate path below.
