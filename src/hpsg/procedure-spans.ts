@@ -121,7 +121,7 @@ function procedureSiteIndices(sign: ProcedureOperand): PhaseList<number> | undef
 /** Read the last original token before the boundary without flattening a
  * joined source. This is the same reverse token observation as a native Sign. */
 function procedurePreviousToken(sign: ProcedureOperand, end: number): HpsgSign["tokens"][number] | undefined {
-  const pending = [sign.tokens];
+  const pending: PhaseList<HpsgSign["tokens"][number]>[] = [sign.tokens];
   while (pending.length) {
     const source = pending.pop()!;
     if (source instanceof JoinedVector && !source.values) {

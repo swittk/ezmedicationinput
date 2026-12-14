@@ -28,7 +28,7 @@ import { materialize, nativeSourceIdentity, nativeSourceMeaning, motherSources, 
 import { ownedClinicalSourceRanges, sourceLength } from "../src/hpsg/chart";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionSourcePreference,
   hasRegisteredInstructionActionWording, registerInstructionActionLocaleAdapter } from "../src/instruction-action-locale-adapter";
-import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOrigin, sourceEventMatches, sourceEventRangeMatches, sourceHasAction, sourceHasActionOrigin } from "../src/hpsg/action-binding";
+import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOrigin, sourceEventMatches, sourceEventRangeMatches, sourceEventEndsAt, sourceHasAction, sourceHasActionOrigin } from "../src/hpsg/action-binding";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 import type { UtteranceSourceCurrent } from "../src/hpsg/utterance";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
@@ -1378,6 +1378,7 @@ describe("clinical observers over actual sparse procedure columns", () => {
     expect(sourceHasActionOrigin(source, selectedActionOrigin(foreign))).toBe(false);
     expect(sourceEventMatches(source, action.span.start, action.span.end, () => true)).toBe(false);
     expect(sourceEventRangeMatches(source, action.span.start, action.span.end, () => true)).toBe(false);
+    expect(sourceEventEndsAt(source, action.span.end, action.span.start)).toBe(false);
 
     expectUnpublishedProcedureColumns(source);
     expect(source.sign).toBeUndefined();
@@ -1411,6 +1412,14 @@ describe("clinical observers over actual sparse procedure columns", () => {
         });
         try {
           for (let i = 0; i < events.length; i++) {
+            const range = ranges[i];
+            for (const latestStart of [range.start - 1, range.start, range.start + 1]) {
+              const expected = ranges.some(value => value.end === range.end && value.start <= latestStart);
+              expect(sourceEventEndsAt(source, range.end, latestStart)).toBe(expected);
+            }
+            expect(sourceEventEndsAt(source, range.end + 1, range.start)).toBe(
+              ranges.some(value => value.end === range.end + 1 && value.start <= range.start));
+            expect(sourceEventEndsAt(source, range.end, -1)).toBe(false);
             expect(sourceEventRangeMatches(source, ranges[i].start, ranges[i].end,
               candidate => candidate === events[i])).toBe(true);
             expect(sourceEventRangeMatches(source, ranges[i].start, ranges[i].end + 1,
@@ -1418,7 +1427,7 @@ describe("clinical observers over actual sparse procedure columns", () => {
           }
           expect(rangeReads).toBeLessThanOrEqual(4 * events.length);
           console.info(JSON.stringify({ control: "original Event character ranges", actions: count,
-            events: events.length, queries: 2 * events.length, rangeReads }));
+            events: events.length, queries: 2 * events.length, endStartQueries: 5 * events.length, rangeReads }));
         } finally {
           for (let i = 0; i < events.length; i++) Object.defineProperty(events[i], "source", descriptors[i]);
         }
@@ -1490,6 +1499,8 @@ describe("clinical fixed indexes over actual prepended Procedure suffixes", () =
           expect(seen).toHaveLength(expected.length);
           for (let i = 0; i < seen.length; i++) expect(seen[i]).toBe(expected[i]);
           const ranged: HpsgEventSelection[] = [];
+          expect(sourceEventEndsAt(source, event.source.end, event.source.start)).toBe(true);
+          expect(sourceEventEndsAt(source, event.source.end, -1)).toBe(false);
           expect(sourceEventRangeMatches(source, event.source.start, event.source.end, value => value === event)).toBe(true);
           expect(sourceEventRangeMatches(source, event.source.start, event.source.end, value => {
             ranged.push(value); return false;
@@ -1520,6 +1531,7 @@ describe("clinical fixed indexes over actual prepended Procedure suffixes", () =
         if (event) {
           expect(sourceEventMatches(source, event.start, event.end, value => value === event)).toBe(true);
           expect(sourceEventRangeMatches(source, event.source.start, event.source.end, value => value === event)).toBe(true);
+          expect(sourceEventEndsAt(source, event.source.end, event.source.start)).toBe(true);
         }
         expect(source.sign).toBeUndefined();
         expectUnpublishedProcedureColumns(source);

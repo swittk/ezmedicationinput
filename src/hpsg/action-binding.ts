@@ -49,7 +49,7 @@ function sourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number): T | 
 }
 function withSourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number, value: T): SourceKeyIndex<T> {
   let size = index?.size ?? 1, root = index?.root;
-  while (key >= size) { root = { lower: root }; size *= 2; }
+  while (key >= size) { if (root) root = { lower: root }; size *= 2; }
   const path: { node: SourceKeyBranch<T> | undefined; lower: boolean }[] = [];
   let node = root, low = 0, width = size;
   while (width > 1) {
@@ -189,6 +189,25 @@ export function sourceEventRangeMatches(source: NativeUnificationSource, start: 
   if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
   const row = sourceEventRow(source);
   return someSourceEvents(sourceValue(sourceValue(row?.ranges, end), start), matches);
+}
+
+
+/** Original character-end query with the selected argument's latest start. */
+export function sourceEventEndsAt(source: NativeUnificationSource, end: number, latestStart: number): boolean {
+  const matches = (event: HpsgEventSelection) => event.source.end === end && event.source.start <= latestStart;
+  if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
+  if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
+  const starts = sourceValue(sourceEventRow(source)?.ranges, end);
+  if (!starts) return false;
+  // Every occupied leaf is a nonempty actual Event bucket. Its least numeric
+  // key answers the inequality without enumerating Events or retaining a query.
+  let node = starts.root, start = 0, width = starts.size;
+  while (width > 1) {
+    width /= 2;
+    if (node.lower) node = node.lower;
+    else { node = node.upper!; start += width; }
+  }
+  return start <= latestStart;
 }
 
 type SourceActionBucket = SourceVector<AdviceFrame>;

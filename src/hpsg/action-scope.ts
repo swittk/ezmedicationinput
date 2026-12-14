@@ -1,5 +1,5 @@
 import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
-import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast } from "./source-history";
+import { JoinedCoverage, JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, sourceLast, type PhaseList } from "./source-history";
 import type { ProcedureSequenceSource } from "./procedure-sequence-source";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
@@ -1619,7 +1619,7 @@ function firstProcedureMethodOwner(source: ProcedureSequenceSource): AdviceFrame
   let rows = procedureMethodOwners.get(range);
   if (!rows) procedureMethodOwners.set(range, rows = new WeakMap());
   const pending: object[] = [];
-  let node = source.actions, owner: AdviceFrame | false = false;
+  let node: PhaseList<AdviceFrame> = source.actions, owner: AdviceFrame | false = false;
   for (;;) {
     const prior = rows.get(node);
     if (prior !== undefined) { owner = prior; break; }

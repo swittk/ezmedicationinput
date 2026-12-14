@@ -1,5 +1,5 @@
 import type { HpsgSign } from "./signature";
-import { JoinedCoverage, JoinedVector, SourceCursor, type SourceToken, type SourceVector } from "./source-history";
+import { JoinedCoverage, JoinedVector, SourceCursor, type SourceToken, type SourceVector, type PhaseList } from "./source-history";
 
 /** The selected condition reads native meaning and actual source support.
  * Neither feature graphs nor materialized derivations belong to this equation. */
@@ -24,7 +24,7 @@ export function conditionInputToken(tokens: SourceVector<SourceToken>, index: nu
   if (index < 0 || index >= tokens.length) return undefined;
   if (index === 0) return tokens.first;
   if (index === tokens.length - 1) return tokens.last;
-  let source: SourceVector<SourceToken> = tokens;
+  let source: PhaseList<SourceToken> = tokens;
   while (source instanceof JoinedVector) {
     if (index < source.left.length) source = source.left;
     else {

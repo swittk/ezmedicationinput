@@ -12,7 +12,7 @@ export class JoinedVector<T> {
   readonly first: T | undefined;
   readonly last: T | undefined;
 
-  constructor(readonly left: SourceVector<T>, readonly right: SourceVector<T>) {
+  constructor(readonly left: PhaseList<T>, readonly right: PhaseList<T>) {
     this.length = left.length + right.length;
     this.first = sourceFirst(left.length ? left : right);
     this.last = sourceLast(right.length ? right : left);
@@ -29,19 +29,21 @@ export function sourceLast<T>(source: PhaseList<T>): T | undefined {
   return source instanceof JoinedVector ? source.last : source[source.length - 1];
 }
 
-export function materialize<T>(source: SourceVector<T>): T[] {
-  if (Array.isArray(source)) return source;
+export function materialize<T>(source: SourceVector<T>): T[];
+export function materialize<T>(source: PhaseList<T>): readonly T[];
+export function materialize<T>(source: PhaseList<T>): readonly T[] {
+  if (!(source instanceof JoinedVector)) return source;
   if (source.values) return source.values;
   const values = new Array<T>(source.length);
-  const stack: SourceVector<T>[] = [source];
+  const stack: PhaseList<T>[] = [source];
   let at = 0;
   while (stack.length) {
     const node = stack.pop()!;
-    if (!Array.isArray(node) && !node.values) {
+    if (node instanceof JoinedVector && !node.values) {
       stack.push(node.right, node.left);
       continue;
     }
-    for (const item of Array.isArray(node) ? node : node.values!) values[at++] = item;
+    for (const item of node instanceof JoinedVector ? node.values! : node) values[at++] = item;
   }
   return source.values = values;
 }
@@ -86,7 +88,7 @@ export class SourceCursor<T> {
 // Phase vectors append one member or edge. Their materialized arrays
 // can share the same immutable prefix even when a local adjunct changes
 // the last item. Never infer this relationship from a digest or length.
-export const phasePrefixes = new WeakMap<readonly unknown[], SourceVector<unknown>>();
+export const phasePrefixes = new WeakMap<readonly unknown[], PhaseList<unknown>>();
 
 export function phaseArray<T>(source: JoinedVector<T>): T[] {
   if (source.values) return source.values;
@@ -132,10 +134,10 @@ export function foldPhaseRow<T, R extends object | number | false>(
       }
     } else if (row === undefined) {
       const list = source as readonly T[];
-      const prefix = phasePrefixes.get(list) as SourceVector<T> | undefined;
+      const prefix = phasePrefixes.get(list) as PhaseList<T> | undefined;
       let index = 0;
       if (prefix?.length) {
-        row = rows.get(prefix) ?? (!Array.isArray(prefix) && prefix.values ? rows.get(prefix.values) : undefined);
+        row = rows.get(prefix) ?? (prefix instanceof JoinedVector && prefix.values ? rows.get(prefix.values) : undefined);
         if (row === undefined) {
           // This is the certified actual prefix. Its published values may
           // differ from raw children, so resolve it on the same work stack.
@@ -273,15 +275,15 @@ export function completeCoverage(sign: HpsgSign | NativeUnificationSource): bool
 // against it once per immutable vector. The offset of a complete
 // nonempty sequence is intrinsic, independent of parent bracketing.
 export function canonicalSource(tokens: readonly SourceToken[]) {
-  const starts = new WeakMap<SourceVector<SourceToken>, number>();
-  function startOf(source: SourceVector<SourceToken>): number {
+  const starts = new WeakMap<PhaseList<SourceToken>, number>();
+  function startOf(source: PhaseList<SourceToken>): number {
     const prior = starts.get(source);
     if (prior !== undefined) return prior;
     const stack = [source];
     while (stack.length) {
       const node = stack[stack.length - 1];
       let start: number;
-      if (Array.isArray(node)) {
+      if (!(node instanceof JoinedVector)) {
         start = node.length ? node[0].index : 0;
         for (let i = 0; i < node.length; i++) {
           if (node[i].index !== start + i || tokens[start + i] !== node[i]) { start = -1; break; }

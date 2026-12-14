@@ -51,7 +51,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin, sourceEventRangeMatches, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -1481,7 +1481,7 @@ function procedureInteriors(context: HpsgClauseContext, starts: LexicalBoundarie
     if ("valence" in meaning) return meaning.valence.instructionActions?.[1];
     const body = "procedure" in meaning ? meaning.procedure : meaning;
     if (body.actions.length === 2) return body.lastAction;
-    let input = body.actions, second: AdviceFrame | undefined;
+    let input: PhaseList<AdviceFrame> = body.actions, second: AdviceFrame | undefined;
     const pending: JoinedVector<AdviceFrame>[] = [];
     for (;;) {
       if (sourceSeconds.has(input)) { second = sourceSeconds.get(input); break; }
@@ -8600,7 +8600,6 @@ function withEarlierNativeSequencePrefix<T extends {
   // A marked procedural Site still selects its own Event before the
   // prefix joins. Retain this attachment on the actual sequence
   // daughter. The Event cannot start a different member here.
-  const completedEventRows = new WeakMap<object, WeakMap<object, number | false>>();
   function completesStep(left: HpsgSign | NativeUnificationSource,
     right: HpsgSign | NativeUnificationSource): boolean {
     const leftSign = "synsem" in left ? left : left.nativeSign;
@@ -8621,10 +8620,7 @@ function withEarlierNativeSequencePrefix<T extends {
     if (origin.args.length !== 2 || at.role !== AdviceArgumentRole.Time || !at.span) return false;
     if (!("producing" in rightMeaning)) return rightMeaning.cont.eventSelections!.some(event =>
       event.source.start <= at.span!.start && event.source.end === at.span!.end);
-    let rows = completedEventRows.get(at);
-    if (!rows) { rows = new WeakMap(); completedEventRows.set(at, rows); }
-    return foldPhaseRow(rightEvents, rows, (_found, event) =>
-      event.source.start <= at.span!.start && event.source.end === at.span!.end ? false : 1, (left, right) => left === false || right === false ? false : 1) === false;
+    return sourceEventEndsAt(rightMeaning, at.span.end, at.span.start);
   }
   const admitsDaughters = (left: HpsgSign | NativeUnificationSource,
     right: HpsgSign | NativeUnificationSource, inventory?: LexicalBoundaries,

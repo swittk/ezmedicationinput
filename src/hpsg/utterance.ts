@@ -20835,11 +20835,17 @@ export type UtteranceCurrentConstraint =
 function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
   const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
-      !(source.traits & SIGN_TRAIT_BITS["administration-head"])) return source;
+      (!(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+        source.scopeOwner && !source.preparationBinding && !(source.traits & SIGN_TRAIT_BITS.site))) return source;
 }
 
-function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint): number {
-  return source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose : 0;
+function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  methodFields: number): number {
+  let fields = source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose :
+    source.schedule ? ProcedureMemberField.Schedule : 0;
+  if (source.traits & SIGN_TRAIT_BITS["administration-head"])
+    fields |= ProcedureMemberField.Method | (methodFields & ProcedureMemberField.Application);
+  return normalizeProcedureMemberFields(fields);
 }
 
 function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number,
@@ -20849,14 +20855,18 @@ function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarCo
       (receiving ? ":" + receiving.key : "") };
 }
 
-/** A declared scalar without a Method has no selected Action or bound Dose.
- * Its native constructors retain all Site, Clock and Scope values; these three
- * procedure prechecks observe only whether the current scalar has a Dose. */
+/** The original scalar operation retains an unbound Dose and the selected
+ * Action's semantic class. An administration Method therefore keeps its head
+ * scope and application field through the original temporal selections. Other
+ * Method classes need their actual argument-changing source equation. */
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
   const source = scalarScopeConstraint(sign);
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source };
   const scalar = scalarProcedureSource(source);
-  if (!scalar) return null;
+  const actions = sign.synsem.valence.instructionActions;
+  if (!scalar || sign.synsem.head.dose?.actionBinding ||
+      scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
+        actions[0].predicate.semanticClass !== "administration") return null;
   return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem),
     receiving: scalarReceivingRead(context, sign, scalar) };
 }
@@ -21027,7 +21037,7 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
   if (!source) return;
   const receiving = transferScalarReceiving(context, source, left.receiving, right.receiving, start, end);
   if (!receiving) return;
-  return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source) } };
+  return { stage: "scalar-source", source, receiving, memberRead: { fields: scalarProcedureFields(source, 0) } };
 }
 
 function pendingSourceQuery(
@@ -21196,7 +21206,9 @@ export function utteranceCurrentQuery(
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
         // its resulting Dose presence does not execute that producer again.
-        return scalarSourceQuery(scalar, scalarProcedureFields(scalar), transferScalarReceiving(context, scalar,
+        return scalarSourceQuery(scalar, scalarProcedureFields(scalar,
+          (left.stage === "scalar-source" ? left.memberFields : 0) |
+          (right.stage === "scalar-source" ? right.memberFields : 0)), transferScalarReceiving(context, scalar,
           left.stage === "scalar-source" ? left.receiving : undefined,
           right.stage === "scalar-source" ? right.receiving : undefined, start, end));
       if (left.stage === "implicit-then-marker" && right.stage === "independent-source") {
@@ -21259,7 +21271,9 @@ export function utteranceCurrentQuery(
       }
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
-        return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar) },
+        return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
+          (left.stage === "scalar-source" ? left.memberRead.fields : 0) |
+          (right.stage === "scalar-source" ? right.memberRead.fields : 0)) },
           receiving: transferScalarReceiving(context, scalar,
             left.stage === "scalar-source" ? left.receiving : undefined,
             right.stage === "scalar-source" ? right.receiving : undefined, start, end) };
