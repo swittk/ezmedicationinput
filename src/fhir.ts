@@ -1374,7 +1374,8 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   // Locale alternatives do not establish one replacement scalar. Reuse
   // the existing complete-label owner so import and normalized metadata
   // require the same unambiguous qualification before promoting wording.
-  const supplied = generic ? codeableConceptTranslationI18n(concept, coding) : undefined;
+  // Apply the same authored-language ownership before assessing a companion.
+  const supplied = generic ? codeableConceptTranslationI18n(concept, coding, stock) : undefined;
   const qualified = generic && authoredText ? normalizedPrnReasonText({
     text: authoredText,
     i18n: withTranslationFallback(supplied?.text, supplied?.display),
