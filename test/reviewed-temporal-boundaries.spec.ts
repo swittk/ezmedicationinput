@@ -1,3 +1,5 @@
+import { administrationFromClause, clauseForAdministration, courseFromAdministrations } from "../src/canonical/compile";
+import { canonicalFromFhir } from "../src/fhir";
 import * as review6314 from "../src/index";
 import { primaryInstructionOwnership, timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph-ownership";
 import { describe, expect, it } from "vitest";
@@ -6178,6 +6180,50 @@ describe("C38 daily allowance identity and selected replacement positions", () =
           expect(nextDueDoses(dosage, selected)).toEqual(["2027-01-01T07:00:00+00:00"]);
           expect(calculateTotalUnits({ dosage, ...selected, durationValue: 1, durationUnit: day })).toMatchObject({ totalUnits: 1 });
         }
+      }
+    }
+  });
+});
+
+
+describe("dated administration offset ownership under provisional timing", () => {
+  for (const provisional of [true, false]) it("keeps the dated member offset with " + (provisional ? "provisional" : "executable") + " timing", () => {
+    const instant = "2027-01-04T08:00:00Z";
+    const provisionalUrl = "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing";
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: [instant], repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      modifierExtension: [
+        { url: "urn:ezmedicationinput:StructureDefinition:medication-administration-offset",
+          valueQuantity: { value: 15, unit: "min", system: "http://unitsofmeasure.org", code: "min" } },
+        ...(provisional ? [{ url: provisionalUrl, valueBoolean: true }] : [])
+      ]
+    };
+    const course = courseFromAdministrations([administrationFromClause(canonicalFromFhir(row))], "");
+    // This offset is relative to the authored dated administration, not the treatment start.
+    expect(course.stages[0].start).toBeUndefined();
+    expect(course.stages[0].administrations[0].delayMinutes).toBe(15);
+    const wire = projectCanonicalCourse(course);
+    const datedQuery = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+    for (const input of [course, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.delayMinutes).toBe(15);
+      const timing = provisional ? member.provisionalSchedule : member.schedule;
+      expect(timing?.explicitEvents).toEqual([instant]);
+      const clause = clauseForAdministration(member);
+      expect((provisional ? clause.provisionalSchedule : clause.schedule)?.administrationOffsetMinutes).toBe(15);
+      if (provisional) {
+        expect(member.schedule).toBeUndefined();
+        expect(nextDueDoses(input, datedQuery)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...datedQuery, durationValue: 1,
+          durationUnit: FhirPeriodUnit.Day })).toThrow(expect.objectContaining({ code: "timing-required" }));
+      } else {
+        expect(member.provisionalSchedule).toBeUndefined();
+        expect(nextDueDoses(input, datedQuery)).toEqual(["2027-01-04T08:15:00+00:00"]);
+        expect(nextDueDosesDetailed(input, datedQuery).map(dose => dose.time)).toEqual(["2027-01-04T08:15:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...datedQuery, durationValue: 1,
+          durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
       }
     }
   });
