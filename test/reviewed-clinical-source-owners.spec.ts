@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AdviceArgument } from "../src/types";
 import {
   AdviceArgumentRole, AdvicePolarity, AdviceRelation, calculateTotalUnits, evaluateMedicationCondition,
   formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
@@ -642,7 +643,7 @@ describe("FULL626717 modifier-led coordinated procedure ownership", () => {
         role: AdviceArgumentRole.Time, conceptId: "immediacy"
       }));
       else expect(spit.args.some(arg => arg.conceptId === "immediacy")).toBe(false);
-      const spitTimes = spit.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      const spitTimes: AdviceArgument[] = spit.args.filter((arg: AdviceArgument) => arg.role === AdviceArgumentRole.Time);
       expect(spitTimes.map(arg => arg.conceptId)).toEqual(fixture.expected.immediacy ? ["immediacy"] : []);
       expect(spitTimes.some(arg => arg.normalized && /^\d{2}:\d{2}/u.test(arg.normalized))).toBe(false);
       for (const locale of ["en", "th"] as const) {

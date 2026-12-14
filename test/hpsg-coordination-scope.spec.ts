@@ -1277,7 +1277,7 @@ describe('HPSG coordination cadence scope', () => {
         });
         expect(clock?.schedule?.recurrence?.clocks).toEqual(['20:00:00']);
         expect(nextDueDoses(input, query)).toEqual(expected);
-        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: 'd' }))
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 14, unit: 'tab' });
       }
     }
