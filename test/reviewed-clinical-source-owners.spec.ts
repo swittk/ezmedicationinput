@@ -1469,8 +1469,11 @@ describe("FULL6274849664 Review clinical owners", () => {
     });
   });
 
-  function checkPairedSites(fixture: Fixture, _input: Input, members: Member[]): void {
+  function checkPairedSites(fixture: Fixture, input: Input, members: Member[]): void {
     const expected = fixture.expected;
+    const course = review627484Api.importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations).toHaveLength(2);
     expect(members).toHaveLength(2);
     expect(members.map(member => member.amounts?.[0]?.quantity)).toMatchObject(expected.amounts);
     for (const [index, member] of members.entries()) {

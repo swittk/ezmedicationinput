@@ -4634,7 +4634,7 @@ describe("Relative clock limits in dosage alternatives", () => {
         const quantity = () => calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
         expect(labels[i]).toMatch(new RegExp("\\b" + (i + 1) + " tablets?\\b"));
         if (time) {
-          expect(labels[i]).toMatch(time === "08:00" ? /08:00|8:00 am/i : /17:00|5:00 pm/i);
+          expect(labels[i]).toMatch(time === "08:00" ? /\bat\s+(?:08:00|8:00 am)\b/i : /\bat\s+(?:17:00|5:00 pm)\b/i);
           expect(nextDueDoses(dosage, options).map(due => due.slice(11, 16))).toEqual([time, time]);
           expect(quantity()).toMatchObject({ totalUnits: (i + 1) * 2, unit: "tab" });
         } else {

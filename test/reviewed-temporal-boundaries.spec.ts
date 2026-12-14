@@ -1,5 +1,5 @@
 import { administrationFromClause, clauseForAdministration, courseFromAdministrations } from "../src/canonical/compile";
-import { canonicalFromFhir } from "../src/fhir";
+import { canonicalFromFhir, canonicalToFhir } from "../src/fhir";
 import * as review6314 from "../src/index";
 import { primaryInstructionOwnership, timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph-ownership";
 import { describe, expect, it } from "vitest";
@@ -6213,6 +6213,10 @@ describe("dated administration offset ownership under provisional timing", () =>
       expect(timing?.explicitEvents).toEqual([instant]);
       const clause = clauseForAdministration(member);
       expect((provisional ? clause.provisionalSchedule : clause.schedule)?.administrationOffsetMinutes).toBe(15);
+      for (const locale of ["en", "th"] as const) for (const style of ["short", "long"] as const) {
+        const offset = locale === "en" ? /15\s*(?:min|minutes)/i : /15\s*นาที/u;
+        expect(formatSig(input, style, { locale, realizationMode: "normalized" })).toMatch(offset);
+      }
       if (provisional) {
         expect(member.schedule).toBeUndefined();
         expect(nextDueDoses(input, datedQuery)).toEqual([]);
@@ -6441,5 +6445,87 @@ describe("FULL6329123948 selected local event-offset ownership", () => {
     expect(keptMeal).toHaveLength(1);
     expect(keptMeal![0]).toMatchObject({ when: [EventTiming["Before Breakfast"]], offset: 30 });
     expect(keptMeal![0]?.timeOfDay).toBeUndefined();
+  });
+});
+
+describe("known timing remains visible without becoming executable", () => {
+  const provisional = { url: "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing",
+    valueBoolean: true };
+  const dose = [{ doseQuantity: { value: 1, unit: "tab" } }];
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+    timeZone: "UTC", limit: 2 };
+
+  it("retains both provisional R6 period offsets through the R5 timing carrier", () => {
+    const offsets = { startOffset: { value: 1, unit: "h", code: "h", system: "http://unitsofmeasure.org" },
+      endOffset: { value: 6, unit: "h", code: "h", system: "http://unitsofmeasure.org" } };
+    const source: q628220.FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: dose, timing: { repeat: { ...daily, frequency: 2, ...offsets } },
+      modifierExtension: [provisional]
+    }] }] };
+    const r5 = fresh(toFhirR5Dosages(source));
+    expect(r5[0].timing?.repeat).not.toHaveProperty("startOffset");
+    expect(r5[0].timing?.repeat).not.toHaveProperty("endOffset");
+    for (const input of [source, importCanonicalCourse(source), r5, fresh(toDosageDetails(r5))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence).toMatchObject({ ...daily, frequency: 2, ...offsets });
+      expect(nextDueDoses(input, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 1,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it("retains a provisional menstrual-cycle restriction in the direct writer and every preview", () => {
+    const constraint = { days: [2, 3, 4],
+      cycleConcept: { system: "https://www.nlm.nih.gov/mesh", code: "D008597" },
+      reason: "missing-or-unresolved-cycle-anchor" as const,
+      sourceText: "On days 2–4 of the menstrual cycle" };
+    const marker = q628220Cycle(constraint);
+    const source: FhirDosage = { doseAndRate: dose,
+      timing: { repeat: { ...daily, when: [EventTiming.AfterMeal] } },
+      modifierExtension: [provisional, marker] };
+    const clause = canonicalFromFhir(source);
+    expect(clause.schedule).toBeUndefined();
+    expect(clause.provisionalSchedule?.cycleDayConstraint).toMatchObject(constraint);
+    const direct = fresh(canonicalToFhir(clause));
+    expect(direct.modifierExtension).toContainEqual(marker);
+    const native = importCanonicalCourse(source);
+    const projected = projectCanonicalCourse(native);
+    for (const input of [source, direct, native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(member.cycleDays).toMatchObject(constraint);
+      for (const style of ["short", "long"] as const) {
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" }))
+          .toContain("days 2-4 of the menstrual cycle");
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain("วันที่ 2-4 ของรอบเดือน");
+      }
+      expect(nextDueDoses(input, options)).toEqual([]);
+    }
+  });
+
+  it("uses the same daily PRN clock alternatives with an omitted or explicit period", () => {
+    for (const period of [undefined, 1]) for (const asNeeded of [true, false]) {
+      const source: FhirDosage = { doseAndRate: dose, asNeeded,
+        timing: { repeat: { frequency: 1, periodUnit: FhirPeriodUnit.Day,
+          ...(period === undefined ? {} : { period }), timeOfDay: ["08:00:00", "20:00:00"] } } };
+      const native = importCanonicalCourse(source);
+      const r6 = fresh(projectCanonicalCourse(native).fhirNext);
+      for (const input of [source, native, r6]) {
+        for (const locale of ["en", "th"] as const) {
+          const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          if (asNeeded) expect(text).toMatch(locale === "en" ? /(?:08:00|8:00 am)\s+or\s+(?:20:00|8:00 pm)/iu
+            : /08:00\s*หรือ\s*20:00/u);
+          else expect(text).not.toMatch(locale === "en" ? /\bor\b/iu : /หรือ/u);
+        }
+        if (asNeeded) {
+          expect(nextDueDoses(input, options)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2,
+            durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 2, quantityKind: "maximum" });
+        }
+      }
+    }
   });
 });

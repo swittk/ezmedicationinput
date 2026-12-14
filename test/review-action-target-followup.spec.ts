@@ -4795,6 +4795,7 @@ describe("C40 independently supplied primary endpoint", () => {
       if (cadence) {
         expect(th).toContain("วันละครั้ง");
         expect(th.indexOf("วันละครั้ง")).toBeLessThan(th.indexOf("จนกว่า"));
+        expect(en).toContain("once daily");
         expect(en.indexOf("once daily")).toBeLessThan(en.indexOf("until"));
       }
     }
