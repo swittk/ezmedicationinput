@@ -223,7 +223,10 @@ export function selectedActionDescendsFrom(frame: AdviceFrame, owner: AdviceFram
   if (!predecessor) return false;
   if (predecessor === owner) return true;
   let current = actionLineage(frame);
-  const target = actionLineage(owner);
+  // Indexing the current Action also indexed every actual predecessor.
+  // An unseen candidate cannot belong to that chain.
+  const target = actionLineages.get(owner);
+  if (!target) return false;
   let distance = current.depth - target.depth;
   if (distance < 0) return false;
   for (let level = 0; distance; level++, distance = Math.floor(distance / 2)) {

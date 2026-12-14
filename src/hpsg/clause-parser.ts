@@ -38,7 +38,7 @@ import { occurrenceCountLabels } from "../locale-realization";
 import { OCCURRENCE_COUNT_WORDS } from "./lexical-classes";
 import { FREQUENCY_TIMES_WORDS } from "./timing-lexicon";
 import { publishSelectedActionOccurrences, refineSelectedAction, selectedCalendarArgument as boundTimeArgument } from "./action-binding";
-import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -3272,9 +3272,12 @@ function measuredEntrances(starts: LexicalBoundaries, generation?: () => number)
       if (!binding) return false;
       const methods = timed.get(selectedActionOrigin(binding.frame))?.get(binding.argument);
       if (!methods) return false;
-      if (live(methods.get(undefined))) continue;
-      for (let frame: AdviceFrame | undefined = binding.frame; frame; frame = selectedActionPredecessor(frame))
-        if (live(methods.get(frame))) continue witness;
+      if (live(methods.get(undefined)) || live(methods.get(binding.frame))) continue;
+      // This exact origin/argument row already lists the possible Method
+      // owners. Ask their native ancestry relation instead of visiting
+      // every closed predecessor that cannot supply a Method here.
+      for (const [owner, entries] of methods)
+        if (owner && owner !== binding.frame && selectedActionDescendsFrom(binding.frame, owner) && live(entries)) continue witness;
       return false;
     }
     return true;
