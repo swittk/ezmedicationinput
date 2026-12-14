@@ -19793,21 +19793,30 @@ function utteranceMemberRankBound(
   }
   // Single-clause inputs without connectors cannot trigger multi-clause
   // utterance packing; avoid staging/order-recording overhead on ordinary EN/TH.
-  if (!hasConnector) return undefined;
+  if (!hasConnector) {
+    retain?.(from => {
+      for (let i = from; i < signs.length; i++)
+        if (signs[i].type === "connector-sign") return false;
+      return true;
+    });
+    return undefined;
+  }
   // Closed procedure sequences can expose connector signs without
   // any administration to stage. Execute the same utterance rule directly
   // on these native charts so their local directive proof can saturate.
   if (context.clinicalCache.closedProcedureCover) {
-    let administrationCandidate = false;
-    for (const sign of signs) {
-      const s = sign.synsem;
-      if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
-          s.cont.utterance || s.cont.condition || s.valence.instructionCondition || s.valence.prn) {
-        administrationCandidate = true;
-        break;
+    function administrationCandidate(from: number): boolean {
+      for (let i = from; i < signs.length; i++) {
+        const s = signs[i].synsem;
+        if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
+            s.cont.utterance || s.cont.condition || s.valence.instructionCondition || s.valence.prn) return true;
       }
+      return false;
     }
-    if (!administrationCandidate) return undefined;
+    if (!administrationCandidate(0)) {
+      retain?.(from => !!context.clinicalCache.closedProcedureCover && !administrationCandidate(from));
+      return undefined;
+    }
   }
   const elementaryBound = elementaryLexicalFeatureBound(signs);
   if (elementaryBound !== undefined) {
@@ -19848,7 +19857,16 @@ function utteranceMemberRankBound(
     }
     return true;
   }
-  if (!general(0)) return undefined;
+  if (!general(0)) {
+    // The general counterexample stays in the prefix. Only a still-viable
+    // earlier clock proof can acquire its missing Action or Method later.
+    retain?.(from => {
+      if (clocks === false) return true;
+      clocks = actionClockFeatureBound(context, signs, actions, from);
+      return !clocks;
+    });
+    return undefined;
+  }
   const times: DistributedTimeFacts = {};
   let distributed = distributedTimeFamily(context, signs, false, times);
   const bound = distributed || 12;

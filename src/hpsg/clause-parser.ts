@@ -3307,7 +3307,7 @@ function measuredArgumentSibling(
 /** The same head may have several genuine Time or Object readings.
  * A bound Amount still needs its own Method. Before suppressing any
  * isolated projection check the actual coindexed combined daughter. */
-function measuredEntrances(starts: LexicalBoundaries, generation?: () => number) {
+function measuredEntrances(starts: LexicalBoundaries) {
   const roots = starts[0];
   if (!roots) return;
   const owners = new Set<AdviceFrame>();
@@ -3391,35 +3391,33 @@ function measuredEntrances(starts: LexicalBoundaries, generation?: () => number)
       append(methods, method.actionOwner, entry);
     }
   }
-  function live(entries?: Entry[]): boolean {
+  function live(entries: Entry[] | undefined, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     if (!entries) return false;
     while (entries.length && !entries[entries.length - 1].sign) entries.pop();
-    return entries.length > 0;
+    const witness = entries[entries.length - 1];
+    if (witness) observe?.(() => witness.sign, witness, "sign");
+    return !!witness;
   }
-  let checkedRoots = -1, checkedDoses = -1, revision: number | undefined, matched = 0;
   function selectedTime(observe?: HpsgMotherAcceptance["observeLive"]): boolean {
-    observe?.(() => roots!.length);
-    observe?.(() => doses!.length);
-    // A replacement appends in the same row. Pure appends cannot retire a
-    // witness. Resume at the first unsatisfied Amount until a replacement.
-    if (checkedRoots === roots!.length && checkedDoses === doses!.length) return matched === size;
-    const current = generation?.();
-    if (current === undefined || revision !== current) matched = 0;
-    revision = current;
-    checkedRoots = roots!.length;
-    checkedDoses = doses!.length;
+    observe?.(() => roots!.length, roots, "length");
+    observe?.(() => doses!.length, doses, "length");
     publish();
-    witness: for (; matched < size; matched++) {
-      const binding = doses![matched].sign?.synsem.head.dose?.actionBinding;
+    // Every competing lexical Amount needs a current selected Method.
+    // A cached success cannot supply those live entry dependencies to a
+    // different Work, or survive a retired witness without a row append.
+    witness: for (let index = 0; index < size; index++) {
+      const entry = doses![index];
+      observe?.(() => entry.sign, entry, "sign");
+      const binding = entry.sign?.synsem.head.dose?.actionBinding;
       if (!binding) return false;
       const methods = timed.get(selectedActionOrigin(binding.frame))?.get(binding.argument);
       if (!methods) return false;
-      if (live(methods.get(undefined)) || live(methods.get(binding.frame))) continue;
+      if (live(methods.get(undefined), observe) || live(methods.get(binding.frame), observe)) continue;
       // This exact origin/argument row already lists the possible Method
       // owners. Ask their native ancestry relation instead of visiting
       // every closed predecessor that cannot supply a Method here.
       for (const [owner, entries] of methods)
-        if (owner && owner !== binding.frame && selectedActionDescendsFrom(binding.frame, owner) && live(entries)) continue witness;
+        if (owner && owner !== binding.frame && selectedActionDescendsFrom(binding.frame, owner) && live(entries, observe)) continue witness;
       return false;
     }
     return true;
@@ -3444,9 +3442,9 @@ function measuredEntrances(starts: LexicalBoundaries, generation?: () => number)
     if (left.span.start !== headEnd || left.span.end !== end || left.type !== "dose-sign") return false;
     const dose = meaning.head.dose;
     if (!dose?.actionBinding) return false;
-    observe?.(() => roots!.length);
+    observe?.(() => roots!.length, roots, "length");
     publish();
-    return live(exact.get(dose));
+    return live(exact.get(dose), observe);
   };
   return Object.assign(guard, { sources: [doses], native: guard });
 }
@@ -3570,9 +3568,9 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
         warnings?.length || a.valence.instructionActions?.length ||
         a.head.dose && a.head.dose !== dose || !a.valence.temporal?.eventAnchors?.length)
       return false;
-    observe?.(() => roots.length);
+    observe?.(() => roots.length, roots, "length");
     witness: for (let index = first; index < roots.length; index++) {
-      const full = roots[index].sign;
+      const entry = roots[index], full = entry.sign;
       if (!full || full.span.end !== end || full.warnings?.length || full.synsem.head.dose !== dose ||
           full.synsem.head.method !== method || full.synsem.valence.instructionActions?.[0] !== owner ||
           full.synsem.head.schedule?.attachmentClass !== "administration" ||
@@ -3588,8 +3586,10 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
       // Keep only the cell position. A replacement must pass the
       // same checks on its own current sign.
       first = index;
+      observe?.(() => entry.sign, entry, "sign");
       return true;
     }
+    first = roots.length;
     return false;
   };
   return Object.assign(admit, { sources: [roots], native: admit });
@@ -13138,7 +13138,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (cover.separateHeads && cover.ends[context.limit] !== undefined) {
         const roots = starts[0]!;
         const first = roots.length;
-        const entrances = measuredEntrances(starts, generation);
+        const entrances = measuredEntrances(starts);
         const timedRows = new Map<number, WeakMap<object, number>>();
         function timedSource(input: HpsgSign | NativeUnificationSource, end: number): boolean {
           const meaning = nativeSourceMeaning(input);
@@ -15445,7 +15445,7 @@ function selectedProcedureActivities(context: HpsgClauseContext, starts: Lexical
     const source = dependency.phrase.synsem.cont.eventSelections![0].source;
     // Agenda entries may be replaced. Try the same live entry first,
     // then recheck the actual endpoints and role on every use.
-    observe?.(() => roots.length);
+    observe?.(() => roots.length, roots, "length");
     for (let i = dependency.witness ? -1 : 0; i < roots.length; i++) {
       const entry = i < 0 ? dependency.witness! : roots[i];
       const content = entry.sign?.synsem.cont;
@@ -15458,6 +15458,7 @@ function selectedProcedureActivities(context: HpsgClauseContext, starts: Lexical
           if (link.implicit && link.from.action === owner && link.sourceRange === marker.sourceRange &&
               link.to.action && selectedActionOrigin(link.to.action) === selectedActionOrigin(successor)) {
             dependency.witness = entry;
+            observe?.(() => entry.sign, entry, "sign");
             return true;
           }
         }
@@ -15698,21 +15699,36 @@ function scheduledSuccessor(context: HpsgClauseContext, starts: LexicalBoundarie
     for (const frame of valence.instructionActions ?? [])
       if (frame.span.end > tokens[end].sourceStart || frame.predicate.semanticClass === "administration") return;
   }
-  let closed = false;
+  let seen = 0;
+  let closed: { sign?: HpsgSign } | undefined, closedSign: HpsgSign | undefined;
+  const closes = (sign: HpsgSign | undefined): boolean => {
+    if (!sign || sign.span.end !== limit) return false;
+    const local = sign.synsem.valence.instructionActions;
+    if (local?.length !== 1 || selectedActionOrigin(local[0]) !== owner) return false;
+    return negative ? local[0].args.some(arg => arg.role === AdviceArgumentRole.Time &&
+        arg.span?.start === tokens[boundary].sourceStart && arg.span.end === tokens[limit - 1].sourceEnd)
+      : sign.synsem.head.dose?.actionBinding?.frame === owner && !!sign.synsem.head.schedule;
+  };
   return (left: Pick<HpsgSign, "span">, right: Pick<HpsgSign, "span">, observe?: HpsgMotherAcceptance["observeLive"]) => {
     if (right.span.end !== boundary || left.span.start >= end) return true;
-    if (!closed) observe?.(() => heads.length);
-    if (!closed) for (const { sign } of heads) {
-      if (!sign || sign.span.end !== limit) continue;
-      const local = sign.synsem.valence.instructionActions;
-      if (local?.length !== 1 || selectedActionOrigin(local[0]) !== owner) continue;
-      if (negative ? local[0].args.some(arg => arg.role === AdviceArgumentRole.Time &&
-            arg.span?.start === tokens[boundary].sourceStart && arg.span.end === tokens[limit - 1].sourceEnd)
-          : sign.synsem.head.dose?.actionBinding?.frame === owner && sign.synsem.head.schedule) {
-        closed = true;
-        break;
+    if (closed && closed.sign !== closedSign) {
+      const sign = closed.sign;
+      if (!closes(sign)) closed = undefined;
+      closedSign = closed ? sign : undefined;
+    }
+    // Entries only append or retire. A rejected immutable Sign cannot
+    // become this witness; its replacement is a later original entry.
+    while (!closed && seen < heads.length) {
+      const entry = heads[seen++], sign = entry.sign;
+      if (closes(sign)) {
+        closed = entry;
+        closedSign = sign;
       }
     }
+    if (closed) {
+      const witness = closed;
+      observe?.(() => witness.sign, witness, "sign");
+    } else observe?.(() => heads.length, heads, "length");
     return !closed;
   };
 }
@@ -15750,20 +15766,35 @@ function coordinatedEndpoint(context: HpsgClauseContext, starts: LexicalBoundari
     const source = governor.synsem.valence.instructionActions![0];
     const endpoint = complement.synsem.valence.instructionActions![0];
     const roots = starts[0]!, next = link.span.end;
-    let linked = false, seen = 0;
+    let seen = 0;
+    let linked: { sign?: HpsgSign } | undefined, linkedSign: HpsgSign | undefined;
+    const connects = (sign: HpsgSign | undefined): boolean => {
+      if (sign?.span.end !== boundary) return false;
+      const pair = sign.synsem.cont.instructionRelations;
+      return pair?.length === 1 && pair[0].from.action === source && pair[0].to.action === endpoint &&
+        pair[0].sourceRange.start === head.tokens[0].sourceStart &&
+        pair[0].sourceRange.end === head.tokens[head.tokens.length - 1].sourceEnd;
+    };
     return (left: HpsgSign | NativeUnificationSource, right: Pick<HpsgSign, "span">, observe?: HpsgMotherAcceptance["observeLive"]) => {
       const meaning = nativeSourceMeaning(left);
       const first = "valence" in meaning ? meaning.valence.instructionActions?.[0] : meaning.firstAction;
       if (left.span.start !== complement.span.start || right.span.end <= next || first !== endpoint) return true;
-      if (!linked) observe?.(() => roots.length);
-      while (!linked && seen < roots.length) {
-        const sign = roots[seen++].sign;
-        if (sign?.span.end !== boundary) continue;
-        const pair = sign.synsem.cont.instructionRelations;
-        if (pair?.length === 1 && pair[0].from.action === source && pair[0].to.action === endpoint &&
-            pair[0].sourceRange.start === head.tokens[0].sourceStart &&
-            pair[0].sourceRange.end === head.tokens[head.tokens.length - 1].sourceEnd) linked = true;
+      if (linked && linked.sign !== linkedSign) {
+        const sign = linked.sign;
+        if (!connects(sign)) linked = undefined;
+        linkedSign = linked ? sign : undefined;
       }
+      while (!linked && seen < roots.length) {
+        const entry = roots[seen++], sign = entry.sign;
+        if (connects(sign)) {
+          linked = entry;
+          linkedSign = sign;
+        }
+      }
+      if (linked) {
+        const witness = linked;
+        observe?.(() => witness.sign, witness, "sign");
+      } else observe?.(() => roots.length, roots, "length");
       return !linked;
     };
   }
@@ -17038,9 +17069,9 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       return null;
     },
     constructedRoles(_context, producer) {
-      // Coordination consumes its incoming marker and can receive an actual
-      // leading implicit marker. The exact interface keeps those roles separate.
-      if (producer === UNIFY_ADJACENT.restricted) return { left: 1, right: 2 };
+      // Constructed coordination can receive a leading marker; a marked
+      // preparation can consume its lexical Method. Keep the declared roles.
+      if (producer === UNIFY_ADJACENT.restricted) return { left: 1 | 8 | 32, right: 2 | 32 };
       // The one non-Utterance result mode belongs to the actual native seed,
       // so every constructed result of this bound producer is excluded.
       if (producer === UTTERANCE_RULE.restricted) return { left: 0, right: 0 };

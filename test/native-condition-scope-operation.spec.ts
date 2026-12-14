@@ -1,8 +1,7 @@
 import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
-import { ParserState } from "../src/parser-state";
-import { lexInput } from "../src/lexer/lex";
+import { eventContext } from "./helpers/event-chart";
 import { FhirPeriodUnit } from "../src/types";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { constructionDaughterJoin } from "../src/hpsg/constructions";
@@ -34,15 +33,11 @@ function required<T>(value: T | undefined, name: string): T {
 const operationWitness: HpsgActiveConstraint = { key: "test.scope-operation-only" };
 
 function clause(source: string, locale: "en" | "th", tokens = tokenize(source)): HpsgClauseContext {
-  const context: HpsgClauseContext = {
-    state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source),
-    options: { locale }, limit: tokens.length, dateSpans: [], clinicalCache: {},
-    deps: nativeUnificationContext({
-      sourceText: (start: number, end: number) => source.slice(start, end), sourceTokens: tokens,
-      sourceLocale: locale, options: { locale },
-      normalizeSiteText: (text: string) => text, isCompatibleRouteRefinement: () => false
-    } as HpsgClauseContext["deps"])
-  };
+  const context = eventContext(tokens, undefined, { locale }, source);
+  context.deps = nativeUnificationContext({
+    ...context.deps, sourceTokens: context.tokens, sourceLocale: locale, options: { locale },
+    normalizeSiteText: (text: string) => text, isCompatibleRouteRefinement: () => false
+  });
   prepareInstructionCandidates(context);
   return context;
 }
@@ -166,14 +161,14 @@ it.each([
   expect(source.fs.features.SYNSEM).toBe(synsemFeatureStructure(source.semantic));
   expect(validateFeatureStructure(source.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
   const construction = constructionDaughterJoin("adjacent", fixture.context.tokens);
-  const nativeConstruction = construction.sourceTerm!(source);
+  const nativeConstruction = construction.sourceTerm!(source, true);
   const conditionBoundary = nonlocalConditionTarget(source);
   const finalArgumentPeriod = selectedFinalArgumentPeriod(source);
   expect(source.tokens instanceof JoinedVector && source.tokens.values).toBeUndefined();
   expect(source.coverage instanceof JoinedVector && source.coverage.values).toBeUndefined();
   const selected = materializeNativeConditionScope(source);
   expect(nativeConstruction).toBe(construction.left(selected));
-  expect(nativeConstruction).toBe(construction.right(selected));
+  expect(construction.sourceTerm!(source, false)).toBe(construction.right(selected));
   expect(conditionBoundary).toBe(nonlocalConditionTarget(selected));
   expect(finalArgumentPeriod).toBe(selectedFinalArgumentPeriod(selected));
   expect(selected.synsem).toBe(source.semantic);

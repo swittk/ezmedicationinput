@@ -5686,13 +5686,14 @@ function independentProcedureSite(source: HpsgConditionInput | NativeUnification
       head.dose?.actionBinding?.preparation) return;
   const first = "synsem" in source ? conditionInputToken(source.tokens, 0) : source.firstToken;
   const last = "synsem" in source ? conditionInputToken(source.tokens, source.tokens.length - 1) : source.lastToken;
-  if (!first || owner.span.start < first.sourceStart || owner.span.end > last.sourceEnd) return;
+  if (!first || !last || owner.span.start < first.sourceStart || owner.span.end > last.sourceEnd) return;
   if ("producing" in meaning) {
     // Only retained coordinate/leading meaning has no opaque or nonlocal scope.
     // The original Event index distinguishes the current Action from a stored
     // Site owner that still names a predecessor with the same lexical origin.
     if (!sourceHasAction(meaning, owner)) return;
-  } else if (!meaning.valence.instructionActions || meaning.valence.instructionActions.indexOf(owner) < 0 ||
+  } else if (!meaning.valence.instructionActions ||
+      selectedActionOccurrences(meaning.valence.instructionActions).current(owner) !== owner ||
       meaning.nonlocal?.scopeRequirements?.length || meaning.cont.scopedAdministrations?.length ||
       meaning.valence.opaqueInstruction) return;
   for (const argument of owner.args) {
@@ -5707,7 +5708,8 @@ function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
   left: HpsgSynsem["valence"]["site"], right: HpsgSynsem["valence"]["site"]): boolean {
   const x = left?.actionOwner, y = right?.actionOwner;
   const aActions = a.valence.instructionActions, bActions = b.valence.instructionActions;
-  if (!x || !y || x.span.end > y.span.start || !aActions || !bActions || aActions.indexOf(x) < 0 || bActions.indexOf(y) < 0 ||
+  if (!x || !y || x.span.end > y.span.start || !aActions || !bActions ||
+      selectedActionOccurrences(aActions).current(x) !== x || selectedActionOccurrences(bActions).current(y) !== y ||
       a.head.dose || b.head.dose || a.head.method || b.head.method || a.head.schedule || b.head.schedule ||
       a.valence.prn || b.valence.prn || a.valence.instructionCondition || b.valence.instructionCondition ||
       a.valence.instructionReferences?.length || b.valence.instructionReferences?.length ||
@@ -10773,7 +10775,7 @@ function fixedPreparationSites(first: HpsgConditionInput, second: HpsgConditionI
       left.valence.instructionCondition || right.valence.instructionCondition ||
       left.nonlocal?.scopeRequirements?.length || left.valence.opaqueInstruction ||
       left.cont.scopedAdministrations?.length || left.cont.eventSelections?.length) return false;
-  const other = independentProcedureSite(second);
+  const other = independentProcedureSite(second, right);
   if (!other || other.span.end > method.sourceRange.start) return false;
   const site = left.valence.site!, owner = site.actionOwner;
   if (!owner || !site.range || site.treatmentLocus || site.administrationOwner ||

@@ -36,7 +36,7 @@ function expectNativeResult(selected: HpsgSign, original: HpsgSign) {
   expect(validateFeatureStructure(selected.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
 }
 
-function preservesPreparedTransfer(source: string, locale: "en" | "th") {
+function preservesPreparedTransfer(source: string, locale: "en" | "th", throughFactory = false) {
   const tokens = tokenize(source);
   const context: HpsgClauseContext = {
     state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source), options: { locale },
@@ -60,16 +60,37 @@ function preservesPreparedTransfer(source: string, locale: "en" | "th") {
   const a = required(preparedTransferConstraint(actualPreparation), "preparation interface");
   const m = required(preparedConjunctionConstraint(marker), "marker interface");
   const b = required(preparedTransferConstraint(recipient), "recipient interface");
-  const first = nativePreparedTransferSource(actualPreparation, a, "preparation");
-  const last = nativePreparedTransferSource(recipient, b, "recipient");
+  const production = UNIFY_ADJACENT.restricted!;
+  expect(production.classify(context, actualPreparation, 0)).toEqual(a);
+  expect(production.classify(context, marker, 1)).toEqual(m);
+  expect(production.classify(context, recipient, 2)).toEqual(b);
   const markedState = required(composePreparedTransferConstraint(a, m), "marked interface");
-  const marked = required(markedPreparedTransferSource(markedState, first,
-    nativeMarkerSource(marker, m), context.deps), "native preparation marker");
+  const consumedState = required(composePreparedTransferConstraint(markedState, b), "consumed interface");
+  expect(production.compose(context, a, m, actualPreparation.span.start, marker.span.start, marker.span.end)).toEqual(markedState);
+  expect(production.compose(context, markedState, b, actualPreparation.span.start, recipient.span.start, recipient.span.end)).toEqual(consumedState);
+  expect(production.daughterRoles!(a).left & production.daughterRoles!(m).right).not.toBe(0);
+  expect(production.daughterRoles!(markedState).left & production.daughterRoles!(b).right).not.toBe(0);
+  const payload = throughFactory ? production.nativePayload!(context, undefined, []) : undefined;
+  const first = payload ? required(payload.native(actualPreparation), "factory preparation")
+    : nativePreparedTransferSource(actualPreparation, a, "preparation");
+  const last = payload ? required(payload.native(recipient), "factory recipient")
+    : nativePreparedTransferSource(recipient, b, "recipient");
+  const markerSource = payload ? required(payload.native(marker), "factory conjunction") : nativeMarkerSource(marker, m);
+  if (!("kind" in first) || first.kind !== "prepared-transfer" || first.stage !== "preparation" ||
+      !("kind" in last) || last.kind !== "prepared-transfer" || last.stage !== "recipient" ||
+      !("kind" in markerSource) || markerSource.kind !== "marker") throw new Error("Wrong actual native leaf kind");
+  const marked = required(payload
+    ? payload.compose(markedState, first, markerSource, first.span.start, markerSource.span.start, markerSource.span.end)
+    : markedPreparedTransferSource(markedState, first, markerSource, context.deps), "native preparation marker");
+  if (!("kind" in marked) || marked.kind !== "prepared-transfer" || marked.stage !== "marked")
+    throw new Error("Wrong actual marked source kind");
   expect(marked.sign).toBeUndefined();
   expect(marked.tokens).toBeInstanceOf(JoinedVector);
-  const consumedState = required(composePreparedTransferConstraint(markedState, b), "consumed interface");
-  const consumed = required(preparedAdministrationSource(consumedState, marked, last, context.deps),
-    "native prepared recipient");
+  const consumed = required(payload
+    ? payload.compose(consumedState, marked, last, marked.span.start, last.span.start, last.span.end)
+    : preparedAdministrationSource(consumedState, marked, last, context.deps), "native prepared recipient");
+  if (!("kind" in consumed) || consumed.kind !== "prepared-transfer" || consumed.stage !== "administration")
+    throw new Error("Wrong actual administration source kind");
   expect(marked.sign).toBeUndefined();
   expect(consumed.sign).toBeUndefined();
   expect(consumed.tokens).toBeInstanceOf(JoinedVector);
@@ -110,4 +131,8 @@ for (const source of [
 
 it("uses the actual Thai preparation, conjunction and recipient", () => {
   preservesPreparedTransfer("เทยา 2 มิลลิลิตรลงบนฝ่ามือ และทาที่แผลตอนเช้าวันจันทร์", "th");
+});
+
+it("runs the actual prepared producing rule and original native factory", () => {
+  preservesPreparedTransfer("Pour 2 mL into your palm and rub onto your scalp on Monday in the morning.", "en", true);
 });

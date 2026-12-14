@@ -12,7 +12,7 @@ import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, EVENT
 import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum } from "./chart";
-import { selectedActionOrigin, unannotatedCoordinatedArgument } from "./action-binding";
+import { selectedActionOrigin, selectedActionOccurrences, unannotatedCoordinatedArgument } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts } from "../types";
@@ -111,8 +111,10 @@ export function sourceEventMatches(source: NativeUnificationSource, start: numbe
 /** The original Event row retains current Action identity separately from
  * its lexical origin. A predecessor with the same origin is not membership. */
 export function sourceHasAction(source: IndependentActionSource, frame: AdviceFrame): boolean {
-  if (source.nativeSign)
-    return (source.nativeSign.synsem.valence.instructionActions?.indexOf(frame) ?? -1) >= 0;
+  if (source.nativeSign) {
+    const actions = source.nativeSign.synsem.valence.instructionActions;
+    return !!actions && selectedActionOccurrences(actions).current(frame) === frame;
+  }
   const row = sourceEventRow(source);
   return someSourceEvents(sourceValue(row?.owners, selectedActionOrigin(frame).span.start),
     event => event.owner === frame);

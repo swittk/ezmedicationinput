@@ -1,5 +1,7 @@
+import { ObligationAgenda } from "./obligation-agenda";
 import type { NativeUnificationSource } from "./unification";
 import { evidenceLength } from "./evidence-history";
+import { ObligationAgenda } from "./obligation-agenda";
 import { nativeDerivationReader, releaseBound, visitNativeSuccessor, type NativeDerivation, type NativeDerivationDomain, type NativeChoiceCut } from "./agenda-derivations";
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { NativeDemandLedger, NativePostingOrder, type PostingPairs } from "./native-demand";
@@ -273,6 +275,8 @@ export interface ConstraintNode {
   roles?: { left: number; right: number };
   omitted?: { score: number; minEvidence: number };
   bound?: { score: number; evidence: number; minimumEvidence: number; integral: boolean };
+  /** The original root owner retains pending rank and requested raw-source observations. */
+  rootRankChanged?: () => void;
 }
 /** Index the original native input order once per immutable choice
  * snapshot. Successive fragment bands read the same input relation. */
@@ -1806,38 +1810,124 @@ export function constraintCarrier(limit: number, shared?: {
   return { namespace, spanStride, nodes, leaves, byStart, byEnd, getCell, setCell, record, index };
 }
 
-/** Bound a fragment by the largest mother that can still contain it.
- * A native derivation joins adjacent nonempty spans. Disconnected sets
- * of endpoints cannot contribute to one another even if their spans
- * overlap. Work from leaves only, before the full-cover buckets compact. */
-function fragmentComponents(leaves: readonly ConstraintNode[], limit: number) {
+type FragmentComponentWork = "fragmentComponentInputVisits" | "fragmentComponentFindProbes" |
+  "fragmentComponentMerges" | "fragmentGoalInputVisits" | "fragmentGoalHeapProbes";
+
+/** Bound fragments by original native endpoint components. The same index
+ * advances over appended leaves and orders still unrequested source starts. */
+function fragmentComponents(leaves: readonly ConstraintNode[], limit: number,
+  work: (kind: FragmentComponentWork) => void) {
   const parent = new Int32Array(limit + 1).fill(-1);
-  function root(i: number): number {
-    while (parent[i] >= 0) {
-      if (parent[parent[i]] >= 0) parent[i] = parent[parent[i]];
-      i = parent[i];
+  const low = new Int32Array(limit + 1), high = new Int32Array(limit + 1);
+  for (let at = 0; at <= limit; at++) low[at] = high[at] = at;
+  interface Component { readonly id: number; readonly starts: number[] }
+  const records: (Component | undefined)[] = [];
+  const seenStarts = new Uint8Array(limit + 1);
+  let goals: ObligationAgenda<Component, Component> | undefined, through = 0;
+  function root(at: number): number {
+    while (parent[at] >= 0) {
+      work("fragmentComponentFindProbes");
+      if (parent[parent[at]] >= 0) parent[at] = parent[parent[at]];
+      at = parent[at];
     }
-    return i;
+    return at;
   }
-  for (const leaf of leaves) {
+  function record(at: number): Component {
+    return records[at] ??= { id: at, starts: [] };
+  }
+  function pushStart(heap: number[], value: number): void {
+    let at = heap.length;
+    heap.push(value);
+    while (at) {
+      const before = (at - 1) >>> 1;
+      work("fragmentGoalHeapProbes");
+      if (heap[before] <= value) break;
+      heap[at] = heap[before]; at = before;
+    }
+    heap[at] = value;
+  }
+  function popStart(heap: number[]): number {
+    const first = heap[0], last = heap.pop()!;
+    if (heap.length) {
+      let at = 0;
+      while (at * 2 + 1 < heap.length) {
+        let child = at * 2 + 1;
+        work("fragmentGoalHeapProbes");
+        if (child + 1 < heap.length && heap[child + 1] < heap[child]) child++;
+        work("fragmentGoalHeapProbes");
+        if (last <= heap[child]) break;
+        heap[at] = heap[child]; at = child;
+      }
+      heap[at] = last;
+    }
+    return first;
+  }
+  function publish(group: Component): void {
+    if (goals && group.starts.length) goals.set(group, group);
+  }
+  function start(at: number): void {
+    if (seenStarts[at]) return;
+    seenStarts[at] = 1;
+    const group = record(root(at));
+    goals!.delete(group);
+    pushStart(group.starts, at);
+    publish(group);
+  }
+  function include(leaf: ConstraintNode): void {
+    work("fragmentComponentInputVisits");
     let a = root(leaf.start), b = root(leaf.end);
-    if (a === b) continue;
-    if (parent[a] > parent[b]) { const old = a; a = b; b = old; }
-    parent[a] += parent[b];
-    parent[b] = a;
+    if (a !== b) {
+      if (parent[a] > parent[b]) { const old = a; a = b; b = old; }
+      const into = record(a), from = record(b);
+      goals?.delete(into); goals?.delete(from);
+      parent[a] += parent[b]; parent[b] = a;
+      low[a] = Math.min(low[a], low[b]); high[a] = Math.max(high[a], high[b]);
+      // Union by endpoint count moves each pending start at most log(n) times.
+      // Both heaps contain only original, not yet requested native starts.
+      for (const at of from.starts) pushStart(into.starts, at);
+      from.starts.length = 0;
+      work("fragmentComponentMerges");
+      publish(into);
+    }
+    if (goals) { work("fragmentGoalInputVisits"); start(leaf.start); }
   }
-  const low = new Int32Array(limit + 1).fill(limit);
-  const high = new Int32Array(limit + 1);
-  for (let i = 0; i <= limit; i++) {
-    const group = root(i);
-    if (i < low[group]) low[group] = i;
-    high[group] = i;
+  function advance(): void {
+    for (; through < leaves.length; through++) include(leaves[through]);
   }
+  function prepareGoals(): void {
+    advance();
+    if (goals) return;
+    goals = new ObligationAgenda<Component, Component>((left, right) => {
+      work("fragmentGoalHeapProbes");
+      const a = high[left.id] - left.starts[0], b = high[right.id] - right.starts[0];
+      return a > b || a === b && left.starts[0] < right.starts[0];
+    });
+    for (const leaf of leaves) {
+      work("fragmentGoalInputVisits");
+      start(leaf.start);
+    }
+  }
+  advance();
   return {
-    component(node: ConstraintNode) { return root(node.start); },
+    component(node: ConstraintNode) { advance(); return root(node.start); },
     width(node: ConstraintNode) {
+      advance();
       const group = root(node.start);
       return high[group] - low[group];
+    },
+    peekGoal(): { start: number; upper: number } | undefined {
+      prepareGoals();
+      const group = goals!.first();
+      if (group) return { start: group.starts[0], upper: high[group.id] - group.starts[0] };
+    },
+    takeGoal(): number | undefined {
+      prepareGoals();
+      const group = goals!.first();
+      if (!group) return;
+      goals!.delete(group);
+      const at = popStart(group.starts);
+      publish(group);
+      return at;
     }
   };
 }
@@ -1968,7 +2058,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   relations?: ForestDaughterRelations<TContext>,
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
-  const newStats = () => ({ topologyReuses: 0, graphGoalActivations: 0, graphGoalSourceVisits: 0, graphGoalInputVisits: 0, graphGoalHeapProbes: 0, graphGoalRoleProbes: 0, graphPrefixPredictions: 0, graphGoalDependencyVisits: 0, deferredSpanProbes: 0, deferredPairWakes: 0, deferredEndpointVisits: 0, nativeGoalWakeVisits: 0, boundaryNativeVisits: 0, boundaryInputVisits: 0, boundaryGoalExpansions: 0, boundaryRangeActivations: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
+  const newStats = () => ({ topologyReuses: 0, graphGoalActivations: 0, fragmentComponentInputVisits: 0, fragmentComponentFindProbes: 0, fragmentComponentMerges: 0, fragmentGoalInputVisits: 0, fragmentGoalHeapProbes: 0, fragmentGoalActivations: 0, graphGoalSourceVisits: 0, graphGoalInputVisits: 0, graphGoalHeapProbes: 0, graphGoalRoleProbes: 0, graphPrefixPredictions: 0, graphGoalDependencyVisits: 0, deferredSpanProbes: 0, deferredPairWakes: 0, deferredEndpointVisits: 0, nativeGoalWakeVisits: 0, boundaryNativeVisits: 0, boundaryInputVisits: 0, boundaryGoalExpansions: 0, boundaryRangeActivations: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
       ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinarySourceReplays: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, inputIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, inputSourceIndexVisits: 0, inputSupportRechecks: 0, sourceReceiverCandidates: 0, sourceReceiverAttempts: 0, sourceReceiverDeliveries: 0, sourceObservationReads: 0, sourceValueIndexVisits: 0, sourceReceiverQueryVisits: 0, sourceReceiverIndexVisits: 0, sourceReceiverAppendVisits: 0, sourceReceiverOrderComparisons: 0, sourceInputDeltaVisits: 0, sourceInputChangedVisits: 0, sourceInputAnchorVisits: 0, sourceInputAdvanceVisits: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, requestActivationReads: 0, requestActivationWrites: 0, requestActivationProofs: 0, requestActivationHistoryChecks: 0, requestActivationHeapChecks: 0, requestOwnershipChecks: 0, requestOwnershipProbes: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, payloads: 0, payloadPublications: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, excludedEdges: 0, excludedRuns: 0, excludedPartners: 0, retainedFailures: 0, retainedVisits: 0, goalNodes: 0, restarts: 0,
@@ -2221,7 +2311,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // Gates change live support, not the complete original score bound.
       // An append has already extended its native aggregate; only ancestors
       // must refold their original child aggregates.
-      if (supportAdded && node !== source) node.bound = undefined;
+      if (supportAdded && (node !== source || !isNativeNode(node))) {
+        node.bound = undefined;
+        node.rootRankChanged?.();
+      }
       node.omitted = node.selection = node.only = node.impossible = undefined;
       if (!observed && node !== source) continue;
       const visit = (incidence: ConstraintIncidence) => {
@@ -2261,7 +2354,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     try {
       for (;;) {
         advanceBoundaries();
-        if (carrierThrough === carrierPending.length) break;
+        if (carrierThrough === carrierPending.length) {
+          // Rank each actual new root after its original child incidences
+          // have reached the current carrier closure.
+          for (const family of families) family.enrollRoots();
+          if (carrierThrough === carrierPending.length) break;
+        }
         const change = carrierPending[carrierThrough++], node = change.node;
         // A later edge or child query class may notify this same source again.
         pendingCarrier.delete(node);
@@ -3313,7 +3411,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   // producing operation. Other consumers retain their own
   // exact raw/current requests. Even an empty output keeps this original
   // goal so a later source change can reopen it without widening an old cut.
-  function collectOutputNodes(nodes: readonly ConstraintNode[], partial: boolean,
+  function collectOutputNodes(nodes: Iterable<ConstraintNode>, partial: boolean,
     target: Set<ConstraintNode>, additional = initialRequests): void {
     const requests: ConstraintRequest[] = [];
     for (const node of nodes) {
@@ -4009,6 +4107,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     function buildCoveredFamily() {
     let finished: ReturnType<typeof finishFamily> | undefined;
+    let rootCreated: ((node: ConstraintNode) => void) | undefined;
+    let nativeOrderAdded: ((sign: HpsgSign) => void) | undefined;
     let realizeSource: ConstraintProducer["realize"];
     let continueSource: ConstraintProducer["continues"];
     let deferSource: HpsgMotherAcceptance["deferMother"];
@@ -4347,6 +4447,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (!node) {
         node = { id: nodes.length, start: left.start, end: right.end, active, term, producer, edges: [] };
         setCell(left.start, right.end, key, node); record(node); stats.nodes++;
+        rootCreated?.(node);
         if (widths && !partial) (widths[right.end - left.start] ??= []).push(node);
       }
       const projectionInputs: HpsgDaughterProjectionInputs = Object.freeze({
@@ -4383,6 +4484,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             edge.nextLeft = leftHeads.asLeft; leftHeads.asLeft = edge;
             edge.nextRight = rightHeads.asRight; rightHeads.asRight = edge;
             node.edges.push(edge); stats.edges++; stats.excludedEdges++;
+            if (finished || node.bound) invalidateNativeBounds(node, true);
             notifyCarrier(node, partial);
             return;
           }
@@ -4403,6 +4505,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         edge.nextRight = rightHeads.asRight; rightHeads.asRight = edge;
       }
       node.edges.push(edge); stats.edges++;
+      if (finished || node.bound) invalidateNativeBounds(node, true);
       notifyCarrier(node, partial, partial && prepared && direct ? edge : undefined);
     }
     // Each split stores contiguous runs of equal roles in registration
@@ -4658,14 +4761,15 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             setCell(start, end, key, node);
             nativeLocations.set(sign, { node, index: 0 });
             index(node); leaves.push(node);
-            carrierComponents = undefined;
             stats.appendedNativeNodes++;
             notifyCarrier(node, false, undefined, 0, 1);
           }
           stats.appendedNativeChoices++;
+          nativeOrderAdded?.(sign);
         }
         incomingNative = undefined;
       },
+      enrollRoots() { finished?.enrollRoots(); },
       prepare() { finish().prepare(); },
       start() { finish().start(); },
       complete(...args: Parameters<ReturnType<typeof finishFamily>["complete"]>): RootSelection | undefined {
@@ -4693,11 +4797,18 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const isPending = production.ranking?.isPending;
     const roots: ConstraintNode[] = [];
     const closedRoots: ConstraintNode[] = [];
-    let maximumFeatures = 0;
+    let arrivingRoots: ConstraintNode[] = [];
+    const changedRootRanks = new Map<ConstraintNode, { requested: boolean }>();
+    rootCreated = node => {
+      if (node.producer === producer && !isNativeNode(node) && node.start === 0 && node.end === limit && limit > 0)
+        arrivingRoots.push(node);
+    };
+    let maximumFeatures = 0, countFreeRoots = 0;
     for (const node of nodes) if (!isNativeNode(node) && node.start === 0 && node.end === limit) {
       roots.push(node);
       if (isPending?.(node.active)) continue;
       closedRoots.push(node);
+      if (node.active.countFreeKey !== undefined) countFreeRoots++;
       if (features !== undefined) {
         const fb = featureBound(node);
         if (fb > maximumFeatures) maximumFeatures = fb;
@@ -4706,7 +4817,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (features !== undefined) { stats.rankEligible++; stats.maximumFeatures = Math.max(stats.maximumFeatures, maximumFeatures); }
     // A continuation filter cannot help when the abstract family has no
     // closed complete goal. Keep the original partial path directly.
-    const canContinue = closedRoots.length
+    let canContinue = closedRoots.length
       ? production.prepareContinuation?.(context, native, features) : undefined;
     // During interval release a closed query can acquire new leaves.
     // Continue its actual role postings while the connected paths and the
@@ -4802,30 +4913,74 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     // Demand the highest-bound complete root tier first. Each requested root
     // retains its complete original support and first-priority history.
-    interface RootTier { own: number; feat: number; score: number; evidence: number; roots: ConstraintNode[] }
-    const tiers: RootTier[] = [];
+    interface RootTier {
+      own: number; feat: number; score: number; evidence: number;
+      roots: Set<ConstraintNode>; pending: Set<ConstraintNode>; ordinal: number;
+    }
+    let tierOrdinal = 0, tierCount = 0;
+    let activeTier: RootTier | undefined, leadingTier: RootTier | undefined;
+    const rankBefore = (a: Pick<RootTier, "own" | "feat" | "score" | "evidence">,
+      b: Pick<RootTier, "own" | "feat" | "score" | "evidence">) =>
+      a.own !== b.own ? a.own > b.own : a.feat !== b.feat ? a.feat > b.feat :
+      a.score !== b.score ? a.score > b.score : a.evidence < b.evidence;
+    // This is the original pending rank order. A requested tier transfers
+    // to existing Work; each later root enters this same order directly.
+    const tiers = new ObligationAgenda<RootTier, RootTier>((a, b) =>
+      rankBefore(a, b) || !rankBefore(b, a) && a.ordinal < b.ordinal);
+    function takeTier(tier: RootTier): void {
+      if (!tier.pending.size) return;
+      tiers.delete(tier); tierCount--;
+      if (!activeTier || rankBefore(activeTier, tier)) activeTier = tier;
+      tier.pending.clear();
+    }
+    function watchRootTier(tier: RootTier, root: ConstraintNode): void {
+      root.rootRankChanged = () => {
+        if (changedRootRanks.has(root)) return;
+        const pending = tier.pending.delete(root);
+        tier.roots.delete(root);
+        if (pending && !tier.pending.size) { tiers.delete(tier); tierCount--; }
+        // A requested root retains its source notification for later raw
+        // ownership, without reopening any already-owned Work.
+        changedRootRanks.set(root, { requested: !pending });
+      };
+    }
     // No finite feature count can dominate the unbounded feature tier by
     // score or evidence. Demand that source tier in the original agenda
     // order, so a later, higher-scoring alias cannot preempt its first slot.
-    const sourceTiers = maximumFeatures === Infinity &&
-      closedRoots.every(root => root.active.countFreeKey !== undefined);
+    let sourceTiers = maximumFeatures === Infinity && countFreeRoots === closedRoots.length;
     interface ProjectedRoot { root: ConstraintNode; own: number; feat: number }
     let deferredRanks: ProjectedRoot[] | undefined;
-    function appendTiers(scored: (ProjectedRoot & { score: number; evidence: number })[]): void {
+    function appendTiers(scored: (ProjectedRoot & { score: number; evidence: number })[],
+      alreadyRequested = false): RootTier | undefined {
       scored.sort((a, b) =>
         (b.own === a.own ? 0 : b.own > a.own ? 1 : -1) ||
         (b.feat === a.feat ? 0 : b.feat > a.feat ? 1 : -1) ||
         (b.score - a.score) ||
         (a.evidence - b.evidence));
+      let previous: RootTier | undefined;
       for (const item of scored) {
-        const prev = tiers.length ? tiers[tiers.length - 1] : undefined;
-        if (prev && prev.own === item.own && prev.feat === item.feat &&
-            (sourceTiers || prev.score === item.score && prev.evidence === item.evidence)) {
-          prev.roots.push(item.root);
-        } else {
-          tiers.push({ own: item.own, feat: item.feat, score: item.score, evidence: item.evidence, roots: [item.root] });
+        const rank = { own: item.own, feat: item.feat, score: item.score, evidence: item.evidence };
+        let tier = previous && sameTierRank(previous, rank) ? previous
+          : leadingTier && sameTierRank(leadingTier, rank) ? leadingTier : undefined;
+        if (!tier) tier = { ...rank, roots: new Set(), pending: new Set(), ordinal: tierOrdinal++ };
+        const queued = tier.pending.size > 0;
+        if (rankBefore(rank, tier)) { tier.score = rank.score; tier.evidence = rank.evidence; }
+        tier.roots.add(item.root);
+        if (!alreadyRequested) tier.pending.add(item.root);
+        watchRootTier(tier, item.root);
+        if (tier.pending.size) {
+          tiers.set(tier, tier);
+          if (!queued) tierCount++;
         }
+        if (!leadingTier || !leadingTier.roots.size || rankBefore(tier, leadingTier)) leadingTier = tier;
+        previous = tier;
       }
+      return previous;
+    }
+    function sameTierRank(a: Pick<RootTier, "own" | "feat" | "score" | "evidence">,
+      b: Pick<RootTier, "own" | "feat" | "score" | "evidence">): boolean {
+      return a.own === b.own && a.feat === b.feat &&
+        (sourceTiers || a.score === b.score && a.evidence === b.evidence);
     }
     function scoreRoot(item: ProjectedRoot) {
       const b = bound(item.root);
@@ -4863,14 +5018,22 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (raw ? fragmentRootsRequested : completeRequested) return;
       if (raw) fragmentRootsRequested = true;
       else completeRequested = true;
-      const rootsToRequest = features !== undefined && tiers.length ? tiers[0].roots : closedRoots;
+      const tier = features !== undefined ? raw ? leadingTier : tiers.first() : undefined;
+      const rootsToRequest = tier ? raw ? tier.roots : tier.pending : closedRoots;
       const additional: ConstraintRequest[] = [];
       preferred = new Set<ConstraintNode>();
-      if (raw) collectTierNodes(rootsToRequest.map(node => ({ node })), preferred, additional);
+      if (raw) collectTierNodes(Array.from(rootsToRequest, node => ({ node })), preferred, additional);
       else collectOutputNodes(rootsToRequest, false, preferred, additional);
-      if (preferred.size === nodes.length && !deferredRanks && tiers.length === 1 && closedRoots.length === roots.length) {
+      if (preferred.size === nodes.length && !deferredRanks && tierCount === 1 && closedRoots.length === roots.length) {
         preferred = undefined;
       } else stats.goalNodes += preferred.size;
+      if (tier) {
+        takeTier(tier);
+        if (!raw) for (let next = tiers.first(); next && sameTierRank(tier, next); next = tiers.first()) {
+          collectOutputNodes(next.pending, false, preferred ?? requested, additional);
+          takeTier(next);
+        }
+      }
       if (prepared) {
         lastEvent = undefined;
         requestNodes(additional);
@@ -4883,9 +5046,60 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (!earliestNative || compareAgendaOrder(order, earliestNative) < 0) earliestNative = order;
       }
     }
+    nativeOrderAdded = sign => {
+      if (features === undefined) return;
+      const order = orders.get(sign)!.first;
+      if (!earliestNative || compareAgendaOrder(order, earliestNative) < 0) earliestNative = order;
+    };
+    function openArrivingTier(tier: RootTier, additional: ConstraintRequest[]): void {
+      if (!completeRequested || activeTier &&
+          !rankBefore(tier, activeTier) && !sameTierRank(tier, activeTier)) return;
+      // New support within the already opened rank frontier joins its
+      // original Work queue before any old/new equal-rank event is taken.
+      collectOutputNodes(tier.pending, false, preferred ?? requested, additional);
+      takeTier(tier);
+    }
+    function enrollRoots(): void {
+      if (!arrivingRoots.length && !changedRootRanks.size) return;
+      const arrivals = arrivingRoots;
+      arrivingRoots = [];
+      const additional: ConstraintRequest[] = [];
+      for (const node of arrivals) {
+        roots.push(node);
+        if (isPending?.(node.active)) continue;
+        const first = !closedRoots.length;
+        closedRoots.push(node);
+        if (node.active.countFreeKey !== undefined) countFreeRoots++;
+        if (features !== undefined) {
+          const feat = featureBound(node);
+          maximumFeatures = Math.max(maximumFeatures, feat);
+          sourceTiers = maximumFeatures === Infinity && countFreeRoots === closedRoots.length;
+          stats.maximumFeatures = Math.max(stats.maximumFeatures, maximumFeatures);
+          const tier = appendTiers([scoreRoot({ root: node, own: ownedSourceBound?.(node.active) ?? Infinity, feat })])!;
+          openArrivingTier(tier, additional);
+        } else if (completeRequested) {
+          collectOutputNodes([node], false, preferred ?? requested, additional);
+        }
+        if (first) canContinue = production.prepareContinuation?.(context, native, features);
+        if (fragmentRootsRequested && (features === undefined || leadingTier?.roots.has(node)))
+          collectTierNodes([{ node }], preferred ?? requested, additional);
+      }
+      for (const [node, change] of changedRootRanks) {
+        changedRootRanks.delete(node);
+        const tier = appendTiers([scoreRoot({ root: node, own: ownedSourceBound?.(node.active) ?? Infinity,
+          feat: featureBound(node) })], change.requested)!;
+        if (!change.requested) openArrivingTier(tier, additional);
+        if (fragmentRootsRequested && leadingTier?.roots.has(node))
+          collectTierNodes([{ node }], preferred ?? requested, additional);
+      }
+      if (additional.length) {
+        if (prepared) { lastEvent = undefined; requestNodes(additional); }
+        else for (const request of additional) initialRequests.push(request);
+      }
+    }
     // A complete reader never needs leaves in a separate component.
     // Delay classifying components until a disconnected leaf is present.
-    const detached = carrierComponents ?? (carrierComponents = fragmentComponents(carrierLeaves, limit));
+    const detached = carrierComponents ?? (carrierComponents = fragmentComponents(carrierLeaves, limit, key => { stats[key]++; }));
     // A direct rank witness and the live agenda ask the same production.
     // Verify admission before use. The direct reader accepts all mothers,
     // so only a ranked competition can leave an unmaterialized proposal.
@@ -5144,6 +5358,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             throw new Error("Constructive input escaped its declared partial constraint domain");
           node = { id: nodes.length, start: left.node.start, end: right.node.end, active, producer, edges: [] };
           setCell(left.node.start, right.node.end, key, node); record(node); stats.nodes++;
+          rootCreated?.(node);
         }
         return node;
       }
@@ -5570,7 +5785,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           else openNative(node, false);
         }
       }
-      function expand(nextRoots: readonly ConstraintNode[]) {
+      function expand(nextRoots: Iterable<ConstraintNode>) {
         if (!wanted) return;
         const additional: ConstraintRequest[] = [];
         collectOutputNodes(nextRoots, false, wanted, additional);
@@ -5913,7 +6128,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           request(keys);
           for (const key of keys) {
             const node = key.node;
-            if (started && deferredLeaves.has(node)) admitLeaf(node);
+            // An actual request can reach a native cell born after start().
+            // Its immutable consuming domains still govern every incidence.
+            if (started && isNativeNode(node) && !node.nativeDemanded) admitLeaf(node);
           }
           for (const incidence of incidences) receiveIncidence(incidence);
         },
@@ -6284,7 +6501,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const activeAgenda = () => { const current = prepare(); prepareFrontier(); return current; };
     let reader: ReturnType<ReturnType<typeof execute>["fragments"]> | undefined;
     return { output, publishOutput,
-      prepare,
+      prepare, enrollRoots,
       start() { prepare().start(); },
       receive(value: LiveValue) { activeAgenda().receive(value); },
       receiveEdge(edge: ConstraintEdge, arrival?: LiveValue) { activeAgenda().receiveEdge(edge, arrival); },
@@ -6306,7 +6523,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const early = dominatesCandidate && tryFirstNative(dominatesCandidate);
         if (early) { visit(early); return; }
         const current = activeAgenda();
-        let nextTier = 1, expanded = false;
+        let expanded = false;
         return {
           certified: () => current.certified(dominates, canStop),
           advance() {
@@ -6314,15 +6531,16 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
               appendTiers(deferredRanks.map(scoreRoot));
               deferredRanks = undefined;
             }
-            while (nextTier < tiers.length) {
-              const tier = tiers[nextTier++];
+            for (let tier = tiers.first(); tier; tier = tiers.first()) {
               const own = tier.own === Infinity ? undefined : tier.own;
               if (dominates({ rule, ownedSource: own, features: tier.feat, maximumFeatures,
-                  score: tier.score, evidence: tier.evidence, first: earliestNative! })) {
-                nextTier = tiers.length;
-                break;
+                  score: tier.score, evidence: tier.evidence, first: earliestNative! })) break;
+              current.expand(tier.pending);
+              takeTier(tier);
+              for (let next = tiers.first(); next && sameTierRank(tier, next); next = tiers.first()) {
+                current.expand(next.pending);
+                takeTier(next);
               }
-              current.expand(tier.roots);
               return true;
             }
             if (expanded) return false;
@@ -6685,13 +6903,32 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       for (let i = 0; i < slots.length; i++) publish(slots, i);
     }
     const readers = families.map(family => family.fragments());
+    const components = carrierComponents ?? (carrierComponents =
+      fragmentComponents(carrierLeaves, limit, key => { stats[key]++; }));
+    function nextGoal(): { start: number; upper: number } | undefined {
+      if (fragmentsOpen) return;
+      for (;;) {
+        const next = components.peekGoal();
+        if (!next || !boundaryStates[1].get(next.start)?.requested) return next;
+        components.takeGoal();
+      }
+    }
     for (;;) {
-      let upper = 0;
-      for (const reader of readers) upper = Math.max(upper, reader.upper);
+      let known = 0;
+      for (const reader of readers) known = Math.max(known, reader.upper);
+      const goal = nextGoal(), upper = Math.max(known, goal?.upper ?? 0);
       if (!upper) return;
       if (canStop?.(upper)) {
         for (const reader of readers) reader.pending();
         return;
+      }
+      if (goal && goal.upper > known) {
+        const start = components.takeGoal()!;
+        stats.fragmentGoalActivations++;
+        // This original start asks the same native prefix query as an
+        // ordinary boundary. Actual source endpoints supply every split.
+        prepareBoundary(start, false);
+        continue;
       }
       for (const reader of readers) if (reader.upper === upper) reader.read();
       requireInterfaces();
@@ -6758,6 +6995,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
         canStop?: (ownedSourceUpper: number | undefined) => boolean,
       dominatesCandidate?: (sign: HpsgSign, upper: HpsgUnpackBound) => boolean) {
+      drainCarrier();
       requireInterfaces();
       const selections: RootSelection[] = [];
       for (const family of families) {
@@ -6788,10 +7026,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         check = true;
       }
     },
-    selectFragments(_canStop?: (upper: number) => boolean,
-      _publish?: (slots: HpsgSign[], index: number) => void): void {
-      throw new TypeError("Missing native fragment goal demand");
-    },
+    selectFragments: readKnownFragments,
     all() { openCarrierFragments(); readKnownFragments(); }
   };
 }

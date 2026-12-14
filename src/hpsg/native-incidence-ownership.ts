@@ -15,6 +15,8 @@ interface NativeIncidenceTree<A> {
   readonly id: number;
   readonly level: number;
   readonly event?: A;
+  readonly base?: NativeIncidenceTree<A>;
+  readonly floor?: A;
   readonly mask: NativeIncidenceMask;
   readonly zero?: NativeIncidenceTree<A>;
   readonly one?: NativeIncidenceTree<A>;
@@ -28,35 +30,30 @@ interface NativeIncidenceCut<A> {
   readonly root?: NativeIncidenceTree<A>;
 }
 interface NativeIncidenceState<A> {
-  readonly id: number;
-  readonly pending: Map<number, A>;
-  readonly groups: Set<NativeIncidenceGroup<A>>;
+  readonly pendingLeft: Map<number, A>;
+  readonly pendingRight: Map<number, A>;
+  left: NativeIncidenceCut<A>;
   right: NativeIncidenceCut<A>;
-  emittedRight: NativeIncidenceCut<A>;
-}
-interface NativeIncidenceGroup<A> {
-  readonly members: Set<number>;
-  readonly bindings: Map<NativeIncidenceState<A>, A>;
-  signature: NativeIncidenceCut<A>;
-  right: NativeIncidenceCut<A>;
+  emittedLeft: NativeIncidenceCut<A>;
 }
 type NativeIncidenceTransform<A> =
   Map<number, Map<number, Map<number, NativeIncidenceTree<A>>>>;
 
-/** The original edge's paired-support authority. Exact left support cohorts
- * share one right ownership profile. Scope cuts and their first activations
- * remain original objects; no offered operand-pair result is retained here. */
+/** The original edge's paired-support authority. The two directional
+ * delta rectangles share this one relation: a new left membership writes its
+ * row against current right support; a new right membership writes its column
+ * against previously published left support. No offered pair result is cached. */
 export class NativeIncidenceOwnership<A extends { readonly at: number }> {
   private readonly empty: NativeIncidenceCut<A> = { id: 0, level: 0 };
   private readonly states = new WeakMap<object, NativeIncidenceState<A>>();
-  private readonly left: (NativeIncidenceGroup<A> | undefined)[] = [];
-  private readonly groups = new Map<number, NativeIncidenceGroup<A>>();
+  private readonly rows: (NativeIncidenceCut<A> | undefined)[] = [];
+  private readonly columns: (NativeIncidenceCut<A> | undefined)[] = [];
   private readonly whole: NativeIncidenceMask = { id: 1, level: -1, full: true };
   private readonly masks = new Map<number, Map<number, Map<number, NativeIncidenceMask>>>();
   private readonly labels = new Map<number, WeakMap<A, NativeIncidenceTree<A>>>();
+  private readonly floors = new Map<number, WeakMap<A, NativeIncidenceTree<A>>>();
   private readonly branches = new Map<number, Map<number, Map<number, NativeIncidenceTree<A>>>>();
   private readonly cuts = new Map<number, Map<number, NativeIncidenceCut<A>>>();
-  private nextState = 0;
   private nextMask = 2;
   private nextTree = 1;
   private nextCut = 1;
@@ -67,105 +64,75 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     this.stats.requestActivationReads++;
     let state = this.states.get(incidence);
     if (!state) {
-      state = { id: this.nextState++, pending: new Map(), groups: new Set(),
-        right: this.empty, emittedRight: this.empty };
+      state = { pendingLeft: new Map(), pendingRight: new Map(),
+        left: this.empty, right: this.empty, emittedLeft: this.empty };
       this.states.set(incidence, state);
       this.stats.requestActivationWrites++;
     }
-    if (!left) {
-      state.right = this.insert(state.right, id, event);
-      this.stats.requestActivationWrites++;
-      return;
+    const previous = left ? state.left : state.right;
+    const current = this.insert(previous, id, event);
+    this.stats.requestActivationReads++;
+    if (current === previous) return;
+    if (left) {
+      state.left = current;
+      state.pendingLeft.set(id, event);
+    } else {
+      state.right = current;
+      state.pendingRight.set(id, event);
     }
-    this.stats.requestActivationReads += 3;
-    const known = state.pending.get(id) ?? this.left[id]?.bindings.get(state);
-    if (known && known.at <= event.at) return;
-    state.pending.set(id, event);
-    this.stats.requestActivationWrites++;
+    this.stats.requestActivationWrites += 2;
   }
 
   flush(incidence: object): void {
     this.stats.requestActivationReads++;
     const state = this.states.get(incidence);
     if (!state) return;
-    // Existing left cohorts receive the right delta before new left proofs
-    // are added. Equal signatures consequently have equal current profiles.
-    const delta = this.difference(state.right, state.emittedRight);
-    // Existing support cohorts require one shared native right-growth
-    // authority. Do not expand one source delta over every left cohort.
-    if (delta.root && state.groups.size)
-      throw new TypeError("Original incidence right growth has no shared native ownership authority");
-    state.emittedRight = state.right;
-    this.stats.requestActivationWrites++;
-    if (!state.pending.size) return;
-
-    const batches = new Map<A, Map<NativeIncidenceGroup<A> | undefined, number[]>>();
-    for (const [id, event] of state.pending) {
-      this.stats.requestActivationReads += 3;
-      let byGroup = batches.get(event);
-      if (!byGroup) {
-        batches.set(event, byGroup = new Map());
+    // These rectangles are disjoint for new memberships. Lower first-event
+    // corrections are also exact because the relation uses pointwise minimum.
+    if (state.pendingLeft.size && state.right.root) {
+      const transform: NativeIncidenceTransform<A> = new Map();
+      for (const [id, event] of state.pendingLeft) {
+        this.stats.requestActivationReads += 2;
+        this.rows[id] = this.overlay(this.rows[id] ?? this.empty, state.right, event, transform);
         this.stats.requestActivationWrites++;
       }
-      const group = this.left[id];
-      let values = byGroup.get(group);
-      if (!values) {
-        byGroup.set(group, values = []);
-        this.stats.requestActivationWrites++;
-      }
-      values.push(id);
-      this.stats.requestActivationWrites++;
     }
-    state.pending.clear();
-    this.stats.requestActivationWrites++;
-    const transform: NativeIncidenceTransform<A> = new Map();
-    for (const [event, byGroup] of batches) for (const ids of byGroup.values()) {
-      this.stats.requestActivationReads += 2;
-      // A preceding batch may have merged or split the old group. Every
-      // unprocessed batch remains together; resolve its original proof now.
-      const current = this.left[ids[0]];
-      let group: NativeIncidenceGroup<A>;
-      if (current) group = this.select(current, ids);
-      else {
-        group = { members: new Set(), bindings: new Map(), signature: this.empty, right: this.empty };
-        for (const id of ids) {
-          this.stats.requestActivationReads++;
-          group.members.add(id);
-          this.left[id] = group;
-          this.stats.requestActivationWrites += 2;
-        }
-      }
-      this.stats.requestActivationReads++;
-      if (this.groups.get(group.signature.id) === group) {
-        this.groups.delete(group.signature.id);
+    if (state.pendingRight.size && state.emittedLeft.root) {
+      const transform: NativeIncidenceTransform<A> = new Map();
+      for (const [id, event] of state.pendingRight) {
+        this.stats.requestActivationReads += 2;
+        this.columns[id] = this.overlay(this.columns[id] ?? this.empty, state.emittedLeft, event, transform);
         this.stats.requestActivationWrites++;
       }
-      group.signature = this.insert(group.signature, state.id, event);
-      group.bindings.set(state, event);
-      state.groups.add(group);
-      this.stats.requestActivationWrites += 3;
-      this.stats.requestActivationReads++;
-      const canonical = this.groups.get(group.signature.id);
-      // Equal original binding histories receive the same right changes.
-      // Reuse their current profile before constructing another copy.
-      group.right = canonical ? canonical.right : this.overlay(group.right, state.right, event, transform);
-      this.stats.requestActivationWrites++;
-      this.merge(group);
     }
+    state.emittedLeft = state.left;
+    state.pendingLeft.clear();
+    state.pendingRight.clear();
+    this.stats.requestActivationWrites += 3;
   }
 
   owner(leftId: number, rightId: number): A | undefined {
-    this.stats.requestOwnershipProbes++;
-    const group = this.left[leftId];
-    if (!group) return;
     this.stats.requestOwnershipProbes += 2;
-    const cut = group.right;
+    const a = this.lookup(this.rows[leftId], rightId), b = this.lookup(this.columns[rightId], leftId);
     this.stats.requestOwnershipChecks++;
-    if (rightId >= Math.pow(2, cut.level)) return;
-    let node = cut.root, level = cut.level, position = rightId;
+    return !a ? b : !b || a.at <= b.at ? a : b;
+  }
+
+  private lookup(cut: NativeIncidenceCut<A> | undefined, id: number): A | undefined {
+    this.stats.requestOwnershipProbes++;
+    if (!cut) return;
+    this.stats.requestOwnershipChecks++;
+    if (id >= Math.pow(2, cut.level)) return;
+    let node = cut.root, level = cut.level, position = id, floor: A | undefined;
     while (node) {
       this.stats.requestOwnershipProbes++;
       this.stats.requestOwnershipChecks++;
+      if (node.floor) {
+        this.stats.requestOwnershipChecks++;
+        if (!floor || node.floor.at > floor.at) floor = node.floor;
+        node = node.base;
+        continue;
+      }
       if (node.event) {
         let mask: NativeIncidenceMask | undefined = node.mask;
         while (mask && !mask.full) {
@@ -176,7 +143,9 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
           else { position -= half; mask = mask.one; }
         }
         this.stats.requestOwnershipProbes++;
-        return mask ? node.event : undefined;
+        if (!mask) return;
+        this.stats.requestOwnershipChecks++;
+        return floor && floor.at > node.event.at ? floor : node.event;
       }
       const half = Math.pow(2, --level);
       if (position < half) node = node.zero;
@@ -185,87 +154,29 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     return;
   }
 
-  private select(group: NativeIncidenceGroup<A>, selected: readonly number[]): NativeIncidenceGroup<A> {
+  /** A floor belongs to the same original incidence as this source axis.
+   * Keep that max factor native, including when source first events vary.
+   * It never turns absent support into a valid paired input. */
+  private clamp(source: NativeIncidenceTree<A>, floor: A): NativeIncidenceTree<A> {
+    this.stats.requestActivationReads += 2;
+    if (floor.at <= source.minAt) return source;
+    if (floor.at >= source.maxAt) return this.label(source.mask, floor);
+    if (source.floor) source = source.base!;
     this.stats.requestActivationReads++;
-    if (selected.length === group.members.size) return group;
-    const smallSelected = selected.length <= group.members.size - selected.length;
-    const moved: number[] = [];
-    if (smallSelected) {
-      for (const id of selected) {
-        this.stats.requestActivationReads++;
-        moved.push(id);
-        this.stats.requestActivationWrites++;
-      }
-    } else {
-      const included = new Set<number>();
-      for (const id of selected) {
-        this.stats.requestActivationReads++;
-        included.add(id);
-        this.stats.requestActivationWrites++;
-      }
-      for (const id of group.members) {
-        this.stats.requestActivationReads += 2;
-        if (!included.has(id)) {
-          moved.push(id);
-          this.stats.requestActivationWrites++;
-        }
-      }
-    }
-    const split: NativeIncidenceGroup<A> = { members: new Set(), bindings: new Map(),
-      signature: group.signature, right: group.right };
-    for (const [state, event] of group.bindings) {
-      this.stats.requestActivationReads++;
-      split.bindings.set(state, event);
-      state.groups.add(split);
-      this.stats.requestActivationWrites += 2;
-    }
-    for (const id of moved) {
-      this.stats.requestActivationReads++;
-      group.members.delete(id);
-      split.members.add(id);
-      this.left[id] = split;
-      this.stats.requestActivationWrites += 3;
-    }
-    if (smallSelected) return split;
-    // The retained original group is the larger selected half. The smaller
-    // remainder keeps the old canonical signature and original right row.
-    this.stats.requestActivationReads++;
-    if (this.groups.get(group.signature.id) === group) {
-      this.groups.set(group.signature.id, split);
+    let values = this.floors.get(source.id);
+    if (!values) {
+      this.floors.set(source.id, values = new WeakMap());
       this.stats.requestActivationWrites++;
     }
-    return group;
-  }
-
-  private merge(group: NativeIncidenceGroup<A>): void {
     this.stats.requestActivationReads++;
-    const prior = this.groups.get(group.signature.id);
-    if (!prior || prior === group) {
-      this.groups.set(group.signature.id, group);
+    let node = values.get(floor);
+    if (!node) {
+      node = { id: this.nextTree++, level: source.level, base: source, floor, mask: source.mask,
+        minAt: floor.at, maxAt: source.maxAt, full: source.full };
+      values.set(floor, node);
       this.stats.requestActivationWrites++;
-      return;
     }
-    this.stats.requestActivationReads += 3;
-    if (prior.right !== group.right)
-      throw new TypeError("Equal original incidence support changed its ownership profile");
-    const winner = prior.members.size >= group.members.size ? prior : group;
-    const loser = winner === prior ? group : prior;
-    for (const id of loser.members) {
-      this.stats.requestActivationReads++;
-      winner.members.add(id);
-      this.left[id] = winner;
-      this.stats.requestActivationWrites += 2;
-    }
-    for (const state of loser.bindings.keys()) {
-      this.stats.requestActivationReads++;
-      state.groups.delete(loser);
-      state.groups.add(winner);
-      this.stats.requestActivationWrites += 2;
-    }
-    loser.members.clear();
-    loser.bindings.clear();
-    this.groups.set(group.signature.id, winner);
-    this.stats.requestActivationWrites += 3;
+    return node;
   }
 
   private atom(event: A): NativeIncidenceTree<A> {
@@ -321,8 +232,8 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     return mask?.full ? mask : one ? mask?.one : mask?.zero;
   }
 
-  private maskCombine(a: NativeIncidenceMask | undefined, b: NativeIncidenceMask | undefined,
-    level: number, union: boolean): NativeIncidenceMask | undefined {
+  private maskUnion(a: NativeIncidenceMask | undefined, b: NativeIncidenceMask | undefined,
+    level: number): NativeIncidenceMask | undefined {
     interface Frame {
       a?: NativeIncidenceMask; b?: NativeIncidenceMask;
       level: number; step: number; zero?: NativeIncidenceMask;
@@ -333,16 +244,9 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
       this.stats.requestActivationReads++;
       const frame = stack[stack.length - 1];
       if (!frame.step) {
-        if (union) {
-          if (frame.a === frame.b || !frame.b) { result = frame.a; stack.pop(); continue; }
-          if (!frame.a) { result = frame.b; stack.pop(); continue; }
-          if (frame.a.full || frame.b.full) { result = this.whole; stack.pop(); continue; }
-        } else {
-          if (!frame.a || frame.a === frame.b || frame.b?.full) {
-            result = undefined; stack.pop(); continue;
-          }
-          if (!frame.b) { result = frame.a; stack.pop(); continue; }
-        }
+        if (frame.a === frame.b || !frame.b) { result = frame.a; stack.pop(); continue; }
+        if (!frame.a) { result = frame.b; stack.pop(); continue; }
+        if (frame.a.full || frame.b.full) { result = this.whole; stack.pop(); continue; }
         frame.step = 1;
         stack.push({ a: this.maskChild(frame.a, false), b: this.maskChild(frame.b, false),
           level: frame.level - 1, step: 0 });
@@ -429,9 +333,14 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
 
   private child(node: NativeIncidenceTree<A> | undefined, one: boolean):
     NativeIncidenceTree<A> | undefined {
-    if (!node?.event) return one ? node?.one : node?.zero;
-    const mask = this.maskChild(node.mask, one);
-    return mask ? this.label(mask, node.event) : undefined;
+    const floor = node?.floor, base = floor ? node!.base : node;
+    let child: NativeIncidenceTree<A> | undefined;
+    if (!base?.event) child = one ? base?.one : base?.zero;
+    else {
+      const mask = this.maskChild(base.mask, one);
+      child = mask ? this.label(mask, base.event) : undefined;
+    }
+    return child && floor ? this.clamp(child, floor) : child;
   }
 
   private insert(cut: NativeIncidenceCut<A>, id: number, event: A): NativeIncidenceCut<A> {
@@ -461,49 +370,6 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     return this.cut(next, level);
   }
 
-  private difference(current: NativeIncidenceCut<A>, previous: NativeIncidenceCut<A>):
-    NativeIncidenceCut<A> {
-    this.stats.requestActivationReads++;
-    if (current === previous) return this.empty;
-    const level = Math.max(current.level, previous.level);
-    interface Frame {
-      now?: NativeIncidenceTree<A>; before?: NativeIncidenceTree<A>;
-      level: number; step: number; zero?: NativeIncidenceTree<A>;
-    }
-    const stack: Frame[] = [{ now: this.pad(current, level), before: this.pad(previous, level),
-      level, step: 0 }];
-    let result: NativeIncidenceTree<A> | undefined;
-    while (stack.length) {
-      this.stats.requestActivationReads++;
-      const frame = stack[stack.length - 1];
-      if (!frame.step) {
-        if (frame.now === frame.before || !frame.now) {
-          result = undefined; stack.pop(); continue;
-        }
-        if (!frame.before) { result = frame.now; stack.pop(); continue; }
-        if (frame.now.event && frame.before.event) {
-          if (frame.now.event === frame.before.event) {
-            const mask = this.maskCombine(frame.now.mask, frame.before.mask, frame.level, false);
-            result = mask ? this.label(mask, frame.now.event) : undefined;
-          } else result = frame.now;
-          stack.pop(); continue;
-        }
-        frame.step = 1;
-        stack.push({ now: this.child(frame.now, false), before: this.child(frame.before, false),
-          level: frame.level - 1, step: 0 });
-        this.stats.requestActivationWrites += 2;
-      } else if (frame.step === 1) {
-        frame.zero = result; frame.step = 2;
-        stack.push({ now: this.child(frame.now, true), before: this.child(frame.before, true),
-          level: frame.level - 1, step: 0 });
-        this.stats.requestActivationWrites += 3;
-      } else {
-        result = this.branch(frame.level, frame.zero, result);
-        stack.pop();
-      }
-    }
-    return this.cut(result, level);
-  }
 
   private overlay(owned: NativeIncidenceCut<A>, input: NativeIncidenceCut<A>, floor: A,
     memo: NativeIncidenceTransform<A>): NativeIncidenceCut<A> {
@@ -528,13 +394,13 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
         if (prior && (prior.full || prior.mask === source.mask) && prior.maxAt <= minimum) {
           result = prior; stack.pop(); continue;
         }
-        if (!prior && floor.at <= source.minAt) { result = source; stack.pop(); continue; }
+        if (!prior) { result = this.clamp(source, floor); stack.pop(); continue; }
         let event: A | undefined;
         if (source.event) {
           event = floor.at >= source.event.at ? floor : source.event;
           // A uniform activation labels its exact support mask. Sparse holes
           // remain holes when a later left activation floors the whole row.
-          if (!prior || (source.full || prior.mask === source.mask) && event.at <= prior.minAt) {
+          if ((source.full || prior.mask === source.mask) && event.at <= prior.minAt) {
             result = this.label(source.mask, event); stack.pop(); continue;
           }
         }
@@ -555,7 +421,7 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
         const known = byOwned.get(key);
         if (known) { result = known; stack.pop(); continue; }
         if (event && prior?.event === event) {
-          const mask = this.maskCombine(prior.mask, source.mask, frame.level, true)!;
+          const mask = this.maskUnion(prior.mask, source.mask, frame.level)!;
           result = this.label(mask, event);
           byOwned.set(key, result);
           this.stats.requestActivationWrites++;

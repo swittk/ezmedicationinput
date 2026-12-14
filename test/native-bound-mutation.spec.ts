@@ -131,7 +131,12 @@ for (const width of [2, 4, 8]) {
       f.reader.peek();
       expect(f.left.bound).toBe(aggregate);
       expect(f.left.bound).toEqual(arrival.upper);
-      expect(f.root.bound).toBeUndefined();
+      // The original root rank notification has already folded its changed
+      // child aggregate, without rereading any native prefix.
+      expect(f.root.bound).toEqual({
+        score: arrival.upper.score + 5, evidence: arrival.upper.evidence + 3,
+        minimumEvidence: arrival.upper.minimumEvidence + 3, integral: arrival.upper.integral
+      });
       expect(value.reads).toEqual({ score: 1, evidence: 1 });
       value.seal();
       expect(f.observe()).toEqual({

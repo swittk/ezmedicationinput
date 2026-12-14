@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
+import { eventContext } from "./helpers/event-chart";
+import { methodLexicalRule, doseLexicalRule } from "../src/hpsg/rules/core-rules";
+import { countFrequencyRule, cadenceFirstFrequencyRule, timeOfDayRule, countAndDurationRule } from "../src/hpsg/rules/timing-rules";
+import { prnLexicalRule } from "../src/hpsg/rules/prn-rules";
+import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
+import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import { FhirPeriodUnit } from "../src/types";
 import { lexicalSign, type HpsgSign, type HpsgSynsem } from "../src/hpsg/signature";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
@@ -38,7 +44,8 @@ function operands(parts: Array<{ text: string; type: HpsgSign["type"]; synsem: H
 }
 
 function join(left: NativeScalarSource, right: NativeScalarSource, context: HpsgUnificationContext) {
-  const producing = composeScalarUnificationConstraint(left.producing, right.producing);
+  const producing = composeScalarUnificationConstraint(left.producing, right.producing,
+    left.firstToken.sourceStart, right.lastToken.sourceEnd);
   expect(producing).toBeDefined();
   const source = composeNativeScalarSource(producing!, left, right, left.conditionInput, right.conditionInput, context);
   expect(source).toBeDefined();
@@ -141,4 +148,54 @@ it("keeps supported opaque plain metadata and source warnings on the selected na
   expect(selected.synsem.head.dose).toMatchObject({ value: 1, unit: "scoop", vendorQuantity });
   expect(selected.warnings).toEqual(["original-source-warning"]);
   expect(source.conditionInput.warnings).toBe(source.traits.warnings);
+});
+
+
+it.each([
+  { language: "English", text: "Take 1 tablet twice daily as needed at 08:00 for 1 days",
+    starts: [0, 1, 3, 5, 7, 9], cadence: countFrequencyRule, prn: true, duration: 1 },
+  { language: "Thai", text: "กิน 1 เม็ด วันละ 2 ครั้ง เวลา 08:00 นาน 7 วัน",
+    starts: [0, 1, 3, 6, 8], cadence: cadenceFirstFrequencyRule, prn: false, duration: 7 }
+])("continues the registered $language administration through its actual adjuncts", ({ text, starts, cadence, prn, duration }) => {
+  const context = eventContext(tokenize(text));
+  context.deps = nativeUnificationContext({
+    ...context.deps, sourceTokens: context.tokens, normalizeSiteText: value => value,
+    isCompatibleRouteRefinement: (current, next) => current === undefined || current === next
+  });
+  prepareInstructionCandidates(context);
+  const rules = [methodLexicalRule(), doseLexicalRule(), cadence()];
+  if (prn) rules.push(prnLexicalRule());
+  rules.push(timeOfDayRule(), countAndDurationRule());
+  const signs: HpsgSign[] = [];
+  for (let index = 0; index < rules.length; index++) signs.push(rules[index].match(context, starts[index])[0]);
+  for (const sign of signs) expect(sign).toBeDefined();
+  const action = signs[0].synsem.valence.instructionActions![0];
+  let source: NativeScalarSource = native(signs[0]), ordinary = signs[0];
+  expect(source.producing.pendingEnd).toBe(action.span.end);
+  const sources: NativeScalarUnificationSource[] = [];
+  for (let index = 1; index < signs.length; index++) {
+    ordinary = combineSigns(ordinary, signs[index], context.deps, rule)!;
+    expect(ordinary).toBeDefined();
+    source = join(source, native(signs[index]), context.deps);
+    sources.push(source);
+    expect(source.semantic).toEqual(ordinary.synsem);
+    expect(source.producing).toEqual(scalarUnificationConstraint(ordinary));
+    expect(source.producing.pendingStart).toBeUndefined();
+    expect(source.producing.pendingEnd).toBeUndefined();
+    unforced(source);
+  }
+  expect(source.semantic.head.method).toMatchObject({ verb: "take", headClass: "administration" });
+  expect(source.semantic.head.dose).toMatchObject({ value: 1, unit: "tab" });
+  expect(source.semantic.head.schedule).toMatchObject({
+    frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+    timeOfDay: ["08:00:00"], duration, durationUnit: FhirPeriodUnit.Day
+  });
+  if (prn) expect(source.semantic.valence.prn).toMatchObject({
+    enabled: true, instructionArguments: [{ role: "manner", text: "as needed" }]
+  });
+  else expect(source.semantic.valence.prn).toBeUndefined();
+  expect(source.semantic.valence.instructionActions).toHaveLength(1);
+  expect(selectedActionOrigin(source.semantic.valence.instructionActions![0])).toBe(selectedActionOrigin(action));
+  parity(source as NativeScalarUnificationSource, ordinary);
+  for (let index = 0; index + 1 < sources.length; index++) expect(sources[index].sign).toBeUndefined();
 });

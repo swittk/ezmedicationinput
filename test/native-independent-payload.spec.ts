@@ -403,24 +403,35 @@ it("matches native source traits before publication when no Site indices exist",
 
 it("carries the original leading marker over both constructed Site-owner sources", () => {
   const fixture = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets;");
-  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
   const production = required(UNIFY_ADJACENT.restricted, "registered production");
+  const declared = required(UNIFY_ADJACENT.daughterRelation!(fixture.context), "original daughter equations");
+  const relations = [...("admits" in declared ? [declared] : declared),
+    daughterAlternatives(required(UNIFY_ADJACENT.daughterKeys, "original alternatives"))];
+  const factory = required(production.nativePayload, "registered native factory")(
+    fixture.context, UNIFY_ADJACENT.daughterPorts(fixture.context), relations);
+  function actionSource(value: ReturnType<typeof factory.native>, name: string): IndependentActionSource {
+    const source = required(value, name);
+    if (!("firstAction" in source)) throw new TypeError("Expected the original Action source");
+    return source;
+  }
   const marker = required(connectorLexicalRule().match(fixture.context, fixture.starts[0] - 1)
     .find(sign => sign.synsem.cont.instructionRelationMarkers?.some(value => value.implicit)),
     "actual leading punctuation");
   const markerI = required(production.classify(fixture.context, marker, 0), "original marker interface");
-  const markerSource = nativeMarkerSource(marker, markerI);
+  const markerSource = required(factory.native(marker), "registered marker source");
   expect(markerSource.nativeSign).toBe(marker);
+  if (!("semantic" in markerSource)) throw new TypeError("Expected the original marker semantic record");
   expect(markerSource.semantic).toBe(marker.synsem);
   expect("firstAction" in markerSource).toBe(false);
   for (const arm of fixture.arms) {
-    let body = required(factory.native(arm.steps[0].left), "original left source");
+    let body = actionSource(factory.native(arm.steps[0].left), "original left source");
     const prefixes: typeof body[] = [];
     for (const step of arm.steps) {
-      const next = required(factory.native(step.right), "original marked Action");
+      const next = actionSource(factory.native(step.right), "original marked Action");
       const active = required(production.compose(fixture.context, body.producing, next.producing,
         body.span.start, next.span.start, next.span.end), "Action producing interface");
-      body = factory.compose(active, body, next, body.span.start, next.span.start, next.span.end);
+      body = actionSource(factory.compose(active, body, next, body.span.start, next.span.start, next.span.end),
+        "registered Action composition");
       prefixes.push(body);
     }
     const original = required(UNIFY_ADJACENT.combine(fixture.context, marker, arm.root), "native marked body");
@@ -428,9 +439,14 @@ it("carries the original leading marker over both constructed Site-owner sources
     const producing = required(production.compose(fixture.context, markerI, body.producing,
       marker.span.start, body.span.start, body.span.end), "leading producer");
     expect(producing).toStrictEqual(expectedI);
-    const source = leadingIndependentActionSource(expectedI, markerSource, body,
-      marker.span.start, body.span.start, body.span.end);
-    expect(source.producing).toBe(expectedI);
+    const source = actionSource(factory.compose(producing, markerSource, body,
+      marker.span.start, body.span.start, body.span.end), "registered leading composition");
+    expect(source.producing).toBe(producing);
+    const sourceTerm = required(factory.term, "registered source equation");
+    for (const relation of relations) {
+      expect(sourceTerm(source, relation, true)).toBe(relation.left(original));
+      expect(sourceTerm(source, relation, false)).toBe(relation.right(original));
+    }
     expect(source.nativeSign).toBeUndefined();
     expect(source.sign).toBeUndefined();
     expect(body.sign).toBeUndefined();

@@ -598,10 +598,10 @@ function nativeBoundaryEndpoint(sign: HpsgConditionInput, boundary: number, befo
   return selected;
 }
 
-/** Original relation-result constructor. Selected arrays are fresh containers;
- * their actual relation and marker records retain their source identities. */
+/** Original relation-result constructor. Actual selected relation and marker
+ * records retain their source identities in immutable containers. */
 export function withSelectedInstructionRelations(
-  synsem: HpsgSynsem, relations: HpsgInstructionRelation[], markers: HpsgInstructionRelationMarker[]
+  synsem: HpsgSynsem, relations: HpsgInstructionRelation[], markers: readonly HpsgInstructionRelationMarker[]
 ): HpsgSynsem {
   return { ...synsem, cont: { ...synsem.cont,
     instructionRelations: relations.length ? relations : undefined,

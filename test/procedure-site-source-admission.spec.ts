@@ -51,9 +51,16 @@ it("preserves exact Site ownership on actual retained pairs without realizing th
   }
   for (const group of [left, right]) for (const value of group) {
     const actions = required(value.sign.synsem.valence.instructionActions);
-    for (const action of actions) expect(sourceHasAction(value.source, action)).toBe(true);
+    const native = required(factory.native(value.sign));
+    for (const action of actions) {
+      expect(sourceHasAction(value.source, action)).toBe(true);
+      expect(sourceHasAction(native, action)).toBe(true);
+    }
     const owner = value.source.site?.actionOwner;
-    if (owner) expect(sourceHasAction(value.source, owner)).toBe(actions.indexOf(owner) >= 0);
+    if (owner) {
+      expect(sourceHasAction(value.source, owner)).toBe(actions.indexOf(owner) >= 0);
+      expect(sourceHasAction(native, owner)).toBe(actions.indexOf(owner) >= 0);
+    }
     expect(value.source.sign).toBeUndefined();
     for (const slot of ["tokens", "coverage", "actions", "instructions", "events", "directives", "coordinations"] as const) {
       const source = value.source[slot];
