@@ -197,10 +197,10 @@ export function unevaluatedExpressionText(
 /** Preserve temporal units exactly. Locale rules own wording; calendar
  * months/years are never approximated as day counts by realization. */
 export function courseTimeUnitWording(
-  quantity: CanonicalMeasure, stock: string | undefined, locale?: string
+  quantity: CanonicalMeasure, stock: string | undefined, locale?: string,
+  selected = locale ? measureUnitTranslation(quantity, locale) : undefined
 ): string | undefined {
   const unit = getQuantityDurationUnit(quantity);
-  const selected = locale ? measureUnitTranslation(quantity, locale) : undefined;
   // A qualified translation may name the same unit (e.g. elapsed hours).
   // An unrelated duration label cannot redefine a known period unit.
   const label = selected && (!stock || selected === stock ||

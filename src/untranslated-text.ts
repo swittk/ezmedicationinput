@@ -504,14 +504,17 @@ function untranslatedPeriodQualifier(period: CanonicalMeasure | undefined, local
     const labels = resolveSigLocalization(language)?.course?.timeUnitLabels?.[code];
     return typeof labels === "string" ? label === labels : (labels?.indexOf(label) ?? -1) >= 0;
   };
-  const selected = measureUnitTranslation(period, locale);
-  if (selected && !stockLabel(selected, locale)) {
-    // Audit declared label coverage without invoking a formatting callback.
-    const labels = resolveSigLocalization(locale)?.course?.timeUnitLabels?.[code];
+  // Only a compatible label supplies a temporal qualification, whether it
+  // is the requested wording or the source of an untranslated obligation.
+  const compatibleLabel = (label: string, language: string): boolean => {
+    const labels = resolveSigLocalization(language)?.course?.timeUnitLabels?.[code];
     const candidates = typeof labels === "string" ? [labels] : labels ?? [code];
-    if (candidates.some(label => courseTimeUnitWording(period, label, locale) !== undefined)) return false;
-  }
-  return !!firstTranslationContent(unit, (label, language) => !stockLabel(label, language));
+    return candidates.some(stock => courseTimeUnitWording(period, stock, language, label) !== undefined);
+  };
+  const selected = measureUnitTranslation(period, locale);
+  if (selected && !stockLabel(selected, locale) && compatibleLabel(selected, locale)) return false;
+  return !!firstTranslationContent(unit, (label, language) =>
+    !stockLabel(label, language) && compatibleLabel(label, language));
 }
 
 function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, locale: string): boolean {

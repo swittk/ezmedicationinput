@@ -3689,7 +3689,7 @@ function conditionGuardCoverage(
   if (!("operator" in condition)) {
     const predicate = conditionPredicateBody(condition, body, locale);
     let wording = requireComparisons && condition.measurement
-      ? measurementConditionWordingCovered(condition, locale, predicate, true)
+      ? measurementConditionWordingCovered(condition, locale, predicate)
       : selectedConditionCoversBody(condition, body, locale);
     if (!wording && !(requireComparisons && condition.measurement) && translated) {
       const label = localizedValue(condition.i18n, locale) ?? conditionDisplayTranslation(condition, locale);
@@ -3725,7 +3725,7 @@ function conditionGuardCoverage(
         // A prefix on an earlier operand cannot cover the later findings.
         const last = condition.operands[condition.operands.length - 1];
         const unqualified = conditionPredicateBody(child, body, locale);
-        const closing = !("operator" in last) && last.aspect === child.aspect &&
+        const closing = !("operator" in last) && (!last.aspect || last.aspect === child.aspect) &&
           last.span?.end === span.end && unqualified !== body && body.startsWith(unqualified) &&
           conditionBodyHasAspect(body.slice(last.span.start - span.start), child.aspect, locale);
         if (!closing) aspects = false;
