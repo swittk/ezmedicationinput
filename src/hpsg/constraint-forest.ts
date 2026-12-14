@@ -6223,7 +6223,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           admissionWork.add(work);
         }
         if (!work.observation && !ordinaryAdmissionWork.has(work)) {
-          work.observation = currentPair?.observe?.(source.rule, work, () => renewWork(work));
+          work.observation = currentPair?.observe?.(grammar.phraseRules[source.rule], work, () => renewWork(work));
           // A native operation's actual producer and admission must share
           // one complete read owner. Reopening cannot substitute a broad
           // replay for that missing binding.
