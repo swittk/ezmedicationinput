@@ -7,9 +7,9 @@ import type { EventOffsetQuantity } from "./event-lexicon";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgUtterance } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
-import { atClauseEnd, type ClinicalMemberInput, ownsAccompaniment, realizesClinicalAmount, realizesClinicalDaughter, sourceEventMatches, sourceHasActionOrigin } from "./clinical-daughter-domains";
+import { atClauseEnd, type ClinicalMemberInput, ownsAccompaniment, realizesClinicalAmount, realizesClinicalDaughter } from "./clinical-daughter-domains";
 
-import { selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { selectedActionOccurrences, selectedActionOrigin, selectedActionOwnsMethod, sourceEventMatches, sourceHasActionOrigin } from "./action-binding";
 import { type HpsgEventNominal, type HpsgEventSelection, isCalendarGovernor, selectedEventNominalOrigin, eventMeasureArgument } from "./event-constituents";
 import { equalEventComplement } from "./native-relation-admission";
 

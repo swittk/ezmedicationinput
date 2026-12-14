@@ -12,126 +12,16 @@ import { type HpsgEventNominal, type HpsgEventSelection, admittedActivity, EVENT
 import { anatomicalRecipientParts, completeIndication, closedCourseDurationAt, eventCalendarTargetMatches, closedMeasurementDaughter, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, mealTimingForRelation, normalizeTokenLower } from "./lexical-classes";
 import { uniqueIndependentMaximum } from "./chart";
-import { selectedActionOrigin, selectedActionOccurrences, unannotatedCoordinatedArgument } from "./action-binding";
+import { selectedActionOrigin, unannotatedCoordinatedArgument, sourceEventMatches, sourceHasActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { AdviceForce, AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type CanonicalClinicalAdjuncts } from "../types";
 import type { HpsgClauseContext, PendingActivity } from "./rule-context";
 import type { CanonicalChoice } from "../canonical/course";
-import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 type NativeClinicalDaughter = HpsgSign | NativeUnificationSource;
-
-/** An immutable numeric lookup row. Branches retain actual values; growing
- * one source copies only its search paths, never the earlier Event prefix. */
-interface SourceKeyBranch<T> {
-  readonly lower?: SourceKeyBranch<T>;
-  readonly upper?: SourceKeyBranch<T>;
-  readonly value?: T;
-}
-interface SourceKeyIndex<T> { readonly size: number; readonly root: SourceKeyBranch<T> }
-function sourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number): T | undefined {
-  if (!index || key < 0 || key >= index.size) return;
-  let node: SourceKeyBranch<T> | undefined = index.root;
-  let low = 0, width = index.size;
-  while (node && width > 1) {
-    width /= 2;
-    if (key < low + width) node = node.lower;
-    else { low += width; node = node.upper; }
-  }
-  return node?.value;
-}
-function withSourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number, value: T): SourceKeyIndex<T> {
-  let size = index?.size ?? 1, root = index?.root;
-  while (key >= size) { root = { lower: root }; size *= 2; }
-  const path: { node: SourceKeyBranch<T> | undefined; lower: boolean }[] = [];
-  let node = root, low = 0, width = size;
-  while (width > 1) {
-    width /= 2;
-    const lower = key < low + width;
-    path.push({ node, lower });
-    if (lower) node = node?.lower;
-    else { low += width; node = node?.upper; }
-  }
-  let result: SourceKeyBranch<T> = { value };
-  for (let i = path.length - 1; i >= 0; i--) {
-    const prior = path[i];
-    result = prior.lower ? { lower: result, upper: prior.node?.upper } :
-      { lower: prior.node?.lower, upper: result };
-  }
-  return { size, root: result };
-}
-interface SourceEventBucket {
-  readonly event: HpsgEventSelection;
-  readonly previous?: SourceEventBucket;
-}
-interface SourceEventRow {
-  readonly extents: SourceKeyIndex<SourceKeyIndex<SourceEventBucket>>;
-  readonly owners: SourceKeyIndex<SourceEventBucket>;
-}
-// One fixed observational namespace for the original immutable Event vector.
-// In this constructor events[i].owner is exactly actions[i]; no origin or
-// source identity registry is needed. Numeric keys only locate candidates.
-const sourceEventRows = new WeakMap<object, SourceEventRow>();
-function sourceEventRow(source: IndependentActionSource): SourceEventRow | undefined {
-  return foldPhaseRow(source.events, sourceEventRows, (prior, event) => {
-    const start = event.start, end = event.end, origin = selectedActionOrigin(event.owner!);
-    const ends = sourceValue(prior?.extents, start);
-    return {
-      extents: withSourceValue(prior?.extents, start,
-        withSourceValue(ends, end, { event, previous: sourceValue(ends, end) })),
-      owners: withSourceValue(prior?.owners, origin.span.start,
-        { event, previous: sourceValue(prior?.owners, origin.span.start) })
-    };
-  });
-}
-function someSourceEvents(bucket: SourceEventBucket | undefined, accepts: (event: HpsgEventSelection) => unknown): boolean {
-  if (!bucket) return false;
-  if (!bucket.previous) return !!accepts(bucket.event);
-  // Equal numeric keys remain distinct actual Events in their original order.
-  const pending: SourceEventBucket[] = [];
-  for (let item: SourceEventBucket | undefined = bucket; item; item = item.previous) pending.push(item);
-  while (pending.length) if (accepts(pending.pop()!.event)) return true;
-  return false;
-}
-
-/** Exact original Event-extent query on the constructed independent source.
- * Native wrappers still observe their complete original Sign. */
-export function sourceEventMatches(source: NativeUnificationSource, start: number, end: number,
-  accepts?: (event: HpsgEventSelection) => unknown): boolean {
-  const matches = (event: HpsgEventSelection) => event.start === start && event.end === end &&
-    (!accepts || accepts(event));
-  if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
-  if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
-  const row = sourceEventRow(source);
-  return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
-}
-
-/** The original Event row retains current Action identity separately from
- * its lexical origin. A predecessor with the same origin is not membership. */
-export function sourceHasAction(source: IndependentActionSource, frame: AdviceFrame): boolean {
-  if (source.nativeSign) {
-    const actions = source.nativeSign.synsem.valence.instructionActions;
-    return !!actions && selectedActionOccurrences(actions).current(frame) === frame;
-  }
-  const row = sourceEventRow(source);
-  return someSourceEvents(sourceValue(row?.owners, selectedActionOrigin(frame).span.start),
-    event => event.owner === frame);
-}
-
-/** The V9 source pairs every current Action with its one actual owned Event.
- * Numeric origin bounds narrow lookup; exact original identity decides it. */
-export function sourceHasActionOrigin(source: NativeUnificationSource, owner: AdviceFrame | undefined): boolean {
-  if (!owner) return false;
-  if (source.nativeSign)
-    return !!source.nativeSign.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
-  if ("semantic" in source)
-    return !!source.semantic.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
-  const row = sourceEventRow(source);
-  return someSourceEvents(sourceValue(row?.owners, owner.span.start),
-    event => selectedActionOrigin(event.owner!) === owner);
-}
 
 /** A list of clocks may qualify a single Site and Action. The lexical
  * reference and the bound reference must both retain exactly those
@@ -471,7 +361,8 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
     return !slot || slot.end !== sign.span.end ||
       slot.readings.some(r => realizes(r.synsem, nativeSourceMeaning(sign), governor, true, false));
   }
-  function admitsDaughters(left: NativeClinicalDaughter, right: NativeClinicalDaughter, _inventory?: Daughters): boolean {
+  function admitsDaughters(left: NativeClinicalDaughter, right: NativeClinicalDaughter, _inventory?: Daughters,
+    _observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     if ("producing" in left && left.nativeSign) left = left.nativeSign;
     if ("producing" in right && right.nativeSign) right = right.nativeSign;
     return completed(left) && completed(right);
@@ -2876,12 +2767,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const { conditional, ...bound } = need;
     return !("producing" in synsem) && equalStructuredValues(bound, synsem.valence.prn);
   }
-  function ownsVerbalActivity(event: HpsgEventSelection, step: PendingActivity): boolean {
+  function ownsVerbalActivity(event: HpsgEventSelection, step: PendingActivity,
+    observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     return event.kind === "complement" && event.start === step.start && event.end === step.candidate.span.end &&
       event.daughters.length === 1 && event.daughters[0].relation === step.relation &&
-      event.daughters[0].nominal.actionSynsem === step.candidate.synsem && admittedActivity(step);
+      event.daughters[0].nominal.actionSynsem === step.candidate.synsem && admittedActivity(step, observe);
   }
-  function ownsLocatedActivities(synsem: HpsgSynsem): boolean {
+  function ownsLocatedActivities(synsem: HpsgSynsem, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     const actions = synsem.valence.instructionActions, links = synsem.valence.instructionCoordinations;
     const events = synsem.cont.eventSelections;
     const count = directTime ? members.length - 1 : members.length;
@@ -2918,7 +2810,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           event.daughters.length !== 1) return false;
       const step = m.activityOperand;
       if (step) {
-        if (!ownsVerbalActivity(event, step)) return false;
+        if (!ownsVerbalActivity(event, step, observe)) return false;
       } else if (!original || event.start !== original.start || event.end !== original.end ||
           original.kind !== event.kind || original.daughters.length !== 1 ||
           !equalEventComplement(event.daughters[0], original.daughters[0])) return false;
@@ -4982,20 +4874,20 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       return member.end === end && stop > end;
     },
     admitsDaughters: Object.assign(admitsDaughters, { native: admitsDaughters }),
-    owns(root: HpsgSign): boolean {
-      if (patientActivities) return root.span.end === limit && ownsLocatedActivities(root.synsem);
+    owns(root: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+      if (patientActivities) return root.span.end === limit && ownsLocatedActivities(root.synsem, observe);
       if (ownsPartition(root)) return true;
       if (anatomicalDomain) return false;
       const course = root.synsem.cont.utterance;
       if (!course) return !!locatedActivities && root.type === "coordination-phrase" &&
-        ownsLocatedActivities(root.synsem);
+        ownsLocatedActivities(root.synsem, observe);
       // Timing fusion keeps the selected positions and their local links.
       // The whole recipient may be the only member, including after
       // a shared modifier. In a longer course only its first phase
       // can witness this coordination, never a later inherited copy.
       const head = course.members[0], next = course.links[0];
       if (locatedActivities && course.members.length === 1 && !course.links.length && !course.pending &&
-          ownsLocatedActivities(head.synsem)) return true;
+          ownsLocatedActivities(head.synsem, observe)) return true;
       // A verbal Activity inside its own choice branch cannot be
       // proved by a graph on the other administration. Retain the
       // very same lexical Activity and its selected procedure here.
@@ -5005,7 +4897,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (!locatedActivities || relation !== "alternative" || course.pending ||
             !oppositeBranches(head.choice, course.members[1]?.choice) ||
             !event || !action || selectedActionOrigin(action) !== members[0].owner ||
-            event.representation !== "instruction" || !ownsVerbalActivity(event, step)) return false;
+            event.representation !== "instruction" || !ownsVerbalActivity(event, step, observe)) return false;
       }
       const folded = closed && !width && !phases &&
         head?.daughters?.length === members.length && head.daughterLinks?.length === members.length - 1 &&

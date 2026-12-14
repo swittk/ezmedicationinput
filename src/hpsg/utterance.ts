@@ -1,6 +1,6 @@
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
+import { independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
@@ -24,7 +24,7 @@ import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, prnAt } from "./rules/prn-rules";
-import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
+import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
@@ -9729,31 +9729,48 @@ export interface ProcedureMemberRead {
 }
 const procedureMemberReads = new WeakMap<object, ProcedureMemberRead>();
 
+/** Quotient only the original three procedure prechecks. Exact Site and owner
+ * data remain on the current source tuple and the original native payload. */
+function normalizeProcedureMemberFields(fields: number): number {
+  if (!(fields & ProcedureMemberField.Method)) {
+    if (fields & ProcedureMemberField.Dose)
+      return fields & (ProcedureMemberField.Dose | ProcedureMemberField.Preparation);
+    if (!(fields & ProcedureMemberField.SiteOwner)) return 0;
+  }
+  return fields;
+}
+
+function procedureMemberFields(synsem: Pick<HpsgSynsem, "head" | "valence">): number {
+  const { head, valence } = synsem, method = head.method, dose = head.dose, site = valence.site;
+  let fields = 0;
+  if (dose) {
+    fields |= ProcedureMemberField.Dose;
+    if (dose.actionBinding?.preparation) fields |= ProcedureMemberField.Preparation;
+  } else if (head.schedule) fields |= ProcedureMemberField.Schedule;
+  // Schedule is observed only on an undosed member. Original member duration
+  // selection can introduce a Schedule only from a Dose; this read is stable.
+  if (method) {
+    fields |= ProcedureMemberField.Method;
+    if (method.applicationVerb) fields |= ProcedureMemberField.Application;
+    if (method.procedureHead) fields |= ProcedureMemberField.Procedure;
+  }
+  if (site) {
+    fields |= ProcedureMemberField.Site;
+    if (site.actionOwner) fields |= ProcedureMemberField.SiteOwner;
+    if (site.treatmentLocus) fields |= ProcedureMemberField.Treatment;
+    if (site.administrationOwner) fields |= ProcedureMemberField.AdministrationSite;
+  }
+  return normalizeProcedureMemberFields(fields);
+}
+
 export function procedureMemberRead(
   synsem: Pick<HpsgSynsem, "head" | "valence">,
   choice?: HpsgUtteranceMember["choice"]
 ): ProcedureMemberRead {
   let read = procedureMemberReads.get(synsem);
   if (!read) {
-    const { head, valence } = synsem, method = head.method, dose = head.dose, site = valence.site;
-    let fields = 0;
-    if (dose) {
-      fields |= ProcedureMemberField.Dose;
-      if (dose.actionBinding?.preparation) fields |= ProcedureMemberField.Preparation;
-    } else if (head.schedule) fields |= ProcedureMemberField.Schedule;
-    // Schedule is observed only on an undosed member. Original member duration
-    // selection can introduce a Schedule only from a Dose; this read is stable.
-    if (method) {
-      fields |= ProcedureMemberField.Method;
-      if (method.applicationVerb) fields |= ProcedureMemberField.Application;
-      if (method.procedureHead) fields |= ProcedureMemberField.Procedure;
-    }
-    if (site) {
-      fields |= ProcedureMemberField.Site;
-      if (site.actionOwner) fields |= ProcedureMemberField.SiteOwner;
-      if (site.treatmentLocus) fields |= ProcedureMemberField.Treatment;
-      if (site.administrationOwner) fields |= ProcedureMemberField.AdministrationSite;
-    }
+    const { head, valence } = synsem, method = head.method, dose = head.dose;
+    const fields = procedureMemberFields(synsem);
     let preposedClockStart: number | undefined;
     if (method?.sourceRange && dose?.actionBinding) for (const clock of valence.temporal?.clocks ?? []) {
       if (clock.sourceRange.end <= method.sourceRange.start &&
@@ -9767,14 +9784,14 @@ export function procedureMemberRead(
 }
 
 export function procedureTreatmentLeft(input: Pick<HpsgSynsem, "head" | "valence"> | ProcedureMemberRead): boolean {
-  const fields = ("head" in input ? procedureMemberRead(input) : input).fields;
+  const fields = "head" in input ? procedureMemberFields(input) : input.fields;
   return !(fields & (ProcedureMemberField.Dose | ProcedureMemberField.Schedule | ProcedureMemberField.AdministrationSite)) &&
     (fields & (ProcedureMemberField.Treatment | ProcedureMemberField.SiteOwner)) ===
       (ProcedureMemberField.Treatment | ProcedureMemberField.SiteOwner);
 }
 
 export function procedureTreatmentRight(input: Pick<HpsgSynsem, "head" | "valence"> | ProcedureMemberRead): boolean {
-  const fields = ("head" in input ? procedureMemberRead(input) : input).fields;
+  const fields = "head" in input ? procedureMemberFields(input) : input.fields;
   return !(fields & ProcedureMemberField.Site) && !!(fields & ProcedureMemberField.Application);
 }
 
@@ -10183,20 +10200,21 @@ export function procedureMemberMode(
   link: Pick<HpsgUtteranceLink, "kind" | "implicit" | "condition" | "sourceRange">,
   completeSource: boolean
 ): 0 | 1 | 2 {
-  const a = "synsem" in left ? procedureMemberRead(left.synsem, left.choice) : left;
-  const b = "synsem" in right ? procedureMemberRead(right.synsem, right.choice) : right;
-  const x = a.fields, y = b.fields;
+  const x = "synsem" in left ? procedureMemberFields(left.synsem) : left.fields;
+  const y = "synsem" in right ? procedureMemberFields(right.synsem) : right.fields;
   const dose = ProcedureMemberField.Dose, schedule = ProcedureMemberField.Schedule;
   const method = ProcedureMemberField.Method, procedure = ProcedureMemberField.Procedure;
   const owner = ProcedureMemberField.SiteOwner;
   const independent = completeSource && link.kind === "independent" && link.implicit && !link.condition &&
     (y & dose) && (x & owner) && (x & procedure);
   if (!independent && link.kind !== "sequence" && link.kind !== "coordination" ||
-      !equalStructuredValues(a.choice, b.choice)) return 0;
+      !equalStructuredValues(left.choice, right.choice)) return 0;
   // The greatest start of a Clock ending before the Method is the exact
   // existential observation for any original delimiter's right boundary.
-  if (link.implicit && (x & method) && b.preposedClockStart !== undefined &&
-      link.sourceRange.end <= b.preposedClockStart) return 0;
+  if (link.implicit && (x & method)) {
+    const start = "synsem" in right ? procedureMemberRead(right.synsem).preposedClockStart : right.preposedClockStart;
+    if (start !== undefined && link.sourceRange.end <= start) return 0;
+  }
   if (!((x & owner) && (y & ProcedureMemberField.Application) && !(x & (dose | schedule)) ||
       (x & method) && !(x & (dose | schedule)) && (y & ProcedureMemberField.Preparation) && !(y & method) ||
       (x & dose) && (y & procedure) && !(y & dose) ||
@@ -20493,10 +20511,24 @@ interface UtterancePendingScopedScalarsCurrent {
   readonly marker: UtteranceConjunctionCurrent;
 }
 
+/** A declared scalar without a Method has no selected Action or bound Dose.
+ * Its native constructors retain all Site, Clock and Scope values; these three
+ * procedure prechecks observe only whether the current scalar has a Dose. */
+interface UtteranceScalarSourceCurrent {
+  readonly stage: "scalar-source";
+  readonly source: ScalarUnificationConstraint | GuardedScalarConstraint;
+  readonly memberRead: ProcedureMemberRead;
+}
+
+interface UtteranceScopePredicateCurrent {
+  readonly stage: "scope-predicate";
+  readonly source: ScopePredicateConstraint;
+}
+
 export type UtteranceCurrent =
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceConjunctionCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
-  UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent;
+  UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent;
 
 interface UtteranceSourceQuery extends HpsgActiveConstraint {
   readonly stage: "independent-source";
@@ -20556,10 +20588,54 @@ interface UtterancePendingScopedScalarsQuery extends HpsgActiveConstraint {
   readonly marker: UtteranceConjunctionQuery;
 }
 
+interface UtteranceScalarSourceQuery extends HpsgActiveConstraint {
+  readonly stage: "scalar-source";
+  readonly source: ScalarUnificationConstraint | GuardedScalarConstraint;
+  readonly memberFields: number;
+}
+
+interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
+  readonly stage: "scope-predicate";
+  readonly source: ScopePredicateConstraint;
+}
+
 export type UtteranceCurrentConstraint =
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceConjunctionQuery | UtterancePendingScalarsQuery |
-  UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery;
+  UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery;
+
+function scalarProcedureSource(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+  const source = active as ScalarUnificationConstraint | GuardedScalarConstraint | undefined;
+  if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
+      !(source.traits & SIGN_TRAIT_BITS["administration-head"])) return source;
+}
+
+function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint): number {
+  return source.traits & SIGN_TRAIT_BITS.dose ? ProcedureMemberField.Dose : 0;
+}
+
+function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number): UtteranceScalarSourceQuery {
+  return { stage: "scalar-source", source, memberFields,
+    key: "utterance-current-scalar-source:" + source.key + ":" + memberFields };
+}
+
+function currentScalarSource(sign: HpsgSign): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
+  const source = scalarScopeConstraint(sign);
+  if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source };
+  if (!scalarProcedureSource(source)) return null;
+  return { stage: "scalar-source", source: source as ScalarUnificationConstraint | GuardedScalarConstraint,
+    memberRead: procedureMemberRead(sign.synsem) };
+}
+
+function scalarQueryInput(input: UtteranceCurrentConstraint): boolean {
+  return input.stage === "scalar-source" || input.stage === "scope-predicate" ||
+    input.stage === "conjunction-marker" || input.stage === "scalar-members" && !input.multiple;
+}
+
+function scalarCurrentInput(input: UtteranceCurrent): boolean {
+  return input.stage === "scalar-source" || input.stage === "scope-predicate" ||
+    input.stage === "conjunction-marker" || input.stage === "scalar-amount";
+}
 
 function independentSourceQuery(
   source: IndependentActionConstraint, ownerAtTail: boolean, memberFields: number
@@ -20683,9 +20759,9 @@ function pendingScalarsQuery(
     key: "utterance-current-pending-scalars:" + marker.key + ":" + Number(hasAmountSource), marker, hasAmountSource };
 }
 
-function scopedScalarsQuery(memberFields: number, ownerAtTail: boolean): UtteranceScopedScalarsQuery {
-  return { stage: "scoped-scalars", site: !!(memberFields & ProcedureMemberField.Site), ownerAtTail, memberFields,
-    key: "utterance-current-scoped-scalars:" + memberFields + ":" + Number(ownerAtTail) };
+function scopedScalarsQuery(memberFields: number, ownerAtTail: boolean, site: boolean): UtteranceScopedScalarsQuery {
+  return { stage: "scoped-scalars", site, ownerAtTail, memberFields,
+    key: "utterance-current-scoped-scalars:" + memberFields + ":" + Number(ownerAtTail) + ":" + Number(site) };
 }
 
 function pendingScopedScalarsQuery(
@@ -20762,9 +20838,12 @@ export function utteranceCurrentQuery(
       }
       if (scalarFields(sign) === ScalarField.Amount && administration(sign))
         return { stage: "scalar-amount", sign };
-      return currentSequenceMarker(sign) ?? currentImplicitThenMarker(sign) ?? currentConjunctionMarker(sign);
+      return currentSequenceMarker(sign) ?? currentImplicitThenMarker(sign) ?? currentConjunctionMarker(sign) ?? currentScalarSource(sign);
     },
     classify(current): UtteranceCurrentConstraint {
+      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields);
+      if (current.stage === "scope-predicate")
+        return { stage: "scope-predicate", source: current.source, key: "utterance-current-scope-predicate:" + current.source.key };
       if (current.stage === "scalar-amount" || current.stage === "scalar-members")
         // A scalar group enters native extension, whereas a single Amount
         // has no Utterance body. Keep that actual future read in I. Exact
@@ -20780,7 +20859,7 @@ export function utteranceCurrentQuery(
           key: "utterance-current-marked:" + current.source.key + ":" + Number(current.owner.ownerAtTail) +
             ":" + Number(current.eventsInherited) + ":" + current.memberRead.fields };
       if (current.stage === "scoped-scalars")
-        return scopedScalarsQuery(current.memberRead.fields, current.owner.ownerAtTail);
+        return scopedScalarsQuery(current.memberRead.fields, current.owner.ownerAtTail, !!current.owner.site);
       if (current.stage === "pending-scoped-scalars")
         return pendingScopedScalarsQuery(this.classify(current.body) as UtteranceScopedScalarsQuery,
           this.classify(current.marker) as UtteranceConjunctionQuery);
@@ -20820,9 +20899,9 @@ export function utteranceCurrentQuery(
             // Native local scope closes the leading Then with the last
             // scalar's real Dose endpoint. Only that member is refined.
             if (left.stage === "scalar-members" && left.multiple && left.hasAmountSource)
-              return scopedScalarsQuery(right.memberFields | ProcedureMemberField.Dose, right.ownerAtTail);
+              return scopedScalarsQuery(normalizeProcedureMemberFields(right.memberFields | ProcedureMemberField.Dose), right.ownerAtTail, right.source.site);
             if (left.stage === "pending-scalars" && left.hasAmountSource)
-              return pendingScopedScalarsQuery(scopedScalarsQuery(right.memberFields | ProcedureMemberField.Dose, right.ownerAtTail), left.marker);
+              return pendingScopedScalarsQuery(scopedScalarsQuery(normalizeProcedureMemberFields(right.memberFields | ProcedureMemberField.Dose), right.ownerAtTail, right.source.site), left.marker);
           }
           if (left.stage === "conjunction-marker" && right.stage === "scoped-scalars")
             return pendingScopedScalarsQuery(right, left);
@@ -20835,6 +20914,11 @@ export function utteranceCurrentQuery(
         return null;
       }
       if (producer !== independentActions) return null;
+      const scalar = scalarProcedureSource(active);
+      if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
+        // The bound original scalar/scope equation owns this edge. Reading
+        // its resulting Dose presence does not execute that producer again.
+        return scalarSourceQuery(scalar, scalarProcedureFields(scalar));
       if (left.stage === "implicit-then-marker" && right.stage === "independent-source") {
         const source = leadingImplicitActionConstraint(right.source);
         if (!source) return null;
@@ -20871,11 +20955,11 @@ export function utteranceCurrentQuery(
           if (right.stage === "marked-source" && acceptsScalarScope(right.source, right.eventsInherited)) {
             if (left.stage === "scalar-members" && left.hasAmountSource)
               return { stage: "scoped-scalars", owner: right.owner,
-                memberRead: { fields: right.memberRead.fields | ProcedureMemberField.Dose } };
+                memberRead: { fields: normalizeProcedureMemberFields(right.memberRead.fields | ProcedureMemberField.Dose) } };
             if (left.stage === "pending-scalars" && left.hasAmountSource)
               return { stage: "pending-scoped-scalars", marker: left.marker,
                 body: { stage: "scoped-scalars", owner: right.owner,
-                  memberRead: { fields: right.memberRead.fields | ProcedureMemberField.Dose } } };
+                  memberRead: { fields: normalizeProcedureMemberFields(right.memberRead.fields | ProcedureMemberField.Dose) } } };
           }
           if (left.stage === "conjunction-marker" && right.stage === "scoped-scalars")
             return { stage: "pending-scoped-scalars", marker: left, body: right };
@@ -20884,6 +20968,9 @@ export function utteranceCurrentQuery(
         }
         return null;
       }
+      const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
+      if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
+        return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar) } };
       if (producer === independentActions && left.stage === "implicit-then-marker" && right.stage === "independent-source") {
         const source = leadingImplicitActionConstraint(right.source);
         return source ? { stage: "marked-source", source, owner: right.owner, memberRead: right.memberRead,

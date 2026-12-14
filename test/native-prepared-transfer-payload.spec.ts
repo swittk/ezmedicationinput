@@ -36,6 +36,10 @@ function registeredFactory(context: HpsgClauseContext) {
     daughterAlternatives(UNIFY_ADJACENT.daughterKeys!)];
   const factory = production.nativePayload!(context, UNIFY_ADJACENT.daughterPorts(context), relations);
   type Source = Parameters<typeof factory.materialize>[0];
+  function scalarContinuation(source: Source): source is NativeScalarUnificationSource {
+    return "kind" in source && source.kind === "scalar-unification" &&
+      source.producing.kind === "scalar-unification";
+  }
   function receiving(source: Source, original: HpsgSign) {
     for (let index = 0; index < relations.length; index++) {
       const relation = relations[index];
@@ -58,7 +62,7 @@ function registeredFactory(context: HpsgClauseContext) {
       }
     }
   }
-  function join(left: Source, right: Source, original: HpsgSign) {
+  function join(left: Source, right: Source, original: HpsgSign): NativeScalarUnificationSource {
     const leftI = required(left.producing, "left producing constraint");
     const rightI = required(right.producing, "right producing constraint");
     expect(production.daughterRoles!(leftI).left & production.daughterRoles!(rightI).right).not.toBe(0);
@@ -66,7 +70,7 @@ function registeredFactory(context: HpsgClauseContext) {
       left.span.start, right.span.start, right.span.end), "registered continuation equation");
     const result = required(factory.compose(state, left, right, left.span.start, right.span.start, right.span.end),
       "registered continuation factory");
-    if (!("kind" in result) || result.kind !== "scalar-unification")
+    if (!scalarContinuation(result))
       throw new Error("Original factory selected a different continuation operation");
     expect(result.producing).toBe(state);
     expect(state).toEqual(scalarUnificationConstraint(original));

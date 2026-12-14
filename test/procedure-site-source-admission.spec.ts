@@ -1,9 +1,10 @@
+import { sourceHasAction } from "../src/hpsg/action-binding";
 import { expect, it } from "vitest";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import { independentActionPayload, incompatibleProcedureSites, type IndependentActionSource } from "../src/hpsg/unification";
 import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
-import { sourceHasAction } from "../src/hpsg/clinical-daughter-domains";
+
 import { JoinedVector } from "../src/hpsg/source-history";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { tokenize } from "../src/parser";

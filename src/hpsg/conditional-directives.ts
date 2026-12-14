@@ -3,10 +3,10 @@ import { orderedRightOperands } from "./selected-operands";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { selectedConditionPredicateSign, type NativeUnificationSource } from "./unification";
 import { nativeSourceMeaning } from "./source-history";
-import { sourceEventMatches } from "./clinical-daughter-domains";
+
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type MedicationCondition } from "../types";
-import { ownsProcedureIndication, selectedActionOrigin } from "./action-binding";
+import { ownsProcedureIndication, selectedActionOrigin, sourceEventMatches } from "./action-binding";
 import type { EventRelation, HpsgEventSelection } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgClosedInstructionCondition, HpsgConditionFeature, HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";

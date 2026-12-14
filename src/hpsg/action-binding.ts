@@ -21,10 +21,122 @@ import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
-import type { HpsgUnificationContext } from "./unification";
+import type { HpsgUnificationContext, IndependentActionSource, NativeUnificationSource } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
-import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector } from "./source-history";
+import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, foldPhaseRow } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
+
+/** An immutable numeric lookup row. Branches retain actual values; growing
+ * one source copies only its search paths, never the earlier Event prefix. */
+interface SourceKeyBranch<T> {
+  readonly lower?: SourceKeyBranch<T>;
+  readonly upper?: SourceKeyBranch<T>;
+  readonly value?: T;
+}
+interface SourceKeyIndex<T> { readonly size: number; readonly root: SourceKeyBranch<T> }
+function sourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number): T | undefined {
+  if (!index || key < 0 || key >= index.size) return;
+  let node: SourceKeyBranch<T> | undefined = index.root;
+  let low = 0, width = index.size;
+  while (node && width > 1) {
+    width /= 2;
+    if (key < low + width) node = node.lower;
+    else { low += width; node = node.upper; }
+  }
+  return node?.value;
+}
+function withSourceValue<T>(index: SourceKeyIndex<T> | undefined, key: number, value: T): SourceKeyIndex<T> {
+  let size = index?.size ?? 1, root = index?.root;
+  while (key >= size) { root = { lower: root }; size *= 2; }
+  const path: { node: SourceKeyBranch<T> | undefined; lower: boolean }[] = [];
+  let node = root, low = 0, width = size;
+  while (width > 1) {
+    width /= 2;
+    const lower = key < low + width;
+    path.push({ node, lower });
+    if (lower) node = node?.lower;
+    else { low += width; node = node?.upper; }
+  }
+  let result: SourceKeyBranch<T> = { value };
+  for (let i = path.length - 1; i >= 0; i--) {
+    const prior = path[i];
+    result = prior.lower ? { lower: result, upper: prior.node?.upper } :
+      { lower: prior.node?.lower, upper: result };
+  }
+  return { size, root: result };
+}
+interface SourceEventBucket {
+  readonly event: HpsgEventSelection;
+  readonly previous?: SourceEventBucket;
+}
+interface SourceEventRow {
+  readonly extents: SourceKeyIndex<SourceKeyIndex<SourceEventBucket>>;
+  readonly owners: SourceKeyIndex<SourceEventBucket>;
+}
+// One fixed observational namespace for the original immutable Event vector.
+// In this constructor events[i].owner is exactly actions[i]; no origin or
+// source identity registry is needed. Numeric keys only locate candidates.
+const sourceEventRows = new WeakMap<object, SourceEventRow>();
+function sourceEventRow(source: IndependentActionSource): SourceEventRow | undefined {
+  return foldPhaseRow(source.events, sourceEventRows, (prior, event) => {
+    const start = event.start, end = event.end, origin = selectedActionOrigin(event.owner!);
+    const ends = sourceValue(prior?.extents, start);
+    return {
+      extents: withSourceValue(prior?.extents, start,
+        withSourceValue(ends, end, { event, previous: sourceValue(ends, end) })),
+      owners: withSourceValue(prior?.owners, origin.span.start,
+        { event, previous: sourceValue(prior?.owners, origin.span.start) })
+    };
+  });
+}
+function someSourceEvents(bucket: SourceEventBucket | undefined, accepts: (event: HpsgEventSelection) => unknown): boolean {
+  if (!bucket) return false;
+  if (!bucket.previous) return !!accepts(bucket.event);
+  // Equal numeric keys remain distinct actual Events in their original order.
+  const pending: SourceEventBucket[] = [];
+  for (let item: SourceEventBucket | undefined = bucket; item; item = item.previous) pending.push(item);
+  while (pending.length) if (accepts(pending.pop()!.event)) return true;
+  return false;
+}
+
+/** Exact original Event-extent query on the constructed independent source.
+ * Native wrappers still observe their complete original Sign. */
+export function sourceEventMatches(source: NativeUnificationSource, start: number, end: number,
+  accepts?: (event: HpsgEventSelection) => unknown): boolean {
+  const matches = (event: HpsgEventSelection) => event.start === start && event.end === end &&
+    (!accepts || accepts(event));
+  if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
+  if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
+  const row = sourceEventRow(source);
+  return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
+}
+
+/** The original Event row retains current Action identity separately from
+ * its lexical origin. A predecessor with the same origin is not membership. */
+export function sourceHasAction(source: IndependentActionSource, frame: AdviceFrame): boolean {
+  if (source.nativeSign) {
+    const actions = source.nativeSign.synsem.valence.instructionActions;
+    return !!actions && selectedActionOccurrences(actions).current(frame) === frame;
+  }
+  const row = sourceEventRow(source);
+  return someSourceEvents(sourceValue(row?.owners, selectedActionOrigin(frame).span.start),
+    event => event.owner === frame);
+}
+
+/** The V9 source pairs every current Action with its one actual owned Event.
+ * Numeric origin bounds narrow lookup; exact original identity decides it. */
+export function sourceHasActionOrigin(source: NativeUnificationSource, owner: AdviceFrame | undefined): boolean {
+  if (!owner) return false;
+  if (source.nativeSign)
+    return !!source.nativeSign.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
+  if ("semantic" in source)
+    return !!source.semantic.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
+  const row = sourceEventRow(source);
+  return someSourceEvents(sourceValue(row?.owners, owner.span.start),
+    event => selectedActionOrigin(event.owner!) === owner);
+}
+
+
 
 /** A registered verbal alias and its own direct Site form an independent
  * command after coordination. Consult only the selected lexical noun, either

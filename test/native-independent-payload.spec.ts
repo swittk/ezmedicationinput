@@ -23,10 +23,10 @@ import { nativeUnificationContext } from "../src/hpsg/native-unification-context
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
 import { UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { independentActionConstraint, markedIndependentActionConstraint, preparedTransferConstraint, preparedConjunctionConstraint } from "../src/hpsg/guarded-directive-domains";
-import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences, selectedActionOrigin } from "../src/hpsg/action-binding";
+import { selectedEventBindingClosed, inheritedActionEvent, selectedActionOccurrences, selectedActionOrigin, sourceHasActionOrigin } from "../src/hpsg/action-binding";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import { signedMemberFactors, type SignedArgumentSpan } from "../src/hpsg/signed-member-factors";
-import { clinicalDaughterDomains, coordinatedDaughterDomains, realizesClinicalDaughter, sourceHasActionOrigin, type ClinicalMemberInput } from "../src/hpsg/clinical-daughter-domains";
+import { clinicalDaughterDomains, coordinatedDaughterDomains, realizesClinicalDaughter, type ClinicalMemberInput } from "../src/hpsg/clinical-daughter-domains";
 import type { HpsgEventSelection } from "../src/hpsg/event-constituents";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import type { HpsgActiveConstraint, HpsgSign, HpsgMotherAcceptance } from "../src/hpsg/signature";
@@ -836,63 +836,168 @@ it("retains real clinical slot ownership through the native daughter callback", 
   expect(native(otherSource, fixture.amount)).toBe(false);
 });
 
-it("keeps original coordinated clinical witnesses and native source cuts in the daughter callback", () => {
-  const fixture = nativeIndependentOwnerReadings(), alternate = nativeIndependentOwnerReadings();
+// A registered Activity Time supplies the patient-complement identity arm.
+// A provisional nonfinite Activity instead needs a final administration;
+// both inventories below come only from the original lexical/native rules.
+function nativeCoordinatedClinicalDomainFixture(opaque: boolean) {
+  const source = opaque ? "rinse the skin before rinsing and apply to wound after bathing" :
+    "rinse the skin before bathing and rinse the wound after bathing";
+  const tokens = tokenize(source);
+  const context: HpsgClauseContext = {
+    state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source), options: { locale: "en" },
+    limit: tokens.length, dateSpans: [], clinicalCache: {},
+    deps: nativeUnificationContext({
+      sourceText: (start: number, end: number) => source.slice(start, end), sourceTokens: tokens
+    } as HpsgClauseContext["deps"])
+  };
+  prepareInstructionCandidates(context);
+  context.clinicalCache.eventDaughters = { words: [] };
+  const eventRule = eventConstituentLexicalRule(), actionRule = proceduralActionLexicalRule();
   const starts: { sign: HpsgSign }[][] = [];
-  const methods = fixture.bodies.map(body => required(methodLexicalRule().match(fixture.context, body.word.span.start)
-    .find(sign => sign.span.end === body.word.span.end && sign.synsem.head.method?.headClass === "administration" &&
-      sign.synsem.valence.instructionActions?.length === 1), "actual coordinated Method"));
-  for (let i = 0; i < fixture.bodies.length; i++) {
-    for (const sign of [methods[i], fixture.bodies[i].articleSite, fixture.bodies[i].event])
-      (starts[sign.span.start] ??= []).push({ sign });
-  }
-  for (const sign of fixture.connectors) (starts[sign.span.start] ??= []).push({ sign });
-  const domain = required(coordinatedDaughterDomains(fixture.context, starts, UNIFY_ADJACENT),
-    "actual coordinated clinical daughter domain");
-  const native = required(domain.admitsDaughters.native, "coordinated native daughter callback");
-
-  for (let i = 0; i < fixture.bodies.length; i++) {
-    const body = fixture.bodies[i];
-    const located = required(UNIFY_ADJACENT.combine(fixture.context, methods[i], body.articleSite),
-      "original located Method");
-    expect(located.span.end).toBe(body.event.span.start);
-    expect(domain.admitsDaughters(located, body.event)).toBe(true);
-    expect(native(located, body.event)).toBe(true);
-
-    // Reconstructing the same text through real lexical/native rules produces
-    // another original Event witness. The selected lexical occurrence matters.
-    const other = alternate.bodies[i].event;
-    expect(other.span).toStrictEqual(body.event.span);
-    expect(other).not.toBe(body.event);
-    expect(domain.admitsDaughters(located, other)).toBe(false);
-    expect(native(located, other)).toBe(false);
-  }
-
-  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
-  for (const arm of fixture.arms) {
-    let source = required(factory.native(arm.steps[0].left), "first real native domain source");
-    for (const step of arm.steps) {
-      const right = required(factory.native(step.right), "real marked native domain source");
-      // These ordinary mothers exist independently before D publication.
-      expect(nativeSourceIdentity(step.left)).toBe(step.left);
-      const expected = domain.admitsDaughters(step.left, step.right);
-      expect(expected).toBe(true);
-      expect(native(source, step.right)).toBe(expected);
-      expect(native(step.left, right)).toBe(expected);
-      expect(native(source, right)).toBe(expected);
-      const markerExpected = domain.admitsDaughters(step.marker, step.body);
-      expect(markerExpected).toBe(true);
-      expect(native(step.marker, step.body)).toBe(markerExpected);
-      const markerI = required(preparedConjunctionConstraint(step.marker), "actual conjunction source interface");
-      const marker = nativeMarkerSource(step.marker, markerI);
-      expect(marker.nativeSign).toBe(step.marker);
-      expect(nativeSourceIdentity(marker)).toBe(step.marker);
-      expect("actions" in marker).toBe(false);
-      expect(native(marker, step.body)).toBe(markerExpected);
-      expect(native(marker, required(factory.native(step.body), "actual marker's Action source"))).toBe(markerExpected);
-      source = composeFactorSource(fixture.context, factory, source, step.right);
-      expectFactorSourceUnforced(source);
+  const members: {
+    method: HpsgSign; site: HpsgSign; time: HpsgSign; located: HpsgSign;
+    event: HpsgSign; body: HpsgSign; bare: HpsgSign; candidate?: HpsgSign;
+  }[] = [];
+  const push = (sign: HpsgSign) => (starts[sign.span.start] ??= []).push({ sign });
+  const positions: number[] = [];
+  for (let i = 0; i < tokens.length; i++)
+    if (tokens[i].original === "rinse" || tokens[i].original === "apply") positions.push(i);
+  for (const at of positions) {
+    const open = opaque && tokens[at].original === "rinse";
+    const method = required(methodLexicalRule().match(context, at).find(sign =>
+      sign.span.end === at + 1 && sign.synsem.head.method?.headClass === "administration"), "actual coordinated Method");
+    const siteNoun = required(bareSiteLexicalRule().match(context, at + 2)
+      .find(sign => sign.span.end === at + 3), "actual coordinated Site noun");
+    let site: HpsgSign | undefined;
+    if (tokens[at + 1].original === "to") site = siteLexicalRule().match(context, at + 1)
+      .find(sign => sign.span.end === at + 3 && !!sign.synsem.valence.site);
+    else for (const article of eventRule.match(context, at + 1)) {
+      const actual = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, article, siteNoun);
+      if (actual?.synsem.valence.site) { site = actual; break; }
     }
+    const actualSite = required(site, "actual coordinated Site");
+    const head = required(eventRule.match(context, at + 3).find(sign =>
+      sign.synsem.cont.eventSyntax?.kind === "head"), "actual coordinated Event head");
+    let time: HpsgSign | undefined;
+    for (const nominal of eventRule.match(context, at + 4)) {
+      if (nominal.span.end !== at + 5) continue;
+      const syntax = nominal.synsem.cont.eventSyntax;
+      if (syntax?.kind !== "nominal" || syntax.nominal.kind !== (open ? "opaque" : "activity")) continue;
+      const actual = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
+      if (actual && (open ? !actual.synsem.cont.eventSelections : !!actual.synsem.head.schedule)) {
+        time = actual; break;
+      }
+    }
+    const actualTime = required(time, "actual coordinated Time or provisional Activity");
+    const located = required(UNIFY_ADJACENT.combine(context, method, actualSite), "original located Method");
+    const candidate = open ? required(actionRule.match(context, at + 4).find(sign =>
+      sign.span.end === at + 5 && !!sign.synsem.valence.instructionDirectives?.[0]?.activityForm),
+    "original nonfinite Activity") : undefined;
+    const event = open
+      ? required(EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, candidate!), "original selected Activity Event")
+      : actualTime;
+    const bare = actionRule.match(context, at).find(sign => sign.span.end === at + 3) ?? located;
+    const actualBody = required(UNIFY_ADJACENT.combine(context, bare, event), "original coordinated body");
+    push(method); push(actualSite);
+    if (open) { push(head); push(candidate!); }
+    push(actualTime);
+    members.push({ method, site: actualSite, time: actualTime, located, candidate, event, body: actualBody, bare });
+  }
+  const connector = required(connectorLexicalRule().match(context, 5)
+    .find(sign => sign.synsem.cont.coordinationMarker?.coordination === "conjunction"), "actual clinical AND");
+  push(connector);
+  const domain = required(coordinatedDaughterDomains(context, starts, UNIFY_ADJACENT),
+    "actual coordinated clinical daughter domain");
+  return { context, starts, members, connector, domain };
+}
+
+it("keeps the original selected Event identity in a real coordinated clinical domain", () => {
+  const fixture = nativeCoordinatedClinicalDomainFixture(false);
+  const alternate = nativeCoordinatedClinicalDomainFixture(false);
+  const domain = fixture.domain, native = required(domain.admitsDaughters.native, "coordinated native daughter callback");
+  expect(fixture.members).toHaveLength(2);
+  for (let i = 0; i < fixture.members.length; i++) {
+    const member = fixture.members[i], other = alternate.members[i].event;
+    expect(member.time.synsem.head.schedule?.activityTiming).toHaveLength(1);
+    expect(member.method.synsem.valence.instructionActions?.[0].args).toHaveLength(2);
+    expect(member.located.span.end).toBe(member.event.span.start);
+    expect(domain.admitsDaughters(member.located, member.event)).toBe(true);
+    expect(native(member.located, member.event)).toBe(true);
+    expect(other.span).toStrictEqual(member.event.span);
+    expect(other).not.toBe(member.event);
+    expect(domain.admitsDaughters(member.located, other)).toBe(false);
+    expect(native(member.located, other)).toBe(false);
+
+    const producing = required(preparedTransferConstraint(member.method), "actual recipient Method interface");
+    if (producing.stage !== "recipient") throw new TypeError("Expected the original recipient Method");
+    const recipient = nativePreparedTransferSource(member.method, producing, producing.stage);
+    expect(recipient.nativeSign).toBe(member.method);
+    expect(recipient.semantic).toBe(member.method.synsem);
+    expect(nativeSourceIdentity(recipient)).toBe(member.method);
+    expect(domain.admitsDaughters(member.method, member.site)).toBe(true);
+    expect(native(recipient, member.site)).toBe(true);
+  }
+});
+
+it("keeps eligible native source and marker cuts in the original procedural recipient domain", () => {
+  const fixture = nativeCoordinatedClinicalDomainFixture(true);
+  const alternate = nativeCoordinatedClinicalDomainFixture(true);
+  const domain = fixture.domain, native = required(domain.admitsDaughters.native, "coordinated native daughter callback");
+  const first = fixture.members[0], last = fixture.members[1];
+  expect(first.candidate?.synsem.valence.instructionDirectives?.[0]?.activityForm).toBe("nonfinite");
+  expect(first.time.synsem.cont.eventSelections).toBeUndefined();
+  expect(last.method.synsem.head.method?.procedureHead).toBeUndefined();
+  expect(last.time.synsem.head.schedule?.activityTiming).toHaveLength(1);
+
+  // This original admission arm permits the separate Event attachment.
+  // Its exact completed Activity witness is checked when the whole body joins.
+  for (let i = 0; i < fixture.members.length; i++) {
+    const member = fixture.members[i], other = alternate.members[i].event;
+    expect(other).not.toBe(member.event);
+    expect(domain.admitsDaughters(member.located, member.event)).toBe(true);
+    expect(native(member.located, member.event)).toBe(true);
+    expect(domain.admitsDaughters(member.located, other)).toBe(true);
+    expect(native(member.located, other)).toBe(true);
+  }
+
+  const right = required(UNIFY_ADJACENT.combine(fixture.context, fixture.connector, last.body),
+    "original marked administration");
+  const factory = independentActionPayload(fixture.context.deps, independentActionConstraint);
+  const left = required(factory.native(first.body), "actual eligible native Activity body");
+  expect(left.nativeSign).toBe(first.body);
+  expect(nativeSourceIdentity(left)).toBe(first.body);
+  // The final scheduled administration is kept as its actual ordinary daughter.
+  // It is outside this producing family's declared source domain.
+  expect(independentActionConstraint(last.body)).toBeUndefined();
+  const publication = left.sign;
+  const columns = slots.map(slot => left[slot]);
+  for (const column of columns) if (column instanceof JoinedVector) expect(column.values).toBeUndefined();
+  expect(domain.admitsDaughters(first.body, right)).toBe(true);
+  expect(native(left, right)).toBe(true);
+
+  const changed = required(UNIFY_ADJACENT.combine(fixture.context, first.bare, alternate.members[0].event),
+    "original body containing the other actual Event");
+  expect(changed.span).toStrictEqual(first.body.span);
+  expect(domain.admitsDaughters(changed, right)).toBe(false);
+  expect(native(changed, right)).toBe(false);
+
+  const markerI = required(preparedConjunctionConstraint(fixture.connector), "actual conjunction source interface");
+  const marker = nativeMarkerSource(fixture.connector, markerI);
+  expect(marker.nativeSign).toBe(fixture.connector);
+  expect(nativeSourceIdentity(marker)).toBe(fixture.connector);
+  expect("actions" in marker).toBe(false);
+  expect(domain.admitsDaughters(first.body, fixture.connector)).toBe(true);
+  expect(native(left, fixture.connector)).toBe(true);
+  expect(native(first.body, marker)).toBe(true);
+  expect(native(left, marker)).toBe(true);
+  const markerExpected = domain.admitsDaughters(fixture.connector, last.body);
+  expect(native(marker, last.body)).toBe(markerExpected);
+
+  expect(left.sign).toBe(publication);
+  for (let i = 0; i < slots.length; i++) {
+    expect(left[slots[i]]).toBe(columns[i]);
+    const column = columns[i];
+    if (column instanceof JoinedVector) expect(column.values).toBeUndefined();
   }
 });
 
