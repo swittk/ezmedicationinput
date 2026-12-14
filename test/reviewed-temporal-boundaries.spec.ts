@@ -5940,3 +5940,79 @@ describe("C37 ordinary clinical ownership", () => {
       .toMatchObject({ value: 1, unit: "mL" });
   });
 });
+
+import { bodySiteWordingIncludesTarget as c37CountedWording } from "../src/body-site-target";
+
+describe("C37 counted anatomical wording", () => {
+  const sct = "http://snomed.info/sct";
+  it.each([
+    ["731075006", ["soles", "both soles", "sole of feet", "soles of feet"]],
+    ["362804005", ["heels", "both heels"]],
+    ["181178004", ["both ear canals", "each ear canal", "both external auditory canals", "each external auditory canal"]],
+    ["40638003", ["both eyes", "each eye", "ตาทั้งสองข้าง", "ตา ๒ ข้าง"]],
+    ["34338003", ["both ears", "หูทั้งสองข้าง"]],
+    ["244506005", ["both nostrils", "รูจมูกข้างละ"]]
+  ] as const)("keeps the authored paired aliases for %s", (code, aliases) => {
+    for (const alias of aliases) {
+      expect(c37CountedWording(alias, { system: sct, code }, undefined, 2)).toBe(true);
+      expect(c37CountedWording("Apply to " + alias + " avoiding broken skin",
+        { system: sct, code }, undefined, 2)).toBe(true);
+      expect(c37CountedWording(alias, { system: sct, code }, undefined, 3)).toBe(false);
+    }
+  });
+
+  it("requires both the typed anatomical identity and an authored paired target", () => {
+    expect(c37CountedWording("both soles", { system: sct, code: "362804005" }, undefined, 2)).toBe(false);
+    expect(c37CountedWording("sole of foot", { system: sct, code: "731075006" },
+      { system: sct, code: "731075006" }, 2)).toBe(false);
+    expect(c37CountedWording("right eye", { system: sct, code: "1290032005" }, undefined, 2)).toBe(false);
+    expect(c37CountedWording("left eye", { system: sct, code: "1290031003" }, undefined, 2)).toBe(false);
+    expect(c37CountedWording("both soles", { system: "urn:clinic:sites", code: "731075006" },
+      undefined, 2)).toBe(false);
+  });
+
+  it("keeps the uncounted coded-label and supplied-coding paths", () => {
+    expect(c37CountedWording("right eye", { system: sct, code: "1290032005" })).toBe(true);
+    expect(c37CountedWording("sole of foot", { system: sct, code: "731075006" })).toBe(true);
+    expect(c37CountedWording("the selected site", { system: sct, code: "731075006" },
+      { system: sct, code: "731075006" })).toBe(true);
+  });
+
+  it("preserves each eye's independent taper across native and fresh wire views", () => {
+    const parsed = parseSig("1 drop OD q2h x7d then qid; 1 drop OS qid x1mo then bid", { locale: "en" });
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(3);
+      expect(course.stages.map(stage => stage.administrations.map(member =>
+        member.target?.coding?.[0].code))).toEqual([
+        ["1290032005", "1290031003"], ["1290032005", "1290031003"], ["1290032005", "1290031003"]
+      ]);
+      expect(course.stages.map(stage => stage.administrations.map(member => {
+        const r = member.schedule?.recurrence;
+        return [r?.frequency, r?.period, r?.periodUnit];
+      }))).toEqual([
+        [[undefined, 2, "h"], [4, 1, "d"]],
+        [[4, 1, "d"], [4, 1, "d"]],
+        [[4, 1, "d"], [2, 1, "d"]]
+      ]);
+      for (const stage of course.stages) for (const member of stage.administrations) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+        expect(member.targetCount).toBeUndefined();
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/right eye/i); expect(en).toMatch(/left eye/i);
+      expect(th).toContain("ตาขวา"); expect(th).toContain("ตาซ้าย");
+      const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+        timeZone: "UTC", frequencyDefaults: { byFrequency: {
+          "freq:2/d": ["08:00", "20:00"], "freq:4/d": ["08:00", "12:00", "16:00", "20:00"]
+        } } };
+      expect(nextDueDoses(input, { ...options, limit: 4 })).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-01T02:00:00+00:00",
+        "2027-01-01T04:00:00+00:00", "2027-01-01T06:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...options, dosage: input,
+        durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 112, unit: "drop" });
+    }
+  });
+});

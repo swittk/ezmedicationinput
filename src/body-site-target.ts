@@ -6,7 +6,7 @@ import { hasCustomSiteCoordination } from "./advice-locale-adapter";
 import { hasCustomSiteWording, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
-import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, DEFAULT_BODY_SITE_SNOMED_SOURCE, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -516,6 +516,21 @@ export function bodySiteWordingIncludesTarget(
   const targetIdentity = bodySiteSelectionIdentity({ coding });
   if (!targetCount && wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
   const wording = " " + normalizeBodySiteKey(text) + " ";
+  if (targetCount) {
+    // A counted target can only be licensed by a declaration with that count.
+    // Resolve each name through the dictionary to retain duplicate-name precedence.
+    for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
+      const definition = source.definition;
+      if (definition.administrationTargetCount !== targetCount || !definition.coding ||
+          !codingCoversWordingTarget(definition.coding, coding.code, targetIdentity)) continue;
+      for (const name of source.names) {
+        const alias = normalizeBodySiteKey(name);
+        if (alias && DEFAULT_BODY_SITE_SNOMED[alias] === definition &&
+            wording.includes(" " + alias + " ")) return true;
+      }
+    }
+    return false;
+  }
   const codedText = !targetCount && getBodySiteText(coding);
   if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;
   for (const alias in DEFAULT_BODY_SITE_SNOMED) {
