@@ -1251,6 +1251,31 @@ describe('HPSG coordination cadence scope', () => {
     expect(local.items[1].meta.canonical.clauses[0].schedule).toMatchObject({
       frequency: 2, duration: 3, durationUnit: 'd'
     });
+
+    const mixed = parsePublicSig(
+      'Take 1 tablet 30 minutes before breakfast and at 20:00 for 7 days.'
+    );
+    const query = { orderedAt: '2027-01-01T00:00:00Z', from: '2027-01-01T00:00:00Z',
+      timeZone: 'UTC', eventClock: { CM: '08:00' }, limit: 20 };
+    const expected: string[] = [];
+    for (let day = 1; day <= 7; day++) {
+      expected.push('2027-01-0' + day + 'T07:30:00+00:00');
+      expected.push('2027-01-0' + day + 'T20:00:00+00:00');
+    }
+    for (const input of [mixed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(mixed.fhir, mixed.course))),
+      JSON.parse(JSON.stringify(mixed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members.map(member => member.schedule?.recurrence?.courseLength?.value))
+        .toEqual([7, 7]);
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        anchors: [EventTiming['Before Breakfast']], offset: 30
+      });
+      expect(members[1].schedule?.recurrence?.clocks).toEqual(['20:00:00']);
+      expect(nextDueDoses(input, query)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 14, durationUnit: 'd' }))
+        .toMatchObject({ totalUnits: 14, unit: 'tab' });
+    }
   });
 
   it.each([
