@@ -3720,9 +3720,16 @@ function conditionGuardCoverage(
           (/[^\s,]/u.test(gap) && coordinationConnectorKind(gap) !==
             (condition.operator === "any" ? "disjunction" : "conjunction")) ||
           !selectedConditionCoversBody(child, body.slice(start, stop), locale)) { complete = false; break; }
-      // A selected closing aspect can be shared by prior bare nominals.
-      if (child.aspect && !conditionBodyHasAspect(body.slice(start, stop), child.aspect, locale) &&
-          !conditionBodyHasAspect(body, child.aspect, locale)) aspects = false;
+      if (child.aspect && !conditionBodyHasAspect(body.slice(start, stop), child.aspect, locale)) {
+        // Only a closing aspect on the selected final operand can be shared.
+        // A prefix on an earlier operand cannot cover the later findings.
+        const last = condition.operands[condition.operands.length - 1];
+        const unqualified = conditionPredicateBody(child, body, locale);
+        const closing = !("operator" in last) && last.aspect === child.aspect &&
+          last.span?.end === span.end && unqualified !== body && body.startsWith(unqualified) &&
+          conditionBodyHasAspect(body.slice(last.span.start - span.start), child.aspect, locale);
+        if (!closing) aspects = false;
+      }
       end = stop;
     }
     if (complete && end === body.length) return { wording: true, aspects };
@@ -3877,21 +3884,26 @@ function localizeConditionRelationText(
     const extra = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
     const retained = extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text;
     const condition = relation.condition;
-    if (selectedInlineBody === undefined && condition && !("operator" in condition) &&
-        condition.aspect) {
+    if (condition && !("operator" in condition) && condition.aspect) {
+      const bodyLocale = selectedInlineBody !== undefined || translated ? targetLocale : sourceLocale;
+      if (selectedInlineBody !== undefined && timing && sourceOwnsTiming)
+        selectedConditionTimeWording(text, timing, bodyLocale, true, suffix);
       const spanStart = sourceOwnsTiming && timing?.span && relation.span &&
         timing.span.end === relation.span.end && relation.span.end - relation.span.start === text.length
         ? timing.span.start - relation.span.start : undefined;
       const prefix = text.slice(0, suffix?.start ?? spanStart).trim();
       const body = conditionRelationBody(prefix, relation.kind) ?? prefix;
-      const coverage = conditionGuardCoverage(condition, body, sourceLocale, false, true);
-      if (condition.measurement && coverage.wording) {
-        // Qualify only the selected comparison, preserving its relation and
-        // independent Time. Persistence and worsening use the same owner.
-        if (coverage.aspects) return retained;
-        const qualified = qualifyConditionAspect(body, condition, targetLocale);
-        if (qualified) return retained.replace(body, () => qualified);
-      } else if (!condition.measurement && !coverage.aspects) {
+      const coverage = conditionGuardCoverage(condition, body, bodyLocale, false, true);
+      if (condition.measurement) {
+        // Authored edges and selected inline labels share the same coverage
+        // decision. Qualify the comparison before its independently owned Time.
+        if (coverage.wording && coverage.aspects) return retained;
+        if (!coverage.aspects) {
+          const qualified = coverage.wording ? qualifyConditionAspect(body, condition, targetLocale)
+            : realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale);
+          if (qualified) return retained.replace(body, () => qualified);
+        }
+      } else if (!coverage.aspects) {
         const predicate = realizeCodedCondition(condition, targetLocale);
         if (predicate) return joinLocalizedTokens(targetLocale, [retained, "(" + predicate + ")"]);
       }
@@ -4444,8 +4456,13 @@ function instructionGraphCondition(
     } else if (condition && "operator" in condition && instructionConditionHasAspect(condition)) {
       selectedInlineBody = coordinatedAspectWording(condition, selected, targetLocale);
     } else if (condition && !("operator" in condition) && condition.measurement) {
-      if (measurementConditionWordingCovered(condition, targetLocale, selected)) {
-        // The complete selected relation already states this live comparison.
+      const suffix: { start?: number } = {};
+      if (relation.conditionTiming)
+        selectedConditionTimeWording(selected, relation.conditionTiming, targetLocale, true, suffix);
+      const predicate = selected.slice(0, suffix.start).trim();
+      if (conditionGuardCoverage(condition, predicate, targetLocale, false, true).wording) {
+        // The comparison and its own final Time have independent coverage.
+        // Shared localization below completes any separately typed aspect.
         selectedInlineBody = selected;
       } else {
         const conditionWording = localizedValue(condition.i18n, targetLocale);

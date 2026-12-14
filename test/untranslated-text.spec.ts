@@ -5377,6 +5377,75 @@ describe("C39 selected wording and condition obligations", () => {
     }
   });
 
+
+  it.each(["persists", "worsens"] as const)("I04 inline measurement retains its %s and independently selected Time", aspect => {
+    const comparison = "SBP > 160 mmHg", source = "Do not drive if " + comparison;
+    for (const stated of [false, true]) for (const timed of [false, true]) {
+      const enBody = comparison + (stated ? " " + aspect : "") + (timed ? " before 08:00" : "");
+      const thBody = (stated && aspect === "persists" ? "ยัง" : "") + comparison +
+        (stated && aspect === "worsens" ? "มากขึ้น" : "") + (timed ? " ก่อน08:00" : "");
+      const graph: C39Api.CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en", actions: [{
+        force: C39Api.AdviceForce.Warning, polarity: C39Api.AdvicePolarity.Negate,
+        predicate: { lemma: "drive", semanticClass: "activity" }, span: { start: 0, end: source.length }, sourceText: source,
+        args: [{ role: C39Api.AdviceArgumentRole.Condition, relation: C39Api.AdviceRelation.If,
+          text: comparison, i18n: { en: enBody, th: thBody },
+          span: { start: source.indexOf(comparison), end: source.length } }]
+      }], relations: [{ kind: C39Api.AdviceRelation.If, toActionIndex: 0, text: "if " + comparison,
+        span: { start: source.indexOf("if "), end: source.length },
+        condition: { role: C39Api.AdviceArgumentRole.Condition, text: comparison, aspect,
+          measurement: { kind: "measurement", name: "SBP", operation: "gt", value: 160,
+            unit: "mmHg", text: comparison } },
+        ...(timed ? { conditionTiming: { role: C39Api.AdviceArgumentRole.Time, relation: C39Api.AdviceRelation.Before,
+          text: "before 08:00", normalized: "08:00" } } : {})
+      }] };
+      for (const input of views({ extension: [C39Api.buildInstructionGraphExtension(graph)!] })) {
+        const en = label(input), th = label(input, "th");
+        console.info("C39-I04-inline", aspect, stated, timed, en, th);
+        expect.soft(en).toContain("Do not drive");
+        expect.soft(en).toContain(comparison);
+        expect.soft(en.match(new RegExp(aspect, "giu"))).toHaveLength(1);
+        expect.soft(th).toContain("ห้ามขับรถ");
+        expect.soft(th).toMatch(aspect === "persists" ? /ยัง|ต่อเนื่อง/u : /มากขึ้น/u);
+        if (timed) {
+          expect.soft(en.match(/08:00/gu)).toHaveLength(1);
+          expect.soft(th.match(/08:00/gu)).toHaveLength(1);
+        }
+        const a = C39Api.importCanonicalCourse(input).stages[0].administrations[0];
+        expect(a.syntax!.instructionGraph!.relations![0].condition)
+          .toMatchObject({ aspect, measurement: { operation: "gt", value: 160, unit: "mmHg" } });
+        expect(a.predicate).toBeUndefined();
+      }
+    }
+  });
+
+  it("I04 keeps each selected persistence when only the first Thai operand states it", () => {
+    const first = "ยังเวียนศีรษะ", second = "คลื่นไส้", body = first + "หรือ" + second;
+    const source = "ถ้า" + body + " ห้ามขับรถ", start = source.indexOf(body), end = start + body.length;
+    const graph: C39Api.CanonicalInstructionGraph = { sourceText: source, sourceLocale: "th", actions: [{
+      force: C39Api.AdviceForce.Warning, polarity: C39Api.AdvicePolarity.Negate,
+      predicate: { lemma: "drive", semanticClass: "activity" }, args: [],
+      span: { start: end + 1, end: source.length }, sourceText: "ห้ามขับรถ"
+    }], relations: [{ kind: C39Api.AdviceRelation.If, toActionIndex: 0, text: source.slice(0, end),
+      span: { start: 0, end }, condition: { operator: "any", text: body, span: { start, end }, operands: [
+        { role: C39Api.AdviceArgumentRole.Condition, text: "เวียนศีรษะ", aspect: "persists",
+          coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
+          i18n: { en: "dizziness", th: "เวียนศีรษะ" }, span: { start, end: start + first.length } },
+        { role: C39Api.AdviceArgumentRole.Condition, text: second, aspect: "persists",
+          coding: { system: "http://snomed.info/sct", code: "422587007", display: "Nausea" },
+          i18n: { en: "nausea", th: second }, span: { start: start + body.indexOf(second), end } }
+      ] }
+    }] };
+    for (const input of views({ extension: [C39Api.buildInstructionGraphExtension(graph)!] })) {
+      const en = label(input), th = label(input, "th");
+      console.info("C39-I04-scope", en, th);
+      expect.soft(en).toMatch(/dizziness persists/iu);
+      expect.soft(en).toMatch(/nausea persists/iu);
+      expect.soft(th).toContain("ยังคลื่นไส้");
+      const condition = C39Api.importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.relations![0].condition!;
+      expect(condition).toMatchObject({ operator: "any", operands: [{ aspect: "persists" }, { aspect: "persists" }] });
+    }
+  });
+
   it.each(["future-phase", "previous-phase-end"])("M01 preserves an independently supplied onset reference %s", reference => {
     const marker = c39Metadata(c39PhaseOrigin, { start: {
       contextCode: { coding: [{ system: "http://snomed.info/sct", code: "32485007", display: "Admission" }] }
