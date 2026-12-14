@@ -16131,16 +16131,6 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       if (producer === UTTERANCE_RULE.restricted) return { left: 0, right: 0 };
       return undefined;
     },
-    // The declared Action equation owns matching daughter roles. Other
-    // native transitions still use this registered production unchanged.
-    seed(context, left, right, acceptMother) {
-      const a = independentActionConstraint(left), b = independentActionConstraint(right);
-      if (a && b && !a.incoming && !a.terminal && b.incoming) return;
-      // MUST_REMOVE_BEFORE_033_MERGE: SW owns this temporary undeclared
-      // native catch-all; replace it with common factor interfaces or
-      // certify each remaining operation as a bounded local construction.
-      return UNIFY_ADJACENT.combine(context, left, right, acceptMother);
-    }
   },
   dominated(context, left, right, accept) {
     accept.observeLive?.(() => {
