@@ -1711,7 +1711,7 @@ function bindDailyPositions(
     }
   }
 
-  let daily = false, selected = 0, joined = false, nextClock = -1;
+  let daily = false, selected = 0, separatelyGoverned = 0, joined = false, nextClock = -1;
   for (const daughter of [left, right]) {
     for (const item of daughter.evidence) {
       const fields = item.scheduleFields;
@@ -1732,8 +1732,10 @@ function bindDailyPositions(
           argument.span.start <= lastToken.sourceStart && lastToken.sourceEnd <= argument.span.end &&
           (schedule.when?.some(event => event === argument.normalized) ||
             schedule.timeOfDay?.some(time => time === argument.normalized))));
-        if (!selected || joined || governed || clock && item.tokenIndices[0] === nextClock)
-          selected += item.conjunctivePositionCount ?? 1;
+        const count = item.conjunctivePositionCount ?? 1;
+        if (!selected || joined || clock && item.tokenIndices[0] === nextClock || governed && !asNeeded)
+          selected += count;
+        else if (governed) separatelyGoverned += count;
         nextClock = clock ? item.tokenIndices[item.tokenIndices.length - 1] + 1 : -1;
         joined = false;
       } else if (item.lexicalCategory === "dose" || item.lexicalCategory === "method") {
@@ -1742,14 +1744,13 @@ function bindDailyPositions(
       }
     }
   }
-  if (!daily) return mother;
-  // A bare daily PRN cadence is one allowance across its opportunities. PRN
-  // can attach after positions were combined, so restore that selected default
-  // here; the evidence check above keeps authored counts and codes authoritative.
-  if (asNeeded) return schedule.frequency === 1 ? mother :
-    { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, 1) } };
-  if (selected !== positions) return mother;
-  return { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, positions) } };
+  // Coordinated Time positions keep their own count under a bare daily
+  // interval. A later medication Action alone adds no PRN allowance. PRN can
+  // attach late, so recompute only when every position has selected ownership.
+  // The evidence check above preserves authored counts and codes.
+  if (!daily || selected + separatelyGoverned !== positions) return mother;
+  return schedule.frequency === selected ? mother :
+    { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, selected) } };
 }
 
 // Direct comparison avoids hashing short lexical constituents. For long
