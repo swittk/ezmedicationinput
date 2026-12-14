@@ -1322,13 +1322,23 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         right: (state.incoming ? 1 : 0) | (marked ? 2 : 0) };
     },
     ranking: {
-      memberFeatures(_context, signs) {
+      memberFeatures(_context, signs, retain) {
         let bound: number | undefined;
         for (const sign of signs) {
           const state = independentActionInput(sign);
           if (state && (bound === undefined || state.features > bound)) bound = state.features;
         }
+        retain?.(from => {
+          for (let index = from; index < signs.length; index++) {
+            const state = independentActionInput(signs[index]);
+            if (state && (bound === undefined || state.features > bound)) return false;
+          }
+          return true;
+        });
         return bound;
+      },
+      sameMemberRankInput(prior, next) {
+        return independentActionInput(prior)?.features === independentActionInput(next)?.features;
       },
       memberCount: active => (active as IndependentActionConstraint).members,
       featureBound: active => (active as IndependentActionConstraint).features,

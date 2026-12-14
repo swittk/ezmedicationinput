@@ -1,3 +1,4 @@
+import type { HpsgChartContext } from "./chart";
 import type { NativeUnificationSource } from "./unification";
 import { clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter, elapsedDurationInUnit, type ClinicalDurationMatch } from "./lexical-classes";
 import { selectedActionValenceAt } from "./procedural-context";
@@ -105,7 +106,7 @@ type ChartGuard = ((left: HpsgSign, right: HpsgSign,
     observe?: (current: () => unknown) => void): boolean;
 };
 
-export interface HpsgClauseContext {
+export interface HpsgClauseContext extends HpsgChartContext {
   state: ParserState;
   tokens: Token[];
   /** Completed lexical tokens for the same clause, before semantic annotation. */

@@ -1112,8 +1112,9 @@ export interface HpsgRestrictedProduction<TContext> {
     ((synsem: HpsgSynsem) => boolean) | undefined;
   /** Optional proven bound for exact selective unpacking of this typed family. */
   ranking?: {
-    /** An append-only inventory may advance its proof from the first new
-     * slot. A failed check discards the entire competition and its proof. */
+    /** An original inventory advances its proof from the first unread slot.
+     * A failed check identifies a changed rank bound for the original provider
+     * to update; it never licenses a source-prefix replay or graph rebuild. */
     memberFeatures(context: TContext, signs: readonly HpsgSign[],
       retain?: (unchanged: (from: number) => boolean) => void): number | undefined;
     /** A retained suffix proof may outlive a blocked replacement only

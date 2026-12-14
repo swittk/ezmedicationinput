@@ -888,3 +888,288 @@ it("closes the original ordinary source before synchronous priming continues", (
   expect(reader.take()).toBe(false);
   expect(f.forest.stats.sourceReceiverAttempts - before).toBe(1);
 });
+
+
+for (const width of [2, 4, 8, 16]) {
+  it("keeps actual source endpoint goals local under an empty receiver's broad hints at width " + width, () => {
+    const native = Array.from({ length: width }, (_, i) => sign(i)), calls: string[] = [];
+    const source = sequence(0, calls, true, false), receiver = emptyReceiver();
+    // This necessary upper bound does not override the original receiver's
+    // actual project() exclusion of every constructed source.
+    receiver.restricted!.constructedRoles = () => ({ left: 1, right: 1 });
+    const forest = build(native, [source, receiver]);
+    expect(calls).toEqual(Array.from({ length: width - 1 }, (_, i) => "0/" + (i + 1) + "/" + (i + 2)));
+    expect(forest.stats.nodes).toBe(width - 1);
+    expect(forest.stats.filteringPairs).toBe(width - 1);
+    expect(forest.completeInterfaces).toBe(true);
+  });
+}
+
+it("shares original source endpoint postings in both directions without inventing a skipped start", () => {
+  const calls: string[] = [], long = sign(1);
+  long.span = { start: 1, end: 3 };
+  long.consumedTokenIndices = [1, 2];
+  const native = [long, sign(2), sign(3), sign(5)];
+  const source = sequence(1, calls, true, false);
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [source] }, new Set([source]),
+    native, 7, () => 0, ordersFor(native), true);
+  const firstCut = forest.prepareBoundary(1, false), first = Array.from(firstCut);
+  expect(calls).toEqual(["1/3/4"]);
+  expect(forest.stats.boundaryNativeVisits).toBe(2);
+  expect(first.some(node => node.start === 1 && node.end === 4 && !node.nativeChoices)).toBe(true);
+  expect(first.some(node => node.start === 2)).toBe(false);
+  const reverse = Array.from(forest.prepareBoundary(4, true));
+  expect(calls).toEqual(["1/3/4", "2/3/4"]);
+  expect(reverse.filter(node => !node.nativeChoices).map(node => node.start)).toEqual([1, 2]);
+  expect(forest.stats.boundaryNativeVisits).toBe(5);
+  expect(Array.from(firstCut)).toEqual(first);
+  const second = Array.from(forest.prepareBoundary(2, false));
+  expect(second.some(node => node.end === 4 && !node.nativeChoices)).toBe(true);
+  expect(forest.stats.boundaryNativeVisits).toBe(6);
+  forest.prepareBoundary(5, false);
+  expect(forest.stats.boundaryNativeVisits).toBe(7);
+  expect(calls).toEqual(["1/3/4", "2/3/4"]);
+});
+
+it("does not demand a full original source endpoint root's inherited current interface as its own daughter", () => {
+  const calls: string[] = [], native = [sign(0), sign(1)];
+  let bodies = 0;
+  const rule = sequence(0, calls, false, false);
+  rule.currentQuery = () => ({
+    operation: {}, native: () => ({}), classify: () => ({ key: "current" }),
+    compose: () => ({ key: "current" }), transfer: () => ({}),
+    project: (_producer, active) => active
+  });
+  rule.combine = () => { bodies++; return undefined; };
+  const forest = build(native, [rule]);
+  const nodes = Array.from(forest.prepareBoundary(0, false));
+  expect(calls).toEqual(["0/1/2"]);
+  expect(nodes.some(node => node.start === 0 && node.end === 2 && !node.nativeChoices)).toBe(true);
+  expect(bodies).toBe(0);
+  expect(forest.completeInterfaces).toBe(true);
+});
+
+
+function endpointGoalFixture(step: number, unused = false, missing = false) {
+  const native = Array.from({ length: 4 }, (_, i) => {
+    const value = sign(i * step);
+    value.span = { start: i * step, end: (i + 1) * step };
+    value.consumedTokenIndices = Array.from({ length: step }, (_, j) => i * step + j);
+    return value;
+  });
+  const calls: string[] = [], made: HpsgSign[] = [];
+  const body = (_context: object, left: HpsgSign, right: HpsgSign) => {
+    const value = sign(left.span.start);
+    value.span = { start: left.span.start, end: right.span.end };
+    value.consumedTokenIndices = [...left.consumedTokenIndices, ...right.consumedTokenIndices];
+    value.synsem.head.dose = { value: left.synsem.head.dose!.value! + right.synsem.head.dose!.value! };
+    value.fs = signFeatureStructure(value.type, value.synsem);
+    made.push(value);
+    return value;
+  };
+  function source(name: string, first: number): HpsgPhraseRule<object> {
+    const rule: HpsgPhraseRule<object> = {
+      id: "test.native.goal." + name, admission: "join", immutableDaughters: true,
+      daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+      daughterPorts: () => ({ left: value => value, right: value => value }),
+      restricted: {
+        nativeConstraintEdges: () => true,
+        classify: (_context, value) => value.span.start === first * step && value.span.end === (first + 1) * step
+          ? { key: "first" } : value.span.start === (first + 1) * step && value.span.end === (first + 2) * step
+            ? { key: "last" } : undefined,
+        daughterRoles: active => ({ left: active.key === "first" ? 1 : 0, right: active.key === "last" ? 1 : 0 }),
+        constructedRoles: () => ({ left: 0, right: 0 }),
+        project: () => undefined,
+        compose(_context, left, right, start, split, end) {
+          if (left.key !== "first" || right.key !== "last") return;
+          calls.push(name + "@" + start + "/" + split + "/" + end);
+          return { key: name + "-result" };
+        }
+      },
+      combine: body
+    };
+    return rule;
+  }
+  const left = source("left", 0), right = source("right", 2);
+  const parent: HpsgPhraseRule<object> = {
+    id: "test.native.goal.parent", admission: "join", immutableDaughters: true,
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: value => value, right: value => value }),
+    restricted: {
+      nativeConstraintEdges: () => true, classify: () => undefined,
+      daughterRoles: active => ({ left: active.key === "left-result" ? 1 : 0,
+        right: active.key === "right-result" ? 1 : 0 }),
+      constructedRoles: (_context, producer) => producer === left.restricted
+        ? missing ? undefined : { left: 1, right: 0 }
+        : { left: 0, right: producer === right.restricted ? 1 : 0 },
+      project: (_context, producer, active) => producer === left.restricted
+        ? missing ? null : active : producer === right.restricted ? active : undefined,
+      compose(_context, a, b, start, split, end) {
+        if (a.key !== "left-result" || b.key !== "right-result") return;
+        calls.push("parent@" + start + "/" + split + "/" + end);
+        return { key: "root" };
+      }
+    },
+    combine: body
+  };
+  const rules = [left, right, parent];
+  if (unused) rules.push({
+    id: "test.native.goal.unused", admission: "exhaustive",
+    restricted: {
+      nativeConstraintEdges: () => true, classify: () => undefined, compose: () => undefined,
+      constructedRoles: () => ({ left: 0, right: 0 }), project: () => undefined
+    },
+    combine: body
+  });
+  return {
+    calls, made,
+    build: () => constraintForest({}, { lexicalRules: [], phraseRules: rules }, new Set(rules),
+      native, 4 * step, () => 0, ordersFor(native), true)
+  };
+}
+
+it("joins two constructed children through original source endpoints before any native body", () => {
+  const fixture = endpointGoalFixture(1), forest = fixture.build();
+  expect(fixture.calls).toEqual(["left@0/1/2", "right@2/3/4", "parent@0/2/4"]);
+  expect(fixture.made).toEqual([]);
+  expect(forest.completeInterfaces).toBe(true);
+});
+
+it("keeps original source endpoint goal work independent of empty integer split positions", () => {
+  const near = endpointGoalFixture(1), wide = endpointGoalFixture(256);
+  const a = near.build(), b = wide.build();
+  expect(wide.calls).toEqual(["left@0/256/512", "right@512/768/1024", "parent@0/512/1024"]);
+  for (const key of ["graphGoalActivations", "graphGoalSourceVisits", "graphGoalRoleProbes",
+    "graphPrefixPredictions", "graphGoalDependencyVisits"] as const)
+    expect(b.stats[key], key).toBe(a.stats[key]);
+  expect(near.made).toEqual([]);
+  expect(wide.made).toEqual([]);
+});
+
+it("does not demand native input roles from an unused family at original source endpoints", () => {
+  const fixture = endpointGoalFixture(1, true), forest = fixture.build();
+  expect(fixture.calls).toEqual(["left@0/1/2", "right@2/3/4", "parent@0/2/4"]);
+  expect(fixture.made).toEqual([]);
+  expect(forest.completeInterfaces).toBe(true);
+});
+
+it("identifies both original producers when an original source endpoint goal needs an undeclared role", () => {
+  const fixture = endpointGoalFixture(1, false, true);
+  expect(fixture.build).toThrow(/Missing native receiving-role interface from test\.native\.goal\.left to test\.native\.goal\.parent at 0:2/);
+  expect(fixture.made).toEqual([]);
+});
+
+
+it("uses actual same-producer roles for original source endpoint goals without an aggregate family hint", () => {
+  const native = [sign(0), sign(1), sign(2)], calls: string[] = [];
+  let bodies = 0;
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.native.self-roles", admission: "join", immutableDaughters: true,
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: value => value, right: value => value }),
+    restricted: {
+      nativeConstraintEdges: () => true,
+      classify: (_context, value) => ({ key: value.span.start === 0 ? "left" :
+        value.span.start === 1 ? "separator" : "tail" }),
+      daughterRoles: active => active.key === "left" ? { left: 1, right: 0 }
+        : active.key === "separator" ? { left: 0, right: 1 }
+        : active.key === "body" ? { left: 2, right: 0 }
+        : active.key === "tail" ? { left: 0, right: 2 } : { left: 0, right: 0 },
+      compose(_context, left, right, start, split, end) {
+        if (left.key === "left" && right.key === "separator") {
+          calls.push("body@" + start + "/" + split + "/" + end);
+          return { key: "body" };
+        }
+        if (left.key === "body" && right.key === "tail") {
+          calls.push("root@" + start + "/" + split + "/" + end);
+          return { key: "complete" };
+        }
+      }
+    },
+    combine: () => { bodies++; return undefined; }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    native, 3, () => 0, ordersFor(native), true);
+  expect(calls).toEqual(["body@0/1/2", "root@0/2/3"]);
+  expect(bodies).toBe(0);
+  expect(forest.completeInterfaces).toBe(true);
+});
+
+
+it.each([false, true])("wakes the original source endpoint cursor from an actual late bridge (left %s)", neighborsOnLeft => {
+  const calls: string[] = [], native = [0, 1, 3, 4].map(sign);
+  let bodies = 0;
+  const source = sequence(1, calls, true, false);
+  source.combine = () => { bodies++; return undefined; };
+  source.restricted!.classify = (_context, value): Count | undefined =>
+    value.span.start >= 1 && value.span.end <= 4 ? { key: "leaf", count: 1 } : undefined;
+  if (neighborsOnLeft) {
+    source.restricted!.daughterRoles = active => ({ left: active.key === "leaf" ? 1 : 0, right: 1 });
+    source.restricted!.constructedRoles = (_context, producer) =>
+      producer === source.restricted ? { left: 0, right: 1 } : { left: 0, right: 0 };
+    source.restricted!.compose = (_context, left, right, start, split, end): Count | undefined => {
+      calls.push(start + "/" + split + "/" + end);
+      return left.key === "leaf" ? { key: "group", count: (left as Count).count + (right as Count).count } : undefined;
+    };
+  }
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0, boundary = neighborsOnLeft ? 4 : 1;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders, true);
+  const cut = forest.prepareBoundary(boundary, neighborsOnLeft), original = Array.from(cut);
+  expect(original).toHaveLength(1);
+  expect(calls).toEqual([]);
+  const bridge = sign(2), slot = native.length, event = { kind: "lexical" as const, index: slot };
+  orders.set(bridge, { created: event, first: event });
+  native.push(bridge);
+  forest.nativeChanged(undefined, bridge, slot);
+  expect(forest.reopen(context, grammar, rules, native, 5, compare, orders, true)).toBe(true);
+  expect(calls).toEqual(neighborsOnLeft ? ["2/3/4", "1/2/4"] : ["1/2/3", "1/3/4"]);
+  expect(forest.stats.nodes).toBe(2);
+  expect(forest.stats.boundaryNativeVisits).toBe(2);
+  expect(bodies).toBe(0);
+  expect(Array.from(cut)).toEqual(original);
+  expect(original[0].nativeChoices![0]).toBe(native[neighborsOnLeft ? 2 : 1]);
+  const prepared = { ...forest.stats }, nodes = Array.from(forest.prepareBoundary(boundary, neighborsOnLeft));
+  expect(nodes).toHaveLength(3);
+  expect(forest.stats).toEqual(prepared);
+});
+
+it("advances an original source endpoint child from an actual late nonunit source", () => {
+  const calls: string[] = [], received: string[] = [], native = [0, 1, 2, 3, 4].map(sign);
+  const added = sign(1);
+  added.span = { start: 1, end: 3 };
+  added.consumedTokenIndices = [1, 2];
+  const source = sequence(2, calls, true, false), receiver = sequence(1, received, true, false);
+  let bodies = 0;
+  source.combine = receiver.combine = () => { bodies++; return undefined; };
+  receiver.id = "test.actual-original-endpoint-child";
+  receiver.restricted!.classify = (_context, value) =>
+    value === native[1] || value === added ? { key: "head" } : undefined;
+  receiver.restricted!.daughterRoles = active =>
+    ({ left: active.key === "head" ? 1 : 0, right: active.key === "tail" ? 1 : 0 });
+  receiver.restricted!.constructedRoles = (_context, producer) =>
+    ({ left: 0, right: producer === source.restricted ? 1 : 0 });
+  receiver.restricted!.project = (_context, producer, active) =>
+    producer === source.restricted && active.key === "group" ? { key: "tail" } : undefined;
+  receiver.restricted!.compose = (_context, left, right, start, split, end) => {
+    received.push(start + "/" + split + "/" + end);
+    return left.key === "head" && right.key === "tail" ? { key: "complete" } : undefined;
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source, receiver] };
+  const rules = new Set([source, receiver]), orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders, true);
+  const cut = forest.prepareBoundary(1, false), nodes = Array.from(cut), root = nodes.find(node => node.end === 5)!;
+  const original = root.edges[0];
+  expect(calls).toEqual(["2/3/4", "2/4/5"]);
+  const slot = native.length, event = { kind: "lexical" as const, index: slot };
+  orders.set(added, { created: event, first: event });
+  native.push(added);
+  forest.nativeChanged(undefined, added, slot);
+  expect(forest.reopen(context, grammar, rules, native, 5, compare, orders, true)).toBe(true);
+  expect(calls).toEqual(["2/3/4", "2/4/5", "3/4/5"]);
+  expect(root.edges).toHaveLength(2);
+  expect(root.edges[0]).toBe(original);
+  expect(forest.stats.nodes).toBe(1);
+  expect(bodies).toBe(0);
+  expect(Array.from(cut)).toEqual(nodes);
+});

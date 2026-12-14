@@ -3862,7 +3862,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // the next forest read; no source-prefix comparison reconstructs it.
     if (deductions?.graph) {
       demand?.publishNative(previous, sign, slot);
-      deductions.graph.nativeChanged(previous, sign);
+      deductions.graph.nativeChanged(previous, sign, slot);
     }
     lexicalSlot = slot;
     if (!bucket) {
