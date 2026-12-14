@@ -1,4 +1,5 @@
 import { equalStructuredValues } from "../stable-structure";
+import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod } from "../instruction-action-terminology";
 import { singleClockTargetDomain, namedDailyEventCount, measuredClockPoint, measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
@@ -3484,6 +3485,10 @@ interface TreatmentStepWindow {
   independentVisit?: boolean;
   start: Date;
   end?: Date;
+  /** A query-derived boundary cannot locate a dependent clinical opening. */
+  clinicalEndKnown?: false;
+  /** The planner-owned independent restart clips only the unresolved tail. */
+  unresolvedTailEnd?: Date;
   completionPoint?: Date;
   capClock?: TreatmentWallClock;
   administrations: ResolvedAdministrationWindow[];
@@ -4051,7 +4056,8 @@ function treatmentStepWindow(
   retainedCompletion?: (sourceIndex: number, origin: Date) => AcceptedStageCompletion | undefined,
   retainedDatedAdmissions?: ReadonlyArray<DatedPhaseAdmission> | null,
   capturePreludeCompletions = false,
-  offered?: readonly ResolvedAdministrationWindow[]
+  offered?: readonly ResolvedAdministrationWindow[],
+  previousEndKnown = true
 ): TreatmentStepWindow {
   const stage = course.stages[index];
   // These are the actual dated clinical admissions of this one phase traversal.
@@ -4063,11 +4069,13 @@ function treatmentStepWindow(
     ? (edge: DatedPhaseAdmission["edge"], sourceIndex: number, admission: DatedSuccessorAdmission) => {
         captured.push({ edge, sourceIndex, admission });
       } : undefined;
+  const treatmentOpeningKnown = hasClinicalOrder(options);
   // A computed end can advance a search window even when the first phase
   // had no order time. Its next repetition inherits that distinction.
-  const predecessorKnown = Boolean(previousEnd && (index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion));
+  const predecessorKnown = Boolean(previousEnd && previousEndKnown &&
+    (index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion));
   let clinicalOpeningKnown = repetitionWindow ? repetitionWindow.clinicalOpeningKnown :
-    hasClinicalOrder(options) || predecessorKnown && (!stage.start || isPreviousPhaseAnchor(stage.start.anchor));
+    treatmentOpeningKnown || predecessorKnown && (!stage.start || isPreviousPhaseAnchor(stage.start.anchor));
   let clinicalOpening = repetitionWindow ? repetitionWindow.start : stage.start
     ? isPreviousPhaseAnchor(stage.start.anchor)
       ? previousPhaseInstant(stage.start, index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion ? previousEnd : undefined, timeZone)
@@ -4097,6 +4105,8 @@ function treatmentStepWindow(
     (stage.end ? isPreviousPhaseAnchor(stage.end.anchor)
       ? previousPhaseInstant(stage.end, index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion ? previousEnd : undefined, timeZone)
       : treatmentRelativeInstant(stage.end, anchor, timeZone, sourceClock) : undefined);
+  let clinicalEndKnown = repetitionWindow ? repetitionWindow.clinicalOpeningKnown
+    : stage.end ? isPreviousPhaseAnchor(stage.end.anchor) ? previousEndKnown : treatmentOpeningKnown : false;
   // An authored global fence bounds discovery inside this slice, not the
   // continuing member's count completion. Preserve any earlier query fence;
   // backward/uncertain dependencies retain the unrestricted completion path.
@@ -4226,9 +4236,12 @@ function treatmentStepWindow(
       return end && end <= member.eligibleFrom && member.recurrenceOrigin < member.eligibleFrom;
     }))
       return { start, end: start, capClock, administrations: [],
+        ...(!clinicalOpeningKnown ? { clinicalEndKnown: false as const } : {}),
         ...(datedAdmissions ? { datedAdmissions } : {}) };
     end = latest.end;
     completionPoint = latest.point;
+    clinicalEndKnown = !!latest.point || administrations.every(member =>
+      member.clinicalOpeningKnown !== false || !!member.completionPoint);
   }
   const nextStage = course.stages[nextStageIndex];
   if (!nextStage?.start && nextStage?.administrations.length) {
@@ -4271,6 +4284,7 @@ function treatmentStepWindow(
       replacement = independentOpening;
     if (replacement && (!end || replacement < end)) {
       end = replacement;
+      clinicalEndKnown = true;
       completionPoint = undefined;
       if (clipped) completionPending = false;
     }
@@ -4280,6 +4294,7 @@ function treatmentStepWindow(
     // A predecessor-dependent start cannot prove its own predecessor's end.
     if (nextStart && !isPreviousPhaseAnchor(nextStart.anchor)) {
       end = treatmentRelativeInstant(nextStart, anchor, timeZone, sourceClock);
+      clinicalEndKnown = treatmentOpeningKnown;
       // This authored cutover closes the phase without resolving an infusion
       // duration or spending its finite count to establish the next start.
       if (end) completionPending = false;
@@ -4301,12 +4316,14 @@ function treatmentStepWindow(
         : successor.calendarPredicate ? undefined
         : resolveRepeatBoundsPeriod(successor.schedule?.recurrence, timeZone,
           (getAdministrationOffsetMinutes(successor) ?? 0) * 60000).start ?? undefined;
+      if (end) clinicalEndKnown = true;
       // A retained empty predecessor cannot block an independently anchored
       // member. Resolve its typed origin through the same cadence owner.
       if (!end && !stage.administrations.length &&
           !isPreviousPhaseAnchor(successor.phaseStart?.anchor) &&
           (successor.phaseStart || successor.phaseOrigin)) {
         end = parallelComponentCadence(successor, anchor, timeZone, start, sourceClock).origin;
+        clinicalEndKnown = treatmentOpeningKnown;
         // This empty placeholder needs no elapsed time before the known origin.
         // Authored boundaries and backwards origins retain their order checks.
         emptyAtKnownOrigin = end.getTime() === start.getTime();
@@ -4318,6 +4335,7 @@ function treatmentStepWindow(
   // opening. Resolve that empty window before checking clinical stage order.
   if (end && !clinicalOpening && end <= start)
     return { start: end, end, capClock, administrations: [],
+      ...(!clinicalEndKnown ? { clinicalEndKnown: false as const } : {}),
       ...(datedAdmissions ? { datedAdmissions } : {}) };
   // Inferred windows include an absolute event's actual lead. Authored stage
   // bounds and the nominal member recurrence origins remain unchanged.
@@ -4330,6 +4348,7 @@ function treatmentStepWindow(
       "R6 treatment step end must be after its start"
     );
   return { start: actualStart, end, completionPoint, capClock, administrations,
+    ...(!clinicalEndKnown ? { clinicalEndKnown: false as const } : {}),
     ...(!stage.end && !repetitionWindow && completionPending ? { completionPending: true } : {}),
     ...(dependencies ? { dependencies } : {}),
     ...(datedAdmissions ? { datedAdmissions } : {}) };
@@ -4408,6 +4427,8 @@ interface PlannedTreatmentStep {
 interface AcceptedStageCompletion {
   end: Date;
   point?: Date;
+  /** Retained only for structural ends whose origin is the query fallback. */
+  clinicalEndKnown?: false;
   /** Existing persistent interval ownership, first created by this track. */
   readonly intervalSteps?: {
     readonly end: (value: Date) => Date | null;
@@ -4458,7 +4479,7 @@ function nextTreatmentStepRepetition(
     // the original offsets to a shifted treatment anchor can overlap
     // clamped months; member treatment anchors remain owned by the course.
     repetitionWindow = { start: window.end, end: nextEnd,
-      clinicalOpeningKnown: window.administrations.length > 0 && window.administrations.every(member => member.clinicalOpeningKnown !== false),
+      clinicalOpeningKnown: window.clinicalEndKnown !== false,
       capClock: civilRepetition ? window.capClock : getTimeParts(window.end, timeZone) };
   }
   return { course: localCourse, anchor: localAnchor, clock: localClock,
@@ -4573,6 +4594,7 @@ function* treatmentStepWindows(
   const initial: AcceptedStageCompletion | undefined = resume ? { end: resume.previousEnd }
     : (options as PhaseCountOptions | undefined)?.initialStageCompletion;
   let previousEnd: Date | undefined = initial?.end ?? (options?.orderedAt !== undefined ? anchor : undefined);
+  let previousEndKnown = initial ? initial.clinicalEndKnown !== false : hasClinicalOrder(options);
   let predecessorPoint = initial?.point, predecessorClock = predecessorPoint
     ? getTimeParts(predecessorPoint, timeZone) : (options as PhaseCountOptions | undefined)?.initialStageClock ?? sourceClock;
   let offered: ResolvedAdministrationWindow[] | undefined;
@@ -4597,13 +4619,32 @@ function* treatmentStepWindows(
       const window = treatmentStepWindow(repetitionContext.course, index, repetitionContext.anchor, previousEnd,
         timeZone, repetitionContext.clock, predecessorClock, options, predecessorPoint,
         deferFiniteCompletion, capContext, repetitionContext.window, cycleEnd, nextStageIndex, boundFiniteCompletion, detail,
-        undefined, undefined, capturePreludeCompletions, offered);
+        undefined, undefined, capturePreludeCompletions, offered, previousEndKnown);
+      // Resolve the existing independently authored restart before either
+      // supply consumer examines the unresolved tail. It does not complete
+      // this phase or open any intervening dependent member.
+      let restartIndex: number | undefined;
+      if (!window.end && nextStageIndex < stopBeforeStage && hasClinicalOrder(options) &&
+          clippedAdmissionEnd(window)) {
+        for (let laterIndex = nextStageIndex + 1; laterIndex < stopBeforeStage; laterIndex++) {
+          const later = course.stages[laterIndex];
+          if (later.start && (later.start.anchor === "treatment-start" || later.start.anchor === "treatment-day-start") &&
+              !isPreviousPhaseAnchor(later.end?.anchor) && !later.administrations.some(member =>
+                isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
+                member.phasePredecessors?.length || member.onsetReference)) {
+            restartIndex = laterIndex;
+            window.unresolvedTailEnd = treatmentRelativeInstant(later.start, anchor, timeZone, sourceClock) ?? undefined;
+            break;
+          }
+        }
+      }
       const step: PlannedTreatmentStep = { index, stage, window, repetition, nextStageIndex };
       const accepted = yield step;
       offered = step.offered;
       if (accepted) {
         window.end = accepted.end;
         window.completionPoint = accepted.point;
+        window.clinicalEndKnown = accepted.clinicalEndKnown;
       }
       if (!window.end) {
         if (repetition + 1 < repetitions)
@@ -4612,26 +4653,18 @@ function* treatmentStepWindows(
         if (includeIndependentAppointments && !deferFiniteCompletion && nextStageIndex < stopBeforeStage)
           yield* independentAppointments(course, step, anchor, timeZone, sourceClock, options,
             deferFiniteCompletion, stopBeforeStage, capContext, cycleEnd, detail);
-        // Only an independently located stage may restart the course.
-        // Earlier isolated visits do not establish an end for their siblings.
-        if (nextStageIndex >= stopBeforeStage || options?.orderedAt === undefined ||
-            !clippedAdmissionEnd(window)) return;
-        // A chain of dependent starts supplies no clinical completion.
-        // Resume only when a stage locates itself against the treatment.
-        while (++nextStageIndex < stopBeforeStage) {
-          const later = course.stages[nextStageIndex];
-          if (later.start && (later.start.anchor === "treatment-start" || later.start.anchor === "treatment-day-start") &&
-              !isPreviousPhaseAnchor(later.end?.anchor) && !later.administrations.some(member =>
-                isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
-                member.phasePredecessors?.length || member.onsetReference)) break;
-        }
-        if (nextStageIndex >= stopBeforeStage) return;
+        // Use the same authored restart already exposed to supply. An
+        // isolated visit cannot establish completion for its siblings.
+        if (restartIndex === undefined) return;
+        nextStageIndex = restartIndex;
         previousEnd = predecessorPoint = undefined;
+        previousEndKnown = false;
         predecessorClock = undefined;
         offered = undefined;
         break;
       }
       previousEnd = window.end;
+      previousEndKnown = window.clinicalEndKnown !== false;
       predecessorPoint = window.completionPoint;
       predecessorClock = window.completionPoint
         ? getTimeParts(window.completionPoint, timeZone) : window.capClock;
@@ -5037,6 +5070,7 @@ function needsClippedCompletion(
   window: TreatmentStepWindow, course: CanonicalCourse, index: number,
   queryStart: Date, queryEnd: Date, zone: string, options: NextDueDoseOptions
 ): boolean {
+  if (window.unresolvedTailEnd && window.unresolvedTailEnd < queryEnd) queryEnd = window.unresolvedTailEnd;
   if (queryStart >= queryEnd ||
       !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd) ||
       !window.administrations.some(member => canStartBeforeClip(member, zone))) return false;
@@ -7198,7 +7232,7 @@ function advancePreludeInterval(
   const end = steps.end(current.end), point = current.point ? steps.point!(current.point) : undefined;
   if (!end || current.point && !point)
     throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The track opening cannot advance by its authored cycle interval.");
-  return { end, point: point ?? undefined, intervalSteps: steps };
+  return { end, point: point ?? undefined, intervalSteps: steps, clinicalEndKnown: current.clinicalEndKnown };
 }
 /** A dated or treatment-relative stage owns its opening. Other successors
  * consume the preceding completion, including explicit NEXT anchors. */
@@ -7295,8 +7329,9 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
         structural ||= requiresPreludeCalendarAdmission(member.administration);
       }
       if (window.end) {
-        const initial: AcceptedStageCompletion = { end: window.end, point: window.completionPoint,
-          prelude: { previous: predecessor && { end: predecessor.end, point: predecessor.point, prelude: predecessor.prelude },
+        const initial: AcceptedStageCompletion = { end: window.end, point: window.completionPoint, clinicalEndKnown: window.clinicalEndKnown,
+          prelude: { previous: predecessor && { end: predecessor.end, point: predecessor.point,
+            clinicalEndKnown: predecessor.clinicalEndKnown, prelude: predecessor.prelude },
             members, dated: window.datedAdmissions, clock: window.capClock } };
         const resolve: Prelude["resolve"] = (at, current, interval, needsRepetitionContext = false) => {
           // Ordinary origin resolvers retain their existing boundary policy.
@@ -7347,7 +7382,8 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
               preceding?.point ? getTimeParts(preceding.point, zone) : preceding?.prelude?.clock ?? predecessor?.clock,
               options, preceding?.point, false, undefined, context.window, undefined, nextStageIndex,
               Boolean((stage.end || context.window) && hasForwardCompletionDependencies(course)),
-              undefined, retainedCompletion, current.prelude?.dated ?? null);
+              undefined, retainedCompletion, current.prelude?.dated ?? null, false, undefined,
+              preceding ? preceding.clinicalEndKnown !== false : hasClinicalOrder(options));
             if (!moved.end || moved.dependencies?.pending || moved.completionPending)
               throw new MedicationQuantityCalculationError("repeat-cycle-unresolved",
                 "The preceding structural duration has no proved completion at this cycle's anchor.");
@@ -7366,10 +7402,12 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
               (moved.administrations.length || moved.start.getTime() !== completion.end.getTime())) {
             // The ordinary acceptor can replace a projected window's end and
             // point before repeating it. Use that same transition here.
-            const accepted = { ...moved, end: completion.end, completionPoint: completion.point };
+            const accepted = { ...moved, end: completion.end, completionPoint: completion.point,
+              clinicalEndKnown: completion.point ? undefined : moved.clinicalEndKnown };
             nextRepetition = nextTreatmentStepRepetition(course, index, stage, accepted, zone, context);
           }
           return { end: completion.end, point: completion.point, intervalSteps: completion.intervalSteps,
+            clinicalEndKnown: completion.point ? undefined : moved ? moved.clinicalEndKnown : current.clinicalEndKnown,
             prelude: { previous: preceding, members: moved ? retained : current.prelude?.members,
               dated: moved?.datedAdmissions ?? current.prelude?.dated,
               repetition: nextRepetition,
@@ -7401,7 +7439,7 @@ function independentExecutionTracks<T extends NextDueDoseOptions>(course: Canoni
         const end = stepEnd(initial.end), point = initial.point ? stepPoint!(initial.point) : undefined;
         if (!end || initial.point && !point)
           throw new MedicationQuantityCalculationError("repeat-cycle-unresolved", "The track opening cannot advance by its authored cycle interval.");
-        return { end, point: point ?? undefined };
+        return { end, point: point ?? undefined, clinicalEndKnown: initial.clinicalEndKnown };
       };
     }
     return { course: track, options: initialStageCompletion
@@ -8601,7 +8639,7 @@ function nextDueDosesSingle(
     );
   }
   if (!timing || !repeat) {
-    if (requiresCompleteSupplyTiming(options))
+    if (requiresCompleteSupplyTiming(options) && !isQuantityFreeProcedure(dosage))
       throw new MedicationQuantityCalculationError("timing-required",
         "The dosage has no executable frequency or dosing time for supply calculation.");
     return [];
@@ -11080,6 +11118,15 @@ function unresolvedFollowUpSupply(): never {
     "The prescribed quantity includes a relative follow-up dose whose timing requires review.");
 }
 
+/** An identified non-dose procedure has no medication quantity. Unknown
+ * or administration methods still require an authored dose. */
+function isQuantityFreeProcedure(member: CanonicalAdministration): boolean {
+  if (member.amounts?.length || member.carrierVolume) return false;
+  const coding = selectMedicationInstructionMethodCoding(member.method?.coding);
+  const action = resolveMedicationInstructionActionByMethod(coding);
+  return action?.procedural === true && action.definesDose !== true;
+}
+
 function calculateTotalUnitsSingle(
   options: Omit<CanonicalSupplyOptions, "dosage"> & {
     dosage: CanonicalAdministration;
@@ -11163,6 +11210,7 @@ function calculateTotalUnitsSingle(
   // Validate single-dosage horizons exactly like whole-course horizons,
   // before unrelated dose details can mask an invalid dispensing window.
   let endDay = calculationHorizon(options, timeZone);
+  if (isQuantityFreeProcedure(sourceDosage)) return { totalUnits: 0, quantityKind: "scheduled" };
   const maximalTiming = prepareMaximumSupplyTiming(sourceDosage, true);
   const strength = measuredStrengthRatio(context);
   const dosage = prepareMeasuredDose(maximalTiming.dosage, options, strength);
@@ -12146,6 +12194,7 @@ function requireResolvedSuccessorSupplyWindow(
     // Resume only beyond that known fence; neither endpoint becomes an
     // invented completion for the infusion or its dependent successor.
     const resumeAfter = stage.end && !isPreviousPhaseAnchor(stage.end.anchor) &&
+      earliest.clinicalEndKnown !== false && latest.clinicalEndKnown !== false &&
       !stage.countUnresolved && (stage.count === undefined || stage.count === 1) &&
       earliest.end && latest.end?.getTime() === earliest.end.getTime()
       ? earliest.end : undefined;
@@ -12489,6 +12538,7 @@ function calculateCourseTotalUnits(
           continue;
         }
       }
+      if (isQuantityFreeProcedure(dosage)) continue;
       if (!dosage.schedule?.recurrence && !dosage.schedule?.explicitEvents?.length)
         throw new MedicationQuantityCalculationError(
           "timing-required",
