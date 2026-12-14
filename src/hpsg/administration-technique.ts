@@ -234,20 +234,48 @@ export function composeIndependentActionTechnique(
 ): IndependentActionTechnique {
   const a = left.value, b = right.value;
   let value: ClosedTechniquePath | undefined = a ? { ...a, ends: false } : b ? { ...b, starts: false } : undefined;
-  const first = left.last, last = right.first;
-  if (first !== "blocked" && last !== "blocked") {
-    const prefix = a?.kind !== "occlusive-dressing" && a?.ends ? a : undefined;
-    const suffix = b?.starts && (b.head === "bridge" || b.head === "spit" || b.head === "swallow") ? b : undefined;
-    const next = rinseTransition(first, last, prefix?.kind, prefix?.head, suffix?.kind);
-    // The original compatible() requires a measured liquid Dose for this
-    // result. Independent Action sources have no Dose or Method.
-    if (next && next.kind !== "swish-swallow") value = {
-      kind: next.kind, head: prefix?.head ?? first,
-      starts: prefix ? prefix.starts : leftMembers === 1,
-      ends: suffix ? suffix.ends : rightMembers === 1
-    };
-  }
+  const step = independentRinseTransition(left, right);
+  if (step) value = {
+    kind: step.next.kind, head: step.prefix?.head ?? step.first,
+    starts: step.prefix ? step.prefix.starts : leftMembers === 1,
+    ends: step.suffix ? step.suffix.ends : rightMembers === 1
+  };
   return techniqueState(left.first, right.last, value);
+}
+
+function independentRinseTransition(left: IndependentActionTechnique, right: IndependentActionTechnique) {
+  const first = left.last, last = right.first;
+  if (first === "blocked" || last === "blocked") return;
+  const a = left.value, b = right.value;
+  const prefix = a?.kind !== "occlusive-dressing" && a?.ends ? a : undefined;
+  const suffix = b?.starts && (b.head === "bridge" || b.head === "spit" || b.head === "swallow") ? b : undefined;
+  const next = rinseTransition(first, last, prefix?.kind, prefix?.head, suffix?.kind);
+  // The original compatible() requires a measured liquid Dose for this
+  // result. Independent Action sources have no Dose or Method.
+  return next && next.kind !== "swish-swallow" ? { first, prefix, suffix, next } : undefined;
+}
+
+/** Select original native references after the disposition equation. */
+function selectedRinsePath(first: AdviceFrame, last: AdviceFrame,
+  prefix: HpsgAdministrationTechnique | undefined, suffix: HpsgAdministrationTechnique | undefined,
+  next: { kind: HpsgAdministrationTechnique["kind"]; retainComplement: boolean }): HpsgAdministrationTechnique {
+  const head = prefix?.head ?? first, kind = next.kind;
+  const complement = next.retainComplement ? prefix?.complement ?? first : suffix?.complement ?? last;
+  const end = suffix?.continuation ?? suffix?.complement ?? last;
+  return sameHead(end, complement) ? { kind, head, complement } : { kind, head, complement, continuation: end };
+}
+
+/** Native payload for the same certified crossing edge. The interface and
+ * these actual source endpoints/paths must belong to the same selected proof.
+ * No selected Action is reconstructed from its interface or source range. */
+export function composeIndependentActionTechniquePayload(
+  left: IndependentActionTechnique, right: IndependentActionTechnique,
+  first: AdviceFrame, last: AdviceFrame,
+  leftPath?: HpsgAdministrationTechnique, rightPath?: HpsgAdministrationTechnique
+): HpsgAdministrationTechnique | undefined {
+  const step = independentRinseTransition(left, right);
+  return step ? selectedRinsePath(first, last, step.prefix ? leftPath : undefined,
+    step.suffix ? rightPath : undefined, step.next) : leftPath ?? rightPath;
 }
 
 /** Close the actual daughter edge. A Hold/Wait suffix carries its selected
@@ -273,13 +301,7 @@ function closeTechnique(
   const next = rinseTransition(firstKind, rinseAction(last), prefix?.kind,
     prefix && rinseAction(prefix.head), suffix?.kind);
   if (!next) return undefined;
-  const head = prefix?.head ?? first, kind = next.kind;
-  const complement = next.retainComplement ? prefix?.complement ?? first :
-    suffix?.complement ?? last;
-  const end = suffix?.continuation ?? suffix?.complement ?? last;
-  const value: HpsgAdministrationTechnique = sameHead(end, complement)
-    ? { kind, head, complement }
-    : { kind, head, complement, continuation: end };
+  const value = selectedRinsePath(first, last, prefix, suffix, next);
   return compatible(value, synsem) ? value : undefined;
 }
 

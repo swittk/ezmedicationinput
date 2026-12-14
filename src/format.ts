@@ -33,7 +33,7 @@ import { usesExplicitPairedSiteWording } from "./body-site-target";
 const EMPTY_STOMACH_QUALIFIER_CODE = "717154004";
 
 export function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
-  return clause.schedule ?? {};
+  return clause.schedule ?? clause.provisionalSchedule ?? {};
 }
 
 /** A daily cadence and its explicit exclusion own the weekday complement.

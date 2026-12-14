@@ -23,6 +23,7 @@ import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstruction
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext } from "./unification";
 import { canPlanNativeUnification } from "./native-unification-context";
+import { JoinedVector, materialize, phasePrefixes, type SourceVector } from "./source-history";
 
 /** A registered verbal alias and its own direct Site form an independent
  * command after coordination. Consult only the selected lexical noun, either
@@ -295,11 +296,32 @@ export function independentApplicationChoice(left: HpsgSynsem, right: HpsgSynsem
  * Origin identity is already retained by the immutable Action binding. Keep
  * the certificate on the actual ordered members, without copying a parallel
  * origin column at every prefix. */
-const orderedActionSources = new WeakSet<readonly AdviceFrame[]>();
+const orderedActionSources = new WeakMap<readonly AdviceFrame[], JoinedVector<AdviceFrame>>();
+
+/** Both operands carry the original ordered/disjoint Action proof. Keep
+ * their actual source vectors until a native consumer requests an array. */
+export function joinOrderedActionSources(
+  left: SourceVector<AdviceFrame>, right: SourceVector<AdviceFrame>
+): JoinedVector<AdviceFrame> {
+  return new JoinedVector(Array.isArray(left) ? orderedActionSources.get(left) ?? left : left,
+    Array.isArray(right) ? orderedActionSources.get(right) ?? right : right);
+}
+
+/** Publish a dense native array while retaining its exact source proof. */
+export function materializeOrderedActionSource(source: JoinedVector<AdviceFrame>): AdviceFrame[] {
+  const actions = materialize(source);
+  orderedActionSources.set(actions, source);
+  phasePrefixes.set(actions, source.left);
+  return actions;
+}
 
 export function orderedActionMembers(left: AdviceFrame[], right: AdviceFrame[]): AdviceFrame[] {
+  const source = joinOrderedActionSources(left, right);
+  // This ordinary consumer requests both arrays now. Keep its original
+  // concat result without retaining every concrete prefix on the source DAG.
   const actions = left.concat(right);
-  orderedActionSources.add(actions);
+  orderedActionSources.set(actions, source);
+  phasePrefixes.set(actions, source.left);
   return actions;
 }
 

@@ -7,7 +7,7 @@ import {
   DOSAGE_RENDERED_INSTRUCTION_R5_URL, DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL
 } from "../dosage-course";
 import {
-  ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
+  ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL,
   DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL,
   TIMING_FREQUENCY_MIN_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL,
@@ -895,7 +895,7 @@ export function administrationDifference(
     text: state?.policy.narrative === "preserve" ? undefined : false, stageOrdinal: false,
     sourceMember: state?.policy.generatedIds === "preserve" ? undefined : false, phasePredecessors: false,
     choice: state?.policy.generatedIds === "preserve" ? undefined : false,
-    schedule: false, additionalInstructions: false, patientInstruction: false,
+    schedule: false, provisionalSchedule: false, additionalInstructions: false, patientInstruction: false,
     asNeeded: (a, b) => Boolean(a) === Boolean(b),
     choiceIssue: (a, b) => Boolean(a) === Boolean(b),
     phaseOriginIssue: (a, b) => Boolean(a) === Boolean(b),
@@ -915,7 +915,9 @@ export function administrationDifference(
       equalStructuredValues(x.identifier, y.identifier) && (x.reference || x.identifier ? true : x.display === y.display)),
     anchoredLength: (a, b) => equivalent(a, b, (x, y) => sameDuration(x.quantity, y.quantity, state, comparisonPath(state, path, "anchoredLength.quantity")) &&
         sameDurationRange(x.range, y.range, state, comparisonPath(state, path, "anchoredLength.range")))
-  }, state) ?? timingDifference(left.schedule ?? {}, right.schedule ?? {}, comparisonPath(state, path, "schedule"), state);
+  }, state) ?? timingDifference(left.schedule ?? {}, right.schedule ?? {}, comparisonPath(state, path, "schedule"), state) ??
+    timingDifference(left.provisionalSchedule ?? {}, right.provisionalSchedule ?? {},
+      comparisonPath(state, path, "provisionalSchedule"), state);
   if (difference) return difference;
   const restrictions = (a: CanonicalAdministration) => a.syntax?.site?.restrictions?.map(({ relation, predicate }) =>
     ({ relation, form: predicate.form, lemma: predicate.lemma, focus: predicate.focusText ?? predicate.text }));
@@ -1018,7 +1020,7 @@ const comparedModifiers = new Set([
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL,
   ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL,
-  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, R6_SCOPED_SAFETY_MODIFIER_URL
+  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL, R6_SCOPED_SAFETY_MODIFIER_URL
 ]);
 
 

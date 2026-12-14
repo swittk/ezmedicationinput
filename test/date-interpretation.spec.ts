@@ -34,7 +34,11 @@ function expectProvisionalDailyStart(parsed: ReturnType<typeof parseSig>, dateTe
   const clause = parsed.meta.canonical.clauses[0];
   expect(clause.provisionalSchedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
   expect(clause.schedule).toBeUndefined();
-  expect(parsed.fhir.timing).toBeUndefined();
+  expect(parsed.fhir.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+  expect(parsed.fhir.modifierExtension).toContainEqual({
+    url: "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing",
+    valueBoolean: true
+  });
   expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
   expect(parsed.fhir.text).toContain(dateText);
   expect(clause.instructionGraph?.opaqueSpans).toContainEqual(

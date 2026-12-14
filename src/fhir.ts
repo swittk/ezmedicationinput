@@ -111,6 +111,9 @@ import { equalStructuredValues } from "./stable-structure";
 import { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
 import { measuredWeekdayPoint, separateClockRestrictions, preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
+/** Known modifier: normal Timing fields retain recognized facts, but eligibility is unresolved. */
+export const PROVISIONAL_TIMING_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing";
+
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
 
@@ -2509,8 +2512,11 @@ export function canonicalToFhir(
   };
   const warnings = independentGraphWarningAdvice(clause.instructionGraph, clause.additionalInstructions);
   if (warnings) dosage.additionalInstruction = [...(dosage.additionalInstruction ?? []), ...warnings];
-  const schedule = clause.schedule;
+  const schedule = clause.schedule ?? clause.provisionalSchedule;
   const scheduleFields = serializeCanonicalSchedule(schedule, options, clause.clinicalQuantity, clause.prn?.enabled);
+  if (!clause.schedule && clause.provisionalSchedule)
+    scheduleFields.modifierExtension = [...(scheduleFields.modifierExtension ?? []),
+      { url: PROVISIONAL_TIMING_EXTENSION_URL, valueBoolean: true }];
   if (dosage.modifierExtension && scheduleFields.modifierExtension)
     scheduleFields.modifierExtension = [...dosage.modifierExtension, ...scheduleFields.modifierExtension];
   Object.assign(dosage, scheduleFields);
@@ -2573,9 +2579,9 @@ export function canonicalToFhir(
   // The HPSG clinical scope is already resolved in CanonicalSigClause.
   // FHIR projects it exactly once; it must never decide which daughter
   // receives an administration condition or calendar exclusion.
-  if (clause.schedule?.cycleDayConstraint) {
+  if (schedule?.cycleDayConstraint) {
     dosage.modifierExtension = [...(dosage.modifierExtension ?? []),
-      cycleDayConstraintExtension(clause.schedule.cycleDayConstraint)];
+      cycleDayConstraintExtension(schedule.cycleDayConstraint)];
   }
   const adjunct = clause.clinicalAdjuncts;
   if (adjunct?.conditionTarget?.allocationUnresolved)
@@ -3003,6 +3009,11 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   }
 
 
+  if (clause.schedule && dosage.modifierExtension?.some(marker =>
+      marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueBoolean === true)) {
+    clause.provisionalSchedule = clause.schedule;
+    delete clause.schedule;
+  }
   return clause;
 }
 

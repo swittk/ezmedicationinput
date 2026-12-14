@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   parseSig, importCanonicalCourse, toFhirR5Dosages, formatSig, nextDueDosesDetailed,
-  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, suggestSig
+  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, suggestSig,
+  projectCanonicalCourse, nextDueDoses, type FhirDosage
 } from "../src";
 import { getDosageCondition, DOSAGE_CONDITION_R6_LOGIC_URL } from "../src/dosage-course";
+import { administrationFromClause, clauseForAdministration, courseFromAdministrations } from "../src/canonical/compile";
+import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause } from "../src/fhir";
 
 function views(parsed: ReturnType<typeof parseSig>) {
   return [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
@@ -222,4 +225,168 @@ describe("native R6 condition finding identity", () => {
       expect(actual).toMatchObject({ kind: "state", name, expected });
       expect(actual?.kind === "state" ? actual.finding : undefined).toBeUndefined();
     });
+});
+
+describe("shared provisional Timing transport", () => {
+  const query = {
+    orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }, limit: 2
+  };
+  const provisionalUrl = "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing";
+  const offsetUrl = "urn:ezmedicationinput:StructureDefinition:medication-administration-offset";
+
+  it("retains recognized native cadence without creating an executable schedule", () => {
+    // An independently supplied native clause uses the existing non-executable
+    // field. No source text is parsed to reconstruct its recognized facts.
+    const clause = createEmptyCanonicalClause("Take 1 tablet daily from 31/02/2027");
+    clause.dose = { value: 1, unit: "tab" };
+    clause.provisionalSchedule = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+    const administration = administrationFromClause(clause);
+    expect(administration.schedule).toBeUndefined();
+    expect(administration.provisionalSchedule?.recurrence)
+      .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    const direct = canonicalToFhir(clause);
+    expect(direct.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    expect(direct.modifierExtension).toContainEqual({ url: provisionalUrl, valueBoolean: true });
+    expect(canonicalFromFhir(direct).schedule).toBeUndefined();
+    expect(canonicalFromFhir(direct).provisionalSchedule)
+      .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    const course = courseFromAdministrations([administration], clause.rawText);
+    const wire = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      const view = clauseForAdministration(member);
+      expect(view.schedule).toBeUndefined();
+      expect(view.provisionalSchedule).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(expect.objectContaining({ code: "timing-required" }));
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("once daily");
+      expect(th).toContain("วันละครั้ง");
+      console.info("shared-provisional-native", { en, th, provisional: member.provisionalSchedule });
+    }
+  });
+
+  it("retains supplied dates and offset inside provisional Timing in fresh views", () => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: ["2027-01-04T08:00:00Z"],
+        repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      modifierExtension: [
+        { url: provisionalUrl, valueBoolean: true },
+        { url: offsetUrl, valueQuantity: { value: 15, unit: "min", system: "http://unitsofmeasure.org", code: "min" } }
+      ]
+    };
+    const course = importCanonicalCourse([row]), wire = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence)
+        .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(member.provisionalSchedule?.explicitEvents).toEqual(["2027-01-04T08:00:00Z"]);
+      expect(member.delayMinutes).toBe(15);
+      const clause = clauseForAdministration(member);
+      expect(clause.schedule).toBeUndefined();
+      expect(clause.provisionalSchedule?.administrationOffsetMinutes).toBe(15);
+      expect(clause.provisionalSchedule?.calendarEvents).toMatchObject([
+        { isoDate: "2027-01-04", fhirDateTime: "2027-01-04T08:00:00Z" }
+      ]);
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(expect.objectContaining({ code: "timing-required" }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("once daily");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("วันละครั้ง");
+    }
+  });
+
+  it("keeps ordinary supplied dated Timing executable in fresh views", () => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: ["2027-01-04T08:00:00Z"],
+        repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      modifierExtension: [
+        { url: offsetUrl, valueQuantity: { value: 15, unit: "min", system: "http://unitsofmeasure.org", code: "min" } }
+      ]
+    };
+    const course = importCanonicalCourse([row]), wire = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.provisionalSchedule).toBeUndefined();
+      expect(member.schedule?.explicitEvents).toEqual(["2027-01-04T08:00:00Z"]);
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(clauseForAdministration(member).provisionalSchedule).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T08:15:00+00:00"]);
+      expect(nextDueDosesDetailed(input, query).map(dose => dose.time)).toEqual(["2027-01-04T08:15:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+  });
+
+  it("keeps a provisional dated offset with its native administration during phase composition", () => {
+    const row: FhirDosage = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { event: ["2027-01-04T08:00:00Z"],
+        repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      modifierExtension: [
+        { url: provisionalUrl, valueBoolean: true },
+        { url: offsetUrl, valueQuantity: { value: 15, unit: "min", system: "http://unitsofmeasure.org", code: "min" } }
+      ]
+    };
+    const clause = canonicalFromFhir(row);
+    const course = courseFromAdministrations([administrationFromClause(clause)], "");
+    expect(course.stages[0].start).toBeUndefined();
+    expect(course.stages[0].administrations[0].delayMinutes).toBe(15);
+    const wire = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.explicitEvents).toEqual(["2027-01-04T08:00:00Z"]);
+      expect(member.delayMinutes).toBe(15);
+      expect(clauseForAdministration(member).provisionalSchedule?.administrationOffsetMinutes).toBe(15);
+      expect(nextDueDoses(input, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+
+  it("keeps a member delay after its independently selected phase start", () => {
+    const event = { coding: [{ system: "urn:clinic:events", code: "dialysis-slot" }] };
+    const plain: Parameters<typeof courseFromAdministrations>[0][number] = {
+      kind: "administration", delayMinutes: 30, amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, count: 1 } }
+    };
+    const selected: typeof plain = { ...plain, phaseStart: { anchor: "coded-event", contextCode: event } };
+    const course = courseFromAdministrations([selected], ""), wire = projectCanonicalCourse(course);
+    for (const input of [course, structuredClone(wire.fhir), structuredClone(wire.fhirNext)]) {
+      const stage = importCanonicalCourse(input).stages[0];
+      expect(stage.start).toMatchObject({ anchor: "coded-event", contextCode: event });
+      expect(stage.administrations).toHaveLength(1);
+      expect(stage.administrations[0].phaseStart).toBeUndefined();
+      expect(stage.administrations[0].delayMinutes).toBe(30);
+      expect(stage.administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(() => nextDueDoses(input, query)).toThrow("requires a treatment-start offset");
+    }
+    const elapsed = courseFromAdministrations([plain], "").stages[0];
+    expect(elapsed.start).toMatchObject({
+      anchor: "treatment-start", displacement: { value: 30, unit: "min" }
+    });
+    expect(elapsed.administrations[0].delayMinutes).toBeUndefined();
+    for (const pair of [[plain, selected], [selected, plain]]) {
+      const mixed = courseFromAdministrations(pair, "").stages[0];
+      expect(mixed.start).toBeUndefined();
+      expect(mixed.administrations.map(member => member.delayMinutes)).toEqual([30, 30]);
+      expect(mixed.administrations.filter(member => member.phaseStart).map(member => member.phaseStart))
+        .toEqual([{ anchor: "coded-event", contextCode: event }]);
+    }
+  });
+
 });

@@ -28,19 +28,20 @@ const ACTION_SIGN_CACHE = new WeakMap<HpsgSynsem, Map<HpsgType, HpsgFeatureNode>
 
 const LAZY_SYNSEM_SOURCE = Symbol("lazySynsemSource");
 const LAZY_SYNSEM_FEATURES = Symbol("lazySynsemFeatures");
+type LazySynsemSource = HpsgSynsem | (() => HpsgSynsem);
 
 interface LazySynsemFeatureNode extends HpsgFeatureNode {
-  [LAZY_SYNSEM_SOURCE]: HpsgSynsem | undefined;
+  [LAZY_SYNSEM_SOURCE]: LazySynsemSource | undefined;
   [LAZY_SYNSEM_FEATURES]: Record<string, HpsgFeatureValue> | undefined;
 }
 
 class LazySynsemNode implements LazySynsemFeatureNode {
   readonly kind = "node" as const;
   readonly type = "synsem" as const;
-  [LAZY_SYNSEM_SOURCE]: HpsgSynsem | undefined;
+  [LAZY_SYNSEM_SOURCE]: LazySynsemSource | undefined;
   [LAZY_SYNSEM_FEATURES]: Record<string, HpsgFeatureValue> | undefined;
 
-  constructor(synsem: HpsgSynsem) {
+  constructor(synsem: LazySynsemSource) {
     this[LAZY_SYNSEM_SOURCE] = synsem;
     this[LAZY_SYNSEM_FEATURES] = undefined;
   }
@@ -55,7 +56,8 @@ Object.defineProperty(LazySynsemNode.prototype, "features", {
   get(this: LazySynsemFeatureNode): Record<string, HpsgFeatureValue> {
     let features = this[LAZY_SYNSEM_FEATURES];
     if (!features) {
-      features = selectedSynsemFeatures(this[LAZY_SYNSEM_SOURCE]!);
+      const source = this[LAZY_SYNSEM_SOURCE]!;
+      features = selectedSynsemFeatures(typeof source === "function" ? source() : source);
       this[LAZY_SYNSEM_FEATURES] = features;
       this[LAZY_SYNSEM_SOURCE] = undefined;
     }
@@ -895,6 +897,30 @@ function synsemSharing(synsem: HpsgSynsem): "shape" | "selected" | "selected-ful
   return "shape";
 }
 
+interface DeferredSelectedSynsem {
+  (): HpsgSynsem;
+  readonly featureNode: HpsgFeatureNode;
+}
+
+/** The native operation has already chosen the selected SYNSEM equation.
+ * Expose the existing typed AVM shell now; materialize the actual source
+ * once, when either the AVM or the eventual published sign reads it.
+ * The materializer owns a fresh selected SYNSEM for this occurrence. */
+export function deferSelectedSynsem(materialize: () => HpsgSynsem): DeferredSelectedSynsem {
+  let synsem: HpsgSynsem | undefined;
+  let build: (() => HpsgSynsem) | undefined = materialize;
+  function read(): HpsgSynsem {
+    if (!synsem) {
+      synsem = build!();
+      build = undefined;
+      ACTION_SYNSEM_CACHE.set(synsem, node);
+    }
+    return synsem;
+  }
+  const node = new LazySynsemNode(read);
+  return Object.assign(read, { featureNode: node });
+}
+
 export function synsemFeatureStructure(synsem: HpsgSynsem): HpsgFeatureNode {
   if (synsemSharing(synsem) !== "shape") {
     const cached = ACTION_SYNSEM_CACHE.get(synsem);
@@ -1070,7 +1096,7 @@ export function combineSignFeatureStructures(
   right: HpsgFeatureNode,
   motherType: HpsgType,
   headSide?: "left" | "right",
-  synsemOverride?: HpsgSynsem
+  synsemOverride?: HpsgSynsem | DeferredSelectedSynsem
 ): HpsgFeatureNode | undefined {
   // A mother belongs to its actual derivation. Retain its daughter DAG links
   // directly; a module-level cache of daughter pairs can retain whole trees
@@ -1099,7 +1125,8 @@ export function combineSignFeatureStructures(
   }
   let motherSynsem: HpsgFeatureNode;
   if (synsemOverride) {
-    motherSynsem = synsemFeatureStructure(synsemOverride);
+    motherSynsem = typeof synsemOverride === "function" ? synsemOverride.featureNode :
+      synsemFeatureStructure(synsemOverride);
   } else {
     const unified = unifyFeatureStructures(leftSynsem, rightSynsem, HPSG_TYPE_SYSTEM);
     if (!unified.value || unified.value.kind !== "node") return undefined;

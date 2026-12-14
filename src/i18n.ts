@@ -1146,7 +1146,7 @@ function shouldSuppressRoutePhraseThai(
 }
 
 function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
-  return clause.schedule ?? {};
+  return clause.schedule ?? clause.provisionalSchedule ?? {};
 }
 
 function resolveRouteGrammarThai(clause: CanonicalSigClause, textRoute?: RouteCode): ThaiRouteGrammar {

@@ -26,7 +26,8 @@ function flatten(proof: Proof): HpsgEvidence[] {
   return result;
 }
 
-const histories = new WeakMap<HpsgSign | HpsgEvidence[], EvidenceHistory | EvidenceLeaf>();
+type EvidenceSource = EvidenceHistory | EvidenceLeaf;
+const histories = new WeakMap<HpsgSign | HpsgEvidence[], EvidenceSource>();
 
 // Only these proof items enter the route and schedule observations of
 // adjacent unification. Keep their relative order and original objects.
@@ -73,8 +74,9 @@ export class EvidenceHistory {
   readonly first?: HpsgEvidence;
   private materialized?: HpsgEvidence[];
 
-  constructor(left: HpsgSign, right: HpsgSign, tail: HpsgEvidence[]) {
-    const l = source(left), r = source(right);
+  constructor(left: HpsgSign | EvidenceSource, right: HpsgSign | EvidenceSource, tail: HpsgEvidence[]) {
+    const l = "proof" in left ? left : source(left);
+    const r = "proof" in right ? right : source(right);
     const a = l.proof, b = r.proof;
     this.first = a.length ? l.first : b.length ? r.first : tail[0];
     this.proof = { left: a, right: b, tail, length: a.length + b.length + tail.length };

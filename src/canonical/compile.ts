@@ -163,7 +163,7 @@ export function administrationFromClause(
   phaseStart?: CanonicalBoundary,
   nativeDefaultText = false
 ): CanonicalAdministration {
-  const s = clause.schedule;
+  const s = clause.schedule ?? clause.provisionalSchedule;
   phaseStart = clause.clinicalAdjuncts?.courseStart ?? phaseStart;
   let recurrence: CanonicalRecurrence | undefined;
   if (s) {
@@ -313,6 +313,10 @@ export function administrationFromClause(
     ...(limits?.length ? { safety: { maximaDeclared: true, ...(unresolvedLimits ? { requiresReview: true } : {}) } } : {}),
     limits,
   });
+  if (!clause.schedule && clause.provisionalSchedule) {
+    administration.provisionalSchedule = administration.schedule;
+    delete administration.schedule;
+  }
   const doseAllocation = doseAllocationForTargets(
     clause.dose?.unitIdentity ?? clause.dose?.unit, targetCount, clause.dose?.allocation);
   if (doseAllocation !== undefined) administration.doseAllocation = doseAllocation;
@@ -575,10 +579,11 @@ export function courseFromPartialParallel(
 /** An unchanged source date keeps its calendar/provenance. Edited native
  * ISO dates supply their own date parts; a source calendar must not reinterpret
  * a replacement date. This is a structural display view, not a date parser. */
-function calendarEventsForAdministration(a: CanonicalAdministration): CanonicalCalendarEventExpr[] | undefined {
-  const current = a.schedule?.explicitEvents;
+function calendarEventsForAdministration(
+  timing: NonNullable<CanonicalAdministration["schedule"]>, source?: CanonicalCalendarEventExpr[]
+): CanonicalCalendarEventExpr[] | undefined {
+  const current = timing.explicitEvents;
   if (!current?.length) return undefined;
-  const source = a.syntax?.schedule?.calendarEvents;
   let unchanged = source?.length === current.length;
   if (unchanged) {
     for (let index = 0; index < current.length; index++)
@@ -725,9 +730,6 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.sourceHasStructuredEvents = a.provenance.sourceHasStructuredEvents;
   if (a.provenance?.sourceHasStructuredSite !== undefined)
     result.sourceHasStructuredSite = a.provenance.sourceHasStructuredSite;
-  const r=a.schedule?.recurrence;
-  const length=r?.courseLength??a.anchoredLength?.quantity;
-  const range=r?.courseLengthRange??a.anchoredLength?.range;
   // A single untyped or ordered amount supplies the compact dose. Native
   // role coding remains complete; multiple amounts keep independent labels.
   const value=primaryAdministrationAmount(a);
@@ -757,71 +759,16 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     if (distinctLabels || translatedUnit?.trim()) result.dose.unitIdentity = unitIdentity;
   }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
-  if(a.schedule){
-    const schedule:NonNullable<CanonicalSigClause["schedule"]>=base?.schedule?Object.assign({},base.schedule):{};
-    schedule.count=r?.count;schedule.countMax=r?.countMax;
-    if(r?.sharedCount)schedule.sharedCount=r.sharedCount;
-    else if(schedule.sharedCount)delete schedule.sharedCount;
-    schedule.frequency=r?.frequency;schedule.frequencyMax=r?.frequencyMax;
-    if(r?.frequencyWithinDay)schedule.frequencyWithinDay=true;
-    else if(schedule.frequencyWithinDay)delete schedule.frequencyWithinDay;
-    schedule.period=r?.period;schedule.periodMax=r?.periodMax;schedule.periodUnit=r?.periodUnit;
-    schedule.administrationDuration=r?.occurrenceDuration;schedule.administrationDurationMax=r?.occurrenceDurationMax;
-    schedule.administrationDurationUnit=r?.occurrenceDurationUnit;
-    schedule.administrationDurationComparator=r?.occurrenceDurationComparator;
-    schedule.administrationDurationRange=r?.occurrenceDurationRange;
-    schedule.duration=length?.value??range?.low?.value;schedule.durationMax=range?.high?.value;
-    schedule.durationIsRange=range ? true : undefined;
-    const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
-    schedule.durationUnit=getQuantityDurationUnit(duration);
-    schedule.durationMaxUnit=getQuantityDurationUnit(range?.high);
-    schedule.durationUnitLabel=duration?.unit ?? (!schedule.durationUnit ? duration?.code : undefined);
-    schedule.durationMaxUnitLabel=range?.high?.unit ?? (!schedule.durationMaxUnit ? range?.high?.code : undefined);
-    schedule.durationComparator=length?.comparator??range?.low?.comparator;
-    schedule.durationMaxComparator=range?.high?.comparator;
-    schedule.boundsStart=r?.calendarWindow?.start;schedule.boundsEnd=r?.calendarWindow?.end;
-    if (a.schedule.explicitEvents?.length || base?.schedule?.calendarEvents)
-      schedule.calendarEvents=calendarEventsForAdministration(a);
-    schedule.timeOfDay=r?.clocks;schedule.when=r?.anchors;schedule.dayOfWeek=r?.dayOfWeek;
-    if (r?.clockQualifier && r.anchors?.length === 1 && r.anchors[0] === r.clockQualifier &&
-        canQualifyDailyClock(r, r.clockQualifier)) schedule.clockQualifier = r.clockQualifier;
-    else if (schedule.clockQualifier) delete schedule.clockQualifier;
-    schedule.dayOfMonth=r?.monthDays;schedule.weekdayOrdinal=r?.weekdayOrdinal as typeof schedule.weekdayOrdinal;
-    schedule.activityTiming=r?.activityTiming;schedule.eventWindow=r?.eventWindow;schedule.clockWindow=r?.clockWindow;
-    schedule.occurrenceCap=r?.occurrenceCap;schedule.offset=r?.offset;schedule.offsetMin=r?.offsetMin;schedule.offsetMax=r?.offsetMax;
-    schedule.administrationOffsetMinutes=a.delayMinutes;schedule.cycleDayConstraint=a.cycleDays;
-    let limits:NonNullable<typeof schedule.maxDosePerPeriod>|undefined;
-    let administrationLimits: typeof schedule.maxDosePerAdministration;
-    // Incomplete quantities remain native limits and part of the default preview;
-    // the compact callback fields describe only supplied numeric values.
-    for(const limit of a.limits??[]){
-      if (limit.scope === "administration" && limit.amount?.value !== undefined) {
-        (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
-          amountComparator: limit.amount.comparator });
-      }
-      if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
-      (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
-        amountComparator:limit.amount.comparator,period:limit.period.value,
-        periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
-    }
-    schedule.maxDosePerPeriod=limits;
-    if (administrationLimits) schedule.maxDosePerAdministration=administrationLimits;
-    else delete schedule.maxDosePerAdministration;
-    const coding = preferredTimingCoding(a.schedule);
-    const displayOnly = !coding && a.schedule.code?.text === undefined ? codeLessTimingDisplay(a.schedule) : undefined;
-    const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
-    schedule.timingCode = literalTimingText ? undefined : timingCodeMeaning(coding) ?? a.schedule.code?.text;
-    schedule.timingText = coding
-      ? a.schedule.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)
-      : displayOnly;
-    schedule.timingTextIsLiteral = literalTimingText ? true : undefined;
-    preserveClockLabel(schedule, coding, coding ? undefined : a.schedule.code?.text);
-    result.schedule=schedule;
-  } else {
+  if (a.schedule) result.schedule = scheduleForAdministration(a, a.schedule, base?.schedule);
+  else if (a.provisionalSchedule) result.schedule = undefined;
+  else {
     // Cycle eligibility is a modifier in its own right, even without a Timing.
     result.schedule = a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
     if (a.cycleDays) (result.schedule ??= {}).cycleDayConstraint = a.cycleDays;
   }
+  if (a.provisionalSchedule)
+    result.provisionalSchedule = scheduleForAdministration(a, a.provisionalSchedule, base?.provisionalSchedule);
+  else delete result.provisionalSchedule;
   result.clinicalAdjuncts=base?.clinicalAdjuncts?Object.assign({},base.clinicalAdjuncts):{};
   result.clinicalAdjuncts.condition=a.predicate;
   result.clinicalAdjuncts.calendarDayCondition=a.calendarPredicate;
@@ -930,6 +877,75 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   return result;
 }
 
+/** Decode the supplied timing and its matching selected source view once. */
+function scheduleForAdministration(
+  a: CanonicalAdministration, timing: NonNullable<CanonicalAdministration["schedule"]>,
+  source?: CanonicalSigClause["schedule"]
+): NonNullable<CanonicalSigClause["schedule"]> {
+  const r = timing.recurrence;
+  const length = r?.courseLength ?? a.anchoredLength?.quantity;
+  const range = r?.courseLengthRange ?? a.anchoredLength?.range;
+  const schedule:NonNullable<CanonicalSigClause["schedule"]>=source?Object.assign({},source):{};
+  schedule.count=r?.count;schedule.countMax=r?.countMax;
+  if(r?.sharedCount)schedule.sharedCount=r.sharedCount;
+  else if(schedule.sharedCount)delete schedule.sharedCount;
+  schedule.frequency=r?.frequency;schedule.frequencyMax=r?.frequencyMax;
+  if(r?.frequencyWithinDay)schedule.frequencyWithinDay=true;
+  else if(schedule.frequencyWithinDay)delete schedule.frequencyWithinDay;
+  schedule.period=r?.period;schedule.periodMax=r?.periodMax;schedule.periodUnit=r?.periodUnit;
+  schedule.administrationDuration=r?.occurrenceDuration;schedule.administrationDurationMax=r?.occurrenceDurationMax;
+  schedule.administrationDurationUnit=r?.occurrenceDurationUnit;
+  schedule.administrationDurationComparator=r?.occurrenceDurationComparator;
+  schedule.administrationDurationRange=r?.occurrenceDurationRange;
+  schedule.duration=length?.value??range?.low?.value;schedule.durationMax=range?.high?.value;
+  schedule.durationIsRange=range ? true : undefined;
+  const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
+  schedule.durationUnit=getQuantityDurationUnit(duration);
+  schedule.durationMaxUnit=getQuantityDurationUnit(range?.high);
+  schedule.durationUnitLabel=duration?.unit ?? (!schedule.durationUnit ? duration?.code : undefined);
+  schedule.durationMaxUnitLabel=range?.high?.unit ?? (!schedule.durationMaxUnit ? range?.high?.code : undefined);
+  schedule.durationComparator=length?.comparator??range?.low?.comparator;
+  schedule.durationMaxComparator=range?.high?.comparator;
+  schedule.boundsStart=r?.calendarWindow?.start;schedule.boundsEnd=r?.calendarWindow?.end;
+  if (timing.explicitEvents?.length || source?.calendarEvents)
+    schedule.calendarEvents=calendarEventsForAdministration(timing, source?.calendarEvents);
+  schedule.timeOfDay=r?.clocks;schedule.when=r?.anchors;schedule.dayOfWeek=r?.dayOfWeek;
+  if (r?.clockQualifier && r.anchors?.length === 1 && r.anchors[0] === r.clockQualifier &&
+      canQualifyDailyClock(r, r.clockQualifier)) schedule.clockQualifier = r.clockQualifier;
+  else if (schedule.clockQualifier) delete schedule.clockQualifier;
+  schedule.dayOfMonth=r?.monthDays;schedule.weekdayOrdinal=r?.weekdayOrdinal as typeof schedule.weekdayOrdinal;
+  schedule.activityTiming=r?.activityTiming;schedule.eventWindow=r?.eventWindow;schedule.clockWindow=r?.clockWindow;
+  schedule.occurrenceCap=r?.occurrenceCap;schedule.offset=r?.offset;schedule.offsetMin=r?.offsetMin;schedule.offsetMax=r?.offsetMax;
+  schedule.administrationOffsetMinutes=a.delayMinutes;schedule.cycleDayConstraint=a.cycleDays;
+  let limits:NonNullable<typeof schedule.maxDosePerPeriod>|undefined;
+  let administrationLimits: typeof schedule.maxDosePerAdministration;
+  // Incomplete quantities remain native limits and part of the default preview;
+  // the compact callback fields describe only supplied numeric values.
+  for(const limit of a.limits??[]){
+    if (limit.scope === "administration" && limit.amount?.value !== undefined) {
+      (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
+        amountComparator: limit.amount.comparator });
+    }
+    if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
+    (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
+      amountComparator:limit.amount.comparator,period:limit.period.value,
+      periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
+  }
+  schedule.maxDosePerPeriod=limits;
+  if (administrationLimits) schedule.maxDosePerAdministration=administrationLimits;
+  else delete schedule.maxDosePerAdministration;
+  const coding = preferredTimingCoding(timing);
+  const displayOnly = !coding && timing.code?.text === undefined ? codeLessTimingDisplay(timing) : undefined;
+  const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
+  schedule.timingCode = literalTimingText ? undefined : timingCodeMeaning(coding) ?? timing.code?.text;
+  schedule.timingText = coding
+    ? timing.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)
+    : displayOnly;
+  schedule.timingTextIsLiteral = literalTimingText ? true : undefined;
+  preserveClockLabel(schedule, coding, coding ? undefined : timing.code?.text);
+  return schedule;
+}
+
 /** Compose the already-scoped administrations into a single clinical course.
  * Stable stage order belongs here, not to R5 sequences or R6 conversion.
  * Relative phase starts, shared delays and shared ends are lowered from
@@ -958,19 +974,21 @@ export function courseFromAdministrations(
       minutes !== undefined &&
       minutes > 0 &&
       Number.isFinite(minutes) &&
-      administrations.every(
-        (a) =>
-          a.delayMinutes === minutes &&
+      administrations.every(a => {
+        // Recognized dates and positions retain their member's offset even
+        // while the timing's eligibility remains unresolved.
+        const timing = a.schedule ?? a.provisionalSchedule;
+        return a.delayMinutes === minutes &&
           // An independently stated origin owns the member delay. Promoting
           // it here would consume it before the contextual boundary replaces it.
-          a.onsetDays === undefined && !a.onsetReference &&
+          !a.phaseStart && a.onsetDays === undefined && !a.onsetReference &&
           // Even an end-only calendar window keeps its own recurrence origin.
           // Leave the elapsed delay on that member so its grid moves with it.
-          !a.schedule?.recurrence?.calendarWindow &&
-          !a.schedule?.recurrence?.clocks?.length &&
-          !a.schedule?.recurrence?.anchors?.length &&
-          !a.schedule?.explicitEvents?.length
-      )
+          !timing?.recurrence?.calendarWindow &&
+          !timing?.recurrence?.clocks?.length &&
+          !timing?.recurrence?.anchors?.length &&
+          !timing?.explicitEvents?.length;
+      })
     ) {
       // A delay stated in minutes/hours is elapsed time, including full 24h
       // multiples. Calendar-relative onsetDays has its separate path below.

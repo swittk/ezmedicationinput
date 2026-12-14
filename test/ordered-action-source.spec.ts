@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import { orderedActionMembers, orderedOriginPosition, methodOwnerPosition,
+  joinOrderedActionSources, materializeOrderedActionSource, hasOrderedActionOrigins,
   preserveSelectedActionOrigin, selectActionArguments } from "../src/hpsg/action-binding";
+import { JoinedVector, type SourceVector } from "../src/hpsg/source-history";
 import { selectedActionScope } from "../src/hpsg/action-scope";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame } from "../src/types";
 
@@ -68,4 +70,40 @@ it("retains exact predecessor selection, independent readings and fresh replacem
   // Without an ordered source certificate, the ordinary caller retains
   // both same-origin alternatives and its first actual owner position.
   expect(methodOwnerPosition([sibling, current, last], { verb: "use", actionOwner: earlier })).toBe(1);
+});
+
+
+it.each([2, 4, 8, 16])("materializes only the requested %s-Action source while keeping exact owners", count => {
+  const origins: AdviceFrame[] = [], actions: AdviceFrame[] = [];
+  for (let i = 0; i < count; i++) {
+    const original = sourceAction(i * 20);
+    origins.push(original);
+    actions.push(preserveSelectedActionOrigin(original, { ...original }));
+  }
+  const joins: JoinedVector<AdviceFrame>[] = [];
+  let source: SourceVector<AdviceFrame> = [actions[0]];
+  for (let i = 1; i < actions.length; i++) {
+    const joined = joinOrderedActionSources(source, [actions[i]]);
+    joins.push(joined);
+    source = joined;
+  }
+  for (const joined of joins) expect(joined.values).toBeUndefined();
+  const root = joins[joins.length - 1], flat = materializeOrderedActionSource(root);
+  expect(Array.isArray(flat)).toBe(true);
+  expect(hasOrderedActionOrigins(flat)).toBe(true);
+  expect(materializeOrderedActionSource(root)).toBe(flat);
+  for (let i = 0; i < count; i++) {
+    expect(flat[i]).toBe(actions[i]);
+    expect(orderedOriginPosition(flat, origins[i])).toBe(i);
+    expect(orderedOriginPosition(flat, { ...origins[i] })).toBe(-1);
+  }
+  for (let i = 0; i + 1 < joins.length; i++) expect(joins[i].values).toBeUndefined();
+  // A later source retains this exact proof, including after an ordinary
+  // consumer requested its current prefix. No reconstructed owner enters it.
+  const next = sourceAction(count * 20);
+  const extension = joinOrderedActionSources(flat, [next]);
+  expect(extension.left).toBe(root);
+  expect(extension.values).toBeUndefined();
+  expect(materializeOrderedActionSource(extension)[count]).toBe(next);
+  expect(flat).toHaveLength(count);
 });
