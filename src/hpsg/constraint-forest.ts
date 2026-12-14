@@ -1620,7 +1620,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   relations?: ForestDaughterRelations<TContext>,
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
-  const newStats = () => ({ topologyReuses: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
+  const newStats = () => ({ topologyReuses: 0, appendedNativeChoices: 0, appendedNativeNodes: 0, receiverEdgeProjections: 0, receiverInterfaceAdmissions: 0, receiverGroupIncludes: 0, ordinaryRequests: 0, ordinarySourceNodes: 0, ordinaryQueryRows: 0, ordinaryProjectedEdges: 0,
       ordinaryExcludedEdges: 0, ordinarySourceCuts: 0, ordinaryDeliveries: 0, roleProbes: 0, roleEntries: 0, deliveryIncidenceVisits: 0, indexedNativeChoices: 0, usedNativeChoices: 0, inputPrimingVisits: 0, requestEdgeVisits: 0, requestArms: 0, requestOverlapChecks: 0, inputDomainProofVisits: 0, inputDomainArmVisits: 0, inputCohortSeedVisits: 0, inputCohorts: 0, inputCohortUpper: 0, roleMatches: 0, filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, excludedEdges: 0, excludedRuns: 0, excludedPartners: 0, retainedFailures: 0, retainedVisits: 0, goalNodes: 0, restarts: 0,
@@ -1695,7 +1695,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const change = carrierPending[carrierThrough++], node = change.node;
         // A later edge or child query class may notify this same source again.
         pendingCarrier.delete(node);
-        if (isNativeNode(node)) continue;
         const includeFragments = carrierPartial || change.partial;
         for (const receive of graphFeeds) receive(node, includeFragments);
         // Source query rows must see this original edge before any live
@@ -1708,7 +1707,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           if (prepared) requestNodes(additional);
           else for (const request of additional) initialRequests.push(request);
         }
-        if (includeFragments && prepared) node.producer!.discover(node);
+        if (!isNativeNode(node) && includeFragments && prepared) node.producer!.discover(node);
       }
     } finally {
       if (carrierThrough === carrierPending.length) {
@@ -2974,15 +2973,57 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // traversal. New edges on an existing cell remain visible through the
     // original pointer, so descendants never require history expansion.
     let reopenedRank: ((from: number) => boolean) | undefined;
+    let incomingNative: { sign: HpsgSign; term: StructuralTerm }[] | undefined;
     return {
       output,
       canReopen(input: HpsgSign[], nextRelations?: ForestDaughterRelations<TContext>) {
+        incomingNative = undefined;
         if (sharedSources || (nextRelations?.get(rule) ?? plan) !== plan ||
             Boolean(production.nativeConstraintEdges?.(context)) !== direct) return false;
         reopenedRank = undefined;
         const nextFeatures = production.ranking?.memberFeatures(context, input,
           retained ? check => { reopenedRank = check; } : undefined);
-        return nextFeatures === features && !production.ranking?.sharedSources?.(input, nextFeatures);
+        if (nextFeatures !== features || production.ranking?.sharedSources?.(input, nextFeatures)) return false;
+        // Every family checks its actual classifier and native roles. An
+        // absent interface contributes no graph node; declared zero roles
+        // retain the original leaf without opening a binary incidence.
+        let identity = nativeIdentity;
+        for (let index = graphSource.length; index < input.length; index++) {
+          const sign = input[index], active = transition.classify(sign, identity, features, sharedSources);
+          if (!active) continue;
+          const mask = direct ? production.daughterRoles?.(active) : undefined;
+          if (!mask) return false;
+          const { start, end } = sign.span;
+          if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= end || end > limit)
+            return false;
+          // MUST_REMOVE_BEFORE_033_MERGE (ALGO): additions to an existing
+          // native choice cell still rebuild; advance original immutable
+          // choice cuts without copying their prefix when this is replaced.
+          if (getCell(start, end, nativeKey(active))) return false;
+          if (mask.left || mask.right) {
+            // New terms may extend already reachable postings without
+            // changing the root interval cover or opening a fragment.
+            if (!carrierPaths || fragmentsOpen) return false;
+            const { prefix: incoming, suffix: outgoing } = carrierPaths;
+            if ((start && mask.right || end < limit && mask.left) &&
+                (incoming[start] && !incoming[end] || outgoing[end] && !outgoing[start])) return false;
+            // Check exact new native-to-constructed goal implications.
+            // Existing parents never gain a new viable span unnoticed.
+            const goals = graphSeed?.goals;
+            if (goals) for (const source of graphSeeds) {
+              const constructed = graphSeed!.constructedRoles?.(source.production) ?? {left: -1, right: -1};
+              const children = source.goals!;
+              if (mask.right & constructed.left) for (let outer = 0; outer < start; outer++)
+                if (goals.has(outer * spanStride + end) && incoming[outer] && outgoing[start] &&
+                    !children.has(outer * spanStride + start)) return false;
+              if (mask.left & constructed.right) for (let outer = end + 1; outer <= limit; outer++)
+                if (goals.has(start * spanStride + outer) && incoming[end] && outgoing[outer] &&
+                    !children.has(end * spanStride + outer)) return false;
+            }
+          }
+          (incomingNative ??= []).push({ sign, term: { active, roles: mask, identity: identity++ } });
+        }
+        return true;
       },
       reopen() {
         // The producer and its original source incidences stay fixed. Only
@@ -2998,6 +3039,33 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         unchangedRank = reopenedRank;
         reopenedRank = undefined;
         failures = previous && retained?.failures?.advance();
+        const added: ConstraintNode[] = [];
+        for (const { sign, term } of incomingNative ?? []) {
+          inventory?.set(sign, term);
+          nativeIdentity++;
+          const { start, end } = sign.span, key = nativeKey(term.active);
+          let node = getCell(start, end, key);
+          if (node) {
+            // This bag was created in this same append, and has not yet been
+            // published. No old immutable choice prefix is modified or copied.
+            (node.nativeChoices as HpsgSign[]).push(sign);
+          } else {
+            node = { id: nodes.length, start, end, active: term.active, term, producer,
+              roles: term.roles, nativeChoices: [sign], edges: [] };
+            setCell(start, end, key, node);
+            index(node); leaves.push(node); added.push(node);
+            stats.appendedNativeNodes++;
+          }
+          stats.appendedNativeChoices++;
+        }
+        for (const node of added) Object.freeze(node.nativeChoices);
+        if (added.length) {
+          carrierComponents = undefined;
+          // Native identity is per original producing plan. Retain the new
+          // term on that plan's original typed posting, never clone old cells.
+          for (const node of added) if (node.roles!.left || node.roles!.right) register(node, false);
+        }
+        incomingNative = undefined;
       },
       prepare() { finish().prepare(); },
       start() { finish().start(); },
@@ -4933,16 +5001,18 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           nextCompare !== compare || nextOrders !== orders || !completeInterfaces ||
           nextRules.size !== graphRules.length || graphRules.some(rule => !nextRules.has(rule)) ||
           rankEnvelope || nextEnvelope || deferredLeaves || nextDeferred || carrierPending.length) return false;
-      // MUST_REMOVE_BEFORE_033_MERGE (ALGO): source additions, withdrawal and
-      // changed span permissions still rebuild. Advance their original
-      // incidences here; identical actual source input already keeps its graph.
-      if (!fixedSource || nextNative.length !== graphSource.length ||
+      // MUST_REMOVE_BEFORE_033_MERGE (ALGO): existing choice-bag growth,
+      // changed terminal reach or child goals, withdrawal, span permissions,
+      // rank envelopes and deferred cuts still rebuild. Advance their original
+      // source incidences in this carrier.
+      if (!fixedSource || nextNative.length < graphSource.length ||
           graphSource.some((sign, index) => sign !== nextNative[index])) return false;
       for (const [span, permitted] of spanQueries) {
         const start = Math.floor(span / (limit + 1)), end = span % (limit + 1);
         if ((!nextAdmits || nextAdmits(start, end)) !== permitted) return false;
       }
       for (const family of families) if (!family.canReopen(nextNative, nextRelations)) return false;
+      for (let index = graphSource.length; index < nextNative.length; index++) graphSource.push(nextNative[index]);
       native = nextNative;
       projectRootRanks = nextProjectRootRanks;
       admits = nextAdmits;
@@ -4976,6 +5046,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         node.selection = node.omitted = node.bound = undefined;
       }
       for (const family of families) family.reopen();
+      drainCarrier();
       return true;
     },
     selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,

@@ -14,7 +14,7 @@ function native(start: number, end: number, amount: number): HpsgSign {
 const amount = (sign: HpsgSign) => sign.synsem.head.dose!.value!;
 type Rank = "absent" | "declined" | "ranked";
 
-function fixture(mode: Rank = "absent") {
+function fixture(mode: Rank = "absent", continuation = false, zeroRoles = false, separateIncoming = false) {
   const leaves = [native(0, 1, 1), native(0, 1, 10), native(1, 2, 2)];
   const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
   let ordinal = 0;
@@ -25,7 +25,7 @@ function fixture(mode: Rank = "absent") {
   }
   leaves.forEach(born);
   const state = { allowed: true, live: true, span: true, gates: 0, guards: 0,
-    classify: 0, compose: 0, bodies: 0, features: mode === "ranked" ? 1 : undefined as number | undefined };
+    classify: 0, compose: 0, bodies: 0, continuations: 0, features: mode === "ranked" ? 1 : undefined as number | undefined };
   const rule: HpsgPhraseRule<object> = {
     id: "test.reopened-original-graph", admission: "join",
     daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
@@ -36,9 +36,21 @@ function fixture(mode: Rank = "absent") {
         memberFeatures: () => state.features, memberCount: () => 1,
         scoreIncrement: 0, evidenceIncrement: 0
       },
-      daughterRoles: () => ({ left: 1, right: 1 }),
-      classify() { state.classify++; return { key: "leaf" }; },
-      compose() { state.compose++; return { key: "pair" }; },
+      daughterRoles: active => active.key === "idle" ? { left: 0, right: 0 } : { left: 1, right: 1 },
+      classify(_context, sign) {
+        state.classify++;
+        return amount(sign) < 0 ? zeroRoles ? { key: "idle" } : undefined
+          : { key: separateIncoming && amount(sign) === 20 ? "distinct-current" : "leaf" };
+      },
+      prepareContinuation: continuation ? (_context, input) => {
+        state.continuations++;
+        const allowed = input.every(sign => amount(sign) >= 0);
+        return () => allowed;
+      } : undefined,
+      compose(_context, left, right) {
+        state.compose++;
+        return left.key === "idle" || right.key === "idle" ? undefined : { key: "pair" };
+      },
       liveAdmits() { state.guards++; return state.live; }
     },
     combine(_context, left, right) {
@@ -74,7 +86,7 @@ function fixture(mode: Rank = "absent") {
     forest.selectComplete(sign => result.push(sign), () => false);
     return result;
   }
-  return { state, leaves, born, open, roots };
+  return { state, leaves, born, open, roots, rule };
 }
 
 for (const mode of ["absent", "declined", "ranked"] as const) {
@@ -179,7 +191,7 @@ it("rechecks actual rank input when a declined strategy becomes available", () =
   expect(f.open()).toBe(second);
 });
 
-function mixed(reverse: boolean, limit = 3) {
+function mixed(reverse: boolean, limit = 3, sourceZeroRoles = false) {
   const offset = reverse ? 1 : 0;
   const terminal = native(reverse ? 0 : 2, reverse ? 1 : 3, 4);
   const leaves = [native(offset, offset + 1, 1), native(offset, offset + 1, 10),
@@ -197,9 +209,10 @@ function mixed(reverse: boolean, limit = 3) {
     daughterPorts: () => ({ left: x => x, right: x => x }),
     restricted: {
       nativeConstraintEdges: () => true, stableDaughters: () => true,
-      daughterRoles: () => ({ left: 1, right: 1 }),
+      daughterRoles: active => active.key === "source-zero" ? { left: 0, right: 0 } : { left: 1, right: 1 },
       constructedRoles: () => ({ left: 0, right: 0 }),
-      classify: (_context, sign) => sign === terminal ? undefined : { key: "source-leaf" },
+      classify: (_context, sign) => sign === terminal ? undefined
+        : amount(sign) < 0 ? sourceZeroRoles ? { key: "source-zero" } : undefined : { key: "source-leaf" },
       compose(_context, _a, _b, start, split, end) {
         state.compositions++;
         if (start === offset && split === offset + 1 && end === offset + 2) return { key: "source-pair" };
@@ -220,7 +233,7 @@ function mixed(reverse: boolean, limit = 3) {
       daughterRoles: active => active.key === "root" ? { left: 0, right: 0 } : { left: 1, right: 1 },
       constructedRoles: (_context, producer) => producer === source.restricted
         ? { left: 1, right: 1 } : { left: 0, right: 0 },
-      classify: (_context, sign) => sign === terminal ? { key: "terminal" } : undefined,
+      classify: (_context, sign) => sign === terminal || amount(sign) === -4 ? { key: "terminal" } : undefined,
       project(_context, producer, active) {
         state.projections++;
         return producer === source.restricted && active.key === "source-pair" ? { key: "foreign" } : undefined;
@@ -253,7 +266,13 @@ function mixed(reverse: boolean, limit = 3) {
     deductions.graph = forest;
     return forest;
   }
-  return { open, state, produced, received };
+  function appendReceiver() {
+    const next = native(terminal.span.start, terminal.span.end, -4);
+    const event = { kind: "lexical" as const, index: leaves.length };
+    orders.set(next, { created: event, first: event });
+    leaves.push(next);
+  }
+  return { open, state, produced, received, appendReceiver };
 }
 
 for (const reverse of [false, true]) {
@@ -301,4 +320,232 @@ it("opens later fragment support after a complete-only selection reuses the grap
   expect(forest.output.map(amount).sort((a, b) => a - b)).toEqual([3, 7, 12, 16]);
   expect(f.produced).toHaveLength(2);
   expect(f.state.compositions).toBe(pure);
+});
+
+for (const mode of ["absent", "declined", "ranked"] as const) {
+  it("advances absent source slots with fresh live checks and " + mode + " rank", () => {
+    const f = fixture(mode), forest = f.open(), original = f.roots(forest);
+    expect(original.map(amount)).toEqual([3, 12]);
+    const classify = f.state.classify, compose = f.state.compose, gates = f.state.gates;
+    for (let count = 1; count <= 3; count++) {
+      f.leaves.push(f.born(native(1, 2, -count)));
+      f.state.allowed = count !== 1;
+      expect(f.open()).toBe(forest);
+      expect(f.state.classify).toBe(classify + count);
+      expect(f.state.compose).toBe(compose);
+      const roots = f.roots(forest);
+      expect(roots).toEqual(count === 1 ? [] : original);
+      if (count !== 1) {
+        expect(roots[0]).toBe(original[0]); expect(roots[1]).toBe(original[1]);
+      }
+      expect(forest.stats.nodes).toBe(0);
+      expect(forest.stats.edges).toBe(0);
+      expect(forest.stats.filteringPairs).toBe(0);
+    }
+    expect(f.state.gates).toBeGreaterThan(gates);
+    expect(f.state.bodies).toBe(2);
+    const checked = f.state.classify;
+    expect(f.open()).toBe(forest);
+    forest.all();
+    expect(forest.output).toEqual(original);
+    expect(f.state.classify).toBe(checked);
+  });
+}
+
+it("recomputes continuation from an appended source without a producing interface", () => {
+  const f = fixture("absent", true), forest = f.open();
+  expect(f.roots(forest).map(amount)).toEqual([3, 12]);
+  const before = f.state.continuations, compose = f.state.compose;
+  f.leaves.push(f.born(native(1, 2, -1)));
+  expect(f.open()).toBe(forest);
+  expect(f.roots(forest)).toEqual([]);
+  expect(f.state.continuations).toBeGreaterThan(before);
+  expect(f.state.compose).toBe(compose);
+  expect(f.state.bodies).toBe(2);
+});
+
+for (const reverse of [false, true]) {
+  it("requires every producer to reject an appended source (reverse " + reverse + ")", () => {
+    const f = mixed(reverse), first = f.open(), original: HpsgSign[] = [];
+    first.selectComplete(sign => original.push(sign), () => false);
+    expect(original.map(amount)).toEqual([7, 16]);
+    f.appendReceiver();
+    const second = f.open();
+    expect(second).not.toBe(first);
+    const result: HpsgSign[] = [];
+    second.selectComplete(sign => result.push(sign), () => false);
+    expect(result.map(amount).sort((a, b) => a - b)).toEqual([-1, 7, 8, 16]);
+    expect(result.find(sign => amount(sign) === 7)).toBe(original[0]);
+    expect(result.find(sign => amount(sign) === 16)).toBe(original[1]);
+    expect(f.produced.map(amount)).toEqual([3, 12]);
+    for (const sign of f.received) expect(f.produced).toContain(sign);
+  });
+}
+
+for (const mode of ["absent", "declined", "ranked"] as const) {
+  it("records excluded native source roles without rebuilding with " + mode + " rank", () => {
+    const f = fixture(mode, false, true), forest = f.open(), original = f.roots(forest);
+    const pure = { classify: f.state.classify, compose: f.state.compose };
+    const spans = [[1, 2], [0, 1], [0, 2]];
+    for (let index = 0; index < spans.length; index++) {
+      const [start, end] = spans[index];
+      f.leaves.push(f.born(native(start, end, -index - 1)));
+      expect(f.open()).toBe(forest);
+      expect(f.state.classify).toBe(pure.classify + index + 1);
+      expect(f.state.compose).toBe(pure.compose);
+      expect(forest.stats.appendedNativeChoices).toBe(1);
+      expect(forest.stats.appendedNativeNodes).toBe(1);
+      expect(forest.stats.nodes).toBe(0);
+      expect(forest.stats.edges).toBe(0);
+      const result = f.roots(forest);
+      expect(result).toEqual(original);
+      expect(result[0]).toBe(original[0]); expect(result[1]).toBe(original[1]);
+    }
+    forest.all();
+    expect(forest.output).toEqual(original);
+    expect(f.state.bodies).toBe(2);
+  });
+}
+
+it("groups only the new excluded choices before their first publication", () => {
+  const f = fixture("absent", false, true), forest = f.open(), original = f.roots(forest);
+  f.leaves.push(f.born(native(1, 2, -1)), f.born(native(1, 2, -2)));
+  expect(f.open()).toBe(forest);
+  expect(forest.stats.appendedNativeChoices).toBe(2);
+  expect(forest.stats.appendedNativeNodes).toBe(1);
+  expect(f.roots(forest)).toEqual(original);
+  f.leaves.push(f.born(native(1, 2, -3)));
+  const rebuilt = f.open();
+  expect(rebuilt).not.toBe(forest);
+  expect(f.roots(rebuilt)).toEqual(original);
+  expect(f.state.bodies).toBe(2);
+});
+
+it("keeps missing native roles unknown for an appended classified source", () => {
+  const f = fixture("absent", false, true);
+  delete f.rule.restricted!.daughterRoles;
+  const first = f.open(), original = f.roots(first);
+  f.leaves.push(f.born(native(1, 2, -1)));
+  const second = f.open();
+  expect(second).not.toBe(first);
+  expect(f.roots(second)).toEqual(original);
+  expect(f.state.bodies).toBe(2);
+});
+
+it("recomputes continuation after storing an excluded original native source", () => {
+  const f = fixture("absent", true, true), forest = f.open();
+  expect(f.roots(forest).map(amount)).toEqual([3, 12]);
+  const before = f.state.continuations, compose = f.state.compose;
+  f.leaves.push(f.born(native(1, 2, -1)));
+  expect(f.open()).toBe(forest);
+  expect(forest.stats.appendedNativeChoices).toBe(1);
+  expect(forest.stats.appendedNativeNodes).toBe(1);
+  expect(f.roots(forest)).toEqual([]);
+  expect(f.state.continuations).toBeGreaterThan(before);
+  expect(f.state.compose).toBe(compose);
+});
+
+for (const reverse of [false, true]) {
+  it("does not publish a zero-role append before every producer accepts reuse (reverse " + reverse + ")", () => {
+    const f = mixed(reverse, 3, true), first = f.open(), original: HpsgSign[] = [];
+    first.selectComplete(sign => original.push(sign), () => false);
+    f.appendReceiver();
+    const second = f.open();
+    expect(second).not.toBe(first);
+    expect(first.stats.appendedNativeChoices).toBe(0);
+    expect(first.stats.appendedNativeNodes).toBe(0);
+    const result: HpsgSign[] = [];
+    second.selectComplete(sign => result.push(sign), () => false);
+    expect(result.map(amount).sort((a, b) => a - b)).toEqual([-1, 7, 8, 16]);
+    expect(result.find(sign => amount(sign) === 7)).toBe(original[0]);
+    expect(result.find(sign => amount(sign) === 16)).toBe(original[1]);
+    expect(f.produced.map(amount)).toEqual([3, 12]);
+  });
+}
+
+
+it("advances a live nonzero-role source append without replacing old edges or reopening withdrawn inputs", () => {
+  const f = fixture("declined", false, false, true), forest = f.open(), first = f.roots(forest);
+  expect(first.map(amount)).toEqual([3, 12]);
+  const before = { classify: f.state.classify, compose: f.state.compose, bodies: f.state.bodies };
+  const input = f.leaves.concat(f.born(native(0, 1, 20)));
+  const reopened = f.open(input);
+  expect(reopened).toBe(forest);
+  const rows = f.roots(reopened);
+  expect(rows.map(amount)).toEqual([3, 12, 22]);
+  expect(rows[0]).toBe(first[0]);
+  expect(rows[1]).toBe(first[1]);
+  expect(f.state.classify - before.classify).toBe(1);
+  expect(f.state.compose - before.compose).toBe(1);
+  expect(f.state.bodies - before.bodies).toBe(1);
+  expect(reopened.stats.edges).toBe(1);
+
+  // Live rejection is not a permanent source deletion.
+  f.state.allowed = false;
+  expect(f.open(input)).toBe(forest);
+  expect(f.roots(forest)).toEqual([]);
+  f.state.allowed = true;
+  expect(f.open(input)).toBe(forest);
+  expect(f.roots(forest)).toEqual(rows);
+
+  // A genuine withdrawal changes the historical support and must not
+  // be treated as an append. It cannot open the removed alternative.
+  const withdrawn = f.open([input[0], input[2], input[3]]);
+  expect(withdrawn).not.toBe(forest);
+  expect(f.roots(withdrawn).map(amount)).toEqual([3, 22]);
+});
+
+
+it.each([false, true])("rebuilds when a native append changes %s terminal reach or a foreign child goal", connected => {
+  const left = native(0, 1, 1), short = native(1, 2, 2), wide = native(1, 3, 3);
+  const bridge = native(3, 4, 4), priorTail = native(2, 4, 100), nextTail = native(3, 4, 200);
+  const input = [left, short, wide, ...(connected ? [bridge] : []), priorTail];
+  const next = input.concat(nextTail), orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  next.forEach((value, index) => {
+    const event = { kind: "lexical" as const, index };
+    orders.set(value, { created: event, first: event });
+  });
+  const spans: string[] = [];
+  const source: HpsgPhraseRule<object> = {
+    id: "test.append-child-goal-source", admission: "exhaustive",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      daughterRoles: active => active.key === "leaf" ? { left: 1, right: 1 } : { left: 0, right: 0 },
+      constructedRoles: () => ({ left: 0, right: 0 }),
+      project: () => undefined,
+      classify: (_context, sign) => amount(sign) < 100 ? { key: "leaf" } : undefined,
+      compose(_context, left, right, start, split, end) {
+        spans.push(start + "/" + split + "/" + end);
+        return left.key === "leaf" && right.key === "leaf" ? { key: "group" } : undefined;
+      }
+    },
+    combine: (_context, left, right) => native(left.span.start, right.span.end, amount(left) + amount(right))
+  };
+  const receiver: HpsgPhraseRule<object> = {
+    id: "test.append-child-goal-receiver", admission: "exhaustive",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      daughterRoles: active => ({ left: active.key === "head" ? 1 : 0, right: active.key === "tail" ? 1 : 0 }),
+      constructedRoles: (_context, producer) => ({ left: producer === source.restricted ? 1 : 0, right: 0 }),
+      project: (_context, producer, active) =>
+        producer === source.restricted && active.key === "group" ? { key: "head" } : undefined,
+      classify: (_context, sign) => amount(sign) >= 100 ? { key: "tail" } : undefined,
+      compose: (_context, left, right) => left.key === "head" && right.key === "tail" ? { key: "complete" } : undefined
+    },
+    combine: (_context, left, right) => native(left.span.start, right.span.end, amount(left) + amount(right))
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source, receiver] };
+  const rules = new Set([source, receiver]), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, input, 4, compare, orders, true);
+  const before: HpsgSign[] = [];
+  forest.selectComplete(sign => before.push(sign), () => false);
+  expect(before.map(amount)).toEqual([103]);
+  expect(spans).not.toContain("0/1/3");
+  expect(forest.reopen(context, grammar, rules, next, 4, compare, orders, true)).toBe(false);
+  expect(forest.stats.appendedNativeChoices).toBe(0);
+  const rebuilt = constraintForest(context, grammar, rules, next, 4, compare, orders, true);
+  const after: HpsgSign[] = [];
+  rebuilt.selectComplete(sign => after.push(sign), () => false);
+  expect(after.map(amount).sort((a, b) => a - b)).toEqual([103, 204]);
+  expect(spans).toContain("0/1/3");
 });

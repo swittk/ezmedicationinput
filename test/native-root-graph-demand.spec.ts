@@ -362,3 +362,52 @@ it("keeps an empty ordinary source reader inert across original-graph reopening"
   expect(delivered[0]).toBe(made[0]);
   expect(empty.take()).toBe(false);
 });
+
+
+it("extends an already prepared ordinary boundary with a new active original source", () => {
+  const calls: string[] = [], made: HpsgSign[] = [], native = [0, 1, 2, 3].map(sign);
+  const source = executableBoundarySource(1, calls, made);
+  source.restricted!.classify = (_context, value): Count | undefined =>
+    value.span.start < 1 ? undefined : { key: value.synsem.head.dose?.value === 20 ? "new-leaf" : "leaf", count: 1 };
+  source.restricted!.daughterRoles = active => ({ left: 1, right: active.key.endsWith("leaf") ? 1 : 0 });
+  source.restricted!.compose = (_context, left, right, start, split, end): Count | undefined => {
+    calls.push(start + "/" + split + "/" + end);
+    return right.key.endsWith("leaf")
+      ? { key: "group", count: (left as Count).count + (right as Count).count } : undefined;
+  };
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 4, compare, orders, true);
+  const cut = forest.prepareBoundary(1, false), before = Array.from(cut);
+  const root = before.find(node => node.end === 4)!, edge = root.edges[0], oldLeaf = before[0];
+  const first: HpsgSign[] = [];
+  const reader = forest.requestSources([{ node: root }], value => first.push(value));
+  while (reader.take()) { /* original partial source */ }
+  reader.close();
+  expect(first.map(value => value.synsem.head.dose!.value)).toEqual([9]);
+  const added = sign(1);
+  added.synsem.head.dose = { value: 20 };
+  added.fs = signFeatureStructure(added.type, added.synsem);
+  const birth = { kind: "lexical" as const, index: native.length };
+  orders.set(added, { created: birth, first: birth });
+  const input = native.concat(added);
+  expect(forest.reopen(context, grammar, rules, input, 4, compare, orders, true)).toBe(true);
+  const bodies = made.length;
+  const after = Array.from(forest.prepareBoundary(1, false));
+  expect(after.find(node => node.end === 4)).toBe(root);
+  expect(root.edges[0]).toBe(edge);
+  expect(after[0]).toBe(oldLeaf);
+  expect(oldLeaf.nativeChoices![0]).toBe(native[1]);
+  expect(Object.isFrozen(oldLeaf.nativeChoices)).toBe(true);
+  expect(after).toHaveLength(before.length + 1);
+  expect(after[after.length - 1].nativeChoices![0]).toBe(added);
+  expect(Array.from(cut)).toEqual(before);
+  expect(made).toHaveLength(bodies);
+  const delivered: HpsgSign[] = [];
+  const current = forest.requestSources([{ node: root }], value => delivered.push(value));
+  while (current.take()) { /* same original graph and current invocation */ }
+  current.close();
+  expect(delivered.map(value => value.synsem.head.dose!.value).sort((a, b) => a! - b!)).toEqual([9, 27]);
+  expect(forest.stats.appendedNativeChoices).toBe(1);
+  expect(forest.stats.appendedNativeNodes).toBe(1);
+});
