@@ -47,7 +47,7 @@ import {
 import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom, hasQualifiedPrnWording } from "./prn";
+import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom, normalizedPrnReasonText } from "./prn";
 import { defaultSymptomTextTranslations, normalizeSymptomKey, readDefaultSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
@@ -1371,22 +1371,18 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const stock = defaultSymptomTextTranslations(system, coding?.code, authoredText);
   const independent = (text: string) => !stock || defaultSymptomTextTranslations(system, coding?.code, text) !== stock;
   const generic = stock && stock === defaultSymptomTextTranslations(system, coding?.code, undefined);
-  // An ordinary translation of a coding is not a new concept label. With
-  // a stock scalar, replace it only when the concept primitive expands the
-  // named finding itself. Preserve regional synonyms and Coding translations.
-  const expandsFinding = (text: string, locale?: string) => {
-    if (!stock || !independent(text)) return false;
-    // A complete presence predicate can introduce the same finding as
-    // its nominal form. A regional alias merely containing the stock
-    // noun is not sufficient evidence of a qualified symptom.
-    const sameFinding = (label: string) =>
-      resolveWholePrnSymptom(label, readDefaultSymptomDefinition)?.i18n === stock;
-    if (sameFinding(text)) return false;
-    return hasQualifiedPrnWording(text, authoredText, stock, locale);
-  };
+  // Locale alternatives do not establish one replacement scalar. Reuse
+  // the existing complete-label owner so import and normalized metadata
+  // require the same unambiguous qualification before promoting wording.
+  const supplied = generic ? codeableConceptTranslationI18n(concept, coding) : undefined;
+  const qualified = generic && authoredText ? normalizedPrnReasonText({
+    text: authoredText,
+    i18n: withTranslationFallback(supplied?.text, supplied?.display),
+    coding: coding?.code ? { code: coding.code, display: coding.display, system: coding.system } : undefined
+  }) : undefined;
   const companion = !authoredText ? firstTranslationContent(concept._text, independent) ??
     firstTranslationContent(coding?._display, independent) :
-    generic ? firstTranslationContent(concept._text, expandsFinding) : undefined;
+    qualified && qualified !== authoredText ? qualified : undefined;
   const i18n = codeableConceptTranslationI18n(concept, coding, companion ? undefined : stock);
   if (companion) {
     // Either primitive may repeat the broad code while the other locale
