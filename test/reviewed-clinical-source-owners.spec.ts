@@ -299,7 +299,13 @@ describe("complete clinical owners after measured and selected nominals", () => 
           .toMatch(/30[–-]60 minutes before breakfast unless dizziness/i);
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
           .toMatch(/ก่อนอาหารเช้า 30[–-]60 นาที เว้นแต่ เวียนศีรษะ/u);
-      } else expect(member.predicate).toBeUndefined();
+      } else {
+        expect(member.predicate).toBeUndefined();
+        if (bound === "more than 30") {
+          const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          expect(text).toMatch(/(?:(?:if|when)\s+(?:dizzy|dizziness)[^.;]*\bhold\b[^.;]*(?:more than|over|>)\s*30\s*(?:minutes?|min)\s+before breakfast|\bhold\b[^.;]*(?:more than|over|>)\s*30\s*(?:minutes?|min)\s+before breakfast[^.;]*(?:if|when)\s+(?:dizzy|dizziness))/i);
+        }
+      }
       // A successful target match does not resolve an actual clock in the window.
       expect(() => nextDueDoses(input, query)).toThrow(expect.objectContaining({ code: "timing-required" }));
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
@@ -457,6 +463,13 @@ describe("FULL621511 actual pairs after exclusive timing projection", () => {
         expect(nextDueDoses(input, options)).toHaveLength(2);
         expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 1, unit: "tab" });
+        const dizzyOptions = { ...options,
+          evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+            evaluateMedicationCondition(condition, { dizzy: true, nauseated: true }) };
+        const beforeBreakfast = member === members[0];
+        expect(nextDueDoses(input, dizzyOptions)).toHaveLength(beforeBreakfast ? 0 : 2);
+        expect(calculateTotalUnits({ dosage: input, ...dizzyOptions, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: beforeBreakfast ? 0 : 1, unit: "tab" });
       }
       expect(input).toStrictEqual(before);
     }
@@ -629,6 +642,9 @@ describe("FULL626717 modifier-led coordinated procedure ownership", () => {
         role: AdviceArgumentRole.Time, conceptId: "immediacy"
       }));
       else expect(spit.args.some(arg => arg.conceptId === "immediacy")).toBe(false);
+      const spitTimes = spit.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      expect(spitTimes.map(arg => arg.conceptId)).toEqual(fixture.expected.immediacy ? ["immediacy"] : []);
+      expect(spitTimes.some(arg => arg.normalized && /^\d{2}:\d{2}/u.test(arg.normalized))).toBe(false);
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain("08:00");
@@ -648,6 +664,7 @@ describe("FULL626717 modifier-led coordinated procedure ownership", () => {
           : /ก่อน\s*08:00(?::00)?(?![\d:])/u;
         expect(rinseText).toMatch(beforeEight);
         expect(spitText).not.toMatch(beforeEight);
+        expect(spitText).not.toMatch(/(?<![\d:])0?8:00(?::00)?(?![\d:])/u);
         const immediate = locale === "en" ? /\bimmediately\b/iu : /ทันที/u;
         expect(rinseText).not.toMatch(immediate);
         if (fixture.expected.immediacy) expect(spitText).toMatch(immediate);
@@ -739,7 +756,12 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
   });
 
   it.each(forms)("I02 qualifies only the nested course prompt by its parent branch in %s", form => {
-    const standard = tablet(), early = tablet(), delayed = tablet();
+    const [standard, early, delayed] = ([
+      [2, "2027-01-01T08:00:00Z"], [3, "2027-01-01T09:00:00Z"], [5, "2027-01-02T08:00:00Z"]
+    ] as const).map(([value, time]) => ({ ...tablet(),
+      doseAndRate: [{ doseQuantity: { value, unit: "tab" } }],
+      timing: { event: [time] }
+    }));
     setDosageAlternativeChoice(standard, { groupId: "dose-plan", branchId: "standard" });
     setDosageAlternativeChoice(early, { groupId: "dose-plan", branchId: "loading",
       nested: { groupId: "start-plan", branchId: "early" } });
@@ -754,8 +776,16 @@ describe("FULL6271593562 complete selected directions and choice scope", () => {
     expect(en).toContain("Choose one: (1) or (2).");
     expect(en).toContain("Choose one: (3) or (4) only if (2).");
     expect(th).toContain("เลือกอย่างใดอย่างหนึ่ง: (3) หรือ (4) เฉพาะเมื่อ (2).");
-    expect(nextDueDosesDetailed(input, { ...query, alternativeChoices: { "dose-plan": "standard" } })
-      .map(dose => dose.time)).toEqual(["2027-01-01T08:00:00+00:00"]);
+    const doses = nextDueDosesDetailed(input, { ...query, limit: 10,
+      alternativeChoices: { "dose-plan": "standard" } });
+    expect(doses).toHaveLength(1);
+    expect(doses[0]).toMatchObject({
+      time: "2027-01-01T08:00:00+00:00",
+      administration: {
+        amounts: [{ quantity: { value: 2, unit: "tab" } }],
+        choice: { groupId: "dose-plan", branchId: "standard" }
+      }
+    });
     expect(input).toStrictEqual(before);
   });
 
@@ -889,6 +919,7 @@ describe("FULL6271593562 replayed warnings retain live conditions", () => {
       const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(text).toContain(kind === "inline" ? "ความดันโลหิตต่ำขณะยืน" : "SBP < 90 mmHg");
       expect(text).toMatch(/<\s*90\s*mmHg/u);
+      expect(text).toMatch(/(?:ห้าม\s*รับประทาน[^.;]*<\s*90\s*mmHg|<\s*90\s*mmHg[^.;]*ห้าม\s*รับประทาน)/u);
       expect(text.match(/90/gu)).toHaveLength(1);
       expect(input).toStrictEqual(before);
     }

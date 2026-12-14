@@ -4532,8 +4532,12 @@ describe("C37 selected clinical identity and source wording", () => {
         console.info("C37-M04", dose, quantity, label(input), label(input, "th"));
         expect(quantity).toMatchObject({ value: 0.5, unit: "tab" });
         expect(quantity?.comparator).toBe(dose.startsWith("approximately") ? "~" : undefined);
-        expect(label(input)).toContain("0.5");
-        expect(label(input).match(/(?<![\d.])\d+(?:\.\d+)?\s*mg\b/giu)).toEqual(["5 mg"]);
+        const preview = label(input);
+        expect(preview).toMatch(/\b0\.5\s+tablets?\b/i);
+        const qualifiedDose = /(?:approximately|about|~)\s*0\.5\s+tablets?\b/i;
+        if (dose.startsWith("approximately")) expect(preview).toMatch(qualifiedDose);
+        else expect(preview).not.toMatch(qualifiedDose);
+        expect(preview.match(/(?<![\d.])\d+(?:\.\d+)?\s*mg\b/giu)).toEqual(["5 mg"]);
       }
     });
   it.each([true, false])("M05 keeps the selected source extent of a later measured clock=%s", measured => {

@@ -5075,6 +5075,13 @@ describe("C38 shared clinical lexical ownership", () => {
         for (const locale of ["en", "th"]) {
           const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(label).toContain("5"); expect(label).toContain("30"); expect(label).toContain("1");
+          if (locale === "en") {
+            expect(label).toMatch(/^(?:(?:taking|take)\s+1\s+tablets?\b[^.;]*[;,]\s*then\s+swish\s+5\s*mL\s+for\s+30\s+seconds?\b|swish\s+5\s*mL\s+for\s+30\s+seconds?\b[^.;]*\bafter\s+taking\s+1\s+tablets?\b|after\s+taking\s+1\s+tablets?\b[^.;]*[,;]\s*swish\s+5\s*mL\s+for\s+30\s+seconds?\b)/i);
+            if (timing.endsWith("breakfast")) expect(label).toMatch(/(?:taking|take)\s+1\s+tablets?\b[^.;]*breakfast/i);
+          } else {
+            expect(label).toMatch(/^(?:รับประทาน\s*1\s*เม็ด[^.]*?จากนั้น\s*กลั้วปาก\s*5\s*(?:มิลลิลิตร|mL)\s*นาน\s*30\s*วินาที|กลั้วปาก\s*5\s*(?:มิลลิลิตร|mL)\s*นาน\s*30\s*วินาที[^.]*?หลัง(?:จาก)?\s*รับประทาน\s*1\s*เม็ด|หลัง(?:จาก)?\s*รับประทาน\s*1\s*เม็ด[^.]*?กลั้วปาก\s*5\s*(?:มิลลิลิตร|mL)\s*นาน\s*30\s*วินาที)/);
+            if (timing.endsWith("breakfast")) expect(label).toMatch(/รับประทาน\s*1\s*เม็ด(?:(?!จากนั้น)[^.])*(?:breakfast|อาหารเช้า)/);
+          }
         }
       }
     });
@@ -5173,9 +5180,9 @@ describe("C38 unresolved temporal constituents", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("once daily");
-      expect(en).toContain("30"); expect(en).toContain("breakfast with milk");
+      expect(en).toMatch(/\b30\s*(?:minutes?|min)\s+before\s+breakfast with milk/i);
       expect(th).toContain("วันละครั้ง");
-      expect(th).toContain("30"); expect(th).toContain("breakfast with milk");
+      expect(th).toMatch(/(?:\b30\s*(?:minutes?|min)\s+before\s+breakfast with milk|30\s*นาที\s*ก่อน\s*breakfast with milk|ก่อน\s*breakfast with milk\s*30\s*นาที)/i);
       console.info("C38-M20-qualified", { en, th, provisional: member.provisionalSchedule });
     }
   });

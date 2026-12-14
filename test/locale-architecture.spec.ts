@@ -3980,9 +3980,9 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
 ];
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const guard = "(?:if|when)\\s+(?:your\\s+)?(?:systolic\\s+(?:BP|blood pressure)|SBP)\\s+(?:is\\s+)?(?:over|above|greater\\s+than|>)\\s*(?<![\\d.])100(?!\\d|\\.\\d)";
-  const callInGuard = new RegExp("(?:" + guard +
-    "\\s*,?\\s*(?:(?![.;]|\\b(?:if|when|otherwise|else)\\b).)*?\\bcall the clinic\\b(?=\\s*(?:[.;]|$))|" +
-    "\\bcall the clinic\\s*,?\\s+" + guard + "(?=\\s*(?:[.;]|$)))", "iu");
+  const callInGuard = new RegExp("(?:^|[.;])\\s*(?:" + guard +
+    ",?\\s+(?:hold\\s+the\\s+before-breakfast\\s+dose\\s+and\\s+)?call\\s+the\\s+clinic|" +
+    "call\\s+the\\s+clinic,?\\s+" + guard + ")(?=\\s*(?:[.;]|$))", "iu");
   const negativeCall = /\b(?:do\s+not|don't|never|must\s+not|should\s+not|cannot|can't)\s+call\s+the\s+clinic\b/iu;
   const affirmativeCall = (text: string) => callInGuard.test(text) && !negativeCall.test(text);
   for (const fixture of fixtures) it(fixture.finding + " " + fixture.id, () => {
@@ -4071,6 +4071,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
             "If SBP is over 100, do not call the clinic.",
             "Call the clinic now, and if SBP is over 100, hold the dose.",
             "If SBP is over 1000, call the clinic.",
+            "If SBP is over 100 and below 150, call the clinic.",
             "If SBP is over 100, hold the before-breakfast dose and call the clinic unless you feel dizzy.",
             "Call the clinic if SBP is over 100 unless you feel dizzy."
           ]) expect(affirmativeCall(wrong)).toBe(false);
@@ -4168,6 +4169,8 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           expect(item.meta.canonical.clauses[0].sourceProjectionVerified).toBe(false);
           expect(item.shortText).toMatch(/\b(?:right eye|OD)\b[^.;]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu);
           expect(item.shortText).toMatch(/(?<![\d.])1\s*(?:drop|gtt)\b/iu);
+          const dosePhrase = item.shortText.split(/\bunless\b/iu)[0];
+          expect(dosePhrase).not.toMatch(/\b(?:not|never|don['’]t|cannot|can['’]t|withhold|hold|omit|skip|no)\b/iu);
         }
       }
       if (fixture.provider) {
