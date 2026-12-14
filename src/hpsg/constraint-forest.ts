@@ -170,11 +170,11 @@ export interface ConstraintProducer {
 /** An immutable original-source request. Absence of a domain is explicit whole support. */
 export interface ConstraintRequest {
   readonly node: ConstraintNode;
-  readonly domain?: NativeDerivationDomain<ConstraintNode, ConstraintEdge>;
+  readonly domain?: ConstraintQueryDomain;
 }
 interface InputDomains {
-  readonly left?: NativeDerivationDomain<ConstraintNode, ConstraintEdge>;
-  readonly right?: NativeDerivationDomain<ConstraintNode, ConstraintEdge>;
+  readonly left?: ConstraintQueryDomain;
+  readonly right?: ConstraintQueryDomain;
 }
 /** One original incidence under a particular correlated request. */
 const unrestrictedInputs: InputDomains = {};
@@ -1815,6 +1815,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   const originalRequests = new Map<ConstraintNode, {
     whole?: RequestedSource; domains: WeakMap<InputDomain, RequestedSource>; all: RequestedSource[];
     receiving?: Set<RequestedSource>;
+    activated: WeakMap<object, ConstraintQueryDomain>;
   }>();
   let incidenceRequests = new WeakMap<ConstraintEdge, IncidenceRequest[]>();
   const initialRequests: ConstraintRequest[] = [];
@@ -1826,7 +1827,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const { node, domain } = request;
     if (domain && domain.node !== node) throw new TypeError("Source request changed its original node");
     let state = originalRequests.get(node);
-    if (!state) originalRequests.set(node, state = { domains: new WeakMap(), all: [] });
+    if (!state) originalRequests.set(node, state = { domains: new WeakMap(), activated: new WeakMap(), all: [] });
     let found = domain ? state.domains.get(domain) : state.whole;
     if (!found) {
       found = { node, domain, incidences: [], byEdge: new Map(), unsubscribe: [], through: 0 };
@@ -1925,7 +1926,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     useNative(value);
     receiver.receive(value.sign);
   }
-  type InputDomain = NativeDerivationDomain<ConstraintNode, ConstraintEdge>;
+  type InputDomain = ConstraintQueryDomain;
   function nativeInput(node: ConstraintNode, nativeChoice: number): LiveValue {
     const values = node.nativeValues ??= [];
     let value = values[nativeChoice];
@@ -2081,17 +2082,24 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       let announced = !current.expanded;
       if (announced) additional.push(current);
       current.expanded = true;
-      function* newOriginalEdges(): Iterable<ConstraintEdge> {
-        for (let i = current.complete ? current.through : 0; i < node.edges.length; i++) yield node.edges[i];
-      }
-      const edges = domain ? domain.originalEdges?.() ?? node.edges : newOriginalEdges();
-      for (const edge of edges) {
-        stats.requestEdgeVisits++;
-        if (edge.mother !== node) throw new TypeError("Source request changed its original producing edge");
-        if (!domain && !node.producer!.supportsEdge(edge)) continue;
-        if (domain) {
-          for (const arm of domain.daughters(edge)) add(edge, arm);
-        } else {
+      if (domain) {
+        const activated = originalRequests.get(node)!.activated;
+        const previous = activated.get(domain.scope);
+        // Earlier activated incidences stay on the same original graph.
+        // The next immutable cut contributes only its actual paired changes;
+        // an older requested cut still tests its own exact proof membership.
+        if (!previous || previous.revision < domain.revision) activated.set(domain.scope, domain);
+        for (const change of domain.changesSince(previous)) {
+          stats.requestEdgeVisits++;
+          if (change.edge.mother !== node) throw new TypeError("Source request changed its original producing edge");
+          add(change.edge, change.current);
+        }
+      } else {
+        for (let i = current.complete ? current.through : 0; i < node.edges.length; i++) {
+          const edge = node.edges[i];
+          stats.requestEdgeVisits++;
+          if (edge.mother !== node) throw new TypeError("Source request changed its original producing edge");
+          if (!node.producer!.supportsEdge(edge)) continue;
           const arm = node.producer!.inputs(edge);
           watchRequestInputs(current, edge);
           if (arm) add(edge, arm);
