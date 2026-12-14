@@ -1283,7 +1283,7 @@ interface PhraseBody<TContext> {
   /** Necessary outside constraints on this rule for a closed root.
    * Partial parses still see the complete set of actual operands. */
   outside?(context: TContext, byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]):
-    ((left: HpsgSign, right: HpsgSign, accept?: HpsgMotherAcceptance) => boolean) | undefined;
+    HpsgOutsideDaughters | undefined;
   /** Closed fragments may coexist around tokens lacking any lexical analysis. */
   acrossUnparsed?: true;
   /** Only the immediate caller can supply the guard it just evaluated

@@ -830,11 +830,13 @@ export function constructionDaughterJoin(
     // Every semantic operation retains its actual Dose, Condition, source
     // boundaries and warnings for this same original construction equation.
     if ("conditionInput" in source) return project(source.conditionInput);
-    if (!("firstAction" in source))
+    const traits = "kind" in source && source.kind === "procedure-sequence" ? source.producing.traits :
+      "firstAction" in source ? independentActionSourceTraits(source) : undefined;
+    if (traits === undefined)
       throw new TypeError("Native construction source has no original semantic input");
-    const traits = independentActionSourceTraits(source);
-    // Closed Actions have no Condition, indication, Dose binding, or incoming
-    // marker. Their actual lexical punctuation still constrains a later scope.
+    // Both declared Action families retain empty Condition, indication, Dose
+    // binding and coordination fields. Procedure traits are certified by its
+    // original producer; actual lexical punctuation still constrains scope.
     return intern(traits, traits, 0, false, false, false, false, false,
       separated && nonlocalConditionTarget(source), undefined, false, undefined);
   }
