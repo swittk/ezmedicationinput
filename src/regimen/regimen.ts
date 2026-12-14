@@ -1369,6 +1369,7 @@ function expandSelectedAdjustments(
     replacement.productFormKey = current.productFormKey;
     replacement.relativeAdministrationInterval = current.relativeAdministrationInterval;
     replacement.relativePhaseStart = current.relativePhaseStart;
+    replacement.regimenChoiceSource = current.regimenChoiceSource;
     const days = current.primaryClause.regimenAdjustment === "replace-target"
       ? current.primaryClause.schedule?.dayOfWeek : undefined;
     replacement.eventAlternativeProjection = days?.length
@@ -1589,13 +1590,19 @@ function expandSelectedAdjustments(
         Boolean(replacedClockValue && previous.some(state =>
           state.primaryClause.schedule?.timeOfDay?.some(clock => normalizeClock(clock) === replacedClockValue)));
       if (continuesPredecessor) {
-        if (replacedClockValue) {
-          const donors = previous.filter(state => state.primaryClause.schedule?.timeOfDay?.some(
-            clock => normalizeClock(clock) === replacedClockValue));
+        if (replacedClockValue || replacedEvent) {
+          const donors = previous.filter(state => replacedClockValue
+            ? state.primaryClause.schedule?.timeOfDay?.some(clock => normalizeClock(clock) === replacedClockValue)
+            : matchesReplacementOffset(state.primaryClause.schedule) &&
+              (state.primaryClause.schedule?.when?.indexOf(replacedEvent!) ?? -1) >= 0);
           if (donors.length === 1) {
             const donor = donors[0], alternatives = donor.primaryClause.schedule?.eventAlternatives;
-            // The named clock is concurrent with this actual selected choice.
-            // It keeps its unindexed role when its dose is replaced.
+            // A replacement keeps the selected donor's authored branch. Its new
+            // source segment cannot itself establish membership in that choice.
+            states[adjustments[0]].regimenChoiceSource = donor.regimenChoiceSource ??
+              outputSegments[prior.members[previous.indexOf(donor)]].start;
+            // The uniquely named clock or event is concurrent with this
+            // actual choice. Its replacement keeps the unindexed role.
             const projection = alternatives?.length ? {
               source: donor.eventAlternativeSource ?? alternatives[0], alternativeCount: alternatives.length,
               sourceDays: donor.primaryClause.schedule?.dayOfWeek
@@ -1620,7 +1627,8 @@ function expandSelectedAdjustments(
                 clock => normalizeClock(clock) === replacedClockValue))
             ? eventAlternativeScheduleProjections(donor.primaryClause.schedule!,
                 `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause),
-                { target: target.schedule, events, projected: projectedReplacements })
+                { target: target.schedule, events, projected: projectedReplacements },
+                donor.primaryClause.prn?.enabled === true)
             : undefined;
           for (const projection of continuedOptions ?? [undefined]) {
             // Empty options contribute no unaffected administration; surviving
@@ -1634,6 +1642,7 @@ function expandSelectedAdjustments(
             clone.methodVerb = donor.methodVerb;
             clone.productFormKey = donor.productFormKey;
             clone.eventAlternativeSource = donor.eventAlternativeSource;
+            clone.regimenChoiceSource = donor.regimenChoiceSource;
             clone.eventAlternativeProjection = donor.eventAlternativeProjection;
             // The new phase owns its allowance, while the original source
             // daughter still identifies the same choice across both phases.
@@ -1776,7 +1785,8 @@ function expandSelectedAdjustments(
           const days = projection.replacementDays ?? projection.sourceDays;
           local.dayOfWeek = days && [...days];
         }
-        if (local.frequency !== undefined && local.period === 1 && local.periodUnit === FhirPeriodUnit.Day) {
+        if (!current.primaryClause.prn?.enabled && local.frequency !== undefined &&
+            local.period === 1 && local.periodUnit === FhirPeriodUnit.Day) {
           local.frequency = (local.when?.length ?? 0) + (local.timeOfDay?.length ?? 0);
           if (local.frequencyMax !== undefined) local.frequencyMax = local.frequency;
           if (local.frequency !== schedule.frequency) delete local.timingCode;
@@ -1794,7 +1804,8 @@ function expandSelectedAdjustments(
           first = local;
         } else {
           sharePartitionedAdministrationAllowance(first, local,
-            "event-count:" + (index + 1), selectedAdministrationTargetIndex(current.primaryClause));
+            "event-count:" + (index + 1), selectedAdministrationTargetIndex(current.primaryClause),
+            current.primaryClause.prn?.enabled === true);
           members.push(outputStates.length);
           outputStates.push(daughter);
           outputSegments.push(outputSegments[index]);

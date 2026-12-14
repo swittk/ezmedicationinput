@@ -4621,6 +4621,8 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
 interface CycleEventQuota extends CycleCountAllowance {
   /** A deliberately overlapping course retains its own daily PRN allowance. */
   daily?: { day: number; remaining: number };
+  /** Continuing slices and timing daughters refer to one daily owner in this cycle. */
+  dailyOwner?: CycleEventQuota;
   shared?: SharedCycleCountAllowance;
   /** Explicit-event uncertainty is checked after this phase's accepted plan. */
   explicitEventStatus?: ExplicitEventStatus;
@@ -4645,6 +4647,9 @@ interface CycleEventQuota extends CycleCountAllowance {
 }
 function cycleCountAllowance(quota: CycleEventQuota): CycleCountAllowance {
   return quota.shared ?? quota;
+}
+function cycleDailyAllowance(quota: CycleEventQuota): CycleEventQuota {
+  return quota.dailyOwner ?? quota;
 }
 function hasSharedAdministrationCount(course: CanonicalCourse): boolean {
   for (const stage of course.stages)
@@ -4959,6 +4964,7 @@ function scheduleTreatmentRelativeCourse(
   if (!collect && !rollingUsage && hasContinuingCap(course, "rolling")) rollingUsage = new Map();
   const doses: Occurrence[] = [];
   let sharedCounts: Map<string, SharedCycleCountAllowance> | undefined;
+  let dailyOwners: Map<string, CycleEventQuota> | undefined;
   const eventCycleEnd = nextAbsoluteEventCycleBoundary(course, cycleDefaultEnd, cycleIndex);
   const planner = treatmentStepWindows(course, anchor, timeZone, sourceClock, options, Boolean(collect), capContext, eventCycleEnd, undefined, undefined, !collect && !rollingUsage ? detail : undefined);
   // A resumed planner settles only its own pending transition. Another
@@ -5096,6 +5102,15 @@ function scheduleTreatmentRelativeCourse(
           }
           quota.shared = allowance;
           allowance.members.push(quota);
+        }
+        if (collect && (original as PrnCycleMember)[cycleDailyMaximum] !== undefined) {
+          // The course invocation is the cycle owner. An unrelated stage cut
+          // cannot grant another daily use to its continuing administration.
+          const identity = shared?.sameAdministration ? quota.shared!.key : key;
+          const dailyKey = `${identity}:${stageRepeatsSharedAllowance(stage) ? window.start.getTime() : 0}`;
+          const owner = dailyOwners?.get(dailyKey);
+          if (owner) quota.dailyOwner = owner;
+          else (dailyOwners ??= new Map()).set(dailyKey, quota);
         }
         // Actual use owns this resolved phase's history, including an
         // uncounted member whose opportunity repeats in each cycle.
@@ -5839,7 +5854,7 @@ function chronologicalCapAcceptor(
     const dailyMax = perCycle ?? policy.occurrence?.[prnDailyMaximum];
     if (dailyMax !== undefined) {
       const day = getLocalDayNumber(new Date(event.at), zone);
-      const owner = perCycle ? event.quota : policy;
+      const owner = perCycle ? cycleDailyAllowance(event.quota) : policy;
       if (owner.daily?.day !== day) {
         // An independent cycle is debited by its already-owned actual replay.
         // Other daily policies continue to share all recorded use.
@@ -6096,9 +6111,10 @@ function chronologicalRepeatedEvents(
     const unmatched = memberActualHistory(actualReplay!, quota.shared?.key ?? key, prior);
     const maximum = (member as PrnCycleMember)[cycleDailyMaximum];
     if (maximum === undefined) return claimActualHistory(unmatched, at);
-    const day = getLocalDayNumber(new Date(at), zone), used = quota.recordedDays?.get(day) ?? 0;
+    const owner = cycleDailyAllowance(quota);
+    const day = getLocalDayNumber(new Date(at), zone), used = owner.recordedDays?.get(day) ?? 0;
     if (used >= maximum || !claimActualHistory(unmatched, at)) return false;
-    (quota.recordedDays ??= new Map()).set(day, used + 1);
+    (owner.recordedDays ??= new Map()).set(day, used + 1);
     return true;
   };
   let explicitQuotas: Map<CycleEventQuota, number> | undefined;
@@ -6240,7 +6256,7 @@ function chronologicalRepeatedEvents(
         const dailyMax = (event.member as PrnCycleMember)[cycleDailyMaximum];
         if (dailyMax !== undefined) {
           const day = getLocalDayNumber(new Date(event.at), zone);
-          const quota = event.quota;
+          const quota = cycleDailyAllowance(event.quota);
           if (quota.daily?.day !== day) quota.daily = { day, remaining: dailyMax };
           quota.daily.remaining = Math.max(0, quota.daily.remaining - 1);
         }
@@ -7280,7 +7296,8 @@ function prnMemberForExecution(
   // Explicit dates and instants can contribute opportunities beyond the
   // displayed clock list. They still pass through the same local-day ledger.
   if (!max) return member;
-  if (!member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
+  if (!repeat.sharedCount?.sameAdministration &&
+      !member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
       repeat.clocks?.length && repeat.clocks.length <= max) {
     if (!canRevisitDay) return member;
   }

@@ -4684,8 +4684,15 @@ describe("Clock references after a selective adjustment", () => {
           expect(() => nextDueDoses(dosage, config)).toThrow(/Choose one branch/);
           const choices = stages[0].administrations.map(m => m.choice!);
           expect(choices).toHaveLength(2);
-          for (const { groupId, branchId } of choices)
-            expect(nextDueDoses(dosage, { ...config, alternativeChoices: { [groupId]: branchId } })).toEqual([]);
+          for (const [index, { groupId, branchId }] of choices.entries()) {
+            const selected = { ...config, alternativeChoices: { [groupId]: branchId } };
+            expect(nextDueDoses(dosage, selected)).toEqual([]);
+            const middle = nextDueDosesDetailed(dosage, { ...selected, from: "2027-01-11T00:00:00Z", limit: 2 });
+            expect(middle.map(dose => [dose.time, dose.administration.amounts?.[0]?.quantity?.value])).toEqual([
+              ["2027-01-11T" + (index === 0 ? "08" : "20") + ":00:00+00:00", index === 0 ? 1 : 2],
+              ["2027-01-12T" + (index === 0 ? "08" : "20") + ":00:00+00:00", index === 0 ? 1 : 2]
+            ]);
+          }
         } else expect(nextDueDoses(dosage, config)).toEqual([]);
       }
     });

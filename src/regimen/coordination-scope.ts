@@ -157,7 +157,7 @@ export function eventAlternativeScheduleProjections(
     target: CanonicalScheduleExpr;
     events?: readonly (NonNullable<CanonicalScheduleExpr['when']>[number] | undefined)[];
     projected?: readonly ParserState[];
-  }
+  }, asNeeded = false
 ): Array<{ schedule: CanonicalScheduleExpr; alternativeIndex?: number }> | undefined {
   const alternatives = schedule.eventAlternatives;
   if (!alternatives?.length) return undefined;
@@ -175,13 +175,13 @@ export function eventAlternativeScheduleProjections(
     // A selected option may already own its finite NEXT-position count.
     // Independently located positions keep their own counts in that case.
     if (independent && alternatives[alternativeIndex].count === undefined)
-      sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex);
+      sharePartitionedAdministrationAllowance(base, selected, allowanceSourceId, targetIndex, asNeeded);
     projections.push({ schedule: selected, alternativeIndex });
   }
   // Prove the daily partition while all original positions are still present.
   // Empty or shortened continuations alone cannot establish the old total.
   const alternativeStart = independent ? 1 : 0;
-  const shares = independent || replacement?.events
+  const shares = !asNeeded && (independent || replacement?.events)
     ? partitionCoordinatedDailyMealCadence(schedule, projections.map(item => item.schedule), alternativeStart)
     : undefined;
   if (replacement) {
@@ -1799,9 +1799,11 @@ function hasAdministrationAllowance(schedule: CanonicalScheduleExpr): boolean {
  * ceilings. Anatomical administrations still own separate allowance identities. */
 export function sharePartitionedAdministrationAllowance(
   owner: CanonicalScheduleExpr, daughter: CanonicalScheduleExpr,
-  sourceId: string, targetIndex?: number
+  sourceId: string, targetIndex?: number, asNeeded = false
 ): void {
-  if (!hasAdministrationAllowance(owner)) return;
+  // PRN frequency is an allowance of the actual administration, even without
+  // a finite course count. Every selected timing daughter retains that owner.
+  if (!asNeeded && !hasAdministrationAllowance(owner)) return;
   let shared = owner.sharedCount ?? {
     groupId: targetIndex === undefined ? sourceId : `${sourceId}:target:${targetIndex}`,
     count: owner.count, countMax: owner.countMax
@@ -1907,7 +1909,7 @@ function partitionConditionTargetStates(
       ? original.eventAlternativeSource ?? originalSchedule.eventAlternatives[0] : undefined;
     const projections = sourceAlternative && eventAlternativeScheduleProjections(originalSchedule!,
       `partition-count:${segments[index].start}:${segments[index].end}`,
-      selectedAdministrationTargetIndex(original.primaryClause));
+      selectedAdministrationTargetIndex(original.primaryClause), undefined, original.primaryClause.prn?.enabled === true);
     if (sourceAlternative && projections) {
       const matches = projections.map(projection => {
         const anchors = selectedConditionAnchors({ ...original.primaryClause, schedule: projection.schedule }, target);
@@ -1950,14 +1952,14 @@ function partitionConditionTargetStates(
     selectedState.primaryClause.sourceProjectionVerified = false;
     sharePartitionedAdministrationAllowance(schedule, selectedSchedule,
       `partition-count:${segments[index].start}:${segments[index].end}`,
-      selectedAdministrationTargetIndex(state.primaryClause));
+      selectedAdministrationTargetIndex(state.primaryClause), state.primaryClause.prn?.enabled === true);
     selectedSchedule.timeOfDay = selected.times.length ? selected.times : undefined;
     selectedSchedule.when = selected.events.length ? selected.events : undefined;
     const remainingTimes = (schedule.timeOfDay ?? []).filter(clock => selected.times.indexOf(clock) < 0);
     const remainingEvents = (schedule.when ?? []).filter(event => selected.events.indexOf(event) < 0);
     schedule.timeOfDay = remainingTimes.length ? remainingTimes : undefined;
     schedule.when = remainingEvents.length ? remainingEvents : undefined;
-    if (schedule.frequency === total && schedule.period === 1 && schedule.periodUnit === 'd') {
+    if (!state.primaryClause.prn?.enabled && schedule.frequency === total && schedule.period === 1 && schedule.periodUnit === 'd') {
       schedule.frequency = total - count;
       selectedSchedule.frequency = count;
       // The daughters own their selected cadence, not the complete source code.
@@ -2842,7 +2844,8 @@ export function applyCoordinatedCadenceScopes(
         const daughterSchedule = daughter.state.primaryClause.schedule;
         // A licensed omitted event head partitions one administration. Two
         // independently authored allowances remain local, even when equal.
-        if (ownerSchedule && daughterSchedule && hasAdministrationAllowance(ownerSchedule) &&
+        if (ownerSchedule && daughterSchedule &&
+            (hasAdministrationAllowance(ownerSchedule) || owner.state.primaryClause.prn?.enabled) &&
             !hasAdministrationAllowance(daughterSchedule)) {
           for (const field of ['occurrenceCap', 'maxDosePerPeriod', 'maxDosePerAdministration'] as const) {
             const value = ownerSchedule[field];
@@ -2850,7 +2853,7 @@ export function applyCoordinatedCadenceScopes(
           }
           sharePartitionedAdministrationAllowance(ownerSchedule, daughterSchedule,
             `partition-count:${left.start}:${right.end}`,
-            selectedAdministrationTargetIndex(left.state.primaryClause));
+            selectedAdministrationTargetIndex(left.state.primaryClause), owner.state.primaryClause.prn?.enabled === true);
           owner.state.primaryClause.sourceProjectionVerified = false;
           daughter.state.primaryClause.sourceProjectionVerified = false;
           applications.push({ rule: selected.semantic.construction.id,

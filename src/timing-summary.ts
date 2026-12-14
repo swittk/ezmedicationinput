@@ -376,7 +376,7 @@ export function hasDailyClockQualifier(dosage: CanonicalAdministration, anchor: 
       const concept = getMedicationInstructionConcept(coding.code, coding.system);
       if (concept?.role !== "time") continue;
       const position = EVENT_TIMING_TOKENS[concept.code];
-      if (qualified || position !== anchor || !positionQualifiesClock(position, clock, anchor)) return false;
+      if (position !== anchor || !positionQualifiesClock(position, clock, anchor)) return false;
       qualified = true;
     }
     if (!qualified) return false;

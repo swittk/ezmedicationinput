@@ -804,7 +804,8 @@ function projectCanonicalMembers(
   const selected = state.eventAlternativeProjection;
   const schedule = state.primaryClause.schedule;
   const alternatives = !selected && schedule?.eventAlternatives?.length ? eventAlternativeScheduleProjections(schedule,
-    `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause)) : undefined;
+    `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause),
+    undefined, state.primaryClause.prn?.enabled === true) : undefined;
   const projections: CanonicalMemberProjection[] = [];
   for (let index = 0; index < (alternatives?.length || 1); index++) {
     const alternative = alternatives?.[index];
@@ -946,7 +947,7 @@ function composeParsedStates(
  * Several targets of the same source branch retain one option. */
 function regimenAlternativeMembership(
   plan: BoundaryPlan, segments: HpsgSigSegment[],
-  coordinationScopes?: ReturnType<typeof applyCoordinatedCadenceScopes>
+  coordinationScopes?: ReturnType<typeof applyCoordinatedCadenceScopes>, states?: ParserState[]
 ): Array<CanonicalAdministration["choice"]> | undefined {
   const edges = plan.relations.filter(edge => edge.kind === "alternative");
   if (!edges.length) return undefined;
@@ -1014,8 +1015,8 @@ function regimenAlternativeMembership(
     if (!choice) continue;
     const source = plan.segments[member];
     for (let index = 0; index < segments.length; index++) {
-      const segment = segments[index];
-      if (segment.start >= source.start && segment.start < source.end)
+      const start = states?.[index].regimenChoiceSource ?? segments[index].start;
+      if (start >= source.start && start < source.end)
         choices[index] = choice;
     }
   }
@@ -1035,7 +1036,7 @@ function finishParsedBatch(
 ): ParseBatchResult {
   const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes, graphOrigins } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
-  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
+  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes, outputStates);
   const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
   const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, memberProjections);
   const hasParallel = canonicalParallel.kind === "resolved" ||
@@ -1106,7 +1107,7 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
   }
   const { outputStates, outputSegments, phaseSequences, coordinationScopes, graphOrigins } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
-  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
+  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes, outputStates);
   const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
   const results: LintResult[] = [];
   const resultSegments: typeof segments = [];
