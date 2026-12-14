@@ -2287,9 +2287,9 @@ export function canonicalToFhir(
   // The HPSG clinical scope is already resolved in CanonicalSigClause.
   // FHIR projects it exactly once; it must never decide which daughter
   // receives an administration condition or calendar exclusion.
-  if (clause.schedule?.cycleDayConstraint) {
+  if (schedule?.cycleDayConstraint) {
     dosage.modifierExtension = [...(dosage.modifierExtension ?? []),
-      cycleDayConstraintExtension(clause.schedule.cycleDayConstraint)];
+      cycleDayConstraintExtension(schedule.cycleDayConstraint)];
   }
   const adjunct = clause.clinicalAdjuncts;
   if (adjunct?.conditionTarget?.allocationUnresolved)

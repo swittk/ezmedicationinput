@@ -38,7 +38,7 @@ export function scheduleOf(clause: CanonicalSigClause): CanonicalScheduleExpr {
 /** A daily cadence and its explicit exclusion own the weekday complement.
  * Other recurrence periods still need their scheduled weekday positions. */
 export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause): boolean {
-  const schedule = clause.schedule, days = schedule?.dayOfWeek;
+  const schedule = scheduleOf(clause), days = schedule.dayOfWeek;
   const excluded = clause.clinicalAdjuncts?.excludedWeekdays;
   if (!schedule || !days?.length || !excluded?.length || schedule.weekdayOrdinal !== undefined) return false;
   // Unqualified clocks recur on each eligible civil day. A typed period or
@@ -230,7 +230,7 @@ export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean 
  * A required schedule can instead have a count conflict. */
 export function alternativeClockTimes(schedule: CanonicalScheduleExpr, asNeeded?: boolean): boolean {
   return singleWeeklyAllowance(schedule) || !!asNeeded &&
-    (schedule.frequency === 1 && schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
+    (schedule.frequency === 1 && (schedule.period ?? 1) === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
       schedule.timingCode?.toUpperCase() === "QD" && (schedule.frequency ?? 1) === 1 && (schedule.period ?? 1) === 1 &&
       (schedule.periodUnit ?? FhirPeriodUnit.Day) === FhirPeriodUnit.Day) &&
     (schedule.frequencyMax ?? 1) === 1 && (schedule.periodMax ?? 1) === 1;
@@ -1072,7 +1072,7 @@ function formatSharedCountClause(
   administrationTimingNote: string | undefined
 ): string {
   const rendered = formatNativeCanonicalClause({ ...clause,
-    schedule: { ...clause.schedule, sharedCount: undefined }
+    [clause.schedule ? "schedule" : "provisionalSchedule"]: { ...scheduleOf(clause), sharedCount: undefined }
   }, style, localization, options, authoredPrimary, deferredDirections,
       sharedCountAlreadyDisplayed, administrationTimingNote);
   return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
@@ -1096,7 +1096,7 @@ function formatCycleMemberClause(
   }) : clause.additionalInstructions;
   return formatNativeCanonicalClause({ ...clause,
     additionalInstructions: instructions,
-    schedule: { ...clause.schedule, cycleDayConstraint: undefined }
+    [clause.schedule ? "schedule" : "provisionalSchedule"]: { ...scheduleOf(clause), cycleDayConstraint: undefined }
   }, style, localization, options, authoredPrimary, deferredDirections,
     sharedCountAlreadyDisplayed, administrationTimingNote);
 }
@@ -1113,12 +1113,13 @@ function formatElapsedOffsetClause(
   sharedCountAlreadyDisplayed: boolean,
   administrationTimingNote: string | undefined
 ): string {
-  const schedule = { ...clause.schedule, administrationOffsetMinutes: undefined };
+  const schedule = { ...scheduleOf(clause), administrationOffsetMinutes: undefined };
   // Elapsed displacement is relative to each resolved instant. A preview
   // has no execution date or zone with which to substitute a wall clock.
   const note = offset === 0 ? administrationTimingNote : administrationTimingNote
     ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
-  return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
+  return formatNativeCanonicalClause({ ...clause,
+    [clause.schedule ? "schedule" : "provisionalSchedule"]: schedule }, style, localization, options,
     authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
 }
 
@@ -1186,19 +1187,20 @@ export function formatNativeCanonicalClause(
     if (resolvedMethod && resolvedMethod.display !== clause.method.text)
       clause = { ...clause, method: { ...clause.method, text: resolvedMethod.display } };
   }
-  const shared = clause.schedule?.sharedCount;
+  const schedule = scheduleOf(clause);
+  const shared = schedule.sharedCount;
   if (shared) {
     return formatSharedCountClause(shared, clause, style, localization, options, authoredPrimary,
       deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
   }
   const native = resolveNativeClauseRendering(localization);
-  const cycle = clause.schedule?.cycleDayConstraint;
+  const cycle = schedule.cycleDayConstraint;
   if (cycle) {
     const rendered = formatCycleConstraint(cycle, clause, style, localization, options, authoredPrimary,
       deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
     if (rendered !== undefined) return rendered;
   }
-  const offset = clause.schedule?.administrationOffsetMinutes;
+  const offset = schedule.administrationOffsetMinutes;
   if (offset !== undefined && Number.isFinite(offset)) {
     return formatElapsedOffsetClause(offset, native, clause, style, localization, options, authoredPrimary,
       deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
@@ -1212,7 +1214,6 @@ export function formatNativeCanonicalClause(
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections,
       // An action adapter can be registered without a matching clause pack.
       localization?.locale ?? options?.locale, administrationTimingNote);
-  const schedule = clause.schedule;
   const authoredTiming = !schedule?.timingTextIsLiteral &&
     authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);
   return authoredTiming

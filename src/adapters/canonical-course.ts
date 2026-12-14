@@ -1827,6 +1827,16 @@ function administrationToWire(
   delete output.sequence;
   const retainedTiming = a.schedule ?? a.provisionalSchedule;
   let wireTiming = timingToWire(retainedTiming, target);
+  // Active period offsets use the existing row bridge. A provisional schedule
+  // has no executable row recurrence; retain its declared offsets on Timing.
+  const provisionalOffsets = !a.schedule ? a.provisionalSchedule?.recurrence : undefined;
+  if (target === "r5" && wireTiming && provisionalOffsets &&
+      (provisionalOffsets.startOffset !== undefined || provisionalOffsets.endOffset !== undefined)) {
+    wireTiming = { ...wireTiming, modifierExtension: withRetainedTimingOffsets(wireTiming.modifierExtension, {
+      startOffset: simpleQuantityForR6(provisionalOffsets.startOffset),
+      endOffset: simpleQuantityForR6(provisionalOffsets.endOffset),
+    }) };
+  }
   if (clause && wireTiming) {
     const annotations = scheduleMetadata?.timing;
     const r = wireTiming.repeat;
