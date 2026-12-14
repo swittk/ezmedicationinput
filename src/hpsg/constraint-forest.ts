@@ -2895,14 +2895,16 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   // objects. An explicit callback replacement invalidates that owner, without
   // reopening source relations or redelivering their already-seen operands.
   const admissionWork = new Set<Work>();
-  const opaqueAdmissionWork = new Set<Work>();
+  // Only the original sign-producing path retains opaque admission. Native
+  // Work cannot enter this renewal set without its actual read owner.
+  const ordinaryAdmissionWork = new Set<Work>();
   function cancelWork(work: Work): void {
     if (work.cancelled) return;
     work.cancelled = true;
     work.observation?.close();
     work.observation = undefined;
     admissionWork.delete(work);
-    opaqueAdmissionWork.delete(work);
+    ordinaryAdmissionWork.delete(work);
     work.left.admissions?.delete(work);
     work.right.admissions?.delete(work);
     if (work.accepted) retireOperand(work.accepted);
@@ -6152,9 +6154,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           (right.admissions ??= new Set()).add(work);
           admissionWork.add(work);
         }
-        if (!work.observation && !opaqueAdmissionWork.has(work)) {
+        if (!work.observation && !ordinaryAdmissionWork.has(work)) {
           work.observation = currentPair?.observe?.(rule, work, () => renewWork(work));
-          if (!work.observation && (currentPair || liveAdmits)) opaqueAdmissionWork.add(work);
+          // A native operation's actual producer and admission must share
+          // one complete read owner. Reopening cannot substitute a broad
+          // replay for that missing binding.
+          if (!work.observation && source.plan.constraint?.nativePayload)
+            throw new TypeError("Missing original native Work read observation");
+          if (!work.observation && (currentPair || liveAdmits)) ordinaryAdmissionWork.add(work);
         }
         const realize = () => {
           const priorObservation = producingObservation;
@@ -7139,13 +7146,13 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       stats = newStats();
       stats.topologyReuses++;
       // Changing admission does not recreate the source, its Work or any
-      // ordinary attachment. A replaced opaque callback is an explicit
-      // dependency event; native observed reads notify their actual Work.
-      for (const work of replacedAdmission ? admissionWork : opaqueAdmissionWork) {
+      // ordinary attachment. An actual callback replacement invalidates
+      // its dependents; native read notifications renew their exact Work.
+      for (const work of replacedAdmission ? admissionWork : ordinaryAdmissionWork) {
         if (replacedAdmission) {
           work.observation?.close();
           work.observation = undefined;
-          opaqueAdmissionWork.delete(work);
+          ordinaryAdmissionWork.delete(work);
         }
         renewWork(work);
       }
