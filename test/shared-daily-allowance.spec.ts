@@ -254,3 +254,58 @@ describe("Whole selected daily position coverage", () => {
     }
   });
 });
+
+describe("Shared selected daily allowance wording", () => {
+  const forms = (course: CanonicalCourse) => {
+    const wire = projectCanonicalCourse(course);
+    return [course, fresh(wire.fhir), fresh(wire.fhirNext)];
+  };
+  const courseFor = (frequency: number | undefined, asNeeded = true): CanonicalCourse => {
+    const recurrence = { frequency,
+      ...(frequency === undefined ? {} : { period: 1, periodUnit: FhirPeriodUnit.Day }),
+      sharedCount: { groupId: "selected-daily-positions", sameAdministration: true as const } };
+    const member = { kind: "administration" as const, asNeeded,
+      amounts: [{ quantity: { value: 1, unit: "tab" } }] };
+    return { kind: "course", stages: [{ administrations: [
+      { ...member, schedule: { recurrence: { ...recurrence, clocks: ["08:00:00"] } } },
+      { ...member, choice: { groupId: "dinner-position", branchId: "before" },
+        schedule: { recurrence: { ...recurrence, anchors: ["ACV" as EventTiming], offset: 30 } } },
+      { ...member, choice: { groupId: "dinner-position", branchId: "after" },
+        schedule: { recurrence: { ...recurrence, anchors: ["PCV" as EventTiming], offset: 60 } } }
+    ] }] };
+  };
+  it.each([1, 2])("states the shared %s-per-day PRN allowance across clock and meal alternatives", frequency => {
+    for (const input of forms(courseFor(frequency))) {
+      for (const style of ["long", "short"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(en.split("Schedule sharing its limits")).toHaveLength(2);
+        expect(th.split("ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน")).toHaveLength(2);
+        expect(en.indexOf("Schedule sharing its limits")).toBeLessThan(en.indexOf("8:00"));
+        expect(en).toContain("30 minutes before dinner");
+        expect(en).toContain("1 hour after dinner");
+        expect(th).toContain("ก่อนอาหารเย็น");
+        expect(th).toContain("หลังอาหารเย็น");
+        expect(th).toMatch(/0?8:00/u);
+        if (style === "long") {
+          expect(en).toContain(frequency === 1 ? "once daily" : "twice daily");
+          expect(en).toContain("1 tablet");
+          expect(en).toContain("as needed");
+          if (frequency === 1) expect(th).toContain("วันละครั้ง");
+          else expect(th).toMatch(/วันละ\s*(?:2|สอง)\s*ครั้ง/u);
+        }
+      }
+    }
+  });
+  it.each([
+    [undefined, true],
+    [1, false]
+  ] as const)("keeps identity-only timing plain when frequency=%s and PRN=%s", (frequency, asNeeded) => {
+    for (const input of forms(courseFor(frequency, asNeeded))) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .not.toContain("Schedule sharing its limits");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .not.toContain("ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน");
+    }
+  });
+});

@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { nativeIndependentOwnerReadings } from "./helpers/native-independent-owner";
 import { selectedActionOccurrences } from "../src/hpsg/action-binding";
 import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
+import { connectorLexicalRule, doseLexicalRule } from "../src/hpsg/rules/core-rules";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 import type { UtteranceSourceCurrent } from "../src/hpsg/utterance";
-import type { HpsgSign } from "../src/hpsg/signature";
+import type { HpsgActiveConstraint, HpsgSign } from "../src/hpsg/signature";
 
 function required<T>(value: T | null | undefined, name: string): T {
   if (value === null || value === undefined) throw new TypeError("Missing actual " + name);
@@ -207,4 +208,100 @@ describe("actual native current Site owner query", () => {
       expect(query.project(receiver, active, pure, marker.span.start, arm.root.span.end)).toBe(active);
     }
   });
+
+  it("carries native scalar coordinations into their exact headless receiver rejection", () => {
+    const f = nativeIndependentOwnerReadings(true, true, false,
+      "1 tablet and 2 tablets and 3 tablets and 4 tablets");
+    const sequence = required(f.sequence, "original sequence");
+    let identity = 1;
+    function leaf(sign: HpsgSign) {
+      const current = required(query.native(sign), "native current");
+      return {
+        sign, current, observation: required(query.classify(current), "native current interface"),
+        active: required(receiver.classify(f.context, sign, identity++), "native receiving interface")
+      };
+    }
+    type Scalar = ReturnType<typeof leaf>;
+    const amounts: Scalar[] = [], connectors: Scalar[] = [];
+    let start = 0;
+    while (start < sequence.span.start) {
+      const candidates = doseLexicalRule().match(f.context, start);
+      let amount: HpsgSign | undefined;
+      for (const candidate of candidates) {
+        if (candidate.synsem.head.dose?.unit && candidate.span.end <= sequence.span.start &&
+            (!amount || candidate.span.end < amount.span.end)) amount = candidate;
+      }
+      const signed = required(amount, "actual scalar Amount");
+      amounts.push(leaf(signed));
+      start = signed.span.end;
+      if (start < sequence.span.start) {
+        const connector = required(connectorLexicalRule().match(f.context, start)
+          .find(sign => sign.synsem.cont.coordinationMarker?.coordination === "conjunction"), "actual scalar AND");
+        connectors.push(leaf(connector));
+        start = connector.span.end;
+      }
+    }
+    expect(amounts).toHaveLength(4);
+    expect(connectors).toHaveLength(3);
+
+    function compose(left: Scalar, marker: Scalar, right: Scalar): Scalar {
+      const pending = required(utterance.combine(f.context, marker.sign, right.sign), "native marked scalars");
+      const pendingActive = required(receiver.compose(f.context, marker.active, right.active,
+        marker.sign.span.start, right.sign.span.start, right.sign.span.end), "original marked candidate");
+      const pendingI = required(query.compose(receiver, pendingActive, marker.observation, right.observation,
+        marker.sign.span.start, right.sign.span.start, right.sign.span.end), "marked scalar query interface");
+      const pendingCurrent = required(query.transfer(receiver, pendingActive, marker.current, right.current,
+        marker.sign.span.start, right.sign.span.start, right.sign.span.end), "marked scalar query transfer");
+      const pendingNative = required(query.native(pending), "actual marked scalar current");
+      expect(required(query.classify(pendingNative), "native marked interface").key).toBe(pendingI.key);
+      expect(required(query.classify(pendingCurrent), "transferred marked interface").key).toBe(pendingI.key);
+
+      const sign = required(utterance.combine(f.context, left.sign, pending), "native scalar coordination");
+      const active = required(receiver.compose(f.context, left.active, pendingActive,
+        left.sign.span.start, pending.span.start, pending.span.end), "original coordination candidate");
+      const observation = required(query.compose(receiver, active, left.observation, pendingI,
+        left.sign.span.start, pending.span.start, pending.span.end), "scalar coordination interface");
+      const current = required(query.transfer(receiver, active, left.current, pendingCurrent,
+        left.sign.span.start, pending.span.start, pending.span.end), "scalar coordination transfer");
+      expect(required(query.classify(current), "transferred coordination interface").key).toBe(observation.key);
+      expect(required(query.classify(required(query.native(sign), "native coordinated current")),
+        "native coordination interface").key).toBe(observation.key);
+      expect(sign.fs.features.LEFT_DTR).toBe(left.sign.fs);
+      expect(sign.fs.features.RIGHT_DTR).toBe(pending.fs);
+      // This observation is sufficient for the rejection below, not for a
+      // generic receiving projection of exact rank/member/source facts.
+      expect(query.project(receiver, active, observation, sign.span.start, sign.span.end)).toBeNull();
+      return { sign, active, observation, current };
+    }
+
+    const firstPair = compose(amounts[0], connectors[0], amounts[1]);
+    const lastPair = compose(amounts[2], connectors[2], amounts[3]);
+    const prefixes = [
+      compose(compose(firstPair, connectors[1], amounts[2]), connectors[2], amounts[3]),
+      compose(amounts[0], connectors[0], compose(amounts[1], connectors[1], lastPair)),
+      compose(firstPair, connectors[1], lastPair)
+    ];
+    const sequenceActive = required(receiver.classify(f.context, sequence, identity++), "sequence active");
+    for (const prefix of prefixes) {
+      expect(prefix.sign.synsem.cont.utterance!.members).toHaveLength(amounts.length);
+      for (let i = 0; i < amounts.length; i++)
+        expect(prefix.sign.synsem.cont.utterance!.members[i].synsem.head.dose).toBe(amounts[i].sign.synsem.head.dose);
+      for (const arm of f.arms) {
+        const pending = required(utterance.combine(f.context, sequence, arm.root), "native pending Site source");
+        const pendingCurrent = required(query.native(pending), "actual pending Site current");
+        const pendingI = required(query.classify(pendingCurrent), "pending Site interface");
+        const body = required(receiver.classify(f.context, arm.root, identity++), "native Site active");
+        const pendingActive = required(receiver.compose(f.context, sequenceActive, body,
+          sequence.span.start, arm.root.span.start, arm.root.span.end), "original pending Site active");
+        const active: HpsgActiveConstraint = required(receiver.compose(f.context, prefix.active, pendingActive,
+          prefix.sign.span.start, pending.span.start, pending.span.end), "original receiver candidate");
+        expect(utterance.combine(f.context, prefix.sign, pending)).toBeUndefined();
+        expect(query.compose(receiver, active, prefix.observation, pendingI,
+          prefix.sign.span.start, pending.span.start, pending.span.end)).toBeUndefined();
+        expect(query.transfer(receiver, active, prefix.current, pendingCurrent,
+          prefix.sign.span.start, pending.span.start, pending.span.end)).toBeUndefined();
+      }
+    }
+  });
+
 });

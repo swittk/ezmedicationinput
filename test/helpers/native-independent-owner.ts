@@ -21,8 +21,8 @@ function required(sign: HpsgSign | undefined, stage: string): HpsgSign {
 /** Two actual, equal-interface source readings whose Site belongs to different
  * current Actions. Every sign comes from the registered lexical/native rules.
  * No chart, reconstructed JSON, invented owner, or copied feature structure. */
-export function nativeIndependentOwnerReadings(withSequence = false, withAmount = false, withEvent = false) {
-  const source = (withEvent ? "after " : "") + (withAmount ? "1 tablet " : "") + (withSequence ? "then " : "") + [
+export function nativeIndependentOwnerReadings(withSequence = false, withAmount = false, withEvent = false, amountText = "1 tablet") {
+  const source = (withEvent ? "after " : "") + (withAmount ? amountText + " " : "") + (withSequence ? "then " : "") + [
     "clean the skin before rinsing with water",
     "clean the wound after rinsing with warm water",
     "clean the skin before rinsing with water",
@@ -98,8 +98,15 @@ export function nativeIndependentOwnerReadings(withSequence = false, withAmount 
   const sequence = withSequence ? required(connectorLexicalRule().match(context, starts[0] - 1)
     .find(s => s.synsem.cont.instructionRelationMarkers?.some(m => m.kind === AdviceRelation.Then)),
     "sequence marker") : undefined;
-  const amount = withAmount ? required(doseLexicalRule().match(context, withEvent ? 1 : 0)
-    .find(s => s.span.end === starts[0] - 1 && !!s.synsem.head.dose?.unit), "closed scalar Amount") : undefined;
+  let amount: HpsgSign | undefined;
+  if (withAmount) {
+    const end = starts[0] - Number(withSequence);
+    for (const candidate of doseLexicalRule().match(context, withEvent ? 1 : 0)) {
+      if (candidate.synsem.head.dose?.unit && candidate.span.end <= end &&
+          (!amount || candidate.span.end < amount.span.end)) amount = candidate;
+    }
+    amount = required(amount, "closed scalar Amount");
+  }
   const eventHead = withEvent ? required(eventRule.match(context, 0)
     .find(s => s.synsem.cont.eventSyntax?.kind === "head"), "prefix Event head") : undefined;
   return { source, tokens, context, starts, bodies, connectors, arms, sequence, amount, eventHead };

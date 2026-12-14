@@ -2,7 +2,7 @@
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
  * and boundaries remain visible without inventing values or event dates. */
-import { AdviceArgumentRole, AdviceForce, AdviceRelation } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit } from "../types";
 import type { FormatBatchOptions, FormatOptions, FhirCoding, FhirR6PrimitiveElement, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
 import type {
   CanonicalCourse,
@@ -2431,8 +2431,15 @@ export function formatCanonicalCourse(
       labels,
       (member) => {
         const recurrence = member.schedule?.recurrence, shared = recurrence?.sharedCount;
+        // The selected daily PRN frequency is itself a shared allowance.
+        // Its clock and choice daughters need one outer limits caption even
+        // without a finite course count. Other identity-only groups stay plain.
+        const frequency = recurrence?.frequencyMax ?? recurrence?.frequency;
+        const sharedDailyPrn = member.asNeeded && frequency !== undefined && frequency > 0 &&
+          recurrence?.period === 1 && recurrence.periodUnit === FhirPeriodUnit.Day;
         if (shared?.sameAdministration && shared.count === undefined && shared.countMax === undefined &&
-            !recurrence?.occurrenceCap && !member.limits?.length) return undefined;
+            !recurrence?.occurrenceCap && !member.limits?.length &&
+            (customFormatter || !sharedDailyPrn)) return undefined;
         return shared && stageSharedLabels?.has(shared.groupId) ? undefined : shared;
       },
       customFormatter,

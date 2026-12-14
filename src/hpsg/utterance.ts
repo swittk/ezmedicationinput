@@ -20312,8 +20312,26 @@ interface UtteranceAmountCurrent {
   readonly sign: HpsgSign;
 }
 
+interface UtteranceConjunctionCurrent {
+  readonly stage: "conjunction-marker";
+  readonly sign: HpsgSign;
+  readonly pending: NonNullable<HpsgUtterance["pending"]>;
+}
+
+/** This view observes only the absence of non-scalar member features.
+ * Exact Amounts, links and native source proofs stay in the original carrier. */
+interface UtteranceScalarsCurrent {
+  readonly stage: "scalar-members";
+}
+
+interface UtterancePendingScalarsCurrent {
+  readonly stage: "pending-scalars";
+  readonly marker: UtteranceConjunctionCurrent;
+}
+
 export type UtteranceCurrent =
-  UtteranceSourceCurrent | UtteranceSequenceCurrent | UtterancePendingCurrent | UtteranceAmountCurrent;
+  UtteranceSourceCurrent | UtteranceSequenceCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
+  UtteranceConjunctionCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent;
 
 interface UtteranceSourceQuery extends HpsgActiveConstraint {
   readonly stage: "independent-source";
@@ -20331,12 +20349,21 @@ interface UtterancePendingQuery extends HpsgActiveConstraint {
   readonly marker: UtteranceSequenceQuery;
 }
 
-interface UtteranceAmountQuery extends HpsgActiveConstraint {
-  readonly stage: "scalar-amount";
+interface UtteranceScalarsQuery extends HpsgActiveConstraint {
+  readonly stage: "scalar-members";
+}
+
+interface UtteranceConjunctionQuery extends HpsgActiveConstraint {
+  readonly stage: "conjunction-marker";
+}
+
+interface UtterancePendingScalarsQuery extends HpsgActiveConstraint {
+  readonly stage: "pending-scalars";
 }
 
 export type UtteranceCurrentConstraint =
-  UtteranceSourceQuery | UtteranceSequenceQuery | UtterancePendingQuery | UtteranceAmountQuery;
+  UtteranceSourceQuery | UtteranceSequenceQuery | UtterancePendingQuery | UtteranceScalarsQuery |
+  UtteranceConjunctionQuery | UtterancePendingScalarsQuery;
 
 function independentSourceQuery(
   source: IndependentActionConstraint, ownerAtTail: boolean
@@ -20364,6 +20391,61 @@ function currentSequenceMarker(sign: HpsgSign): UtteranceSequenceCurrent | null 
   const pending = marker(sign);
   return pending?.kind === "sequence" && !pending.implicit && !pending.condition
     ? { stage: "sequence-marker", sign, pending } : null;
+}
+
+function currentConjunctionMarker(sign: HpsgSign): UtteranceConjunctionCurrent | null {
+  const s = sign.synsem;
+  if (!onlyDefinedFields(s.head, []) || !onlyDefinedFields(s.valence, []) ||
+      !onlyDefinedFields(s.cont, ["clauseKind", "coordinationMarker"]) ||
+      s.nonlocal && !onlyDefinedFields(s.nonlocal, []) ||
+      s.cont.coordinationMarker?.coordination !== "conjunction") return null;
+  const pending = marker(sign);
+  return pending?.kind === "coordination" && !pending.implicit && !pending.condition
+    ? { stage: "conjunction-marker", sign, pending } : null;
+}
+
+function currentScalarMembers(sign: HpsgSign, value: HpsgUtterance): boolean {
+  const s = sign.synsem;
+  // The native pending and multi-member scalar mothers have no separate head.
+  // A different outer projection remains an unknown current source.
+  if (sign.selectedScheduleDaughters ||
+      sign.type !== (value.pending ? "utterance-coordination-tail" : "utterance-phrase") ||
+      !onlyDefinedFields(s.head, []) || !onlyDefinedFields(s.valence, []) ||
+      !onlyDefinedFields(s.cont, ["utterance"]) || s.nonlocal && !onlyDefinedFields(s.nonlocal, []) ||
+      value.kind !== undefined && value.kind !== "coordination" ||
+      !value.pending && value.members.length < 2 ||
+      !value.members.length || value.adjuncts?.length ||
+      !onlyDefinedFields(value, ["kind", "members", "links", "pending", "adjuncts"]) ||
+      value.links.length !== value.members.length - 1) return false;
+  for (let i = 0; i < value.members.length; i++) {
+    const member = value.members[i], signed = memberSigns.get(member);
+    if (!onlyDefinedFields(member, ["synsem", "sourceRange", "phase"]) ||
+        member.phase !== 0 || !signed || member.synsem !== signed.synsem ||
+        scalarFields(signed) !== ScalarField.Amount || !administration(signed)) return false;
+    if (!i) continue;
+    const link = value.links[i - 1], connector = connectiveSigns.get(link);
+    if (link.from !== i - 1 || link.to !== i || link.kind !== "coordination" ||
+        link.implicit || link.condition || link.phaseBoundary || link.replacedPosition ||
+        // Native join retains a possible donor even before a Time is present.
+        // Every selected member is still an unbound scalar Amount here; the
+        // original link keeps its exact donor index for later consumers.
+        link.cadenceDonor !== undefined && (!Number.isInteger(link.cadenceDonor) ||
+          link.cadenceDonor < link.to || link.cadenceDonor >= value.members.length) ||
+        !onlyDefinedFields(link, ["from", "to", "kind", "sourceRange", "implicit", "condition",
+          "phaseBoundary", "cadenceDonor", "replacedPosition"]) ||
+        !connector || !currentConjunctionMarker(connector) ||
+        memberSigns.get(value.members[i - 1])!.span.end !== connector.span.start ||
+        connector.span.end !== signed.span.start) return false;
+  }
+  return true;
+}
+
+function scalarMembersQuery(): UtteranceScalarsQuery {
+  return { stage: "scalar-members", key: "utterance-current-scalars" };
+}
+
+function pendingScalarsQuery(marker: UtteranceConjunctionQuery): UtterancePendingScalarsQuery {
+  return { stage: "pending-scalars", key: "utterance-current-pending-scalars:" + marker.key };
 }
 
 function pendingSourceQuery(
@@ -20404,15 +20486,25 @@ export function utteranceCurrentQuery(
           // the link with the structurally equal lexical observation.
           return { stage: "pending-member", body, marker: { ...marker, pending: value.pending } };
       }
+      if (value && currentScalarMembers(sign, value)) {
+        if (!value.pending) return { stage: "scalar-members" };
+        const connector = connectiveSigns.get(value.pending);
+        const marker = connector && currentConjunctionMarker(connector);
+        if (marker && equalStructuredValues(value.pending, marker.pending) &&
+            marker.sign.span.end === memberSigns.get(value.members[0])!.span.start)
+          return { stage: "pending-scalars", marker: { ...marker, pending: value.pending } };
+      }
       if (scalarFields(sign) === ScalarField.Amount && administration(sign))
         return { stage: "scalar-amount", sign };
-      return currentSequenceMarker(sign);
+      return currentSequenceMarker(sign) ?? currentConjunctionMarker(sign);
     },
     classify(current): UtteranceCurrentConstraint {
-      if (current.stage === "scalar-amount")
-        // Numeric value, unit, range and comparator are not read by this
-        // native headless-ellipsis rejection. They stay on the actual leaf.
-        return { stage: "scalar-amount", key: "utterance-current-scalar-amount" };
+      if (current.stage === "scalar-amount" || current.stage === "scalar-members")
+        // Numeric value, unit, range, comparator and member count are not
+        // read by this headless-ellipsis rejection. Original D retains them.
+        return scalarMembersQuery();
+      if (current.stage === "pending-scalars")
+        return pendingScalarsQuery(this.classify(current.marker) as UtteranceConjunctionQuery);
       if (current.stage === "independent-source")
         return independentSourceQuery(current.source, current.owner.ownerAtTail);
       if (current.stage === "pending-member") {
@@ -20421,13 +20513,14 @@ export function utteranceCurrentQuery(
         return pendingSourceQuery(body, marker);
       }
       const range = current.pending.sourceRange, span = current.sign.span;
-      return { stage: "sequence-marker",
-        key: "utterance-current-sequence:" + span.start + ":" + span.end + ":" + range.start + ":" + range.end };
+      const prefix = current.stage === "sequence-marker" ? "utterance-current-sequence:" : "utterance-current-conjunction:";
+      return { stage: current.stage,
+        key: prefix + span.start + ":" + span.end + ":" + range.start + ":" + range.end };
     },
     compose(producer, active, leftInput, rightInput) {
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
       if (producer === utteranceProduction) {
-        if (left.stage === "scalar-amount" && right.stage === "pending-member" &&
+        if (left.stage === "scalar-members" && right.stage === "pending-member" &&
             isConstructedUtterance(active))
           // Original join rejects at eventEllipsis: this predecessor has no
           // Method, Site, Action binding or temporal head, and the certified
@@ -20437,6 +20530,15 @@ export function utteranceCurrentQuery(
         if (left.stage === "sequence-marker" && right.stage === "independent-source" &&
             isConstructedUtterance(active) && acceptsSourceSequence(right.source))
           return pendingSourceQuery(right, left);
+        // Explicit scalar coordination preserves each unbound member.
+        // Native donor-link changes stay on the original carrier; this
+        // current view does not project a receiving rank/interface.
+        if (isConstructedUtterance(active)) {
+          if (left.stage === "conjunction-marker" && right.stage === "scalar-members")
+            return pendingScalarsQuery(left);
+          if (left.stage === "scalar-members" && right.stage === "pending-scalars")
+            return scalarMembersQuery();
+        }
         // MUST_REMOVE_BEFORE_033_MERGE: actual current member/link transfer
         // after scope and Amount refinement is not yet represented. Source
         // Site observations do not justify an unchanged receiving state.
@@ -20453,14 +20555,22 @@ export function utteranceCurrentQuery(
     },
     transfer(producer, active, left, right) {
       if (producer === utteranceProduction) {
-        if (left.stage === "scalar-amount" && right.stage === "pending-member" &&
-            isConstructedUtterance(active)) return undefined;
+        if ((left.stage === "scalar-amount" || left.stage === "scalar-members") &&
+            right.stage === "pending-member" && isConstructedUtterance(active)) return undefined;
         if (left.stage === "sequence-marker" && right.stage === "independent-source" &&
             isConstructedUtterance(active) && acceptsSourceSequence(right.source))
           // The native branch creates one pending member. Its duration
           // selector is unchanged for this certified headless source, and
           // closeUtteranceDependencies returns a pending value untouched.
           return { stage: "pending-member", body: right, marker: left };
+        if (isConstructedUtterance(active)) {
+          if (left.stage === "conjunction-marker" &&
+              (right.stage === "scalar-amount" || right.stage === "scalar-members"))
+            return { stage: "pending-scalars", marker: left };
+          if ((left.stage === "scalar-amount" || left.stage === "scalar-members") &&
+              right.stage === "pending-scalars")
+            return { stage: "scalar-members" };
+        }
         return null;
       }
       if (producer !== independentActions || (active as IndependentActionConstraint).kind !== "independent-actions" ||
