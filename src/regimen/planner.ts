@@ -1411,11 +1411,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   };
 
   let seenDoseCandidate = false;
+  let purposeStart = 0;
   let doseScanStart = start;
   let doseScanIndex = 0;
   for (const candidateSite of sites) {
     if (doseScanStart !== start) {
       doseScanStart = start;
+      while (purposeStart < tokens.length && tokens[purposeStart].sourceStart < start) purposeStart++;
       seenDoseCandidate = false;
       while (doseScanIndex < tokens.length && tokens[doseScanIndex].sourceStart < start) doseScanIndex++;
     }
@@ -1430,12 +1432,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     // A complete product-purpose nominal can close an administration
     // immediately before a separately measured site dose. Its noun is
     // also a possible imperative, so require both selected daughters.
-    const purpose = candidateSite.kind === 'adjacent-dose' && hadPriorDoseCandidate && tokens.find((token, index) => {
-      if (token.sourceStart < start || token.sourceEnd >= candidateSite.start ||
-          resolveActionRelationSurface(lexeme(token)) !== AdviceRelation.For) return false;
-      const nominal = timedMedicationActivityAt({ tokens, options, limit: candidateSite.rightIndex }, index + 1);
-      return nominal?.product && nominal.end === candidateSite.rightIndex;
-    });
+    let purpose: (typeof tokens)[number] | undefined;
+    if (candidateSite.kind === 'adjacent-dose' && hadPriorDoseCandidate) {
+      for (let index = purposeStart; index < candidateSite.rightIndex; index++) {
+        const token = tokens[index];
+        if (token.sourceEnd >= candidateSite.start) break;
+        if (resolveActionRelationSurface(lexeme(token)) !== AdviceRelation.For) continue;
+        const nominal = timedMedicationActivityAt({ tokens, options, limit: candidateSite.rightIndex }, index + 1);
+        if (nominal?.product && nominal.end === candidateSite.rightIndex) {
+          purpose = token;
+          break;
+        }
+      }
+    }
     const adjacentHead = !purpose && candidateSite.start >= start && !withholdingBranches?.has(candidateSite.start)
       ? adjacentAdministrationHead(candidateSite, hadPriorDoseCandidate)
       : undefined;

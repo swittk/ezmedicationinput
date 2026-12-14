@@ -369,6 +369,22 @@ export function medicationInstructionActionContextualCodings(
   return codings;
 }
 
+/** A resolver can choose the action, but an alias-specific constituent
+ * needs a registered head in the covered text, before any arguments. */
+export function coveredInstructionActionHead(
+  definition: MedicationInstructionActionDefinition, source: string
+): string | undefined {
+  if (!definition.aliasSemanticComponents?.length) return;
+  const surface = normalizeActionSurface(source);
+  let head: string | undefined;
+  for (const rule of definition.aliasSemanticComponents) for (const alias of rule.aliases) {
+    if (!alias || alias.length <= (head?.length ?? 0) || !surface.startsWith(alias)) continue;
+    if (alias.length === surface.length || surface[alias.length] === " " ||
+        shouldJoinAdjacentSourceTokens(alias, surface.slice(alias.length))) head = alias;
+  }
+  return head;
+}
+
 /** Combine only constituents justified by this action's actual typed arguments.
  * Do not place fragment/finding/qualifier codes in whole-predicate Codings. */
 export function medicationInstructionActionSemanticComponentsForArgs(

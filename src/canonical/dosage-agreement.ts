@@ -473,11 +473,13 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           if (!a.wording?.quantity || !b.wording?.quantity || a.wording.conceptId !== b.wording.conceptId ||
               !sameArgumentQuantity(a.wording.quantity, b.wording.quantity, state,
                 comparisonPath(state, path, "wording.quantity"))) return false;
-          // The head may repeat the counted concept. Its qualifiers (e.g.
-          // consecutive missed doses) change when the condition holds.
-          const qualifiers = (wording: AdviceArgument) => {
+        }
+        // An observation can have an anatomical or other condition on
+        // its meaning even when neither wording contains a quantity.
+        if (a.wording?.components?.length || b.wording?.components?.length) {
+          const qualifiers = (wording?: AdviceArgument) => {
             const values: string[] = [];
-            for (const part of wording.components ?? []) if (part.role === "qualifier")
+            for (const part of wording?.components ?? []) if (part.role === "qualifier")
               values.push(part.coding?.code ? codedIdentity(part.coding) : part.text);
             return values;
           };

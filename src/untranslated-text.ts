@@ -5,15 +5,15 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { bodySitePlacement, qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText, resolveBodySiteTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { coversClockWindows, inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
-import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
+import { additionalInstructionFallbackText, selectAdditionalInstructionCoding, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
-import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations } from "./fhir-translations";
 import { inferMedicationLocale } from "./locale-detection";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { isEnglishMetricUnitName, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, routePrimitiveQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
@@ -67,6 +67,18 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   }
   const text = value.text?.trim();
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) {
+    if (kind === "advice") {
+      const coding = selectAdditionalInstructionCoding(value.coding) as FhirCoding | undefined;
+      const supplied = additionalInstructionFallbackText(value, coding);
+      const labels = getPrimitiveTranslations(value._text, i18n ?? value.i18n);
+      const wording = localizedTemporalInstruction({ text: supplied, coding, i18n: labels }, locale);
+      // An independent instruction may retain its full source even when
+      // the selected Time head has a compatible translation.
+      if (wording?.placement === "independent" && wording.text === (supplied ?? coding?.display) &&
+          wording.text !== localizedValue(labels, locale) &&
+          !compatibleLocale(getPrimitiveLanguage(supplied ? value._text : coding?._display) ?? sourceLocale, locale))
+        return true;
+    }
     if (kind === "site") {
       const site: FhirCoding | undefined = selectedCoding ?? selectPreferredSiteCoding(value);
       return text !== site?.display?.trim() && !!bodySitePlacement(site) &&
@@ -110,7 +122,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
-    if (routePrimitiveQualification(text, value._text, route)) return true;
+    const specific = routePrimitiveQualification(text, value._text, route, value.coding, locale);
+    if (specific) return !specific.translated;
     // Check the complete selected route wording before the native-code exit.
     const retained = retainedRouteQualification(value.coding, route, locale, text, hasNativeRouteWording);
     if (retained) return !retained.translated && !compatibleLocale(getPrimitiveLanguage(retained.scalar), locale);

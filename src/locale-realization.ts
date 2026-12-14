@@ -1,4 +1,5 @@
 import source from "./locale-realization.json";
+import { productMethodRealizations } from "./hpsg/lexical-classes.json";
 import { localizedConfig, localizedValue, normalizeLocaleTag } from "./localization";
 
 export interface LocaleRealizationProfile {
@@ -23,6 +24,17 @@ const DEFAULT_PROFILE: LocaleRealizationProfile = {
 const PROFILES = source.locales as Record<string, Partial<LocaleRealizationProfile>>;
 const TIME_ARGUMENTS = source.timeArguments as Record<string, Record<string, string>>;
 const MEDICATION_DOSE_SLOT_NOMINALS = source.medicationDoseSlotNominals as Record<string, Record<string, string>>;
+
+/** Require the complete registered action and product across languages. */
+export function completeProductMethod(source: string, label: string, locale: string): boolean {
+  const methods: Record<string, Record<string, Record<string, string>>> = productMethodRealizations;
+  for (const head in methods) for (const product in methods[head]) {
+    const words = methods[head][product];
+    if (localizedValue(words, locale) !== label) continue;
+    for (const language in words) if (words[language] === source) return true;
+  }
+  return false;
+}
 
 export function localeRealizationProfile(locale: string | undefined): LocaleRealizationProfile {
   const configured = localizedConfig(PROFILES, locale);

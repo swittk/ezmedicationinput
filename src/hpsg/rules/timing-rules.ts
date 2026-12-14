@@ -1044,6 +1044,12 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
       schedule: { ...interval.schedule, when: [event.when] }
     } : interval;
   }
+  const days = weekdayNominalAt(context, start + 1);
+  if (days && !days.alternative) return {
+    end: days.end, schedule: { period: 1, periodUnit: days.dayOfWeek.length === 1
+      ? FhirPeriodUnit.Week : FhirPeriodUnit.Day, dayOfWeek: days.dayOfWeek },
+    rule: "hpsg.lex.schedule.distributiveWeekday", score: 16
+  };
   const event = eventComplementAt(context, start + 1);
   if (!event || event.when === EventTiming.Immediate) return undefined;
   // A generic meal can have several configured positions per day. The
@@ -1109,8 +1115,9 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
         score += interval.score;
         break;
       }
-      // Preserve the established partial cue reading when the complement
-      // cannot be interpreted as a cadence.
+      // EVERY requires a complete complement. The count alone cannot
+      // assign a daily cadence to its unfinished interval.
+      return undefined;
     } else if (!FREQUENCY_TIMES_WORDS.has(surface) && !FREQUENCY_CONNECTOR_WORDS.has(surface)) {
       const event = sawCue ? EVENT_TIMING_TOKENS[surface] : undefined;
       if (event && event !== EventTiming.Immediate) {

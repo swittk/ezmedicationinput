@@ -7208,7 +7208,7 @@ type AdmissionCap = CanonicalOccurrenceCapExpr & { [prnDailyMaximum]?: number };
  * daily frequency limits admitted administrations on the local calendar.
  * Apply once at the public boundary, before any uncapped candidate scan. */
 function prnMemberForExecution(
-  member: CanonicalAdministration, canRevisitDay: boolean, detail?: DetailedExecution, independentCycles = false
+  member: CanonicalAdministration, canRevisitDay: boolean, detail?: DetailedExecution, independentCycles = false, maximumSupply = false
 ): CanonicalAdministration {
   if (!member.asNeeded) return member;
   // A daily code can complete a partial recurrence as well as supply
@@ -7223,12 +7223,28 @@ function prnMemberForExecution(
       ? prepareTimingCodeCadence(member).schedule?.recurrence : authored;
   // The exact daily allowance is independent of the number of displayed
   // positions. A clinic event can expand to several actual opportunities.
-  if (!repeat || repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
-      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) return member;
-  // A recognized daily code supplies the same allowance as an exact
-  // numeric cadence. An interval code does not set a civil-day maximum.
-  const max = repeat.frequency !== undefined && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day
-    ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);
+  if (!repeat || repeat.periodMax !== undefined && repeat.periodMax !== repeat.period) return member;
+  // Preserve the range on the order. Admission must spend the same
+  // allowance as the concrete due plan or the upper supply plan.
+  const upper = positiveInteger(repeat.frequencyMax);
+  const ranged = repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency;
+  let max: number | undefined;
+  if (ranged) {
+    if (!upper || upper < (repeat.frequency ?? 0) || repeat.frequencyUnresolved ||
+        repeat.period !== 1 || repeat.periodUnit !== DurationUnit.Day) return member;
+    const selected = maximumSupply ? undefined : prepareBestEffortTiming(member).schedule?.recurrence;
+    if (selected && (selected.periodUnit !== DurationUnit.Day || selected.period !== 1)) return member;
+    max = positiveInteger(selected?.frequency) ?? upper;
+  } else {
+    max = repeat.frequency !== undefined && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day
+      ? positiveInteger(repeat.frequency) : compatibleDailyCount(timing, repeat);
+    // A text-only QD on positioned PRN clocks is the alternative-clock
+    // allowance shown in the preview. It does not generate a clock.
+    if (!max && repeat.clocks?.length && !repeat.frequencyUnresolved &&
+        (repeat.frequency ?? 1) === 1 && (repeat.period ?? 1) === 1 &&
+        (repeat.periodUnit ?? DurationUnit.Day) === DurationUnit.Day &&
+        timing.code?.text === "QD" && !executionTimingCoding(timing)) max = 1;
+  }
   // A fixed list bounds generated opportunities only. Recorded administrations
   // may already have consumed today's allowance away from those positions.
   // Repeated windows can overlap the same local day, including when
@@ -7240,13 +7256,13 @@ function prnMemberForExecution(
   if (!member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
       repeat.clocks?.length && repeat.clocks.length <= max) {
     if (!canRevisitDay) return member;
-    // A fixed list already fits its own daily ceiling. Recorded history
-    // needs a ledger, but must not merge independent course windows.
-    if (independentCycles) {
-      const execution: PrnCycleMember = { ...member, [cycleDailyMaximum]: max };
-      if (detail) detail.owners.set(execution, dueOwner(detail, member));
-      return execution;
-    }
+  }
+  // The active cycle owns its daily frequency, whether an opportunity
+  // came from a listed clock or a clinic event. Authored caps stay live.
+  if (independentCycles) {
+    const execution: PrnCycleMember = { ...member, [cycleDailyMaximum]: max };
+    if (detail) detail.owners.set(execution, dueOwner(detail, member));
+    return execution;
   }
   const cap = repeat.occurrenceCap;
   const daily = cap?.period === 1 && cap.periodUnit === DurationUnit.Day;
@@ -7260,10 +7276,10 @@ function prnMemberForExecution(
 }
 
 function prnExecutionInput(
-  input: CanonicalScheduleInput, priorDoseTimes: NextDueDoseOptions["priorDoseTimes"], detail?: DetailedExecution
+  input: CanonicalScheduleInput, priorDoseTimes: NextDueDoseOptions["priorDoseTimes"], detail?: DetailedExecution, maximumSupply = false
 ): CanonicalScheduleInput {
   if (Array.isArray(input)) input = courseFromCanonicalRows(input);
-  if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, Boolean(priorDoseTimes?.length), detail);
+  if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, Boolean(priorDoseTimes?.length), detail, false, maximumSupply);
   let stages: CanonicalStage[] | undefined;
   const repeatedTrack = input.trackCycles?.some(track => track.count !== 1);
   const cycle = input.cycleCount !== 1 ? input.cycleInterval : undefined;
@@ -7281,7 +7297,7 @@ function prnExecutionInput(
         durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle);
       const sharedDay = repeatedTrack || (step.count ?? 1) > 1 || Boolean(cycle && !independent);
       const prepared = prnMemberForExecution(item, sharedDay || !!priorDoseTimes?.length,
-        detail, !!independent && !sharedDay);
+        detail, !!independent && !sharedDay, maximumSupply);
       if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;
     }
     if (members) (stages ??= input.stages.slice())[i] = { ...step, administrations: members };
@@ -12165,7 +12181,7 @@ function requireCourseSupplyTimeZone(options: Pick<CanonicalSupplyOptions, "time
 export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnitsResult {
   const clockReview: NonNullable<PhaseCountOptions["clockReview"]> = {};
   const result = calculateSupply({ ...options,
-    dosage: options?.dosage && prnExecutionInput(options.dosage, options.priorDoseTimes), clockReview } as CanonicalSupplyOptions);
+    dosage: options?.dosage && prnExecutionInput(options.dosage, options.priorDoseTimes, undefined, true), clockReview } as CanonicalSupplyOptions);
   if (clockReview.coincident) {
     result.quantityKind ??= "scheduled";
     result.explanation = (result.explanation ? result.explanation + " " : "") +

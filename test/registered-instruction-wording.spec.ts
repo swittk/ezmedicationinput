@@ -7226,7 +7226,7 @@ describe("Independent dose roles, starting events and authored clinical wording"
 
   it("keeps an uncovered dialysis event description when its registered reader declines", () => {
     const original = getMedicationLexerLocalePack("en")!;
-    const description = "2 hours after dialysis";
+    const description = "3 h after dialysis";
     const start = { text: description, contextCode: { text: "dialysis" }, offsetDuration: { value: 3, unit: "h" } };
     const input = { step: [{ start, component: [tablet] }] };
     const ordinary = formatSig(input, "long", en);
@@ -7607,4 +7607,30 @@ describe("Clock limits separated from the dose by its route", () => {
           .toMatchObject({ totalUnits: 2, unit: "mL" });
       }
     });
+});
+
+describe("qualification of symptoms sharing a coding", () => {
+  const coding = { system: "http://snomed.info/sct", code: "418363000", display: "Itching of skin" };
+  const th = { locale: "th", realizationMode: "normalized" as const };
+  const severe = "Severe wound itching";
+
+  it.each(["คันแผล", "คันแผลรุนแรง"])("checks the complete reason against %s", label => {
+    const _text = withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en", severe), "th", label);
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], asNeeded: true,
+      asNeededFor: [{ text: "Wound itching", _text, coding: [coding] }] };
+    for (const input of [row, importCanonicalCourse(row), { step: [{ component: [row] }] }]) {
+      const missing = label === "คันแผล";
+      const preview = formatSig(input, "long", th);
+      expect(preview).toContain(missing ? severe : label);
+      expect(hasUntranslatedText(input, "th")).toBe(missing);
+    }
+  });
+
+  it("keeps registered wound wording distinct from the generic coding display", () => {
+    const label = "คันรุนแรงบริเวณแผลผ่าตัด";
+    const symptomMap = { "incision itching": { text: "Incision itching", coding,
+      i18n: { en: "Severe incision itching", th: label } } };
+    const result = parseSig("Take 1 tablet as needed for incision itching", { symptomMap });
+    expect(formatSig(result.meta.canonical.course!, "long", th)).toContain(label);
+  });
 });

@@ -109,6 +109,12 @@ export function wordingIncludesLabel(phrase: string, label: string): boolean {
   return false;
 }
 
+export const TREATMENT_START_SYSTEM = "http://hl7.org/fhir/evidence-variable-event";
+export function genericTreatmentStartDisplay(coding: FhirCoding | FhirR6Coding): boolean {
+  return coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start" &&
+    coding.display?.trim().toLowerCase() === "start of treatment";
+}
+
 export function stockRouteLabel(route: RouteCode, text: string): boolean {
   const key = normalizeLoosePhraseKey(text), stock = DEFAULT_ROUTE_SYNONYMS[key];
   const localized = lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>;
@@ -173,10 +179,26 @@ export function retainedRouteQualification(
 /** A stock route scalar cannot consume a distinct administration technique. */
 export function routePrimitiveQualification(
   text: string | undefined, element: FhirPrimitiveElement | FhirR6PrimitiveElement | undefined,
-  code: RouteCode | undefined
-): string | undefined {
+  code: RouteCode | undefined, codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale: string
+): { text: string; translated: boolean } | undefined {
   if (!element || (text?.trim() && (!code || !stockRouteLabel(code, text)))) return undefined;
-  return firstTranslationContent(element, label => !code || !stockRouteLabel(code, label));
+  const specific = firstTranslationContent(element, label => !code || !stockRouteLabel(code, label));
+  if (!specific) return undefined;
+  // Only a Coding that supplies this same technique may translate it.
+  const matches = (label: string) => normalizeLoosePhraseKey(label) === normalizeLoosePhraseKey(specific);
+  for (const coding of codings ?? []) {
+    if (!coding._display) continue;
+    const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    if (code && coded && coded !== code) continue;
+    if (!(coding.display && matches(coding.display)) && !firstTranslationContent(coding._display, matches)) continue;
+    const selected = getPrimitiveTranslation(coding._display, locale, label => {
+      const alias = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(label)];
+      return !code || !stockRouteLabel(code, label) && (!alias || alias.code === code);
+    });
+    if (selected) return { text: selected, translated: true };
+  }
+  return { text: specific, translated: false };
 }
 
 /** Resolve whole-concept wording separately from the selected coded-route label. */
@@ -206,8 +228,8 @@ export function routeDisplayForFormat(
   }
   if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
   if (!code && labelCode) {
-    const specific = routePrimitiveQualification(route.text, route._text, labelCode);
-    if (specific) return { codingDisplay: specific };
+    const specific = routePrimitiveQualification(route.text, route._text, labelCode, route.coding, locale);
+    if (specific) return { codingDisplay: specific.text };
   }
   if (!code && labelCode && translated !== undefined) {
     const separateText = route.text === coding?.display ? undefined : route.text;
@@ -229,8 +251,8 @@ export function routeDisplayForFormat(
       const selected = getPrimitiveTranslation(route._text, locale, label => !stockRouteLabel(code, label));
       if (selected) return selected;
     }
-    const specific = routePrimitiveQualification(route.text, route._text, code);
-    if (specific) return { codingDisplay: specific };
+    const specific = routePrimitiveQualification(route.text, route._text, code, route.coding, locale);
+    if (specific) return { codingDisplay: specific.text };
     const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.text };
     if (route.text && !stockRouteLabel(code, route.text)) return route.text;
@@ -458,8 +480,6 @@ function buildLateralizedDigitBodySiteEntries(): BodySiteSnomedSourceEntry[] {
   }
   return entries;
 }
-
-export const BODY_SITE_DISTRIBUTIVE_MARKERS = ["ข้างละ"] as const;
 
 export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {

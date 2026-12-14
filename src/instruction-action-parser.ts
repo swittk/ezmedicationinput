@@ -3001,6 +3001,20 @@ function trailingTimeArgument(
       }
       if (clocks?.extent === end && clocks.args.length === 1)
         return { start: index, argument: clocks.args[0] };
+      // Resolve every named event in the coordinated complement before a
+      // shorter suffix can strand its preceding event inside the Object.
+      const members = argumentCoordinationMembers(parts, index, end);
+      if (members.length > 1 && members.every(member => {
+        const lead = resolveActionRelationSurfaceByGrammarFeature(key(parts[member.start]), "timeComplement");
+        const start = member.start + (lead ? 1 : 0);
+        const event = start < member.end && eventTimingExpressionAt(parts, start);
+        return event && start + event.length === member.end;
+      })) {
+        const times = timeArgumentsFromParts(parts, index, end, input, offset, governor, end, options, true, true);
+        if (times?.length && times[times.length - 1].span?.end === offset + parts[end - 1].sourceEnd)
+          return { start: index, argument: times[0], ownsGovernors: true,
+            otherLimits: times.length > 1 ? times.slice(1) : undefined };
+      }
     }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
     if (time) return { start: index, argument: time.quantity
@@ -5873,8 +5887,11 @@ function attachProcedureCadence(
   // Keep these daughters together so they cannot schedule a separate dose.
   if (communication && end < parts.length) {
     const start = parts[end].original === "," ? end + 1 : end;
+    // A decimal amount with its own unit belongs to the next dose.
+    // A bare dotted point still participates in the ordinary clock grammar.
     const clocks = elapsedClockAt(parts, start, actionArgumentRelation(key(parts[start])), sourceText, baseOffset, options) ??
-      referenceClocksAt(parts, start, sourceText, baseOffset, options);
+      (medicationAmountAt({ tokens: parts, options }, start)?.unit ? undefined
+        : referenceClocksAt(parts, start, sourceText, baseOffset, options));
     if (clocks && (start === end || elapsedArgumentEndsAt(parts, clocks.end, options))) {
       for (const arg of "args" in clocks ? clocks.args : clocks.temporalAdjuncts) pushArgument(frame.args, arg);
       end = clocks.end;

@@ -3902,6 +3902,37 @@ describe("Anatomical scope and translated condition qualifiers on imported order
       }
     });
 
+  it("distinguishes coded knee sites without a counted condition", () => {
+    function knee(code: string, description: string) {
+      const condition = { code: { text: "knee pain" }, text: "knee pain", extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension: [
+          { url: "kind", valueCode: "state" }, { url: "name", valueString: "knee pain" },
+          { url: "text", valueString: "knee pain" }, { url: "expected", valueBoolean: true },
+          { url: "wording", extension: [
+            { url: "role", valueCode: "condition" }, { url: "text", valueString: "knee pain" },
+            { url: "component", extension: [
+              { url: "role", valueCode: "qualifier" }, { url: "text", valueString: description },
+              { url: "coding", valueCoding: { code, system: "https://clinic.example/knee" } }
+            ] }
+          ] }
+        ] }]
+      }] };
+      const row = { step: [{ component: [{ condition: [condition],
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] };
+      return [row, importCanonicalCourse(row), fresh(toFhirR5Dosages(row))];
+    }
+    const left = knee("L", "left knee"), right = knee("R", "เข่าขวา"), same = knee("L", "เข่าซ้าย");
+    const clinical = { mode: "clinical" } as const;
+    for (let i = 0; i < left.length; i++) {
+      const en = left[i], th = right[i];
+      expect(review628034.compareDosages(en, same[i], clinical).status).toBe("equivalent");
+      expect(review628034.compareDosages(en, th, clinical).status).toBe("different");
+      expect(review628034.compareDosages(th, en, clinical).status).toBe("different");
+      expect(review628034.combineMultilingualDosages({ en, th }).ok).toBe(false);
+    }
+  });
+
   it("compares selected missed dose counts before accepting identical observation labels", () => {
     const source = (count: number, consecutive = false, concept = "missed-medication-dose") => {
       const condition = { code: { text: "missed doses" }, text: "missed doses", extension: [{
@@ -4013,6 +4044,7 @@ describe("Strength-qualified fractional presentations", () => {
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: value * 4, unit: "tab" });
       const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label.match(/(?<![\d.])\d+(?:\.\d+)?(?= tablets?\b)/giu)).toEqual([String(value)]);
       expect(label.match(/(?<![\d.])\d+(?:\.\d+)?\s*mg\b/giu) ?? []).toEqual(strength ? [strength] : []);
     }
   });
@@ -4055,5 +4087,59 @@ describe("Thai paired anatomy after a measured dose", () => {
       expect(site?.coding?.code).toBe(code);
       expect(site?.administrationTargetCount).not.toBe(2);
     }
+  });
+});
+
+describe("C34 paired anatomical and registered distribution evidence", () => {
+  it("retains paired soles and a placement restriction when both FHIR labels state them", () => {
+    const display = "Both soles (avoiding broken skin)";
+    const site = { text: display, coding: [{ system: "http://snomed.info/sct", code: "731075006", display }] };
+    const row = { site, doseAndRate: [{ doseQuantity: { value: 1, unit: "spray" } }],
+      modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } } };
+    const wire = { step: [{ component: [{ ...row, site: { concept: site } }] }] };
+    for (const input of [fresh(row), fresh(wire), importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+      expect(importCanonicalCourse(input).stages[0].administrations[0].targetCount).toBe(2);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationUnit: FhirPeriodUnit.Day, durationValue: 2 }))
+        .toMatchObject({ totalUnits: 4, unit: "spray" });
+      expect(formatSig(input, "long", { locale: "en" }).match(/avoiding broken skin/giu)).toHaveLength(1);
+    }
+    expect(review629334.getBodySiteAdministrationTargetCount({ ...site, text: "Sole of foot" })).toBeUndefined();
+    expect(review629334.getBodySiteAdministrationTargetCount({ ...site, extension: [{
+      url: review629334.BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, valueInteger: 3
+    }] })).toBe(3);
+  });
+
+  it.each([
+    ["หยอดตา 2 หยด สองด้าน วันละครั้ง", "ตา"],
+    ["หยอดตาทั้งสองข้าง ด้านละ 2 หยด วันละครั้ง", "ตาทั้งสองข้าง"]
+  ])("honors a provider marker without expanding the anatomy in %s", (source, anatomy) => {
+    const previous = review629334.getMedicationLexerLocalePack("th")!;
+    review629334.registerMedicationLexerLocalePack({ ...previous, apply(tokens, input) {
+      return previous.apply(tokens, input).map(token => {
+        const at = token.sourceStart;
+        if (input.startsWith("สองด้าน", at)) return { ...token, siteMarker: {
+          kind: "bilateral" as const, sourceEnd: at + "สองด้าน".length, nominalSuffix: "ทั้งสองข้าง"
+        } };
+        if (input.startsWith("ด้านละ", at)) return { ...token, siteMarker: {
+          kind: "distributive" as const, sourceEnd: at + "ด้านละ".length
+        } };
+        return token;
+      });
+    } });
+    try {
+      const parsed = parseSig(source, { locale: "th" });
+      expect(parsed.meta.leftoverText).toBeFalsy();
+      const site = parsed.meta.canonical.clauses[0].site!;
+      expect(site.coding?.code).toBe("40638003");
+      expect(source.slice(site.range!.start, site.range!.end)).toBe(anatomy);
+      for (const dosage of views(parsed)) {
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.targetCount).toBe(2);
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "drop" });
+        expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 8, unit: "drop" });
+      }
+    } finally { review629334.registerMedicationLexerLocalePack(previous); }
   });
 });

@@ -1958,15 +1958,43 @@ describe("631776 independent graph meaning and registered action components", ()
     }
   });
 
-  it("uses the resolver's registered surface to distinguish the oral Double technique", () => {
-    for (const action of ["กินเพิ่มเป็นสองเท่า", "รับประทานเพิ่มเป็นสองเท่า", "double"]) {
-      const result = parseSig("shake bottle before use and croon a song", {
-        instructionSemanticResolvers: request => ({ actions: [{ action, range: { start: 0, end: request.sourceText.length } }] })
-      });
-      const frame = result.meta.canonical.clauses[0].instructionGraph?.actions.find(a => a.origin === "semantic-resolver");
-      expect(frame?.predicate.lemma).toBe("double");
-      expect(frame?.predicate.semanticComponents?.some(c => c.role === "technique" && c.coding.code === "26643006"))
-        .toBe(action !== "double");
+  it("requires source evidence for an oral technique on resolver-selected Double", async () => {
+    const { ParserState } = await import("../src/parser-state");
+    const { applyInstructionSemanticResolvers } = await import("../src/instruction-semantic-resolver");
+    for (const [text, oral] of [
+      ["ใช้ขนาดยาสองเท่าตามแผนของคลินิก", false],
+      ["กินเพิ่มเป็นสองเท่าตามแผนของคลินิก", true],
+      ["รับประทานเพิ่มเป็นสองเท่า ตามแผนของคลินิก", true],
+      ["เพิ่มเป็นสองเท่า ตามแผนของคลินิก", false]
+    ] as const) {
+      for (const action of ["กินเพิ่มเป็นสองเท่า", "รับประทานเพิ่มเป็นสองเท่า", "double"]) {
+        const state = new ParserState(text, []);
+        state.primaryClause.instructionGraph = { sourceText: text, actions: [],
+          opaqueSpans: [{ start: 0, end: text.length, text }] };
+        applyInstructionSemanticResolvers(state, {
+          instructionSemanticResolvers: request => ({ actions: [{ action, range: { start: 0, end: request.sourceText.length } }] })
+        });
+        const graph = state.primaryClause.instructionGraph;
+        const frame = graph.actions.find(a => a.origin === "semantic-resolver");
+        expect(frame?.predicate.lemma).toBe("double");
+        expect(frame?.predicate.semanticComponents?.some(c => c.role === "technique" && c.coding.code === "26643006"))
+          .toBe(oral);
+        expect(frame?.predicate.semanticComponents?.some(c => c.role === "operation" && c.coding.code === "1305003")).toBe(true);
+      }
+    }
+  });
+
+  it("keeps the neutral Thai clinic instruction unrouted when a resolver selects an oral alias", () => {
+    const result = parseSig("ใช้ขนาดยาสองเท่าตามแผนของคลินิก", {
+      instructionSemanticResolvers: request => ({ actions: [{ action: "กินเพิ่มเป็นสองเท่า",
+        range: { start: 0, end: request.sourceText.length } }] })
+    });
+    const frame = result.meta.canonical.clauses[0].instructionGraph?.actions.find(a => a.origin === "semantic-resolver");
+    expect(frame?.predicate.lemma).toBe("double");
+    for (const dosage of [result.meta.canonical.course!, fresh(result.fhir), fresh(result.fhirNext)]) {
+      const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/double/i);
+      expect(text).not.toMatch(/by mouth/i);
     }
   });
 });
@@ -4158,5 +4186,141 @@ describe("per-target labels and measured directions after export", () => {
     const preview = formatSig(fresh(independent), "long", options);
     expect(preview).toContain(supplied);
     expect(preview).toContain(expected.slice(0, -1));
+  });
+});
+
+// Selected clinical wording additions
+import { measurementConditionWordingCovered as coversReading } from "../src/instruction-graph";
+
+describe("Selected clinical wording and temporal complements", () => {
+  const empty = { start: 0, end: 0 };
+  const role = AdviceArgumentRole.Condition as const;
+  const label = (input: Parameters<typeof formatSig>[0], locale = "en") =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+  function graphViews(graph: CanonicalInstructionGraph) {
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+    const details = fresh(toDosageDetails([row]));
+    return [importCanonicalCourse(fresh(row)), fresh(row), details, fresh(toFhirR5Dosages(details)[0])];
+  }
+  const phrase = "45 minutes to 1 hour before 08:00";
+  function reinsert(clock: string, negative: boolean, text = phrase) {
+    return graphViews({ sourceLocale: "en", sourceText: "", actions: [{
+      force: AdviceForce.Instruction, ...(negative ? { polarity: AdvicePolarity.Negate } : {}),
+      predicate: { lemma: "reinsert", display: "Reinsert", semanticClass: "manipulate" },
+      relation: AdviceRelation.Before, span: empty, sourceText: "",
+      args: [{ role: AdviceArgumentRole.Object, text: "the ring", i18n: { th: "วงแหวน" } },
+        { role: AdviceArgumentRole.Time, relation: AdviceRelation.Before, normalized: clock, text }]
+    }] });
+  }
+  it.each(["08:00", "08:00:00"])("keeps the full mixed-unit lead before %s", clock => {
+    for (const input of reinsert(clock, false)) {
+      expect(label(input)).toContain(phrase);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args[1])
+        .toMatchObject({ normalized: clock, text: phrase });
+    }
+  });
+  it.each(["08:00", "08:00:00"])("retains the same complete lead under negation at %s", clock => {
+    for (const input of reinsert(clock, true)) {
+      expect(label(input)).toBe("Do not reinsert the ring " + phrase + ".");
+      expect(label(input, "th")).toContain("ห้ามใส่กลับวงแหวน");
+      expect(label(input, "th")).toContain(phrase);
+    }
+  });
+  it("keeps one governor on a bare clock and rejects another clock as evidence", () => {
+    for (const input of reinsert("08:00", true, "08:00")) {
+      expect(label(input)).toBe("Do not reinsert the ring before 08:00.");
+      expect(label(input, "th")).toBe("ห้ามใส่กลับวงแหวนก่อน08:00.");
+    }
+    for (const clock of ["08:00:01", "09:00"]) for (const input of reinsert(clock, false)) {
+      expect(label(input)).not.toContain(phrase);
+      expect(label(input)).toContain(clock);
+    }
+  });
+  const call: AdviceFrame = { force: AdviceForce.Caution, sourceText: "", span: empty, args: [],
+    predicate: { lemma: "call", display: "Call", semanticClass: "communicate" } };
+  const pressure = { kind: "measurement", name: "SBP", operation: "lt", value: 90,
+    unit: "mmHg", text: "SBP < 90 mmHg" } as const;
+  it.each(["SBP < 90 mmHg", "SBP < 90 mmHg persists", "SBP stays below 90 mmHg"])(
+    "states both the comparison and its persistence exactly once for %s", wording => {
+      const condition = { role, text: wording, measurement: pressure, aspect: "persists" as const };
+      for (const input of graphViews({ sourceLocale: "en", sourceText: "", actions: [call],
+        relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "If " + wording, condition }] })) {
+        expect(label(input).match(/\b(?:persists|stays)\b/giu)).toHaveLength(1);
+        expect(label(input).match(/90/gu)).toHaveLength(1);
+        expect(label(input)).toContain(wording);
+      }
+    });
+  it.each(["or", "and"])("keeps two caution actions under one guard joined by %s without connector metadata", connector => {
+    const lead = "If dizziness persists", head = "call the clinic", tail = "seek urgent care";
+    const sourceText = lead + ", " + head + " " + connector + " " + tail;
+    const actions = [head, tail].map((text, index) => ({ force: AdviceForce.Caution,
+      predicate: { lemma: index ? "seek" : "call", semanticClass: "communicate", display: index ? "Seek" : "Call" },
+      span: { start: sourceText.indexOf(text), end: sourceText.indexOf(text) + text.length }, sourceText: text,
+      args: [{ role: AdviceArgumentRole.Object, text: index ? "urgent care" : "the clinic" }] }));
+    const relations = actions.map((_, toActionIndex) => ({ kind: AdviceRelation.If, toActionIndex,
+      span: { start: 0, end: lead.length }, text: lead,
+      condition: { role, text: "dizziness", aspect: "persists" as const } }));
+    for (const input of graphViews({ sourceText, sourceLocale: "en", actions, relations })) {
+      const en = label(input);
+      expect(en.match(/dizziness/giu)).toHaveLength(1);
+      expect(en.toLowerCase()).toContain(head + " " + connector + " " + tail);
+    }
+  });
+  it("uses the installed partitive meaning and retains an independent administered amount", () => {
+    const original = get628675Pack("en")!;
+    const render = (name: string) => realizeInstructionGraph({ sourceLocale: "en", sourceText: "", actions: [{
+      predicate: { lemma: "chew", display: "Chew", semanticClass: "manipulate" },
+      force: AdviceForce.Instruction, span: empty, sourceText: "", args: [
+        { role: AdviceArgumentRole.Amount, text: "2 tablets", quantity: { value: 2, unit: "tab" } },
+        { role: AdviceArgumentRole.Object, text: name }
+      ]
+    }] }, "en", { preferSourceText: false });
+    register628675Pack({ ...original, apply(tokens, input) {
+      return original.apply(tokens, input).map(token => token.lower === "partx" ? { ...token, canonical: "of" } : token);
+    } });
+    try {
+      for (const connector of ["of", "partx"])
+        expect(render("2 tablets " + connector + " calcium carbonate")).toBe("Chew 2 tablets " + connector + " calcium carbonate");
+      expect(render("10 mg per 2 tablets")).toContain("2 tablets 10 mg per 2 tablets");
+    } finally { register628675Pack(original); }
+  });
+  it("ends Call at its own cadence before a decimal tablet dose", () => {
+    const [first] = parseInstructionActions("Call the clinic daily\n1.25 tablets at 8 am");
+    expect(first.sourceText).toBe("Call the clinic daily");
+    expect(first.args.some(argument => argument.normalized === "01:25:00")).toBe(false);
+    const [clock] = parseInstructionActions("Call the clinic daily at 1.25 pm");
+    expect(clock.args.some(argument => argument.normalized === "13:25:00")).toBe(true);
+  });
+  it.each(["after breakfast or after dinner", "after dinner"])("keeps %s out of the ring Object", time => {
+    const source = "Reinsert the ring " + time;
+    const [action] = parseInstructionActions(source);
+    expect(action.args.find(argument => argument.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
+    const selected = action.args.filter(argument => argument.role === AdviceArgumentRole.Time);
+    expect(selected).toHaveLength(1);
+    expect(selected[0].relation).toBe(AdviceRelation.After);
+    expect(selected[0].text).toBe(time.slice(6));
+    expect(realizeInstructionGraph({ sourceLocale: "en", sourceText: source, actions: [action] },
+      "en", { preferSourceText: false })).toBe(source);
+  });
+  it("keeps both independent meal limits when the coordinator is additive", () => {
+    const [action] = parseInstructionActions("Reinsert the ring after breakfast and after dinner");
+    expect(action.args.find(argument => argument.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
+    expect(action.args.filter(argument => argument.role === AdviceArgumentRole.Time).map(time => time.text))
+      .toEqual(["breakfast", "dinner"]);
+  });
+  it("recognizes a supplied Celsius comparison without inventing a second threshold", () => {
+    const wording = "temperature greater than 38 Cel";
+    const measurement = { kind: "measurement", name: "temperature", operation: "gt",
+      value: 38, unit: "Cel", text: "temperature > 38 Cel" } as const;
+    const condition = { role, text: measurement.text, measurement, i18n: { en: wording } };
+    expect(coversReading(condition, "en", wording, true)).toBe(true);
+    expect(coversReading(condition, "en")).toBe(true);
+    expect(coversReading(condition, "en", "temperature greater than 38 kg")).toBe(false);
+    for (const input of graphViews({ sourceLocale: "en", sourceText: "", actions: [call],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, condition }] })) {
+      expect(label(input)).toContain(wording);
+      expect(label(input).match(/38/gu)).toHaveLength(1);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+    }
   });
 });

@@ -62,8 +62,9 @@ function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: Da
       // An unresolved event range is not a second exact daily position.
       // Keep independent clocks queryable until the range is resolved.
       if (repeat.offsetMin !== repeat.offsetMax) return undefined;
-      // Resolve only potential collisions. A missing clinic clock is
-      // still an independent position unless it qualifies the sole clock.
+      // A coded qualifier was handled above. For a bare daypart,
+      // a resolved clinic clock is an independent position unless it
+      // coincides. An unresolved range has no second concrete clock.
       let unplaced = 0;
       for (const event of events) {
         const time = resolveEvent ? resolveEvent(event) :

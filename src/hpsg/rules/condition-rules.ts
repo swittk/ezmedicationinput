@@ -2,7 +2,7 @@ import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { CALENDAR_EXCLUSION_TOKENS, parseClockAt } from "../lexical-classes";
+import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, parseClockAt } from "../lexical-classes";
 import { medicationGuardLeadLexeme } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
@@ -1210,12 +1210,17 @@ function excludedDoseNominal(
       localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
     });
   };
-  if (clock) {
-    const count = clockStart + clock.tokens.length + 1;
-    const head = words[count - 1];
-    if (!head || !DOSE_TARGET_SLOT_HEADS.has(head) &&
-        resolveMedicationInstructionConcept(head, context.options)?.code !== "medication-dose") return;
-    return own(count, count === words.length ? { timeOfDay: [clock.value] } : { allocationUnresolved: true });
+  const doseHead = (word: string | undefined) => !!word && (DOSE_TARGET_SLOT_HEADS.has(word) ||
+    resolveMedicationInstructionConcept(word, context.options)?.code === "medication-dose");
+  // A dose head can take a point clock after it. A directional
+  // governor or an incomplete complement cannot identify that slot.
+  const headFirst = !clock && doseHead(words[clockStart]);
+  const point = clockStart + 1 + (CLOCK_LEAD_TOKENS.has(words[clockStart + 1]) ? 1 : 0);
+  const selectedClock = clock ?? (headFirst ? parseClockAt(nominal, point) : undefined);
+  if (selectedClock) {
+    const count = (headFirst ? point : clockStart + 1) + selectedClock.tokens.length;
+    if (!headFirst && !doseHead(words[count - 1])) return;
+    return own(count, count === words.length ? { timeOfDay: [selectedClock.value] } : { allocationUnresolved: true });
   } else {
     const selected: MedicationDoseSlotEventSelection = {};
     const count = medicationDoseSlotNominalEnd(words, context.options, true, selected);

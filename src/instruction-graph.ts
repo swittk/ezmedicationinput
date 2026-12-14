@@ -2776,8 +2776,13 @@ function realizeAction(
           quantifiedHead = offset >= 0 && amountArg.span.end - amountArg.span.start === label.length &&
             frame.sourceText.startsWith(nominal, offset);
         } else {
-          const linker = /^\s+(\S+)\s+\S/u.exec(nominal.slice(label.length))?.[1].toLowerCase();
-          quantifiedHead = Boolean(linker && DOSE_UNIT_CONNECTORS.has(linker) && CONNECTORS.has(linker));
+          // Read the partitive through the source lexer. The canonical
+          // lexical role, not the spelling of the unlocated text, is shared.
+          const suffix = nominal.slice(label.length);
+          const [link, dependent] = lexInput(suffix, undefined, sourceLocale);
+          const linker = link && key(link);
+          quantifiedHead = Boolean(linker && dependent && link.sourceStart > 0 &&
+            link.sourceEnd < dependent.sourceStart && DOSE_UNIT_CONNECTORS.has(linker) && CONNECTORS.has(linker));
         }
       }
       if (unchanged ? Boolean(objectArg.span && amountArg?.span) || objectDisplay === amountDisplay || quantifiedHead
@@ -3400,10 +3405,10 @@ function primaryConditionOwnsSource(
 
 function sameInstructionConditionScope(
   left: CanonicalInstructionRelation | undefined, right: CanonicalInstructionRelation | undefined,
-  alternative = false
+  coordinated = false
 ): boolean {
   return Boolean(left?.condition && right?.condition &&
-    (alternative || !("operator" in left.condition) && left.condition.quantity &&
+    (coordinated || !("operator" in left.condition) && left.condition.quantity &&
       !("operator" in right.condition) && right.condition.quantity) && left.span && right.span &&
     left.kind === right.kind && left.span.start === right.span.start && left.span.end === right.span.end &&
     equalStructuredValues(left.condition, right.condition) &&
@@ -3852,12 +3857,22 @@ function localizeConditionRelationText(
     const retained = extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text;
     const condition = relation.condition;
     if (selectedInlineBody === undefined && condition && !("operator" in condition) &&
-        condition.aspect && !condition.measurement) {
+        condition.aspect) {
       const spanStart = sourceOwnsTiming && timing?.span && relation.span &&
         timing.span.end === relation.span.end && relation.span.end - relation.span.start === text.length
         ? timing.span.start - relation.span.start : undefined;
       const prefix = text.slice(0, suffix?.start ?? spanStart).trim();
-      if (!conditionBodyHasAspect(conditionRelationBody(prefix, relation.kind) ?? prefix, condition.aspect, sourceLocale)) {
+      const body = conditionRelationBody(prefix, relation.kind) ?? prefix;
+      if (condition.measurement && condition.aspect === "persists") {
+        const observation = getInstructionActionLocaleAdapter(sourceLocale).parseConditionPersistence(body);
+        if (measurementConditionWordingCovered(condition, targetLocale, observation.body)) {
+          // Qualify only the comparison. Keep the authored condition lead,
+          // plus any independently selected timing, exactly once.
+          if (observation.persists) return retained;
+          const qualified = targetAdapter.renderConditionBody(body, undefined, true);
+          return retained.replace(body, () => qualified);
+        }
+      } else if (!condition.measurement && !conditionBodyHasAspect(body, condition.aspect, sourceLocale)) {
         const predicate = realizeCodedCondition(condition, targetLocale);
         if (predicate) return joinLocalizedTokens(targetLocale, [retained, "(" + predicate + ")"]);
       }
@@ -5037,6 +5052,7 @@ interface InstructionDisplayNode {
   conditionRelation?: CanonicalInstructionRelation;
   emittedGuard?: CanonicalInstructionRelation;
   sharedGuardContinuation?: true;
+  sharedGuardAlternative?: true;
   postposedCondition?: true;
   warning?: boolean;
   sourceReplayed?: boolean;
@@ -5902,13 +5918,16 @@ function composeInstructionNodes(
       const edge = graph.relations?.find(relation => relation.fromActionIndex === previous!.actionIndex &&
         relation.toActionIndex === node.conditionTargetActionIndex);
       const left = graph.actions[previous.actionIndex], right = graph.actions[node.conditionTargetActionIndex];
-      const alternative = !edge && node.conditionTargetActionIndex === previous.actionIndex + 1 &&
-        previous.emittedGuard.span !== undefined && previous.emittedGuard.span.end <= left.span.start &&
-        (selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
-          coordinationConnectorKind(graph.sourceText.slice(left.span.end, right.span.start))) === "disjunction";
+      const connector = !edge && node.conditionTargetActionIndex === previous.actionIndex + 1 &&
+        previous.emittedGuard.span !== undefined && previous.emittedGuard.span.end <= left.span.start
+        ? selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
+          coordinationConnectorKind(graph.sourceText.slice(left.span.end, right.span.start)) : undefined;
+      const coordinated = connector === "disjunction" ||
+        connector === "conjunction" && previous.warning && nextNode.warning;
       if ((!edge || edge.kind === AdviceRelation.Then) &&
-          sameInstructionConditionScope(previous.emittedGuard, node.conditionRelation, alternative)) {
+          sameInstructionConditionScope(previous.emittedGuard, node.conditionRelation, coordinated)) {
         nextNode.sharedGuardContinuation = true;
+        if (connector === "disjunction") nextNode.sharedGuardAlternative = true;
         nextNode.emittedGuard = node.conditionRelation;
         continue;
       }
@@ -5959,7 +5978,10 @@ function composeInstructionNodes(
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
           const gap = left.span.end <= right.span.start ? graph.sourceText.slice(left.span.end, right.span.start) : "";
           if (!/[.;!?]/u.test(gap)) {
-            const selectedKind = selectedCoordinationBetween(graph, left.span.end, right.span.start);
+            // A fresh graph can supply the shared guard and the connector
+            // gap without separate optional coordination spans.
+            const selectedKind = node.sharedGuardAlternative ? "disjunction"
+              : selectedCoordinationBetween(graph, left.span.end, right.span.start);
             const kind = !previous.warning && !node.warning
               ? selectedKind ?? coordinationConnectorKind(normalizedInstructionSurface(gap))
               : previous.warning && node.warning && selectedKind === "disjunction" ? selectedKind : undefined;

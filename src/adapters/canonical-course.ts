@@ -1,6 +1,6 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
-import { clonePrimitiveElement, getPrimitiveTranslation, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
-import { resolveCourseLanguage, resolveSigWordingLocale } from "../i18n";
+import { clonePrimitiveElement, firstTranslationContent, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
+import { resolveCourseLanguage } from "../i18n";
 import { readRoundGraph, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
@@ -158,7 +158,7 @@ import {
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
-import { getStandardDoseUnitCoding, getDoseQuantityUnit } from "../maps";
+import { getStandardDoseUnitCoding, getDoseQuantityUnit, genericTreatmentStartDisplay, TREATMENT_START_SYSTEM } from "../maps";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame } from "../types";
 import type { FhirProjectionOptions } from "../fhir";
@@ -213,7 +213,6 @@ function projectSourceMaxima(output: Record<string, unknown>, target: "r5" | "r6
   return maxima;
 }
 
-const TREATMENT_START_SYSTEM = "http://hl7.org/fhir/evidence-variable-event";
 const record = (value: object): Record<string, unknown> => value as Record<string, unknown>;
 
 /** Ordinary numeric quantities are reused; only an EMA-qualified quantity
@@ -486,8 +485,7 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
   const i18n = getPrimitiveTranslations(b.contextCode?._text);
   const namedAnchor = recognized && b.contextCode?.coding?.some(coding =>
     getPrimitiveTranslations(coding._display) || coding.display?.trim() &&
-    !(coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start" &&
-      coding.display.trim().toLowerCase() === "start of treatment"));
+    !genericTreatmentStartDisplay(coding));
   let contextCode: CanonicalBoundary["contextCode"] = !recognized || b.contextCode?.text?.trim() || i18n || namedAnchor
     ? b.contextCode : undefined;
   if (contextCode) {
@@ -2806,8 +2804,7 @@ export function unchangedR6SourceDisplay(
 ): string | undefined {
   return raw.renderedInstruction && !raw.step?.length && !raw.repeatCycle &&
     !raw.safety?.doseLimit?.length && !raw.safety?.ifExceeded &&
-    (!raw.safety?._ifExceeded || !getPrimitiveTranslation(raw.safety._ifExceeded,
-      resolveSigWordingLocale(options?.locale, options?.i18n))) &&
+    !firstTranslationContent(raw.safety?._ifExceeded) &&
     getCourseCycleCount(raw) === undefined && !getCourseTrackCycles(raw)?.length &&
     !raw.extension?.some(item => item.url === R6_DRAFT_STEPS_SOURCE_URL) &&
     options?.realizationMode !== "normalized"

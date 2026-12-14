@@ -12,11 +12,11 @@ import {
 
 // The existing unit grammar captures neutral symbols separately from authored words.
 // Whole-field matching preserves added qualifications as translation obligations.
-const MEASUREMENT_UNIT_WORDING = new RegExp(
-  "^" + lexicalSource.medicationConditionLexicon.measurementUnit + "$", "iu"
-);
+const CELSIUS_SYMBOL = "Cel";
+const MEASUREMENT_UNIT = "(?:" + CELSIUS_SYMBOL + "|" + lexicalSource.medicationConditionLexicon.measurementUnit + ")";
+const MEASUREMENT_UNIT_WORDING = new RegExp("^" + MEASUREMENT_UNIT + "$", "iu");
 export function isRegisteredMeasurementUnitSymbol(unit: string): boolean {
-  return unit === "mm[Hg]" || unit === "Cel" || Boolean(MEASUREMENT_UNIT_WORDING.exec(unit)?.[1]);
+  return unit === "mm[Hg]" || unit === CELSIUS_SYMBOL || Boolean(MEASUREMENT_UNIT_WORDING.exec(unit)?.[1]);
 }
 
 export interface AdviceLocaleRealizationInput {
@@ -247,7 +247,6 @@ const NUMERIC_IF_GUARD = new RegExp(
 // regardless of whether a PRN reason precedes the cadence ("if pain each day").
 const CONTEXT_DAY_IF_GUARD = new RegExp(conditionLexicon.contextDayGuard, "iu");
 const CONTEXT_DAY_NOMINAL = new RegExp(conditionLexicon.contextDayNominal, "iu");
-const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
 const MEASUREMENT_HEAD = `^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})`;
 const MEASUREMENT = new RegExp(`${MEASUREMENT_HEAD}\\s*(${MEASUREMENT_UNIT})?$`, "iu");
 // The optional unit is greedy and must end at a complete token. The condition

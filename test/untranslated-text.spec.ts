@@ -4763,6 +4763,14 @@ describe("C28 qualified clinical wording", () => {
     }
   });
 
+  it("matches complete registered product wording from either language", async () => {
+    const { completeProductMethod } = await import("../src/locale-realization");
+    expect(completeProductMethod("สระ", "Use shampoo", "en")).toBe(true);
+    expect(completeProductMethod("Use shampoo", "สระ", "th")).toBe(true);
+    expect(completeProductMethod("Use", "สระ", "th")).toBe(false);
+    expect(completeProductMethod("สระ", "Use", "en")).toBe(false);
+  });
+
   it("accepts a registered product method translation only for the whole unqualified product", () => {
     for (const text of ["Use shampoo", "Use shampoo on scalp only"]) {
       const method = { text, _text: withPrimitiveTranslation(undefined, "th", "สระ") };
@@ -4823,6 +4831,112 @@ describe("C28 qualified clinical wording", () => {
         expect(hasUntranslatedText(wire, "th")).toBe(_unit === english);
         if (_unit) expect(formatSig(wire, "long", en)).toContain("elapsed hours");
       }
+    }
+  });
+});
+
+describe("Qualified clinical wording across independent primitives", () => {
+  const en = { locale: "en-GB", realizationMode: "normalized" as const };
+  const th = { locale: "th-TH", realizationMode: "normalized" as const };
+  const tr = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+  const standard = { system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" };
+  const contextCode = { coding: [standard] };
+
+  it.each(["en", "th", "empty"])("uses the selected header and the independent safety response (%s)", locale => {
+    const header = "ใช้ขวดสีฟ้า", response = "โทรติดต่อคลินิก", source = "Call the clinic";
+    const wire = { renderedInstruction: "Use the blue bottle", _renderedInstruction: tr("th", header),
+      safety: { _ifExceeded: locale === "empty" ? { id: "meta" } :
+        locale === "en" ? tr("en", source) : withPrimitiveTranslation(tr("en", source), "th", response) } };
+    const course = importCanonicalCourse(fresh(wire));
+    for (const input of [fresh(wire), course]) {
+      for (const options of [{ locale: "th" }, th]) {
+        const text = formatSig(input, "long", options);
+        expect(text).toContain(header);
+        expect(text).not.toContain(wire.renderedInstruction);
+        expect(text.includes(source)).toBe(locale === "en");
+        expect(text.includes(response)).toBe(locale === "th");
+      }
+      expect(hasUntranslatedText(input, "th")).toBe(locale === "en");
+    }
+    expect(projectCanonicalCourse(course).fhirNext).toMatchObject(wire);
+  });
+
+  it("prefers a named treatment over the generic anchor in either coding order", () => {
+    const stock = { ...standard, display: "Start of Treatment" };
+    const named = { system: "urn:clinic:phases", code: "init", display: "Start of induction" };
+    for (const coding of [[stock, named], [named, stock]]) {
+      const wire = { step: [{ component: [tablet()], start: { contextCode: { coding },
+        offsetDuration: { value: 2, code: "d", unit: "d" } } }] };
+      for (const input of [fresh(wire), importCanonicalCourse(fresh(wire))]) {
+        expect(formatSig(input, "long", en)).toContain(named.display);
+        expect(importCanonicalCourse(input).stages[0].start?.anchor).toBe("treatment-start");
+      }
+    }
+  });
+
+  it("retains only a matching Thai unit qualification without spaces", () => {
+    for (const label of ["ชั่วโมงนับตามเวลาจริง", "นาทีนับตามเวลาจริง"]) {
+      const start = { contextCode, offsetDuration: { value: 2, code: "h", unit: "h", _unit: tr("th", label) } };
+      const wire = { step: [{ component: [tablet()], start }] };
+      for (const input of [fresh(wire), importCanonicalCourse(fresh(wire))]) {
+        const text = formatSig(input, "long", th);
+        expect(text).toContain("2 ชั่วโมง");
+        expect(text.includes(label)).toBe(label.startsWith("ชั่วโมง"));
+        expect(importCanonicalCourse(input).stages[0].start?.displacement).toMatchObject({ value: 2, code: "h" });
+      }
+    }
+  });
+
+  it("preserves both explicit elapsed-day labels without moving either boundary", () => {
+    const point = (value: number) => ({ contextCode,
+      offsetDuration: { value, code: "d", unit: "d", _unit: tr("en-GB", "elapsed days") } });
+    const wire = { step: [{ component: [tablet()], start: point(2), end: point(5) }] };
+    for (const input of [fresh(wire), importCanonicalCourse(fresh(wire))]) {
+      const text = formatSig(input, "long", en);
+      expect(text).toContain("2 elapsed days");
+      expect(text).toContain("5 elapsed days");
+      const stage = importCanonicalCourse(input).stages[0];
+      expect([stage.start?.displacement?.value, stage.end?.displacement?.value]).toEqual([2, 5]);
+    }
+  });
+
+  it.each(["concept", "coding", "equivalent"])("skips a regional stock BID label for the full %s", kind => {
+    const english = "Twice daily while awake", thai = "วันละสองครั้งเฉพาะเวลาตื่น";
+    const labels = withPrimitiveTranslation(withPrimitiveTranslation(tr("en", english), "th", thai), "th-TH", "BID");
+    const bid = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BID" };
+    const code = kind === "concept" ? { coding: [bid], _text: labels } : kind === "coding" ?
+      { coding: [{ ...bid, _display: labels }] } : { coding: [bid, { system: "urn:clinic", code: "awake", _display: labels }] };
+    const row = { ...tablet(), timing: { ...tablet().timing, code } };
+    for (const input of [fresh(row), fresh({ step: [{ component: [row] }] }), importCanonicalCourse(fresh(row))]) {
+      const text = formatSig(input, "long", th);
+      expect(text).toContain(thai);
+      expect(text).not.toContain(english);
+      expect(hasUntranslatedText(input, th.locale)).toBe(false);
+    }
+  });
+
+  it("uses a translated IV qualifier only when its source covers the supplied technique", () => {
+    const source = "intravenously through the central line", thai = "เข้าหลอดเลือดดำผ่านสายส่วนกลาง";
+    for (const [phrase, target] of [[source, thai], [source, "เข้าหลอดเลือดดำ"],
+      ["intravenously through a peripheral line", "เข้าหลอดเลือดดำผ่านสายส่วนปลาย"]]) {
+      const display = "Intravenous route", _display = withPrimitiveTranslation(tr("en", phrase), "th", target);
+      const route = { text: display, _text: tr("en", source), coding: [{ system: SNOMED, code: "47625008", display, _display }] };
+      const row = { doseAndRate: [{ doseQuantity: { value: 100, unit: "mL" } }], route };
+      for (const input of [fresh(row), fresh({ step: [{ component: [row] }] }), importCanonicalCourse(fresh(row))]) {
+        expect(formatSig(input, "long", th)).toContain(target === thai ? thai : source);
+        expect(hasUntranslatedText(input, th.locale)).toBe(target !== thai);
+      }
+    }
+  });
+
+  it.each([false, true])("requires whole wording for independent missed-dose advice (extended %s)", extended => {
+    const display = extended ? "If you miss a dose, resume at the usual time the next day." : "the usual time";
+    const coding = [{ system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", code: "usual-regimen-time", display }];
+    const _text = withPrimitiveTranslation(tr("en", "at the usual time"), "th", "เวลาปกติ");
+    const row = { ...tablet(), additionalInstruction: [{ coding, _text }] };
+    for (const input of [fresh([row]), fresh({ step: [{ component: [row] }] }), importCanonicalCourse(fresh(row))]) {
+      expect(formatSig(input, "long", th)).toContain(extended ? display : "เวลาปกติ");
+      expect(hasUntranslatedText(input, th.locale)).toBe(extended);
     }
   });
 });

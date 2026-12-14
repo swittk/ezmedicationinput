@@ -1,4 +1,4 @@
-import { productMethodRealizations } from "./hpsg/lexical-classes.json";
+import { completeProductMethod } from "./locale-realization";
 import { extendsInstructionWording } from "./instruction-action-locale-adapter";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { CanonicalMeasure } from "./canonical/course";
@@ -63,17 +63,6 @@ export function methodDisplayWording(
   if (selected) return { text: selected };
   const source = firstTranslationContent(coding._display);
   return source ? { text: source, retained: true } : undefined;
-}
-
-/** A registered product may have a one-word translation that is also a
- * verb. Match the entire registered pair, including the product. */
-function completeProductMethod(source: string, label: string, locale: string): boolean {
-  const methods: Record<string, Record<string, Record<string, string>>> = productMethodRealizations;
-  for (const head in methods) for (const product in methods[head]) {
-    const words = methods[head][product];
-    if (words.en === source && localizedValue(words, locale) === label) return true;
-  }
-  return false;
 }
 
 /** The method head and its placement may appear in either order, on
@@ -222,8 +211,14 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
 /** One allowance covers all eligible days and times in a whole-week
  * period, including the default allowance when the count is omitted. */
 export function singleWeeklyAllowance(schedule: CanonicalScheduleExpr): boolean {
-  const period = schedule.period;
-  return period !== undefined && Number.isInteger(period) && period > 0 && schedule.periodUnit === FhirPeriodUnit.Week &&
+  const allowance = schedule.timingCode && !schedule.calendarEvents?.length &&
+      (schedule.period === undefined || schedule.periodUnit === undefined)
+    ? timingPreviewDescriptor(schedule.timingCode) : undefined;
+  const weekly = allowance?.periodUnit === FhirPeriodUnit.Week ? allowance : undefined;
+  const period = schedule.period ?? weekly?.period;
+  return period !== undefined && Number.isInteger(period) && period > 0 &&
+    (schedule.periodUnit ?? weekly?.periodUnit) === FhirPeriodUnit.Week &&
+    (!weekly || period === weekly.period && (weekly.frequency ?? 1) === 1) &&
     (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
     (schedule.periodMax === undefined || schedule.periodMax === period);
 }

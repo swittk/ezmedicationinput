@@ -4315,6 +4315,11 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
       expect(members.map(m => !!m.predicate)).toEqual(held);
+      members.forEach((member, index) => {
+        if (!held[index]) return;
+        expect(evaluateMedicationCondition(member.predicate!, { dizzy: false })).toBe(true);
+        expect(evaluateMedicationCondition(member.predicate!, { dizzy: true })).toBe(false);
+      });
       const facts = members.flatMap(m => m.syntax?.instructionGraph?.actions.flatMap(f => f.args) ?? []);
       expect(facts).toContainEqual(expect.objectContaining({
         role: AdviceArgumentRole.Time, relation: AdviceRelation.Before,
@@ -4716,4 +4721,33 @@ describe("Clock references after a selective adjustment", () => {
         expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("except " + phrase.split(" for")[0]);
       }
     });
+});
+
+describe("local dose exceptions and complete timing complements", () => {
+  it.each(["the 8 PM dose", "the dose at 8 PM"])("excludes only the named evening slot in %s", target => {
+    for (const input of views(parseSig("Take 1 tablet at 8 AM and 8 PM, except " + target))) {
+      const due = nextDueDosesDetailed(input, { ...temporalQuery, limit: 2 });
+      expect(due.map(dose => dose.time.slice(0, 16))).toEqual(["2027-01-01T08:00", "2027-01-02T08:00"]);
+    }
+  });
+
+  it.each(["after 8 PM", "at 8 PM before surgery"])("does not use %s as a complete point exclusion", qualifier => {
+    const result = parseSig("Take 1 tablet at 8 AM and 8 PM, except the dose " + qualifier);
+    expect(result.meta.canonical.clauses[0].schedule?.timeOfDay).not.toEqual(["08:00:00"]);
+  });
+
+  it("distinguishes a Thai clock range from a list when the connector touches the minutes", () => {
+    const read = (source: string) => parseSig(source).meta.canonical.clauses[0].schedule;
+    const range = read("หยอด 1 หยด เวลา ๐๘:๐๐ถึง ๐๙:๐๐");
+    expect(range?.clockWindow).toMatchObject({ start: "08:00:00", end: "09:00:00" });
+    expect(range?.timeOfDay).toBeUndefined();
+    expect(read("หยอด 1 หยด เวลา ๐๘:๐๐และ ๐๙:๐๐")?.timeOfDay).toEqual(["08:00:00", "09:00:00"]);
+  });
+
+  it("requires the counted interval to own its weekday, day or other complement", () => {
+    const counted = (suffix: string) => parseSig("Take 1 tablet once every" + suffix).meta.canonical.clauses[0].schedule;
+    expect(counted(" Monday")).toMatchObject({ frequency: 1, period: 1, periodUnit: "wk", dayOfWeek: ["mon"] });
+    expect(counted(" day")).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(counted("")?.period).toBeUndefined();
+  });
 });

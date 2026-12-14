@@ -27,11 +27,11 @@ import { cloneStructuredValue, equalStructuredValues } from "../stable-structure
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
-import { getDoseQuantityUnit, wordingIncludesLabel } from "../maps";
+import { getDoseQuantityUnit, genericTreatmentStartDisplay, wordingIncludesLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getMedicationLexerLocalePack } from "../lexer/locale";
-import { inferMedicationLocale } from "../locale-detection";
+import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
 import { getQuantityDurationUnit, isDiscreteUnit } from "../unit-lexicon";
 import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
@@ -206,7 +206,10 @@ function formatCourseTimeQuantity(
   // A qualified translation may name the same unit (e.g. elapsed hours).
   // An unrelated duration label cannot redefine a known period unit.
   const label = selected && (!stock || selected === stock ||
-    selected.split(/\s+/u).some(word => word === stock || getQuantityDurationUnit({ unit: word }) === unit))
+    selected.split(/\s+/u).some(word => word === stock || getQuantityDurationUnit({ unit: word }) === unit) ||
+    // The unit heads a joined qualification. A unit embedded later may
+    // instead name a different quantity (for example, a two-week span).
+    selected.startsWith(stock) && shouldJoinAdjacentSourceTokens(stock, selected.slice(stock.length)))
     ? selected : stock ?? quantity.unit ?? quantity.code ?? "";
   return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
 }
@@ -372,7 +375,8 @@ export function boundaryContextCoding(boundary: CanonicalBoundary | undefined, l
   const codings: readonly FhirCoding[] = boundary?.contextCode?.coding ?? [];
   for (const coding of codings) {
     if (getPrimitiveTranslation(coding._display, locale) || localizedValue(coding.i18n, locale)) return coding;
-    if (!displayed && coding.display?.trim()) displayed = coding;
+    if (coding.display?.trim() && (!displayed ||
+        boundary?.anchor === "treatment-start" && genericTreatmentStartDisplay(displayed))) displayed = coding;
     if (!fallback && coding.code?.trim()) fallback = coding;
   }
   return displayed ?? fallback;
@@ -1412,13 +1416,13 @@ export function independentTimingDisplay(
   const independent = (label: string) => !stockTimingConcept(coding, label);
   let source: string | undefined;
   if (concept._text?.extension?.length) {
-    const translated = getPrimitiveTranslation(concept._text, locale);
-    if (translated && independent(translated)) return { text: translated };
+    const translated = getPrimitiveTranslation(concept._text, locale, independent);
+    if (translated) return { text: translated };
     if (concept.text && independent(concept.text))
-      return translated ? { text: concept.text, scalarText: true } : undefined;
+      return getPrimitiveTranslation(concept._text, locale) ? { text: concept.text, scalarText: true } : undefined;
     source = firstTranslationContent(concept._text, independent);
   } else if (!stockTimingConcept(coding, concept.text)) return undefined;
-  const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
+  const selected = getPrimitiveTranslation(coding._display, locale, independent) ?? localizedValue(coding.i18n, locale);
   if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
   // A scalar may spell out the same compact interval as the code.
@@ -1429,7 +1433,7 @@ export function independentTimingDisplay(
   source ??= firstTranslationContent(coding._display, independent);
   if (concept.coding && concept.coding.length > 1) for (const other of concept.coding) {
     if (other === coding || isPreviewTimingCoding(other) && other.code?.toUpperCase() !== coding.code.toUpperCase()) continue;
-    const wording = getPrimitiveTranslation(other._display, locale) ?? localizedValue(other.i18n, locale);
+    const wording = getPrimitiveTranslation(other._display, locale, independent) ?? localizedValue(other.i18n, locale);
     if (wording && independent(wording)) return { text: wording };
     // The cadence comes from the preferred code. A second equivalent
     // Coding can own the only qualification and its language annotation.
@@ -1917,9 +1921,16 @@ function formatStageScope(
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {
-      openingPoint = courseBoundaryPoint(startDays === undefined ? undefined : { value: startDays, code: "d" },
+      // A derived day count describes the position, but only its own
+      // authored boundary can supply a qualified unit for that position.
+      const position = (days: number | undefined, boundary: CanonicalBoundary | undefined) => {
+        if (days === undefined) return undefined;
+        const quantity = treatmentStepOffsetQuantity(boundary);
+        return quantity && exactCourseDays(quantity) === days ? quantity : { value: days, code: "d" };
+      };
+      openingPoint = courseBoundaryPoint(position(startDays, step.start),
         startAnchor, words, cycleStart, boundaryLocale);
-      closingPoint = courseBoundaryPoint(endDays === undefined ? undefined : { value: endDays, code: "d" },
+      closingPoint = courseBoundaryPoint(position(endDays, displayEnd),
         endAnchor, words, cycleStart, boundaryLocale);
       timing = words.calendarWindow(openingPoint, closingPoint);
       if (index > 0 && !step.start && startDays === undefined)
@@ -1985,9 +1996,10 @@ export function formatCanonicalCourse(
   const courseAction = oneOrCourse.safety || sourceSafety
     ? safetyActionText(oneOrCourse.safety, sourceSafety,
         resolveSigWordingLocale(options?.locale, options?.i18n),
-        // A translated header alone has no clinical step or limit to
-        // which an unrelated language companion can attach.
-        !oneOrCourse.instruction || !!oneOrCourse.stages.length || !!oneOrCourse.safety?.limits?.length)
+        // Only explicit replay of a standalone header omits an unmatched
+        // translation. A generated preview retains any supplied response.
+        options?.realizationMode !== "roundtrip" || !oneOrCourse.instruction ||
+          !!oneOrCourse.stages.length || !!oneOrCourse.safety?.limits?.length)
     : undefined;
   // R6 imports preserve original text for interchange. Without an agreement
   // proof it cannot override independently editable structured dose/timing.

@@ -4,6 +4,7 @@ import { englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
 import {
+  BODY_SITE_LATERALITIES,
   DAY_OF_WEEK_TOKENS,
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -11,6 +12,7 @@ import {
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS
 } from "../../maps";
+import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { DEFAULT_SYMPTOM_DEFINITIONS } from "../../symptom-terminology";
 import { baseLanguageTag, localizedConfig } from "../../localization";
 import {
@@ -686,8 +688,9 @@ function thaiDigitClockAt(
     const unit = attached ? fragmentToken(last, input, stop, last.sourceEnd) : tokens[cursor];
     // Segmentation can leave the coordinator on the minute field when the
     // next hour has its own governor. Keep it as a separate daughter.
-    const link = attached && matched[0].includes(":") && unit &&
-      ACTION_COORDINATION_CONNECTORS.has(canonicalLocaleLexeme(unit.lower) ?? unit.lower);
+    const connector = attached && matched[0].includes(":") && unit &&
+      (canonicalLocaleLexeme(unit.lower) ?? unit.lower);
+    const link = connector && (ACTION_COORDINATION_CONNECTORS.has(connector) || RANGE_CONNECTORS.has(connector));
     if (!unit || !link && !lexicalSource.clockSuffixSequences.some(parts =>
         clockSuffixMatches(tokens, cursor, unit, parts))) return;
     if (attached) suffix = unit;
@@ -1270,6 +1273,10 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   connector.canonical = "and";
 }
 
+const bilateralSuffixes = BODY_SITE_LATERALITIES.find(side =>
+  side.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE)!.localeSuffixes.th;
+const distributive = "ข้างละ";
+
 export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, clockSuffixProbe = false): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
   // structural numeric-date token split. Ordinary Thai SIGs skip the date
@@ -1352,6 +1359,16 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;
+    if (!clockSuffixProbe) {
+      const start = token.sourceStart;
+      if (input.startsWith(distributive, start)) {
+        token.siteMarker = { kind: "distributive", sourceEnd: start + distributive.length };
+      } else for (const suffix of bilateralSuffixes) {
+        if (!input.startsWith(suffix, start)) continue;
+        token.siteMarker = { kind: "bilateral", sourceEnd: start + suffix.length, nominalSuffix: suffix };
+        break;
+      }
+    }
     // This provider owns raw suffix recognition; shared readers consume only its extent.
     for (const suffix of lexicalSource.clockSuffixSequences) {
       if (clockSuffixMatches(normalized, index, token, suffix)) {

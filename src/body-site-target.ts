@@ -787,7 +787,10 @@ function inferredBodySiteTargetCount(
   // A compatible anatomical refinement can retain the selected coding's
   // laterality even when its more specific label has no vocabulary count.
   const intrinsic = bodySiteCodingTargetCount(coding);
-  if (intrinsic || site.text || !text || text !== coding?.display?.trim()) return intrinsic;
+  // A repeated display is still one anatomical label. Distinct authored
+  // text retains precedence over the selected coding's display.
+  if (intrinsic || !text || text.trim() !== coding?.display?.trim() ||
+      site.text && site.text.trim() !== text.trim()) return intrinsic;
   // A paired alias can share a singular code. Its placement wording is
   // not part of the registered anatomy but must stay in the visible label.
   if (codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;

@@ -8,6 +8,7 @@ import {
   cloneMedicationInstructionActionRealizerConfig,
   medicationInstructionActionCodings,
   medicationInstructionActionContextualCodings,
+  coveredInstructionActionHead,
   medicationInstructionActionSemanticComponentsForArgs,
   resolveMedicationInstructionAction
 } from "./instruction-action-terminology";
@@ -235,7 +236,8 @@ function validateActionProposal(
         ...medicationInstructionActionCodings(definition),
         ...medicationInstructionActionContextualCodings(definition, args)
       ],
-      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args, proposal.action)
+      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args,
+        coveredInstructionActionHead(definition, sourceText))
     },
     args,
     span: absolute,

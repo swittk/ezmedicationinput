@@ -4256,6 +4256,87 @@ describe("Daily PRN opportunities and overnight successor openings", () => {
   const options = { orderedAt: start, from: start, timeZone: "UTC", limit: 2 };
   const amount = (value: number) => [{ quantity: { value, unit: "tab" } }];
 
+  it("gives each independent breakfast cycle its own daily allowance", () => {
+    const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 2, unit: "d" }, cycleCount: 2,
+      stages: [{ administrations: [{ kind: "administration", amounts: amount(1), asNeeded: true,
+        schedule: { recurrence: { ...daily, anchors: [q589Event.Breakfast], courseLength: { value: 3, unit: "d" } } } }] }] };
+    const projected = projectCanonicalCourse(course);
+    const times = ["02", "03", "04", "04", "05", "06"].map(n => "2027-01-" + n + "T08:00:00+00:00");
+    for (const dosage of [course, projected.fhir, projected.fhirNext]) {
+      const query = { ...options, eventClock: { CM: "08:00" }, limit: 8 };
+      expect(nextDueDoses(dosage, query)).toEqual(times);
+      expect(nextDueDosesDetailed(dosage, query).map(row => row.time)).toEqual(times);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 6, durationUnit: day }).totalUnits).toBe(6);
+      const used = { ...query, from: "2027-01-04T07:00:00Z", priorDoseTimes: ["2027-01-04T06:00:00Z"] };
+      expect(nextDueDoses(dosage, used)).toEqual(times.slice(3));
+    }
+  });
+
+  it("spends the selected PRN range across meal opportunities", () => {
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], asNeeded: true,
+      timing: { repeat: { ...daily, frequencyMax: 2, when: [q589Event["After Meal"]] } } };
+    const query = { ...options, eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" }, mealOffsets: { after: 0 }, limit: 3 };
+    for (const dosage of wireViews(row)) {
+      const due = nextDueDoses(dosage, query);
+      expect(due).toEqual(["02", "03", "04"].map(n => "2027-01-" + n + "T08:00:00+00:00"));
+      expect(nextDueDosesDetailed(dosage, query).map(row => row.time)).toEqual(due);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: day }).totalUnits).toBe(2);
+      const late = { ...query, from: "2027-01-02T10:00:00Z" };
+      expect(nextDueDoses(dosage, late)[0]).toBe("2027-01-02T12:00:00+00:00");
+      expect(nextDueDoses(dosage, { ...late, priorDoseTimes: [due[0]] })[0]).toBe("2027-01-03T08:00:00+00:00");
+    }
+  });
+
+  it("uses the printed daily PRN allowance for both clocks on a text-only QD", () => {
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], asNeeded: true,
+      timing: { code: { text: "QD" }, repeat: { timeOfDay: ["08:00:00", "20:00:00"] } } };
+    for (const dosage of wireViews(row)) {
+      const late = { ...options, from: "2027-01-02T12:00:00Z" };
+      expect(nextDueDoses(dosage, late)[0]).toBe("2027-01-02T20:00:00+00:00");
+      const used = { ...late, priorDoseTimes: ["2027-01-02T08:00:00Z"] };
+      expect(nextDueDoses(dosage, used)[0]).toBe("2027-01-03T08:00:00+00:00");
+      expect(nextDueDosesDetailed(dosage, used)[0].time).toBe("2027-01-03T08:00:00+00:00");
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day }).totalUnits).toBe(1);
+    }
+  });
+
+  it("distinguishes a bare morning event from a registered qualifier on the explicit clock", () => {
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { ...daily, when: [q589Event.Morning], timeOfDay: ["07:00:00"] } } };
+    const query = { ...options, eventClock: { MORN: "08:00" } };
+    const times = ["2027-01-02T07:00:00+00:00", "2027-01-03T07:00:00+00:00"];
+    const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+    for (const dosage of wireViews(row)) {
+      expect(() => nextDueDoses(dosage, query)).toThrow(conflict);
+      expect(() => nextDueDosesDetailed(dosage, query)).toThrow(conflict);
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: day })).toThrow(conflict);
+      expect(nextDueDoses(dosage, { ...options, eventClock: { MORN: "07:00" } })).toEqual(times);
+    }
+    const qualified = { ...row, additionalInstruction: [{ text: "morning", coding: [{
+      system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", code: "morning", display: "morning"
+    }] }] };
+    for (const dosage of wireViews(qualified)) {
+      expect(nextDueDoses(dosage, query)).toEqual(times);
+      expect(nextDueDosesDetailed(dosage, query).map(row => row.time)).toEqual(times);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 1, durationUnit: day }).totalUnits).toBe(1);
+    }
+  });
+
+  it("presents a coded weekly allowance across alternative weekdays and clocks", () => {
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "WK" }] };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { code, repeat: { dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Wednesday], timeOfDay: ["08:00:00", "20:00:00"] } } };
+    for (const dosage of wireViews(row)) {
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/8:00 am or 8:00 pm/i);
+      expect(en).toMatch(/Monday or Wednesday/);
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("08:00 หรือ 20:00");
+      expect(th).toContain("วันจันทร์ หรือ วันพุธ");
+      expect(nextDueDoses(dosage, options)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-11T08:00:00+00:00"]);
+    }
+  });
+
   it("spends each actual use once across deliberately overlapping daily PRN courses", () => {
     const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 1, unit: "d" }, cycleCount: 2,
       stages: [{ administrations: [{ kind: "administration", amounts: amount(1), asNeeded: true,
@@ -4406,7 +4487,7 @@ it("keeps a pump warning outside a guarded loading rate with an unspecified volu
       expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "unspecified mL" : "ไม่ระบุค่า mL");
       expect(end).toBeGreaterThan(0);
       expect(text.indexOf(advice)).toBeGreaterThan(end);
-      if (locale === "en") expect(text.slice(0, end)).toContain("only if fever");
+      expect(text.slice(0, end)).toContain(locale === "en" ? "only if fever" : "เฉพาะเมื่อ fever");
     }
   }
 });

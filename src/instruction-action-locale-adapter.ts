@@ -789,9 +789,7 @@ function suppliedTimeAnchor(
   }
   // Equivalent clock precision does not turn an anchor into complete Time wording.
   const expected = normalized.split(":");
-  const same = clock.value === normalized || clock.value === normalized + ":00" ||
-    clock.value.split(":").every((part, index) => Number(part) === Number(expected[index] ?? 0));
-  if (same) return start ? clockLabel.slice(clockTokens[start].sourceStart) : clockLabel;
+  if (sameSelectedClock(clock.value, normalized)) return start ? clockLabel.slice(clockTokens[start].sourceStart) : clockLabel;
   // A lower-precision label does not discard nonzero seconds of its selected
   // clock. Distinct complete clock labels keep their existing source authority.
   const actual = clock.value.split(":");
@@ -929,6 +927,14 @@ export function retainedTimeArgumentWording(
   return source;
 }
 
+/** Omitted seconds mean zero, never a wildcard for a different clock. */
+function sameSelectedClock(value: string, normalized: string): boolean {
+  const actual = value.split(":"), expected = normalized.split(":");
+  for (let part = 0; part < 3; part++)
+    if (Number(actual[part] ?? 0) !== Number(expected[part] ?? 0)) return false;
+  return true;
+}
+
 /** Match the selected anchor with the existing provider readers, without rendering it. */
 function selectedTimeAnchorEnd(
   context: ReturnType<typeof suppliedTimeContext>, source: string, start: number,
@@ -941,17 +947,7 @@ function selectedTimeAnchorEnd(
   if (event?.timing === normalized) return start + event.length;
   if (CLOCK_ARGUMENT.test(normalized)) {
     const clock = parseClockAt(tokens, start, limit);
-    if (clock) {
-      const actual = clock.value.split(":"), expected = normalized.split(":");
-      let matches = true;
-      for (let part = 0; part < 3; part++) {
-        if (Number(actual[part] ?? 0) !== Number(expected[part] ?? 0)) {
-          matches = false;
-          break;
-        }
-      }
-      if (matches) return start + clock.tokens.length;
-    }
+    if (clock && sameSelectedClock(clock.value, normalized)) return start + clock.tokens.length;
   }
   const retained = source.slice(tokens[start].sourceStart, tokens[limit - 1].sourceEnd).trim();
   const weekday = localizedWeekdayArgument(normalized, locale);
@@ -1283,6 +1279,37 @@ export function stockProhibitionWording(locale: string): boolean {
     adapter.directTime === stock.directTime && adapter.selectLexicalRealization === stock.selectLexicalRealization);
 }
 
+/** A text-only relative lead must keep the same anchor in either polarity. */
+function retainedRelativeTime(c: SelectedTimeInput): string | undefined {
+  const selected = c.selectedTime, relation = c.timeRelation;
+  if (selected?.role === AdviceArgumentRole.Time && !selected.quantity &&
+      (!selected.normalized || CLOCK_ARGUMENT.test(selected.normalized) && selected.text !== selected.normalized) &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+    const wording = localizedValue(selected.i18n, c.locale) ?? selected.text;
+    const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? c.locale);
+    const duration = clinicalDurationAt(context, 0, true);
+    if (duration && duration.end < context.limit &&
+        resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
+      const anchorStart = duration.end + 1;
+      const event = eventTimingExpressionAt(context.tokens, anchorStart);
+      const clock = event ? undefined : parseClockAt(context.tokens, anchorStart);
+      // A text-only range may qualify a structured clock. Retain it
+      // only when the complete wording names that very same clock.
+      if ((event || clock) && (!selected.normalized || clock && sameSelectedClock(clock.value, selected.normalized)) &&
+          anchorStart + (event?.length ?? clock!.tokens.length) === context.limit) {
+        if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+        return wording;
+      }
+    }
+    const relative = selected.normalized ? undefined : eventRelativeTimeAt(context, 0);
+    if (relative?.relation === relation) {
+      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      return wording;
+    }
+  }
+  return undefined;
+}
+
 /** Consume the selected typed Time once; locale adapters own direct wording. */
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
@@ -1314,31 +1341,8 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
     return c.time;
   }
-  if (selected?.role === AdviceArgumentRole.Time && !selected.quantity &&
-      (!selected.normalized || CLOCK_ARGUMENT.test(selected.normalized) && selected.text !== selected.normalized) &&
-      (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
-    const wording = localizedValue(selected.i18n, c.locale) ?? selected.text;
-    const context = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? c.locale);
-    const duration = clinicalDurationAt(context, 0, true);
-    if (duration && duration.end < context.limit &&
-        resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
-      const anchorStart = duration.end + 1;
-      const event = eventTimingExpressionAt(context.tokens, anchorStart);
-      const clock = event ? undefined : parseClockAt(context.tokens, anchorStart);
-      // A text-only range may qualify a structured clock. Retain it
-      // only when the complete wording names that very same clock.
-      if ((event || clock) && (!selected.normalized || clock?.value === selected.normalized) &&
-          anchorStart + (event?.length ?? clock!.tokens.length) === context.limit) {
-        if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
-        return wording;
-      }
-    }
-    const relative = selected.normalized ? undefined : eventRelativeTimeAt(context, 0);
-    if (relative?.relation === relation) {
-      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
-      return wording;
-    }
-  }
+  const retainedLead = retainedRelativeTime(c);
+  if (retainedLead) return retainedLead;
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       // A typed clock bound remains an anchor when its measured lead
@@ -2066,6 +2070,10 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
 }
 
 const EN_CONDITION_PERSISTENCE = /^(.+?)\s+(?:persists?|continues?|remains?)$/iu;
+const EN_PERSISTENT_READING = new RegExp(
+  "^(.+?)\\s+(?:stays?|remains?)\\s+(" + lexicalClasses.medicationConditionLexicon.operator +
+    "\\s*[+-]?(?:\\d|\\.\\d).*)$", "iu"
+);
 
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",
@@ -2175,8 +2183,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
       : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
-      if (!c.activity && c.selectedTime?.quantity) {
-        const time = realizeTimeArgument(c);
+      if (!c.activity) {
+        const time = c.selectedTime?.quantity ? realizeTimeArgument(c) : retainedRelativeTime(c);
         if (time) return `${head}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""} ${time}`;
       }
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
@@ -2201,11 +2209,13 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   },
   parseConditionPersistence(body) {
     const match = body.match(EN_CONDITION_PERSISTENCE);
-    return match ? { body: match[1].trim(), persists: true } : { body, persists: false };
+    if (match) return { body: match[1].trim(), persists: true };
+    const reading = body.match(EN_PERSISTENT_READING);
+    return reading ? { body: reading[1] + " " + reading[2], persists: true } : { body, persists: false };
   },
   renderConditionBody(base, conditionForm, persists) {
     if (!persists) return lowerInitial(conditionForm ?? base);
-    const subject = lowerInitial(base);
+    const subject = /^[A-Z]{2}/u.test(base) ? base : lowerInitial(base);
     return EN_CONDITION_PERSISTENCE.test(base) ? subject : `${subject} persists`;
   },
   renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
@@ -2439,8 +2449,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
       : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
-      if (!c.activity && c.selectedTime?.quantity) {
-        const time = realizeTimeArgument(c);
+      if (!c.activity) {
+        const time = c.selectedTime?.quantity ? realizeTimeArgument(c) : retainedRelativeTime(c);
         if (time) return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${time}`;
       }
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;

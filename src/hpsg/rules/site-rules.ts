@@ -4,7 +4,6 @@ import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   BODY_SITE_LATERALITIES,
-  BODY_SITE_DISTRIBUTIVE_MARKERS,
   DEFAULT_ROUTE_SYNONYMS,
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS,
@@ -16,7 +15,7 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
 import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteTokenNominal, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { codingSystemWithSnomedDefault, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
+import { codingSystemWithSnomedDefault } from "../../snomed";
 import { combineSigns } from "../unification";
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
@@ -997,6 +996,13 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     context.clinicalCache.siteLookahead?.get(start) ?? matchBareSite(context, start));
 }
 
+/** A provider marker must end on an actual token boundary in this clause. */
+function siteMarkerEnd(context: HpsgClauseContext, start: number, sourceEnd: number): number | undefined {
+  let next = start;
+  while (next < context.limit && context.tokens[next].sourceEnd <= sourceEnd) next++;
+  if (next !== start && context.tokens[next - 1].sourceEnd === sourceEnd) return next;
+}
+
 /** A distributive following a paired body site licenses a quantity
  * per target. The anatomy and its terminology request end before the
  * marker. An unpaired site or an absent dose cannot discharge it. */
@@ -1004,18 +1010,13 @@ function perTargetSiteTokens(context: HpsgClauseContext, tokens: Token[], start:
   if (!definition?.administrationTargetCount || definition.administrationTargetCount < 2 ||
       !(definition.perTargetText || definition.perTargetI18n)) return tokens;
   if (start >= context.limit) return tokens;
-  const at = context.tokens[start].sourceStart;
-  for (const marker of BODY_SITE_DISTRIBUTIVE_MARKERS) {
-    if (!context.state.input.startsWith(marker, at)) continue;
-    const end = at + marker.length;
-    let next = start;
-    while (next < context.limit && context.tokens[next].sourceEnd <= end) next++;
-    if (next === start || next >= context.limit || context.tokens[next - 1].sourceEnd !== end ||
-        explicitDoseLexicalEnd(context.tokens, next, context.options, context.limit) === undefined) continue;
-    const suffix = tokensAvailable(context, start, next - start);
-    if (suffix) return tokens.concat(suffix);
-  }
-  return tokens;
+  const marker = context.tokens[start].siteMarker;
+  if (marker?.kind !== "distributive") return tokens;
+  const next = siteMarkerEnd(context, start, marker.sourceEnd);
+  if (next === undefined || next >= context.limit ||
+      explicitDoseLexicalEnd(context.tokens, next, context.options, context.limit) === undefined) return tokens;
+  const suffix = tokensAvailable(context, start, next - start);
+  return suffix ? tokens.concat(suffix) : tokens;
 }
 
 /** A registered paired nominal can enclose an overt dose. The side
@@ -1031,16 +1032,13 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   if (start >= context.limit) return;
   const end = explicitDoseLexicalEnd(context.tokens, start, context.options, context.limit);
   if (end === undefined || end >= context.limit) return;
-  const input = context.state.input, at = context.tokens[end].sourceStart;
-  const side = BODY_SITE_LATERALITIES.find(entry => entry.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE);
-  const suffix = side?.localeSuffixes.th.find(value => input.startsWith(value, at));
-  if (!suffix) return;
-  let next = end;
-  while (next < context.limit && context.tokens[next].sourceEnd <= at + suffix.length) next++;
-  if (next === end || context.tokens[next - 1].sourceEnd !== at + suffix.length) return;
+  const marker = context.tokens[end].siteMarker;
+  if (marker?.kind !== "bilateral") return;
+  const next = siteMarkerEnd(context, end, marker.sourceEnd);
+  if (next === undefined) return;
   const tokens = tokensAvailable(context, end, next - end);
   if (!tokens) return;
-  const nominal = input.slice(site.range.start, site.range.end) + suffix;
+  const nominal = context.state.input.slice(site.range.start, site.range.end) + marker.nominalSuffix;
   const target = resolveBodySiteLexeme(nominal, context.options?.siteCodeMap);
   if (!target?.coding || target.coding.code !== pair.coding.code ||
       target.definition?.administrationTargetCount !== pair.administrationTargetCount ||

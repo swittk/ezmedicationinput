@@ -5391,6 +5391,7 @@ it.each(["Take 1 tablet daily. Use at 08:00.", "Take 1 tablet daily. Take at 08:
     for (const input of views(parseSig(source))) {
       const members = importCanonicalCourse(input).stages[0].administrations;
       expect(members).toHaveLength(1);
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
       expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
     }

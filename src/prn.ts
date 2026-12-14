@@ -5,7 +5,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, defaultSymptomTextTranslations, defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, defaultSymptomTextTranslations, defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, matchesDefaultSymptomText, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -111,13 +111,17 @@ export function prnReasonCodingCoversText(
 }
 
 function wholeSymptomMatchesStockCoding(
-  coding: NonNullable<CanonicalPrnReasonExpr["coding"]>, definition: Readonly<SymptomDefinition> | null | undefined
+  coding: NonNullable<CanonicalPrnReasonExpr["coding"]>, definition: Readonly<SymptomDefinition> | null | undefined,
+  use: "display" | "qualification" = "display"
 ): boolean {
   const system = codingSystemWithSnomedDefault(coding);
   return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
     codingSystemWithSnomedDefault(definition.coding) === system &&
-    system && coding.code && matchesDefaultSymptomWording(system, coding.code,
-      definition.text ?? definition.coding.display ?? ""));
+    system && coding.code && (
+      // A broader Coding can cover several registered findings. All can
+      // carry severity, but its display cannot stand in for each of them.
+      use === "qualification" && matchesDefaultSymptomText(system, coding.code, definition.text) ||
+      matchesDefaultSymptomWording(system, coding.code, definition.text ?? definition.coding.display ?? "")));
 }
 
 export function getPrnReasonTextFallbackI18n(
@@ -175,7 +179,7 @@ function hasPrefixedPrnQualifier(label: string, scalar: string | undefined,
 export function normalizedPrnReasonText(reason?: CanonicalPrnReasonExpr): string | undefined {
   if (!reason?.text || !reason.i18n) return reason?.text;
   const finding = resolveWholePrnSymptom(reason.text, readDefaultSymptomDefinition);
-  if (!finding?.i18n || reason.coding?.code && !wholeSymptomMatchesStockCoding(reason.coding, finding))
+  if (!finding?.i18n || reason.coding?.code && !wholeSymptomMatchesStockCoding(reason.coding, finding, "qualification"))
     return reason.text;
   let qualified: string | undefined;
   for (const locale in reason.i18n) {
@@ -215,7 +219,7 @@ export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, loc
   selected = requestedPrnReasonTranslation(reason, locale)): string | undefined {
   if (!reason.i18n || !reason.text) return selected;
   const finding = resolveWholePrnSymptom(reason.text, readDefaultSymptomDefinition);
-  if (!finding?.i18n || reason.coding?.code && !wholeSymptomMatchesStockCoding(reason.coding, finding))
+  if (!finding?.i18n || reason.coding?.code && !wholeSymptomMatchesStockCoding(reason.coding, finding, "qualification"))
     return selected;
   const same = (name: string) => resolveWholePrnSymptom(name, readDefaultSymptomDefinition)?.i18n === finding.i18n;
   if (selected && !same(selected)) return selected;
