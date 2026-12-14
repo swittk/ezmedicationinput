@@ -679,7 +679,7 @@ export function parseMedicationDateListAt(
   if (
     start < 0 ||
     start >= input.length ||
-    (input.indexOf("/", start) < 0 && input.indexOf("-", start) < 0 && !lexicon.monthToken.test(input.slice(start)))
+    (lexicon === DEFAULT_DATE_LEXICON && input.indexOf("/", start) < 0 && input.indexOf("-", start) < 0 && !lexicon.monthToken.test(input.slice(start)))
   ) return undefined;
   const source = input.slice(start);
   const hasExplicitLead = lexicon.leadPrefix.test(source);

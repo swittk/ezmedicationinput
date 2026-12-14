@@ -427,8 +427,7 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
 function finalizeClause(
   state: ParserState,
   options?: ParseOptions,
-  semanticOwnershipRanges?: readonly TextRange[],
-  explicitFrequency = false
+  semanticOwnershipRanges?: readonly TextRange[]
 ): void {
   const clause = state.primaryClause;
   const range = computeTrimmedInputRange(state.input);
@@ -448,16 +447,6 @@ function finalizeClause(
     proceduralProgram
   );
   const graph = clause.instructionGraph;
-  // A separate medication action can add a timed administration to
-  // the primary daily clock. Authored counts bind even without a code.
-  const s = clause.schedule;
-  if (graph && !explicitFrequency && s?.frequency === 1 && !s.timingCode && !s.frequencyMax && s.period === 1 && s.periodUnit === "d" &&
-      s.timeOfDay?.length === 1 && s.when?.length === 1 && !clause.prn?.enabled &&
-      graph.actions.some((action, index) =>
-        index !== graph.primaryOwnership?.administrationActionIndex &&
-        action.args.some(arg => arg.role === AdviceArgumentRole.Theme) &&
-        action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === s.when?.[0])))
-    s.frequency = s.timeOfDay.length + s.when.length;
   if (graph && clause.dose && !graph.primaryOwnership?.dose) {
     // Record the measured nominal selected by this native preparation/use construction.
     // Saved graphs retain this existing binding without rediscovering old source.
@@ -620,8 +609,6 @@ export function parseClauseState(
     }
     semanticOwnershipRanges = selectedRanges ?? semanticOwnershipRanges;
   }
-  const explicitFrequency = sign?.evidence.some(item => item.scheduleDefault !== "daily-frequency" &&
-    item.scheduleFields?.some(field => field === "frequency"));
-  finalizeClause(state, options, semanticOwnershipRanges, explicitFrequency);
+  finalizeClause(state, options, semanticOwnershipRanges);
   return state;
 }

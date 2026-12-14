@@ -5527,8 +5527,9 @@ function measuredTemporalReferenceAt(
   const trailingCadenceEnd = trailingCadenceStart !== undefined && leadingCadenceEnd === undefined
     ? cadenceEnd(trailingCadenceStart) : undefined;
   let end = trailingCadenceEnd ?? clocks?.end ?? leadingCadenceEnd;
-  if (end === undefined) {
-    const timeStart = EVENT_PREPOSITIONS.has(key(tail)) ? doseEnd + 1 : doseEnd;
+  if (!clocks) {
+    const eventStart = leadingCadenceEnd ?? doseEnd;
+    const timeStart = EVENT_PREPOSITIONS.has(key(parts[eventStart])) ? eventStart + 1 : eventStart;
     const event = eventTimingExpressionAt(parts, timeStart);
     if (event) end = timeStart + event.length;
   }

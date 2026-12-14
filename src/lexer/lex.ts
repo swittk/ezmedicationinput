@@ -1403,7 +1403,8 @@ function mixedDoseUnitFollows(
   tokens: readonly LexToken[], index: number, head: LexToken | undefined, input: string, options?: ParseOptions
 ): boolean {
   const context = { tokens, options };
-  if (directDoseUnitAfter(context, index)) return true;
+  const unitIndex = tokens[index]?.productStrength === "attributive" ? index + 1 : index;
+  if (directDoseUnitAfter(context, unitIndex)) return true;
   const connector = tokens[index];
   if (!connector) return false;
   const key = connector.canonical ?? connector.lower;

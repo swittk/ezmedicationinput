@@ -709,7 +709,8 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
         // Preserve an exact configured state before trying registered morphology.
         // Opaque history/activity predicates keep their existing name and text.
         let name = predicate.name;
-        let definition = resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
+        let definition = resolveSymptomDefinition(predicate.text, options?.prnReasonMap, options?.symptomMap) ??
+          resolveSymptomDefinition(name, options?.prnReasonMap, options?.symptomMap);
         if (!definition) {
           name = normalizeMedicationConditionStateText(predicate.text, eligibility.lexicon, true);
           if (name !== predicate.name) {

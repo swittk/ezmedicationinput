@@ -1,3 +1,6 @@
+import type { ParseOptions as C38ParseOptions } from "../src";
+import { compileMedicationDateLexicon as c38CompileDates } from "../src/date-interpretation";
+import { findMedicationDateListSpans as c38DateSpans, parseMedicationDateListAt as c38DateAt, AdviceRelation as C38Relation } from "../src";
 import { getDosageCondition as c35GetCondition, DOSAGE_CONDITION_R6_LOGIC_URL as c35ConditionLogic } from "../src/dosage-course";
 import { timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph-ownership";
 import { preservesAdviceFrameFacts } from "../src/advice";
@@ -4949,4 +4952,236 @@ describe("C35 native finding identity", () => {
       expect(result).toMatchObject({ kind: "state", name, expected });
       expect(result?.kind === "state" ? result.finding : undefined).toBeUndefined();
     });
+});
+
+
+describe("C38 shared clinical lexical ownership", () => {
+  const query = {
+    orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }
+  };
+  const views = (parsed: ReturnType<typeof parseSig>) => [
+    parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)
+  ];
+
+  it.each([true, false])("M05 keeps the exact authored finding before nominal normalization, clinic=%s", clinic => {
+    const parsed = parseSig("Take 1 tablet daily only when the patient has a rash", clinic ? {
+      symptomMap: { "the patient has a rash": { text: "the patient has a rash",
+        coding: { system: "urn:clinic:findings", code: "observed-rash", display: "Observed rash" } } }
+    } : undefined);
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.predicate).toMatchObject({ kind: "state", name: "a rash", expected: true,
+        finding: clinic ? { system: "urn:clinic:findings", code: "observed-rash" }
+          : { system: "http://snomed.info/sct", code: "271807003" } });
+      for (const allowed of [true, false]) {
+        const options = { ...query, evaluateCondition: () => allowed };
+        expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(allowed
+          ? ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"] : []);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1,
+          durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(allowed ? 1 : 0);
+      }
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(label).toContain("1");
+        expect(label).toMatch(locale === "en" ? /only if.*rash/i : /เมื่อ|ถ้า/u);
+      }
+    }
+  });
+
+  it.each([["1 1/2", 1.5], ["1/2", 0.5]] as const)(
+    "M06 keeps the complete %s count before a product strength", (count, value) => {
+      const parsed = parseSig("Take " + count + " 500 mg tablets daily");
+      for (const input of views(parsed)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value, unit: "tab" });
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4,
+          durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: value * 4, unit: "tab" });
+        expect(nextDueDoses(input, { ...query, limit: 2 }))
+          .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        const label = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(label.match(/(?<![\d.])\d+(?:\.\d+)?(?= tablets?\b)/giu)).toEqual([String(value)]);
+        expect(label.match(/(?<![\d.])\d+(?:\.\d+)?\s*mg\b/giu)).toEqual(["500 mg"]);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(String(value));
+      }
+    });
+
+  it.each([["Monday and Thursday", ["mon", "thu"], "2027-01-07"], ["Monday", ["mon"], "2027-01-11"]] as const)(
+    "M07 retains the complete %s recurrence and its temperature guard", (weekdays, days, second) => {
+      const parsed = parseSig("Give 5 mL. every " + weekdays + " if temperature is over 38 C");
+      for (const input of views(parsed)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(member.schedule?.recurrence?.dayOfWeek).toEqual(days);
+        expect(member.predicate).toMatchObject({ kind: "measurement", name: "temperature", operation: "gt", value: 38 });
+        expect(nextDueDoses(input, { ...query, evaluateCondition: () => true, limit: 2 }))
+          .toEqual(["2027-01-04T00:00:00+00:00", second + "T00:00:00+00:00"]);
+        expect(nextDueDoses(input, { ...query, evaluateCondition: () => false, limit: 2 })).toEqual([]);
+        expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition: () => true,
+          durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(days.length * 10);
+      }
+    });
+
+  it.each([
+    ["Monday", ["2027-01-04T00:00:00+00:00", "2027-01-11T00:00:00+00:00"]],
+    ["8 hours", ["2027-01-01T00:00:00+00:00", "2027-01-01T08:00:00+00:00"]]
+  ] as const)("M08 retains two additional occurrences every %s without inventing a dose", (cadence, times) => {
+    const parsed = parseSig("Repeat 2 more doses every " + cadence);
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.count).toBe(2);
+      expect(member.amounts?.length ?? 0).toBe(0);
+      expect(nextDueDoses(input, { ...query, limit: 5 })).toEqual(times);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 14,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(/quantity per administration|dose/i);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/2 doses/i);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("2");
+    }
+  });
+
+  it.each(["daily at breakfast", "daily at 8 am", "daily"])(
+    "M09 keeps %s with the referenced tablet and leaves the swish amount primary", timing => {
+      const parsed = parseSig("Swish 5 mL daily for 30 seconds after taking 1 tablet " + timing + ", then spit out");
+      for (const input of views(parsed)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+        expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(member.schedule?.recurrence?.clocks ?? []).toEqual([]);
+        expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["swish", "take", "spit"]);
+        expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 30, unit: "s" })
+        }));
+        expect(graph.actions[1].args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: 1, unit: "tab" })
+        }));
+        const referenceTimes = graph.actions[1].args.filter(argument => argument.role === AdviceArgumentRole.Time);
+        expect(referenceTimes.map(argument => argument.text).join(" ")).toContain("daily");
+        if (timing.endsWith("breakfast"))
+          expect(referenceTimes.some(argument => argument.text.includes("breakfast"))).toBe(true);
+        if (timing.endsWith("8 am"))
+          expect(referenceTimes.some(argument => argument.normalized === "08:00:00")).toBe(true);
+        expect(graph.relations).toEqual(expect.arrayContaining([
+          expect.objectContaining({ kind: C38Relation.After, fromActionIndex: 0, toActionIndex: 1 }),
+          expect.objectContaining({ kind: C38Relation.Then, fromActionIndex: 0, toActionIndex: 2 })
+        ]));
+        expect(nextDueDoses(input, { ...query, limit: 2 }))
+          .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4,
+          durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 20, unit: "mL" });
+        for (const locale of ["en", "th"]) {
+          const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(label).toContain("5"); expect(label).toContain("30"); expect(label).toContain("1");
+        }
+      }
+    });
+
+  it.each(["en", "th"])("M11 exposes the typed daily-position conflict in %s lint issues", locale => {
+    const lint = lintSig("Take 1 tablet once daily before breakfast and dinner", { locale });
+    expect(lint.items).toHaveLength(1);
+    expect(lint.items[0].result.warnings).toHaveLength(1);
+    expect(lint.items[0].issues).toHaveLength(1);
+    expect(lint.issues).toHaveLength(1);
+    expect(lint.issues[0].message).toBe(lint.items[0].result.warnings[0]);
+    expect(lint.issues[0].message).toContain("frequency-clock-count-conflict");
+    expect(lint.issues[0].message).toMatch(locale === "th" ? /ตารางเวลา/u : /Unresolved schedule/u);
+  });
+
+  it("M14 keeps stock nominal and conditional reason forms in their own suggestion positions", () => {
+    expect(suggestSig("take 1 tab as needed for มีไ", { locale: "th", limit: 20 }))
+      .not.toContain("take 1 tab as needed for มีไข้");
+    expect(suggestSig("take 1 tab as needed for ไ", { locale: "th", limit: 20 }))
+      .toContain("take 1 tab as needed for ไข้");
+    expect(suggestSig("เมื่อมีไ", { locale: "th", limit: 20 })).toContain("เมื่อมีไข้");
+  });
+
+  it("O01 keeps distinct authored reason identities sharing a coding while deduplicating one reason", async () => {
+    const stock = parseSig("Take 1 tablet as needed for {itch}");
+    const suggestions = stock.meta.prnReasonLookups?.[0].suggestions ?? [];
+    expect(suggestions.filter(value => value.coding?.code === "418363000").map(value => value.text))
+      .toEqual(expect.arrayContaining(["Itching", "Wound itching"]));
+    const coding = { system: "urn:clinic:findings", code: "itch", display: "Itching" };
+    const supplied = await parseSigAsync("Take 1 tablet as needed for {itch}", {
+      prnReasonSuggestionResolvers: async () => [
+        { coding, text: "Clinic generalized itching" }, { coding, text: "Clinic wound itching" },
+        { coding, text: "Clinic generalized itching" }
+      ]
+    });
+    const clinic = supplied.meta.prnReasonLookups?.[0].suggestions.filter(value => value.coding?.system === coding.system) ?? [];
+    expect(clinic.map(value => value.text)).toEqual(["Clinic generalized itching", "Clinic wound itching"]);
+    expect(supplied.meta.canonical.course?.stages[0].administrations[0].amounts?.[0].quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
+  });
+
+  it("O02 admits a registered compact date in both public date readers", () => {
+    const original = getMedicationLexerLocalePack("en")!, features = c38CompileDates({});
+    const options: C38ParseOptions = { locale: "en", datePolicy: { calendars: ["gregory"],
+      referenceDate: "2027-01-01", dateOrder: "DMY" } };
+    try {
+      registerMedicationLexerLocalePack({ ...original, dateLexicon: undefined, dateLexicalFeatures: {
+        ...features, listScans: [features.listScans[0], /(\b\d{2}Jan\d{4}\b)/gu],
+        components: /\d{2}Jan\d{4}/gu, textualDmy: /^(\d{2})(Jan)(\d{4})$/u,
+        listAnchored: /^(\d{2}Jan\d{4})/u, yearfulListAnchored: /^(\d{2}Jan\d{4})/u
+      } });
+      expect(c38DateSpans("Take 1 tablet 15Jan2027", options)).toMatchObject([{
+        start: 14, end: 23, unresolved: false, events: [{ isoDate: "2027-01-15" }]
+      }]);
+      expect(c38DateAt("15Jan2027", 0, options)).toMatchObject({
+        start: 0, end: 9, unresolved: false, events: [{ isoDate: "2027-01-15" }]
+      });
+      expect(c38DateAt("15Jan2027", -1, options)).toBeUndefined();
+      expect(c38DateAt("15Jan2027", 9, options)).toBeUndefined();
+    } finally { registerMedicationLexerLocalePack(original); }
+    expect(c38DateAt("15 Jan 2027", 0, options)?.events[0].isoDate).toBe("2027-01-15");
+  });
+});
+
+
+describe("C38 unresolved temporal constituents", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+
+  it("keeps the daily cadence provisional when a leading measured offset has a qualified meal", () => {
+    const parsed = parseSig("Take 1 tablet every day 30 minutes before breakfast with milk", {
+      instructionConceptMap: { "breakfast with milk": {
+        code: "qualified-meal", display: "breakfast with milk", role: AdviceArgumentRole.MealState
+      } }
+    });
+    expect(parsed.meta.canonical.clauses[0].provisionalSchedule)
+      .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule).toBeUndefined();
+      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 1,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(/timing|frequency/i);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("30"); expect(en).toContain("breakfast with milk");
+      expect(th).toContain("30"); expect(th).toContain("breakfast with milk");
+      console.info("C38-M20-qualified", en, th);
+    }
+  });
+
+  it("keeps an independently selected daily cadence executable beside a non-temporal warning", () => {
+    const parsed = parseSig("Take 1 tablet every day. Avoid alcohol.");
+    const configured = { ...query, frequencyDefaults: { byCode: { QD: ["08:00"] } } };
+    expect(parsed.meta.canonical.clauses[0].provisionalSchedule).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
+      expect(member.schedule?.code?.coding).toContainEqual(expect.objectContaining({
+        system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD"
+      }));
+      expect(nextDueDoses(input, { ...configured, limit: 2 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...configured, durationValue: 1,
+        durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/avoid alcohol/i);
+    }
+  });
 });

@@ -30,7 +30,7 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { selectHpsgConstruction } from "./constructions";
-import { AdviceArgumentRole, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode } from "../types";
 
 export interface HpsgUnificationContext {
   normalizeSiteText(text: string): string;
@@ -931,6 +931,7 @@ function mergeClinicalAdjunct(
     excludedDates: appendUnique(left.excludedDates, right.excludedDates),
     excludedWeekdays: appendUnique(left.excludedWeekdays, right.excludedWeekdays),
     unresolved: left.unresolved || right.unresolved ? true : undefined,
+    unresolvedTiming: left.unresolvedTiming || right.unresolvedTiming ? true : undefined,
     localRanges: appendUniqueStructured(left.localRanges, right.localRanges) ?? [],
     evidence: appendUniqueStructured(left.evidence, right.evidence) ?? []
   };
@@ -1692,6 +1693,23 @@ function bindDailyPositions(
   if (positions < 2 || schedule.frequency === positions ||
       marker && marker.coordination !== "conjunction") return mother;
 
+  // A selected later medication action owns its own position. The source
+  // incidence distinguishes it from a clock qualifying the primary event.
+  let methodStart: number | undefined;
+  for (const daughter of [left, right]) for (const item of daughter.evidence) {
+    if (item.lexicalCategory !== "method") continue;
+    const token = daughter.tokens.find(token => token.index === item.tokenIndices[0]);
+    if (token && (methodStart === undefined || token.sourceStart < methodStart)) methodStart = token.sourceStart;
+  }
+  const separateFrames: AdviceFrame[] = [];
+  if (methodStart !== undefined) for (const instruction of mother.valence.instructions ?? []) {
+    for (const frame of instruction.frames ?? []) {
+      if (frame.force === AdviceForce.Sequence && frame.polarity !== AdvicePolarity.Negate &&
+          frame.span.start > methodStart &&
+          frame.args.some(argument => argument.role === AdviceArgumentRole.Theme)) separateFrames.push(frame);
+    }
+  }
+
   let daily = false, selected = 0, joined = false, nextClock = -1;
   for (const daughter of [left, right]) {
     for (const item of daughter.evidence) {
@@ -1707,7 +1725,13 @@ function bindDailyPositions(
         // Complete adjacent clocks also form a list without punctuation.
         // A dose, event or qualifier between them breaks this adjacency.
         const clock = fields.indexOf("timeOfDay") >= 0;
-        if (!selected || joined || clock && item.tokenIndices[0] === nextClock)
+        const lastToken = daughter.tokens.find(token => token.index === item.tokenIndices[item.tokenIndices.length - 1]);
+        const governed = lastToken && separateFrames.some(frame => frame.args.some(argument =>
+          argument.role === AdviceArgumentRole.Time && argument.span &&
+          argument.span.start <= lastToken.sourceStart && lastToken.sourceEnd <= argument.span.end &&
+          (schedule.when?.some(event => event === argument.normalized) ||
+            schedule.timeOfDay?.some(time => time === argument.normalized))));
+        if (!selected || joined || governed || clock && item.tokenIndices[0] === nextClock)
           selected += item.conjunctivePositionCount ?? 1;
         nextClock = clock ? item.tokenIndices[item.tokenIndices.length - 1] + 1 : -1;
         joined = false;

@@ -1182,6 +1182,8 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
     if (qualified !== undefined) return qualified;
   }
   if (end !== undefined) return end;
+  const weekday = weekdayNominalAt(context, start);
+  if (weekday) return weekday.end;
   const event = every ? eventTimingNominalAt(context, start + 1) : undefined;
   return event ? start + 1 + event.event.length : undefined;
 }
@@ -1223,7 +1225,7 @@ export function recurrenceFillsSpan(context: HpsgClauseContext, start: number, e
   // EVERY can select a weekday or an event. Require the complete daughter
   // in either case so a bare event or a following direction cannot bridge.
   if (context.tokens[start] && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start]))) {
-    if (weekdayRangeAt(bounded, start)?.end === end) return true;
+    if (weekdayNominalAt(bounded, start)?.end === end) return true;
     if (RECURRING_EVENT_RULE.match(bounded, start).some(sign =>
       sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === last
     )) return true;
@@ -2574,7 +2576,7 @@ function authoredEventOffset(context: HpsgClauseContext, tokens: Token[],
     tokens, synsem: {
       head: {}, valence: { instructions: [{ text }] }, cont: {
         clauseKind: "administration",
-        ...(range ? { clinicalAdjunct: { unresolved: true, localRanges: [range],
+        ...(range ? { clinicalAdjunct: { unresolved: true, unresolvedTiming: true, localRanges: [range],
           evidence: [{ rule, kind: "unresolved" as const, ranges: [range] }] } } : {})
       }
     }, score: 52 + tokens.length
@@ -2822,7 +2824,7 @@ function measuredEventOffsetSign(
     if (measuredLeft) return eventOffsetAlternativeSign(context, start, qualified.end,
       [measuredLeft, measuredRight ?? unmeasured![1]]);
     return authoredEventOffset(context, context.tokens.slice(start, qualified.end),
-      "hpsg.lex.instruction.eventOffset.qualifiedNominal");
+      "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
   }
 
   const qualifiedEndAt = (start: number): number | undefined => {
@@ -2839,7 +2841,7 @@ function measuredEventOffsetSign(
     Boolean(sharedQuantity || followsQuantityChoice));
   if (!events) return undefined;
   if (events.hasQualifiedNominal) return authoredEventOffset(context, context.tokens.slice(start, events.next),
-    "hpsg.lex.instruction.eventOffset.qualifiedNominal");
+    "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
   // The complete comparison owns both quantities. Its exact second arm
   // cannot independently establish an executable offset.
   if (priorArms?.length) {
@@ -2913,7 +2915,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
         sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) !== "procedure") {
       const tokens = [relationToken, ...eventTokens, immediate];
       if (events.hasQualifiedNominal) return [authoredEventOffset(context, tokens,
-        "hpsg.lex.instruction.eventOffset.qualifiedNominal")];
+        "hpsg.lex.instruction.eventOffset.qualifiedNominal", true)];
       const sign = lexicalSign({
         type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",
         tokens, synsem: { head: { schedule: { when: timings, offset: 0 } },
@@ -2937,7 +2939,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
       ...context.tokens.slice(offsetStart, quantity.next)
     ];
     if (events.hasQualifiedNominal) return [authoredEventOffset(context, tokens,
-      "hpsg.lex.instruction.eventOffset.qualifiedNominal")];
+      "hpsg.lex.instruction.eventOffset.qualifiedNominal", true)];
     if (quantity.minutes === undefined) return [authoredEventOffset(context, tokens,
       quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison")];
     const { minutes } = quantity;

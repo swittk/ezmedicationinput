@@ -65,7 +65,18 @@ export const DEFAULT_SYMPTOM_ENTRIES: SymptomDictionaryEntry[] =
         pushTerm(symptom.definition.i18n?.[locale]);
       }
     }
-    for (const key of seen) DEFAULT_NOMINAL_SYMPTOMS[key] = symptom.definition;
+    const nominalLabels = new Set<string>([normalizeSymptomKey(canonicalTerm ?? "")]);
+    for (const locale in symptom.definition.i18n ?? {}) {
+      const label = symptom.definition.i18n?.[locale];
+      if (label) nominalLabels.add(normalizeSymptomKey(label));
+    }
+    const propositions = new Set<string>();
+    for (const locale in symptom.definition.conditionI18n ?? {}) {
+      const label = symptom.definition.conditionI18n?.[locale];
+      if (label) propositions.add(normalizeSymptomKey(label));
+    }
+    for (const key of seen) if (!propositions.has(key) || nominalLabels.has(key))
+      DEFAULT_NOMINAL_SYMPTOMS[key] = symptom.definition;
     for (const locale in symptom.definition.conditionI18n ?? {}) {
       if (Object.prototype.hasOwnProperty.call(symptom.definition.conditionI18n, locale)) {
         pushTerm(symptom.definition.conditionI18n?.[locale]);

@@ -681,7 +681,7 @@ function addReasonSuggestionToMap(
   }
   const coding = suggestion.coding;
   const key = coding?.code
-    ? `${coding.system ?? SNOMED_SYSTEM}|${coding.code}`
+    ? `${coding.system ?? SNOMED_SYSTEM}|${coding.code}|${normalizePrnReasonKey(suggestion.text ?? coding.display ?? "")}`
     : suggestion.text
       ? `text:${suggestion.text.toLowerCase()}`
       : undefined;

@@ -254,6 +254,9 @@ export interface HpsgClinicalAdjunctFeature {
   excludedWeekdays?: FhirDayOfWeek[];
   /** Recognized adjunct boundary whose payload remains intentionally editable. */
   unresolved?: true;
+  /** The selected temporal adjunct has no executable position. A separately
+   * understood cadence remains provisional rather than licensing a default clock. */
+  unresolvedTiming?: true;
   localRanges: TextRange[];
   /** Lexical provenance and typed clinical role are distinct. */
   evidence: Array<{

@@ -4481,6 +4481,8 @@ describe("C37 selected clinical identity and source wording", () => {
     const parsed = parseSig("Take 1 tablet every day " + tail, qualified ? {
       instructionConceptMap: { [nominal]: { code: "qualified-meal", display: nominal, role: A.MealState } }
     } : undefined);
+    if (qualified) expect(parsed.meta.canonical.clauses[0].provisionalSchedule)
+      .toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
     for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       console.info("C37-M02", qualified, member.schedule, label(input), label(input, "th"));
@@ -4489,6 +4491,11 @@ describe("C37 selected clinical identity and source wording", () => {
         expect(label(input).toLowerCase()).toContain(tail);
         expect(label(input, "th")).toContain(tail);
         expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
+        expect(nextDueDoses(input, { ...query,
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }, limit: 2 })).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query,
+          frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
+          durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toThrow(/timing|frequency/i);
       } else {
         expect(nextDueDoses(input, { ...query, eventClock: { CM: "08:00", CV: "18:00" }, limit: 2 })
           .map(value => value.slice(11, 16))).toEqual(["07:30", "17:30"]);
@@ -4522,6 +4529,7 @@ describe("C37 selected clinical identity and source wording", () => {
         expect(quantity).toMatchObject({ value: 0.5, unit: "tab" });
         expect(quantity?.comparator).toBe(dose.startsWith("approximately") ? "~" : undefined);
         expect(label(input)).toContain("0.5");
+        expect(label(input).match(/(?<![\d.])\d+(?:\.\d+)?\s*mg\b/giu)).toEqual(["5 mg"]);
       }
     });
   it.each([true, false])("M05 keeps the selected source extent of a later measured clock=%s", measured => {

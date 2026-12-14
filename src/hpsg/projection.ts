@@ -762,6 +762,10 @@ export function projectHpsgSignToState(
   const rejectedClinicalRanges = sign.synsem.cont.clinicalAdjunct
     ? applyClinicalAdjunct(state, sign.synsem.cont.clinicalAdjunct)
     : [];
+  if (sign.synsem.cont.clinicalAdjunct?.unresolvedTiming && state.primaryClause.schedule) {
+    state.primaryClause.provisionalSchedule = state.primaryClause.schedule;
+    delete state.primaryClause.schedule;
+  }
 
   if (sign.warnings?.length) {
     for (const warning of sign.warnings) {

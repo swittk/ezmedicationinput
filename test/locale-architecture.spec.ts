@@ -1694,6 +1694,13 @@ describe("FULL621954 complete locale wording and audit", () => {
           expect(short).toContain(locale === "th" ? "ยกเว้น" : "except");
           expect(short).toContain(locale === "th" ? "เสาร์" : "Saturday");
           expect(short).toContain(locale === "th" ? "อาทิตย์" : "Sunday");
+          for (const rendered of [short, context.defaultText, context.formatDefault("long")]) {
+            const exclusion = rendered.slice(rendered.indexOf(locale === "th" ? "ยกเว้น" : "except"));
+            const days = exclusion.match(locale === "th"
+              ? /จันทร์|อังคาร|พุธ|พฤหัสบดี|ศุกร์|เสาร์|อาทิตย์/gu
+              : /\b(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/giu);
+            expect(days).toEqual(locale === "th" ? ["เสาร์", "อาทิตย์"] : ["Saturday", "Sunday"]);
+          }
           expect(short).toContain("100"); expect(short).toContain("2");
           expect(short).toMatch(locale === "th"
             ? /สูงสุดต่อครั้ง:\s*2\s*เม็ด(?:\s|[.;]|$)/u

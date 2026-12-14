@@ -1110,7 +1110,6 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
   const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes, outputStates);
   const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
   const results: LintResult[] = [];
-  const resultSegments: typeof segments = [];
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const segment = outputSegments[index];
@@ -1138,39 +1137,12 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
         ...buildSemanticLintIssues(result, input, {
           start: segment.start,
           end: segment.start + segment.text.length
-        })
+        }, options)
       );
       results.push({ result, issues });
-      resultSegments.push(segment);
     }
   }
 
-  const lintParseResults = results.map((item) => item.result);
-  for (let index = 0; index < lintParseResults.length; index++) {
-    const segment = resultSegments[index];
-    for (const warning of lintParseResults[index].warnings) {
-      if (!warning.startsWith("Unresolved schedule")) continue;
-      if (results[index].issues.some(issue => issue.message === warning)) continue;
-      results[index].issues.push({
-        message: warning,
-        text: segment.text,
-        tokens: [],
-        range: { start: segment.start, end: segment.end }
-      });
-    }
-  }
-  for (const entry of results) {
-    for (const warning of entry.result.warnings) {
-      if (!warning.startsWith("Unresolved schedule")) continue;
-      if (entry.issues.some(issue => issue.message === warning)) continue;
-      entry.issues.push({
-        message: warning,
-        text: input,
-        tokens: [],
-        range: { start: 0, end: input.length }
-      });
-    }
-  }
   const primary = resolvePrimaryLintResult(results, input, options);
   const issues: LintIssue[] = [];
   const seenIssues = new Set<string>();
@@ -2377,7 +2349,8 @@ function resolvePrimaryParseResult(
 function buildSemanticLintIssues(
   result: ParseResult,
   input: string,
-  fallbackRange?: TextRange
+  fallbackRange?: TextRange,
+  options?: ParseOptions
 ): LintIssue[] {
   const issues: LintIssue[] = [];
   const clause = result.meta.canonical.clauses[0];
@@ -2387,6 +2360,12 @@ function buildSemanticLintIssues(
     : input;
   const trimmedText = text.trim() || text;
   const tokens = trimmedText ? trimmedText.split(/\s+/).filter((part) => part.length > 0) : [];
+  const conflict = dailyClockConflict(result.meta.canonical.administration);
+  if (conflict) issues.push({
+    message: formatDailyPositionConflict(conflict, resolveCourseLanguage(options?.locale, options?.i18n,
+      resolveSigLocalization(options?.locale, options?.i18n))),
+    text: trimmedText, tokens: [], range
+  });
 
   for (const warning of result.warnings) {
     if (!warning.startsWith("Incomplete sig:")) {
@@ -2427,6 +2406,6 @@ function resolvePrimaryLintResult(
       range: group.range
     };
   });
-  issues.push(...buildSemanticLintIssues(result, input));
+  issues.push(...buildSemanticLintIssues(result, input, undefined, options));
   return { result, issues };
 }
