@@ -1738,6 +1738,7 @@ describe("FULL621954 complete locale wording and audit", () => {
         i18n: { formatLong(context) {
           calls++;
           const defaults = [context.defaultText, context.formatDefault("long"), context.formatDefault("short")];
+          console.info("C41-guard-defaults", JSON.stringify({ locale, defaults }));
           for (const [index, text] of defaults.entries()) {
             expectAffirmativeDose(text, locale, index === 2 ? "short" : "long");
             expect(text.split(";")[0]).toMatch(guard);
