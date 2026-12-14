@@ -1,10 +1,12 @@
 import { signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
+import { nativeSourceMeaning } from "./source-history";
+import { foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains } from "./procedure-sequence-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
-import { commandRole, BoundaryRole, selectedDirectiveClosure } from "./unification";
+import { commandRole, BoundaryRole, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
 import { scopeSelectedSite } from "./action-scope";
@@ -434,8 +436,42 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     }
   }
   const closedTerminal = conflictingTerminal ? undefined : terminal;
-  function localDaughterClosed(sign: HpsgSign, port: Port): boolean {
-    const { valence, cont, head } = sign.synsem;
+  const sourceOwners = new WeakMap<AdviceFrame, WeakMap<object, AdviceFrame | 0>>();
+  const otherArguments = new WeakMap<AdviceFrame, Map<number, WeakMap<object, 1 | false>>>();
+  const sourceFirstEvents = new WeakMap<object, NonNullable<HpsgSynsem["cont"]["eventSelections"]>[number]>();
+  function selectedSourceOwner(sign: HpsgSign | NativeUnificationSource, owner: AdviceFrame): AdviceFrame | undefined {
+    const meaning = nativeSourceMeaning(sign);
+    if (!("producing" in meaning))
+      return meaning.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === owner);
+    let rows = sourceOwners.get(owner);
+    if (!rows) sourceOwners.set(owner, rows = new WeakMap());
+    return foldPhaseRow(meaning.actions, rows,
+      (first, frame) => first || (selectedActionOrigin(frame) === owner ? frame : 0)) || undefined;
+  }
+  function localDaughterClosed(sign: HpsgSign | NativeUnificationSource, port: Port): boolean {
+    const meaning = nativeSourceMeaning(sign);
+    if ("producing" in meaning) {
+      // The original independent source certificate excludes polarity and
+      // modality. Keep the actual first selected owner and nominal port.
+      if (meaning.actions.length < 2 || meaning.head.dose) return true;
+      const actual = selectedSourceOwner(sign, port.origin);
+      if (!actual || sign.span.end <= port.end || !temporal[port.end]) return true;
+      const headEnd = starts[port.end]?.find(e => {
+        const syntax = e.sign?.synsem.cont.eventSyntax;
+        return syntax?.kind === "head" && syntax.heads.length === 1 &&
+          (syntax.heads[0].relation === "before" || syntax.heads[0].relation === "after");
+      })?.sign?.span.end;
+      if (headEnd === undefined) return true;
+      const argumentSource = tokens[headEnd]?.sourceStart;
+      if (argumentSource === undefined) return true;
+      let positions = otherArguments.get(actual);
+      if (!positions) otherArguments.set(actual, positions = new Map());
+      let rows = positions.get(argumentSource);
+      if (!rows) positions.set(argumentSource, rows = new WeakMap());
+      return foldPhaseRow(meaning.actions, rows, (_row, frame) =>
+        frame !== actual && frame.span.start === argumentSource ? false : 1) !== false;
+    }
+    const { valence, cont, head } = meaning;
     const frames = valence.instructionActions;
     if (!frames?.length || head.dose || frames.some(f => f.polarity || f.modality)) return true;
     if (frames.length === 1) return true;
@@ -507,6 +543,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       i = stop;
     }
     if (!events.length) return;
+    const ownedSources = new WeakMap<object, WeakMap<object, 1 | false>>();
     return {
       events, exact,
       admits(start: number, end: number) {
@@ -515,8 +552,20 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
             end > e.start && end < e.end && start < e.start) return false;
         return true;
       },
-      owns(sign: HpsgSign) {
-        const selected = sign.synsem.cont.eventSelections;
+      owns(sign: HpsgSign | NativeUnificationSource): boolean {
+        const meaning = nativeSourceMeaning(sign);
+        if ("producing" in meaning) {
+          for (const event of events) {
+            let rows = ownedSources.get(event);
+            if (!rows) ownedSources.set(event, rows = new WeakMap());
+            if (foldPhaseRow(meaning.events, rows, (_row, selected) => selected.owner &&
+                selectedActionOrigin(selected.owner) === port.origin &&
+                selected.source.start === event.low && selected.source.end === event.high ? false : 1) !== false)
+              return false;
+          }
+          return true;
+        }
+        const selected = meaning.cont.eventSelections;
         return events.every(x => selected?.some(e => e.owner && selectedActionOrigin(e.owner) === port.origin &&
           e.source.start === x.low && e.source.end === x.high));
       }
@@ -541,6 +590,30 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       for (const event of local.events) selection.fill(event, event.start, event.end);
       at.fill(i, boundary, end);
     }
+    const admitsGuardedChain = (l: HpsgSign | NativeUnificationSource, r: HpsgSign | NativeUnificationSource): boolean => {
+        const left = nativeSourceMeaning(l), right = nativeSourceMeaning(r);
+        const index = at[r.span.end - 1];
+        if (at[l.span.start] === index) {
+          const expected = selection[r.span.start];
+          if (expected?.start !== r.span.start || l.span.start !== members[index].boundary) return true;
+          const count = "producing" in right ? right.events.length : right.cont.eventSelections?.length;
+          if (count !== 1) return false;
+          const event = "producing" in right ? foldPhaseRow(right.events, sourceFirstEvents, (first, event) => first ?? event) :
+            right.cont.eventSelections![0];
+          return event!.daughters.length === 1 && event!.daughters[0].nominal.actionSynsem === expected.argument;
+        }
+        const count = "producing" in right ? right.actions.length : right.valence.instructionActions?.length;
+        const first = "producing" in right ? right.firstAction : right.valence.instructionActions?.[0];
+        const events = "producing" in right ? right.events.length : right.cont.eventSelections?.length;
+        if (r.span.start !== members[index].boundary || count !== 1 ||
+            selectedActionOrigin(first!) !== members[index].port.origin ||
+            events !== locals[index].events.length) return false;
+        const prior = "producing" in left ? undefined : left.valence.instructionActions;
+        const priorCount = "producing" in left ? left.actions.length : prior?.length;
+        const last = "producing" in left ? left.lastAction : prior?.[index - 1];
+        return priorCount === index && selectedActionOrigin(last!) === members[index - 1].port.origin;
+
+    };
     return {
       admits(start: number, end: number) {
         const index = at[end - 1];
@@ -554,22 +627,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
         }
         return !start && end === (members[index + 1]?.boundary ?? limit);
       },
-      admitsDaughters(l: HpsgSign, r: HpsgSign) {
-        const index = at[r.span.end - 1];
-        if (at[l.span.start] === index) {
-          const expected = selection[r.span.start];
-          if (expected?.start !== r.span.start || l.span.start !== members[index].boundary) return true;
-          const event = r.synsem.cont.eventSelections;
-          return event?.length === 1 && event[0].daughters.length === 1 &&
-            event[0].daughters[0].nominal.actionSynsem === expected.argument;
-        }
-        const actions = r.synsem.valence.instructionActions;
-        if (r.span.start !== members[index].boundary || actions?.length !== 1 ||
-            selectedActionOrigin(actions[0]) !== members[index].port.origin ||
-            r.synsem.cont.eventSelections?.length !== locals[index].events.length) return false;
-        const prior = l.synsem.valence.instructionActions;
-        return prior?.length === index && selectedActionOrigin(prior[index - 1]) === members[index - 1].port.origin;
-      },
+      admitsDaughters: Object.assign(admitsGuardedChain, { native: admitsGuardedChain }),
       owns(root: HpsgSign) {
         const { valence, cont } = root.synsem;
         const actions = valence.instructionActions, links = valence.instructionCoordinations, events = cont.eventSelections;
@@ -597,8 +655,11 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     };
   }
   if (requireLocal && !second) return;
-  const domain = {
-    admitsDaughters(l: HpsgSign, r: HpsgSign): boolean {
+  const admitsGuardedDaughters = (l: HpsgSign | NativeUnificationSource, r: HpsgSign | NativeUnificationSource): boolean => {
+      const a = nativeSourceMeaning(l), b = nativeSourceMeaning(r);
+      const leftSemantic = "producing" in a ? undefined : a;
+      const rightSemantic = "producing" in b ? undefined : b;
+      const terminal = "producing" in b ? b.terminal : b.cont.instructionRelationMarkers;
       // Independent selected directive domains stay independent until
       // the typed guard/connector join. This filters duplicate outer
       // readings before they form a Cartesian product, not local valence.
@@ -618,24 +679,27 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       // depending on which side transports its lexical sign. A right-head
       // observer with outstanding valence keeps the ordinary local order.
       if (!firstGuard && !coordination && middle === seam && seamEnd > seam && l.span.start === left.start &&
-          localBoundary[r.span.end] && r.synsem.cont.instructionRelationMarkers?.length === 1 &&
-          r.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
-          r.synsem.cont.instructionRelationMarkers[0].implicit &&
-          r.synsem.cont.instructionRelationMarkers[0].sourceRange.start === tokens[seam].sourceStart &&
-          r.synsem.cont.instructionRelationMarkers[0].sourceRange.end === tokens[seamEnd - 1].sourceEnd &&
-          l.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === left.origin) &&
-          r.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) === successor.origin) &&
-          !l.synsem.nonlocal?.scopeRequirements?.length && !r.synsem.nonlocal?.scopeRequirements?.length)
+          localBoundary[r.span.end] && terminal?.length === 1 &&
+          terminal[0].kind === AdviceRelation.Then &&
+          terminal[0].implicit &&
+          terminal[0].sourceRange.start === tokens[seam].sourceStart &&
+          terminal[0].sourceRange.end === tokens[seamEnd - 1].sourceEnd &&
+          !!selectedSourceOwner(l, left.origin) &&
+          !!selectedSourceOwner(r, successor.origin) &&
+          !leftSemantic?.nonlocal?.scopeRequirements?.length && !rightSemantic?.nonlocal?.scopeRequirements?.length)
         return false;
       if (l.span.start < seam && localBoundary[r.span.end] && (middle === seam || middle === seamEnd))
         return localDaughterClosed(l, left) && localDaughterClosed(r, successor);
       if (firstGuard && l.span.start === 0 && middle === left.start && r.span.end === limit &&
-          l.synsem.valence.instructionCondition?.sourceEnd === firstGuard.high) {
-        const frames = r.synsem.valence.instructionActions;
-        return !frames || frames.length < 3 || localDaughterClosed(r, left) && localDaughterClosed(r, successor);
+          leftSemantic?.valence.instructionCondition?.sourceEnd === firstGuard.high) {
+        const count = "producing" in b ? b.actions.length : b.valence.instructionActions?.length;
+        return count === undefined || count < 3 || localDaughterClosed(r, left) && localDaughterClosed(r, successor);
       }
       return true;
-    },
+
+  };
+  const domain = {
+    admitsDaughters: Object.assign(admitsGuardedDaughters, { native: admitsGuardedDaughters }),
     admits(start: number, end: number): boolean {
       if (second) {
         if (!first!.admits(start, end) || !second.admits(start, end)) return false;

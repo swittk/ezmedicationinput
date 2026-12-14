@@ -1,3 +1,5 @@
+import { nativeSourceMeaning } from "./source-history";
+import type { NativeUnificationSource } from "./unification";
 import { AdviceArgumentRole, AdviceForce, EventTiming, type TextRange } from "../types";
 import { orderedRightOperands } from "./selected-operands";
 import { selectedActionOrigin } from "./action-binding";
@@ -315,6 +317,29 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
       if (!ends[i] || ends[i] > clauseStart) ends[i] = clauseStart;
     startsAt.fill(clauseStart, clauseStart + 1, clauseEnd);
   }
+  const admitsPositionDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
+      const leftSign = "synsem" in left ? left : left.nativeSign;
+      const rightMeaning = nativeSourceMeaning(right);
+      const rightSemantic = "producing" in rightMeaning ? undefined : rightMeaning;
+      const modifier = displaced[left.span.start];
+      if (modifier?.span.end === left.span.end) {
+        const next = rightSemantic?.cont.eventSyntax;
+        return leftSign === modifier && next?.kind === "phrase" && openEventDisplacement(next.selection);
+      }
+      if (left.span.start !== 0) return true;
+      const split = right.span.start;
+      if (split >= tail) {
+        if (withholding && right.type === "conditional-instruction-phrase" &&
+            starts[split]?.some(e => e.sign?.type === "connector-sign")) {
+          const a = rightSemantic?.valence.instructionConditionAntecedents?.[0];
+          if (a && Math.min(a.sourceStart, a.targetStart) >= tokens[split].sourceEnd) return false;
+        }
+        return true;
+      }
+      if (rightSemantic?.cont.utterance?.pending) return true;
+      return !markedEnd[split] || right.span.end < markedEnd[split];
+
+  };
   return {
     admits(start: number, end: number) {
       return (!ends[start] || end <= ends[start]) && (!startsAt[end] || start >= startsAt[end]);
@@ -322,25 +347,7 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     // A marker followed by the new Amount must still be open for
     // coordination. A marker preceding both parts of the condition
     // belongs to the marked adjunct, outside the predicate.
-    admitsDaughters(left: HpsgSign, right: HpsgSign) {
-      const modifier = displaced[left.span.start];
-      if (modifier?.span.end === left.span.end) {
-        const next = right.synsem.cont.eventSyntax;
-        return left === modifier && next?.kind === "phrase" && openEventDisplacement(next.selection);
-      }
-      if (left.span.start !== 0) return true;
-      const split = right.span.start;
-      if (split >= tail) {
-        if (withholding && right.type === "conditional-instruction-phrase" &&
-            starts[split]?.some(e => e.sign?.type === "connector-sign")) {
-          const a = right.synsem.valence.instructionConditionAntecedents?.[0];
-          if (a && Math.min(a.sourceStart, a.targetStart) >= tokens[split].sourceEnd) return false;
-        }
-        return true;
-      }
-      if (right.synsem.cont.utterance?.pending) return true;
-      return !markedEnd[split] || right.span.end < markedEnd[split];
-    },
+    admitsDaughters: Object.assign(admitsPositionDaughters, { native: admitsPositionDaughters }),
     owns(root: HpsgSign) {
       const u = root.synsem.cont.utterance;
       if (!u || u.pending) return false;

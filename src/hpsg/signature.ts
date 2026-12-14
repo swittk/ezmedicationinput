@@ -1009,7 +1009,7 @@ export type HpsgMotherAcceptance = ((
   readonly nativeInstructionRelations?: true;
   /** Compare a licensed constituent against a previously admitted realization. */
   readonly improvesKnown?: (type: HpsgType, synsem: HpsgSynsem, consumed: number, score: number,
-    evidenceCount: number, existing: HpsgSign) => boolean;
+    evidenceCount: number, existing: HpsgSign | NativeUnificationSource) => boolean;
   readonly resolvesLocalJoins?: true;
   /** Sibling forest alternatives may request the same local scope operation. */
   readonly sharedDaughterDemand?: true;
@@ -1252,6 +1252,13 @@ export interface HpsgCurrentDaughterQuery<TCurrent extends object = object> {
     start: number, end: number): HpsgActiveConstraint | undefined | null;
 }
 
+/** The original outside closure may observe a closed native source without
+ * constructing a dense Sign. Missing source observations are not admission. */
+export interface HpsgOutsideDaughters {
+  (left: HpsgSign, right: HpsgSign, accept?: HpsgMotherAcceptance): boolean;
+  native?(left: NativeUnificationSource, right: NativeUnificationSource,
+    accept?: HpsgMotherAcceptance): boolean;
+}
 interface PhraseBody<TContext> {
   daughterPorts?(context: TContext): HpsgDaughterPorts;
   /** Bind this rule's native current observation once in its fixed context.
@@ -1266,7 +1273,11 @@ interface PhraseBody<TContext> {
   restricted?: HpsgRestrictedProduction<TContext>;
   /** An admitted equivalent derivation can discharge the request
    * only when the current consumer still prefers its full rank. */
-  dominated?(context: TContext, left: HpsgSign, right: HpsgSign, accept: HpsgMotherAcceptance): boolean;
+  dominated?: {
+    (context: TContext, left: HpsgSign, right: HpsgSign, accept: HpsgMotherAcceptance): boolean;
+    native?(context: TContext, left: NativeUnificationSource, right: NativeUnificationSource,
+      accept: HpsgMotherAcceptance): boolean;
+  };
   /** Local postings restrict the inputs of the shared equation. */
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
   /** Necessary outside constraints on this rule for a closed root.

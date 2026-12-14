@@ -1,3 +1,6 @@
+import type { HpsgChartContext } from "./chart";
+import type { NativeUnificationSource } from "./unification";
+import { nativeSourceMeaning, nativeSourceIdentity, completeCoverage } from "./source-history";
 import { evidenceLength } from "./evidence-history";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgType } from "./signature";
 
@@ -6,7 +9,7 @@ import type { HpsgMotherAcceptance, HpsgSign, HpsgType } from "./signature";
  * at each position. Edges are actual signs, never hashes or token text.
  * No proof lists are concatenated for speculative joins. */
 interface Path {
-  sign: HpsgSign;
+  sign: HpsgSign | NativeUnificationSource;
   deviations: Edges;
   independent: boolean;
   unheaded: boolean;
@@ -28,27 +31,35 @@ interface Edges {
 }
 const basePath: Edges = { first: -1, last: -1, height: 0 };
 
-function join(a: Edges, b: Edges, create: boolean): Edges | undefined {
+function join(a: Edges, b: Edges, create: boolean, observe?: HpsgMotherAcceptance["observeLive"],
+  write?: HpsgChartContext["writeLiveProperty"]): Edges | undefined {
   if (a === basePath) return b;
   if (b === basePath) return a;
   const height = 32 - Math.clz32(a.first ^ b.last);
   let left = a, right = b;
   if (a.height === height) {
-    const tail = join(a.right!, b, create);
+    const tail = join(a.right!, b, create, observe, write);
     if (!tail) return;
     left = a.left!;
     right = tail;
   } else if (b.height === height) {
-    const head = join(a, b.left!, create);
+    const head = join(a, b.left!, create, observe, write);
     if (!head) return;
     left = head;
     right = b.right!;
   }
-  const prior = left.joins?.get(right);
+  const joins = left.joins;
+  if (joins) observe?.(() => joins.get(right), joins, right);
+  else observe?.(() => left.joins, left, "joins");
+  const prior = joins?.get(right);
   if (prior || !create) return prior;
   const edges = { first: left.first, last: right.last, height, left, right };
-  if (!left.joins) left.joins = new Map();
+  if (!left.joins) {
+    left.joins = new Map();
+    write?.(left, "joins", undefined, left.joins);
+  }
   left.joins.set(right, edges);
+  write?.(left.joins, right, prior, edges);
   return edges;
 }
 
@@ -71,8 +82,12 @@ function only<T extends object>(value: T, allowed: ReadonlySet<string>): boolean
  * merge therefore takes the same optional scalars and stable ordered unions.
  * Relative clocks, event anchors, provisional cadence and divided doses
  * retain their ordinary dependency-sensitive construction. */
-function independentFeatures(sign: HpsgSign): boolean {
-  const { head, valence: v, cont, nonlocal } = sign.synsem;
+function independentFeatures(sign: HpsgSign | NativeUnificationSource): boolean {
+  const meaning = nativeSourceMeaning(sign);
+  // The actual retained Action source carries non-scalar instruction and
+  // Event fields, which the original allowed-field equation rejects.
+  if (!("valence" in meaning)) return false;
+  const { head, valence: v, cont, nonlocal } = meaning;
   const { dose, schedule, route } = head, time = v.temporal, site = v.site;
   if (head.method || nonlocal?.scopeRequirements?.length ||
       !only(v, valence) || !only(cont, content) || time && !only(time, temporal) ||
@@ -89,14 +104,16 @@ function independentFeatures(sign: HpsgSign): boolean {
 /** Independent scalar timing with at most its own unbound Amount.
  * The path's marker arity and contiguous token coverage are separate
  * obligations. Do not traverse clock or source histories here. */
-function scalarSlots(sign: HpsgSign): boolean {
-  const { head, valence, cont } = sign.synsem;
-  return !head.route && !valence.site && !cont.coordinationMarker &&
-    !valence.temporal?.clocks?.length && !head.schedule?.timeOfDay?.length;
+function scalarSlots(sign: HpsgSign | NativeUnificationSource): boolean {
+  const meaning = nativeSourceMeaning(sign), head = meaning.head;
+  const site = "valence" in meaning ? meaning.valence.site : meaning.site;
+  const marker = "valence" in meaning ? meaning.cont.coordinationMarker : meaning.incoming;
+  const temporal = "valence" in meaning ? meaning.valence.temporal : undefined;
+  return !head.route && !site && !marker && !temporal?.clocks?.length && !head.schedule?.timeOfDay?.length;
 }
 
-export function scalarScheduleOperand(sign: HpsgSign): boolean {
-  return !!sign.synsem.head.schedule && scalarSlots(sign) &&
+export function scalarScheduleOperand(sign: HpsgSign | NativeUnificationSource): boolean {
+  return !!nativeSourceMeaning(sign).head.schedule && scalarSlots(sign) &&
     (sign.type === "schedule-sign" || sign.type === "clause-sign" || sign.type === "head-marker-phrase") &&
     independentFeatures(sign);
 }
@@ -104,24 +121,26 @@ export function scalarScheduleOperand(sign: HpsgSign): boolean {
 /** Without an Amount the measured abbreviation reading is unavailable.
  * Neither daughter can supply a selector or a provisional frequency,
  * so mergeSchedule requires scalar agreement before any path lookup. */
-export function fixedScheduleFrequency(sign: HpsgSign): number | undefined {
-  const { head, valence } = sign.synsem;
+export function fixedScheduleFrequency(sign: HpsgSign | NativeUnificationSource): number | undefined {
+  const meaning = nativeSourceMeaning(sign);
+  if (!("valence" in meaning)) return;
+  const { head, valence } = meaning;
   const frequency = head.schedule?.frequency, time = valence.temporal;
   if (frequency !== undefined && time?.independentCadence && time.independentFrequency &&
       !head.dose && scalarScheduleOperand(sign)) return frequency;
 }
 
-function independent(sign: HpsgSign): boolean {
+function independent(sign: HpsgSign | NativeUnificationSource): boolean {
   if (!independentFeatures(sign)) return false;
-  const { cont, valence: { temporal: time } } = sign.synsem;
+  const meaning = nativeSourceMeaning(sign);
+  if (!("valence" in meaning)) return false;
+  const { cont, valence: { temporal: time } } = meaning;
   const relations = cont.instructionRelationMarkers;
   if (relations && (relations.length !== 1 || relations[0].implicit ||
       relations[0].kind !== "then" || cont.coordinationMarker)) return false;
   if (time?.clocks) for (const clock of time.clocks)
     if (clock.relation || clock.owner || clock.selectedScope === "procedure") return false;
-  const used = sign.consumedTokenIndices;
-  if (used.length !== sign.span.end - sign.span.start || !used.length || !Number.isSafeInteger(sign.score)) return false;
-  for (let i = 0; i < used.length; i++) if (used[i] !== sign.span.start + i) return false;
+  if (sign.span.start === sign.span.end || !Number.isSafeInteger(sign.score) || !completeCoverage(sign)) return false;
   return true;
 }
 
@@ -130,8 +149,9 @@ function independent(sign: HpsgSign): boolean {
  * such marker. Their stable ordered union and schedule slots are
  * independent of bracketing, even across several markers. Keep this
  * proof separate from the single-marker measured domain. */
-function unheadedOperand(sign: HpsgSign): boolean {
-  return !sign.synsem.head.dose && !sign.synsem.valence.temporal?.doseRanges?.length && scalarSlots(sign);
+function unheadedOperand(sign: HpsgSign | NativeUnificationSource): boolean {
+  const meaning = nativeSourceMeaning(sign);
+  return !meaning.head.dose && (!("valence" in meaning) || !meaning.valence.temporal?.doseRanges?.length) && scalarSlots(sign);
 }
 
 /** Unheaded Day and Time arguments have a second associative domain.
@@ -155,10 +175,12 @@ const positionValence = new Set(["temporal"]);
 const positionTemporal = new Set(["clocks", "constraints", "eventAnchors"]);
 const positionNonlocal = new Set(["scopeRequirements"]);
 
-function argument(sign: HpsgSign): Position | undefined {
+function argument(sign: HpsgSign | NativeUnificationSource): Position | undefined {
   if (sign.type !== "schedule-sign" && sign.type !== "event-complement-phrase" &&
       sign.type !== "connector-sign" && sign.type !== "head-marker-phrase") return undefined;
-  const { head, valence, cont, nonlocal } = sign.synsem;
+  const meaning = nativeSourceMeaning(sign);
+  if (!("valence" in meaning)) return;
+  const { head, valence, cont, nonlocal } = meaning;
   const t = valence.temporal, s = head.schedule, m = cont.coordinationMarker;
   if (!only(head, positionHeads) || !only(valence, positionValence) ||
       !only(cont, positionContent) || nonlocal && (!only(nonlocal, positionNonlocal) ||
@@ -174,9 +196,7 @@ function argument(sign: HpsgSign): Position | undefined {
     if (!m?.implicit || !range || !edge?.implicit || edge.kind !== "then" || links!.length !== 1 ||
         edge.sourceRange.start !== range.start || edge.sourceRange.end !== range.end) return undefined;
   }
-  const used = sign.consumedTokenIndices;
-  if (used.length !== sign.span.end - sign.span.start || !used.length || !Number.isSafeInteger(sign.score)) return undefined;
-  for (let i = 0; i < used.length; i++) if (used[i] !== sign.span.start + i) return undefined;
+  if (sign.span.start === sign.span.end || !Number.isSafeInteger(sign.score) || !completeCoverage(sign)) return;
   const d = t?.constraints?.[0], c = t?.clocks?.[0], e = t?.eventAnchors?.[0];
   if (sign.type === "connector-sign") {
     if (s || t || cont.eventSelections || cont.eventSyntax) return undefined;
@@ -250,8 +270,10 @@ function positionJoin(a: Position | undefined, b: Position | undefined): Positio
 const enum Measure { Event = 1, Amount = 2, Course = 4, Route = 8, Link = 16, Conjunction = 32 }
 const scalar = new Set(["value", "unit"]);
 const course = new Set(["duration", "durationUnit", "sourceRanges"]);
-function measuredArgument(sign: HpsgSign, plain: boolean, position?: Position): number {
-  const { head, valence, cont } = sign.synsem;
+function measuredArgument(sign: HpsgSign | NativeUnificationSource, plain: boolean, position?: Position): number {
+  const meaning = nativeSourceMeaning(sign);
+  if (!("valence" in meaning)) return 0;
+  const { head, valence, cont } = meaning;
   const { dose, schedule, route } = head, time = valence.temporal;
   if (position?.event && !position.day && !position.marker) {
     const anchor = time!.eventAnchors![0];
@@ -279,7 +301,7 @@ function measuredJoin(a: Path, b: Path): number {
   const shared = a.measured & b.measured & ~Measure.Event;
   if (shared) {
     if (shared & ~(Measure.Amount | Measure.Course)) return 0;
-    const left = a.sign.synsem.head, right = b.sign.synsem.head;
+    const left = nativeSourceMeaning(a.sign).head, right = nativeSourceMeaning(b.sign).head;
     // Both occurrences must already supply the same whole value.
     // Partial units, dependent doses and inferred durations stay open.
     if (shared & Measure.Amount && (!left.dose?.unit || left.dose.value === undefined ||
@@ -298,8 +320,9 @@ export function amountFollowsMarker(left: HpsgSign["synsem"], right: HpsgSign["s
   return false;
 }
 
-function compatible(a: HpsgSign, b: HpsgSign): boolean {
-  const x = a.synsem, y = b.synsem;
+function compatible(a: HpsgSign | NativeUnificationSource, b: HpsgSign | NativeUnificationSource): boolean {
+  const x = nativeSourceMeaning(a), y = nativeSourceMeaning(b);
+  if (!("valence" in x) || !("valence" in y)) return false;
   if (a.span.end !== b.span.start || x.head.dose && y.head.dose ||
       (x.head.route || x.valence.site) && (y.head.route || y.valence.site)) return false;
   const left = x.cont.coordinationMarker || x.cont.instructionRelationMarkers?.length;
@@ -316,16 +339,18 @@ function compatible(a: HpsgSign, b: HpsgSign): boolean {
 export class ScheduleConstituents {
   readonly accept: HpsgMotherAcceptance;
   private readonly stride: number;
-  private readonly first: HpsgSign[] = [];
-  private readonly paths = new Map<HpsgSign, Path | null>();
+  private readonly first: (HpsgSign | NativeUnificationSource)[] = [];
+  private readonly paths = new Map<HpsgSign | NativeUnificationSource, Path | null>();
   private readonly admitted = new Map<number, Map<Edges, Path>>();
 
-  constructor(accept: HpsgMotherAcceptance, limit: number) {
+  constructor(accept: HpsgMotherAcceptance, limit: number, private readonly write?: HpsgChartContext["writeLiveProperty"]) {
     this.accept = accept;
     this.stride = limit + 1;
   }
 
-  private operand(sign: HpsgSign): Path | null {
+  private operand(sign: HpsgSign | NativeUnificationSource): Path | null {
+    sign = nativeSourceIdentity(sign);
+    this.accept.observeLive?.(() => this.paths.get(sign), this.paths, sign);
     let path = this.paths.get(sign);
     if (path !== undefined) return path;
     const plain = independent(sign), position = argument(sign);
@@ -338,25 +363,25 @@ export class ScheduleConstituents {
         { first: start, last: start, height: 0 } };
     }
     this.paths.set(sign, path);
+    this.write?.(this.paths, sign, undefined, path);
     return path;
   }
 
-  occupied(start: number, end: number): boolean {
-    return this.admitted.has(start * this.stride + end);
+  occupied(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+    const key = start * this.stride + end;
+    observe?.(() => this.admitted.get(key), this.admitted, key);
+    return this.admitted.has(key);
   }
 
-  dominated(left: HpsgSign, right: HpsgSign, type: HpsgType, beforeSelection = false): boolean {
+  dominated(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource, type: HpsgType, beforeSelection = false): boolean {
     const key = left.span.start * this.stride + right.span.end;
     const cell = this.admitted.get(key);
-    if (!cell) this.accept.observeLive?.(() => this.admitted.get(key));
+    if (!cell) this.accept.observeLive?.(() => this.admitted.get(key), this.admitted, key);
     if (!cell || left.span.end !== right.span.start) return false;
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return false;
-    const edges = join(a.deviations, b.deviations, false);
-    this.accept.observeLive?.(() => {
-      const current = edges ?? join(a.deviations, b.deviations, false);
-      return current && cell.get(current);
-    });
+    const edges = join(a.deviations, b.deviations, false, this.accept.observeLive);
+    if (edges) this.accept.observeLive?.(() => cell.get(edges), cell, edges);
     const prior = edges && cell.get(edges);
     if (!prior) return false;
     // An unheaded path has no preparation or selector that could
@@ -369,11 +394,16 @@ export class ScheduleConstituents {
     }
     // A new specific mother can displace an earlier generic derivation.
     // The chart owns the rank test. Its incumbent can only improve.
-    return !this.accept.improvesKnown!(type, prior.sign.synsem, right.span.end - left.span.start,
-      left.score + right.score + 1, evidenceLength(left) + evidenceLength(right) + 1, prior.sign);
+    const meaning = nativeSourceMeaning(prior.sign);
+    if (!("valence" in meaning)) return false;
+    return !this.accept.improvesKnown!(type, meaning, right.span.end - left.span.start,
+      left.score + right.score + 1,
+      ("synsem" in left ? evidenceLength(left) : left.history.proof.length) +
+      ("synsem" in right ? evidenceLength(right) : right.history.proof.length) + 1, prior.sign);
   }
 
-  record(left: HpsgSign, right: HpsgSign, result: HpsgSign): void {
+  record(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+    result: HpsgSign | NativeUnificationSource): void {
     if (left.span.end !== right.span.start) return;
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return;
@@ -382,12 +412,20 @@ export class ScheduleConstituents {
     const position = positionJoin(a.position, b.position);
     const measured = measuredJoin(a, b);
     if (!plain && !unheaded && !position && !measured) return;
-    const deviations = join(a.deviations, b.deviations, true)!;
+    result = nativeSourceIdentity(result);
+    const deviations = join(a.deviations, b.deviations, true, undefined, this.write)!;
     const path = { sign: result, deviations, independent: plain, unheaded, position, measured };
+    const oldPath = this.paths.get(result);
     this.paths.set(result, path);
+    this.write?.(this.paths, result, oldPath, path);
     const key = left.span.start * this.stride + right.span.end;
     let cell = this.admitted.get(key);
-    if (!cell) this.admitted.set(key, cell = new Map());
+    if (!cell) {
+      this.admitted.set(key, cell = new Map());
+      this.write?.(this.admitted, key, undefined, cell);
+    }
+    const prior = cell.get(deviations);
     cell.set(deviations, path);
+    this.write?.(cell, deviations, prior, path);
   }
 }

@@ -85,6 +85,8 @@ export interface ConstraintPairAdmission<TContext> {
    * producer and admission. Omit when that owner has not proved its reads. */
   observe?(rule: HpsgPhraseRule<TContext>, work: object,
     changed: () => void): ConstraintWorkObservation | undefined;
+  /** Publish an actual forest-owned slot through the issuing chart's Signals. */
+  writeLiveProperty?(target: object, key: unknown, before: unknown, after: unknown): void;
 }
 
 // Index permanent failures by the same two directional ports as the
@@ -2978,6 +2980,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const value = pending.pop()!;
       if (!value.live) continue;
       value.live = false;
+      currentPair?.writeLiveProperty?.(value, "live", true, false);
       for (const offer of value.offers ?? []) withdraw(offer);
       retireDaughter(value);
       if (value.source) {
@@ -5309,6 +5312,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           const priorOrder = operandOrder(prior);
           const order = pendingAccept.order!;
           if (cmp < 0 || cmp === 0 && (!priorOrder || compareAgendaOrder(order, priorOrder.created) >= 0)) {
+            // This refusal is current only while its actual winner remains live.
+            accept.observeLive?.(() => prior.live, prior, "live");
             if (priorOrder && compareAgendaOrder(order, priorOrder.first) < 0) priorOrder.first = order;
             stats.duplicateRefusals++;
             return false;

@@ -206,12 +206,12 @@ export function closeRelativeAdministrationPoint(synsem: HpsgSynsem): HpsgSynsem
  * cardinality. NEXT contributes a typed single-day or continuing onset;
  * projection does not reinterpret rule names to supply these meanings.
  */
-function composeOccurrenceSchedule(sign: HpsgSign, closeRuntime: boolean): {
+function composeOccurrenceSchedule(source: HpsgSynsem, closeRuntime: boolean): {
   schedule: HpsgScheduleFeature; singleDayDefault?: HpsgTemporalValence["singleDayDefault"]
 } | undefined {
-  const dose = sign.synsem.head.dose;
-  const schedule = sign.synsem.head.schedule;
-  const temporal = sign.synsem.valence.temporal;
+  const dose = source.head.dose;
+  const schedule = source.head.schedule;
+  const temporal = source.valence.temporal;
   const clinical = dose?.attachmentClass !== "procedure" ? dose?.clinicalQuantity : undefined;
   const dividedCount = clinical?.dividedDoseCount;
   const clinicalDuration = clinical?.administrationDuration;
@@ -228,7 +228,7 @@ function composeOccurrenceSchedule(sign: HpsgSign, closeRuntime: boolean): {
       !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
       !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
       schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
-      !schedule.boundsEnd && !sign.synsem.valence.prn) {
+      !schedule.boundsEnd && !source.valence.prn) {
     const target = writable();
     if (schedule.timingReference === "previous" ||
         dividedCount === undefined && (hasGenericMealAnchor(schedule.when) ||
@@ -254,7 +254,7 @@ function composeOccurrenceSchedule(sign: HpsgSign, closeRuntime: boolean): {
   // the NEXT daughter. Explicit counts and divided quantities remain final.
   if (temporal?.singleDayDefault === "count" && schedule?.count === 1 &&
       schedule.countMax === undefined && dividedCount === undefined) {
-    const positions = selectedNextDayEventCount(sign.synsem);
+    const positions = selectedNextDayEventCount(source);
     if (positions !== undefined) writable().count = positions;
   }
   if (clinicalDuration || schedule?.administrationDuration !== undefined || dividedCount !== undefined) {
@@ -277,7 +277,7 @@ function composeOccurrenceSchedule(sign: HpsgSign, closeRuntime: boolean): {
     // explicit divided count already belongs to the selected quantity.
     if ((closeRuntime || dividedCount !== undefined) && finiteOccurrence &&
         !hasRecurringAdministrationSchedule(target, dividedCount === undefined) &&
-        !sign.synsem.valence.prn && (dividedCount !== undefined || !temporal?.continuingOnset) &&
+        !source.valence.prn && (dividedCount !== undefined || !temporal?.continuingOnset) &&
         (dividedCount !== undefined || target.timingReference !== "previous") &&
         target.count === undefined && target.countMax === undefined) target.count = dividedCount ?? 1;
   }
@@ -314,15 +314,15 @@ export function refineSingleDayDefault(
 }
 
 /** The clause construction resolves occurrence and local duration valence before projection. */
-export function selectClauseDurationValence(sign: HpsgSign, closeRuntime = true): HpsgSign {
-  const selected = composeOccurrenceSchedule(sign, closeRuntime);
-  if (!selected) return sign;
+export function selectClauseDurationSynsem(source: HpsgSynsem, closeRuntime = true): HpsgSynsem {
+  const selected = composeOccurrenceSchedule(source, closeRuntime);
+  if (!selected) return source;
   const { schedule, singleDayDefault } = selected;
-  const previousOptions = sign.synsem.head.schedule?.eventAlternatives;
+  const previousOptions = source.head.schedule?.eventAlternatives;
   const currentOptions = schedule?.eventAlternatives;
   let events: HpsgEventSelection[] | undefined;
   if (previousOptions && currentOptions && currentOptions !== previousOptions) {
-    const selected = sign.synsem.cont.eventSelections;
+    const selected = source.cont.eventSelections;
     for (let index = 0; index < (selected?.length ?? 0); index++) {
       const event = selected![index];
       if (event.representation !== "schedule" ||
@@ -335,10 +335,17 @@ export function selectClauseDurationValence(sign: HpsgSign, closeRuntime = true)
         schedule: { ...event.timing.schedule, eventAlternatives: currentOptions } } };
     }
   }
-  const synsem = { ...sign.synsem, head: { ...sign.synsem.head, schedule },
-    ...(singleDayDefault ? { valence: { ...sign.synsem.valence,
-      temporal: { ...sign.synsem.valence.temporal, singleDayDefault } } } : {}),
-    ...(events ? { cont: { ...sign.synsem.cont, eventSelections: events } } : {}) };
+  const synsem = { ...source, head: { ...source.head, schedule },
+    ...(singleDayDefault ? { valence: { ...source.valence,
+      temporal: { ...source.valence.temporal, singleDayDefault } } } : {}),
+    ...(events ? { cont: { ...source.cont, eventSelections: events } } : {}) };
+  return synsem;
+}
+
+/** Publish the original selected meaning on a Sign only when it changed. */
+export function selectClauseDurationValence(sign: HpsgSign, closeRuntime = true): HpsgSign {
+  const synsem = selectClauseDurationSynsem(sign.synsem, closeRuntime);
+  if (synsem === sign.synsem) return sign;
   return { ...sign, synsem, fs: { ...sign.fs,
     features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }

@@ -1,5 +1,6 @@
 import { AdviceForce, AdviceRelation } from "../types";
 import type { HpsgSign } from "./signature";
+import type { NativeUnificationSource } from "./unification";
 
 type LexicalBoundaries = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -81,8 +82,8 @@ export function earlierSequenceLink(starts: LexicalBoundaries, tokens: HpsgSign[
  * Callers prove the actual lexical delimiter and owners with native
  * features. A missing closed result or external selection reopens the
  * chart, which continues to own all materialization and ranking. */
-export function signedDependencyPrefixDomain(marker: HpsgSign,
-  ownsSource: (prefix: HpsgSign) => boolean, ownsProduct: (prefix: HpsgSign) => boolean,
+export function signedDependencyPrefixDomain<T extends HpsgSign | NativeUnificationSource>(marker: HpsgSign,
+  ownsSource: (prefix: T) => boolean, ownsProduct: (prefix: T) => boolean,
   alternatives?: ReadonlySet<HpsgSign>) {
   const cut = marker.span.start, body = marker.span.end;
   const localSpan = (start: number, end: number) => end <= (alternatives ? body : cut) || start >= body;
@@ -98,10 +99,13 @@ export function signedDependencyPrefixDomain(marker: HpsgSign,
     admits(start: number, end: number) {
       return localSpan(start, end) || start === 0 || begins(start);
     },
-    admitsDaughters(left: HpsgSign, right: HpsgSign) {
+    admitsDaughters(left: T, right: T) {
       const start = left.span.start, split = left.span.end, end = right.span.end;
       if (localSpan(start, end)) return true;
-      if (start !== 0) return left === marker || !!alternatives?.has(left);
+      // A native leaf retains the actual lexical Sign. A constructed
+      // Action coordinate cannot become a different marker witness.
+      const signed = "synsem" in left ? left as HpsgSign : left.nativeSign;
+      if (start !== 0) return signed === marker || !!signed && !!alternatives?.has(signed);
       if (split === body || begins(split)) return ownsSource(left);
       // An already composed prefix can attach subsequent local
       // dependents without reconstructing all interior boundary spans.

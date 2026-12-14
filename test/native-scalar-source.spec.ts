@@ -1,3 +1,4 @@
+import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { eventContext } from "./helpers/event-chart";
@@ -14,7 +15,7 @@ import { nonlocalConditionTarget } from "../src/hpsg/condition-source";
 import { canonicalFeatureStructure } from "../src/hpsg/type-system";
 import { composeScalarUnificationConstraint, scalarUnificationConstraint } from "../src/hpsg/guarded-directive-domains";
 import {
-  combineSigns, composeNativeScalarSource, materializeNativeScalarSource, nativeScalarSource,
+  combineSigns, composeNativeScalarSource, materializeNativeScalarSource, nativeScalarSource, unificationDaughterPorts,
   type HpsgUnificationContext, type NativeScalarSource, type NativeScalarUnificationSource
 } from "../src/hpsg/unification";
 
@@ -198,4 +199,30 @@ it.each([
   expect(selectedActionOrigin(source.semantic.valence.instructionActions![0])).toBe(selectedActionOrigin(action));
   parity(source as NativeScalarUnificationSource, ordinary);
   for (let index = 0; index + 1 < sources.length; index++) expect(sources[index].sign).toBeUndefined();
+});
+
+
+it("reuses the coupled equation while retaining a replacement witness's amount, rank and proof", () => {
+  const { context, signs } = operands([
+    { text: "1 tablet", type: "dose-sign", synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } },
+    { text: "daily", type: "schedule-sign", synsem: { head: { schedule: {
+      frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day
+    } }, valence: {}, cont: {} } }
+  ]);
+  const original = signs[0], actualDose = { ...original.synsem.head.dose! };
+  const replacement = lexicalSign({ type: original.type, rule: "test.scalar.selected-proof",
+    tokens: original.tokens, synsem: { ...original.synsem, head: { dose: actualDose } } });
+  replacement.score = original.score + 5;
+  const ports = unificationDaughterPorts(context, false, () => undefined);
+  // The complete daughter port includes rank. Its existing meaning
+  // projection identifies the shared coupled equation separately.
+  expect(ports.meaning!(ports.left(replacement))).toBe(ports.meaning!(ports.left(original)));
+  const prior = join(native(original), native(signs[1]), context);
+  const current = join(native(replacement), native(signs[1]), context);
+  expect(current.semantic.head.dose).toBe(actualDose);
+  expect(current.score).toBe(replacement.score + signs[1].score + 1);
+  const selected = parity(current, combineSigns(replacement, signs[1], context, rule)!);
+  expect(selected.fs.features.LEFT_DTR).toBe(replacement.fs);
+  expect(selected.evidence[0].rule).toBe("test.scalar.selected-proof");
+  expect(prior.sign).toBeUndefined();
 });

@@ -1,3 +1,5 @@
+import type { NativeUnificationSource } from "./unification";
+import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan } from "./daughter-relation";
@@ -18,7 +20,7 @@ import { prepareInstructionCandidates } from "./procedural-context";
 import { selectedDirectiveClosure } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Inventory = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 interface Step { start: number; end: number; origin: AdviceFrame; cadence?: HpsgSign; link?: HpsgSign }
@@ -986,38 +988,50 @@ export function preparedRecipientDomains(context: HpsgClauseContext, starts: Inv
       if (origin !== preparer && origin !== consumer) return;
     }
   }
+  function recipientRow(at: number, observe: HpsgMotherAcceptance["observeLive"]): Inventory[number] {
+    observe?.(() => starts[at], starts, String(at));
+    return starts[at];
+  }
+  const admitsRecipientDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+    _inventory?: Inventory, observe?: HpsgMotherAcceptance["observeLive"]): boolean => {
+    if (left.span.start === head.span.start && left.span.end === head.span.end) return nativeSourceIdentity(left) === nativeSourceIdentity(head);
+    if (right.span.start === head.span.start && right.span.end === end) {
+      const meaning = nativeSourceMeaning(right);
+      const site = "producing" in meaning ? meaning.site : meaning.valence.site;
+      return !!site?.actionOwner && selectedActionOrigin(site.actionOwner) === consumer &&
+        equalStructuredValues(site.range, selected.range) && !!meaning.head.schedule;
+    }
+    // If a separate lexical Site realizes the same Destination,
+    // require its attachment before exposing the transfer edge.
+    if (nativeSourceIdentity(right) !== nativeSourceIdentity(edge) || nativeSourceIdentity(left) !== nativeSourceIdentity(preparation)) return true;
+    const destination = preparer.args.find(a => a.role === AdviceArgumentRole.Destination);
+    if (!destination?.span || !destination.coding?.code) return true;
+    const row = recipientRow(preparation.span.start, observe);
+    if (row) observe?.(() => row.length, row, "length");
+    for (const entry of row ?? []) {
+      observe?.(() => entry.sign, entry, "sign");
+      const sign = entry.sign;
+      if (!sign || sign.span.end >= preparation.span.end || sign.type !== "instruction-sign" ||
+          sign.synsem.valence.instructionActions?.[0] !== preparer) continue;
+      const amount = sole(recipientRow(sign.span.end, observe), s => s.type === "dose-sign" &&
+        s.synsem.head.dose?.actionBinding === binding, observe);
+      if (!amount) continue;
+      const nominal = sole(recipientRow(amount.span.end, observe), s => s.type === "site-sign" &&
+        s.span.end === preparation.span.end, observe)?.synsem.valence.site;
+      if (nominal?.locativeGovernor === destination.relation && nominal?.range &&
+          nominal.range.start >= destination.span.start && nominal.range.end === destination.span.end &&
+          nominal.coding?.system === destination.coding.system && nominal.coding?.code === destination.coding.code)
+        return false;
+    }
+    return true;
+  };
   return {
     end, consumer, preparer, shared,
     // The complete recipient must expose the selected Method and
     // Site before the transfer. A bare instruction cannot recover
     // either argument by attaching a later Time or restriction.
-    admitsDaughters: shared ? (left: HpsgSign, right: HpsgSign) => {
-      if (left.span.start === head.span.start && left.span.end === head.span.end) return left === head;
-      if (right.span.start === head.span.start && right.span.end === end) {
-        const site = right.synsem.valence.site;
-        return !!site?.actionOwner && selectedActionOrigin(site.actionOwner) === consumer &&
-          equalStructuredValues(site.range, selected.range) && !!right.synsem.head.schedule;
-      }
-      // If a separate lexical Site realizes the same Destination,
-      // require its attachment before exposing the transfer edge.
-      if (right !== edge || left !== preparation) return true;
-      const destination = preparer.args.find(a => a.role === AdviceArgumentRole.Destination);
-      if (!destination?.span || !destination.coding?.code) return true;
-      for (const { sign } of starts[preparation.span.start] ?? []) {
-        if (!sign || sign.span.end >= preparation.span.end || sign.type !== "instruction-sign" ||
-            sign.synsem.valence.instructionActions?.[0] !== preparer) continue;
-        const amount = sole(starts[sign.span.end], s => s.type === "dose-sign" &&
-          s.synsem.head.dose?.actionBinding === binding);
-        if (!amount) continue;
-        const nominal = sole(starts[amount.span.end], s => s.type === "site-sign" &&
-          s.span.end === preparation.span.end)?.synsem.valence.site;
-        if (nominal?.locativeGovernor === destination.relation && nominal?.range &&
-            nominal.range.start >= destination.span.start && nominal.range.end === destination.span.end &&
-            nominal.coding?.system === destination.coding.system && nominal.coding?.code === destination.coding.code)
-          return false;
-      }
-      return true;
-    } : undefined,
+    admitsDaughters: shared ? Object.assign(admitsRecipientDaughters, { native: admitsRecipientDaughters }) : undefined,
+
     admits(start: number, through: number) {
       if (through <= edge.span.start) return !shared || !start;
       if (joins && completed) {
@@ -1094,9 +1108,13 @@ function preparedRecipientModifiers(context: HpsgClauseContext, starts: Inventor
   };
 }
 
-export function sole(row: Inventory[number], accepts: (sign: HpsgSign) => boolean): HpsgSign | undefined {
+export function sole(row: Inventory[number], accepts: (sign: HpsgSign) => boolean,
+  observe?: HpsgMotherAcceptance["observeLive"]): HpsgSign | undefined {
   let result: HpsgSign | undefined;
-  for (const { sign } of row ?? []) {
+  if (row) observe?.(() => row.length, row, "length");
+  for (const entry of row ?? []) {
+    observe?.(() => entry.sign, entry, "sign");
+    const sign = entry.sign;
     if (!sign || !accepts(sign)) continue;
     if (result) return;
     result = sign;
@@ -1674,12 +1692,14 @@ function indicatedTransfer(context: HpsgClauseContext, starts: Inventory,
     if (start < at) return end <= at;
     return start >= stop || end <= stop;
   };
+  const admitsTransferDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean =>
+    left.span.end >= edge.span.start || right.span.end <= edge.span.start;
   return {
     admits, unrestricted: admits,
     // A marker can have a longer lexical proof that also covers
     // the period. This Amount has already selected that token.
-    admitsDaughters: transfer.extendedAmount ?
-      (left: HpsgSign, right: HpsgSign) => left.span.end >= edge.span.start || right.span.end <= edge.span.start : undefined,
+    admitsDaughters: transfer.extendedAmount ? Object.assign(admitsTransferDaughters, { native: admitsTransferDaughters }) : undefined,
+
     owns(root: HpsgSign) {
       const u = root.synsem.cont.utterance;
       if (u && (u.pending || u.members.length !== 1)) return false;

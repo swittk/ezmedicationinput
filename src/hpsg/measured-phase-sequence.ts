@@ -1,3 +1,5 @@
+import { nativeSourceMeaning } from "./source-history";
+import type { NativeUnificationSource } from "./unification";
 import { relativeDayOffset, selectedRelativePhaseInterval } from "./duration-valence";
 import { ownsSealedIndication } from "./sealed-indication";
 import { orderedRightOperands, sharedDaughterViews } from "./selected-operands";
@@ -2069,12 +2071,14 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     for (const time of part.timings) if (!members.some(m => ownsTime(time, m.synsem))) return false;
     return true;
   }
+  const admitsCourseDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean =>
+    right.type !== "procedure-duration-sign" || courseEnd[right.span.start] !== right.span.end ||
+    !nativeSourceMeaning(left).head.dose?.actionBinding;
   let local = !!utterance && !dependent;
   const domain = {
     rankedPartition: !!opening,
-    admitsDaughters: courseEnd.length ? (left: HpsgSign, right: HpsgSign) =>
-      right.type !== "procedure-duration-sign" || courseEnd[right.span.start] !== right.span.end ||
-      !left.synsem.head.dose?.actionBinding : undefined,
+    admitsDaughters: courseEnd.length ? Object.assign(admitsCourseDaughters, { native: admitsCourseDaughters }) : undefined,
+
     coversArguments: conflict && ((root: HpsgSign) =>
       root.span.start === 0 && root.span.end === conflict.prefix.end && root.consumedTokenIndices.length === root.span.end),
     admits(start: number, end: number): boolean {

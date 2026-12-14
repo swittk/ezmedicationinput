@@ -1,7 +1,9 @@
 import { hasAdviceArgumentFacts } from "../advice";
 import { orderedRightOperands } from "./selected-operands";
 import { resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { selectedConditionPredicateSign } from "./unification";
+import { selectedConditionPredicateSign, type NativeUnificationSource } from "./unification";
+import { nativeSourceMeaning } from "./source-history";
+import { sourceEventMatches } from "./clinical-daughter-domains";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type MedicationCondition } from "../types";
 import { ownsProcedureIndication, selectedActionOrigin } from "./action-binding";
@@ -559,25 +561,33 @@ function boundedGuardDomains(context: HpsgClauseContext, starts: Daughters, firs
     if (a < dose.start && bodyAt[a] && b === dose.end) return true;
     return a === 0 && b > dose.end && !!ends[b];
   }
+  function admitsDaughters(left: HpsgSign | NativeUnificationSource,
+    right: HpsgSign | NativeUnificationSource): boolean {
+    const meaning = nativeSourceMeaning(right);
+    const start = right.span.start;
+    if (bodyAt[left.span.start] === start && start !== dose.body) {
+      // Actual scoped and prepared operations retain their own adjuncts.
+      // Only the independent Action vector publishes no clinical adjunct.
+      return "valence" in meaning && !!meaning.cont.clinicalAdjunct?.treatmentPause;
+    }
+    if (left.span.start !== dose.body) return true;
+    const onset = tokens[start].sourceStart;
+    if (duration?.span?.start === onset && duration.quantity) {
+      const schedule = meaning.head.schedule;
+      return schedule?.duration === duration.quantity.value && schedule?.durationUnit === duration.quantity.unit;
+    }
+    if (event?.span?.start === onset) {
+      const end = event.span.end;
+      return "valence" in meaning
+        ? !!meaning.cont.eventSelections?.some(e => e.start === start &&
+          e.end === right.span.end && e.source.end === end)
+        : sourceEventMatches(meaning, start, right.span.end, e => e.source.end === end);
+    }
+    return true;
+  }
   return {
     admits, admitsStaged: admits,
-    admitsDaughters(left: HpsgSign, right: HpsgSign) {
-      const start = right.span.start;
-      if (bodyAt[left.span.start] === start && start !== dose.body)
-        return !!right.synsem.cont.clinicalAdjunct?.treatmentPause;
-      if (left.span.start !== dose.body) return true;
-      const onset = tokens[start].sourceStart;
-      if (duration?.span?.start === onset && duration.quantity) {
-        const schedule = right.synsem.head.schedule;
-        return schedule?.duration === duration.quantity.value && schedule?.durationUnit === duration.quantity.unit;
-      }
-      if (event?.span?.start === onset) {
-        const end = event.span.end;
-        return !!right.synsem.cont.eventSelections?.some(e => e.start === start &&
-          e.end === right.span.end && e.source.end === end);
-      }
-      return true;
-    },
+    admitsDaughters: Object.assign(admitsDaughters, { native: admitsDaughters }),
     owns(root: HpsgSign) {
       const { valence, cont, head } = root.synsem;
       const actions = valence.instructionActions, guards = valence.instructionConditionAntecedents;

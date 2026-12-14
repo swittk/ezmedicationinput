@@ -1,7 +1,8 @@
+import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
 import { independentActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
-import { JoinedVector, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
-  isStrictlyAscending, motherSources, materialize } from "./source-history";
+import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
+  isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
 import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
@@ -51,7 +52,7 @@ import { fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./sc
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
-import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
+import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectClauseDurationSynsem, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { remainingDosePositions, selectHpsgClauseDefaults } from "./defaults";
@@ -124,8 +125,9 @@ function placeSequenceLink(link: HpsgUtteranceLink, offset: number): HpsgUtteran
 function sourceRange(sign: HpsgSign): TextRange {
   return { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
 }
-function closedWithholding(sign: HpsgSign): boolean {
-  const s = sign.synsem;
+function closedWithholding(sign: HpsgSign | NativeUnificationSource): boolean {
+  const s = nativeSourceMeaning(sign);
+  if ("producing" in s) return true;
   // A withholding head cannot expose an independent clause while its actual
   // target or Time remains outside that constituent.
   const directives = s.valence.instructionDirectives;
@@ -162,23 +164,30 @@ function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: Hps
     !hasOpenActionDose(doseOwner && s.head.dose === doseOwner.head.dose && s.head.method === doseOwner.head.method
       ? doseOwner : s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s);
 }
-function closed(sign: HpsgSign, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
-  if (!closedWithholding(sign) || !closedValence(sign.synsem, lateralComplement, doseOwner)) return false;
+function closed(sign: HpsgSign | NativeUnificationSource, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
+  const s = nativeSourceMeaning(sign);
+  if (!closedWithholding(sign)) return false;
+  if ("producing" in s) {
+    // The retained independent family has no open directive, condition or
+    // dose valence; its actual incoming and terminal links remain observable.
+    if (s.incoming || s.terminal?.some(link => link.kind === AdviceRelation.Then)) return false;
+  } else if (!closedValence(s, lateralComplement, doseOwner)) return false;
   // A selected recipient can begin with a complete anatomical noun.
   // The head's own Site slot remains open until the daughter includes
   // the whole selected complement, including any local restriction.
-  const site = sign.synsem.valence.site;
+  const site = "producing" in s ? s.site : s.valence.site;
+  const last = "synsem" in sign ? sign.tokens[sign.tokens.length - 1] : sign.lastToken;
   if (site?.actionOwner && site.range) for (const arg of site.actionOwner.args) {
     if (arg.role === AdviceArgumentRole.Site && arg.span && arg.span.start <= site.range.start &&
-        site.range.end <= arg.span.end && arg.span.end > sign.tokens[sign.tokens.length - 1].sourceEnd &&
+        site.range.end <= arg.span.end && arg.span.end > last.sourceEnd &&
         // A governor can provisionally select raw text across the next
         // Amount. Only facts of the nominal itself license its full span.
         hasAdviceArgumentFacts({ ...arg, relation: undefined })) return false;
   }
   return true;
 }
-function administrationDaughter(sign: HpsgSign): boolean {
-  const { head, valence, cont } = sign.synsem;
+function administrationDaughter(sign: HpsgSign | HpsgSynsem): boolean {
+  const { head, valence, cont } = "synsem" in sign ? sign.synsem : sign;
   return Boolean(cont.utterance ||
     head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
     head.method && (head.schedule || valence.site || head.method.doseReference ||
@@ -466,31 +475,36 @@ function independentInstructionOperand(sign: HpsgSign): boolean {
     !cont.clinicalAdjunct && !cont.eventSelections?.length &&
     selectedActionOwnsMethod(action, method) && closed(sign);
 }
-function administration(sign: HpsgSign): boolean {
-  if (!administrationDaughter(sign)) return false;
-  if (sign.synsem.cont.utterance) return !sign.synsem.cont.utterance.pending;
-  const { head, valence } = sign.synsem;
+function administration(sign: HpsgSign | NativeUnificationSource): boolean {
+  const s = nativeSourceMeaning(sign);
+  if ("producing" in s || !administrationDaughter(s)) return false;
+  if (s.cont.utterance) return !s.cont.utterance.pending;
+  const { head, valence } = s;
   if (head.method && valence.instructionActions?.some(frame =>
       frame.polarity === AdvicePolarity.Negate && selectedActionOwnsMethod(frame, head.method!))) return false;
   if (!closed(sign) || head.method?.headClass === "procedure" || head.dose?.attachmentClass === "procedure") return false;
-  if (closedDirectProcedure(sign.synsem)) return false;
+  if (closedDirectProcedure(s)) return false;
   // An unbound measure inside the selected Repeat Object cannot
   // simultaneously serve as the Amount of an independent administration.
   if (head.dose && !head.dose.actionBinding && valence.instructionActions?.length) {
-    const range = doseSource(sign);
+    const range = doseSource(s);
     if (range) for (const action of valence.instructionActions) {
       const measure = selectedRepeatObjectMeasure(action);
       if (measure?.start === range.start && measure.end === range.end) return false;
     }
   }
   if (head.dose && (head.dose.value !== undefined || head.dose.range || head.dose.clinicalQuantity || head.dose.unresolvedAmount) ||
-      head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(sign.synsem))) return true;
+      head.method && (head.schedule || valence.site || repeatedEventHeadAdjunct(s))) return true;
   const reference = head.method?.doseReference;
   if (!reference || head.method?.headClass !== "administration") return false;
   // A complete selected medication reference is an administration without
   // inventing a numeric Amount. The bare lexical head is not yet complete.
   const closure = selectedDirectiveClosure(sign), origin = selectedActionOrigin(reference.frame);
-  return closure.closed && closure.heads.some(directive => selectedActionOrigin(directive.frame) === origin);
+  if (!closure.closed) return false;
+  const heads = new SourceCursor(closure.heads);
+  for (let directive = heads.next(); directive !== undefined; directive = heads.next())
+    if (selectedActionOrigin(directive.frame) === origin) return true;
+  return false;
 }
 /** An authored Amount can carry a side whose anatomical head is still open. */
 function lateralSiteFragment(sign: HpsgSign): boolean {
@@ -5612,8 +5626,9 @@ function independentlyTimed(sign: HpsgSign): boolean {
     s.dayOfMonth?.length || s.calendarEvents?.length || s.duration !== undefined ||
     s.timingReference === "previous-weekday-complement"));
 }
-function doseSource(sign: HpsgSign): TextRange | undefined {
-  return sign.synsem.head.dose?.actionBinding?.argument.span ?? sign.synsem.valence.temporal?.doseRanges?.[0];
+function doseSource(sign: HpsgSign | HpsgSynsem): TextRange | undefined {
+  const s = "synsem" in sign ? sign.synsem : sign;
+  return s.head.dose?.actionBinding?.argument.span ?? s.valence.temporal?.doseRanges?.[0];
 }
 /** A measured weekday can identify one timed administration within
  * a single coordination. Independent commands and uncertain measurements
@@ -6689,8 +6704,8 @@ const choiceScope = [ScopeRole.Preparation, ScopeRole.Recipient, ScopeRole.Alter
 const additiveScope = [ScopeRole.Preparation, ScopeRole.Conjunction, ScopeRole.Recipient,
   ScopeRole.Conjunction, ScopeRole.Recipient];
 
-function scopeCapacity(sign: HpsgSign): number {
-  const { head, cont } = sign.synsem;
+function scopeCapacity(sign: HpsgSign | HpsgSynsem): number {
+  const { head, cont } = "synsem" in sign ? sign.synsem : sign;
   return (head.dose?.actionBinding?.preparation ? ScopeRole.Preparation : 0) |
     (head.method ? ScopeRole.Recipient : 0) |
     (cont.coordinationMarker?.coordination === "disjunction" ? ScopeRole.Alternative :
@@ -6729,13 +6744,25 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       if (next > suffix[start]) suffix[start] = next;
     }
   }
-  function supports(sign: HpsgSign) {
+  function supports(sign: HpsgSign | NativeUnificationSource): boolean {
+    const meaning = nativeSourceMeaning(sign);
+    if ("producing" in meaning) {
+      const first = prefix[sign.span.start], after = n - suffix[sign.span.end];
+      if (first >= after) return true;
+      // A constructed Action coordinate has no Utterance or measured head.
+      // It can carry only its original incoming coordination capacity here.
+      if (!first) return false;
+      const marker = meaning.incoming;
+      const capacity = marker?.coordination === "disjunction" ? ScopeRole.Alternative :
+        marker?.coordination === "conjunction" && !marker.implicit ? ScopeRole.Conjunction : 0;
+      return after === first + 1 && !!(capacity & requiredScope[first]);
+    }
     const first = prefix[sign.span.start], after = n - suffix[sign.span.end];
     if (first >= after) return true;
-    const u = sign.synsem.cont.utterance;
+    const u = meaning.cont.utterance;
     if (!first) {
       const prep = u?.members[0];
-      const source = prep?.synsem ?? sign.synsem;
+      const source = prep?.synsem ?? meaning;
       if (prep?.choice || !source.head.dose?.actionBinding?.preparation ||
           source.valence.site && !(measured && preparedProcedure(source))) return false;
     }
@@ -6750,10 +6777,11 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       u.members.length + 1 === after - first &&
       (u.pending?.kind === "alternative" || u.links.some(link => link.kind === "alternative"));
     // A clause can supply a single member, or the marker itself.
-    return after === first + 1 && !!(scopeCapacity(sign) & requiredScope[first]);
+    return after === first + 1 && !!(scopeCapacity(meaning) & requiredScope[first]);
   }
-  function members(sign: HpsgSign) {
-    const u = sign.synsem.cont.utterance;
+  function members(sign: HpsgSign | NativeUnificationSource) {
+    const meaning = nativeSourceMeaning(sign);
+    const u = "producing" in meaning ? undefined : meaning.cont.utterance;
     if (!u) return true;
     // A pending Time has yet to inherit its own recipient. The root
     // still needs the actual selected Method and Site on this member.
@@ -6769,18 +6797,24 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
     }
     return true;
   }
-  function opensChoice(left: HpsgSign, right: HpsgSign) {
-    const target = right.synsem.cont.utterance;
+  function opensChoice(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource) {
+    const leftMeaning = nativeSourceMeaning(left), rightMeaning = nativeSourceMeaning(right);
+    const a = "producing" in leftMeaning ? undefined : leftMeaning;
+    const b = "producing" in rightMeaning ? undefined : rightMeaning;
+    const target = b?.cont.utterance;
     if (left.type === "connector-sign" || target && !target.pending &&
-        (left.synsem.valence.instructionCondition || left.synsem.valence.instructionConditionAntecedents?.length)) return true;
-    const u = left.synsem.cont.utterance;
-    return selectedRecipient(u?.members[0].synsem ?? left.synsem);
+        (a?.valence.instructionCondition || a?.valence.instructionConditionAntecedents?.length)) return true;
+    const u = a?.cont.utterance;
+    return !!a && selectedRecipient(u?.members[0].synsem ?? a);
   }
-  function joins(left: HpsgSign, right: HpsgSign) {
-    const u = left.synsem.cont.utterance;
-    const prep = u?.members[0].synsem ?? left.synsem;
-    if (prep.head.dose?.actionBinding?.preparation) {
-      const value = right.synsem.cont.utterance;
+  function joins(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource) {
+    const leftMeaning = nativeSourceMeaning(left), rightMeaning = nativeSourceMeaning(right);
+    const a = "producing" in leftMeaning ? undefined : leftMeaning;
+    const b = "producing" in rightMeaning ? undefined : rightMeaning;
+    const u = a?.cont.utterance;
+    const prep = u?.members[0].synsem ?? a;
+    if (prep?.head.dose?.actionBinding?.preparation) {
+      const value = b?.cont.utterance;
       if (!left.span.start && !u && value && !value.pending && value.members[0].choice &&
           !administration(left)) return false;
       const link = value?.pending;
@@ -6798,8 +6832,12 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
     }
     return members(left) && members(right);
   }
-  return { additive, supports, joins, opensChoice,
-    owns: additive ? (root: HpsgSign) => coordinatedPreparation(root) > 0 : recipientScope };
+  return {
+    additive, supports: Object.assign(supports, { native: supports }),
+    joins: Object.assign(joins, { native: joins }),
+    opensChoice: Object.assign(opensChoice, { native: opensChoice }),
+    owns: additive ? (root: HpsgSign) => coordinatedPreparation(root) > 0 : recipientScope
+  };
 }
 
 function terminalAdministrationInstruction(sign: HpsgSign, after = 0): boolean {
@@ -19750,9 +19788,15 @@ function governedCalendarDomain(context: HpsgClauseContext, signs: readonly Hpsg
     size += tokens[i].sourceEnd - tokens[i].sourceStart;
   }
   const admits = (start: number, end: number) => start > from || end <= from || end >= through;
+  const admitsCalendarDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
+    const leftSign = "synsem" in left ? left : left.nativeSign;
+    const rightSign = "synsem" in right ? right : right.nativeSign;
+    return !(leftSign && deferred.has(leftSign)) && !(rightSign && deferred.has(rightSign));
+  };
   return {
     admits, admitsStaged: admits, deferred,
-    admitsDaughters: (left: HpsgSign, right: HpsgSign) => !deferred.has(left) && !deferred.has(right),
+    admitsDaughters: Object.assign(admitsCalendarDaughters, { native: admitsCalendarDaughters }),
+
     unrestricted(start: number, end: number) {
       if (start <= from && end > from) return false;
       for (const sign of deferred) if (start < sign.span.end && end > sign.span.start) return false;
@@ -22030,18 +22074,21 @@ function guardedEventReadings(starts: GuardLexicon, start: number, end: number) 
  * its bare daypart, or an elapsed nominal with and without a Schedule.
  * Compare actual closed daughters only. A different target, nominal or
  * amount remains an independent competitor, even at the same boundary. */
-function guardedTimeWidth(sign: HpsgSign): number {
-  const s = sign.synsem, { valence: v, head: h, cont: c } = s;
+function guardedTimeWidth(sign: HpsgSign | NativeUnificationSource): number {
+  const s = nativeSourceMeaning(sign);
+  if (!("valence" in s)) return -1;
+  const { valence: v, head: h, cont: c } = s;
   const g = v.instructionConditionAntecedents?.[0], action = v.instructionActions?.[0];
   const binding = h.dose?.actionBinding, t = h.schedule;
-  if (sign.type !== "conditional-instruction-phrase" || sign.warnings?.length ||
-      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+  if (sign.type !== "conditional-instruction-phrase" || ("synsem" in sign ? sign.warnings : sign.traits.warnings)?.length ||
+      ("synsem" in sign ? sign.consumedTokenIndices.length : sign.coverage.length) !== sign.span.end - sign.span.start ||
       s.nonlocal?.scopeRequirements?.length || !c.scopeClosed || hasOpenActionDose(s) ||
-      hasOpenInstructionDirective(s) || hasOpenInstructionRelation(s) || member(sign).synsem !== s ||
+      hasOpenInstructionDirective(s) || hasOpenInstructionRelation(s) ||
+      ("synsem" in sign ? member(sign).synsem : selectClauseDurationSynsem(s, false)) !== s ||
       !g || v.instructionConditionAntecedents!.length !== 1 || !g.predicate || !selectedConditionPredicateSign(g) ||
       !frontedPrimaryCondition(s, g) || g.clinicalCondition?.kind !== "measurement" ||
-      c.clinicalAdjunct?.condition !== g.clinicalCondition || g.sourceStart !== sign.tokens[0].sourceStart ||
-      g.targetEnd !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      c.clinicalAdjunct?.condition !== g.clinicalCondition || g.sourceStart !== ("synsem" in sign ? sign.tokens[0] : sign.firstToken).sourceStart ||
+      g.targetEnd !== ("synsem" in sign ? sign.tokens[sign.tokens.length - 1] : sign.lastToken).sourceEnd ||
       !action || v.instructionActions!.length !== 1 || g.frames.length !== 1 || g.frames[0] !== action ||
       action.modality || action.polarity || action.predicate.semanticClass !== "administration" ||
       action.span.end !== g.targetEnd || !binding || binding.frame !== action || binding.preparation ||
@@ -22074,7 +22121,7 @@ function guardedTimeWidth(sign: HpsgSign): number {
         duration.sourceRange.start !== elapsed.span.start || duration.sourceRange.end !== elapsed.span.end ||
         t.duration !== elapsed.quantity.value || t.durationUnit !== elapsed.quantity.unit) return -1;
   } else if (t.duration !== undefined || t.durationUnit !== undefined) return -1;
-  const ranges = ownedClinicalSourceRanges(sign);
+  const ranges = ownedClinicalSourceRanges(s);
   for (const range of ranges) if (range.start < g.sourceStart || range.end > g.targetEnd) return -1;
   return sourceLength(ranges, sign.tokens);
 }
@@ -22086,21 +22133,24 @@ const GUARD_TARGET_START = new Set(["targetStart"]);
  * An independent member must start its target at the selected Action.
  * Keep local competition and require an earlier equally ranked witness
  * with exactly that extent before declining a cross-member product. */
-function earlierGuardExtent(sign: HpsgSign, guard: HpsgClosedInstructionCondition, inventory: GuardLexicon): boolean {
-  const s = sign.synsem, action = s.valence.instructionActions?.[0];
+function earlierGuardExtent(sign: HpsgSign | NativeUnificationSource, guard: HpsgClosedInstructionCondition, inventory: GuardLexicon): boolean {
+  const s = nativeSourceMeaning(sign);
+  if (!("valence" in s)) return false;
+  const action = s.valence.instructionActions?.[0];
   const predicate = selectedConditionPredicateSign(guard);
   if (!action || !predicate || guard.targetStart >= action.span.start || guard.targetEnd !== action.span.end ||
       guard.frames.length !== 1 || guard.frames[0] !== action || s.valence.instructionActions!.length !== 1 ||
       s.valence.instructionConditionAntecedents!.length !== 1 || !guard.clinicalGuard ||
-      sign.type !== "conditional-instruction-phrase" || sign.warnings?.length ||
-      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      sign.type !== "conditional-instruction-phrase" || ("synsem" in sign ? sign.warnings : sign.traits.warnings)?.length ||
+      ("synsem" in sign ? sign.consumedTokenIndices.length : sign.coverage.length) !== sign.span.end - sign.span.start ||
       !frontedPrimaryCondition(s, guard) || predicate.type !== "medication-guard-phrase" ||
-      s.head.dose?.actionBinding?.frame !== action || member(sign).synsem !== s) return false;
+      s.head.dose?.actionBinding?.frame !== action ||
+      ("synsem" in sign ? member(sign).synsem : selectClauseDurationSynsem(s, false)) !== s) return false;
   for (const { sign: prior } of inventory[sign.span.start] ?? []) {
-    if (prior === sign) break;
+    if (prior === sign || prior && !("synsem" in sign) && nativeSourceIdentity(prior) === sign) break;
     if (!prior || prior.span.end !== sign.span.end || prior.type !== sign.type || prior.warnings?.length ||
-        prior.consumedTokenIndices.length !== sign.consumedTokenIndices.length ||
-        prior.score !== sign.score || evidenceLength(prior) !== evidenceLength(sign)) continue;
+        prior.consumedTokenIndices.length !== ("synsem" in sign ? sign.consumedTokenIndices.length : sign.coverage.length) ||
+        prior.score !== sign.score || evidenceLength(prior) !== ("synsem" in sign ? evidenceLength(sign) : sign.history.proof.length)) continue;
     const other = prior.synsem, candidate = other.valence.instructionConditionAntecedents?.[0];
     if (candidate?.targetStart !== action.span.start || candidate.predicate !== guard.predicate ||
         candidate.clinicalCondition !== guard.clinicalCondition ||
@@ -22116,12 +22166,16 @@ function earlierGuardExtent(sign: HpsgSign, guard: HpsgClosedInstructionConditio
     if (equalStructuredValues(s.head, other.head) && equalStructuredValues(s.cont, other.cont) &&
         equalStructuredValues(s.nonlocal, other.nonlocal) && sameFields(s.valence, other.valence, GUARD_ANTECEDENTS) &&
         sameFields(guard, candidate, GUARD_TARGET_START) &&
-        equalStructuredValues(ownedClinicalSourceRanges(prior), ownedClinicalSourceRanges(sign))) return true;
+        equalStructuredValues(ownedClinicalSourceRanges(prior), ownedClinicalSourceRanges(s))) return true;
   }
   return false;
 }
-function retainsGuardedTime(sign: HpsgSign, inventory: GuardLexicon): boolean {
-  const { head, valence, cont } = sign.synsem;
+function retainsGuardedTime(sign: HpsgSign | NativeUnificationSource, inventory: GuardLexicon): boolean {
+  if (!("synsem" in sign) && sign.nativeSign) sign = sign.nativeSign;
+  const meaning = nativeSourceMeaning(sign);
+  // Only the retained independent Action family has no condition antecedent.
+  if (!("valence" in meaning)) return true;
+  const { head, valence, cont } = meaning;
   const event = cont.eventSelections?.[0], guard = valence.instructionConditionAntecedents?.[0];
   if (!guard) return true;
   if (event && head.schedule?.duration !== undefined) return !earlierGuardExtent(sign, guard, inventory);
@@ -22389,8 +22443,9 @@ function measuredGuardAlternative(starts: GuardLexicon, link: HpsgSign, limit: n
  * must carry their own signed temporal arguments. A bare daypart
  * loses the recurrence head, and an elapsed nominal alone cannot
  * supply the selected course length. They still compete locally. */
-function retainsAlternativeTime(sign: HpsgSign): boolean {
-  const u = sign.synsem.cont.utterance;
+function retainsAlternativeTime(sign: HpsgSign | NativeUnificationSource): boolean {
+  const meaning = nativeSourceMeaning(sign);
+  const u = "valence" in meaning ? meaning.cont.utterance : undefined;
   if (!u || u.pending || u.members.length !== 2 || u.links[0]?.kind !== "alternative") return true;
   for (const item of u.members) {
     const { head, cont } = item.synsem;
@@ -22904,19 +22959,22 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     if (indications) certifiedIndications = root;
     return root;
   }
+  function admitsDaughters(left: HpsgSign | NativeUnificationSource,
+    right: HpsgSign | NativeUnificationSource, inventory: GuardLexicon): boolean {
+    if (localEnd[left.span.start] < 0 && right.span.end === -localEnd[left.span.start])
+      return (!choices || retainsAlternativeTime(right)) && retainsGuardedTime(right, inventory);
+    if (coordinated && completeEnds[left.span.end] && right.span.end === localEnd[right.span.start] &&
+        !retainsGuardedTime(right, inventory)) return false;
+    return !!left.span.start || left.span.end !== members[0].end ||
+      (!choices || retainsAlternativeTime(left)) && retainsGuardedTime(left, inventory);
+  }
   return {
     // Never constrain local production. Source ownership adds across
     // disjoint independent links, before score or features break ties.
     admitsDaughters: overlapping && (!choices || members.every(arm => !arm.choice || arm.otherHead)) &&
       !indications && !context.clinicalCache.procedureIndication &&
-      members.every(arm => arm.elapsed || arm.bound) ? (left: HpsgSign, right: HpsgSign, inventory: GuardLexicon) => {
-        if (localEnd[left.span.start] < 0 && right.span.end === -localEnd[left.span.start])
-          return (!choices || retainsAlternativeTime(right)) && retainsGuardedTime(right, inventory);
-        if (coordinated && completeEnds[left.span.end] && right.span.end === localEnd[right.span.start] &&
-            !retainsGuardedTime(right, inventory)) return false;
-        return !!left.span.start || left.span.end !== members[0].end ||
-          (!choices || retainsAlternativeTime(left)) && retainsGuardedTime(left, inventory);
-      } : undefined,
+      members.every(arm => arm.elapsed || arm.bound)
+        ? Object.assign(admitsDaughters, { native: admitsDaughters }) : undefined,
     // The bound head and explicit Route precede every competing Event.
     // Share their construction, then send *all* licensed Event readings
     // to the same independent-member comparison as chart-built signs.

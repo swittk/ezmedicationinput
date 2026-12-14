@@ -1,5 +1,5 @@
 import type { NativeUnificationSource } from "./unification";
-import { completeCoverage, consumedCount } from "./source-history";
+import { completeCoverage, consumedCount, SourceCursor, type PhaseList } from "./source-history";
 import { evidenceLength } from "./evidence-history";
 import { ObligationAgenda, ObligationBucket, ObligationCoverage, type ObligationLink } from "./obligation-agenda";
 import type { HpsgUtteranceLink } from "./utterance-model";
@@ -377,10 +377,11 @@ function linksByOrigin(links: readonly HpsgUtteranceLink[]) {
 }
 
 export function ownedClinicalSourceRanges(
-  sign: Pick<HpsgSign, "synsem">, includeIntrinsicHeads = true
+  sign: Pick<HpsgSign, "synsem"> | HpsgSynsem, includeIntrinsicHeads = true
 ): Array<{ start: number; end: number }> {
+  const synsem = "synsem" in sign ? sign.synsem : sign;
   const ranges: Array<{ start: number; end: number }> = [];
-  const course = sign.synsem.cont.utterance;
+  const course = synsem.cont.utterance;
   let outgoing: ReturnType<typeof linksByOrigin> | undefined;
   const collect = (synsem: HpsgSynsem, index: number) => {
     const scheduleRanges = synsem.head.schedule?.sourceRanges;
@@ -637,20 +638,20 @@ export function ownedClinicalSourceRanges(
     }
   };
   if (course) for (let i = 0; i < course.members.length; i++) collect(course.members[i].synsem, i);
-  else collect(sign.synsem, 0);
+  else collect(synsem, 0);
   return ranges;
 }
 
-export function sourceLength(ranges: Array<{ start: number; end: number }>, tokens: readonly Token[]): number {
+export function sourceLength(ranges: Array<{ start: number; end: number }>, tokens: PhaseList<Token>): number {
   if (!ranges.length) return 0;
   // Compare owned lexical source, excluding spaces between daughter tokens.
   // A compound alias cannot gain meaning merely by spanning their whitespace.
   if (ranges.length > 1) ranges.sort((left, right) => left.start - right.start || left.end - right.end);
-  let length = 0, coveredUntil = ranges[0].start, tokenIndex = 0;
+  const cursor = new SourceCursor(tokens);
+  let length = 0, coveredUntil = ranges[0].start, token = cursor.next();
   for (const range of ranges) {
     let start = Math.max(coveredUntil, range.start);
-    while (start < range.end && tokenIndex < tokens.length) {
-      const token = tokens[tokenIndex];
+    while (start < range.end && token) {
       if (token.sourceStart >= range.end) break;
       const ownedStart = Math.max(start, token.sourceStart);
       const ownedEnd = Math.min(range.end, token.sourceEnd);
@@ -658,7 +659,7 @@ export function sourceLength(ranges: Array<{ start: number; end: number }>, toke
         length += ownedEnd - ownedStart;
         start = ownedEnd;
       }
-      if (token.sourceEnd <= range.end) tokenIndex++;
+      if (token.sourceEnd <= range.end) token = cursor.next();
       else break;
     }
     if (range.end > coveredUntil) coveredUntil = range.end;
@@ -4329,6 +4330,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, acceptance: HpsgMotherAcceptance) =>
       canCombine(rule, left, right) && admitDaughters(rule, left, right, acceptance, true) &&
       (!rule.dominated || !!observe || rankedRules.has(rule) || !rule.dominated(context, left, right, acceptance)), {
+    writeLiveProperty: context.writeLiveProperty,
     unchanged(rule: HpsgPhraseRule<TContext>) {
       // With no live predicate, only the immutable typed pair remains.
       // A later local restriction or active dominance invalidates the proof.

@@ -1,3 +1,4 @@
+import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
 import { ParserState } from "../src/parser-state";

@@ -13246,6 +13246,8 @@ export interface NativeScalarInputSource extends NativeScalarSourceBase {
 export interface NativeScalarUnificationSource extends NativeScalarSourceBase {
   readonly kind: "scalar-unification";
   readonly history: EvidenceHistory;
+  /** The original factory records this only after its live native acceptance. */
+  readonly recordSchedule: boolean;
 }
 
 export type NativeScalarSource = NativeScalarInputSource | NativeScalarUnificationSource;
@@ -13297,19 +13299,19 @@ function openSelectedScheduleSources(
  * and shared Work admission remain the existing caller's responsibility. */
 export function composeNativeScalarSource(
   producing: import("./guarded-directive-domains").ScalarUnificationConstraint,
-  leftSource: NativePayloadSource, rightSource: NativePayloadSource,
+  leftSource: NativeUnificationSource, rightSource: NativeUnificationSource,
   leftInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
   rightInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
-  context: HpsgUnificationContext, completeSourceLimit?: number
+  context: HpsgUnificationContext, completeSourceLimit?: number,
+  acceptMother?: HpsgMotherAcceptance, temporal?: import("./schedule-constituents").ScheduleConstituents,
+  requiredHead?: "administration" | "preparation-use",
+  projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeScalarUnificationSource | undefined {
-  if (!generalConstructionDaughter(leftInput) || !generalConstructionDaughter(rightInput)) return;
-  const selection = selectUnification(leftInput, rightInput, context);
-  if (!selection?.ordinary) return;
-  const raw = unifySynsem(selection.prepared.selectedLeft, selection.prepared.selectedRight, context);
-  if (!raw) return;
-  const fact = finalizedUnification(selection, raw, context, undefined, completeSourceLimit);
-  if (!fact) return;
-  const { construction, prepared, meaning: finalized } = fact;
+  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput,
+    () => selectUnification(leftInput, rightInput, context, requiredHead),
+    true, context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
+  if (!selected) return;
+  const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
   const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, construction.motherType,
     construction.construction.headSide, combinedFeatureSelection(leftInput, rightInput, construction, prepared, finalized, semantic));
@@ -13339,7 +13341,7 @@ export function composeNativeScalarSource(
   const source: NativeScalarUnificationSource = {
     kind: "scalar-unification", producing, semantic, conditionInput, type: construction.motherType,
     span, tokens, coverage, firstToken: leftSource.firstToken, lastToken: rightSource.lastToken,
-    fs, history, score: leftSource.score + rightSource.score + 1, traits, selection: construction,
+    fs, history, score, traits, selection: construction, recordSchedule,
     siteIndices, selectedScheduleDaughters
   };
   recordConditionInput(source, conditionInput);
@@ -14058,15 +14060,14 @@ function selectUnification<T extends HpsgFinalizationInput>(left: T, right: T, c
 
 function deduceUnification(selection: UnificationSelection, cell: UnificationCell | undefined,
   context: HpsgUnificationContext, acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number): UnificationFact | undefined {
-  const { left, right, target, nonHead, selectedConstruction, prepared, ordinary, leftHeads, recordSchedule } = selection;
+  const { prepared, ordinary } = selection;
   // Completion and lazy relation delivery are requested by the caller.
   // Neither can change the underlying unification (including a failure).
   let rawSynsem = cell?.raw;
   if (rawSynsem === undefined) {
     rawSynsem = (ordinary
       ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
-      : combineSpecialOperation(selectedConstruction, left, right, target, nonHead, leftHeads,
-          prepared.selectedLeft, prepared.selectedRight, context, selection.selectedCondition, selection.predicateSource)) ?? false;
+      : selection.deduceSpecial?.()) ?? false;
     if (cell) cell.raw = rawSynsem;
   }
   if (!rawSynsem) return;
@@ -14092,7 +14093,23 @@ function finalizedUnification(
  * The parser supplies a fresh dependency context for each operation. */
 const unificationPlan = Symbol("unificationPlan");
 
-type UnificationSelection = NonNullable<ReturnType<typeof selectUnification<HpsgSign>>>;
+type UnificationSelection = NonNullable<ReturnType<typeof selectUnification<HpsgFinalizationInput>>> & {
+  /** Special constructions keep their actual typed daughters and original operation. */
+  readonly deduceSpecial?: () => HpsgSynsem | undefined;
+};
+
+function selectSignedUnification(
+  left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext,
+  requiredHead?: "administration" | "preparation-use"
+): UnificationSelection | undefined {
+  const selected = selectUnification(left, right, context, requiredHead);
+  if (!selected || selected.ordinary) return selected;
+  const { target, nonHead, selectedConstruction, prepared, leftHeads } = selected;
+  return { ...selected, deduceSpecial: () => combineSpecialOperation(
+    selectedConstruction, selected.left, selected.right, target, nonHead, leftHeads,
+    prepared.selectedLeft, prepared.selectedRight, context, selected.selectedCondition, selected.predicateSource
+  ) };
+}
 type UnificationCell = {
   inputs: readonly [HpsgSynsem, HpsgSynsem];
   selection?: UnificationSelection | false;
@@ -14107,7 +14124,7 @@ type UnificationCell = {
  * port has already certified the order and values of selected lists.
  * Rebuild only the records with a changed support edge. */
 function supportedMeaning(meaning: FinalizedCombinedSynsem, inputs: readonly HpsgSynsem[],
-  selection: UnificationSelection, a: HpsgSign, b: HpsgSign): FinalizedCombinedSynsem {
+  selection: UnificationSelection, a: HpsgFinalizationInput, b: HpsgFinalizationInput): FinalizedCombinedSynsem {
   const value = meaning.synsem;
   const left = a.synsem, right = b.synsem;
   // A scope closes on the actual predicate sign. Ranking can replace
@@ -14300,14 +14317,15 @@ class UnificationPlan {
     return state;
   }
 
-  cell(left: HpsgSign, right: HpsgSign, requiredHead?: "administration" | "preparation-use") {
+  cell(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+    leftMeaning: HpsgSynsem, rightMeaning: HpsgSynsem, requiredHead?: "administration" | "preparation-use") {
     const l = this.port(left, true), r = this.port(right, false);
     let rights = this.pairs.get(l);
     if (!rights) this.pairs.set(l, rights = new WeakMap());
     let pair = rights.get(r);
     if (!pair) rights.set(r, pair = []);
     const index = requiredHead === "administration" ? 1 : requiredHead === "preparation-use" ? 2 : 0;
-    return pair[index] ??= { inputs: [left.synsem, right.synsem] };
+    return pair[index] ??= { inputs: [leftMeaning, rightMeaning] };
   }
 }
 
@@ -14347,23 +14365,28 @@ export function unificationDaughterPorts(context: HpsgUnificationContext, routes
 /** The original semantic/source deduction, before its result shell is
  * requested. Native local constructors and ordinary Sign publication use
  * the same selection, preparation, cache, and completion operation. */
-function selectedCombinedSource(
-  left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext,
-  acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
+function selectedCombinedMeaning(
+  left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+  leftInput: HpsgFinalizationInput, rightInput: HpsgFinalizationInput,
+  select: () => UnificationSelection | undefined, ordinaryOnly: boolean,
+  context: HpsgUnificationContext, acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ) {
-  if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return;
+  if (!generalConstructionDaughter(leftInput) || !generalConstructionDaughter(rightInput)) return;
   const plan = canPlanNativeUnification(context)
     ? operandPlan(context) : undefined;
-  const cell = plan?.cell(left, right, requiredHead);
+  const cell = plan?.cell(left, right, leftInput.synsem, rightInput.synsem, requiredHead);
   let selection = cell?.selection;
   if (selection === undefined) {
-    selection = selectUnification(left, right, context, requiredHead) ?? false;
+    selection = select() ?? false;
+    // A different native producer may own this special construction. Its
+    // absence here cannot cache a failure for the original signed operation.
+    if (selection && ordinaryOnly && !selection.ordinary) return;
     if (cell) cell.selection = selection;
   }
-  if (!selection) return;
+  if (!selection || ordinaryOnly && !selection.ordinary) return;
   // Domination reads live witnesses. It cannot invalidate the selection
   // or publish a failure for a later consumer of the same equation.
   if (selection.compareSchedule && temporal?.dominated(left, right, selection.selectedConstruction.motherType)) return;
@@ -14385,10 +14408,25 @@ function selectedCombinedSource(
   // unification. Derive its actual weight before this admission.
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
-  const live = cell ? supportedMeaning(meaning, cell.inputs, selection, left, right) : meaning;
+  const live = cell ? supportedMeaning(meaning, cell.inputs, selection, leftInput, rightInput) : meaning;
   const synsem = projectClosedProgram ? projectClosedProgram(live.synsem) : live.synsem;
   const finalized = synsem === live.synsem ? live : { ...live, synsem };
   const start = Math.min(left.span.start, right.span.start), end = Math.max(left.span.end, right.span.end);
+  return { selectedConstruction, prepared, finalized, score, start, end, recordSchedule: fact.recordSchedule };
+}
+
+function selectedCombinedSource(
+  left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext,
+  acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
+  temporal?: import("./schedule-constituents").ScheduleConstituents,
+  requiredHead?: "administration" | "preparation-use",
+  projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
+) {
+  const selected = selectedCombinedMeaning(left, right, left, right,
+    () => selectSignedUnification(left, right, context, requiredHead), false,
+    context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
+  if (!selected) return;
+  const { selectedConstruction, prepared, finalized, score, start, end, recordSchedule } = selected;
   const slots = left.selectedScheduleDaughters && right.selectedScheduleDaughters
     ? left.selectedScheduleDaughters.concat(right.selectedScheduleDaughters)
     : left.selectedScheduleDaughters ?? right.selectedScheduleDaughters;
@@ -14411,7 +14449,7 @@ function selectedCombinedSource(
     const open = slots.filter(slot => slot.tokenIndices.some(index => !seen.has(index)));
     source.selectedScheduleDaughters = open.length ? open : undefined;
   }
-  return { selectedConstruction, prepared, finalized, score, start, end, source, recordSchedule: fact.recordSchedule };
+  return { selectedConstruction, prepared, finalized, score, start, end, source, recordSchedule };
 }
 
 export function combineSigns(

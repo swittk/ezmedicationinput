@@ -1,3 +1,5 @@
+import { nativeSourceMeaning, foldPhaseRow, nativeSourceIdentity } from "./source-history";
+import type { NativeUnificationSource } from "./unification";
 import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { completeClosedNativeProduct } from "./closed-native-product";
 import { orderedRightOperands } from "./selected-operands";
@@ -286,8 +288,21 @@ function activityContinuation(context: HpsgClauseContext, starts: Daughters,
   // The same selected owner must survive the completed Activity
   // before a later independent directive can consume the prefix.
   const eventEnd = event.end;
-  function binding(sign: HpsgSign) {
-    const owner = sign.synsem.cont.eventSelections?.find(e => e.start === start &&
+  const sourceBindings = new WeakMap<object, { matched: boolean; owner?: AdviceFrame }>();
+  const noBinding = { matched: false };
+  function binding(sign: HpsgSign | NativeUnificationSource): AdviceFrame | undefined {
+    const meaning = nativeSourceMeaning(sign);
+    if ("producing" in meaning) {
+      const row = foldPhaseRow(meaning.events, sourceBindings, (prior, event) => {
+        if (prior?.matched) return prior;
+        return event.start === start && event.end === eventEnd && event.representation === "instruction" &&
+          event.daughters.length === 1 && event.daughters[0] === daughter
+          ? { matched: true, owner: event.owner } : prior ?? noBinding;
+      });
+      const owner = row?.owner;
+      return owner && selectedActionOrigin(owner) === governor ? owner : undefined;
+    }
+    const owner = meaning.cont.eventSelections?.find(e => e.start === start &&
       e.end === eventEnd && e.representation === "instruction" && e.daughters.length === 1 &&
       e.daughters[0] === daughter)?.owner;
     return owner && selectedActionOrigin(owner) === governor ? owner : undefined;
@@ -342,11 +357,13 @@ function measuredDirectivePrefix(starts: Daughters, first: AdviceFrame,
     sign.synsem.valence.instructionActions?.[0] === frame)) return;
   const through = dose.span.end;
   return {
-    admits(left: HpsgSign) {
+    admits(left: HpsgSign | NativeUnificationSource) {
       // A preparation can select a later administration. Never require
       // the final receiver or its binding on that intermediate daughter.
-      if (preparation || left.span.start || left.span.end < through || left.synsem.head.dose) return true;
-      const initial = left.synsem.valence.instructionActions?.[0];
+      const meaning = nativeSourceMeaning(left);
+      const head = meaning.head;
+      if (preparation || left.span.start || left.span.end < through || head.dose) return true;
+      const initial = "producing" in meaning ? meaning.firstAction : meaning.valence.instructionActions?.[0];
       return !initial || selectedActionOrigin(initial) !== frame || initial.args.indexOf(argument) < 0;
     },
     owns(root: HpsgSign, actions: readonly AdviceFrame[]) {
@@ -440,25 +457,31 @@ function applicationCover(context: HpsgClauseContext, starts: Daughters,
       arg.role === AdviceArgumentRole.Substance) && frame.args.indexOf(arg) >= 0;
   };
   let isolated = true;
-  return {
-    acceptsLocalSelectedRequests: true as const,
-    unrestricted(start: number, end: number) { return end <= local[start]; },
-    admits(start: number, end: number) { return !isolated || end <= local[start]; },
-    admitsDaughters(left: HpsgSign, right: HpsgSign) {
+  const admitsApplicationDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
       // Complete a free Site with its own determiner, selected
       // accompaniment and independent cadence before binding the
       // Method. Retain both governed and nominal Site readings, and
       // every lexical complement whose own recurrence can close.
       // On any failed local proof all ordinary contacts are released.
       if (!isolated) return true;
-      const a = left.synsem, b = right.synsem;
-      if (a.head.method) return right.type === "connector-sign" ||
-        !!(b.valence.site && b.head.schedule);
-      if (a.valence.site) return right.type === "event-complement-phrase" ||
+      const a = nativeSourceMeaning(left), b = nativeSourceMeaning(right);
+      const leftHead = a.head;
+      const rightHead = b.head;
+      const leftSite = "producing" in a ? a.site : a.valence.site;
+      const rightSite = "producing" in b ? b.site : b.valence.site;
+      if (leftHead.method) return right.type === "connector-sign" ||
+        !!(rightSite && rightHead.schedule);
+      if (leftSite) return right.type === "event-complement-phrase" ||
         right.type === "schedule-sign";
-      const noun = a.cont.eventSyntax;
-      return !!(noun?.kind === "modifier" && noun.article && b.valence.site);
-    },
+      const noun = "producing" in a ? undefined : a.cont.eventSyntax;
+      return !!(noun?.kind === "modifier" && noun.article && rightSite);
+
+  };
+  return {
+    acceptsLocalSelectedRequests: true as const,
+    unrestricted(start: number, end: number) { return end <= local[start]; },
+    admits(start: number, end: number) { return !isolated || end <= local[start]; },
+    admitsDaughters: Object.assign(admitsApplicationDaughters, { native: admitsApplicationDaughters }),
     completeProduct(rows: Daughters, unique: (choices: HpsgSign[]) => HpsgSign | undefined) {
       isolated = false;
       const combineRule = orderedRightOperands(rule, context, "ordinal").combine;
@@ -655,6 +678,11 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
     }
     return true;
   }
+  const admitsCoveredDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
+    const leftSign = "synsem" in left ? left : left.nativeSign ?? left.sign;
+    const rightSign = "synsem" in right ? right : right.nativeSign ?? right.sign;
+    return !(leftSign && deferred.has(leftSign)) && !(rightSign && deferred.has(rightSign));
+  };
   return {
     acceptsLocalSelectedRequests: true as const,
     unrestricted(start: number, stop: number): boolean {
@@ -687,7 +715,7 @@ export function completeSelectedActivityCover(context: HpsgClauseContext, starts
       return (start === 0 && !!ports[stop]) || (ports[start] !== 0 && stop === limit);
     },
     deferred,
-    admitsDaughters(left: HpsgSign, right: HpsgSign): boolean { return !deferred.has(left) && !deferred.has(right); },
+    admitsDaughters: Object.assign(admitsCoveredDaughters, { native: admitsCoveredDaughters }),
     owns(root: HpsgSign): boolean {
       const members = root.synsem.cont.utterance?.members;
       if ((members?.length ?? 1) !== groups.length) return false;
@@ -1112,6 +1140,11 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     ? measuredDirectivePrefix(starts, first, localHeads?.get(first), selected[1].delimiter ?? selected[1].start) : undefined;
   const product = adjacent && sharedTime && activity && localHeads && unmarked && !activitySelectors && !localDurations
     ? scheduledActivityProduct(context, starts, selected, activity, localHeads.get(first) ?? [], adjacent) : undefined;
+  const fallback = activity?.fallback && nativeSourceIdentity(activity.fallback);
+  const admitsDirectiveDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean =>
+    nativeSourceIdentity(left) !== fallback && nativeSourceIdentity(right) !== fallback &&
+    (!measured || measured.admits(left)) &&
+    (!activity || left.span.start !== 0 || left.span.end < activity.end || !!activity.binding(left));
   return {
     memberEnds: product?.memberEnds,
     completeProduct: product?.completeProduct,
@@ -1119,9 +1152,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     // only. Let an overt recipient rank compete separately if this
     // narrower ownership fails.
     deferRank: unmarked && !requireDelimited && context.clinicalCache.explicitConjunction,
-    admitsDaughters: activity || measured ? (left: HpsgSign, right: HpsgSign) =>
-      left !== activity?.fallback && right !== activity?.fallback && (!measured || measured.admits(left)) &&
-      (!activity || left.span.start !== 0 || left.span.end < activity.end || !!activity.binding(left)) : undefined,
+    admitsDaughters: activity || measured ? Object.assign(admitsDirectiveDaughters, { native: admitsDirectiveDaughters }) : undefined,
+
     admits(start: number, end: number): boolean {
       if (transfer) {
         const { cut, recipient } = transfer;
@@ -2117,6 +2149,27 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       return false;
     return start >= lo[end] && end <= hi[start];
   }
+  const admitsSelectedDaughters = (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean => {
+    const leftLiteral = "synsem" in left ? left : left.nativeSign ?? left.sign;
+    const rightLiteral = "synsem" in right ? right : right.nativeSign ?? right.sign;
+    const meaning = nativeSourceMeaning(right);
+    const semantic = "producing" in meaning ? undefined : meaning;
+    const rightEvents = "producing" in meaning ? meaning.events.length : meaning.cont.eventSelections?.length;
+    // selectedEventCoordination.owns requires a two-daughter Schedule
+    // Event. A constructed source retains only one-daughter instruction
+    // Events, so it cannot supply that predicate's positive witness.
+    if (leading && calendar && left.span.start < leading && right.span.start === leading) {
+      const u = semantic?.cont.utterance;
+      if (!u || u.pending || u.members.length !== calendar.members.length) return false;
+    }
+    if (pending && (leftLiteral && pending.has(leftLiteral) || rightLiteral && pending.has(rightLiteral))) return false;
+    // A complete Event must project the same signed coordination
+    // before its governor selects it. Two independent schedule
+    // complements cannot acquire an internal connector from outside.
+    const event = events?.get(right.span.start);
+    return !event || right.span.end < event.end || !transfer && !rightEvents ||
+      !!semantic && !!event.owns(semantic);
+  };
   return {
     preparedCalendar: prepared && calendar && deferred && !leading && !prefix && !calendar.extension &&
       !calendar.shared && !selected.some(m => m.conjunction || m.choice || m.cadence || m.indication || m.following)
@@ -2145,19 +2198,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       }, unique, (a, b) => combineLink(a, b));
     } : undefined,
     admits,
-    admitsDaughters: leading || pending || events ? (left: HpsgSign, right: HpsgSign) => {
-      if (leading && calendar && left.span.start < leading && right.span.start === leading) {
-        const u = right.synsem.cont.utterance;
-        if (!u || u.pending || u.members.length !== calendar.members.length) return false;
-      }
-      if (pending && (pending.has(left) || pending.has(right))) return false;
-      // A complete Event must project the same signed coordination
-      // before its governor selects it. Two independent schedule
-      // complements cannot acquire an internal connector from outside.
-      const event = events?.get(right.span.start);
-      return !event || right.span.end < event.end || !transfer && !right.synsem.cont.eventSelections?.length ||
-        !!event.owns(right.synsem);
-    } : undefined,
+    admitsDaughters: leading || pending || events ? Object.assign(admitsSelectedDaughters, { native: admitsSelectedDaughters }) : undefined,
+
     deferred: pending,
     // The final calendar position may take the terminal delimiter
     // either before or after the recipient shares its arguments.
