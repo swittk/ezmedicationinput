@@ -91,14 +91,10 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
     // Existing left cohorts receive the right delta before new left proofs
     // are added. Equal signatures consequently have equal current profiles.
     const delta = this.difference(state.right, state.emittedRight);
-    if (delta.root) {
-      const transform: NativeIncidenceTransform<A> = new Map();
-      for (const group of state.groups) {
-        this.stats.requestActivationReads += 2;
-        group.right = this.overlay(group.right, delta, group.bindings.get(state)!, transform);
-        this.stats.requestActivationWrites++;
-      }
-    }
+    // Existing support cohorts require one shared native right-growth
+    // authority. Do not expand one source delta over every left cohort.
+    if (delta.root && state.groups.size)
+      throw new TypeError("Original incidence right growth has no shared native ownership authority");
     state.emittedRight = state.right;
     this.stats.requestActivationWrites++;
     if (!state.pending.size) return;
