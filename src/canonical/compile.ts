@@ -747,8 +747,9 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.schedule = a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
     if (a.cycleDays) (result.schedule ??= {}).cycleDayConstraint = a.cycleDays;
   }
-  result.provisionalSchedule = a.provisionalSchedule
-    ? scheduleForAdministration(a, a.provisionalSchedule, base?.provisionalSchedule) : undefined;
+  if (a.provisionalSchedule)
+    result.provisionalSchedule = scheduleForAdministration(a, a.provisionalSchedule, base?.provisionalSchedule);
+  else delete result.provisionalSchedule;
   result.clinicalAdjuncts=base?.clinicalAdjuncts?Object.assign({},base.clinicalAdjuncts):{};
   result.clinicalAdjuncts.condition=a.predicate;
   result.clinicalAdjuncts.calendarDayCondition=a.calendarPredicate;
