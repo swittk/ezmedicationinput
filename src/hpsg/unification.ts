@@ -1,4 +1,4 @@
-import { InstructionOccurrenceIndex } from "./instruction-occurrences";
+import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
 import { EvidenceHistory, evidenceLength, evidenceAt, routeMembership, TimingEvidenceIndex } from "./evidence-history";
 import { weekdayListLabels } from "../instruction-action-locale-adapter";
@@ -699,6 +699,10 @@ function mergeInstructions(
   const leftLength = left?.length ?? 0;
   const rightLength = right?.length ?? 0;
   if (!leftLength && !rightLength) return undefined;
+  if (leftLength && rightLength && !consumed?.size) {
+    const joined = joinDisjointInstructionSources(left!, right!);
+    if (joined) return joined;
+  }
   const result: HpsgInstructionFeature[] = [];
   let occurrences: InstructionOccurrenceIndex | undefined;
   const objects = actions?.length ? new SelectedObjectTails(actions, first, second) : undefined;

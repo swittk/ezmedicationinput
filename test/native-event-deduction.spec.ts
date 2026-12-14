@@ -16,6 +16,7 @@ import { eventContext } from "./helpers/event-chart";
 import { lexInput } from "../src/lexer/lex";
 import { EVENT_CONSTITUENT_PHRASE_RULE as event, eventConstituentLexicalRule, lexicalEventComplement } from "../src/hpsg/event-constituents";
 import { lexicalSign, type HpsgSign, type HpsgMotherAcceptance } from "../src/hpsg/signature";
+import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 
 it("keeps current measure, nominal, rank and live approval on the same Event equation", () => {
   const context = eventContext(lexInput("30 minutes before breakfast"));
@@ -619,7 +620,9 @@ function independentEventInputs() {
     .find(sign => sign.synsem.cont.coordinationMarker?.coordination === "conjunction")!;
   const right = UNIFY_ADJACENT.combine(context, marker, following.value)!;
   expect(right?.type).toBe("head-marker-phrase");
-  const bound = eventConstituentPhraseRule(() => UNIFY_ADJACENT.restricted!);
+  const production = UNIFY_ADJACENT.restricted!;
+  const current = utteranceCurrentQuery(production, utterancePhraseRule(production).restricted!);
+  const bound = eventConstituentPhraseRule(() => current);
   const plan = compileDaughterPlan(bound, context);
   return { context, left: first.value, right, bound, plan, head: first.head, reference: first.reference };
 }
@@ -656,7 +659,11 @@ it("retains native Event admission and unknown source modes beside the proved gr
   const query = plan.currentQuery!, native = query.native(left)!, input = query.classify(native)!;
   expect(bound.combine(context, head, reference)).toBeDefined();
   expect(query.project(source, single, input, left.span.start, left.span.end)).toBeNull();
-  expect(query.compose(source, single, input, input, left.span.start, left.span.end, right.span.end)).toBeNull();
+  // Sharing the current relation can observe this source without certifying
+  // a constructed multi-Action Event exclusion.
+  const unchanged = query.compose(source, single, input, input, left.span.start, left.span.end, right.span.end)!;
+  expect(unchanged).toBeDefined();
+  expect(query.project(source, single, unchanged, left.span.start, left.span.end)).toBeNull();
   const active = source.compose(context, single, independentActionConstraint(right)!,
     left.span.start, left.span.end, right.span.end)!;
   expect(query.project(source, active, input, left.span.start, right.span.end)).toBeNull();

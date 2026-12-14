@@ -1,5 +1,6 @@
 import type { AdviceFrame, FhirCoding, TextRange } from "../types";
 import type { HpsgInstructionFeature } from "./signature";
+import { foldPhaseRow, phasePrefixes } from "./source-history";
 
 /** A positive lexical span is the sole disjointness witness when
  * either instruction has no selected frames. */
@@ -29,6 +30,39 @@ export function sameInstructionSourceOccurrence(
     frame.span.start === rightFrames[index].span.start &&
     frame.span.end === rightFrames[index].span.end
   );
+}
+
+// A positive frame span separates every occurrence/refinement predicate in
+// mergeInstructions. Preserve the actual row order and the full extent of
+// each row, including several nested or differently ordered frames.
+const orderedRowSpans = new WeakMap<object, TextRange | false>();
+
+function appendRowSpan(prior: TextRange | false | undefined, row: HpsgInstructionFeature): TextRange | false {
+  if (prior === false || !row.frames?.length) return false;
+  let start = Infinity, end = -Infinity;
+  for (const frame of row.frames) {
+    const span = frame.span;
+    if (!(span.start < span.end) || prior && span.start < prior.end) return false;
+    if (span.start < start) start = span.start;
+    if (span.end > end) end = span.end;
+  }
+  return { start: prior ? prior.start : start, end };
+}
+
+/** With no consumed rows, two disjoint framed sources have no duplicate,
+ * refinement or provisional Object-tail interaction. Fold immutable input
+ * rows once and transport the original records across their source boundary. */
+export function joinDisjointInstructionSources(
+  left: HpsgInstructionFeature[], right: HpsgInstructionFeature[]
+): HpsgInstructionFeature[] | undefined {
+  const first = foldPhaseRow(left, orderedRowSpans, appendRowSpan);
+  if (!first) return;
+  const second = foldPhaseRow(right, orderedRowSpans, appendRowSpan);
+  if (!second || first.end > second.start) return;
+  const rows = left.concat(right);
+  orderedRowSpans.set(rows, { start: first.start, end: second.end });
+  phasePrefixes.set(rows, left);
+  return rows;
 }
 
 interface InstructionOccurrence {

@@ -4187,7 +4187,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         (!rule.dominated || !!observe || rankedRules.has(rule));
     }
   });
-  const deduceRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, lexical = false) => {
+  interface ResolverIssuance {
+    readonly after: AgendaOrder | undefined;
+    serial: number;
+    readonly witnesses: WeakMap<HpsgSign, AgendaOrder>;
+  }
+  type Issuance = "lexical" | ResolverIssuance;
+  const deduceRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, issuance?: Issuance) => {
     if (!canCombine(rule, left, right)) return;
     const immutable = rule.immutableDaughters && !observe && !stagedRules.has(rule);
     const known = immutable && joins.get(rule)!.deduction(left, right);
@@ -4234,7 +4240,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         settleEarlier()) {
       if (retired?.has(left) || retired?.has(right)) return;
       const item = (rule.selectedDaughters ? selectedRules : daughterRetrievals).find(entry => entry.rule === rule)!;
-      return offer(item, left, right, lexical);
+      return offer(item, left, right, issuance);
     }
     if (owned >= 0) {
       // Commit the bound only after feature unification and admission.
@@ -4251,7 +4257,18 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // writes keep their original observation and can renew this grant.
       ownReads = reading;
       reading = undefined;
-      if (recordingOrder && !lexical) {
+      if (recordingOrder && typeof issuance === "object") {
+        const after = issuance.after;
+        const partner = issuance.witnesses.get(right) ?? orders.get(right)?.created;
+        if (!after || !partner)
+          throw new TypeError("Deferred resolver witness has no actual release or daughter event");
+        const created: AgendaOrder = { kind: "phrase", owner: after, phase: RELEASE_PHASE,
+          partner, rule: rulePositions.get(rule)!, serial: issuance.serial++ };
+        // A selected native witness can survive only in this local proof.
+        // Its rejected chart admission does not publish a live source slot.
+        issuance.witnesses.set(combined, created);
+        enqueue(combined, admission, created);
+      } else if (recordingOrder && issuance !== "lexical") {
         const owner = processing!, partner = owner === left ? right : left;
         enqueue(combined, admission, { kind: "phrase", owner: releasedAfter ?? orders.get(owner)!.created,
           phase: processingPhase, partner: orders.get(partner)!.created,
@@ -4263,10 +4280,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     processingSerial++;
     return combined;
   };
-  const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, lexical = false) => {
+  const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, issuance?: Issuance) => {
     const records = observedRules.get(rule);
     const record = records?.get(joins.get(rule)!.deduction(left, right));
-    return record ? record.run(() => deduceRule(rule, left, right, lexical)) : deduceRule(rule, left, right, lexical);
+    return record ? record.run(() => deduceRule(rule, left, right, issuance)) : deduceRule(rule, left, right, issuance);
   };
   // Immediate delivery reads only new partners. A renewal with no
   // such partner can only replace support for an outstanding demand.
@@ -4438,17 +4455,17 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (cursors.length) mergeDaughterPostings(cursors, current, currentSign, neighborsOnLeft, combineRule);
   };
 
-  function offer(item: Retrieval, left: HpsgSign, right: HpsgSign, lexical = false): HpsgSign | undefined {
+  function offer(item: Retrieval, left: HpsgSign, right: HpsgSign, issuance?: Issuance): HpsgSign | undefined {
     const rule = item.rule;
     if (!typeMatches(left.type, rule.left) || !typeMatches(right.type, rule.right) ||
         item.left && !item.left(left) || item.right && !item.right(right) || !indexFor(item).admits(left, right)) return;
-    return combineRule(rule, left, right, lexical);
+    return combineRule(rule, left, right, issuance);
   }
   if (!rankedStaging && lexicalClosure && (modifiers || lexicalClosure.pending?.(context))) {
     applyChartLexicalClosure(context, modifiers ?? [], lexicalClosure, daughterRetrievals, agenda, byStart, byEnd,
       indexFor, (item, left, right) => {
         lexicalSlot = undefined;
-        offer(item, left, right, true);
+        offer(item, left, right, "lexical");
         return lexicalSlot;
       }, slot => signs[slot], {
       entries: entries => entries && factorView(entries, 1),
@@ -4828,12 +4845,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         outside = undefined;
         paths = undefined;
         domains = undefined;
+        // This one batch follows the actual exhausted chart event. Private
+        // selected mothers retain that event even when no chart slot changes.
+        const issuance: ResolverIssuance = { after: lastOrder, serial: 0, witnesses: new WeakMap() };
         const complete = resolving(context, byStart, byEnd, (rule, left, right) => {
           // Duration grammars narrow the same construction's local keys.
           // Resolve with the declaration actually installed in this chart.
           const item = daughterRetrievals.find(candidate => candidate.rule === rule) ??
             daughterRetrievals.find(candidate => candidate.rule.id === rule.id && candidate.rule.combine === rule.combine);
-          return item && offer(item, left, right);
+          return item && offer(item, left, right, issuance);
         });
         resolving = undefined;
         if (complete === false) continue;

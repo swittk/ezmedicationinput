@@ -132,3 +132,63 @@ it.each(["missing", "unknown"] as const)("rejects an unresolved %s interface dis
   expect(produced).toHaveLength(0);
   expect(received).toHaveLength(0);
 });
+
+it.each([false, true])("does not open a query when its counterpart statically excludes the incidence (reverse %s)", reverse => {
+  const leaves = [native(0, 1, 1), native(1, 2, 2), native(2, 3, 4), native(3, 4, 8)];
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let index = 0; index < leaves.length; index++) {
+    const created = { kind: "lexical" as const, index };
+    orders.set(leaves[index], { created, first: created });
+  }
+  function source(offset: number): HpsgPhraseRule<object> {
+    return {
+      id: "test.excluded-source-" + offset, admission: "join",
+      daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+      daughterPorts: () => ({ left: sign => sign, right: sign => sign }),
+      restricted: {
+        nativeConstraintEdges: () => true,
+        daughterRoles: () => ({ left: 1, right: 1 }),
+        classify: (_context, sign) => sign.span.start >= offset && sign.span.end <= offset + 2
+          ? { key: "source-leaf" } : undefined,
+        compose: (_context, _left, _right, start, split, end) =>
+          start === offset && split === offset + 1 && end === offset + 2 ? { key: "source-pair" } : undefined,
+        project: () => undefined
+      },
+      combine: (_context, left, right) => native(left.span.start, right.span.end,
+        left.synsem.head.dose!.value! + right.synsem.head.dose!.value!)
+    };
+  }
+  const left = source(0), right = source(2), excluded = reverse ? left : right;
+  let nativeQueries = 0, pureQueries = 0, nativeReceivers = 0;
+  const receiver: HpsgPhraseRule<object> = {
+    id: "test.excluded-query-receiver", admission: "join",
+    daughterRelation: () => ({ left: () => 0, right: () => 0, admits: () => true }),
+    daughterPorts: () => ({ left: sign => sign, right: sign => sign }),
+    restricted: {
+      nativeConstraintEdges: () => true,
+      daughterRoles: () => ({ left: 1, right: 1 }),
+      constructedRoles: () => ({ left: 1, right: 1 }),
+      classify: () => undefined,
+      compose: () => ({ key: "receiver-root" }),
+      project: (_context, producer) => producer === excluded.restricted ? undefined : null
+    },
+    currentQuery: () => ({
+      operation: receiver,
+      native: () => { nativeQueries++; return {}; },
+      classify: () => ({ key: "current" }),
+      compose: () => { pureQueries++; return { key: "current" }; },
+      transfer: () => ({}),
+      project: () => ({ key: "foreign-pair" })
+    }),
+    combine(_context, a, b) {
+      nativeReceivers++;
+      return native(a.span.start, b.span.end, 0);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [left, right, receiver] },
+    new Set([left, right, receiver]), leaves, 4, () => 0, orders, true);
+  expect(forest.completeInterfaces).toBe(true);
+  expect(nativeReceivers).toBe(0);
+  expect(nativeQueries).toBe(0);
+  expect(pureQueries).toBe(0);
+});

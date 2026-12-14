@@ -1008,7 +1008,7 @@ function scopeDirectiveSynsem(
   const origDirectives = synsem.valence.instructionDirectives;
   let scopedDirectives: HpsgInstructionDirective[] | undefined;
   let scopedRows: HpsgSynsem["valence"]["instructions"];
-  if (!selected) scopedRows = origRows?.slice();
+  if (!selected) scopedRows = shareActions ? origRows : origRows?.slice();
   else if (origRows) {
     scopedRows = new Array(origRows.length);
     for (let i = 0; i < origRows.length; i++) {

@@ -3,7 +3,7 @@ import { containingRanges } from "./source-ranges";
 import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./daughter-relation";
 import { NativePortIndex, observedOwners, type NativeObservedPort, type NativePortClass } from "./native-relation-admission";
 import { canPlanNativeUnification } from "./native-unification-context";
-import type { IndependentActionConstraint } from "./guarded-directive-domains";
+import type { UtteranceCurrent, UtteranceCurrentConstraint } from "./utterance";
 import { closedCadenceNominalEnd, countFrequencyNominalAt, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
@@ -47,7 +47,7 @@ import {
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
 import {
   lexicalSign, type HpsgInstructionDirective, type HpsgDaughterJoin, type HpsgLexicalRule, type HpsgNativePhraseRule, type HpsgSign, type HpsgMotherAcceptance,
-  type HpsgActiveConstraint, type HpsgCurrentDaughterQuery, type HpsgSynsem, type HpsgClockDaughter, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
+  type HpsgCurrentDaughterQuery, type HpsgSynsem, type HpsgClockDaughter, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
 import { directArticleSite, registeredArticleSiteSynsem } from "./rules/site-rules";
@@ -3395,31 +3395,28 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
 };
 
 
-/** Bind the ordinary Event receiver to its actual native source descriptor.
- * The independent Action equation preserves nonempty arguments on every
- * member. Its constructed group has neither Event syntax nor a single
- * Action, and cannot satisfy the bare-Activity or bare-Site Event rules. */
-export function eventConstituentPhraseRule(independent: () => object): HpsgNativePhraseRule<HpsgClauseContext> {
+/** Bind the ordinary Event receiver to the existing current relation.
+ * A certified independent group has no eligible Event supply. The proved
+ * pending-member stage has no selected output synsem at all. Other current
+ * producing stages stay unknown until their native equations are represented. */
+export function eventConstituentPhraseRule(
+  current: () => HpsgCurrentDaughterQuery<UtteranceCurrent>
+): HpsgNativePhraseRule<HpsgClauseContext> {
   return {
     ...EVENT_CONSTITUENT_PHRASE_RULE,
-    currentQuery(): HpsgCurrentDaughterQuery<HpsgActiveConstraint> {
-      const source = independent();
-      const native = { key: "event-native-unobserved" };
-      const excluded = { key: "event-independent-group-excluded" };
-      function compose(producer: object, active: HpsgActiveConstraint) {
-        const state = active as IndependentActionConstraint;
-        return producer === source && state.kind === "independent-actions" && state.members >= 2 ? excluded : null;
-      }
+    currentQuery(): HpsgCurrentDaughterQuery<UtteranceCurrent> {
+      const query = current();
       return {
+        ...query,
         operation: deduceEvent,
-        native: () => native,
-        classify: current => current,
-        compose,
-        transfer: compose,
-        project(producer, active, query) {
-          // An untouched native leaf is still read by the original Event
-          // relation. Only the certified producing edge proves exclusion.
-          return query.key === excluded.key && compose(producer, active) ? undefined : null;
+        project(producer, active, input, start, end) {
+          const state = input as UtteranceCurrentConstraint;
+          if (state.stage !== "independent-source" && state.stage !== "pending-member") return null;
+          // The existing relation checks the original producer, exact source
+          // interface, and actual current stage. Its positive source proof is
+          // an exclusion for this receiving Event equation, not for another
+          // producer or an arbitrary pending native constituent.
+          return query.project(producer, active, input, start, end) ? undefined : null;
         }
       };
     }

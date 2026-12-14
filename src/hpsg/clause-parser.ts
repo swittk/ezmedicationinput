@@ -124,10 +124,12 @@ import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, Advi
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
   closedCourseDurationAt, terminalDelimiter, compoundRecipientOrigin, selectedRecipientFollower,
-  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, isConstructedUtterance
+  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance
 } from "./utterance";
 
-const EVENT_CONSTITUENT_PHRASE_RULE = eventConstituentPhraseRule(() => UNIFY_ADJACENT.restricted!);
+const EVENT_CONSTITUENT_PHRASE_RULE = eventConstituentPhraseRule(
+  () => utteranceCurrentQuery(UNIFY_ADJACENT.restricted!, UTTERANCE_RULE.restricted!)
+);
 
 /** A registered, negative, governed or longer object cannot be a split
  * reading of a distribution marker. Independent temporal adjuncts follow it. */

@@ -1284,7 +1284,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         receiver: rule.id, start: node.start, end: node.end };
     }
     function receiverState(node: ConstraintNode): HpsgActiveConstraint | undefined | null {
-      if (!node.producer || node.producer === producer) return node.active;
+      if (!node.producer) return node.active;
+      if (node.producer === producer) {
+        if (isNativeNode(node)) return node.active;
+        // MUST_REMOVE_BEFORE_033_MERGE: Structural/Semantic must replace this
+        // own constructed-source bypass with a sufficient declared current I
+        // or the exact original-arm current obligation (49040/49049/49084).
+        return node.active;
+      }
       const known = receiverStates.get(node);
       if (known !== undefined) return known === false ? undefined : known;
       const active = transition.project
@@ -1556,7 +1563,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // still needs the same check once its real daughter is known.
       const nativeLeft = singleNative(left), nativeRight = singleNative(right);
       if (nativeLeft && nativeRight && !delivery.admits(nativeLeft, nativeRight)) return;
-      if (receivingQuery && (receiverState(left) === null || receiverState(right) === null)) {
+      const leftActive = receiverState(left), rightActive = receiverState(right);
+      if (leftActive === undefined || rightActive === undefined) return;
+      if (receivingQuery && (leftActive === null || rightActive === null)) {
         // The complete and fragment obligations have different scope guards.
         // Retain only a cursor through new query I, never concrete D products.
         const pairs = partial ? fragmentReceiverPairs : completeReceiverPairs;
@@ -1579,7 +1588,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             composeReceiverPair(left, right, partial, leftRows[i], rightRows[j]);
         return;
       }
-      composeReceiverPair(left, right, partial, { active: receiverState(left) }, { active: receiverState(right) });
+      composeReceiverPair(left, right, partial, { active: leftActive }, { active: rightActive });
     };
     function composeReceiverPair(left: ConstraintNode, right: ConstraintNode, partial: boolean,
       leftRow: ReceiverProjection, rightRow: ReceiverProjection) {
