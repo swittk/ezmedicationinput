@@ -33,7 +33,7 @@ import { frameActionDefinition, realizeSelectedInstructionAction } from "../inst
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
-import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, type PendingActivity } from "./rule-context";
+import { activityEventNominalAt, clinicalDurationAt, recordProcedureDependency, type HpsgClauseContext, type PendingActivity } from "./rule-context";
 import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentsAt, actionArgumentSpan, coveringFrames, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
@@ -1445,13 +1445,19 @@ function clockListArgument(argument: AdviceArgument, components: NonNullable<Adv
  * Only a selected disjunctive linker followed by another bare lexical Clock
  * extends that argument. Neither daughter is a regimen branch. */
 function eventMarker(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
-  kind: "article" | "calendar"): HpsgSign | undefined {
+  kind: "article" | "calendar", observe?: HpsgMotherAcceptance["observeLive"]): HpsgSign | undefined {
   const type = "head-marker-phrase", tokens = left.tokens.concat(right.tokens);
   let synsem: HpsgSynsem, dependent = false;
   if (kind === "article") {
     const registered = registeredArticleSiteSynsem(context, tokens);
     const nominalSite = registered?.valence.site ?? right.synsem.valence.site!;
-    dependent = !registered && !!context.clinicalCache.leftDependentFragments?.has(right);
+    if (!registered) {
+      const cache = context.clinicalCache;
+      observe?.(() => cache.leftDependentFragments, cache, "leftDependentFragments");
+      const fragments = cache.leftDependentFragments;
+      if (fragments) observe?.(() => fragments.has(right), fragments, right);
+      dependent = fragments?.has(right) === true;
+    }
     synsem = { ...right.synsem,
       ...(registered ? { head: { ...right.synsem.head, route: registered.head.route } } : {}),
       valence: { ...right.synsem.valence, site: { ...nominalSite,
@@ -1494,7 +1500,7 @@ function eventMarker(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
     construction: { kind: "head-marker", operation: "unify", headSide: "right",
       leftType: left.type, rightType: right.type },
     consumedTokenIndices, get evidence() { return history.read(); }, score: left.score + right.score + 1 });
-  if (dependent) context.clinicalCache.leftDependentFragments!.add(mother);
+  if (dependent) recordProcedureDependency(context, "leftDependentFragments", mother);
   return mother;
 }
 
@@ -2561,8 +2567,12 @@ function combineEventTail(
 
 /** The lexical candidate by itself is insufficient. Verify that its
  * exact local Action has an admitted Event under the selected relation. */
-export function admittedActivity(step: PendingActivity): boolean {
-  for (const { sign } of step.boundary) {
+export function admittedActivity(step: PendingActivity, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+  const boundary = step.boundary;
+  observe?.(() => boundary.length, boundary, "length");
+  for (const entry of boundary) {
+    observe?.(() => entry.sign, entry, "sign");
+    const sign = entry.sign;
     if (sign?.type !== "event-complement-phrase" || sign.span.end !== step.candidate.span.end) continue;
     const selected = sign.synsem.cont.eventSelections;
     if (selected?.length !== 1 || selected[0].daughters.length !== 1) continue;
@@ -2578,16 +2588,17 @@ export function admittedActivity(step: PendingActivity): boolean {
  * relation, source and coding. A different adjunct is a different reading. */
 function activityOwnsOpaqueNominal(context: HpsgClauseContext, head: HpsgSign,
   right: HpsgSign, nominal: HpsgEventNominal, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
-  observe?.(() => context.clinicalCache.activityComplements?.get(head));
-  let selected = context.clinicalCache.activityComplements?.get(head);
+  const cache = context.clinicalCache;
+  observe?.(() => cache.activityComplements, cache, "activityComplements");
+  const complements = cache.activityComplements;
+  if (complements) observe?.(() => complements.get(head), complements, head);
+  let selected = complements?.get(head);
   if (!selected) {
-    observe?.(() => context.clinicalCache.pendingActivities?.get(head));
-    const pending = context.clinicalCache.pendingActivities?.get(head);
-    if (!pending) return false;
-    // A chart replacement retires the old entry and appends its new
-    // witness to the same row before another request can run.
-    observe?.(() => pending.boundary.length);
-    if (!admittedActivity(pending)) return false;
+    observe?.(() => cache.pendingActivities, cache, "pendingActivities");
+    const activities = cache.pendingActivities;
+    if (activities) observe?.(() => activities.get(head), activities, head);
+    const pending = activities?.get(head);
+    if (!pending || !admittedActivity(pending, observe)) return false;
     selected = pending.candidate;
   }
   if (!selected || selected.span.start !== nominal.start || selected.span.end !== nominal.end ||
@@ -3389,7 +3400,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
         r.nominal.adjuncts?.length && activityOwnsOpaqueNominal(context, left, right, r.nominal, acceptMother?.observeLive)) return;
     const fact = eventPlan(context).deduce(left, right);
     if (!fact) return;
-    return typeof fact === "string" ? eventMarker(context, left, right, fact)
+    return typeof fact === "string" ? eventMarker(context, left, right, fact, acceptMother?.observeLive)
       : realizeEvent(context, left, right, fact, acceptMother);
   }
 };

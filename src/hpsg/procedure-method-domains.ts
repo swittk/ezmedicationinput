@@ -1,0 +1,170 @@
+import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
+import { hasRegisteredInstructionActionSourcePreference, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
+import { realizeSelectedInstructionAction } from "../instruction-graph";
+import { hasRegisteredMedicationLocaleDetector } from "../locale-detection";
+import { NativePortIndex, type NativePortClass } from "./native-relation-admission";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation } from "../types";
+import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
+import { selectedActionOrigin, selectedActionOwnsMethod, intrinsicActionDirective } from "./action-binding";
+import { ownedClinicalSourceRanges, sourceLength } from "./chart";
+import { instructionOccurrenceSpan } from "./instruction-occurrences";
+import type { HpsgClauseContext } from "./rule-context";
+import type { HpsgActiveConstraint, HpsgSign } from "./signature";
+
+export interface ProcedureMethodConstraint extends HpsgActiveConstraint {
+  readonly kind: "procedure-method";
+  readonly members: 1;
+  readonly rows: 0;
+  readonly features: 3;
+  readonly owned: number;
+  readonly argumentValue: NativePortClass;
+  readonly argumentStart: number;
+  readonly argumentEnd: number;
+  readonly actionEnd: number;
+  readonly methodVerb: string;
+  readonly nonfinite: boolean;
+  readonly cleansing: boolean;
+}
+export interface ProcedureMaterialConstraint extends HpsgActiveConstraint {
+  readonly kind: "procedure-material";
+  readonly members: 0;
+  readonly rows: 1;
+  readonly features: 2;
+  readonly owned: number;
+  readonly argumentValue: NativePortClass;
+  readonly argumentStart: number;
+  readonly argumentEnd: number;
+  readonly sourceEnd: number;
+}
+export interface ProcedureAtomConstraint extends HpsgActiveConstraint {
+  readonly kind: "procedure-atom";
+  readonly members: 1;
+  readonly rows: 1;
+  readonly features: 4;
+  readonly owned: number;
+  readonly methodVerb: string;
+  readonly nonfinite: boolean;
+  readonly cleansing: boolean;
+}
+export type ProcedureMethodInputConstraint = ProcedureMethodConstraint | ProcedureMaterialConstraint;
+
+const argumentValues = new WeakMap<HpsgClauseContext, NativePortIndex>();
+function argumentValue(context: HpsgClauseContext, argument: object): NativePortClass {
+  let index = argumentValues.get(context);
+  if (!index) argumentValues.set(context, index = new NativePortIndex());
+  return index.intern([{ kind: "value", value: argument }]);
+}
+function only(value: object, fields: readonly string[]): boolean {
+  for (const key of Object.keys(value))
+    if ((value as Record<string, unknown>)[key] !== undefined && fields.indexOf(key) < 0) return false;
+  return true;
+}
+function completeSupport(sign: HpsgSign): boolean {
+  if (sign.fs.type !== sign.type || !sign.fs.features.SYNSEM || !sign.tokens.length ||
+      sign.synsem.cont.clauseKind !== "administration" ||
+      sign.synsem.nonlocal && !only(sign.synsem.nonlocal, []) || sign.warnings?.length ||
+      sign.selectedScheduleDaughters?.length || sign.ownedScheduleDaughterStart !== undefined ||
+      sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.siteTokenIndices?.length ||
+      sign.tokens.length !== sign.span.end - sign.span.start ||
+      sign.consumedTokenIndices.length !== sign.tokens.length) return false;
+  for (let i = 0; i < sign.tokens.length; i++)
+    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.span.start + i) return false;
+  return true;
+}
+
+/** A lexical Method already nominates its actual Action and material argument,
+ * but its token support has not consumed that argument. Keep that obligation. */
+export function procedureMethodConstraint(context: HpsgClauseContext, sign: HpsgSign): ProcedureMethodConstraint | undefined {
+  const { head, valence: v, cont: c } = sign.synsem, method = head.method;
+  if (sign.type !== "method-sign" || !completeSupport(sign) || !only(head, ["method"]) ||
+      !only(v, ["instructionActions", "instructionDirectives"]) || !only(c, ["clauseKind"]) ||
+      !method || method.headClass !== "procedure" || !method.procedureHead || method.doseReference ||
+      !method.sourceRange || method.sourceRanges?.length || v.instructionActions?.length !== 1 ||
+      v.instructionDirectives?.length !== 1) return;
+  const action = v.instructionActions[0], directive = v.instructionDirectives[0];
+  const low = sign.tokens[0].sourceStart, high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  const origin = selectedActionOrigin(action);
+  if (action.force !== AdviceForce.Sequence || action.polarity || action.modality || action.args.length !== 1 ||
+      action.relation !== AdviceRelation.With || !intrinsicActionDirective(action) ||
+      intrinsicActionDirective(action)?.terminalMethodManner || action.predicate.lemma === "take" ||
+      action.predicate.realizer !== "site-relation" || !action.sourceText ||
+      method.sourceRange.start !== low || method.sourceRange.end !== high ||
+      action.span.start !== low || action.span.end <= high ||
+      origin.span.start < action.span.start || origin.span.end > action.span.end ||
+      !selectedActionOwnsMethod(action, method) || directive.frame !== action ||
+      !only(directive, ["frame", "head", "activityForm"]) ||
+      directive.head.start !== low || directive.head.end !== high ||
+      hasOpenInstructionDirective(sign.synsem) || hasDirectiveGovernor(v.instructionActions)) return;
+  const argument = action.args[0];
+  if ((argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
+      argument.relation !== AdviceRelation.With || argument.quantity || argument.relationAlternatives?.length || !argument.span ||
+      argument.span.start < high || argument.span.start >= argument.span.end || argument.span.end !== action.span.end) return;
+  const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
+  if (owned !== sourceLength([method.sourceRange], sign.tokens)) return;
+  // These callbacks can observe the complete Action or its authored source.
+  // Their supplied states stay open before requesting any extra realization.
+  if (hasRegisteredAdviceWording("en") || hasRegisteredInstructionActionWording("en", false) ||
+      hasRegisteredInstructionActionSourcePreference("en") || hasRegisteredMedicationLocaleDetector()) return;
+  // Original provisional-row completion uses this selected-action realizer.
+  // Stock English has no authored-source preference; for this positive
+  // site-relation shape it reads the same predicate and argument values on
+  // the owner and local view, independently of their sourceText and span.
+  // Different wording therefore excludes promotion to a whole-Action row
+  // and its different coding-row partition, even for a licensed nominal.
+  const rendered = realizeSelectedInstructionAction(action, "en");
+  if (!rendered || rendered.toLowerCase() === action.sourceText.toLowerCase()) return;
+  const value = argumentValue(context, argument);
+  const nonfinite = directive.activityForm === "nonfinite", cleansing = action.predicate.semanticClass === "cleanse";
+  const key = ["procedure-method", method.verb, Number(nonfinite), Number(cleansing), owned, action.span.end, argument.span.start, argument.span.end, value.id].join("|");
+  return { kind: "procedure-method", members: 1, rows: 0, features: 3, owned, argumentValue: value, argumentStart: argument.span.start, argumentEnd: argument.span.end,
+    actionEnd: action.span.end, methodVerb: method.verb, nonfinite, cleansing, key, countFreeKey: key };
+}
+
+export function procedureMaterialConstraint(context: HpsgClauseContext, sign: HpsgSign): ProcedureMaterialConstraint | undefined {
+  const { head, valence: v, cont: c } = sign.synsem;
+  if (sign.type !== "event-complement-phrase" || !completeSupport(sign) || !only(head, []) ||
+      !only(v, ["instructions"]) || !only(c, ["clauseKind", "eventSyntax", "eventSelections"]) ||
+      v.instructions?.length !== 1 || c.eventSelections?.length !== 1 || c.eventSyntax?.kind !== "phrase") return;
+  const event = c.eventSelections[0], row = v.instructions[0];
+  const low = sign.tokens[0].sourceStart, high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (event.kind !== "complement" || event.owner || event.representation !== "instruction" ||
+      c.eventSyntax.selection !== event || event.instruction !== row || event.daughters.length !== 1 ||
+      event.arguments?.length !== 1 || event.start !== sign.span.start || event.end !== sign.span.end ||
+      event.source.start !== low || event.source.end !== high ||
+      !only(event, ["kind", "start", "end", "daughters", "source", "sourceText", "representation", "arguments", "instruction"]) ||
+      row.attachment !== "administration" || row.coding || row.i18n || row.frames?.length !== 1) return;
+  const daughter = event.daughters[0], nominal = daughter.nominal, argument = event.arguments[0], local = row.frames[0];
+  if (daughter.relation !== AdviceRelation.With || daughter.quantity || daughter.timing ||
+      nominal.action || nominal.actionSynsem || nominal.administrationRange || !nominal.argument ||
+      (argument.role !== AdviceArgumentRole.Substance && argument.role !== AdviceArgumentRole.Material) ||
+      argument.relation !== AdviceRelation.With || argument.quantity || argument.relationAlternatives?.length || !argument.span ||
+      argument.span.start < low || argument.span.start >= argument.span.end || argument.span.end !== high ||
+      local.force !== AdviceForce.Instruction || intrinsicActionDirective(local) ||
+      local.authoredOccurrenceId !== undefined || local.predicate.lemma !== "take" ||
+      local.predicate.semanticClass !== "administration" ||
+      local.span.start !== low || local.span.end !== high || local.args.length !== 1) return;
+  const span = instructionOccurrenceSpan(row);
+  if (!span || span.start !== low || span.end !== high) return;
+  const value = argumentValue(context, argument);
+  const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
+  if (owned !== sourceLength([event.source], sign.tokens)) return;
+  const key = ["procedure-material", owned, high, argument.span.start, argument.span.end, value.id].join("|");
+  return { kind: "procedure-material", members: 0, rows: 1, features: 2, owned, argumentValue: value, argumentStart: argument.span.start, argumentEnd: argument.span.end,
+    sourceEnd: high, key, countFreeKey: key };
+}
+
+export function procedureMethodInputConstraint(context: HpsgClauseContext, sign: HpsgSign):
+  ProcedureMethodInputConstraint | undefined {
+  return procedureMethodConstraint(context, sign) ?? procedureMaterialConstraint(context, sign);
+}
+
+export function composeProcedureMethodConstraint(left: HpsgActiveConstraint, right: HpsgActiveConstraint):
+  ProcedureAtomConstraint | undefined {
+  const a = left as ProcedureMethodInputConstraint, b = right as ProcedureMethodInputConstraint;
+  if (a.kind !== "procedure-method" || b.kind !== "procedure-material" ||
+      a.argumentValue !== b.argumentValue || a.argumentStart !== b.argumentStart || a.argumentEnd !== b.argumentEnd || a.actionEnd !== b.sourceEnd) return;
+  const owned = a.owned + b.owned;
+  const key = ["procedure-atom", a.methodVerb, Number(a.nonfinite), Number(a.cleansing), owned].join("|");
+  return { kind: "procedure-atom", members: 1, rows: 1, features: 4, owned,
+    methodVerb: a.methodVerb, nonfinite: a.nonfinite, cleansing: a.cleansing, key, countFreeKey: key };
+}

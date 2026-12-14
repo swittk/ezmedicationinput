@@ -1,6 +1,7 @@
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { JoinedCoverage, SourceCursor } from "./source-history";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
+import type { NativeUnificationSource } from "./unification";
 import { isCadenceArgument, isRepeatTime } from "./cadence-argument";
 import { isDirectElapsedRepeat, isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
@@ -18,7 +19,7 @@ import type {
  * fixed administration endpoint can satisfy this equation. */
 export function measuredSequenceRelation(): HpsgDaughterRelation {
   const enum Role { Amount, MarkedAmount }
-  function project(sign: HpsgSign, before: boolean) {
+  function project(sign: HpsgConditionInput, before: boolean) {
     const { head, valence, cont } = sign.synsem;
     const ranges = valence.temporal?.doseRanges, dose = head.dose;
     if (!dose || !ranges?.length || dose.actionBinding || head.method?.doseReference ||
@@ -30,7 +31,8 @@ export function measuredSequenceRelation(): HpsgDaughterRelation {
     const markers = cont.instructionRelationMarkers;
     const marker = markers?.[0];
     if (marker && (markers!.length !== 1 || marker.implicit || marker.kind !== AdviceRelation.Then)) return;
-    const start = sign.tokens[0]?.sourceStart, end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+    const start = conditionInputToken(sign.tokens, 0)?.sourceStart;
+    const end = conditionInputToken(sign.tokens, sign.tokens.length - 1)?.sourceEnd;
     if (start === undefined || end === undefined ||
         marker && (marker.sourceRange.start < start || marker.sourceRange.end > end)) return;
     for (const range of ranges) if (range.start < start || range.end > end) return;
@@ -47,8 +49,13 @@ export function measuredSequenceRelation(): HpsgDaughterRelation {
   return {
     left: sign => project(sign, true),
     right: sign => project(sign, false),
-    // A constructed Action source has no administration Dose endpoint.
-    sourceTerm: () => undefined,
+    sourceTerm(payload, before) {
+      const source = payload as NativeUnificationSource;
+      const input = source.nativeSign ?? ("conditionInput" in source ? source.conditionInput : undefined);
+      // Retained sources without this input carry selected Actions,
+      // which the original projection excludes.
+      return input ? project(input, before) : undefined;
+    },
     keys(role, _, emit) { if (role === Role.Amount) emit(role); },
     admits: (a, b) => a === Role.Amount && b === Role.Amount
   };

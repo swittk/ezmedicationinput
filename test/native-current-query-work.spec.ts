@@ -5,6 +5,8 @@ import { independentActionConstraint } from "../src/hpsg/guarded-directive-domai
 import { constraintForest, type ConstraintPairAdmission } from "../src/hpsg/constraint-forest";
 import type { SignAgendaOrder } from "../src/hpsg/agenda-order";
 import type { HpsgPhraseRule, HpsgSign } from "../src/hpsg/signature";
+import type { NativeUnificationSource } from "../src/hpsg/unification";
+import { nativeSourceMeaning } from "../src/hpsg/source-history";
 
 function required<T>(value: T | null | undefined, name: string): T {
   if (value === null || value === undefined) throw new TypeError("Missing actual " + name);
@@ -73,8 +75,16 @@ it("excludes the actual Utterance scalar pending incidence before native executi
   }
   const rules = [UNIFY_ADJACENT, utterance];
   const attempts: { rule: HpsgPhraseRule<typeof f.context>; left: HpsgSign; right: HpsgSign }[] = [];
+  const nativeAttempts: { rule: HpsgPhraseRule<typeof f.context>;
+    left: NativeUnificationSource; right: NativeUnificationSource }[] = [];
   const observePair: ConstraintPairAdmission<typeof f.context> = (rule, left, right) => {
     attempts.push({ rule, left, right });
+    return true;
+  };
+  // This callback only records attempted Work. Native payload execution has
+  // the same observer, without forcing its actual sources into Signs.
+  observePair.native = (rule, left, right) => {
+    nativeAttempts.push({ rule, left, right });
     return true;
   };
   const forest = constraintForest(f.context, { lexicalRules: [], phraseRules: rules },
@@ -94,11 +104,19 @@ it("excludes the actual Utterance scalar pending incidence before native executi
     attempt.right.span.start === marker.span.start && attempt.right.span.end === f.tokens.length &&
     Boolean(attempt.right.synsem.cont.utterance?.pending));
   expect(p83Attempts()).toHaveLength(0);
+  expect(nativeAttempts.filter(attempt => {
+    const meaning = nativeSourceMeaning(attempt.right);
+    return attempt.rule === utterance &&
+      attempt.left.span.start === amount.span.start && attempt.left.span.end === amount.span.end &&
+      attempt.right.span.start === marker.span.start && attempt.right.span.end === f.tokens.length &&
+      "valence" in meaning && Boolean(meaning.cont.utterance?.pending);
+  })).toHaveLength(0);
 
   // The same original forest still supports its legitimate source and
   // pending fragments when a separate unrestricted diagnostic consumer asks.
   // That raw request does not inherit this receiving scope's work assertion.
   forest.all();
+  expect(nativeAttempts.length).toBeGreaterThan(0);
   const output = forest.output;
   const sources = output.filter(sign => sign.span.start === left.span.start &&
     sign.span.end === f.tokens.length && sign.type === "coordination-phrase" &&

@@ -132,10 +132,9 @@ it.each([2, 4, 8])("uses the same prefix graph for an unranked single producer w
   expect(forest.completeInterfaces).toBe(true);
 });
 
-it.each([false, true])("keeps absent native roles conservative beside a bounded receiver (constructed bound %s)", bounded => {
+it.each([false, true])("keeps declared native roles complete beside a bounded receiver (constructed bound %s)", bounded => {
   const calls: string[] = [], native = [0, 1, 2, 3].map(sign);
   const source = sequence(0, calls, bounded, false);
-  delete source.restricted!.daughterRoles;
   const forest = build(native, [source, emptyReceiver()]);
   expect(forest.completeInterfaces).toBe(true);
   expect(forest.stats.nodes).toBe(bounded ? 3 : 6);
@@ -143,6 +142,9 @@ it.each([false, true])("keeps absent native roles conservative beside a bounded 
   expect(calls).toContain("0/2/3");
   expect(calls).toContain("0/3/4");
   forest.selectComplete(() => {}, () => false);
+  // Request the original fragment goals before the stopping certificate.
+  forest.prepareBoundary(1, false);
+  forest.prepareBoundary(2, false);
   forest.selectFragments(() => true);
   expect(forest.stats.nodes).toBe(6);
   expect(calls).toContain("1/2/3");
@@ -150,8 +152,19 @@ it.each([false, true])("keeps absent native roles conservative beside a bounded 
   expect(calls).toContain("1/3/4");
   expect(new Set(calls).size).toBe(calls.length);
   const once = calls.slice();
+  forest.prepareBoundary(1, false);
+  forest.prepareBoundary(2, false);
   forest.selectFragments(() => true);
   expect(calls).toEqual(once);
+});
+
+it.each([false, true])("rejects undeclared native roles beside a bounded receiver (constructed bound %s)", bounded => {
+  const calls: string[] = [], native = [0, 1, 2, 3].map(sign);
+  const source = sequence(0, calls, bounded, false);
+  delete source.restricted!.daughterRoles;
+  expect(() => build(native, [source, emptyReceiver()])).toThrow(
+    /Missing native receiving-role interface from test\.source-sequence to test\.source-sequence at 0:1/);
+  expect(calls).toEqual([]);
 });
 
 
@@ -275,13 +288,12 @@ it("keeps disconnected native source regions closed until their own boundary req
   expect(new Set(calls).size).toBe(calls.length);
 });
 
-it.each([false, true])("keeps optional native roles conservative in a local boundary request (bound %s)", bounded => {
+it.each([false, true])("keeps declared native roles complete in a local boundary request (bound %s)", bounded => {
   const calls: string[] = [], made: HpsgSign[] = [], native = Array.from({ length: 8 }, (_, i) => sign(i));
   const source = executableBoundarySource(1, calls, made, bounded);
   const classify = source.restricted!.classify;
   source.restricted!.classify = (context, value, identity, features, shared) =>
     value.span.start === 4 ? undefined : classify(context, value, identity, features, shared);
-  delete source.restricted!.daughterRoles;
   const forest = build(native, [source, emptyReceiver()]);
   const nodes = Array.from(forest.prepareBoundary(1, false));
   expect(nodes.map(node => [node.start, node.end])).toEqual([[1, 2], [1, 3], [1, 4]]);
@@ -289,6 +301,21 @@ it.each([false, true])("keeps optional native roles conservative in a local boun
   expect(calls).toContain("1/3/4");
   expect(calls.every(call => Number(call.split("/")[0]) >= 1 && Number(call.split("/")[2]) <= 4)).toBe(true);
   expect(forest.completeInterfaces).toBe(true);
+  expect(made).toEqual([]);
+});
+
+it.each([false, true])("rejects undeclared native roles in a local boundary request (bound %s)", bounded => {
+  const calls: string[] = [], made: HpsgSign[] = [], native = Array.from({ length: 8 }, (_, i) => sign(i));
+  const source = executableBoundarySource(1, calls, made, bounded);
+  const classify = source.restricted!.classify;
+  source.restricted!.classify = (context, value, identity, features, shared) =>
+    value.span.start === 4 ? undefined : classify(context, value, identity, features, shared);
+  delete source.restricted!.daughterRoles;
+  expect(() => {
+    const forest = build(native, [source, emptyReceiver()]);
+    forest.prepareBoundary(1, false);
+  }).toThrow(/Missing native receiving-role interface from test\.source-sequence to test\.source-sequence at 1:2/);
+  expect(calls).toEqual([]);
   expect(made).toEqual([]);
 });
 
@@ -383,6 +410,7 @@ it("extends an already prepared ordinary boundary with a new active original sou
   const forest = constraintForest(context, grammar, rules, native, 4, compare, orders, true);
   const cut = forest.prepareBoundary(1, false), before = Array.from(cut);
   const root = before.find(node => node.end === 4)!, edge = root.edges[0], oldLeaf = before[0];
+  const originalChoices = oldLeaf.nativeChoices;
   const first: HpsgSign[] = [];
   const reader = forest.requestSources([{ node: root }], value => first.push(value));
   while (reader.take()) { /* original partial source */ }
@@ -393,15 +421,20 @@ it("extends an already prepared ordinary boundary with a new active original sou
   added.fs = signFeatureStructure(added.type, added.synsem);
   const birth = { kind: "lexical" as const, index: native.length };
   orders.set(added, { created: birth, first: birth });
-  const input = native.concat(added);
-  expect(forest.reopen(context, grammar, rules, input, 4, compare, orders, true)).toBe(true);
+  const slot = native.length;
+  native.push(added);
+  forest.nativeChanged(undefined, added, slot);
+  expect(forest.reopen(context, grammar, rules, native, 4, compare, orders, true)).toBe(true);
   const bodies = made.length;
   const after = Array.from(forest.prepareBoundary(1, false));
   expect(after.find(node => node.end === 4)).toBe(root);
   expect(root.edges[0]).toBe(edge);
   expect(after[0]).toBe(oldLeaf);
   expect(oldLeaf.nativeChoices![0]).toBe(native[1]);
-  expect(Object.isFrozen(oldLeaf.nativeChoices)).toBe(true);
+  // The original native cell owns its appendable index; an observed cut
+  // retains its prefix rather than freezing that live source array.
+  expect(oldLeaf.nativeChoices).toBe(originalChoices);
+  expect(oldLeaf.nativeChoices).toEqual([native[1]]);
   expect(after).toHaveLength(before.length + 1);
   expect(after[after.length - 1].nativeChoices![0]).toBe(added);
   expect(Array.from(cut)).toEqual(before);
@@ -438,7 +471,10 @@ it.each([false, true])("wakes a retained local boundary from a native bridge wit
   expect(calls).toEqual([]);
   const bridge = sign(2), event = { kind: "lexical" as const, index: native.length };
   orders.set(bridge, { created: event, first: event });
-  expect(forest.reopen(context, grammar, rules, native.concat(bridge), 5, compare, orders, true)).toBe(true);
+  const slot = native.length;
+  native.push(bridge);
+  forest.nativeChanged(undefined, bridge, slot);
+  expect(forest.reopen(context, grammar, rules, native, 5, compare, orders, true)).toBe(true);
   // The head is retained: no second preparation may be needed to wake it.
   expect(calls).toEqual(neighborsOnLeft ? ["2/3/4", "1/2/4"] : ["1/2/3", "1/3/4"]);
   expect(forest.stats.nodes).toBe(2);
@@ -488,7 +524,10 @@ it("advances a retained local child goal when native endpoints were already reac
   expect(calls).toEqual(["2/3/4", "2/4/5"]);
   const event = { kind: "lexical" as const, index: native.length };
   orders.set(added, { created: event, first: event });
-  expect(forest.reopen(context, grammar, rules, native.concat(added), 5, compare, orders, true)).toBe(true);
+  const slot = native.length;
+  native.push(added);
+  forest.nativeChanged(undefined, added, slot);
+  expect(forest.reopen(context, grammar, rules, native, 5, compare, orders, true)).toBe(true);
   expect(calls).toEqual(["2/3/4", "2/4/5", "3/4/5"]);
   expect(root.edges).toHaveLength(2);
   expect(root.edges[0]).toBe(original);
@@ -546,7 +585,10 @@ it.each([false, true])("wakes compact retained extents from a native bridge befo
   expect(original).toHaveLength(1);
   const bridge = sign(2), event = { kind: "lexical" as const, index: native.length };
   orders.set(bridge, { created: event, first: event });
-  expect(forest.reopen(context, grammar, rules, native.concat(bridge), 5, compare, orders, true)).toBe(true);
+  const slot = native.length;
+  native.push(bridge);
+  forest.nativeChanged(undefined, bridge, slot);
+  expect(forest.reopen(context, grammar, rules, native, 5, compare, orders, true)).toBe(true);
   expect(calls).toContain(neighborsOnLeft ? "1/2/4" : "1/3/4");
   expect(forest.stats.nodes).toBe(3);
   expect(forest.stats.boundaryNativeVisits).toBe(2);
@@ -582,12 +624,14 @@ it("retains compact local grants through complete prefix growth with a new alrea
   const cut = forest.prepareBoundary(1, false), nodes = Array.from(cut), root = nodes.find(node => node.end === 3)!;
   const original = root.edges[0];
   expect(root.edges).toHaveLength(1);
-  const next = native.concat(prefix, alternative);
+  const firstNew = native.length;
+  native.push(prefix, alternative);
   [prefix, alternative].forEach((value, index) => {
-    const event = { kind: "lexical" as const, index: native.length + index };
+    const event = { kind: "lexical" as const, index: firstNew + index };
     orders.set(value, { created: event, first: event });
+    forest.nativeChanged(undefined, value, firstNew + index);
   });
-  expect(forest.reopen(context, grammar, rules, next, 6, compare, orders, true)).toBe(true);
+  expect(forest.reopen(context, grammar, rules, native, 6, compare, orders, true)).toBe(true);
   expect(forest.stats.topologyReuses).toBe(1);
   expect(root.edges).toHaveLength(2);
   expect(root.edges[0]).toBe(original);
@@ -747,7 +791,10 @@ it("wakes an original ordinary boundary when local source reach grows without gl
   expect(seen).toEqual([]);
   const bridge = sign(2), birth = { kind: "lexical" as const, index: native.length };
   orders.set(bridge, { created: birth, first: birth });
-  expect(forest.reopen(context, grammar, rules, native.concat(bridge), 5, compare, orders,
+  const slot = native.length;
+  native.push(bridge);
+  forest.nativeChanged(undefined, bridge, slot);
+  expect(forest.reopen(context, grammar, rules, native, 5, compare, orders,
     true, undefined, undefined, relations)).toBe(true);
   while (reader.take()) { /* old boundary receives only real source changes */ }
   const automatic = seen.slice();
@@ -1321,4 +1368,119 @@ it("advances native fragment demand over an actual bridge without rebuilding the
   expect(forest.stats.fragmentGoalInputVisits).toBe(1);
   expect(forest.stats.skippedFragmentKeys).toBeGreaterThanOrEqual(0);
   expect(made).toHaveLength(4);
+});
+
+
+it.each([false, true])("consumes an actual native publication before retained fragment stopping (requested %s)", requested => {
+  const witness = sign(0);
+  witness.span = { start: 0, end: 3 };
+  witness.consumedTokenIndices = [0, 1, 2];
+  const native = [witness, ...[1, 2, 4, 5].map(sign)], calls: string[] = [], made: HpsgSign[] = [];
+  const source = executableBoundarySource(1, calls, made);
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 7, compare, orders, true);
+  if (requested) forest.prepareBoundary(1, false);
+  let selected = witness;
+  const stop = (upper: number) => selected.consumedTokenIndices.length > upper;
+  const publish = (slots: HpsgSign[], at: number) => {
+    if (slots[at].consumedTokenIndices.length > selected.consumedTokenIndices.length) selected = slots[at];
+  };
+  forest.selectFragments(stop, publish);
+  expect(selected).toBe(witness);
+  expect(calls).toEqual(requested ? ["1/2/3"] : []);
+  expect(made).toEqual([]);
+  const before = { ...forest.stats };
+  const bridge = sign(3), slot = native.length, event = { kind: "lexical" as const, index: slot };
+  orders.set(bridge, { created: event, first: event });
+  native.push(bridge);
+  forest.nativeChanged(undefined, bridge, slot);
+  // The next query itself consumes the original publication. No reopen or
+  // second boundary preparation may reconstruct or rescue the retained goal.
+  forest.selectFragments(stop, publish);
+  expect(selected.consumedTokenIndices).toEqual([1, 2, 3, 4, 5]);
+  expect(selected.synsem.head.dose!.value).toBe(20);
+  expect(calls).toEqual(["1/2/3", "1/3/4", "1/4/5", "1/5/6"]);
+  expect(made).toHaveLength(4);
+  expect(selected).toBe(made[3]);
+  expect(forest.stats.topologyReuses).toBe(0);
+  expect(forest.stats.fragmentComponentInputVisits - before.fragmentComponentInputVisits).toBe(1);
+  expect(forest.stats.fragmentGoalInputVisits - before.fragmentGoalInputVisits).toBe(1);
+  expect(forest.stats.fragmentGoalActivations - before.fragmentGoalActivations).toBe(requested ? 0 : 1);
+  const finished = { ...forest.stats }, output = forest.output.slice();
+  forest.selectFragments(stop, publish);
+  expect(calls).toHaveLength(4);
+  expect(made).toHaveLength(4);
+  expect(forest.output).toEqual(output);
+  for (const field of ["nodes", "edges", "filteringPairs", "boundaryNativeVisits",
+    "fragmentComponentInputVisits", "fragmentGoalInputVisits", "fragmentGoalActivations"] as const) {
+    expect(forest.stats[field], field).toBe(finished[field]);
+  }
+});
+
+
+it("executes a late same-cell native choice after the original fragment reader is exhausted", () => {
+  const native = [0, 1, 2, 3].map(sign), calls: string[] = [], made: HpsgSign[] = [];
+  const source = executableBoundarySource(1, calls, made);
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders, true);
+  forest.selectFragments(() => false);
+  expect(calls).toEqual(["1/2/3", "1/3/4", "2/3/4"]);
+  expect(made.map(value => value.synsem.head.dose!.value)).toEqual([5, 9, 7]);
+  const original = made.slice(), graph = { nodes: forest.stats.nodes, edges: forest.stats.edges };
+  const added = sign(1), slot = native.length, event = { kind: "lexical" as const, index: slot };
+  added.synsem.head.dose = { value: 20 };
+  added.fs = signFeatureStructure(added.type, added.synsem);
+  orders.set(added, { created: event, first: event });
+  native.push(added);
+  forest.nativeChanged(undefined, added, slot);
+  forest.selectFragments(() => false);
+  expect(made.map(value => value.synsem.head.dose!.value)).toEqual([5, 9, 7, 23, 27]);
+  for (let i = 0; i < original.length; i++) expect(made[i]).toBe(original[i]);
+  expect(forest.output).toEqual(made);
+  expect(calls).toHaveLength(3);
+  expect(forest.stats.nodes).toBe(graph.nodes);
+  expect(forest.stats.edges).toBe(graph.edges);
+  expect(forest.stats.appendedNativeChoices).toBe(1);
+  expect(forest.stats.appendedNativeNodes).toBe(0);
+  expect(forest.stats.topologyReuses).toBe(0);
+  forest.selectFragments(() => false);
+  expect(made).toHaveLength(5);
+  expect(forest.output).toEqual(made);
+});
+
+
+it("keeps dominated source goals closed while a late native choice resumes fragment Work", () => {
+  const native = [0, 1, 2, 3].map(sign), calls: string[] = [], made: HpsgSign[] = [];
+  const source = executableBoundarySource(1, calls, made);
+  const context = {}, grammar = { lexicalRules: [], phraseRules: [source] }, rules = new Set([source]);
+  const orders = ordersFor(native), compare = () => 0;
+  const forest = constraintForest(context, grammar, rules, native, 5, compare, orders, true);
+  let width = 1;
+  const stop = (upper: number) => width > upper;
+  const publish = (slots: HpsgSign[], at: number) => {
+    if (slots[at]) width = Math.max(width, slots[at].consumedTokenIndices.length);
+  };
+  forest.selectFragments(stop, publish);
+  expect(width).toBe(3);
+  expect(calls).toEqual(["1/2/3", "1/3/4"]);
+  expect(made.map(value => value.synsem.head.dose!.value)).toEqual([5, 9]);
+  const original = made.slice(), before = { ...forest.stats };
+  const added = sign(1), slot = native.length, event = { kind: "lexical" as const, index: slot };
+  added.synsem.head.dose = { value: 20 };
+  added.fs = signFeatureStructure(added.type, added.synsem);
+  orders.set(added, { created: event, first: event });
+  native.push(added);
+  forest.nativeChanged(undefined, added, slot);
+  forest.selectFragments(stop, publish);
+  expect(made.map(value => value.synsem.head.dose!.value)).toEqual([5, 9, 23, 27]);
+  expect(forest.output).toEqual(made);
+  for (let i = 0; i < original.length; i++) expect(made[i]).toBe(original[i]);
+  expect(calls).toEqual(["1/2/3", "1/3/4"]);
+  expect(forest.stats.nodes).toBe(before.nodes);
+  expect(forest.stats.edges).toBe(before.edges);
+  expect(forest.stats.fragmentGoalActivations).toBe(before.fragmentGoalActivations);
+  expect(forest.stats.appendedNativeChoices).toBe(1);
+  expect(forest.stats.appendedNativeNodes).toBe(0);
 });

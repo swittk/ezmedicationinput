@@ -14,6 +14,7 @@ import { nativeUnificationContext } from "../src/hpsg/native-unification-context
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { bareSiteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
+import { conditionLexicalRule } from "../src/hpsg/rules/condition-rules";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 
 function required<T>(value: T | undefined): T {
@@ -107,4 +108,56 @@ it.each([false, true])("preserves the original closed two-Site sequence exceptio
   expect(context.clinicalCache.localProcedureArguments).toBeUndefined();
   const outside = required(UNIFY_ADJACENT.outside!(context, byStart));
   expect(outside(left, right)).toBe(sequence);
+});
+
+it("never rejects a valid original guarded two-Site combination", () => {
+  for (const guard of [false, true]) for (const link of ["", "then ", "and ", "or "]) {
+    const source = (guard ? "If irritated " : "") + "wash hands " + link + "clean skin";
+    const tokens = tokenize(source);
+    const context: HpsgClauseContext = {
+      state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source),
+      options: { locale: "en" }, limit: tokens.length, dateSpans: [], clinicalCache: {},
+      deps: nativeUnificationContext({
+        sourceText: (start: number, end: number) => source.slice(start, end), sourceTokens: tokens
+      } as HpsgClauseContext["deps"])
+    };
+    prepareInstructionCandidates(context);
+    const actionRule = proceduralActionLexicalRule(), siteRule = bareSiteLexicalRule();
+    const wash = tokens.findIndex(token => token.original.toLowerCase() === "wash");
+    const clean = tokens.findIndex(token => token.original.toLowerCase() === "clean");
+    function located(start: number) {
+      const head = required(actionRule.match(context, start).find(sign => sign.span.end === start + 1));
+      const site = required(siteRule.match(context, start + 1).find(sign => sign.span.end === start + 2));
+      return required(UNIFY_ADJACENT.combine(context, head, site));
+    }
+    let left = located(wash), right = located(clean);
+    const conditions = guard ? conditionLexicalRule().match(context, 0) : [];
+    const cond = conditions.find(sign => sign.span.end === wash);
+    if (guard) {
+      expect(required(cond).type).toBe("medication-guard-phrase");
+      left = required(UNIFY_ADJACENT.combine(context, required(cond), left));
+    }
+    const markers = link ? connectorLexicalRule().match(context, clean - 1) : [];
+    const marker = markers.find(sign => link === "then " ? sign.synsem.cont.instructionRelationMarkers?.length === 1 :
+      sign.synsem.cont.coordinationMarker?.coordination === (link === "and " ? "conjunction" : "disjunction"));
+    if (link) right = required(UNIFY_ADJACENT.combine(context, required(marker), right));
+    const incompatible = incompatibleProcedureSites(left, right);
+    expect(incompatible).toBe(!guard && link !== "then ");
+    const combined = UNIFY_ADJACENT.combine(context, left, right);
+    if (incompatible) expect(combined).toBeUndefined();
+    if (combined) {
+      expect(incompatible).toBe(false);
+      const byStart: { sign: HpsgSign }[][] = [];
+      for (let start = 0; start < tokens.length; start++) {
+        const entries: { sign: HpsgSign }[] = [];
+        for (const rule of [actionRule, siteRule, connectorLexicalRule(), conditionLexicalRule()])
+          for (const sign of rule.match(context, start)) entries.push({ sign });
+        byStart.push(entries);
+      }
+      const outside = required(UNIFY_ADJACENT.outside!(context, byStart));
+      expect(outside(left, right)).toBe(true);
+    }
+    // These registered guard constructions must actually remain reachable.
+    if (guard && (link === "" || link === "and ")) expect(combined).toBeDefined();
+  }
 });

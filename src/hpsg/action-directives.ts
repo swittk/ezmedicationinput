@@ -1,5 +1,5 @@
 import { instructionRowsFromSources } from "./instruction-occurrences";
-import { JoinedVector, SourceCursor, type SourceToken, type SourceVector } from "./source-history";
+import { JoinedVector, SourceCursor, foldPhaseRow, nativeSourceMeaning, type SourceToken, type SourceVector } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { equalStructuredValues } from "../stable-structure";
 import { selectsWithholdingTime } from "./withholding-source";
@@ -10,7 +10,7 @@ import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import type { HpsgUnificationContext } from "./unification";
+import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
 import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedActionPredecessor, selectedEventBindingClosed, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { registeredInstructionActionLocaleAdapters } from "../instruction-action-locale-adapter";
@@ -139,27 +139,44 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
 /** A shorter directive can leave a calendar available to another head.
  * The actual right daughter must have discharged that Time before a
  * larger phrase can consume it. The original full directive is unrestricted. */
-export function crossesPendingCalendar(left: HpsgSign, right: HpsgSign): boolean {
-  const directives = left.synsem.valence.instructionDirectives;
+function ownsPendingCalendar(action: AdviceFrame, range: TextRange): boolean {
+  if (action.span.end <= range.end || action.span.start >= range.end) return false;
+  for (const argument of action.args)
+    if (argument.role === AdviceArgumentRole.Time && argument.span &&
+        argument.span.start >= range.start && argument.span.end === range.end) return true;
+  return false;
+}
+
+// Repeated observations of the same original calendar reuse the certified
+// Action prefixes; finding its owner is an absorbing result for extensions.
+const pendingCalendarOwners = new WeakMap<TextRange, WeakMap<object, number | false>>();
+
+export function crossesPendingCalendar(
+  left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource
+): boolean {
+  const a = nativeSourceMeaning(left);
+  // The retained independent constructor excludes pendingCalendar directives.
+  // Semantic native sources still execute the original calendar equation.
+  if ("producing" in a) return false;
+  const directives = a.valence.instructionDirectives;
   if (!directives?.length) return false;
+  const b = nativeSourceMeaning(right);
+  const leftLast = "synsem" in left ? left.tokens[left.tokens.length - 1] : left.lastToken;
+  const rightLast = "synsem" in right ? right.tokens[right.tokens.length - 1] : right.lastToken;
   for (const directive of directives) {
     const range = directive.pendingCalendar;
-    if (!range || left.tokens[left.tokens.length - 1].sourceEnd > range.start ||
-        right.tokens[right.tokens.length - 1].sourceEnd <= range.start) continue;
-    const target = right.synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (!range || leftLast.sourceEnd > range.start || rightLast.sourceEnd <= range.start) continue;
+    const target = "producing" in b ? undefined : b.cont.clinicalAdjunct?.conditionTarget;
     if (target?.excludedWeekdays?.length && target.sourceActionRanges?.some(source =>
         source.start <= range.end && source.end > range.end)) continue;
     let owned = false;
-    for (const action of right.synsem.valence.instructionActions ?? []) {
-      if (action.span.end <= range.end || action.span.start >= range.end) continue;
-      for (const argument of action.args) {
-        if (argument.role === AdviceArgumentRole.Time && argument.span &&
-            argument.span.start >= range.start && argument.span.end === range.end) {
-          owned = true;
-          break;
-        }
-      }
-      if (owned) break;
+    if ("producing" in b) {
+      let rows = pendingCalendarOwners.get(range);
+      if (!rows) pendingCalendarOwners.set(range, rows = new WeakMap());
+      owned = foldPhaseRow(b.actions, rows,
+        (_prior, action) => ownsPendingCalendar(action, range) ? false : 1) === false;
+    } else for (const action of b.valence.instructionActions ?? []) {
+      if (ownsPendingCalendar(action, range)) { owned = true; break; }
     }
     if (!owned) return true;
   }

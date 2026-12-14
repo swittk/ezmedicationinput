@@ -12,9 +12,14 @@ import { calendarPositions, governedWeekdays } from "./calendar-position-domains
 import { isCalendarGovernor } from "./event-constituents";
 import { utteranceAdjunctSigns, type HpsgUtterance } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgInstructionFeature, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgInstructionFeature, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+function calendarBoundaryWitness(sign: HpsgSign): boolean {
+  return sign.type === "schedule-sign" ||
+    sign.synsem.cont.coordinationMarker?.coordination === "conjunction";
+}
 
 /** A measured procedure can select a following administration
  * with its own Amount. Keep that rightward composition available. */
@@ -2016,10 +2021,10 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     }
   }
   let pending = deferred ?? inactive;
-  let local: Int32Array | undefined;
+  const admission: { local: Int32Array | undefined } = { local: undefined };
   if (groups.length > 1 && groups[groups.length - 1].end === limit) {
-    local = new Int32Array(limit + 1);
-    for (const g of groups) local.fill(g.end, g.start, g.end);
+    admission.local = new Int32Array(limit + 1);
+    for (const g of groups) admission.local.fill(g.end, g.start, g.end);
   }
   // A withholding directive selects the coordinated events of the
   // receiving Method. With one measured preparation and no other timed
@@ -2101,7 +2106,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       span.start === day.start && span.end === time.end ||
       leading && span.start >= time.start && span.start < time.end && time.end === day.start && span.end === day.end);
   });
-  function admits(start: number, end: number): boolean {
+  function admits(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
     if (transfer) {
       // Each selected Event already has a lexical complement. Its
       // coordinator takes the second full complement, then the first.
@@ -2112,9 +2117,11 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
         // marker belongs to its own Day, never to a partial prefix.
         if (start === paired.start) {
           // A second signed Day can also follow the first directly.
-          if (end < calendarTail || end < receiver.end && !starts[end]?.some(({ sign }) =>
-            sign?.type === "schedule-sign" ||
-            sign?.synsem.cont.coordinationMarker?.coordination === "conjunction")) return false;
+          if (end < calendarTail) return false;
+          if (end < receiver.end) {
+            if (!context.hasLiveSign) throw new TypeError("Missing original live span inventory query");
+            if (!context.hasLiveSign(starts, end, calendarBoundaryWitness, observe)) return false;
+          }
         } else if (start === paired.end && end > calendarTail) return false;
       }
       // Only the completed recipient projects its coordinated Time
@@ -2131,7 +2138,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
           start < receiver.choice!.start && end > receiver.choice!.start && end < receiver.end ||
           start <= receiver.end && end > last.start && end < last.end) return false;
     }
-    if (local && end > local[start]) return false;
+    observe?.(() => admission.local, admission, "local");
+    if (admission.local && end > admission.local[start]) return false;
     if (projected && calendar) {
       const initial = calendar.members[0];
       if (start < leading && end > leading)
@@ -2187,8 +2195,11 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       ? { origin: first.origin, selected } : undefined,
     selected, final: selected[selected.length - 1], prior: selected[selected.length - 2],
     before: selected[selected.length - 3]?.end,
-    completeProduct: local && linkRule ? (inventory: Daughters, unique: (choices: HpsgSign[]) => HpsgSign | undefined) => {
-      local = undefined;
+    completeProduct: admission.local && linkRule ? (inventory: Daughters, unique: (choices: HpsgSign[]) => HpsgSign | undefined) => {
+      const previous = admission.local;
+      admission.local = undefined;
+      // Publish the original scope field before any nested selection.
+      context.writeLiveProperty?.(admission, "local", previous, undefined);
       const combineLink = orderedRightOperands(linkRule, context, "ordinal").combine;
       return completeClosedNativeProduct(groups, inventory, (sign, group) => {
         const s = sign.synsem, actions = s.valence.instructionActions;
@@ -2203,8 +2214,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     deferred: pending,
     // The final calendar position may take the terminal delimiter
     // either before or after the recipient shares its arguments.
-    admitsStaged(start: number, end: number): boolean {
-      return admits(start, end) && (!terminal || end < limit || start === 0 ||
+    admitsStaged(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+      return admits(start, end, observe) && (!terminal || end < limit || start === 0 ||
         terminalReceiver !== undefined && !!calendar && start >= calendar.members[calendar.members.length - 2].end);
     },
     unrestricted(start: number, end: number): boolean {

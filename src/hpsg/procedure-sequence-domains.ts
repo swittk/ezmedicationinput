@@ -421,7 +421,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
     }
     if (!hasArgument) return;
   }
-  let separated = true;
+  const admission = { separated: true };
   // Once a projected Time has been chosen, validate that exact source
   // and owner again on the mother before accepting the product.
   const projected = steps.some(step => localTime(step.origin));
@@ -430,13 +430,19 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   let certifiedCourse: HpsgSign | undefined;
   return {
     retainDaughters: daughters ? (sign: HpsgSign, left: HpsgSign, right: HpsgSign) => {
-      if (separated && (sign.synsem.head.schedule || sign.synsem.cont.eventSelections?.length ||
+      if (admission.separated && (sign.synsem.head.schedule || sign.synsem.cont.eventSelections?.length ||
           localModifiers && (sign.synsem.valence.instructionManners?.length || sign.synsem.valence.site?.nominalRange)))
         daughters.set(sign, { left, right });
     } : undefined,
-    admitsStaged: timed ? (start: number, end: number) => !separated || end <= domain[start] : undefined,
+    admitsStaged: timed ? (start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]) => {
+      observe?.(() => admission.separated, admission, "separated");
+      return !admission.separated || end <= domain[start];
+    } : undefined,
     completeProduct(inventory: Inventory, unique: (signs: HpsgSign[]) => HpsgSign | undefined) {
-      separated = false;
+      const previous = admission.separated;
+      admission.separated = false;
+      // Publish the original scope field before any nested selection.
+      context.writeLiveProperty?.(admission, "separated", previous, false);
       const combineAdjacent = orderedRightOperands(adjacent, context, "ordinal").combine;
       const combineUtterance = utterance && orderedRightOperands(utterance, context, "ordinal").combine;
       if (timed && utterance) {
@@ -723,7 +729,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       return trailing && !closedTail ? combineAdjacent(root, trailing) : root;
     },
     admits(start: number, end: number): boolean {
-      return end <= domain[start] || !separated && (timed || !start && !!ends[end] || domain[start] === 0);
+      return end <= domain[start] || !admission.separated && (timed || !start && !!ends[end] || domain[start] === 0);
     },
     unrestricted(start: number, end: number): boolean { return end <= domain[start]; },
     owns(sign: HpsgSign): boolean {

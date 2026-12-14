@@ -95,6 +95,19 @@ export interface PendingActivity {
   suffix?: HpsgSign;
 }
 
+/** Publish actual lexical/Event Sign membership in the original dependency
+ * sets, including their creation, to the existing live observers. */
+export function recordProcedureDependency(context: HpsgClauseContext,
+  field: "leftDependentFragments" | "boundTemporalFragments" | "localProcedureSites",
+  sign: HpsgSign): void {
+  const cache = context.clinicalCache, prior = cache[field];
+  const values = cache[field] ??= new Set<HpsgSign>();
+  if (!prior) context.writeLiveProperty?.(cache, field, prior, values);
+  const present = values.has(sign);
+  values.add(sign);
+  context.writeLiveProperty?.(values, sign, present, true);
+}
+
 export const UNRESOLVED_CALENDAR_WARNING = "Unresolved calendar restriction. Confirm the dates before scheduling.";
 
 /** Only guards with known append-only chart rows can certify an unchanged

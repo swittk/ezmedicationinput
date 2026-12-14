@@ -1,5 +1,7 @@
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
 import { selectedActionOrigin } from "./action-binding";
+import { nativeSourceMeaning } from "./source-history";
+import type { NativeUnificationSource } from "./unification";
 
 /** In ordinary Dose unification the two scalar arguments occupy one
  * slot. Two selected Actions may instead retain their own bound Amounts.
@@ -8,8 +10,11 @@ export function amountDaughterRelation(): HpsgDaughterRelation {
   const bound = new Map<number, { value: number }>();
   const independent = {};
 
-  function project(sign: HpsgSign) {
-    const { head, valence, cont } = sign.synsem, dose = head.dose;
+  function project(sign: HpsgSign | NativeUnificationSource) {
+    const meaning = nativeSourceMeaning(sign);
+    // Only the retained independent Action source has no scalar Dose slot.
+    if (!("valence" in meaning)) return;
+    const { head, valence, cont } = meaning, dose = head.dose;
     if (dose?.value === undefined || dose.attachmentClass === "procedure" || dose.unresolvedAmount ||
         dose.clinicalQuantity || dose.divisionCount !== undefined || dose.defaulted || dose.occurrenceMaximum ||
         head.method?.headClass === "procedure" || head.method?.procedureHead || head.method?.doseReference || head.method?.requiresPreparation ||
@@ -48,8 +53,7 @@ export function amountDaughterRelation(): HpsgDaughterRelation {
   return {
     left: project,
     right: project,
-    // The certified Action source has no Dose slot.
-    sourceTerm: () => undefined,
+    sourceTerm: source => project(source as NativeUnificationSource),
     keys(term, _, emit) {
       emit(value(term));
       if (typeof term !== "number") emit(independent);

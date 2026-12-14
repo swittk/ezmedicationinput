@@ -1,9 +1,10 @@
-import type { IndependentActionSource } from "./unification";
-import { bareConditionOperand } from "./constructions";
+import type { NativeUnificationSource } from "./unification";
+import { conditionInputToken } from "./condition-input";
+import { bareConditionOperand, type HpsgConstructionInput } from "./constructions";
 import { conditionTargetIsAdministration, conditionTargetToken, permitsIndicationCadence, unguardedIndication } from "./action-scope";
 import { EventTiming } from "../types";
 import { DOSE_TARGET_EVENT_MEMBERS } from "./lexical-classes";
-import type { HpsgDaughterRelation, HpsgSign } from "./signature";
+import type { HpsgDaughterRelation } from "./signature";
 import type { HpsgClauseContext } from "./rule-context";
 import { isNativeUnificationContext } from "./native-unification-context";
 import { administrationMeasure, calendarDisjunction, BoundaryRole, implicitBoundaryRoles, independentTiming,
@@ -22,25 +23,25 @@ const mask = BoundaryRole.Timing | BoundaryRole.Commands | dosePosition | condit
 // A postposed predicate can only select a coordinated target whose
 // marker ends at its final argument. A free marker can still combine
 // directly with the predicate through the head-marker production.
-function excludesPostposedCondition(sign: HpsgSign): boolean {
+function excludesPostposedCondition(sign: HpsgConstructionInput): boolean {
   const marker = sign.synsem.cont.coordinationMarker;
   if (!marker || sign.type === "connector-sign" || sign.synsem.valence.instructionCondition) return false;
-  const last = sign.tokens[sign.tokens.length - 1];
+  const last = conditionInputToken(sign.tokens, sign.tokens.length - 1)!;
   return !marker.sourceRange || !!last && last.sourceEnd !== marker.sourceRange.end && conditionTargetToken(last);
 }
 
 // A bare predicate without a clinical guard or PRN reading has
 // instruction scope only. Marked and selected predicates retain their
 // own alternatives in the full construction.
-function predicateRoles(sign: HpsgSign): number {
+function predicateRoles(sign: HpsgConstructionInput): number {
   const c = sign.synsem.valence.instructionCondition;
   if (!c?.predicate || c.alternative || sign.type !== "medication-guard-phrase" ||
-      !bareConditionOperand(sign) || c.sourceEnd > sign.tokens[sign.tokens.length - 1].sourceEnd) return 0;
+      !bareConditionOperand(sign) || c.sourceEnd > conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd) return 0;
   return predicatePosition | (c.clinicalGuard || c.prnReading ? 0 : instructionOnly) |
     (unguardedIndication(c) ? indicationOnly : 0);
 }
 
-function excludedPredicates(sign: HpsgSign, left: boolean): number {
+function excludedPredicates(sign: HpsgConstructionInput, left: boolean): number {
   const { head, valence, cont } = sign.synsem;
   // A bare instruction with a single Action and no administration
   // head cannot discharge a postposed indication. Repeat and negation
@@ -64,17 +65,17 @@ function excludedPredicates(sign: HpsgSign, left: boolean): number {
     return dose.actionBinding ? predicatePosition : instructionOnly;
   }
   if (actions.length !== 1) return 0;
-  const frame = actions[0], last = sign.tokens[sign.tokens.length - 1];
+  const frame = actions[0], last = conditionInputToken(sign.tokens, sign.tokens.length - 1)!;
   // A frame extending past the Method can overlap a following predicate
   // but a preceding predicate cannot discharge that right-hand complement.
   if (!left && sign.type === "method-sign" && frame.span.end > last.sourceEnd) return predicatePosition;
   if (!head.dose || head.dose.attachmentClass === "procedure" || head.dose.actionBinding?.preparation ||
-      head.method?.headClass !== "administration" || frame.span.start < sign.tokens[0].sourceStart ||
-      frame.span.end > last.sourceEnd || !conditionTargetToken(sign.tokens[0]) || !conditionTargetToken(last)) return 0;
+      head.method?.headClass !== "administration" || frame.span.start < conditionInputToken(sign.tokens, 0)!.sourceStart ||
+      frame.span.end > last.sourceEnd || !conditionTargetToken(conditionInputToken(sign.tokens, 0)!) || !conditionTargetToken(last)) return 0;
   return conditionTargetIsAdministration(sign.synsem, actions) ? instructionOnly : 0;
 }
 
-function project(sign: HpsgSign, left: boolean, positions?: Uint8Array): number | undefined {
+function project(sign: HpsgConstructionInput, left: boolean, positions?: Uint8Array): number | undefined {
   const value = sign.synsem;
   // Rate and duration arguments may absorb a delimiter when their
   // complementary Amount is selected. Keep those dependent pairs live.
@@ -113,11 +114,13 @@ export function scheduleDaughterRelation(context: HpsgClauseContext): HpsgDaught
     left: sign => project(sign, true, positions),
     right: sign => project(sign, false, positions),
     sourceTerm(payload, left) {
-      // Constructed coordinate-actions has no Dose, Method, Schedule,
-      // condition, unresolved marker or clinical adjunct. Carried terminal
-      // Then has no Dose, so implicitBoundaryRoles is also Open. The actual
-      // original command predicate is the only surviving observation.
-      return commandRole(payload as IndependentActionSource, left) || undefined;
+      const source = payload as NativeUnificationSource;
+      const input = source.nativeSign ?? ("conditionInput" in source ? source.conditionInput : undefined);
+      if (input) return project(input, left, positions);
+      // Only the retained independent Action operation has no Dose,
+      // Method, Schedule, condition or clinical adjunct. Its terminal
+      // marker leaves the original command predicate as the sole role.
+      return commandRole(source, left) || undefined;
     },
     admits(left, right) {
       const a = left as number, b = right as number;
@@ -134,7 +137,7 @@ export function eventPositionRelation(context: HpsgClauseContext): HpsgDaughterR
   const marker = {}, unmeasured = {}, open = {};
   const marked = new Map<number | undefined, { offset?: number }>();
 
-  function project(sign: HpsgSign) {
+  function project(sign: HpsgConstructionInput) {
     const { head, valence: v, cont, nonlocal } = sign.synsem;
     const s = head.schedule, link = cont.coordinationMarker;
     if ((!s?.when?.length && !link) || head.method || head.dose || head.route || v.site ||
@@ -169,8 +172,12 @@ export function eventPositionRelation(context: HpsgClauseContext): HpsgDaughterR
   return {
     left: project,
     right: project,
-    // The original project rejects every selected Action operand.
-    sourceTerm: () => undefined,
+    sourceTerm(payload) {
+      const source = payload as NativeUnificationSource;
+      const input = source.nativeSign ?? ("conditionInput" in source ? source.conditionInput : undefined);
+      // The original project rejects retained independent Actions.
+      return input ? project(input) : undefined;
+    },
     keys(term, left, emit) {
       // A marker alone can only select the opposite unmarked role.
       if (term === marker) { emit(left ? marker : open); return; }

@@ -1,5 +1,5 @@
-import type { HpsgUnificationContext, IndependentActionSource } from "./unification";
-import { JoinedCoverage, JoinedVector, SourceCursor } from "./source-history";
+import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
+import { JoinedCoverage, JoinedVector, SourceCursor, nativeSourceMeaning } from "./source-history";
 import { completeConditionInput, conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { medicationLimit, conditionCanCloseMarker, coversConditionTarget, conditionSourceCanSeparate, conditionTargetToken, hardConditionDelimiter, nonlocalConditionTarget, selectedFinalArgumentPeriod } from "./condition-source";
 import { selectedSourceTokens } from "./source-ranges";
@@ -1599,13 +1599,15 @@ interface TreatmentSiteSelection {
  * source operands. A retained source supplies its certified closed fields,
  * not an array-shaped substitute Sign. */
 function selectedTreatmentSiteDaughters(
-  left: HpsgConditionInput | IndependentActionSource, right: HpsgConditionInput | IndependentActionSource,
+  left: HpsgConditionInput | NativeUnificationSource, right: HpsgConditionInput | NativeUnificationSource,
   leftSynsem?: HpsgSynsem, rightSynsem?: HpsgSynsem, collect = false
 ): TreatmentSiteSelection | undefined {
-  const a = "synsem" in left ? leftSynsem ?? left.synsem : undefined;
-  const b = "synsem" in right ? rightSynsem ?? right.synsem : undefined;
-  const l = "synsem" in left ? undefined : left;
-  const r = "synsem" in right ? undefined : right;
+  const leftMeaning = "synsem" in left ? leftSynsem ?? left.synsem : nativeSourceMeaning(left);
+  const rightMeaning = "synsem" in right ? rightSynsem ?? right.synsem : nativeSourceMeaning(right);
+  const a = "producing" in leftMeaning ? undefined : leftMeaning;
+  const b = "producing" in rightMeaning ? undefined : rightMeaning;
+  const l = "producing" in leftMeaning ? leftMeaning : undefined;
+  const r = "producing" in rightMeaning ? rightMeaning : undefined;
   const site = a ? a.valence.site : l!.site;
   const rightSite = b ? b.valence.site : r!.site;
   const method = b ? b.head.method : r!.head.method;
@@ -1688,7 +1690,7 @@ function selectedTreatmentSiteDaughters(
 }
 
 export function hasTreatmentSiteDaughters(
-  left: HpsgSign | IndependentActionSource, right: HpsgSign | IndependentActionSource
+  left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource
 ): boolean {
   return selectedTreatmentSiteDaughters(left, right) !== undefined;
 }

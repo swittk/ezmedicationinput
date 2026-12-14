@@ -790,13 +790,14 @@ function pairedIncidenceFixture(width: number, commonOnLeft: boolean, commonProo
 it("activates independent original supports without comparing compatible source clauses", () => {
   type WorkRow = {
     width: number; work: number; counts: ReturnType<typeof countsOf>;
-    newScopes: number; scopeCount: number; rightProofs: number;
+    newScopes: number; scopeCount: number; leftProofs: number; rightProofs: number;
     offeredPairs: number; proofLimit: number; historyEntries: number;
   };
   function expectBoundedGrowth(rows: readonly WorkRow[], context: object, fixedRightProofs: boolean) {
     const measured = rows.map(row => {
       const { counts } = row, proofs = counts.requestActivationProofs;
       const scopeDepth = Math.ceil(Math.log2(Math.max(1, row.scopeCount)));
+      const leftDepth = Math.ceil(Math.log2(Math.max(1, row.leftProofs)));
       const rightDepth = Math.ceil(Math.log2(Math.max(1, row.rightProofs)));
       const historyDepth = Math.ceil(Math.log2(row.historyEntries));
       const activation = counts.requestActivationReads + counts.requestActivationWrites + proofs +
@@ -809,10 +810,11 @@ it("activates independent original supports without comparing compatible source 
       // fixed posting/flush work. This is a bound for these fixtures, not for
       // arbitrary support profiles or inherited-binding cohort splits.
       const activationBudget = proofs * (128 * (1 + scopeDepth + rightDepth) + historyDepth);
-      // ownsIncidence contributes at most nine operations; the native lookup
-      // contributes at most seven plus two per actual right-proof index level.
-      const queryBudget = row.offeredPairs * (16 + 2 * rightDepth);
-      return { ...row, scopeDepth, rightDepth, historyDepth, activation, query,
+      // The CF wrapper costs at most nine operations; the native owner costs
+      // three plus two finite-root lookups of seven each. Each consumed bit
+      // costs two operations and at most one lazy floor adds three more.
+      const queryBudget = row.offeredPairs * (26 + 5 * (leftDepth + rightDepth));
+      return { ...row, scopeDepth, leftDepth, rightDepth, historyDepth, activation, query,
         activationBudget, queryBudget };
     });
     const detail = JSON.stringify({ ...context, workRows: measured });
@@ -911,7 +913,7 @@ it("activates independent original supports without comparing compatible source 
       }
       expect(work).toBeGreaterThan(0);
       workRows.push({ width, work, counts, newScopes: width, scopeCount: width,
-        rightProofs: 1, offeredPairs: width, proofLimit: 2 * width, historyEntries: 1 });
+        leftProofs: width, rightProofs: 1, offeredPairs: width, proofLimit: 2 * width, historyEntries: 1 });
       forest.all();
       expect(made).toHaveLength(width * 2);
       for (let i = 0; i < width; i++) {
@@ -998,7 +1000,7 @@ it("activates independent original supports without comparing compatible source 
       // One singleton pair per new scope, plus at most width new pairs in
       // the earlier raw clause when its common input grows from X to L.
       workRows.push({ width, work, counts, newScopes: width, scopeCount: width + 1,
-        rightProofs: commonOnLeft ? width : 2, offeredPairs: 2 * width,
+        leftProofs: commonOnLeft ? 2 : width, rightProofs: commonOnLeft ? width : 2, offeredPairs: 2 * width,
         proofLimit: 2 * width + 1, historyEntries: 2 });
       forest.all();
       expect(made).toHaveLength(2 + 2 * width);
@@ -1054,7 +1056,7 @@ it("activates independent original supports without comparing compatible source 
     }
     expect(work).toBeGreaterThan(0);
     sharedRows.push({ width, work, counts, newScopes: requests.length, scopeCount: requests.length,
-      rightProofs: 2, offeredPairs: requests.length, proofLimit: 2 * requests.length, historyEntries: 1 });
+      leftProofs: 2, rightProofs: 2, offeredPairs: requests.length, proofLimit: 2 * requests.length, historyEntries: 1 });
     forest.all();
     expect(made).toHaveLength(6);
     for (const value of originals) expect(made).toContain(value);
@@ -1187,12 +1189,12 @@ it("activates independent original supports without comparing compatible source 
     const row = (leftWidth: number, rightGrowth: number) =>
       lateRightRows.find(value => value.leftWidth === leftWidth && value.rightGrowth === rightGrowth)!;
     const base = row(4, 4), middle = row(16, 4), large = row(32, 4);
-    expect((large.work - middle.work) * (middle.leftWidth - base.leftWidth), detail)
-      .toBeLessThanOrEqual((middle.work - base.work) * (large.leftWidth - middle.leftWidth));
-    expect((large.inputIncidenceVisits.delta - middle.inputIncidenceVisits.delta) *
-      (middle.leftWidth - base.leftWidth), detail).toBeLessThanOrEqual(
-        (middle.inputIncidenceVisits.delta - base.inputIncidenceVisits.delta) *
-        (large.leftWidth - middle.leftWidth));
+    for (const larger of [middle, large]) {
+      expect(larger.activation, detail).toBeLessThanOrEqual(base.activation);
+      expect(larger.query, detail).toBeLessThanOrEqual(base.query);
+      expect(larger.work, detail).toBeLessThanOrEqual(base.work);
+      expect(larger.inputIncidenceVisits.delta, detail).toBeLessThanOrEqual(base.inputIncidenceVisits.delta);
+    }
     for (const width of [16, 32]) {
       const leftAxis = row(width, 4), rightAxis = row(4, width), diagonal = row(width, width);
       // Independent left preparation and right index/history costs cancel.

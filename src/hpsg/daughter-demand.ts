@@ -1,4 +1,4 @@
-import type { HpsgSign } from "./signature";
+import type { HpsgMotherAcceptance, HpsgSign } from "./signature";
 import { RetainedDependencies, type RetainedDemand } from "./retained-dependencies";
 
 /** Membership belongs to the original lexical gates. Independent immutable
@@ -176,6 +176,9 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
   private readonly leaves = new Set<Gate<T, R>>();
   private readonly cuts = new WeakMap<HpsgSign, Gate<T, R>>();
   private nativeObservers?: Set<(sign: HpsgSign, blocked: boolean) => void>;
+  private spanScope?: ((start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]) => boolean) & {
+    unrestricted(): boolean;
+  };
   private indexed = 0;
   private turn = 0;
   private lastDrain = 0;
@@ -183,10 +186,12 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
     h => this.update(h, true), h => this.update(h, false)
   );
 
-  constructor(private readonly factors: DaughterFactors) {}
+  constructor(private readonly factors: DaughterFactors,
+    private readonly publish?: (target: object, key: unknown, before: unknown, after: unknown) => void) {}
 
   private update(handle: Gate<T, R>, live: boolean): void {
     const p = handle.payload;
+    this.publish?.(handle, "live", !live, live);
     if (p.cut && !live) this.leaves.add(handle);
     if (live) {
       this.ready.add(handle);
@@ -351,9 +356,15 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
     const scope = this.factors.scope;
     if (!scope) return;
     const block = this.block(scope.key, undefined)!;
-    if (block.live) return;
-    this.leaves.add(block);
-    return scope.admits;
+    if (!block.live) this.leaves.add(block);
+    // Keep the original gate observable while open, so a real withdrawal
+    // invalidates already admitted span readers through that same source.
+    return this.spanScope ??= Object.assign((start: number, end: number,
+      observe?: HpsgMotherAcceptance["observeLive"]) => {
+      if (scope.admits(start, end)) return true;
+      observe?.(() => block.live, block, "live");
+      return block.live;
+    }, { unrestricted: () => block.live });
   }
 
   support(key: object, witness: object): void {

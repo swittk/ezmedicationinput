@@ -220,7 +220,7 @@ function preservesNativeSources(parts: string[], connector: string, locale: "en"
       const published = required(selected.synsem.cont.instructionRelationMarkers, "payload terminal markers");
       expect(native).not.toBe(last);
       expect(native[0]).toBe(last![0]);
-      expect(published).not.toBe(last);
+      expect(published).toBe(last);
       expect(published[0]).toBe(last![0]);
     }
     if (parts.length === 2) {

@@ -136,9 +136,12 @@ it.each(["start","end"] as const)("renews a lexical negative after the first %s 
 });
 
 
-it.each(["append", "retirement"] as const)(
-  "renews an explicit native slot observation after its actual %s publication",
-  kind => {
+it.each([
+  { kind: "append", view: false }, { kind: "retirement", view: false },
+  { kind: "append", view: true }, { kind: "retirement", view: true }
+] as const)(
+  "renews an explicit native slot observation after $kind publication through engine view $view",
+  ({ kind, view }) => {
     const tokens = tokenize("one two three four");
     type Context = { tokens: typeof tokens };
     type Rule = HpsgPhraseRule<Context>;
@@ -157,6 +160,7 @@ it.each(["append", "retirement"] as const)(
     if (kind === "retirement") rows[0].push(prior);
     let actualRow: readonly { readonly sign?: HpsgSign }[] | undefined;
     let actualSlot: { readonly sign?: HpsgSign } | undefined;
+    let viewRow: typeof actualRow, viewSlot: typeof actualSlot;
     const calls: string[] = [], pairs: HpsgSign[][] = [];
     const a = {}, b = {}, p = {}, q = {};
     const read: Rule = {
@@ -167,8 +171,11 @@ it.each(["append", "retirement"] as const)(
         if (!actualRow || kind === "retirement" && !actualSlot) throw new Error("Missing actual chart slot");
         const visible = kind === "retirement" ? () => !actualSlot!.sign :
           () => actualRow!.some(entry => entry.sign === marker);
-        accept?.observeLive?.(visible, kind === "retirement" ? actualSlot! : actualRow,
-          kind === "retirement" ? "sign" : "length");
+        // The reader can name either engine alias. Read the real raw slot
+        // in the getter so an automatic view trap cannot mask keyed identity.
+        const target = kind === "retirement" ? (view ? viewSlot : actualSlot) : (view ? viewRow : actualRow);
+        if (!target) throw new Error("Missing engine observation target");
+        accept?.observeLive?.(visible, target, kind === "retirement" ? "sign" : "length");
         const ready = visible();
         calls.push(ready ? "present" : "missing");
         pairs.push([l, r]);
@@ -194,7 +201,11 @@ it.each(["append", "retirement"] as const)(
         actualRow = starting(0);
         actualSlot = actualRow?.find(entry => entry.sign === prior);
       },
-      daughterFactors() {
+      daughterFactors(_context, starting) {
+        // These are the original views supplied by the chart, captured
+        // before the native reader runs; there is no caller-created proxy.
+        viewRow = starting[0];
+        viewSlot = viewRow?.find(entry => entry.sign === prior);
         return { dependencies: [p, q],
           project: sign => sign.type === left.type ? { left: p } :
             sign.type === right.type ? { right: q } : undefined,

@@ -3,7 +3,8 @@ import { selectedActionOrigin } from "./action-binding";
 import { isNativeUnificationContext } from "./native-unification-context";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
-import { selectedDirectiveClosure } from "./unification";
+import { selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { nativeSourceMeaning, SourceCursor } from "./source-history";
 
 interface DirectiveTerm {
   /** A mixed daughter cannot have a single common origin with another head. */
@@ -20,16 +21,25 @@ interface DirectiveTerm {
 export function directiveDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation | undefined {
   if (!isNativeUnificationContext(context.deps)) return;
   const terms = new Map<AdviceFrame | undefined, DirectiveTerm[]>();
-  function project(sign: HpsgSign): DirectiveTerm | undefined {
-    if (!sign.synsem.valence.instructionDirectives?.length) return;
+  function project(sign: HpsgSign | NativeUnificationSource): DirectiveTerm | undefined {
+    const meaning = nativeSourceMeaning(sign);
+    if (!("valence" in meaning)) {
+      // Only the retained independent Action operation has this proved
+      // disjoint-origin/closed/no-Dose/no-Method form. Other source kinds
+      // contribute their actual semantic fields to the original equation.
+      return intern(undefined, true, false, false);
+    }
+    if (!meaning.valence.instructionDirectives?.length) return;
     const { heads, closed } = selectedDirectiveClosure(sign);
-    if (!heads.length) return;
-    let origin: AdviceFrame | undefined = selectedActionOrigin(heads[0].frame);
-    for (let i = 1; i < heads.length; i++) if (selectedActionOrigin(heads[i].frame) !== origin) {
+    const cursor = new SourceCursor(heads), first = cursor.next();
+    if (!first) return;
+    let origin: AdviceFrame | undefined = selectedActionOrigin(first.frame);
+    for (let next = cursor.next(); next !== undefined; next = cursor.next()) {
+      if (selectedActionOrigin(next.frame) === origin) continue;
       origin = undefined;
       break;
     }
-    const head = sign.synsem.head, binding = head.dose?.actionBinding;
+    const head = meaning.head, binding = head.dose?.actionBinding;
     const preparation = closed && !!binding?.preparation && !binding.administration;
     const consumer = !closed && !!head.method?.sourceRange;
     return intern(origin, closed, preparation, consumer);
@@ -43,9 +53,7 @@ export function directiveDaughterRelation(context: HpsgClauseContext): HpsgDaugh
   return {
     left: project,
     right: project,
-    // The native constructor retains at least two disjoint ordered origins,
-    // closed selected directives and no Dose/Method. Use this SAME term.
-    sourceTerm: () => intern(undefined, true, false, false),
+    sourceTerm: value => project(value as NativeUnificationSource),
     keys(term, left, emit) {
       const value = term as DirectiveTerm;
       if (value.origin) emit(value.origin);

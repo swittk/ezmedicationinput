@@ -1,4 +1,6 @@
 import { sourceHasAction } from "./clinical-daughter-domains";
+import { mergeMethodFields, methodWithSourceRanges, procedureMethodSource, type ProcedureMethodSource } from "./procedure-method-source";
+import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint } from "./procedure-method-domains";
 import { recordConditionInput, recordConditionSource } from "./condition-source";
 import { InstructionOccurrenceIndex, joinDisjointInstructionSources } from "./instruction-occurrences";
 export { instructionOccurrenceSpan, sameInstructionSourceOccurrence } from "./instruction-occurrences";
@@ -79,8 +81,8 @@ import {
 } from "./signature";
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
 import { refineSelectedAction, selectedCalendarArgument } from "./action-binding";
-import { selectHpsgConstruction, selectLeadingActionMarkerConstruction } from "./constructions";
-import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint } from "./guarded-directive-domains";
+import { selectHpsgConstruction, selectNativeActionConstruction } from "./constructions";
+import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
 import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
 
@@ -219,51 +221,18 @@ function mergeMethod(
   left: HpsgMethodFeature | undefined,
   right: HpsgMethodFeature | undefined
 ): HpsgMethodFeature | undefined {
-  if (!left) return right;
-  if (!right) return left;
-  const leftClass = left.headClass ?? "administration";
-  const rightClass = right.headClass ?? "administration";
-  if (leftClass !== rightClass) return leftClass === "administration" ? left : right;
-  if (left.verb !== right.verb) {
-    // A generic support head adds no competing administration method. The
-    // specific selected head owns the dose, including a later eligibility
-    // adjunct. Product-specialized heads and distinct specific methods keep
-    // their existing incompatibility.
-    if (right.doseReference && left.sourceRange && right.sourceRange &&
-        left.sourceRange.end <= right.sourceRange.start) return right;
-    if (left.doseReference && left.sourceRange && right.sourceRange &&
-        right.sourceRange.end <= left.sourceRange.start) return left;
-    if (left.supportVerb && !left.productFormKey && !right.supportVerb) return right;
-    if (right.supportVerb && !right.productFormKey && !left.supportVerb) return left;
-    return undefined;
-  }
-  const preferred = (right.text?.length ?? 0) > (left.text?.length ?? 0) ? right : left;
-  const other = preferred === left ? right : left;
+  const fields = mergeMethodFields(left, right);
+  if (!fields) return undefined;
+  if (fields === left) return left;
+  if (fields === right) return right;
+  // A new scalar result has both original inputs. Ordinary publication
+  // retains its original ordered, first-occurrence range union.
   const sourceRanges: TextRange[] = [];
-  if (left.sourceRanges) for (const range of left.sourceRanges) appendMethodSourceRange(sourceRanges, range);
-  else if (left.sourceRange) sourceRanges.push(left.sourceRange);
-  if (right.sourceRanges) for (const range of right.sourceRanges) appendMethodSourceRange(sourceRanges, range);
-  else if (right.sourceRange) appendMethodSourceRange(sourceRanges, right.sourceRange);
-  return {
-    verb: left.verb,
-    productFormKey: preferred.productFormKey ?? other.productFormKey,
-    ...((preferred.actionOwner ?? other.actionOwner)
-      ? { actionOwner: preferred.actionOwner ?? other.actionOwner } : {}),
-    lexicalHeadLength: preferred.lexicalHeadLength ?? other.lexicalHeadLength,
-    sourceRange: preferred.sourceRange ?? other.sourceRange,
-    sourceRanges: sourceRanges.length > 1 ? sourceRanges : undefined,
-    doseReference: preferred.doseReference ?? other.doseReference,
-    defaultRoute: preferred.defaultRoute ?? other.defaultRoute,
-    usesSiteRoute: preferred.usesSiteRoute ?? other.usesSiteRoute,
-    durationValence: preferred.durationValence ?? other.durationValence,
-    supportVerb: left.supportVerb ?? right.supportVerb,
-    applicationVerb: left.applicationVerb ?? right.applicationVerb,
-    procedureHead: left.procedureHead && right.procedureHead ? true : undefined,
-    headClass: leftClass,
-    text: preferred.text ?? other.text,
-    textElement: preferred.textElement ?? other.textElement,
-    coding: preferred.coding ?? other.coding
-  };
+  if (left!.sourceRanges) for (const range of left!.sourceRanges) appendMethodSourceRange(sourceRanges, range);
+  else if (left!.sourceRange) sourceRanges.push(left!.sourceRange);
+  if (right!.sourceRanges) for (const range of right!.sourceRanges) appendMethodSourceRange(sourceRanges, range);
+  else if (right!.sourceRange) appendMethodSourceRange(sourceRanges, right!.sourceRange);
+  return methodWithSourceRanges(fields, sourceRanges);
 }
 
 type AttachmentClass = "administration" | "procedure";
@@ -1440,11 +1409,15 @@ function closesInstructionEventCoordination(
  * other. A left delimiter, a selected measure, guard, time choice
  * or negative directive can still discharge its own connector. Keep
  * those dependencies on the exact daughters through preparation. */
-export function fixedCoordinationSource(sign: HpsgSign, left: boolean): number | undefined {
-  const { head, valence, cont } = sign.synsem;
+export function fixedCoordinationSource(sign: HpsgSign | NativeUnificationSource, left: boolean): number | undefined {
+  const meaning = nativeSourceMeaning(sign);
+  // Closed independent Actions have no implicit conjunction to project.
+  // Semantic sources retain the original marker and all of its guards.
+  if (!("valence" in meaning)) return;
+  const { head, valence, cont } = meaning;
   const marker = cont.coordinationMarker, range = marker?.sourceRange;
   if (!range || !marker.implicit || marker.coordination !== "conjunction" ||
-      !sign.tokens.length || left && range.end >= sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !sign.tokens.length || left && range.end >= conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd ||
       head.dose || valence.relativeInterval || cont.regimenAdjustment ||
       valence.prn || valence.instructionCondition || cont.condition || cont.guard ||
       cont.eventSyntax?.kind === "phrase" ||
@@ -9628,14 +9601,18 @@ function implicitBoundaryBlocksDaughter(marker: HpsgConditionInput, daughter: Hp
 /** A command takes an utterance boundary unless it is a closed
  * warning list on the right or a completed effect on the left. */
 const nativeCommandRows = new WeakMap<object, number>();
-export function commandRole(daughter: HpsgConditionInput | IndependentActionSource, before: boolean): BoundaryRole {
+export function commandRole(daughter: HpsgConditionInput | NativeUnificationSource, before: boolean): BoundaryRole {
   if ("producing" in daughter) {
     if (daughter.nativeSign) return commandRole(daughter.nativeSign, before);
+    if ("conditionInput" in daughter) return commandRole(daughter.conditionInput, before);
+    const meaning = nativeSourceMeaning(daughter);
+    if ("valence" in meaning)
+      throw new TypeError("A semantic command source requires its original condition input");
     // The same independentCommand predicate on this certified source:
     // all Actions are positive and local, with no withholding target or
     // Schedule. Only its existing withhold-administration branch can fire.
     // Zero is a continuing row; false would incorrectly absorb later heads.
-    const command = foldPhaseRow(daughter.actions, nativeCommandRows, (prior = 0, action) =>
+    const command = foldPhaseRow(meaning.actions, nativeCommandRows, (prior = 0, action) =>
       prior || Number(action.predicate.semanticClass === "withhold-administration"));
     return command ? BoundaryRole.Command : BoundaryRole.Open;
   }
@@ -10434,21 +10411,26 @@ function overtSequenceBetween(s: HpsgSynsem, start: number, end: number): boolea
  * delimiter only. Imported or shared positions outside the split
  * still use the exact two-sided constraint with the original signs. */
 export function measuredIndicationRelation(tokens: HpsgSign["tokens"]): HpsgDaughterRelation {
-  return {
-    // Neither measuredCourseEnd nor indicatedAdministrationStart exists
-    // on a certified source with no Dose, Method or PRN.
-    sourceTerm: () => undefined,
-    left(sign) {
+  function project(sign: HpsgSign | NativeUnificationSource, left: boolean) {
+    const meaning = nativeSourceMeaning(sign);
+    // The retained independent Action operation has no Dose, Method or PRN.
+    // Every semantic source contributes its actual fields to this equation.
+    if (!("valence" in meaning)) return;
+    if (left) {
       if (sign.type === "prn-sign" || sign.type === "medication-guard-phrase") return;
-      const amount = measuredCourseEnd(sign.synsem), last = tokens[sign.span.end - 1];
+      const amount = measuredCourseEnd(meaning), last = tokens[sign.span.end - 1];
       if (amount !== undefined && last && amount <= last.sourceEnd)
-        return overtSequenceBetween(sign.synsem, amount, last.sourceEnd) ? 1 : 0;
-    },
-    right(sign) {
-      const method = indicatedAdministrationStart(sign.synsem), first = tokens[sign.span.start];
+        return overtSequenceBetween(meaning, amount, last.sourceEnd) ? 1 : 0;
+    } else {
+      const method = indicatedAdministrationStart(meaning), first = tokens[sign.span.start];
       if (method !== undefined && first && first.sourceStart <= method)
-        return overtSequenceBetween(sign.synsem, first.sourceStart, method) ? 1 : 0;
-    },
+        return overtSequenceBetween(meaning, first.sourceStart, method) ? 1 : 0;
+    }
+  }
+  return {
+    left: sign => project(sign, true),
+    right: sign => project(sign, false),
+    sourceTerm: (source, left) => project(source as NativeUnificationSource, left),
     keys(term, _, emit) { if (term === 0) emit(0); },
     admits: (left, right) => left === 0 && right === 0
   };
@@ -10621,7 +10603,7 @@ export interface PreparedCombineDaughters {
   hasPreparation: boolean;
   hasRelationOverride: boolean;
   unresolvedSource: TextRange | undefined;
-  actionAdjunctTokens: readonly number[] | undefined;
+  readonly actionAdjunctTokens: NonNullable<ReturnType<typeof selectedActionAdjunctDaughters>>["consumedTokenIndices"] | undefined;
 }
 
 /** A postposed bilateral marker qualifies one selected Site across its
@@ -13164,7 +13146,7 @@ export interface MarkedIndependentActionSource extends IndependentActionSource {
  * A lexical marker retains its own native fields and has no Action placeholders. */
 export type NativeUnificationSource = IndependentActionSource | NativeMarkerSource |
   NativeConditionScopeSource | PreparedTransferSource | ProcedureEventInputSource |
-  BoundProcedureEventSource | NativeScalarSource;
+  BoundProcedureEventSource | NativeScalarOperandSource | ProcedureMethodInputSource | BoundProcedureMethodSource;
 
 export function nativeMarkerSource(sign: HpsgSign, producing: HpsgActiveConstraint): NativeMarkerSource {
   if (sign.type !== "connector-sign" || !sign.tokens.length)
@@ -13192,7 +13174,7 @@ export function leadingIndependentActionSource(
       terminal[0].kind !== AdviceRelation.Then || !terminal[0].implicit ||
       body.incoming || body.terminal?.length)
     throw new TypeError("Native leading Action source requires its declared implicit marker");
-  const selection = selectLeadingActionMarkerConstruction(marker.nativeSign, body);
+  const selection = selectNativeActionConstruction(marker.nativeSign, body);
   if (!selection || selection.motherType !== "head-marker-phrase" ||
       selection.construction.kind !== "head-marker" || selection.construction.operation !== "unify" ||
       selection.construction.headSide !== "right")
@@ -13231,29 +13213,40 @@ export function leadingIndependentActionSource(
 /** An ordinary selected unification retains its semantic record separately
  * from its source vectors. The operation input exposes only the original
  * readers' fields; the payload itself is never a Sign. */
-interface NativeScalarSourceBase extends NativePayloadSource {
-  readonly producing: import("./guarded-directive-domains").ScalarUnificationConstraint;
+type NativeScalarResultConstraint = ScalarUnificationConstraint | GuardedScalarConstraint;
+type NativeScalarInputConstraint = NativeScalarResultConstraint | ScopePredicateConstraint;
+
+interface NativeScalarSourceBase<TProducing extends NativeScalarInputConstraint> extends NativePayloadSource {
+  readonly producing: TProducing;
   readonly semantic: HpsgSynsem;
   readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
   readonly selectedScheduleDaughters?: HpsgSign["selectedScheduleDaughters"];
 }
 
-export interface NativeScalarInputSource extends NativeScalarSourceBase {
+export interface NativeScalarInputSource<TProducing extends NativeScalarInputConstraint = ScalarUnificationConstraint>
+  extends NativeScalarSourceBase<TProducing> {
   readonly kind: "scalar-input";
   readonly nativeSign: HpsgSign;
 }
 
-export interface NativeScalarUnificationSource extends NativeScalarSourceBase {
+export interface NativeScalarUnificationSource<TProducing extends NativeScalarResultConstraint = ScalarUnificationConstraint>
+  extends NativeScalarSourceBase<TProducing> {
   readonly kind: "scalar-unification";
   readonly history: EvidenceHistory;
   /** The original factory records this only after its live native acceptance. */
   readonly recordSchedule: boolean;
 }
 
-export type NativeScalarSource = NativeScalarInputSource | NativeScalarUnificationSource;
+export type NativeScalarSource<TProducing extends NativeScalarResultConstraint = ScalarUnificationConstraint> =
+  NativeScalarInputSource<TProducing> | NativeScalarUnificationSource<TProducing>;
 
-export function nativeScalarSource(sign: HpsgSign,
-  producing: import("./guarded-directive-domains").ScalarUnificationConstraint): NativeScalarInputSource {
+export type NativeScalarOperandSource = NativeScalarInputSource<NativeScalarInputConstraint> |
+  NativeScalarUnificationSource<NativeScalarResultConstraint>;
+
+/** Retain the actual original leaf for its declared scalar or predicate role.
+ * The same constructor never turns an unresolved PRN into a predicate. */
+export function nativeScalarSource<TProducing extends NativeScalarInputConstraint>(sign: HpsgSign,
+  producing: TProducing): NativeScalarInputSource<TProducing> {
   return {
     kind: "scalar-input", producing, nativeSign: sign, semantic: sign.synsem, conditionInput: sign,
     type: sign.type, span: sign.span, tokens: sign.tokens,
@@ -13297,8 +13290,8 @@ function openSelectedScheduleSources(
 /** Run the original ordinary selection, preparation, unification and
  * finalization on actual source operands. The certified producing interface
  * and shared Work admission remain the existing caller's responsibility. */
-export function composeNativeScalarSource(
-  producing: import("./guarded-directive-domains").ScalarUnificationConstraint,
+export function composeNativeScalarSource<TProducing extends NativeScalarResultConstraint>(
+  producing: TProducing,
   leftSource: NativeUnificationSource, rightSource: NativeUnificationSource,
   leftInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
   rightInput: HpsgFinalizationInput & Pick<HpsgSign, "construction">,
@@ -13306,10 +13299,10 @@ export function composeNativeScalarSource(
   acceptMother?: HpsgMotherAcceptance, temporal?: import("./schedule-constituents").ScheduleConstituents,
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
-): NativeScalarUnificationSource | undefined {
+): NativeScalarUnificationSource<TProducing> | undefined {
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput,
     () => selectUnification(leftInput, rightInput, context, requiredHead),
-    true, context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
+    "unify", context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
@@ -13318,7 +13311,7 @@ export function composeNativeScalarSource(
   if (!fs) return;
   const tokens = joinedTokens(leftSource.tokens, rightSource.tokens);
   let coverage = joinedCoverage(leftSource.coverage, rightSource.coverage);
-  if (prepared.actionAdjunctTokens?.length) coverage = joinedCoverage(coverage, prepared.actionAdjunctTokens.slice());
+  if (prepared.actionAdjunctTokens?.length) coverage = joinedCoverage(coverage, prepared.actionAdjunctTokens);
   if (coverage.length !== finalized.consumedCount)
     throw new TypeError("Native unification lost its selected source coverage");
   const span = { start: Math.min(leftInput.span.start, rightInput.span.start),
@@ -13338,7 +13331,7 @@ export function composeNativeScalarSource(
     type: construction.motherType, span, tokens, coverage, synsem: semantic, history,
     construction: traits.construction, warnings: traits.warnings, selectedScheduleDaughters
   };
-  const source: NativeScalarUnificationSource = {
+  const source: NativeScalarUnificationSource<TProducing> = {
     kind: "scalar-unification", producing, semantic, conditionInput, type: construction.motherType,
     span, tokens, coverage, firstToken: leftSource.firstToken, lastToken: rightSource.lastToken,
     fs, history, score, traits, selection: construction, recordSchedule,
@@ -13348,7 +13341,7 @@ export function composeNativeScalarSource(
   return source;
 }
 
-export function materializeNativeScalarSource(source: NativeScalarSource): HpsgSign {
+export function materializeNativeScalarSource(source: NativeScalarOperandSource): HpsgSign {
   if (source.kind === "scalar-input") return source.nativeSign;
   if (source.sign) return source.sign;
   const traits = { ...source.traits, siteTokenIndices: selectedUniqueSourceIndices(source.siteIndices) };
@@ -13361,8 +13354,11 @@ export function materializeNativeScalarSource(source: NativeScalarSource): HpsgS
 /** The scoped operation owns an actual semantic record and original native
  * support. Its operation input is a stable semantic/source view, never a Sign
  * used by Work or a projected independent-Action source. */
-export interface NativeConditionScopeSource extends NativePayloadSource {
+export interface NativeConditionScopeSource<TProducing extends HpsgActiveConstraint = HpsgActiveConstraint>
+  extends NativePayloadSource {
+  readonly producing: TProducing;
   readonly history: EvidenceHistory;
+  readonly recordSchedule: boolean;
   readonly operation: "scope";
   readonly semantic: HpsgSynsem;
   readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
@@ -13375,35 +13371,30 @@ export interface NativeConditionScopeSource extends NativePayloadSource {
  * daughters. The original factory supplies the producing incidence and live
  * predicate witness; no broad combine executor or materialized daughter is
  * involved in selection, preparation, closure or proof composition. */
-export function composeNativeConditionScope(
-  producing: HpsgActiveConstraint,
-  leftSource: NativePayloadSource, rightSource: NativePayloadSource,
+export function composeNativeConditionScope<TProducing extends HpsgActiveConstraint>(
+  producing: TProducing,
+  leftSource: NativeUnificationSource, rightSource: NativeUnificationSource,
   leftInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">,
   rightInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">,
   predicateSources: { readonly left?: HpsgSign; readonly right?: HpsgSign },
-  context: HpsgUnificationContext, completeSourceLimit?: number
-): NativeConditionScopeSource | undefined {
-  const selected = preselectInstructionConditionDaughters(leftInput, rightInput, context);
+  context: HpsgUnificationContext, completeSourceLimit?: number,
+  acceptMother?: HpsgMotherAcceptance, temporal?: import("./schedule-constituents").ScheduleConstituents,
+  requiredHead?: "administration" | "preparation-use",
+  projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
+): NativeConditionScopeSource<TProducing> | undefined {
+  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
+    const selection = selectUnification(leftInput, rightInput, context, requiredHead, predicateSources);
+    if (!selection || selection.selectedConstruction.construction.operation !== "scope") return selection;
+    const predicateSign = selection.predicateSource;
+    if (!predicateSign) throw new TypeError("Native scope requires its actual current predicate witness");
+    return { ...selection, deduceSpecial: () => selection.selectedCondition && scopeInstructionCondition(
+      selection.selectedCondition, selection.nonHead, selection.target, predicateSign, context) };
+  }, "scope", context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram, predicateSources);
   if (!selected) return;
-  const { left, right, leftCondition, rightCondition, requiresPreparationUse } = selected;
-  const selection = selectHpsgConstruction(left, right, { left: leftCondition, right: rightCondition });
-  if (!selection || selection.construction.operation !== "scope") return;
-  const leftHeads = selection.construction.headSide === "left";
-  const target = leftHeads ? left : right, predicate = leftHeads ? right : left;
-  const condition = (leftHeads ? rightCondition : leftCondition) ?? predicate.synsem.cont.condition;
-  if (!condition) return;
-  // These original selected-construction obligations apply before preparation.
-  if (left.synsem.valence.site?.lateralComplement === SNOMED_CT_BILATERAL_QUALIFIER_CODE ||
-      right.synsem.valence.site?.lateralComplement === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return;
-  const prepared = prepareConditionScopeDaughters(left, right, requiresPreparationUse, context);
-  if (!prepared) return;
-  const predicateSign = leftHeads ? predicateSources.right : predicateSources.left;
+  const { selectedConstruction: selection, prepared, finalized, score, recordSchedule } = selected;
+  const left = leftInput, right = rightInput;
+  const predicateSign = selection.construction.headSide === "left" ? predicateSources.right : predicateSources.left;
   if (!predicateSign) throw new TypeError("Native scope requires its actual current predicate witness");
-  const scoped = scopeInstructionCondition(condition, predicate, target, predicateSign, context);
-  if (!scoped) return;
-  const finalized = finalizeCombinedSynsem(left, right, target, predicate, selection, prepared,
-    scoped, context, undefined, completeSourceLimit, condition);
-  if (!finalized) return;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
   const tokens = joinedTokens(leftSource.tokens, rightSource.tokens);
   const coverage = joinedCoverage(leftSource.coverage, rightSource.coverage);
@@ -13420,51 +13411,20 @@ export function composeNativeConditionScope(
   const a = leftSource.siteIndices ?? leftSource.traits.siteTokenIndices;
   const b = rightSource.siteIndices ?? rightSource.traits.siteTokenIndices;
   const siteIndices = a?.length && b?.length ? new JoinedVector(a, b) : a?.length ? a : b;
-  const evidence: NativeEvidenceSource[] = [];
-  if (finalized.scopedGuardEvidence) evidence.push({ rule: "hpsg.cx.guard.administration-scope", coverage });
-  if (prepared.hasPreparation) evidence.push({ rule: "hpsg.cx.preparation-use", coverage });
-  if (finalized.relativePoint) evidence.push({ rule: RELATIVE_ADMINISTRATION_POINT_RULE,
-    coverage, scheduleFields: ["count"] });
-  if (prepared.qualifiedDaypartTokens) evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,
-    coverage: prepared.qualifiedDaypartTokens });
-  if (finalized.unresolvedSource) evidence.push({ rule: "hpsg.cx.unresolved-directive", lexicalCategory: "instruction",
-    coverage: unresolvedSourceTokenIndices(left, right, finalized.unresolvedSource) });
-  evidence.push({ rule: "hpsg.phrase.unify-adjacent", coverage });
-  const history = EvidenceHistory.withRules(leftSource.history, rightSource.history, evidence);
+  const history = EvidenceHistory.withRules(leftSource.history, rightSource.history,
+    combinedEvidenceSources(left, right, prepared, finalized, coverage, "hpsg.phrase.unify-adjacent"));
   const fs = combineSignFeatureStructures(leftSource.fs, rightSource.fs, selection.motherType,
-    selection.construction.headSide, semantic);
+    selection.construction.headSide, combinedFeatureSelection(left, right, selection, prepared, finalized, semantic));
   if (!fs) return;
-  // Only still-open actual slots survive. A complete native support interval
-  // proves membership directly; sparse source support retains the same set.
-  let consumed: Set<number> | undefined;
-  const complete = coverage.ascending && coverage.first === span.start && coverage.last + 1 === span.end &&
-    coverage.length === span.end - span.start;
-  const has = (index: number) => {
-    if (complete) return span.start <= index && index < span.end;
-    if (!consumed) {
-      consumed = new Set<number>();
-      const cursor = new SourceCursor(coverage);
-      for (let value = cursor.next(); value !== undefined; value = cursor.next()) consumed.add(value);
-    }
-    return consumed.has(index);
-  };
-  let selectedScheduleDaughters: Array<NonNullable<HpsgSign["selectedScheduleDaughters"]>[number]> | undefined;
-  for (const slots of [left.selectedScheduleDaughters, right.selectedScheduleDaughters]) {
-    if (!slots) continue;
-    for (const slot of slots) {
-      let open = false;
-      for (const index of slot.tokenIndices) if (!has(index)) { open = true; break; }
-      if (open) (selectedScheduleDaughters ??= []).push(slot);
-    }
-  }
+  const selectedScheduleDaughters = openSelectedScheduleSources(left, right, coverage);
   const conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings"> = {
     type: selection.motherType, span, tokens, coverage, synsem: semantic, history,
     selectedScheduleDaughters, construction: traits.construction, warnings: traits.warnings
   };
-  const source: NativeConditionScopeSource = {
+  const source: NativeConditionScopeSource<TProducing> = {
     operation: "scope", producing, type: selection.motherType, span, tokens, coverage,
     firstToken: leftSource.firstToken, lastToken: rightSource.lastToken,
-    fs, history, score: leftSource.score + rightSource.score + 1,
+    fs, history, score, recordSchedule,
     traits, selection, semantic, conditionInput, conditionPredicate: predicateSign,
     selectedScheduleDaughters, siteIndices
   };
@@ -13711,6 +13671,99 @@ export function procedureEventPayload(context: HpsgUnificationContext,
   };
 }
 
+/** Actual native terminals of the Method/material operation. The Method
+ * may nominate an Action whose material has not yet entered its coverage. */
+export interface ProcedureMethodInputSource extends NativePayloadSource {
+  readonly kind: "procedure-method" | "procedure-material";
+  readonly nativeSign: HpsgSign;
+  readonly semantic: HpsgSynsem;
+}
+
+/** Initial fixed-size procedure result. Its Method, Event and row remain
+ * actual selected objects. Growing procedure sequences use retained columns
+ * and a Method range source rather than copying this semantic record. */
+export interface BoundProcedureMethodSource extends NativePayloadSource {
+  readonly kind: "bound-procedure-method";
+  readonly history: EvidenceHistory;
+  readonly conditionInput: HpsgFinalizationInput & Pick<HpsgSign, "construction" | "warnings">;
+  readonly type: "head-adjunct-phrase";
+  readonly semantic: HpsgSynsem;
+  readonly method: ProcedureMethodSource;
+}
+
+export function procedureMethodPayload(context: HpsgUnificationContext,
+  classify: (sign: HpsgSign) => ProcedureMethodInputConstraint | undefined) {
+  return {
+    materialize: materializeProcedureMethodPayload,
+    native(sign: HpsgSign): ProcedureMethodInputSource | undefined {
+      const producing = classify(sign);
+      if (!producing) return;
+      return {
+        kind: producing.kind, producing, nativeSign: sign, sign, semantic: sign.synsem,
+        type: sign.type, span: sign.span, tokens: sign.tokens,
+        firstToken: sign.tokens[0], lastToken: sign.tokens[sign.tokens.length - 1],
+        coverage: sign.consumedTokenIndices, fs: sign.fs, history: evidenceHistory(sign), score: sign.score,
+        traits: { construction: sign.construction, siteTokenIndices: sign.siteTokenIndices, warnings: sign.warnings }
+      };
+    },
+    compose(producing: ProcedureAtomConstraint, left: ProcedureMethodInputSource, right: ProcedureMethodInputSource,
+      start: number, split: number, end: number, accept?: HpsgMotherAcceptance,
+      completeSourceLimit?: number, projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem): BoundProcedureMethodSource {
+      if (left.kind !== "procedure-method" || right.kind !== "procedure-material" ||
+          left.span.start !== start || left.span.end !== split || right.span.start !== split || right.span.end !== end)
+        throw new TypeError("Native Method/material source requires its original adjacent operands");
+      const selected = selectedCombinedSource(left.nativeSign, right.nativeSign, context, accept, completeSourceLimit,
+        undefined, undefined, projectClosedProgram);
+      if (!selected) throw new TypeError("Declared Method/material source did not select its original operation");
+      const { selectedConstruction: selection, prepared, finalized, score } = selected;
+      if (selection.motherType !== "head-adjunct-phrase" || selection.construction.kind !== "head-adjunct" ||
+          selection.construction.operation !== "unify" || selection.construction.headSide !== "left" ||
+          finalized.relationView || finalized.relativePoint || finalized.scopedGuardEvidence ||
+          finalized.unresolvedSource || prepared.hasPreparation || prepared.qualifiedDaypartTokens ||
+          prepared.actionAdjunctTokens || selected.source)
+        throw new TypeError("Declared Method/material source has an unresolved original source obligation");
+      const semantic = finalized.synsem, method = procedureMethodSource(semantic.head.method!);
+      if (!method) throw new TypeError("Declared Method source lost its actual lexical range");
+      const tokens = joinedTokens(left.tokens, right.tokens), coverage = joinedCoverage(left.coverage, right.coverage);
+      const fs = combineSignFeatureStructures(left.fs, right.fs, selection.motherType,
+        selection.construction.headSide, semantic);
+      if (!fs) throw new TypeError("Declared Method source did not unify its original typed graph");
+      const history = EvidenceHistory.withRule(left.history, right.history, "hpsg.phrase.unify-adjacent", coverage);
+      const span = { start, end };
+      const traits: HpsgMotherTraits = {
+        construction: { kind: selection.construction.kind, operation: selection.construction.operation,
+          headSide: selection.construction.headSide, leftType: left.type, rightType: right.type },
+        siteTokenIndices: appendUnique(left.traits.siteTokenIndices, right.traits.siteTokenIndices),
+        warnings: appendUnique(left.traits.warnings, right.traits.warnings)
+      };
+      const conditionInput: BoundProcedureMethodSource["conditionInput"] = {
+        type: selection.motherType, span, tokens, coverage, synsem: semantic, history,
+        construction: traits.construction, warnings: traits.warnings
+      };
+      const source: BoundProcedureMethodSource = {
+        kind: "bound-procedure-method", producing, semantic, method, conditionInput,
+        type: selection.motherType, span, tokens, coverage,
+        firstToken: left.firstToken, lastToken: right.lastToken, fs, history, score, selection, traits
+      };
+      recordConditionSource(source, left, right);
+      return source;
+    }
+  };
+}
+
+
+/** Publish the requested original Method result once. The actual source
+ * identity remains the key for subsequent native table and graph reads. */
+export function materializeProcedureMethodPayload(source: BoundProcedureMethodSource): HpsgSign {
+  if (source.sign) return source.sign;
+  const sign = materializeSelectedSign(source.type, source.span, source.tokens, source.semantic,
+    source.fs, source.history, source.score, source.traits, source.coverage);
+  const original = motherSources.get(sign);
+  if (!original) throw new TypeError("Constructed native Method Sign lost its original source record");
+  original.nativePayload = source;
+  return source.sign = sign;
+}
+
 function independentSourceArray<T>(source: SourceVector<T>): T[] {
   return source instanceof JoinedVector ? phaseArray(source) : source;
 }
@@ -13812,12 +13865,11 @@ export function independentActionPayload(_context: HpsgUnificationContext,
       if (left.incoming || left.terminal?.length || !marker?.sourceRange || marker.implicit ||
           marker.coordination !== "conjunction")
         throw new TypeError("Native Action payload requires its certified selected conjunction");
-      // A constructed result has consumed its incoming marker, so the right
-      // input remains an actual native marked source. The first operation
-      // selects the original registered construction on actual native Signs;
-      // subsequent left extensions retain that same declared construction.
-      const selection = left.selection ?? (left.nativeSign && right.nativeSign
-        ? selectHpsgConstruction(left.nativeSign, right.nativeSign) : undefined);
+      // A prior Action operation may be Event binding. Reuse its schema only
+      // after coordination has actually selected it; a new operation selects
+      // from the same original ordered schemas on the retained source traits.
+      const selection = left.selection?.construction.operation === "coordinate-actions"
+        ? left.selection : selectNativeActionConstruction(left, right);
       if (!selection || selection.construction.operation !== "coordinate-actions")
         throw new TypeError("Native Action payload is missing its original selected construction");
       const boundary = selectedDirectiveCoordination(left.lastDirective.frame, right.firstDirective.frame,
@@ -13933,9 +13985,13 @@ interface UnificationFact {
   recordSchedule: boolean;
 }
 
+interface UnificationPredicates {
+  readonly left?: HpsgSign;
+  readonly right?: HpsgSign;
+}
+
 function selectUnification<T extends HpsgFinalizationInput>(left: T, right: T, context: HpsgUnificationContext,
-  requiredHead?: "administration" | "preparation-use") {
-  const originalLeft = left, originalRight = right;
+  requiredHead?: "administration" | "preparation-use", predicates?: UnificationPredicates) {
   let leftCondition: HpsgConditionFeature | undefined;
   let rightCondition: HpsgConditionFeature | undefined;
   let requiresPreparationUse = false;
@@ -14054,7 +14110,7 @@ function selectUnification<T extends HpsgFinalizationInput>(left: T, right: T, c
       conflictingSiteDemands(prepared.selectedLeft, prepared.selectedRight, context)) return undefined;
   return { left, right, target, nonHead, selectedConstruction, prepared, ordinary, leftHeads,
     selectedCondition: (leftHeads ? rightCondition : leftCondition) ?? nonHead.synsem.cont.condition,
-    predicateSource: leftHeads ? originalRight : originalLeft,
+    predicateSource: leftHeads ? predicates?.right : predicates?.left,
     compareSchedule, recordSchedule };
 }
 
@@ -14102,7 +14158,7 @@ function selectSignedUnification(
   left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext,
   requiredHead?: "administration" | "preparation-use"
 ): UnificationSelection | undefined {
-  const selected = selectUnification(left, right, context, requiredHead);
+  const selected = selectUnification(left, right, context, requiredHead, { left, right });
   if (!selected || selected.ordinary) return selected;
   const { target, nonHead, selectedConstruction, prepared, leftHeads } = selected;
   return { ...selected, deduceSpecial: () => combineSpecialOperation(
@@ -14124,15 +14180,16 @@ type UnificationCell = {
  * port has already certified the order and values of selected lists.
  * Rebuild only the records with a changed support edge. */
 function supportedMeaning(meaning: FinalizedCombinedSynsem, inputs: readonly HpsgSynsem[],
-  selection: UnificationSelection, a: HpsgFinalizationInput, b: HpsgFinalizationInput): FinalizedCombinedSynsem {
+  selection: UnificationSelection, a: HpsgFinalizationInput, b: HpsgFinalizationInput,
+  currentPredicate?: HpsgSign): FinalizedCombinedSynsem {
   const value = meaning.synsem;
   const left = a.synsem, right = b.synsem;
   // A scope closes on the actual predicate sign. Ranking can replace
   // that sign without changing a single field of its SYNSEM.
   const scope = selection.selectedConstruction.construction.operation === "scope";
   const prior = scope ? selection.predicateSource : undefined;
-  const current = selection.leftHeads ? b : a;
-  const replaced = prior && prior !== current && prior.synsem === inputs[selection.leftHeads ? 1 : 0];
+  const current = currentPredicate;
+  const replaced = prior && current && prior !== current && prior.synsem === inputs[selection.leftHeads ? 1 : 0];
   if (!replaced && inputs[0] === left && inputs[1] === right) return meaning;
   const bindings = new Map<object, object>();
   if (replaced) bindings.set(prior, current);
@@ -14368,11 +14425,11 @@ export function unificationDaughterPorts(context: HpsgUnificationContext, routes
 function selectedCombinedMeaning(
   left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
   leftInput: HpsgFinalizationInput, rightInput: HpsgFinalizationInput,
-  select: () => UnificationSelection | undefined, ordinaryOnly: boolean,
+  select: () => UnificationSelection | undefined, requiredOperation: "unify" | "scope" | undefined,
   context: HpsgUnificationContext, acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
   requiredHead?: "administration" | "preparation-use",
-  projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
+  projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem, predicates?: UnificationPredicates
 ) {
   if (!generalConstructionDaughter(leftInput) || !generalConstructionDaughter(rightInput)) return;
   const plan = canPlanNativeUnification(context)
@@ -14383,10 +14440,18 @@ function selectedCombinedMeaning(
     selection = select() ?? false;
     // A different native producer may own this special construction. Its
     // absence here cannot cache a failure for the original signed operation.
-    if (selection && ordinaryOnly && !selection.ordinary) return;
+    if (selection && requiredOperation &&
+        (requiredOperation === "unify" ? !selection.ordinary :
+          selection.selectedConstruction.construction.operation !== requiredOperation)) return;
     if (cell) cell.selection = selection;
   }
-  if (!selection || ordinaryOnly && !selection.ordinary) return;
+  if (!selection || requiredOperation &&
+      (requiredOperation === "unify" ? !selection.ordinary :
+        selection.selectedConstruction.construction.operation !== requiredOperation)) return;
+  const currentPredicate = selection.leftHeads ? predicates?.right : predicates?.left;
+  if (selection.selectedConstruction.construction.operation === "scope" &&
+      (!selection.predicateSource || !currentPredicate))
+    throw new TypeError("The selected scope operation requires its actual predicate Signs");
   // Domination reads live witnesses. It cannot invalidate the selection
   // or publish a failure for a later consumer of the same equation.
   if (selection.compareSchedule && temporal?.dominated(left, right, selection.selectedConstruction.motherType)) return;
@@ -14408,7 +14473,7 @@ function selectedCombinedMeaning(
   // unification. Derive its actual weight before this admission.
   const score = left.score + right.score +
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
-  const live = cell ? supportedMeaning(meaning, cell.inputs, selection, leftInput, rightInput) : meaning;
+  const live = cell ? supportedMeaning(meaning, cell.inputs, selection, leftInput, rightInput, currentPredicate) : meaning;
   const synsem = projectClosedProgram ? projectClosedProgram(live.synsem) : live.synsem;
   const finalized = synsem === live.synsem ? live : { ...live, synsem };
   const start = Math.min(left.span.start, right.span.start), end = Math.max(left.span.end, right.span.end);
@@ -14423,8 +14488,8 @@ function selectedCombinedSource(
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ) {
   const selected = selectedCombinedMeaning(left, right, left, right,
-    () => selectSignedUnification(left, right, context, requiredHead), false,
-    context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
+    () => selectSignedUnification(left, right, context, requiredHead), undefined,
+    context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram, { left, right });
   if (!selected) return;
   const { selectedConstruction, prepared, finalized, score, start, end, recordSchedule } = selected;
   const slots = left.selectedScheduleDaughters && right.selectedScheduleDaughters

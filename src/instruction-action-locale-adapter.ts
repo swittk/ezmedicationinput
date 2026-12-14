@@ -363,6 +363,13 @@ export function hasRegisteredInstructionActionWording(locale: string, negated: b
     (negated ? actual.renderNegated !== stock.renderNegated : actual.applyPositiveModality !== stock.applyPositiveModality);
 }
 
+/** A source preference can observe the complete authored Action before
+ * the selected renderer runs. Compare the actual hook without calling it. */
+export function hasRegisteredInstructionActionSourcePreference(locale: string): boolean {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  return adapter.prefersAuthoredAction !== NATIVE_ADAPTERS.get(adapter.locale)?.prefersAuthoredAction;
+}
+
 /** A selected cadence and duration remain translatable
  * beside an untranslated noun. Retain the complete Object spelling.
  * A provider that owns the source decision or renderer keeps that decision. */
@@ -388,8 +395,7 @@ export function timedRepeatObject(frame: AdviceFrame, locale: string): AdviceArg
         getQuantityDurationUnit(arg.quantity) && (arg.quantity.value !== undefined || arg.quantity.range)) duration = true;
     else return undefined;
   }
-  const adapter = getInstructionActionLocaleAdapter(locale);
-  if (adapter.prefersAuthoredAction !== NATIVE_ADAPTERS.get(adapter.locale)?.prefersAuthoredAction ||
+  if (hasRegisteredInstructionActionSourcePreference(locale) ||
       hasRegisteredInstructionActionWording(locale, false)) return undefined;
   return object;
 }

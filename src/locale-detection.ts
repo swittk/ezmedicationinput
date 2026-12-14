@@ -43,6 +43,12 @@ export function registerMedicationLocaleDetector(detector: MedicationLocaleDetec
   }
 }
 
+/** Source-language observation can call a supplied detector in any locale.
+ * Reading this metadata does not replay that callback on another source. */
+export function hasRegisteredMedicationLocaleDetector(): boolean {
+  return registeredSourceLocales.size > 0;
+}
+
 export function shouldJoinAdjacentSourceTokens(left: string, right: string): boolean {
   return DETECTORS.some(
     (detector) => detector.joinsAdjacentSourceTokens === true && detector.test(left) && detector.test(right)

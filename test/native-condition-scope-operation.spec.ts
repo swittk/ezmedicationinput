@@ -6,31 +6,31 @@ import { FhirPeriodUnit } from "../src/types";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
 import { constructionDaughterJoin } from "../src/hpsg/constructions";
 import { nonlocalConditionTarget, selectedFinalArgumentPeriod } from "../src/hpsg/condition-source";
-import { evidenceHistory } from "../src/hpsg/evidence-history";
 import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import { nativeUnificationContext } from "../src/hpsg/native-unification-context";
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
 import { doseLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
 import { prnLexicalRule } from "../src/hpsg/rules/prn-rules";
 import { separatedIntervalRule } from "../src/hpsg/rules/timing-rules";
-import { JoinedVector, joinedCoverage } from "../src/hpsg/source-history";
+import { JoinedCoverage, JoinedVector } from "../src/hpsg/source-history";
+import {
+  composeScalarScopeConstraint, scalarScopeConstraint, type ScalarScopeConstraint
+} from "../src/hpsg/guarded-directive-domains";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
 import {
-  composeNativeConditionScope, materializeNativeConditionScope, selectedConditionPredicateSign,
-  type HpsgFinalizationInput, type NativePayloadSource
+  combineSigns, composeNativeConditionScope, materializeNativeConditionScope, nativeScalarSource, selectedConditionPredicateSign,
+  type NativeScalarInputSource
 } from "../src/hpsg/unification";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
-import type { HpsgActiveConstraint, HpsgSign } from "../src/hpsg/signature";
+import type { HpsgSign } from "../src/hpsg/signature";
 
 function required<T>(value: T | undefined, name: string): T {
   if (value === undefined) throw new TypeError("Missing original scope fixture: " + name);
   return value;
 }
 
-// This file qualifies the semantic operation and original proof transport.
-// The opaque witness below makes no claim about producing-I admission, Work,
-// source induction, or binding in the shared native payload factory.
-const operationWitness: HpsgActiveConstraint = { key: "test.scope-operation-only" };
+// These controls exercise actual scalar receiving/producing interfaces,
+// the original semantic operation, and its native proof transport.
 
 function clause(source: string, locale: "en" | "th", tokens = tokenize(source)): HpsgClauseContext {
   const context = eventContext(tokens, undefined, { locale }, source);
@@ -74,43 +74,38 @@ function administration(source: string, locale: "en" | "th", unit = "tab") {
 type ScopeFixture = ReturnType<typeof administration>;
 
 function nativeInput(sign: HpsgSign) {
-  const tokenSplit = Math.max(1, Math.floor(sign.tokens.length / 2));
-  const supportSplit = Math.max(1, Math.floor(sign.consumedTokenIndices.length / 2));
-  const tokens = new JoinedVector(sign.tokens.slice(0, tokenSplit), sign.tokens.slice(tokenSplit));
-  const coverage = joinedCoverage(sign.consumedTokenIndices.slice(0, supportSplit),
-    sign.consumedTokenIndices.slice(supportSplit));
-  const history = evidenceHistory(sign);
-  const source: NativePayloadSource = {
-    producing: operationWitness, type: sign.type, span: sign.span, tokens, coverage,
-    firstToken: required(sign.tokens[0], "first token"),
-    lastToken: required(sign.tokens[sign.tokens.length - 1], "last token"),
-    fs: sign.fs, history, score: sign.score,
-    traits: { construction: sign.construction, siteTokenIndices: sign.siteTokenIndices,
-      warnings: sign.warnings, prohibitedAlternative: sign.prohibitedAlternative }
-  };
-  const input: HpsgFinalizationInput & Pick<HpsgSign, "construction"> = {
-    type: sign.type, span: sign.span, synsem: sign.synsem, tokens, coverage, history,
-    construction: sign.construction, choiceClockStops: sign.choiceClockStops,
-    selectedScheduleDaughters: sign.selectedScheduleDaughters, prohibitedAlternative: sign.prohibitedAlternative
-  };
-  return { source, input, tokens, coverage };
+  const producing = required(scalarScopeConstraint(sign), "actual " + sign.type + " interface");
+  const source = nativeScalarSource(sign, producing);
+  expect(source.nativeSign).toBe(sign);
+  expect(source.conditionInput).toBe(sign);
+  expect(source.semantic).toBe(sign.synsem);
+  expect(source.fs).toBe(sign.fs);
+  retainedLeaf(source);
+  return source;
+}
+
+function retainedLeaf(source: NativeScalarInputSource<ScalarScopeConstraint>): void {
+  expect(source.sign).toBe(source.nativeSign);
+  expect(source.tokens).toBe(source.nativeSign.tokens);
+  expect(source.coverage).toBe(source.nativeSign.consumedTokenIndices);
 }
 
 function runScope(fixture: ScopeFixture, guard = fixture.guard, context = fixture.context) {
   const left = nativeInput(fixture.target), right = nativeInput(guard);
-  const source = required(composeNativeConditionScope(operationWitness,
-    left.source, right.source, left.input, right.input, { right: guard }, context.deps, context.limit),
+  const producing = required(composeScalarScopeConstraint(left.producing, right.producing,
+    left.firstToken.sourceStart, right.lastToken.sourceEnd), "actual scope equation");
+  if (producing.kind !== "guarded-scalar") throw new TypeError("Scope did not produce its guarded interface");
+  const source = required(composeNativeConditionScope(producing,
+    left, right, left.conditionInput, right.conditionInput, { right: guard }, context.deps, context.limit),
   "native scope operation");
-  expect(source.producing).toBe(operationWitness);
+  expect(source.producing).toBe(producing);
   expect(source.conditionPredicate).toBe(guard);
-  for (const daughter of [left, right]) {
-    expect(daughter.source.sign).toBeUndefined();
-    expect(daughter.tokens.values).toBeUndefined();
-    expect(daughter.coverage.values).toBeUndefined();
-  }
+  for (const daughter of [left, right]) retainedLeaf(daughter);
+  expect(source.sign).toBeUndefined();
   expect(source.tokens).toBeInstanceOf(JoinedVector);
+  expect(source.coverage).toBeInstanceOf(JoinedCoverage);
   expect(source.tokens instanceof JoinedVector && source.tokens.values).toBeUndefined();
-  expect(source.coverage instanceof JoinedVector && source.coverage.values).toBeUndefined();
+  expect(source.coverage instanceof JoinedCoverage && source.coverage.values).toBeUndefined();
   const predicate = required(guard.synsem.valence.instructionCondition, "predicate daughter");
   const closed = required(source.semantic.valence.instructionConditionAntecedents?.find(value =>
     value.sourceStart === predicate.sourceStart && value.predicate === predicate.predicate), "closed antecedent");
@@ -165,7 +160,7 @@ it.each([
   const conditionBoundary = nonlocalConditionTarget(source);
   const finalArgumentPeriod = selectedFinalArgumentPeriod(source);
   expect(source.tokens instanceof JoinedVector && source.tokens.values).toBeUndefined();
-  expect(source.coverage instanceof JoinedVector && source.coverage.values).toBeUndefined();
+  expect(source.coverage instanceof JoinedCoverage && source.coverage.values).toBeUndefined();
   const selected = materializeNativeConditionScope(source);
   expect(nativeConstruction).toBe(construction.left(selected));
   expect(construction.sourceTerm!(source, false)).toBe(construction.right(selected));
@@ -176,21 +171,17 @@ it.each([
   expect(selected.evidence).toEqual(fixture.expected.evidence);
   expect(selected.tokens).toEqual(fixture.expected.tokens);
   expect(selected.consumedTokenIndices).toEqual(fixture.expected.consumedTokenIndices);
-  for (const daughter of [left, right]) {
-    expect(daughter.source.sign).toBeUndefined();
-    expect(daughter.tokens.values).toBeUndefined();
-    expect(daughter.coverage.values).toBeUndefined();
-  }
+  for (const daughter of [left, right]) retainedLeaf(daughter);
 });
 
 it("does not promote the adjacent bare Q6H Time into the condition's administration", () => {
   const fixture = administration("Take 1 tablet every 6 hours if vomiting more than 3 times a day", "en");
   expect(UNIFY_ADJACENT.combine(fixture.context, fixture.interval, fixture.guard)).toBeUndefined();
   const left = nativeInput(fixture.interval), right = nativeInput(fixture.guard);
-  expect(composeNativeConditionScope(operationWitness, left.source, right.source,
-    left.input, right.input, { right: fixture.guard }, fixture.context.deps, fixture.context.limit)).toBeUndefined();
-  expect(left.tokens.values).toBeUndefined();
-  expect(right.tokens.values).toBeUndefined();
+  expect(composeScalarScopeConstraint(left.producing, right.producing,
+    left.firstToken.sourceStart, right.lastToken.sourceEnd)).toBeUndefined();
+  retainedLeaf(left);
+  retainedLeaf(right);
 });
 
 it("retains each actual lexical predicate and request when the same source is read again", () => {
@@ -211,4 +202,22 @@ it("retains each actual lexical predicate and request when the same source is re
   const prn = required(next.source.semantic.valence.prn, "fresh executable PRN");
   expect(prn.lookupRequest ?? prn.reasons?.[0]?.lookupRequest)
     .toBe(reading.lookupRequest ?? reading.reasons?.[0]?.lookupRequest);
+});
+
+
+it("rebinds a shared scope deduction to the actual current predicate Sign", () => {
+  const fixture = administration("Take 1 tablet every 6 hours if vomiting more than 3 times a day", "en");
+  const replacement: HpsgSign = { ...fixture.guard, score: fixture.guard.score + 5 };
+  const first = required(combineSigns(fixture.target, fixture.guard, fixture.context.deps,
+    "hpsg.phrase.unify-adjacent"), "first original scope");
+  const current = required(combineSigns(fixture.target, replacement, fixture.context.deps,
+    "hpsg.phrase.unify-adjacent"), "current original scope");
+  const predicate = required(replacement.synsem.valence.instructionCondition, "current predicate");
+  const closed = required(current.synsem.valence.instructionConditionAntecedents?.find(value =>
+    value.sourceStart === predicate.sourceStart && value.predicate === predicate.predicate), "current antecedent");
+  expect(selectedConditionPredicateSign(closed)).toBe(replacement);
+  expect(current.score).toBe(fixture.target.score + replacement.score + 1);
+  expect(current.synsem.head.dose).toEqual(first.synsem.head.dose);
+  expect(current.synsem.head.schedule).toEqual(first.synsem.head.schedule);
+  expect(current.synsem.valence.prn).toEqual(first.synsem.valence.prn);
 });

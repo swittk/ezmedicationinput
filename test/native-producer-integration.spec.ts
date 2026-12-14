@@ -12,6 +12,8 @@ import { selectedActionOrigin } from "../src/hpsg/action-binding";
 import type { HpsgSign } from "../src/hpsg/signature";
 import { daughterAlternatives } from "../src/hpsg/daughter-relation";
 import { canonicalFeatureStructure } from "../src/hpsg/type-system";
+import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
+import { ownedClinicalSourceRanges, sourceLength } from "../src/hpsg/chart";
 
 function required<T>(value: T | undefined | null, label: string): T {
   if (value === undefined || value === null) throw new TypeError("Missing original " + label);
@@ -38,9 +40,10 @@ function registeredFactory(context: ReturnType<typeof contextFor>) {
     context, UNIFY_ADJACENT.daughterPorts(context), relations);
   function receiving(source: Parameters<typeof factory.materialize>[0], ordinary: HpsgSign) {
     const term = required(factory.term, "registered receiving equation");
-    for (const relation of relations) {
-      expect(term(source, relation, true)).toBe(relation.left(ordinary));
-      expect(term(source, relation, false)).toBe(relation.right(ordinary));
+    for (let index = 0; index < relations.length; index++) {
+      const relation = relations[index];
+      expect(term(source, relation, true), "receiving equation " + index + " left").toBe(relation.left(ordinary));
+      expect(term(source, relation, false), "receiving equation " + index + " right").toBe(relation.right(ordinary));
     }
   }
   function publication(source: Parameters<typeof factory.materialize>[0], ordinary: HpsgSign) {
@@ -127,4 +130,56 @@ it("retains the original scalar head-marker join when AND also has a prepared-tr
   expect(production.classify(context, mother, 0)).toStrictEqual(active);
   expect(mother.synsem.head.dose).toBe(amount.synsem.head.dose);
   expect(mother.synsem.cont.coordinationMarker).toBe(marker.synsem.cont.coordinationMarker);
+});
+
+it("admits actual Method/material sources through the shared declaration and original rank", () => {
+  const context = contextFor("wait for 30 seconds before rinsing with water");
+  context.clinicalCache.eventDaughters = { words: [] };
+  const methodStart = context.tokens.findIndex(token => token.original === "rinsing");
+  const materialStart = context.tokens.findIndex(token => token.original === "with");
+  const methods = methodLexicalRule().match(context, methodStart)
+    .filter(sign => sign.type === "method-sign" && sign.span.end === materialStart);
+  expect(methods).toHaveLength(1);
+  const method = methods[0], eventRule = eventConstituentLexicalRule();
+  const heads = eventRule.match(context, materialStart)
+    .filter(sign => sign.synsem.cont.eventSyntax?.kind === "head");
+  const nominals = eventRule.match(context, materialStart + 1)
+    .filter(sign => sign.span.end === context.tokens.length);
+  const events: HpsgSign[] = [];
+  for (const head of heads) for (const nominal of nominals) {
+    const event = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
+    if (event) events.push(event);
+  }
+  expect(events).toHaveLength(2);
+  const { production, factory, receiving, publication } = registeredFactory(context);
+  const rank = required(production.ranking, "original ranking");
+  const sameRank = required(rank.sameMemberRankInput, "original rank retention equation");
+  const left = required(production.classify(context, method, 0), "actual Method interface");
+  expect(left).toMatchObject({ kind: "procedure-method", members: 1, features: 3 });
+  expect(production.daughterRoles?.(left)).toEqual({ left: 128, right: 0 });
+  expect(rank.memberFeatures(context, [method, ...events])).toBe(3);
+  expect(sameRank(method, method, context, 3)).toBe(true);
+  expect(sameRank(method, events[0], context, 3)).toBe(false);
+  expect(sameRank(events[0], events[1], context, 3)).toBe(true);
+  for (const event of events) {
+    const right = required(production.classify(context, event, 1), "actual material interface");
+    expect(right).toMatchObject({ kind: "procedure-material", members: 0, features: 2 });
+    expect(production.daughterRoles?.(right)).toEqual({ left: 0, right: 128 });
+    const active = required(production.compose(context, left, right,
+      method.span.start, event.span.start, event.span.end), "original Method/material equation");
+    expect(active).toMatchObject({ kind: "procedure-atom", members: 1, rows: 1, features: 4 });
+    const ordinary = required(UNIFY_ADJACENT.combine(context, method, event), "actual Method/material result");
+    expect(rank.featureBound?.(active)).toBe(4);
+    expect(rank.ownedSourceBound?.(active)).toBe(sourceLength(ownedClinicalSourceRanges(ordinary), ordinary.tokens));
+    expect(ordinary.synsem.head.method).toBe(method.synsem.head.method);
+    expect(ordinary.synsem.valence.instructionActions).toHaveLength(1);
+    expect(ordinary.synsem.valence.instructions).toHaveLength(1);
+    const methodSource = required(factory.native(method), "registered Method source");
+    const materialSource = required(factory.native(event), "registered material source");
+    const source = required(factory.compose(active, methodSource, materialSource,
+      method.span.start, event.span.start, event.span.end), "registered Method/material operation");
+    expect(source.producing).toBe(active);
+    receiving(source, ordinary);
+    publication(source, ordinary);
+  }
 });

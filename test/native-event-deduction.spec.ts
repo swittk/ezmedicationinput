@@ -1,4 +1,5 @@
 import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
+import { recordProcedureDependency } from "../src/hpsg/rule-context";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { connectorLexicalRule } from "../src/hpsg/rules/core-rules";
 import { bareSiteLexicalRule } from "../src/hpsg/rules/site-rules";
@@ -174,11 +175,61 @@ function observeEventInputs() {
   });
   return { accept, changed: () => [...reads].some(([read, before]) => !Object.is(read(), before)), reads };
 }
-it("reports a newly selected Activity for the same Event daughter pair", () => {
-  const { context, head, right, candidate } = liveEventPair(), watching = observeEventInputs();
-  expect(event.combine(context, head, right, watching.accept)).toBeDefined();
+it("renews article-selected Site dependency after the original Sign table is published", () => {
+  const source = "clean the skin";
+  const context = eventContext(lexInput(source), undefined, { locale: "en" }, source);
+  context.deps = nativeUnificationContext({ ...context.deps,
+    normalizeSiteText: text => text, isCompatibleRouteRefinement: (current, next) => !current || current === next,
+    sourceTokens: context.tokens, sourceLocale: "en" });
+  prepareInstructionCandidates(context);
+  const article = eventConstituentLexicalRule().match(context, 1).find(sign => {
+    const syntax = sign.synsem.cont.eventSyntax;
+    return syntax?.kind === "modifier" && syntax.article;
+  })!;
+  const site = bareSiteLexicalRule().match(context, 2).find(sign => sign.span.end === 3)!;
+  const word = proceduralActionLexicalRule().match(context, 0).find(sign => sign.span.end === 1)!;
+  expect(article).toBeDefined();
+  expect(site).toBeDefined();
+  expect(word).toBeDefined();
+  const writes: { target: object; key: unknown; before: unknown; after: unknown }[] = [];
+  context.writeLiveProperty = (target, key, before, after) => writes.push({ target, key, before, after });
+  const missing = observeEventInputs();
+  const first = event.combine(context, article, site, missing.accept)!;
+  expect(first).toBeDefined();
+  expect(context.clinicalCache.leftDependentFragments).toBeUndefined();
+  expect(missing.changed()).toBe(false);
+  recordProcedureDependency(context, "leftDependentFragments", word);
+  const fragments = context.clinicalCache.leftDependentFragments!;
+  expect(missing.changed()).toBe(true);
+  expect(writes.some(write => write.target === context.clinicalCache &&
+    write.key === "leftDependentFragments" && write.before === undefined && write.after === fragments)).toBe(true);
+  const watching = observeEventInputs();
+  const independent = event.combine(context, article, site, watching.accept)!;
+  expect(independent).toBeDefined();
+  expect(fragments.has(independent)).toBe(false);
   expect(watching.changed()).toBe(false);
+  recordProcedureDependency(context, "leftDependentFragments", site);
+  expect(watching.changed()).toBe(true);
+  const dependent = event.combine(context, article, site)!;
+  expect(dependent).toBeDefined();
+  expect(fragments.has(dependent)).toBe(true);
+  expect(fragments.has(first)).toBe(false);
+  expect(writes.some(write => write.target === fragments && write.key === site &&
+    write.before === false && write.after === true)).toBe(true);
+  expect(writes.some(write => write.target === fragments && write.key === dependent &&
+    write.before === false && write.after === true)).toBe(true);
+});
+
+it("reports a newly selected Activity for the same Event daughter pair", () => {
+  const { context, head, right, candidate } = liveEventPair(), initial = observeEventInputs();
+  expect(event.combine(context, head, right, initial.accept)).toBeDefined();
+  expect(initial.changed()).toBe(false);
   context.clinicalCache.activityComplements = new Map([[right, candidate]]);
+  // The new Map establishes the actual key subscription for subsequent writes.
+  expect(initial.changed()).toBe(true);
+  const watching = observeEventInputs();
+  expect(event.combine(context, head, right, watching.accept)).toBeDefined();
+  context.clinicalCache.activityComplements.set(candidate, candidate);
   expect(watching.changed()).toBe(false);
   context.clinicalCache.activityComplements.set(head, candidate);
   expect(event.combine(context, head, right)).toBeUndefined();
@@ -224,6 +275,9 @@ it("tracks pending Activity admission and retirement in the queried boundary", (
   expect(event.combine(context, head, right, present.accept)).toBeUndefined();
   expect(present.changed()).toBe(false);
   boundary[0].sign = undefined;
+  // Retirement must reopen the actual Event without relying on a later append.
+  expect(present.changed()).toBe(true);
+  expect(event.combine(context, head, right)).toBeDefined();
   boundary.push({ sign: right });
   expect(present.changed()).toBe(true);
   expect(event.combine(context, head, right)).toBeDefined();

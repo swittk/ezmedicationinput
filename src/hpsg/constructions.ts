@@ -176,7 +176,7 @@ export function signTraits(sign: HpsgConstructionInput, selectedCondition = fals
 /** A bare open condition can only take a scope target or a marker.
  * Alternative, Activity and already selected conditions may instead
  * supply their own arguments at preselection. */
-export function bareConditionOperand(sign: HpsgSign): boolean {
+export function bareConditionOperand(sign: HpsgConstructionInput): boolean {
   return !!sign.synsem.valence.instructionCondition && !sign.synsem.cont.condition &&
     !sign.synsem.cont.eventSyntax && sign.type !== "head-marker-phrase" &&
     signTraits(sign) === (SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.condition);
@@ -644,13 +644,16 @@ function independentActionSourceTraits(source: IndependentActionSource): number 
   return traits;
 }
 
-/** Select from the original ordered schemas without requesting the body's
- * concrete Sign. The producing interface owns the marker/source premises. */
-export function selectLeadingActionMarkerConstruction(
-  marker: HpsgSign, body: IndependentActionSource
+/** Select the original ordered schema for a certified retained Action source.
+ * Callers supply the actual marker and adjacent source premises. This reads
+ * existing Sign traits or the same closed Action traits without publication. */
+export function selectNativeActionConstruction(
+  left: HpsgSign | IndependentActionSource, right: IndependentActionSource
 ): HpsgConstructionSelection | undefined {
-  return selectSchema(signTraits(marker),
-    body.nativeSign ? signTraits(body.nativeSign) : independentActionSourceTraits(body));
+  const a = "producing" in left ? left.nativeSign ?? left : left;
+  const b = right.nativeSign ?? right;
+  return selectSchema("synsem" in a ? signTraits(a) : independentActionSourceTraits(a),
+    "synsem" in b ? signTraits(b) : independentActionSourceTraits(b));
 }
 
 export function selectHpsgConstruction(left: HpsgConstructionInput, right: HpsgConstructionInput,

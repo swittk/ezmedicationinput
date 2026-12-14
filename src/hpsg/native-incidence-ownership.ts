@@ -436,9 +436,11 @@ export class NativeIncidenceOwnership<A extends { readonly at: number }> {
           result = prior; stack.pop(); continue;
         }
         if (!prior) { result = this.clamp(source, floor); stack.pop(); continue; }
-        let event: A | undefined;
-        if (source.event) {
-          event = floor.at >= source.event.at ? floor : source.event;
+        this.stats.requestActivationReads++;
+        // A later original first-support event can make a weighted source
+        // uniform without visiting its members. Its exact mask keeps holes.
+        const event = floor.at >= source.maxAt ? floor : source.event;
+        if (event) {
           // A uniform activation labels its exact support mask. Sparse holes
           // remain holes when a later left activation floors the whole row.
           if ((source.full || prior.mask === source.mask) && event.at <= prior.minAt) {

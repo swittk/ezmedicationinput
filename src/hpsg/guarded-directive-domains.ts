@@ -1,7 +1,9 @@
-import { signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
+import { bareConditionOperand, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning } from "./source-history";
 import { foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains } from "./procedure-sequence-domains";
+import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
+  type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
@@ -1118,6 +1120,13 @@ export interface PreparedTransferConstraint extends HpsgActiveConstraint {
   readonly members: number;
   readonly features: number;
   readonly owned: number;
+  readonly sourceWidth: number;
+  readonly traits: number;
+  readonly route: boolean;
+  readonly clause: HpsgSynsem["cont"]["clauseKind"];
+  readonly pendingStart?: number;
+  readonly pendingEnd?: number;
+  readonly continuable: boolean;
 }
 
 export interface PreparedConjunctionConstraint extends HpsgActiveConstraint {
@@ -1126,12 +1135,17 @@ export interface PreparedConjunctionConstraint extends HpsgActiveConstraint {
   readonly members: 0;
   readonly features: 0;
   readonly owned: number;
+  readonly sourceWidth: number;
 }
 
 function preparedTransferState(stage: PreparedTransferConstraint["stage"], type: HpsgSign["type"],
-  members: number, features: number, owned: number): PreparedTransferConstraint {
-  const key = ["prepared-transfer", stage, type, members, features, owned].join("|");
-  return { kind: "prepared-transfer", stage, type, members, features, owned, key, countFreeKey: key };
+  members: number, features: number, owned: number, traits: number, route: boolean,
+  clause: HpsgSynsem["cont"]["clauseKind"], continuable: boolean, sourceWidth: number,
+  pendingStart?: number, pendingEnd?: number): PreparedTransferConstraint {
+  const key = ["prepared-transfer", stage, type, members, features, owned, traits, Number(route),
+    clause, Number(continuable), sourceWidth, pendingStart, pendingEnd].join("|");
+  return { kind: "prepared-transfer", stage, type, members, features, owned, traits, route, clause,
+    continuable, sourceWidth, pendingStart, pendingEnd, key, countFreeKey: key };
 }
 
 export function preparedConjunctionConstraint(sign: HpsgSign): PreparedConjunctionConstraint | undefined {
@@ -1142,9 +1156,10 @@ export function preparedConjunctionConstraint(sign: HpsgSign): PreparedConjuncti
       nonlocal && !onlyProcedureFields(nonlocal, [])) return;
   let owned = 0;
   for (const token of sign.tokens) owned += token.sourceEnd - token.sourceStart;
-  const key = "conjunction-marker|" + owned;
+  const sourceWidth = sign.tokens.length;
+  const key = "conjunction-marker|" + owned + "|" + sourceWidth;
   return { kind: "conjunction-marker", type: "connector-sign", members: 0, features: 0,
-    owned, key, countFreeKey: key };
+    owned, sourceWidth, key, countFreeKey: key };
 }
 
 export function preparedTransferConstraint(sign: HpsgSign): PreparedTransferConstraint | undefined {
@@ -1181,7 +1196,18 @@ export function preparedTransferConstraint(sign: HpsgSign): PreparedTransferCons
   let owned = 0;
   for (const token of sign.tokens) owned += token.sourceEnd - token.sourceStart;
   const features = 1 + Number(!!head.dose) + Number(!!head.method) + Number(!!head.route) + Number(!!cont.clauseKind);
-  return preparedTransferState(stage, sign.type, 1, features, owned);
+  const first = sign.tokens[0], last = sign.tokens[sign.tokens.length - 1];
+  const pendingStart = action.span.start < first.sourceStart ? action.span.start : undefined;
+  const pendingEnd = action.span.end > last.sourceEnd ? action.span.end : undefined;
+  // The preparation is a closed selected Amount owner. The recipient may still
+  // own later Site/Time material; those real extents remain in the common I.
+  const continuable = action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
+    (stage === "preparation"
+      ? pendingStart === undefined && pendingEnd === undefined &&
+        selectedActionOrigin(action).args.indexOf(binding!.argument) >= 0
+      : head.method!.headClass === "administration" && selectedActionOwnsMethod(action, head.method!));
+  return preparedTransferState(stage, sign.type, 1, features, owned, signTraits(sign), !!head.route,
+    cont.clauseKind, continuable, sign.tokens.length, pendingStart, pendingEnd);
 }
 
 /** Source/feature totals are conservative ranking bounds. The native source
@@ -1192,19 +1218,23 @@ export function composePreparedTransferConstraint(left: PreparedTransferConstrai
   const a = left;
   if (a.stage === "preparation" && right.kind === "conjunction-marker") {
     const b = right;
-    return preparedTransferState("marked", "head-marker-phrase", a.members, a.features, a.owned + b.owned);
+    return preparedTransferState("marked", "head-marker-phrase", a.members, a.features, a.owned + b.owned,
+      a.traits | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"], a.route, a.clause,
+      a.continuable, a.sourceWidth + b.sourceWidth, a.pendingStart, a.pendingEnd);
   }
   if (a.stage !== "marked" || right.kind !== "prepared-transfer") return;
   const b = right;
   if (b.stage !== "recipient") return;
+  const traits = (a.traits | b.traits) & ~(SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"]);
   return preparedTransferState("administration", "coordination-phrase",
-    a.members + b.members, a.features + b.features, a.owned + b.owned);
+    a.members + b.members, a.features + b.features, a.owned + b.owned, traits, a.route || b.route,
+    b.clause ?? a.clause, a.continuable && b.continuable, a.sourceWidth + b.sourceWidth, b.pendingStart, b.pendingEnd);
 }
 
-/** An unguarded scalar family retains its actual original construction roles.
- * One administration Method may own an Action whose still-open lexical extent
- * is an argument obligation. Covered extents leave I; completed Action history
- * and all values remain in D and the original coupled daughter equations. */
+/** An unguarded scalar family retains its original construction roles and
+ * the real owner arity: no Action, one administration, or the selected
+ * preparation/recipient pair. Outstanding recipient extents remain in I;
+ * completed Action history and values stay in the original native source. */
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly kind: "scalar-unification";
   readonly type: HpsgSign["type"];
@@ -1214,7 +1244,13 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly prn: boolean;
   readonly cycle: boolean;
   readonly clause: HpsgSynsem["cont"]["clauseKind"];
-  readonly members: 0 | 1;
+  readonly members: 0 | 1 | 2;
+  /** The retained actual Action, if present, is neither Warning nor Caution. */
+  readonly scopeOwner: boolean;
+  /** The selected Dose retains an actual preparation owner distinct from its recipient. */
+  readonly preparationBinding: boolean;
+  /** Actual contiguous token count; invariant under source partition/materialization. */
+  readonly sourceWidth: number;
   readonly pendingStart?: number;
   readonly pendingEnd?: number;
   readonly features: number;
@@ -1223,46 +1259,161 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
 
 function scalarConstraint(
   type: HpsgSign["type"], traits: number, route: boolean, schedule: boolean, prn: boolean, cycle: boolean,
-  clause: HpsgSynsem["cont"]["clauseKind"], members: 0 | 1, owned: number,
+  clause: HpsgSynsem["cont"]["clauseKind"], members: 0 | 1 | 2, owned: number,
+  scopeOwner: boolean, sourceWidth: number, preparationBinding: boolean,
   pendingStart?: number, pendingEnd?: number
 ): ScalarUnificationConstraint {
+  // Registered scalar lexical sources have R <= T frame-free rows: an
+  // invalid-fraction Amount can own one row on one token, and presentation
+  // with strength adds one row with a nonempty source complement. Every
+  // ordinary binary join adds at most one clock/meal row; bare PRN scope
+  // adds none. For L nonempty leaves, R <= sum(T_i) + L - 1 <= 2*T - 1.
+  // Derive that upper bound from actual source width, including on a
+  // reclassified materialized source, so lexical partitions do not enter I.
+  const instructionFeatureBound = 2 * sourceWidth - 1;
+  // Scalar composition excludes two member-bearing daughters. The only
+  // schema reading marked-action coordinates two Actions, so that bit is
+  // not observable here. Actual marker presence/closure remains in the
+  // original coupled source; syntactic marked and lexical marker still
+  // select their original constructions.
+  traits &= ~SIGN_TRAIT_BITS["marked-action"];
   const features = Number(!!(traits & SIGN_TRAIT_BITS["administration-head"])) +
     Number(!!(traits & SIGN_TRAIT_BITS.dose)) + Number(route) + Number(schedule) + Number(prn) +
-    Number(cycle) + Number(!!clause) + members;
+    Number(cycle) + Number(!!clause) + Number(!!(traits & SIGN_TRAIT_BITS.site)) + members + instructionFeatureBound;
   const key = ["scalar-unification", type, traits, Number(route), Number(schedule), Number(prn), Number(cycle),
-    clause, members, pendingStart, pendingEnd, owned].join("|");
+    clause, members, Number(scopeOwner), sourceWidth, Number(preparationBinding), pendingStart, pendingEnd, owned].join("|");
   return { kind: "scalar-unification", type, traits, route, schedule, prn, cycle, clause, members,
-    pendingStart, pendingEnd, features, owned, key, countFreeKey: key };
+    scopeOwner, sourceWidth, preparationBinding, pendingStart, pendingEnd, features, owned, key, countFreeKey: key };
 }
 
-export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
-  const { head, valence, cont, nonlocal } = sign.synsem;
+/** Only the completed original preparation/recipient operation crosses into
+ * ordinary scalar continuation. Two is that operation's real owner arity;
+ * the preparation and recipient values remain in its native semantic source. */
+export function preparedScalarUnificationConstraint(value: PreparedTransferConstraint): ScalarUnificationConstraint | undefined {
+  if (value.stage !== "administration" || !value.continuable) return;
+  return scalarConstraint(value.type, value.traits, value.route, false, false, false,
+    value.clause, 2, value.owned, true, value.sourceWidth, true, value.pendingStart, value.pendingEnd);
+}
+
+function scalarPreparationRecipient(synsem: HpsgSynsem): AdviceFrame | undefined {
+  const binding = synsem.head.dose?.actionBinding, method = synsem.head.method;
+  const actions = synsem.valence.instructionActions, directives = synsem.valence.instructionDirectives;
+  if (!binding?.preparation || !binding.administration || !method || actions?.length !== 2 ||
+      directives?.length !== 2 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(binding.frame) ||
+      selectedActionOrigin(actions[1]) !== selectedActionOrigin(binding.administration) ||
+      selectedActionOrigin(actions[0]) === selectedActionOrigin(actions[1]) ||
+      !selectedActionOwnsMethod(actions[1], method) ||
+      selectedActionOrigin(actions[0]).args.indexOf(binding.argument) < 0) return;
+  for (let index = 0; index < actions.length; index++)
+    if (selectedActionOrigin(directives[index].frame) !== selectedActionOrigin(actions[index]) ||
+        actions[index].force !== AdviceForce.Sequence || actions[index].polarity || actions[index].modality) return;
+  const links = synsem.valence.instructionCoordinations;
+  if (links?.length !== 1 || links[0].implicit || links[0].coordination !== "conjunction" ||
+      selectedActionOrigin(links[0].left) !== selectedActionOrigin(actions[0]) ||
+      selectedActionOrigin(links[0].right) !== selectedActionOrigin(actions[1])) return;
+  return actions[1];
+}
+
+/** A completed schedule Event has no hidden Action constructor. Retain its
+ * actual Event/source record in D; only the selected administration may own it. */
+function scalarScheduleEvents(synsem: HpsgSynsem, owner: AdviceFrame | undefined): boolean {
+  const events = synsem.cont.eventSelections, syntax = synsem.cont.eventSyntax;
+  if (!events?.length) return !syntax;
+  if (!synsem.head.schedule || syntax && syntax.kind !== "phrase") return false;
+  let selectedSyntax = !syntax;
+  for (const event of events) {
+    if (event.representation !== "schedule" || !event.timing || event.condition ||
+        event.owner && (!owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(owner))) return false;
+    for (const daughter of event.daughters)
+      if (daughter.nominal.kind !== "event" || daughter.nominal.action || daughter.nominal.actionSynsem) return false;
+    for (const argument of event.timing.arguments ?? [])
+      if (argument.role !== AdviceArgumentRole.Time) return false;
+    if (syntax?.kind === "phrase" && syntax.selection === event) selectedSyntax = true;
+  }
+  return selectedSyntax;
+}
+
+/** The existing scalar source bound counts the actual complete token
+ * support. It bounds clinical ownership; it is not an assertion that every
+ * character survives as an owned clinical field. */
+function scalarSourceOwned(sign: HpsgSign): number | undefined {
   if (!sign.tokens.length || sign.tokens.length !== sign.span.end - sign.span.start ||
       sign.consumedTokenIndices.length !== sign.tokens.length || sign.fs.type !== sign.type ||
-      !sign.fs.features.SYNSEM ||
+      !sign.fs.features.SYNSEM) return;
+  let owned = 0, previousEnd = -Infinity;
+  for (let index = 0; index < sign.tokens.length; index++) {
+    const token = sign.tokens[index];
+    if (token.index !== sign.span.start + index || sign.consumedTokenIndices[index] !== token.index ||
+        token.sourceStart < previousEnd) return;
+    owned += token.sourceEnd - token.sourceStart;
+    previousEnd = token.sourceEnd;
+  }
+  return owned;
+}
+
+function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
-      !onlyProcedureFields(valence, ["prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts"]) ||
-      !onlyProcedureFields(cont, ["clauseKind", "coordinationMarker"]) ||
+      !onlyProcedureFields(valence, guarded
+        ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
+        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionCoordinations", "instructions"]) ||
+      !onlyProcedureFields(cont, guarded ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed"] : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
       head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" ||
       head.schedule?.attachmentClass === "procedure" ||
       valence.prn?.conditional ||
       sign.type === "utterance-adjunct-phrase") return;
+  const guards = valence.instructionConditionAntecedents;
+  if (guarded) {
+    if (!cont.scopeClosed || !valence.prn?.enabled || !guards?.length) return;
+    for (const guard of guards)
+      if (!guard.predicate || !guard.prnReading?.enabled || guard.clinicalGuard || guard.alternative) return;
+  }
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
-  if (method && (method.headClass !== "administration" || method.procedureHead || method.doseReference)) return;
+  const binding = head.dose?.actionBinding;
+  const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
+  if (method && (method.headClass !== "administration" || !prepared && (method.procedureHead || method.doseReference))) return;
   let action: AdviceFrame | undefined;
-  if (actions?.length) {
+  if (prepared) action = prepared;
+  else if (actions?.length) {
     if (actions.length !== 1 || !method || !selectedActionOwnsMethod(actions[0], method) ||
         directives?.length !== 1 || selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(actions[0]) ||
         actions[0].polarity === AdvicePolarity.Negate || actions[0].modality ||
-        cont.coordinationMarker) return;
+        valence.instructionCoordinations?.length) return;
     action = actions[0];
-  } else if (directives?.length) return;
-  const binding = head.dose?.actionBinding;
-  if (binding && (!action || binding.preparation ||
+  } else if (directives?.length || valence.instructionCoordinations?.length) return;
+  if (binding && (!action || binding.preparation && !prepared ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
-  for (const value of valence.instructionAmounts ?? [])
-    if (!head.dose || value.dose !== head.dose) return;
+  for (const value of valence.instructionAmounts ?? []) {
+    if (!head.dose) return;
+    if (prepared) {
+      const original = value.dose.actionBinding;
+      if (!original || original.argument !== binding!.argument ||
+          selectedActionOrigin(original.frame) !== selectedActionOrigin(binding!.frame)) return;
+    } else if (value.dose !== head.dose) return;
+  }
+  if (!scalarScheduleEvents(sign.synsem, action)) return;
+  const site = valence.site;
+  if (site && (site.attachmentClass === "procedure" || site.coordination || site.preparationHeads?.length ||
+      site.destination || site.restrictions?.length || site.lateralComplementRequired ||
+      site.actionOwner && (!action || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action)))) return;
+  // Clock/meal refinement can retain an authored row without adding an
+  // Action. Such rows contribute rank while the existing head/owner proof
+  // still excludes any row carrying another selected recipient.
+  for (const instruction of valence.instructions ?? []) if (instruction.frames?.length) return;
+  const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
+  if (guarded) {
+    const occurrences = actions?.length ? selectedActionOccurrences(actions) : undefined;
+    // A prior unheaded guard can remain unframed after its actual Method
+    // joins. A framed guard must still name this one current constructor
+    // lineage; matching only a lexical origin would admit another reading.
+    for (const guard of guards!) {
+      if (guard.frames.length > (action ? 1 : 0)) return;
+      for (const frame of guard.frames) if (occurrences?.current(frame) !== action) return;
+    }
+  }
   // A source with one selected recipient may retain that exact owner on Time.
   // A procedure or another Action still has its own production.
   const temporal = valence.temporal;
@@ -1272,46 +1423,192 @@ export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationCo
       if (value.selectedScope === "procedure" || value.owner &&
           (!action || selectedActionOrigin(value.owner) !== selectedActionOrigin(action))) return;
   }
-  if (!method && !head.route && !head.dose && !head.schedule && !valence.prn && sign.type !== "connector-sign") return;
-  let owned = 0, previousEnd = -Infinity;
-  for (let index = 0; index < sign.tokens.length; index++) {
-    const token = sign.tokens[index];
-    if (token.index !== sign.span.start + index || sign.consumedTokenIndices[index] !== token.index ||
-        token.sourceStart < previousEnd) return;
-    owned += token.sourceEnd - token.sourceStart;
-    previousEnd = token.sourceEnd;
-  }
+  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && sign.type !== "connector-sign") return;
+  const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
   return scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
-    !!head.schedule?.repeatCycle, cont.clauseKind, action ? 1 : 0, owned, pendingStart, pendingEnd);
+    !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
+    scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+}
+
+export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  return readScalarConstraint(sign, false);
 }
 
 /** The original ordered schema supplies the construction part of I.
  * Source endpoints discharge only a real outstanding lexical extent.
  * Original value/ownership/current equations still own their coupled facts. */
-export function composeScalarUnificationConstraint(
-  left: ScalarUnificationConstraint, right: ScalarUnificationConstraint, sourceStart: number, sourceEnd: number
+type ScalarConstraintFields = Omit<ScalarUnificationConstraint, "kind" | "key" | "countFreeKey">;
+
+function composeScalarConstraintFields(
+  left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
   if (left.members && right.members ||
       (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
       (right.traits & SIGN_TRAIT_BITS["administration-head"])) return;
   const members = left.members || right.members;
-  // Action marker consumption belongs to its actual separate producer until
-  // that operation's temporal/coordination columns have been composed.
-  if (members && ((left.traits | right.traits) & (SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (!selected || selected.construction.operation !== "unify" ||
       selected.motherType === "site-coordination-phrase") return;
   let traits = (left.traits | right.traits) & ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked);
+  if (selected.motherType !== "site-sign" && selected.motherType !== "restricted-site-phrase")
+    traits &= ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]);
   if (selected.construction.kind === "head-marker") traits |= SIGN_TRAIT_BITS.marked;
+  if (members) traits &= ~SIGN_TRAIT_BITS["event-adjunct"];
   const owner = left.members ? left : right.members ? right : undefined;
   const pendingStart = owner?.pendingStart !== undefined && owner.pendingStart < sourceStart ? owner.pendingStart : undefined;
   const pendingEnd = owner?.pendingEnd !== undefined && owner.pendingEnd > sourceEnd ? owner.pendingEnd : undefined;
   if (members && pendingStart === undefined && pendingEnd === undefined) traits |= SIGN_TRAIT_BITS.procedure;
+  // Retain the sole actual Action's force facts and the complete source
+  // width. The instruction feature allowance is derived from that width,
+  // so the same source has one bound across all lexical partitions.
+  const scopeOwner = owner?.scopeOwner ?? true;
+  const sourceWidth = left.sourceWidth + right.sourceWidth;
   return scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
-    pendingStart, pendingEnd);
+    scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+}
+
+/** Preserve the existing public scalar equation and its strict input kind.
+ * The guarded continuation below shares its body without erasing a guard
+ * from an actual semantic source or constructing a replacement Sign. */
+export function composeScalarUnificationConstraint(
+  left: ScalarUnificationConstraint, right: ScalarUnificationConstraint, sourceStart: number, sourceEnd: number
+): ScalarUnificationConstraint | undefined {
+  return composeScalarConstraintFields(left, right, sourceStart, sourceEnd);
+}
+
+/** An actual bare intrinsic predicate is an input of the original scope
+ * operation. Its predicate, PRN lookup, source ranges and proof remain on
+ * the original leaf transported by nativeScalarSource. This state contains
+ * no selected target, semantic payload or closed scope witness. */
+export interface ScopePredicateConstraint extends HpsgActiveConstraint {
+  readonly kind: "scope-predicate";
+  readonly type: HpsgSign["type"];
+  readonly traits: number;
+  readonly sourceWidth: number;
+  readonly members: 0;
+  readonly features: 0;
+  readonly owned: number;
+}
+
+/** This scalar result retains actual closed antecedents in D. Guard count,
+ * predicate identity, source ranges and PRN reasons do not become I keys.
+ * Ordinary scalar continuation and another scope remain available. */
+export interface GuardedScalarConstraint extends Omit<ScalarUnificationConstraint, "kind"> {
+  readonly kind: "guarded-scalar";
+}
+
+export type ScalarScopeConstraint =
+  ScalarUnificationConstraint | ScopePredicateConstraint | GuardedScalarConstraint;
+
+function guardedScalarDescriptor(value: ScalarUnificationConstraint): GuardedScalarConstraint {
+  const key = "guarded:" + value.key;
+  return { ...value, kind: "guarded-scalar", key, countFreeKey: key };
+}
+
+export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const predicate = valence.instructionCondition;
+  if (!predicate?.predicate || !predicate.prnReading?.enabled ||
+      predicate.clinicalGuard || predicate.alternative || !bareConditionOperand(sign) ||
+      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructionCondition"]) ||
+      !onlyProcedureFields(cont, []) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const traits = signTraits(sign), sourceWidth = sign.tokens.length;
+  const key = ["scope-predicate", sign.type, traits, sourceWidth, owned].join("|");
+  return { kind: "scope-predicate", type: sign.type, traits, sourceWidth, members: 0, features: 0,
+    owned, key, countFreeKey: key };
+}
+
+/** Classify the actual closed source directly. No temporary unguarded Sign
+ * is manufactured and no antecedent/history is discarded to reuse a reader. */
+export function guardedScalarConstraint(sign: HpsgSign): GuardedScalarConstraint | undefined {
+  const value = readScalarConstraint(sign, true);
+  return value && guardedScalarDescriptor(value);
+}
+
+export function scalarScopeConstraint(sign: HpsgSign): ScalarScopeConstraint | undefined {
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign) ?? scalarUnificationConstraint(sign);
+}
+
+/** Named candidate roles for this descriptor union only. The registered
+ * producer owns its role-bit namespace. These are not semantic acceptance
+ * or a proof of exclusion from other original receiving operations. */
+export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
+  scopePredicate: boolean; scopeTarget: boolean; scalarUnification: boolean;
+} {
+  const scopePredicate = value.kind === "scope-predicate";
+  return {
+    scopePredicate,
+    scopeTarget: value.kind !== "scope-predicate" && value.scopeOwner && !value.preparationBinding &&
+      !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
+      !(value.traits & SIGN_TRAIT_BITS.condition),
+    scalarUnification: !scopePredicate
+  };
+}
+
+/** Candidate for the original measured nonclinical PRN scope. Dose and
+ * the scalar source proof establish the original administration branch:
+ * no procedure/preparation binding or reference, no negative Action, and
+ * scopeOwner excludes only the actual Warning/Caution forces. With one
+ * member the selected Method owner or Amount binding keeps its lineage;
+ * with zero members the original unbound Dose branch applies directly.
+ *
+ * Original C still selects the actual predicate and recipient. Successful
+ * selection contains or clips that recipient within the target, retaining
+ * predecessor/origin ownership and discharging its pending lexical extent.
+ * Argument/directive refinement preserves the scalar member count. No C
+ * result qualification or additional rejection is introduced here. Time-only
+ * and wider Action scopes remain unfinished native families outside this
+ * measured scalar induction; they are not assumed to have this head state. */
+export function composeScopePredicateConstraint(
+  left: ScalarScopeConstraint, right: ScalarScopeConstraint
+): GuardedScalarConstraint | undefined {
+  const leftPredicate = left.kind === "scope-predicate", rightPredicate = right.kind === "scope-predicate";
+  if (leftPredicate === rightPredicate) return;
+  const target = left.kind === "scope-predicate" ? right : left;
+  if (target.kind === "scope-predicate" || !scalarScopeReceivingRoles(target).scopeTarget) return;
+  const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
+  if (!selected || selected.construction.operation !== "scope" ||
+      selected.construction.headSide !== (leftPredicate ? "right" : "left")) return;
+  let traits = target.traits &
+    ~(SIGN_TRAIT_BITS.condition | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"]);
+  traits |= SIGN_TRAIT_BITS.adjunct;
+  if (target.members) traits |= SIGN_TRAIT_BITS.procedure;
+  return guardedScalarDescriptor(scalarConstraint(selected.motherType, traits,
+    target.route, target.schedule, true, target.cycle, target.clause, target.members,
+    left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding));
+}
+
+/** The same ordinary scalar schema equation receives a guarded source.
+ * Its actual antecedents and PRN remain in D for C and all later receivers.
+ * Source endpoints discharge only a real remaining owner extent, exactly
+ * as on SG's unguarded scalar equation. Original instruction rows remain
+ * in D, while their feature upper bound follows the actual source width.
+ * Constructed sources continue without leaf reclassification. */
+export function composeGuardedScalarConstraint(
+  left: ScalarUnificationConstraint | GuardedScalarConstraint,
+  right: ScalarUnificationConstraint | GuardedScalarConstraint,
+  sourceStart: number, sourceEnd: number
+): GuardedScalarConstraint | undefined {
+  if (left.kind !== "guarded-scalar" && right.kind !== "guarded-scalar") return;
+  const value = composeScalarConstraintFields(left, right, sourceStart, sourceEnd);
+  return value && guardedScalarDescriptor(value);
+}
+
+/** One schema-only dispatch for the existing producer to bind. No role
+ * bits, new producer identity or semantic execution are installed here. */
+export function composeScalarScopeConstraint(
+  left: ScalarScopeConstraint, right: ScalarScopeConstraint, sourceStart: number, sourceEnd: number
+): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+  if (left.kind === "scope-predicate" || right.kind === "scope-predicate")
+    return composeScopePredicateConstraint(left, right);
+  if (left.kind === "guarded-scalar" || right.kind === "guarded-scalar")
+    return composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd);
+  return composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd);
 }
 
 /** The ordinary coordinate-actions operation reads these open facts. The
@@ -1347,22 +1644,24 @@ export interface ImplicitThenConstraint extends HpsgActiveConstraint {
  * Keep both finite observations on that one source; classifier order must not
  * remove the ordinary administration or prepared-transfer reading. */
 type PreparedUnificationInput = (PreparedTransferConstraint | PreparedConjunctionConstraint) & {
-  readonly scalar?: ScalarUnificationConstraint;
+  readonly scalar?: ScalarScopeConstraint;
 };
 
 type IndependentActionInput = IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint |
-  PreparedUnificationInput | ScalarUnificationConstraint;
+  PreparedUnificationInput | ScalarScopeConstraint | ProcedureEventInputConstraint |
+  ProcedureMethodInputConstraint | ProcedureAtomConstraint;
 
 function sharedPreparedInput(prepared: PreparedTransferConstraint | PreparedConjunctionConstraint,
-  scalar: ScalarUnificationConstraint | undefined): PreparedUnificationInput {
+  scalar: ScalarScopeConstraint | undefined): PreparedUnificationInput {
   if (!scalar) return prepared;
   const key = prepared.key + "|" + scalar.key;
   return { ...prepared, scalar, key, countFreeKey: key };
 }
 
-function scalarInput(active: IndependentActionInput): ScalarUnificationConstraint | undefined {
-  if (active.kind === "scalar-unification") return active;
-  if (active.kind === "prepared-transfer" || active.kind === "conjunction-marker") return active.scalar;
+function scalarInput(active: IndependentActionInput): ScalarScopeConstraint | undefined {
+  if (active.kind === "scalar-unification" || active.kind === "guarded-scalar" || active.kind === "scope-predicate") return active;
+  if (active.kind === "prepared-transfer") return active.scalar ?? preparedScalarUnificationConstraint(active);
+  if (active.kind === "conjunction-marker") return active.scalar;
 }
 
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
@@ -1449,7 +1748,7 @@ export function leadingImplicitActionConstraint(source: IndependentActionConstra
 }
 
 function independentActionInput(sign: HpsgSign): IndependentActionInput | undefined {
-  const scalar = scalarUnificationConstraint(sign);
+  const scalar = scalarScopeConstraint(sign);
   const preparation = preparedTransferConstraint(sign);
   if (preparation) return sharedPreparedInput(preparation, scalar);
   const conjunction = preparedConjunctionConstraint(sign);
@@ -1460,8 +1759,11 @@ function independentActionInput(sign: HpsgSign): IndependentActionInput | undefi
   const marker = implicitThenConstraint(sign);
   if (marker) return marker;
   const marked = markedIndependentActionConstraint(sign);
-  return marked && marked.members >= 2 && marked.amountFree && marked.commandRole === BoundaryRole.Open &&
-    marked.eventsInherited ? marked : undefined;
+  if (marked && marked.members >= 2 && marked.amountFree && marked.commandRole === BoundaryRole.Open &&
+      marked.eventsInherited) return marked;
+  // The unbound Procedure Action and Event retain their original sufficient
+  // observations on this same shared declaration.
+  return procedureEventInputConstraint(sign);
 }
 
 /** Observe a real Amount-bearing member through the same native Action
@@ -1740,12 +2042,22 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 // native Action/Event source induction for this sufficient interface. The
 // technique contradiction49199 is corrected by the shared native operation.
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
+  const input = (context: HpsgClauseContext, sign: HpsgSign) =>
+    independentActionInput(sign) ?? procedureMethodInputConstraint(context, sign);
   return {
     nativeConstraintEdges: () => true,
     daughterRoles(active) {
       const state = active as IndependentActionInput;
-      if (state.kind === "scalar-unification") return { left: 32, right: 32 };
-      const scalar = scalarInput(state) ? 32 : 0;
+      if (state.kind === "procedure-method") return { left: 128, right: 0 };
+      if (state.kind === "procedure-material") return { left: 0, right: 128 };
+      if (state.kind === "procedure-atom") return { left: 0, right: 0 };
+      if (state.kind === "procedure-action") return { left: 16, right: 0 };
+      if (state.kind === "procedure-event") return { left: 0, right: 16 };
+      const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
+      const scalar = (receiving?.scalarUnification ? 32 : 0) |
+        (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
+      if (state.kind === "scalar-unification" || state.kind === "guarded-scalar" || state.kind === "scope-predicate")
+        return { left: scalar, right: scalar };
       if (state.kind === "conjunction-marker") return { left: scalar, right: 4 | scalar };
       if (state.kind === "prepared-transfer") return {
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
@@ -1759,23 +2071,23 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         right: (state.incoming ? 1 : 0) | (marked ? 2 : 0) };
     },
     ranking: {
-      memberFeatures(_context, signs, retain) {
+      memberFeatures(context, signs, retain) {
         let bound: number | undefined;
         for (const sign of signs) {
-          const state = independentActionInput(sign);
-          if (state && (bound === undefined || state.features > bound)) bound = state.features;
+          const features = input(context, sign)?.features;
+          if (features !== undefined && (bound === undefined || features > bound)) bound = features;
         }
         retain?.(from => {
           for (let index = from; index < signs.length; index++) {
-            const state = independentActionInput(signs[index]);
-            if (state && (bound === undefined || state.features > bound)) return false;
+            const features = input(context, signs[index])?.features;
+            if (features !== undefined && (bound === undefined || features > bound)) return false;
           }
           return true;
         });
         return bound;
       },
-      sameMemberRankInput(prior, next) {
-        return independentActionInput(prior)?.features === independentActionInput(next)?.features;
+      sameMemberRankInput(prior, next, context) {
+        return input(context, prior)?.features === input(context, next)?.features;
       },
       memberCount: active => (active as IndependentActionInput).members,
       featureBound: active => (active as IndependentActionInput).features,
@@ -1785,16 +2097,20 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       // preparation-use proof. Exact native ranking reads the retained history.
       evidenceIncrement: 1
     },
-    classify(_context, sign) { return independentActionInput(sign); },
+    classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      const procedure = composeProcedureEventConstraint(a, b);
+      if (procedure) return procedure;
+      const method = composeProcedureMethodConstraint(a, b);
+      if (method) return method;
       if (a.kind === "prepared-transfer" &&
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||
            a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))
         return composePreparedTransferConstraint(a, b);
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
       if (leftScalar && rightScalar)
-        return composeScalarUnificationConstraint(leftScalar, rightScalar,
+        return composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
       if (a.kind === "implicit-then-marker" && b.kind === "independent-actions")
         return leadingImplicitActionConstraint(b);

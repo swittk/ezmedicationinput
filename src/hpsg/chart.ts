@@ -4,8 +4,9 @@ import { evidenceLength } from "./evidence-history";
 import { ObligationAgenda, ObligationBucket, ObligationCoverage, type ObligationLink } from "./obligation-agenda";
 import type { HpsgUtteranceLink } from "./utterance-model";
 import type { ClinicalMemberInput } from "./clinical-daughter-domains";
-import type { ForestRankEnvelope, HpsgUnpackBound, ConstraintPairAdmission } from "./constraint-forest";
+import type { ForestRankEnvelope, ForestSpanAdmission, HpsgUnpackBound, ConstraintPairAdmission } from "./constraint-forest";
 import { DaughterDemand, type DaughterFactors, type DeferredLeaves } from "./daughter-demand";
+import { LiveInventoryQueries, type LiveInventoryIndex, type LiveInventoryPredicate } from "./live-inventory-query";
 import { compileDaughterPlan, requireDaughterDeclaration, daughterAlternatives, type DaughterFactor, DaughterRelationIndex, retireDaughter } from "./daughter-relation";
 import { compareAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest, type ForestDaughterRelations, type ForestDeductions, type ForestOrdinaryRequest, type ForestSourceReader } from "./constraint-forest";
@@ -25,7 +26,7 @@ import {
   HpsgDaughterKeyValue,
   HpsgDaughterValueKey,
   HpsgGrammar,
-  HpsgMotherAcceptance, HpsgMotherTraits,
+  HpsgMotherAcceptance, HpsgMotherTraits, HpsgOutsideDaughters,
   HpsgSynsem,
   HpsgPhraseRule,
   HpsgSign,
@@ -37,6 +38,9 @@ export interface HpsgChartContext {
   tokens: Token[];
   /** Original live slot publication, installed only while this chart runs. */
   writeLiveProperty?(target: object, key: unknown, before: unknown, after: unknown): void;
+  /** A Boolean witness over the original live chart row, maintained at publication. */
+  hasLiveSign?(index: LiveInventoryIndex<{ readonly sign?: HpsgSign }>, at: number,
+    predicate: LiveInventoryPredicate<HpsgSign>, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
 }
 
 interface LiveDaughter {
@@ -101,18 +105,22 @@ interface LocalChartDomains {
   completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
     uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined,
     rankOperand: (readings: HpsgSign[], end: number, marker?: HpsgSign) => HpsgSign | undefined): HpsgSign | HpsgSign[] | undefined;
-  admits(start: number, end: number): boolean;
+  admits(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
   deferred?: ReadonlySet<HpsgSign>;
-  admitsStaged?(start: number, end: number): boolean;
+  admitsStaged?(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
   /** A domain may have typed demand beyond its extent. A rejected
    * native mother stays recoverable by ordinary agenda widening. */
   admitsMother?(type: HpsgType, start: number, end: number, synsem: HpsgSynsem, score: number, evidenceCount: number): boolean;
-  owns(root: HpsgSign): boolean;
+  owns(root: HpsgSign, observe?: HpsgMotherAcceptance["observeLive"]): boolean;
   /** Every subspan of this interval retains ordinary local competition. */
   unrestricted?(start: number, end: number): boolean;
   compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
-  admitsDaughters?(left: HpsgSign, right: HpsgSign,
-    inventory: readonly (readonly LiveDaughter[] | undefined)[]): boolean;
+  admitsDaughters?: {
+    (left: HpsgSign, right: HpsgSign,
+      inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]): boolean;
+    native?(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+      inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]): boolean;
+  };
 }
 
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
@@ -143,7 +151,10 @@ interface ObservedGoal<TContext> {
    * while earlier registered consumers still need the full agenda. */
   reopen?(root: HpsgSign): LocalChartDomains | undefined;
   coversArguments?(sign: HpsgSign): boolean;
-  admits(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
+  admits: {
+    (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
+    native?(rule: HpsgPhraseRule<TContext>, left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource): boolean;
+  };
   terminalRank?(synsem: HpsgSynsem): number | undefined;
   owns(root: HpsgSign): boolean;
   unrestricted?(start: number, end: number): boolean;
@@ -207,7 +218,11 @@ export interface HpsgLexicalClosure<TContext> {
    * original competition when no complete preferred witness survives. */
   rankGoal?(candidates: readonly LiveDaughter[], starts: readonly (readonly LiveDaughter[] | undefined)[],
     ends: readonly (readonly LiveDaughter[] | undefined)[], limit: number, context: TContext):
-    { supports(sign: HpsgSign): boolean; owns(root: HpsgSign): boolean;
+    { supports: {
+        (sign: HpsgSign): boolean;
+        native?(source: NativeUnificationSource): boolean;
+      };
+      owns(root: HpsgSign): boolean;
       admits?(start: number, end: number): boolean;
       crossesTime?(start: number, end: number): boolean } | undefined;
   /** Two sources of demand in the same agenda. Only the ordinary
@@ -1635,7 +1650,8 @@ function typeMatches(actual: HpsgType, expected: HpsgType | undefined): boolean 
   return expected === undefined || HPSG_TYPE_SYSTEM.isSubtype(actual, expected);
 }
 
-function canCombine(rule: HpsgPhraseRule<HpsgChartContext>, left: HpsgSign, right: HpsgSign): boolean {
+function canCombine(rule: Pick<HpsgPhraseRule<HpsgChartContext>, "left" | "right">,
+  left: Pick<HpsgSign, "type">, right: Pick<HpsgSign, "type">): boolean {
   return typeMatches(left.type, rule.left) && typeMatches(right.type, rule.right);
 }
 
@@ -2386,6 +2402,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     } };
   }
   const currentAdmits = sections?.admitsStaged ?? signedScope;
+  currentPair?.bindSpan?.(currentAdmits);
   let forest = deductions?.graph;
   if (forest) {
     if (!forest.reopen(context, grammar, stagedRules, signs, limit, compareDerivation, orders,
@@ -2799,6 +2816,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   inventory: ReturnType<typeof nativeLexicon<TContext>> | undefined
 ): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
   const priorLivePublication = context.writeLiveProperty;
+  const priorLiveQuery = context.hasLiveSign;
   try {
   const observe = grammar.observedFeatureStructure;
   let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
@@ -2917,6 +2935,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     signals.set(read, observed.signal);
     if (!reading.has(read)) reading.set(read, read());
   }
+  const liveQueries = new LiveInventoryQueries<HpsgSign, { readonly sign?: HpsgSign }>(
+    (query, before, after) => writeProperty(query, "value", before, after));
+  context.hasLiveSign = (index, at, predicate, observe) => {
+    const original = (sources.get(index) ?? index) as LiveInventoryIndex<{ readonly sign?: HpsgSign }>;
+    const query = liveQueries.query(original, at, predicate);
+    observe?.(() => query.value, query, "value");
+    return query.value;
+  };
   function factorView<T extends object>(target: T, depth = 0): T {
     const known = views.get(target);
     if (known) return known as T;
@@ -2970,6 +2996,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   function writeProperty(target: object, key: unknown, before: unknown, after: unknown,
     presentBefore = true, presentAfter = true) {
+    if (key === "sign") liveQueries.publishSign(target as { readonly sign?: HpsgSign }, after as HpsgSign | undefined);
     const value = properties.get(target)?.get(key), present = presence.get(target)?.get(key);
     acknowledge(value?.read, before, after);
     acknowledge(present?.read, presentBefore, presentAfter);
@@ -2980,11 +3007,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   function publishRow(index: (ChartEntry[] | undefined)[], at: number, entry: ChartEntry) {
     if (!ownReads && !observesKeys && !observesProperties) {
       addToSpanIndex(index, at, entry);
+      liveQueries.publishRow(index, at, entry);
       return;
     }
     const row = index[at], width = row?.length, indexWidth = index.length, target = row ?? index;
     const keys = keySets.get(target), priorKeys = keys?.version;
     addToSpanIndex(index, at, entry);
+    liveQueries.publishRow(index, at, entry);
     if (keys) keys.version++;
     if (row) {
       writeProperty(row, "length", width, row.length);
@@ -3322,8 +3351,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let coverage: ObligationCoverage<Request> | undefined;
   let domains: ReturnType<NonNullable<HpsgLexicalClosure<TContext>["directiveDomains"]>>;
   let verifiedDomains: typeof domains;
-  let outside: Map<HpsgPhraseRule<TContext>,
-    (left: HpsgSign, right: HpsgSign, accept?: HpsgMotherAcceptance) => boolean> | undefined;
+  let outside: Map<HpsgPhraseRule<TContext>, HpsgOutsideDaughters> | undefined;
   // Only projections selected by the native join can reach an interval.
   // The prefix is immutable even though its backing posting can grow.
   type Rule = HpsgPhraseRule<TContext>;
@@ -3334,6 +3362,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   type Interval = ObligationLink<Interval> & { start: number; end: number; rules: Map<Retrieval, RequestRow[]> };
   const held = new Map<number, Interval>();
   let requestedInterval: Interval | undefined, delayedMother = false;
+  function publishAdmission<T>(key: "requestedInterval" | "issuing" | "domains" | "paths" | "outside",
+    before: unknown, after: T): T {
+    context.writeLiveProperty?.(currentPair, key, before, after);
+    return after;
+  }
   // A delayed join belongs to its actual daughters. Packing a preferred
   // derivation into a slot cannot transfer the displaced sign's requests.
   let retired: WeakSet<HpsgSign> | undefined, generation = 0;
@@ -3782,7 +3815,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       widthLayers.delete(width);
       widths.delete(width);
     }
-    requestedInterval = next;
+    publishAdmission("requestedInterval", requestedInterval, requestedInterval = next);
     // Production order at one visit is determined first by its earliest
     // eligible partner, then by declaration. The first partner can have
     // been replaced since this prefix was issued.
@@ -3794,7 +3827,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       return left.first - right.first || a.ordinal - b.ordinal;
     });
     for (const [retrieval, requests] of rows) resume(retrieval, requests);
-    requestedInterval = undefined;
+    publishAdmission("requestedInterval", requestedInterval, requestedInterval = undefined);
   }
 
   // A request can encounter an already retained equivalent. Its actual
@@ -4088,7 +4121,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (selected && closedRoot(selected, limit) && prepared.owns(selected)) return { best: selected };
   }
   const demand = !supplied && factors?.dependencies.length
-    ? new DaughterDemand<ChartEntry, { retrieval: Retrieval; until: number; issued: number }>(factors) : undefined;
+    ? new DaughterDemand<ChartEntry, { retrieval: Retrieval; until: number; issued: number }>(factors,
+      (target, key, before, after) => context.writeLiveProperty?.(target, key, before, after)) : undefined;
   if (factors?.lexical?.length) lexicalCuts = demand;
   // An independent product gates intervals within its own operands.
   // Signed arguments still decide which daughter projections are live.
@@ -4262,11 +4296,16 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations, support, traits) => {
       offeredMother = true;
-      if (!requestedInterval && domains?.admitsMother && consumed === end - start &&
-          !domains.admitsMother(type, start, end, synsem, score, evidence)) {
-        delayedMother = true;
-        return false;
+      accept.observeLive?.(() => requestedInterval, currentPair, "requestedInterval");
+      if (!requestedInterval) {
+        accept.observeLive?.(() => domains, currentPair, "domains");
+        if (domains?.admitsMother && consumed === end - start &&
+            !domains.admitsMother(type, start, end, synsem, score, evidence)) {
+          delayedMother = true;
+          return false;
+        }
       }
+      if (terminalRank) accept.observeLive?.(() => issuing, currentPair, "issuing");
       if (terminalRank && issuing && !start && end === limit && consumed === limit && type === "utterance-phrase") {
         const value = terminalRank(synsem);
         if (value !== undefined) {
@@ -4309,15 +4348,60 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   // Both ordinary seed delivery and selected edge realization need this
   // current chart predicate. Its result is never an immutable deduction.
+  const stagedSpan = { source: undefined as ForestSpanAdmission | undefined };
+  function bindStagedSpan(source: ForestSpanAdmission | undefined): void {
+    const previous = stagedSpan.source;
+    stagedSpan.source = source;
+    writeProperty(stagedSpan, "source", previous, source);
+  }
+  function admitsStagedSpan(start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+    observe?.(() => stagedSpan.source, stagedSpan, "source");
+    return stagedSpan.source?.(start, end, observe) !== false;
+  }
+  function unrestrictedStagedSpan(): boolean {
+    return !stagedSpan.source || stagedSpan.source.unrestricted?.() === true;
+  }
   const admitDaughters = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
-    acceptance: HpsgMotherAcceptance, staged = false): boolean => Boolean(requestedInterval || !(
-      issuing && !issuing.admits(rule, left, right) ||
-      domains && left.span.end === right.span.start && ((staged
-        ? domains.admitsStaged?.(left.span.start, right.span.end) === false
-        : !domains.admits(left.span.start, right.span.end)) ||
-        domains.admitsDaughters?.(left, right, byStart) === false) ||
-      paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
-      rule.outside && outside?.get(rule)?.(left, right, acceptance) === false));
+    acceptance: HpsgMotherAcceptance, staged = false): boolean => {
+    if (staged && !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
+    // The forest evaluates native admission outside an ordinary interval release.
+    // Its existing acceptance provenance does not subscribe to that temporary override.
+    if (!acceptance.sharedDaughterDemand)
+      acceptance.observeLive?.(() => requestedInterval, currentPair, "requestedInterval");
+    if (requestedInterval) return true;
+    acceptance.observeLive?.(() => issuing, currentPair, "issuing");
+    if (issuing && !issuing.admits(rule, left, right)) return false;
+    acceptance.observeLive?.(() => domains, currentPair, "domains");
+    if (domains && left.span.end === right.span.start && ((staged
+      ? domains.admitsStaged?.(left.span.start, right.span.end, acceptance.observeLive) === false
+      : !domains.admits(left.span.start, right.span.end, acceptance.observeLive)) ||
+      domains.admitsDaughters?.(left, right, byStart, acceptance.observeLive) === false)) return false;
+    acceptance.observeLive?.(() => paths, currentPair, "paths");
+    if (paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end])) return false;
+    if (rule.outside) {
+      acceptance.observeLive?.(() => outside, currentPair, "outside");
+      if (outside?.get(rule)?.(left, right, acceptance) === false) return false;
+    }
+    return true;
+  };
+  function nativeDomainDaughters(domain: LocalChartDomains | undefined,
+    left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+    inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]): boolean {
+    const admits = domain?.admitsDaughters;
+    if (!admits) return true;
+    if ("synsem" in left && "synsem" in right) return admits.call(domain, left, right, inventory, observe);
+    if (!admits.native) throw new TypeError("Missing original native domain daughter observation");
+    return admits.native.call(domain, left, right, inventory, observe);
+  }
+  function observeSpan(rule: HpsgPhraseRule<TContext>, owner: object, start: number, end: number,
+    changedSpan: () => void) {
+    const record = observeRule(rule, owner);
+    const unsubscribe = record.onChange(changedSpan);
+    return {
+      read: () => record.run(() => admitsStagedSpan(start, end, acceptMother.observeLive), acceptMother),
+      close() { unsubscribe(); record.close(); }
+    };
+  }
   function observeWork(rule: HpsgPhraseRule<TContext>, work: object, changedWork: () => void) {
     const record = observeRule(rule, work);
     const unsubscribe = record.onChange(changedWork);
@@ -4328,17 +4412,58 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       close() { unsubscribe(); record.close(); }
     };
   }
-  const currentPair: ConstraintPairAdmission<TContext> = Object.assign(
-    (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, acceptance: HpsgMotherAcceptance) =>
-      canCombine(rule, left, right) && admitDaughters(rule, left, right, acceptance, true) &&
-      (!rule.dominated || !!observe || rankedRules.has(rule) || !rule.dominated(context, left, right, acceptance)), {
+  // The original callable also owns these captured admission slots. Its
+  // hoisted identity exists before every initial or resumed publication.
+  function currentPair(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign,
+    acceptance: HpsgMotherAcceptance): boolean {
+    return canCombine(rule, left, right) && admitDaughters(rule, left, right, acceptance, true) &&
+      (!rule.dominated || !!observe || rankedRules.has(rule) || !rule.dominated(context, left, right, acceptance));
+  }
+  Object.assign(currentPair, {
+    native(rule: HpsgPhraseRule<TContext>, left: NativeUnificationSource, right: NativeUnificationSource,
+      acceptance: HpsgMotherAcceptance): boolean {
+      if (left.nativeSign && right.nativeSign) return currentPair(rule, left.nativeSign, right.nativeSign, acceptance);
+      if (!canCombine(rule, left, right) ||
+          !admitsStagedSpan(left.span.start, right.span.end, acceptance.observeLive)) return false;
+      const leftDaughter = left.nativeSign ?? left;
+      const rightDaughter = right.nativeSign ?? right;
+      // Keep the same live predicates and their short-circuit order. A dense
+      // Sign is not needed for the original type and source-boundary reads.
+      if (!acceptance.sharedDaughterDemand)
+        acceptance.observeLive?.(() => requestedInterval, currentPair, "requestedInterval");
+      if (!requestedInterval) {
+        acceptance.observeLive?.(() => issuing, currentPair, "issuing");
+        if (issuing) {
+          if (!issuing.admits.native) throw new TypeError("Missing original native issuing observation");
+          if (!issuing.admits.native.call(issuing, rule, leftDaughter, rightDaughter)) return false;
+        }
+        acceptance.observeLive?.(() => domains, currentPair, "domains");
+        if (domains && left.span.end === right.span.start &&
+            (domains.admitsStaged?.(left.span.start, right.span.end, acceptance.observeLive) === false ||
+             nativeDomainDaughters(domains, leftDaughter, rightDaughter, byStart, acceptance.observeLive) === false)) return false;
+        acceptance.observeLive?.(() => paths, currentPair, "paths");
+        if (paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end])) return false;
+        if (rule.outside) acceptance.observeLive?.(() => outside, currentPair, "outside");
+        const accepts = rule.outside && outside?.get(rule);
+        if (accepts) {
+          if (!accepts.native) throw new TypeError("Missing original native outside observation");
+          if (accepts.native(left, right, acceptance) === false) return false;
+        }
+      }
+      if (rule.dominated && !observe && !rankedRules.has(rule)) {
+        if (!rule.dominated.native) throw new TypeError("Missing original native dominance observation");
+        if (rule.dominated.native.call(rule, context, left, right, acceptance)) return false;
+      }
+      return true;
+    },
     writeLiveProperty: context.writeLiveProperty,
+    bindSpan: bindStagedSpan, observeSpan,
     unchanged(rule: HpsgPhraseRule<TContext>) {
       // With no live predicate, only the immutable typed pair remains.
       // A later local restriction or active dominance invalidates the proof.
-      if (issuing || domains || paths || outside || requestedInterval ||
+      if (!unrestrictedStagedSpan() || issuing || domains || paths || outside || requestedInterval ||
           rule.dominated && !observe && !rankedRules.has(rule)) return;
-      return () => !issuing && !domains && !paths && !outside && !requestedInterval &&
+      return () => unrestrictedStagedSpan() && !issuing && !domains && !paths && !outside && !requestedInterval &&
         (!rule.dominated || !!observe || rankedRules.has(rule));
     }
   });
@@ -4709,51 +4834,71 @@ function runChartAgenda<TContext extends HpsgChartContext>(
 
   // A deferred rank must be verified against its own argument scope.
   const rankDomain = goal && incident?.deferRank && lexicalDomains?.requiresRank ? lexicalDomains : undefined;
-  domains = rankDomain ? undefined : lexicalDomains;
+  publishAdmission("domains", domains, domains = rankDomain ? undefined : lexicalDomains);
   if (incident) {
     if (domains) {
       const outer = incident;
       const inner = domains;
-      domains = {
+      publishAdmission("domains", domains, domains = {
         ...inner,
         deferRank: inner.deferRank || outer.deferRank,
-        admits: (a, b) => outer.admits(a, b) && inner.admits(a, b),
-        admitsDaughters: outer.admitsDaughters ? (left, right, inventory) =>
-          outer.admitsDaughters!(left, right, inventory) && inner.admitsDaughters?.(left, right, inventory) !== false :
-          inner.admitsDaughters,
+        admits: (a, b, observe) => outer.admits(a, b, observe) && inner.admits(a, b, observe),
+        admitsDaughters: outer.admitsDaughters ? Object.assign(
+          (left: HpsgSign, right: HpsgSign, inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]) =>
+            outer.admitsDaughters!(left, right, inventory, observe) && inner.admitsDaughters?.(left, right, inventory, observe) !== false, {
+          native(left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+            inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]) {
+            const admits = outer.admitsDaughters!;
+            if (!admits.native) throw new TypeError("Missing original native incident daughter observation");
+            return admits.native.call(outer, left, right, inventory, observe) &&
+              nativeDomainDaughters(inner, left, right, inventory, observe) !== false;
+          }
+        }) : inner.admitsDaughters,
         admitsMother: outer.admitsMother && inner.admitsMother
           ? (type, a, b, synsem, score, evidence) => outer.admitsMother!(type, a, b, synsem, score, evidence) &&
               inner.admitsMother!(type, a, b, synsem, score, evidence)
           : outer.admitsMother ?? inner.admitsMother,
         owns: root => inner.owns(root) && outer.owns(root),
         unrestricted: (a, b) => !!outer.unrestricted?.(a, b) && !!inner.unrestricted?.(a, b)
-      };
+      });
     } else {
-      domains = incident;
+      publishAdmission("domains", domains, domains = incident);
       incident = undefined;
     }
   }
 
-  if (observed) domains = {
+  if (observed) publishAdmission("domains", domains, domains = {
     admits: () => true, owns: observed.owns, coversArguments: observed.coversArguments, unrestricted: observed.unrestricted
-  };
+  });
   const originalDomains = domains?.deferRank ? rankDomain : domains;
   let ranked: LocalChartDomains | undefined;
   if (goal) {
+    const supports = (source: HpsgSign | NativeUnificationSource): boolean => {
+      if ("synsem" in source) return goal.supports(source);
+      if (source.nativeSign) return goal.supports(source.nativeSign);
+      if (!goal.supports.native) throw new TypeError("Missing original native rank support observation");
+      return goal.supports.native.call(goal, source);
+    };
     ranked = {
       ...originalDomains,
       admits: goal.admits && originalDomains
-        ? (a, b) => goal.admits!(a, b) && (originalDomains.admits(a, b) ||
+        ? (a, b, observe) => goal.admits!(a, b) && (originalDomains.admits(a, b, observe) ||
           // A leading Time may select this head before its postposed
           // Event closes. The root still proves both attachments.
           !!goal.crossesTime?.(a, b))
         : goal.admits ?? originalDomains?.admits ?? (() => true),
-      admitsDaughters: (left, right, inventory) => goal.supports(left) && goal.supports(right) &&
-        originalDomains?.admitsDaughters?.(left, right, inventory) !== false,
+      admitsDaughters: Object.assign(
+        (left: HpsgSign, right: HpsgSign, inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]) =>
+          goal.supports(left) && goal.supports(right) &&
+          originalDomains?.admitsDaughters?.(left, right, inventory, observe) !== false, {
+        native: (left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
+          inventory: readonly (readonly LiveDaughter[] | undefined)[], observe?: HpsgMotherAcceptance["observeLive"]) =>
+          supports(left) && supports(right) && nativeDomainDaughters(originalDomains, left, right, inventory, observe) !== false
+      }),
       owns: root => goal.owns(root) && originalDomains?.owns(root) !== false,
       unrestricted: () => false
     };
-    if (!domains?.deferRank) domains = ranked;
+    if (!domains?.deferRank) publishAdmission("domains", domains, domains = ranked);
   }
 
   // Adjacent mothers concatenate lexical paths, so both exterior
@@ -4769,14 +4914,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         sign.span.end <= limit && consumedCount(sign) <= sign.span.end - sign.span.start)) {
     if (!scopedDemand && !domains?.coversArguments && (domains || exterior)) {
       const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
-      if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
+      if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) publishAdmission("paths", paths, paths = cover);
     }
   }
 
   // Non-staged local resolution can also use the grammar's argument proof.
   if (!scopedDemand && resolve && exterior) for (const rule of postedRules) {
     const accepts = rule.outside?.(context, factorView(byStart));
-    if (accepts) (outside ??= new Map()).set(rule, accepts);
+    if (accepts) (outside ?? publishAdmission("outside", outside, outside = new Map())).set(rule, accepts);
   }
 
   // Every admitted live mother must be visited. Exact semantic packing handles
@@ -5032,48 +5177,48 @@ function runChartAgenda<TContext extends HpsgChartContext>(
               !staged && sections.coversArguments?.(winner) && closedSelection(winner)) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
         observerScope = !external && winner ? issuing?.reopen?.(winner) : undefined;
-        issuing = undefined;
+        publishAdmission("issuing", issuing, issuing = undefined);
         if (validating) {
           sections?.provisional?.discard();
           validating = false;
         }
-        domains = undefined;
+        publishAdmission("domains", domains, domains = undefined);
         if (observerScope) {
-          domains = observerScope;
-          paths = staged;
+          publishAdmission("domains", domains, domains = observerScope);
+          publishAdmission("paths", paths, paths = staged);
         } else if (sections?.broaden && !broadened && winner && !external && sections.broaden(winner)) {
           broadened = true;
-          domains = sections;
-          paths = staged;
+          publishAdmission("domains", domains, domains = sections);
+          publishAdmission("paths", paths, paths = staged);
         } else if (sections?.completeProduct && !external && !releasedProduct) {
           releasedProduct = true;
-          domains = sections;
-          paths = staged;
+          publishAdmission("domains", domains, domains = sections);
+          publishAdmission("paths", paths, paths = staged);
         }
         if (ranked && sections === ranked) {
           ranked = undefined;
-          domains = originalDomains;
-          paths = staged;
+          publishAdmission("domains", domains, domains = originalDomains);
+          publishAdmission("paths", paths, paths = staged);
         } else if (!domains && incident && ranked && sections?.deferRank &&
             !external && (!winner || !closedRoot(winner, end))) {
           // No complete root was selected. A fragment cannot witness a
           // preference for either independent requirement. Resume the
           // outer recipient competition with the original full alternatives.
-          domains = ranked;
+          publishAdmission("domains", domains, domains = ranked);
           incident = undefined;
         } else if (!domains && incident) {
           // A failure to establish local ownership says nothing about the
           // enclosing production. Retain its original argument competition.
           if (external || !winner || !incident.owns(winner)) {
-            domains = lexicalDomains;
-            paths = staged;
-          } else domains = incident;
+            publishAdmission("domains", domains, domains = lexicalDomains);
+            publishAdmission("paths", paths, paths = staged);
+          } else publishAdmission("domains", domains, domains = incident);
           incident = undefined;
         }
-        if (!domains && ranked) domains = ranked;
+        if (!domains && ranked) publishAdmission("domains", domains, domains = ranked);
         // Keep the active incidence proof while resolving one missing
         // span. The parent is reconsidered only after its daughters settle.
-        domains ??= sections;
+        domains ?? publishAdmission("domains", domains, domains = sections);
         if (domains === sections) {
           // Deduction can fail locally. There is no new rank evidence
           // until at least one mother enters the chart.
@@ -5099,9 +5244,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       let result = selection;
       if (resolving) {
         if (selection) verifiedDomains = sections;
-        outside = undefined;
-        paths = undefined;
-        domains = undefined;
+        publishAdmission("outside", outside, outside = undefined);
+        publishAdmission("paths", paths, paths = undefined);
+        publishAdmission("domains", domains, domains = undefined);
         // This one batch follows the actual exhausted chart event. Private
         // selected mothers retain that event even when no chart slot changes.
         const issuance: ResolverIssuance = { after: lastOrder, serial: 0, witnesses: new WeakMap() };
@@ -5274,7 +5419,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     deductions?.graph?.bindNativeSource(deferred);
     // The original source combines live lexical gates with any immutable
     // section exclusions. Every consumer binds this same effective source.
-    const incremental = !receiver && options.bestOnly && roots && !compare && !scope &&
+    const incremental = !receiver && options.bestOnly && roots && !compare && (!scope || scope.unrestricted()) &&
       !evidence && stagedRules.size === 1 && (!sections || sections.admitsStaged &&
         !sections.completeProduct && !sections.broaden && !sections.provisional && !sections.deferred);
     const order = incremental && intrinsicRanks && lexicalClosure?.fixedOwnedRoots;
@@ -5337,5 +5482,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   } finally {
     context.writeLiveProperty = priorLivePublication;
+    context.hasLiveSign = priorLiveQuery;
   }
 }

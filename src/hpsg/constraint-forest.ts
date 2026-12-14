@@ -1,4 +1,3 @@
-import { ObligationAgenda } from "./obligation-agenda";
 import type { NativeUnificationSource } from "./unification";
 import { evidenceLength } from "./evidence-history";
 import { ObligationAgenda } from "./obligation-agenda";
@@ -74,11 +73,22 @@ export interface ConstraintWorkObservation {
 
 /** The issuing chart's current domain and outside predicates. A refusal
  * belongs to this live request, never to the pure deduction table. */
+export type ForestSpanAdmission = ((start: number, end: number,
+  observe?: HpsgMotherAcceptance["observeLive"]) => boolean) & {
+  /** The original source may prove all spans open through its actual gate. */
+  unrestricted?(): boolean;
+};
+export interface ConstraintSpanObservation { read(): boolean; close(): void }
+
 export interface ConstraintPairAdmission<TContext> {
   (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign, accept: HpsgMotherAcceptance): boolean;
   /** A source-owned proof for every pair of this rule, including refusals.
    * Missing or invalidated proofs retain the current checks and full query. */
   unchanged?(rule: HpsgPhraseRule<TContext>): (() => boolean) | undefined;
+  /** The original chart owns this staged span source and its exact reads. */
+  bindSpan?(source: ForestSpanAdmission | undefined): void;
+  observeSpan?(rule: HpsgPhraseRule<TContext>, owner: object, start: number, end: number,
+    changed: () => void): ConstraintSpanObservation;
   native?(rule: HpsgPhraseRule<TContext>, left: NativeUnificationSource,
     right: NativeUnificationSource, accept: HpsgMotherAcceptance): boolean;
   /** Bind this actual Work to the same complete read owner as the native
@@ -233,7 +243,7 @@ interface SourceReceiver {
 }
 interface RequestedSource extends ConstraintRequest {
   readonly incidences: IncidenceRequest[];
-  readonly byEdge: Map<ConstraintEdge, IncidenceRequest[]>;
+  readonly byEdge: Map<ConstraintEdge, Set<IncidenceRequest>>;
   readonly unsubscribe: (() => void)[];
   receivers?: Set<SourceReceiver>;
   receiverAnchor?: ConstraintQueryRow;
@@ -2065,7 +2075,7 @@ export function completeSpanPaths<T>(
 export function constraintForest<TContext>(context: TContext, grammar: HpsgGrammar<TContext>,
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
-  admits?: (start: number, end: number) => boolean, deferredLeaves?: DeferredLeaves,
+  admits?: ForestSpanAdmission, deferredLeaves?: DeferredLeaves,
   relations?: ForestDaughterRelations<TContext>,
   rankEnvelope?: ForestRankEnvelope<TContext>,
   deductions?: ForestDeductions<TContext>, currentPair?: ConstraintPairAdmission<TContext>) {
@@ -2154,12 +2164,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         checked = false;
       } while (pendingNative.size);
     } finally { consumingNative = false; }
-  }
-  const spanQueries = new Map<number, boolean>();
-  function permitsSpan(start: number, end: number): boolean {
-    const permitted = !admits || admits(start, end);
-    spanQueries.set(start * (limit + 1) + end, permitted);
-    return permitted;
   }
   const families: ReturnType<typeof buildFamily>[] = [];
   const carrierNodes: ConstraintNode[] = [], carrierLeaves: ConstraintNode[] = [];
@@ -2311,7 +2315,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   }
   const carrierPending: CarrierChange[] = [];
   const pendingCarrier = new WeakMap<ConstraintNode, CarrierChange>();
-  let carrierThrough = 0, drainingCarrier = false, carrierPartial = false;
+  let carrierThrough = 0, drainingCarrier = false, carrierPartial = false, scopePending = false;
   function invalidateNativeBounds(source: ConstraintNode, supportAdded = false): void {
     const pending = [source], seen = new Set<ConstraintNode>();
     while (pending.length) {
@@ -2371,12 +2375,19 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     drainingCarrier = true;
     try {
       for (;;) {
+        if (scopePending) {
+          scopePending = false;
+          for (const family of families) family.wakeScope();
+        }
         advanceBoundaries();
         if (carrierThrough === carrierPending.length) {
           // Rank each actual new root after its original child incidences
           // have reached the current carrier closure.
           for (const family of families) family.enrollRoots();
-          if (carrierThrough === carrierPending.length) break;
+          if (carrierThrough === carrierPending.length) {
+            if (scopePending) continue;
+            break;
+          }
         }
         const change = carrierPending[carrierThrough++], node = change.node;
         // A later edge or child query class may notify this same source again.
@@ -2764,6 +2775,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       (clauses.ownership ??= new NativeIncidenceOwnership<IncidenceActivation>(stats))
         .activate(incidence, left, posting.id, entry);
       incidence.ownershipPending = true;
+      stats.requestActivationWrites++;
     } else {
       // The other side has been whole since this incidence was created.
       // This proof's first activation is therefore its paired activation.
@@ -2825,7 +2837,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   function recordRequestArm(current: RequestedSource, edge: ConstraintEdge,
     arm: InputDomains): IncidenceRequest | undefined {
     let own = current.byEdge.get(edge);
-    if (!own) current.byEdge.set(edge, own = []);
+    if (!own) current.byEdge.set(edge, own = new Set());
     let scopes = incidenceScopes.get(edge);
     if (!scopes) incidenceScopes.set(edge, scopes = new Map());
     const leftScope = arm.left?.scope ?? unrestrictedInputs;
@@ -2836,6 +2848,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // support. Observer cuts remain on RequestedSource; this index shares
     // activation of the same original incidence, never observer membership.
     for (const left of leftScopes) for (const right of rightScopes) {
+      stats.requestActivationReads += 2;
       for (const prior of scopes.get(left)?.get(right) ?? []) {
         if (covers(prior.left, arm.left) && covers(prior.right, arm.right)) {
           attach(prior);
@@ -2870,11 +2883,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     stats.requestArms++;
     return incidence;
     function attach(incidence: IncidenceRequest) {
-      if (own!.indexOf(incidence) >= 0) return;
-      own!.push(incidence);
+      stats.requestActivationReads++;
+      if (own!.has(incidence)) return;
+      own!.add(incidence);
       current.incidences.push(incidence);
+      stats.requestActivationWrites += 2;
     }
     function covers(outer?: InputDomain, inner?: InputDomain): boolean {
+      stats.requestActivationReads++;
       return !outer || !!inner && outer.scope === inner.scope && outer.revision >= inner.revision;
     }
   }
@@ -2922,7 +2938,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   let preparing = false, prepared = false;
   function firstWork() {
     consumeNativeChanges();
-    if (carrierThrough < carrierPending.length) drainCarrier();
+    if (scopePending || carrierThrough < carrierPending.length) drainCarrier();
     // A caller may stop after the current result. Open a cursor's next
     // original pair only when the common frontier is requested again.
     for (const release of cursorReleases) release.producer.resume(release.node, release.cursor);
@@ -4278,13 +4294,18 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     let graphSeed: CarrierSeed | undefined;
 
 
-    interface DeferredPair { readonly left: ConstraintNode; readonly right: ConstraintNode; readonly at: number }
+    interface DeferredPair {
+      readonly left: ConstraintNode; readonly right: ConstraintNode; readonly at: number;
+      complete: boolean; partial: boolean;
+    }
     interface DeferredSpan {
       readonly start: number;
       readonly end: number;
       readonly pairs: DeferredPair[];
-      readonly following: Map<ConstraintNode, Set<ConstraintNode>>;
+      readonly following: Map<ConstraintNode, Map<ConstraintNode, DeferredPair>>;
       active: boolean;
+      admitted?: boolean;
+      observation?: ConstraintSpanObservation;
     }
     interface DeferredBranch {
       end: number;
@@ -4295,7 +4316,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     }
     let deferredRoot: DeferredBranch | undefined, deferredReverse: DeferredBranch | undefined, deferredSequence = 0;
     const deferredSpans = new Map<number, DeferredSpan>();
-    const deferredStarts = new Map<number, DeferredSpan[]>(), deferredEnds = new Map<number, DeferredSpan[]>();
+    const deferredStarts = new Map<number, Set<DeferredSpan>>(), deferredEnds = new Map<number, Set<DeferredSpan>>();
+    const changedScopeSpans = new Set<DeferredSpan>();
     const waitingStarts = new Map<number, ConstraintNode[]>(), waitingEnds = new Map<number, ConstraintNode[]>();
     const waitingNodes = new WeakSet<ConstraintNode>();
     const lastSpan = spanStride * spanStride - 1;
@@ -4317,36 +4339,75 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       branch.last = Math.max(branch.left?.last ?? -Infinity, branch.right?.last ?? -Infinity);
       return branch.end === Infinity ? undefined : branch;
     }
-    function deferPair(left: ConstraintNode, right: ConstraintNode): void {
-      const key = left.start * spanStride + right.end;
+    function originalSpan(start: number, end: number): DeferredSpan {
+      const key = start * spanStride + end;
       let span = deferredSpans.get(key);
       if (!span) {
-        span = { start: left.start, end: right.end, pairs: [], following: new Map(), active: true };
+        span = { start, end, pairs: [], following: new Map(), active: false };
         deferredSpans.set(key, span);
+      }
+      return span;
+    }
+    function permitsSpan(start: number, end: number): boolean {
+      const key = start * spanStride + end;
+      let span = deferredSpans.get(key);
+      if (!admits && !span?.observation) return true;
+      if (!currentPair?.observeSpan) return !admits || admits(start, end);
+      span ??= originalSpan(start, end);
+      if (!span.observation) {
+        const original = span;
+        span.observation = currentPair.observeSpan(rule, span, start, end, () => {
+          original.admitted = undefined;
+          changedScopeSpans.add(original);
+          scopePending = true;
+          extendClosed = replaceBlocked = undefined;
+        });
+      }
+      return span.admitted ??= span.observation.read();
+    }
+    function deferPair(left: ConstraintNode, right: ConstraintNode, partial: boolean): void {
+      const span = originalSpan(left.start, right.end);
+      if (!span.active) {
+        span.active = true;
         let starts = deferredStarts.get(span.start), ends = deferredEnds.get(span.end);
-        if (!starts) deferredStarts.set(span.start, starts = []);
-        if (!ends) deferredEnds.set(span.end, ends = []);
-        starts.push(span); ends.push(span);
-        deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, key, span);
+        if (!starts) deferredStarts.set(span.start, starts = new Set());
+        if (!ends) deferredEnds.set(span.end, ends = new Set());
+        starts.add(span); ends.add(span);
+        deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, span.start * spanStride + span.end, span);
         deferredReverse = indexDeferred(deferredReverse, 0, lastSpan,
           (limit - span.end) * spanStride + limit - span.start, span, true);
       }
-      // One waiting original pair remains one obligation across a native
-      // singleton-to-bag transition. Release ends this exact membership.
+      // The same original pair retains its actual complete/fragment demands.
+      // A source gate never invents a new scope when that pair becomes live.
       let following = span.following.get(left);
-      if (!following) span.following.set(left, following = new Set());
-      if (following.has(right)) return;
-      following.add(right);
-      span.pairs.push({ left, right, at: ++deferredSequence });
+      if (!following) span.following.set(left, following = new Map());
+      let pair = following.get(right);
+      if (!pair) {
+        pair = { left, right, at: ++deferredSequence, complete: false, partial: false };
+        following.set(right, pair);
+        span.pairs.push(pair);
+      }
+      if (partial) pair.partial = true;
+      else pair.complete = true;
+    }
+    function wakeScope(): void {
+      for (const span of changedScopeSpans) {
+        changedScopeSpans.delete(span);
+        if (permitsSpan(span.start, span.end) && span.active)
+          releaseDeferred(span.start, span.end, false, undefined, -1, true);
+      }
     }
     function releaseDeferred(start: number, end: number, partial: boolean,
-      shape?: "prefix" | "suffix", after = -1): void {
+      shape?: "prefix" | "suffix", after = -1, scopeChanged = false): void {
       const ready: DeferredPair[] = [], removed: DeferredSpan[] = [];
       const reverse = shape === "suffix", near = reverse ? limit - end : start;
       const far = reverse ? limit - start : end, before = reverse ? limit - after : after;
       function release(span: DeferredSpan) {
         span.active = false;
-        deferredSpans.delete(span.start * spanStride + span.end);
+        const starts = deferredStarts.get(span.start), ends = deferredEnds.get(span.end);
+        starts?.delete(span); ends?.delete(span);
+        if (!starts?.size) deferredStarts.delete(span.start);
+        if (!ends?.size) deferredEnds.delete(span.end);
         removed.push(span);
         for (const edge of span.pairs) ready.push(edge);
         span.pairs.length = 0;
@@ -4381,7 +4442,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
       } else {
         const key = start * spanStride + end, span = deferredSpans.get(key);
-        if (!span) return;
+        if (!span?.active) return;
         release(span);
         deferredRoot = indexDeferred(deferredRoot, 0, lastSpan, key);
         deferredReverse = indexDeferred(deferredReverse, 0, lastSpan,
@@ -4390,7 +4451,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (shape) ready.sort((a, b) => a.at - b.at);
       for (const edge of ready) {
         stats.deferredPairWakes++;
-        pair(edge.left, edge.right, partial);
+        if (scopeChanged) {
+          if (edge.complete) pair(edge.left, edge.right, false);
+          if (edge.partial) pair(edge.left, edge.right, true);
+        } else pair(edge.left, edge.right, partial);
       }
     }
     function wakeComplete(starts: readonly number[], ends: readonly number[]): void {
@@ -4417,10 +4481,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const completeStaticPairs = new WeakMap<ConstraintNode, WeakSet<ConstraintNode>>();
     const fragmentStaticPairs = new WeakMap<ConstraintNode, WeakSet<ConstraintNode>>();
     const pair = (left: ConstraintNode, right: ConstraintNode, partial = false) => {
+      if (permitsScope && !permitsScope(left.start, right.end)) return;
       if (!permitsSpan(left.start, right.end) ||
-          permitsScope && !permitsScope(left.start, right.end)) return;
-      if (!requestedSpan(graphSeed!, left.start, right.end, partial)) {
-        deferPair(left, right);
+          !requestedSpan(graphSeed!, left.start, right.end, partial)) {
+        deferPair(left, right, partial);
         return;
       }
       // This domain proved the actual consequent supplies the external
@@ -4828,6 +4892,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         incomingNative = undefined;
       },
       enrollRoots() { finished?.enrollRoots(); },
+      wakeScope,
       prepare() { finish().prepare(); },
       start() { finish().start(); },
       complete(...args: Parameters<ReturnType<typeof finishFamily>["complete"]>): RootSelection | undefined {
@@ -5807,8 +5872,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (!state) incidenceThrough.set(incidence, state = { left: 0, right: 0 });
         state.a = primeInput(edge.left, true, incidence.left, incidence, arrival);
         state.b = primeInput(edge.right, false, incidence.right, incidence, arrival);
+        stats.requestActivationReads++;
         if (incidence.ownershipPending) {
           incidence.ownershipPending = false;
+          stats.requestActivationWrites++;
           incidenceRequests.get(edge)!.ownership!.flush(incidence);
         }
       }
@@ -7062,6 +7129,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   // Continue the original native readers for already demanded graph.
   function readKnownFragments(canStop?: (upper: number) => boolean,
     publish?: (slots: HpsgSign[], index: number) => void) {
+    if (scopePending || pendingNative.size || carrierThrough < carrierPending.length) drainCarrier();
     requireInterfaces();
     if (publish) for (const family of families) {
       const slots = family.publishOutput();
@@ -7079,11 +7147,20 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
     }
     for (;;) {
+      // A retained native source can queue new original Work after every
+      // fragment key was read. Its existing frontier is still bounded by
+      // this source interval, even when there is no new graph key to visit.
+      // Inspect queued state without resuming another native pairing
+      // cursor before the actual consumer has accepted this frontier.
+      const unfinished = queue.length > 0 || deferredContinuations.length > 0 || cursorReleases.length > 0;
       let known = 0;
       for (const reader of readers) known = Math.max(known, reader.upper);
       const goal = nextGoal(), upper = Math.max(known, goal?.upper ?? 0);
-      if (!upper) return;
-      if (canStop?.(upper)) {
+      if (!upper && !unfinished) return;
+      // A witness may rule out unopened keys while retained source Work
+      // can still produce a wider result. Preserve both original bounds.
+      const skipKeys = !upper || Boolean(canStop?.(upper));
+      if (skipKeys && (!unfinished || upper === limit || canStop?.(limit))) {
         // Count the original source starts left pending before any graph
         // key exists; do not relabel them as skipped constructed keys.
         if (!fragmentsOpen) stats.skippedFragmentGoals += components.pendingGoals();
@@ -7092,7 +7169,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       // A source at the tied width can supply the very parent whose
       // support bounds must classify these native leaves.
-      if (goal && goal.upper >= known) {
+      if (!skipKeys && goal && goal.upper >= known) {
         const start = components.takeGoal()!;
         stats.fragmentGoalActivations++;
         // This original start asks the same native prefix query as an
@@ -7100,7 +7177,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         prepareBoundary(start, false);
         continue;
       }
-      for (const reader of readers) if (reader.upper === upper) reader.read();
+      if (!skipKeys) for (const reader of readers) if (reader.upper === upper) reader.read();
       requireInterfaces();
       const held = deferredContinuations[0];
       if (held || hasWork()) {
@@ -7123,7 +7200,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     reopen(nextContext: TContext, nextGrammar: HpsgGrammar<TContext>,
       nextRules: ReadonlySet<HpsgPhraseRule<TContext>>, nextNative: HpsgSign[], nextLimit: number,
       nextCompare: CompareDerivation, nextOrders: WeakMap<HpsgSign, SignAgendaOrder>,
-      nextProjectRootRanks = false, nextAdmits?: (start: number, end: number) => boolean,
+      nextProjectRootRanks = false, nextAdmits?: ForestSpanAdmission,
       nextDeferred?: DeferredLeaves, nextRelations?: ForestDaughterRelations<TContext>,
       nextEnvelope?: ForestRankEnvelope<TContext>, nextCurrentPair?: ConstraintPairAdmission<TContext>): boolean {
       if (nextContext !== context || nextGrammar !== grammar || nextLimit !== limit ||
@@ -7131,10 +7208,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           nextRules.size !== graphRules.length || graphRules.some(rule => !nextRules.has(rule)) ||
           rankEnvelope || nextEnvelope || carrierPending.length) return false;
       bindNativeSource(nextDeferred);
-      for (const [span, permitted] of spanQueries) {
-        const start = Math.floor(span / (limit + 1)), end = span % (limit + 1);
-        if ((!nextAdmits || nextAdmits(start, end)) !== permitted) return false;
-      }
+      if ((admits || nextAdmits) && (!currentPair?.observeSpan || nextCurrentPair !== currentPair))
+        throw new TypeError("Missing original staged-span source observation");
+      currentPair?.bindSpan?.(nextAdmits);
       // Reuse the original goal proof only while the actual bound role
       // answers still agree. No source/function identity certifies them.
       if (!sameGoalBounds(readGoalBounds())) return false;

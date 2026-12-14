@@ -322,7 +322,7 @@ export function findUnparsedTokenGroups(
   return groups;
 }
 
-function clauseProjectionDependencies(
+export function clauseProjectionDependencies(
   state: ParserState, options?: ParseOptions
 ): HpsgClauseContext["deps"] {
   return nativeUnificationContext({

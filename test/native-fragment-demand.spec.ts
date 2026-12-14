@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { NativePostingOrder } from "../src/hpsg/native-demand";
 import { constraintForest } from "../src/hpsg/constraint-forest";
-import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
+import { emptySynsem, type HpsgActiveConstraint, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
 import { signFeatureStructure } from "../src/hpsg/feature-structure";
 import { compareAgendaOrder, pairAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "../src/hpsg/agenda-order";
+
+interface SpanConstraint extends HpsgActiveConstraint { start: number; end: number }
 
 function sign(start: number, end: number, amount: number, score: number): HpsgSign {
   const synsem = emptySynsem();
@@ -129,8 +131,15 @@ it.each(["declined", "absent", "continuation"])("reuses immutable daughters afte
       stableDaughters: () => true,
       prepareContinuation: () => mode === "continuation" ? () => false : undefined,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
-      classify: () => ({ key: "word" }),
-      compose: () => ({ key: "group" })
+      classify: (_context, value): SpanConstraint =>
+        ({ key: "word", start: value.span.start, end: value.span.end }),
+      daughterRoles(active) {
+        const span = active as SpanConstraint;
+        return { left: span.start === 0 && span.end === 1 ? 1 : 0,
+          right: span.start === 1 && span.end === 2 ? 1 : 0 };
+      },
+      compose: (_context, _left, _right, start, _split, end): SpanConstraint =>
+        ({ key: "group", start, end })
     },
     combine() {
       calls++;
@@ -194,10 +203,23 @@ it.each([1, 2, 4, 8, 16, 32])("queues only demanded live pairing heads at width 
     restricted: {
       nativeConstraintEdges: () => true,
       ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
-      classify: () => ({ key: "word" }),
-      compose: (_context, _l, _r, start, split, end) => {
+      classify: (_context, value): SpanConstraint =>
+        ({ key: "word", start: value.span.start, end: value.span.end }),
+      daughterRoles(active) {
+        const span = active as SpanConstraint;
+        // The three original compose equations have separate receiving roles.
+        let left = 0, right = 0;
+        if (span.start === 0 && span.end === 1) left = 1;
+        else if (span.start === 1 && span.end === 2) right = 1;
+        else if (span.start === 2 && span.end === 3) left = 2;
+        else if (span.start === 3 && span.end === 4) right = 2;
+        else if (span.start === 0 && span.end === 2) left = 4;
+        else if (span.start === 2 && span.end === 4) right = 4;
+        return { left, right };
+      },
+      compose: (_context, _l, _r, start, split, end): SpanConstraint | undefined => {
         if (start === 0 && split === 1 && end === 2 || start === 2 && split === 3 && end === 4 ||
-            start === 0 && split === 2 && end === 4) return { key: "group" };
+            start === 0 && split === 2 && end === 4) return { key: "group", start, end };
       }
     },
     combine(_context, a, b) {

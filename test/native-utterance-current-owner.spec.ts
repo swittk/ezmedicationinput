@@ -3,9 +3,9 @@ import { nativeIndependentOwnerReadings } from "./helpers/native-independent-own
 import { independentActionConstraint } from "../src/hpsg/guarded-directive-domains";
 import { selectedActionOccurrences } from "../src/hpsg/action-binding";
 import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
-import { connectorLexicalRule, doseLexicalRule } from "../src/hpsg/rules/core-rules";
+import { connectorLexicalRule, doseLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
 import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
-import { utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
+import { procedureMemberRead, procedureMemberMode, procedureTreatmentLeft, procedureTreatmentRight, utteranceLink, utteranceCurrentQuery, utterancePhraseRule } from "../src/hpsg/utterance";
 import type { UtteranceSourceCurrent } from "../src/hpsg/utterance";
 import type { HpsgActiveConstraint, HpsgSign } from "../src/hpsg/signature";
 
@@ -46,6 +46,9 @@ describe("actual native current Site owner query", () => {
     expect(transferred.owner.tail).toBe(native.owner.tail);
     expect(transferred.owner.tail).toBe(b.owner.tail);
     expect(transferred.owner.ownerAtTail).toBe(native.owner.ownerAtTail);
+    expect(transferred.memberRead.fields).toBe(procedureMemberRead(mother.synsem).fields);
+    expect(transferred.memberRead.fields).toBe(native.memberRead.fields);
+    expect(procedureTreatmentLeft(transferred.memberRead)).toBe(procedureTreatmentLeft(mother.synsem));
     expect(mother.fs.features.LEFT_DTR).toBe(left.fs);
     expect(mother.fs.features.RIGHT_DTR).toBe(right.fs);
     return { active, pure, transferred, native };
@@ -307,7 +310,32 @@ describe("actual native current Site owner query", () => {
     }
   });
 
-  it("observes actual completed and pending scalar refinements without certifying their producing transfer", () => {
+  it("preserves the original positive treatment precheck for both current Site owners", () => {
+    const f = nativeIndependentOwnerReadings(false, false, false, "1 tablet", " then apply 1 drop");
+    const connector = required(connectorLexicalRule().match(f.context, f.bodyEnd)
+      .find(sign => !!utteranceLink(sign)), "original application link");
+    const link = required(utteranceLink(connector), "original selected link fields");
+    const method = required(methodLexicalRule().match(f.context, connector.span.end)
+      .find(sign => !!sign.synsem.head.method?.applicationVerb), "native application Method");
+    const dose = required(doseLexicalRule().match(f.context, method.span.end)
+      .find(sign => !!sign.synsem.head.dose?.unit && sign.span.end === f.tokens.length), "native application Dose");
+    const application = required(UNIFY_ADJACENT.combine(f.context, method, dose), "actual Method and Dose");
+    const right = procedureMemberRead(application.synsem);
+    expect(application.fs.features.LEFT_DTR).toBe(method.fs);
+    expect(application.fs.features.RIGHT_DTR).toBe(dose.fs);
+    expect(procedureTreatmentRight(application.synsem)).toBe(true);
+    expect(procedureTreatmentRight(right)).toBe(true);
+    for (const arm of f.arms) {
+      const current = source(arm.root);
+      expect(procedureTreatmentLeft(arm.root.synsem)).toBe(true);
+      expect(procedureTreatmentLeft(current.memberRead)).toBe(true);
+      expect(procedureMemberMode({ synsem: arm.root.synsem }, { synsem: application.synsem }, link, true)).toBe(1);
+      expect(procedureMemberMode(current.memberRead, right, link, true)).toBe(1);
+      expect(current.owner.site).toBe(arm.root.synsem.valence.site);
+    }
+  });
+
+  it("transports the current owner through original completed and pending scalar refinements", () => {
     const f = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets;");
     const first = required(f.amount, "first scalar");
     const and = required(connectorLexicalRule().match(f.context, first.span.end)
@@ -359,6 +387,7 @@ describe("actual native current Site owner query", () => {
       expect(mother.fs.features.LEFT_DTR).toBe(group.fs);
       expect(mother.fs.features.RIGHT_DTR).toBe(marked.fs);
       const prior = group.synsem.cont.utterance!.members, members = mother.synsem.cont.utterance!.members;
+      const links = mother.synsem.cont.utterance!.links;
       expect(members).toHaveLength(prior.length);
       expect(members[0]).toBe(prior[0]);
       expect(members[1].synsem.head.dose).toBe(prior[1].synsem.head.dose);
@@ -379,11 +408,19 @@ describe("actual native current Site owner query", () => {
       const markedActive = required(receiver.classify(f.context, marked, 4), "actual marked source active");
       const active = required(receiver.compose(f.context, groupActive, markedActive,
         group.span.start, marked.span.start, marked.span.end), "actual scoped group active");
-      expect(query.compose(receiver, active, groupI, markedI,
-        group.span.start, marked.span.start, marked.span.end)).toBeNull();
-      expect(query.transfer(receiver, active, groupCurrent, current,
-        group.span.start, marked.span.start, marked.span.end)).toBeNull();
       const nativeI = required(query.classify(nativeCurrent), "native returned scope I");
+      expect(required(query.compose(receiver, active, groupI, markedI,
+        group.span.start, marked.span.start, marked.span.end), "pure scalar scope I").key).toBe(nativeI.key);
+      const transferred = required(query.transfer(receiver, active, groupCurrent, current,
+        group.span.start, marked.span.start, marked.span.end), "selected scalar scope transfer");
+      expect(required(query.classify(transferred), "transferred scalar scope I").key).toBe(nativeI.key);
+      if (transferred.stage !== "scoped-scalars") throw new TypeError("Expected scalar scope transfer");
+      expect(transferred.owner).toBe(current.owner);
+      expect(procedureTreatmentLeft(current.memberRead)).toBe(current.source.treatment);
+      expect(procedureTreatmentLeft(transferred.memberRead)).toBe(false);
+      expect(transferred.memberRead.fields).toBe(procedureMemberRead(members[1].synsem).fields);
+      expect(procedureMemberMode(transferred.memberRead, current.memberRead, links[0], true))
+        .toBe(procedureMemberMode(members[1], { synsem: marked.synsem }, links[0], true));
       expect(query.project(receiver, active, nativeI, group.span.start, marked.span.end)).toBeNull();
       const relation = members[1].synsem.cont.instructionRelations![0];
       expect(members[1].synsem.cont.instructionRelations).toHaveLength(1);
@@ -398,24 +435,29 @@ describe("actual native current Site owner query", () => {
       const pendingNative = required(query.native(pendingMother), "actual refined pending current");
       const pendingActive = required(receiver.compose(f.context, tailActive, markedActive,
         tail.span.start, marked.span.start, marked.span.end), "refined pending active");
-      expect(query.compose(receiver, pendingActive, tailI, markedI,
-        tail.span.start, marked.span.start, marked.span.end)).toBeNull();
-      expect(query.transfer(receiver, pendingActive, tailCurrent, current,
-        tail.span.start, marked.span.start, marked.span.end)).toBeNull();
       if (pendingNative.stage !== "pending-scoped-scalars") throw new TypeError("Expected pending scalar scope");
       expect(pendingNative.marker.sign).toBe(and);
       expect(pendingNative.marker.pending).toBe(pendingMother.synsem.cont.utterance!.pending);
       expect(pendingNative.body.owner.site).toBe(current.owner.site);
       expect(pendingNative.body.owner.tail).toBe(current.owner.tail);
       const pendingI = required(query.classify(pendingNative), "actual returned pending scope I");
+      expect(required(query.compose(receiver, pendingActive, tailI, markedI,
+        tail.span.start, marked.span.start, marked.span.end), "pure pending scalar scope I").key).toBe(pendingI.key);
+      const pendingTransfer = required(query.transfer(receiver, pendingActive, tailCurrent, current,
+        tail.span.start, marked.span.start, marked.span.end), "selected pending scalar scope transfer");
+      expect(required(query.classify(pendingTransfer), "transferred pending scope I").key).toBe(pendingI.key);
+      if (pendingTransfer.stage !== "pending-scoped-scalars") throw new TypeError("Expected pending scalar scope transfer");
+      expect(pendingTransfer.body.owner).toBe(current.owner);
+      expect(pendingTransfer.marker.pending).toBe(pendingNative.marker.pending);
+      expect(pendingTransfer.marker.sign).toBe(and);
 
       const joined = required(utterance.combine(f.context, first, pendingMother), "native refined scalar join");
       const joinedActive = required(receiver.compose(f.context, firstActive, pendingActive,
         first.span.start, pendingMother.span.start, pendingMother.span.end), "refined scalar join active");
-      expect(query.compose(receiver, joinedActive, firstI, pendingI,
-        first.span.start, pendingMother.span.start, pendingMother.span.end)).toBeNull();
+      expect(required(query.compose(receiver, joinedActive, firstI, pendingI,
+        first.span.start, pendingMother.span.start, pendingMother.span.end), "pure refined join I").key).toBe(nativeI.key);
       expect(query.transfer(receiver, joinedActive, firstCurrent, pendingNative,
-        first.span.start, pendingMother.span.start, pendingMother.span.end)).toBeNull();
+        first.span.start, pendingMother.span.start, pendingMother.span.end)).toBe(pendingNative.body);
       expect(required(query.classify(required(query.native(joined), "native refined join current")),
         "native refined join I").key).toBe(nativeI.key);
       const joinedMembers = joined.synsem.cont.utterance!.members;
@@ -423,5 +465,136 @@ describe("actual native current Site owner query", () => {
       expect(joinedMembers[1].synsem).toBe(pendingMother.synsem.cont.utterance!.members[0].synsem);
     }
   });
+
+  it("retains an already refined group when an earlier AND and scalar close around it", () => {
+    const f = nativeIndependentOwnerReadings(false, true, false, "1 tablet and 2 tablets and 3 tablets;");
+    const amountAt = (start: number) => required(doseLexicalRule().match(f.context, start)
+      .find(sign => !!sign.synsem.head.dose?.unit), "native scalar");
+    const andAt = (start: number) => required(connectorLexicalRule().match(f.context, start)
+      .find(sign => sign.synsem.cont.coordinationMarker?.coordination === "conjunction"), "native AND");
+    const first = required(f.amount, "first scalar"), leading = andAt(first.span.end);
+    const second = amountAt(leading.span.end), inner = andAt(second.span.end), third = amountAt(inner.span.end);
+    expect(third.span.end).toBe(f.starts[0] - 1);
+    const tail = required(utterance.combine(f.context, inner, third), "inner pending scalar");
+    const pair = required(utterance.combine(f.context, second, tail), "inner scalar pair");
+    const marker = required(connectorLexicalRule().match(f.context, pair.span.end)
+      .find(sign => sign.synsem.cont.instructionRelationMarkers?.some(link => link.implicit)), "native punctuation");
+    const firstActive = required(receiver.classify(f.context, first, 1), "first active");
+    const leadingActive = required(receiver.classify(f.context, leading, 2), "leading AND active");
+    const secondActive = required(receiver.classify(f.context, second, 3), "second active");
+    const tailActive = required(receiver.compose(f.context,
+      required(receiver.classify(f.context, inner, 4), "inner AND active"),
+      required(receiver.classify(f.context, third, 5), "third active"),
+      inner.span.start, third.span.start, third.span.end), "inner pending active");
+    const pairActive = required(receiver.compose(f.context, secondActive, tailActive,
+      second.span.start, tail.span.start, tail.span.end), "inner pair active");
+    const firstCurrent = required(query.native(first), "first current");
+    const leadingCurrent = required(query.native(leading), "leading AND current");
+    if (leadingCurrent.stage !== "conjunction-marker") throw new TypeError("Expected leading conjunction");
+    const firstI = required(query.classify(firstCurrent), "first I");
+    const leadingI = required(query.classify(leadingCurrent), "leading AND I");
+
+    for (const arm of f.arms) {
+      const markerCurrent = required(query.native(marker), "implicit punctuation current");
+      if (markerCurrent.stage !== "implicit-then-marker") throw new TypeError("Expected original implicit Then");
+      expect(markerCurrent.sign).toBe(marker);
+      expect(markerCurrent.pending.sourceRange).toBe(marker.synsem.cont.instructionRelationMarkers![0].sourceRange);
+      expect(independentActionConstraint(marker)).toBeUndefined();
+      const marked = required(UNIFY_ADJACENT.combine(f.context, marker, arm.root), "native marked source");
+      const markerActive = required(production.classify(f.context, marker, 6), "native leading marker I");
+      const rootCurrent = source(arm.root);
+      const producedActive = required(production.compose(f.context, markerActive, rootCurrent.source,
+        marker.span.start, arm.root.span.start, arm.root.span.end), "leading marker producer");
+      expect(producedActive.key).toBe(required(production.classify(f.context, marked, 7),
+        "native produced marked I").key);
+      expect(independentActionConstraint(marked)).toBeUndefined();
+      const markedCurrent = required(query.native(marked), "native marked current");
+      if (markedCurrent.stage !== "marked-source") throw new TypeError("Expected native marked source");
+      const markerI = required(query.classify(markerCurrent), "implicit marker current I");
+      const rootI = required(query.classify(rootCurrent), "source current I");
+      const nativeMarkedI = required(query.classify(markedCurrent), "native marked current I");
+      for (const active of [producedActive, undefined]) {
+        expect(required(query.compose(production, active, markerI, rootI,
+          marker.span.start, arm.root.span.start, arm.root.span.end), "leading marker current equation").key)
+          .toBe(nativeMarkedI.key);
+        const selected = required(query.transfer(production, active, markerCurrent, rootCurrent,
+          marker.span.start, arm.root.span.start, arm.root.span.end), "leading marker current transfer");
+        if (selected.stage !== "marked-source") throw new TypeError("Expected marked transfer");
+        expect(selected.owner).toBe(rootCurrent.owner);
+        expect(selected.owner.site).toBe(markedCurrent.owner.site);
+        expect(selected.owner.tail).toBe(markedCurrent.owner.tail);
+        expect(selected.owner.ownerAtTail).toBe(markedCurrent.owner.ownerAtTail);
+        expect(selected.eventsInherited).toBe(markedCurrent.eventsInherited);
+        expect(required(query.classify(selected), "selected marked I").key).toBe(nativeMarkedI.key);
+      }
+      expect(marked.fs.features.LEFT_DTR).toBe(marker.fs);
+      expect(marked.fs.features.RIGHT_DTR).toBe(arm.root.fs);
+      expect(marked.fs.features.HEAD_DTR).toBe(arm.root.fs);
+      expect(marked.fs.features.NON_HEAD_DTR).toBe(marker.fs);
+      expect(marked.score).toBe(marker.score + arm.root.score + 1);
+      const rootActions = arm.root.synsem.valence.instructionActions!;
+      const markedActions = marked.synsem.valence.instructionActions!;
+      expect(markedActions).toHaveLength(rootActions.length);
+      for (let i = 0; i < rootActions.length; i++) {
+        expect(markedActions[i]).toBe(rootActions[i]);
+        expect(marked.synsem.cont.eventSelections![i]).toBe(arm.root.synsem.cont.eventSelections![i]);
+        expect(marked.synsem.valence.instructions![i]).toBe(arm.root.synsem.valence.instructions![i]);
+        expect(marked.synsem.valence.instructionDirectives![i]).toBe(arm.root.synsem.valence.instructionDirectives![i]);
+      }
+      expect(marked.synsem.valence.site).toBe(arm.root.synsem.valence.site);
+      expect(marked.synsem.cont.instructionRelationMarkers![0]).toBe(marker.synsem.cont.instructionRelationMarkers![0]);
+      const markedActive = required(receiver.classify(f.context, marked, 8), "marked active");
+      const scoped = required(utterance.combine(f.context, pair, marked), "native scoped inner pair");
+      const scopedActive = required(receiver.compose(f.context, pairActive, markedActive,
+        pair.span.start, marked.span.start, marked.span.end), "scoped inner active");
+      const scopedCurrent = required(query.native(scoped), "scoped inner current");
+      if (scopedCurrent.stage !== "scoped-scalars") throw new TypeError("Expected scoped inner group");
+      const scopedI = required(query.classify(scopedCurrent), "scoped inner I");
+
+      const pending = required(utterance.combine(f.context, leading, scoped), "native leading AND scope");
+      const pendingCurrent = required(query.native(pending), "native leading AND current");
+      if (pendingCurrent.stage !== "pending-scoped-scalars") throw new TypeError("Expected pending scoped group");
+      const pendingActive = required(receiver.compose(f.context, leadingActive, scopedActive,
+        leading.span.start, scoped.span.start, scoped.span.end), "pending scoped active");
+      const pendingI = required(query.classify(pendingCurrent), "pending scoped I");
+      expect(required(query.compose(receiver, pendingActive, leadingI, scopedI,
+        leading.span.start, scoped.span.start, scoped.span.end), "leading AND equation").key).toBe(pendingI.key);
+      const transfer = required(query.transfer(receiver, pendingActive, leadingCurrent, scopedCurrent,
+        leading.span.start, scoped.span.start, scoped.span.end), "leading AND transfer");
+      if (transfer.stage !== "pending-scoped-scalars") throw new TypeError("Expected pending scoped transfer");
+      expect(transfer.body).toBe(scopedCurrent);
+      expect(transfer.marker).toBe(leadingCurrent);
+      expect(transfer.marker.sign).toBe(leading);
+      expect(transfer.marker.pending).toBe(leadingCurrent.pending);
+      // Each native marker observation creates its own pending record.
+      // Both records must retain the original lexical daughter and range.
+      expect(pendingCurrent.marker.sign).toBe(leading);
+      expect(pendingCurrent.marker.pending).toBe(pending.synsem.cont.utterance!.pending);
+      expect(transfer.marker.pending.sourceRange).toBe(leading.synsem.cont.coordinationMarker!.sourceRange);
+      expect(pendingCurrent.marker.pending.sourceRange).toBe(leading.synsem.cont.coordinationMarker!.sourceRange);
+      const scopedMembers = scoped.synsem.cont.utterance!.members;
+      for (let i = 0; i < scopedMembers.length; i++)
+        expect(pending.synsem.cont.utterance!.members[i]).toBe(scopedMembers[i]);
+
+      const completed = required(utterance.combine(f.context, first, pending), "native outer scalar join");
+      const completedCurrent = required(query.native(completed), "native outer current");
+      const completedActive = required(receiver.compose(f.context, firstActive, pendingActive,
+        first.span.start, pending.span.start, pending.span.end), "completed outer active");
+      const completedI = required(query.classify(completedCurrent), "native completed outer I");
+      expect(required(query.compose(receiver, completedActive, firstI, pendingI,
+        first.span.start, pending.span.start, pending.span.end), "outer join equation").key).toBe(completedI.key);
+      expect(query.transfer(receiver, completedActive, firstCurrent, pendingCurrent,
+        first.span.start, pending.span.start, pending.span.end)).toBe(pendingCurrent.body);
+      const members = completed.synsem.cont.utterance!.members;
+      expect(members).toHaveLength(3);
+      expect(members[0].synsem).toBe(first.synsem);
+      expect(members[1].synsem).toBe(second.synsem);
+      expect(members[2].synsem).toBe(scopedMembers[1].synsem);
+      expect(members[2].synsem.head.dose).toBe(third.synsem.head.dose);
+      expect(members[2].synsem.valence.site).toBe(arm.root.synsem.valence.site);
+      expect(members[2].synsem.cont.instructionRelations).toBe(scopedMembers[1].synsem.cont.instructionRelations);
+    }
+  });
+
 
 });

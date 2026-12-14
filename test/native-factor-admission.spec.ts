@@ -85,3 +85,63 @@ it.each([false, true])("checks the actual outside predicate before its resolver 
   expect(f.calls.body).toBeGreaterThan(0);
   expect(result.best).toBe(f.root);
 });
+
+import type { ConstraintPairAdmission } from "../src/hpsg/constraint-forest";
+import type { HpsgMotherAcceptance } from "../src/hpsg/signature";
+
+it("publishes the original captured admission slot when its outside restriction is released", () => {
+  const f = fixture(false);
+  let pair: ConstraintPairAdmission<typeof f.context> | undefined, inspected = false;
+  let stagedReads = 0;
+  const reads = new Map<unknown, { current: () => unknown; value: unknown }>();
+  const changed = new Set<unknown>();
+  const acceptance: HpsgMotherAcceptance = Object.assign(() => true, {
+    observeLive(current: () => unknown, target?: object, key?: unknown) {
+      if (key === "source") {
+        expect(target && "source" in target).toBe(true);
+        expect(current()).toBe((target as { source?: unknown }).source);
+        stagedReads++;
+        return;
+      }
+      expect(target).toBe(pair);
+      reads.set(key, { current, value: current() });
+    }
+  });
+  const context = Object.assign(f.context, {
+    writeLiveProperty(target: object, key: unknown, before: unknown, after: unknown) {
+      if (typeof target !== "function" ||
+          !["requestedInterval", "issuing", "domains", "paths", "outside"].includes(String(key))) return;
+      if (pair) expect(target).toBe(pair);
+      else pair = target as ConstraintPairAdmission<typeof f.context>;
+      const read = reads.get(key);
+      if (!read) return;
+      expect(read.value).toBe(before);
+      expect(read.current()).toBe(after);
+      if (before !== after) changed.add(key);
+      read.value = after;
+    }
+  });
+  f.rule.outside = () => (left, right, originalAcceptance) => {
+    if (originalAcceptance?.sharedDaughterDemand && !inspected) {
+      inspected = true;
+      expect(pair).toBeDefined();
+      Object.assign(acceptance, { sharedDaughterDemand: originalAcceptance.sharedDaughterDemand });
+      // Observe this actual predicate only after the original chart has
+      // finished binding its outside rules and reached native admission.
+      expect(pair!(f.rule, left, right, acceptance)).toBe(false);
+    }
+    return false;
+  };
+  const result = parseHpsgChart(context, f.grammar, { bestOnly: true }, {
+    rule: f.rule, apply() {}, resolve: () => false,
+    adjacentSpans: () => f.left.span.end === f.right.span.start &&
+      f.root.span.start === f.left.span.start && f.root.span.end === f.right.span.end
+  }, true);
+  expect(inspected).toBe(true);
+  expect(stagedReads).toBeGreaterThan(0);
+  expect(Array.from(reads.keys())).toEqual(["issuing", "domains", "paths", "outside"]);
+  expect(changed.has("outside")).toBe(true);
+  expect(pair!(f.rule, f.left, f.right, acceptance)).toBe(true);
+  expect(f.calls.body).toBeGreaterThan(0);
+  expect(result.best).toBe(f.root);
+});
