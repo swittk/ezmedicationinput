@@ -6538,3 +6538,122 @@ describe("known timing remains visible without becoming executable", () => {
     }
   });
 });
+
+
+describe("FULL6332001022 clinical phase provenance and procedure supply", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const hour = FhirPeriodUnit.Hour;
+  const formNames = ["native", "R5", "R6"] as const;
+  const daily = { frequency: 1, period: 1, periodUnit: day };
+  const tab = (value: number): Member => ({ kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }] });
+  function form(course: CanonicalCourse, name: typeof formNames[number]) {
+    if (name === "native") return course;
+    const projected = projectCanonicalCourse(course);
+    return fresh(name === "R5" ? projected.fhir : projected.fhirNext);
+  }
+  function outcome<T>(run: () => T): T | { error: string } {
+    try { return run(); }
+    catch (error) { return { error: (error as { code?: string }).code ?? String(error) }; }
+  }
+  const start = "2027-01-02T00:00:00Z";
+  const phase = (fixed: boolean): CanonicalCourse => ({ kind: "course", stages: [
+    { ...(fixed ? { end: { anchor: "treatment-start" as const, displacement: { value: 1, unit: day } } } : {}),
+      administrations: [{ ...tab(1), schedule: { recurrence: { ...daily, clocks: ["12:00:00"], ...(fixed ? {} : { count: 1 }) } } }] },
+    { ...(fixed ? { start: { anchor: "previous-phase-end" as const } } : {}),
+      administrations: [{ ...tab(2), delayMinutes: 30, schedule: { recurrence: { count: 3 } } }] }
+  ] });
+  it.each(formNames)("I02 does not locate a delayed successor from the query in %s", name => {
+    const input = form(phase(true), name);
+    for (const from of ["2027-01-02T08:00:00Z", "2027-01-02T09:00:00Z"]) {
+      const options = { from, timeZone: "UTC", limit: 4 };
+      const due = outcome(() => nextDueDoses(input, options));
+      const detail = outcome(() => nextDueDosesDetailed(input, options).map(d => [d.time, d.administration.amounts?.[0].quantity?.value]));
+      const total = outcome(() => calculateTotalUnits({ ...options, dosage: input, durationValue: 2, durationUnit: day }));
+      console.log("C41-I02", JSON.stringify({ name, from, due, detail, total }));
+      expect(due).toEqual(["2027-01-02T12:00:00+00:00"]);
+      expect(detail).toEqual([["2027-01-02T12:00:00+00:00", 1]]);
+      expect(total).toMatchObject({ error: "timing-required" });
+    }
+  });
+  it.each(formNames)("I02 retains an ordered opening and an accepted predecessor completion in %s", name => {
+    const ordered = form(phase(true), name);
+    const options = { from: "2027-01-02T08:00:00Z", orderedAt: start, timeZone: "UTC", limit: 4 };
+    expect(nextDueDoses(ordered, options)).toEqual(["2027-01-02T12:00:00+00:00", "2027-01-03T00:30:00+00:00"]);
+    const accepted = form(phase(false), name);
+    expect(nextDueDoses(accepted, { ...options, orderedAt: undefined }))
+      .toEqual(["2027-01-02T12:00:00+00:00", "2027-01-02T12:30:00+00:00"]);
+  });
+  function restartCourse(): CanonicalCourse {
+    const one = (value: number, clock: string): Member => ({ ...tab(value), schedule: {
+      recurrence: { ...daily, count: 1, clocks: [clock] }
+    } });
+    return { kind: "course", stages: [
+      { administrations: [{ ...tab(1), schedule: { recurrence: { ...daily, clocks: ["08:00:00"], count: 2,
+        courseLength: { value: 1, unit: "d", comparator: "~" } } } }] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [one(2, "09:00:00")] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [one(3, "12:00:00")] },
+      { start: { anchor: "treatment-start", displacement: { value: 5, unit: day } }, administrations: [one(2, "09:00:00")] }
+    ] };
+  }
+  it.each(formNames)("M06 closes prior unresolved supply at the independently authored restart in %s", name => {
+    const input = form(restartCourse(), name);
+    const options = { orderedAt: start, from: "2027-01-07T00:00:00Z", timeZone: "UTC", limit: 2 };
+    const total = outcome(() => calculateTotalUnits({ ...options, dosage: input, durationValue: 8, durationUnit: hour }));
+    console.log("C41-M06", JSON.stringify({ name, total }));
+    expect(total).toMatchObject({ totalUnits: 0 });
+    expect(nextDueDoses(input, options)).toEqual(["2027-01-07T09:00:00+00:00"]);
+    expect(nextDueDosesDetailed(input, options).map(d => [d.time, d.administration.amounts?.[0].quantity?.value]))
+      .toEqual([["2027-01-07T09:00:00+00:00", 2]]);
+    expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 10, durationUnit: hour }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
+  });
+  it.each(formNames)("M06 retains the unresolved diagnostic before the independent restart in %s", name => {
+    const input = form(restartCourse(), name);
+    expect(() => calculateTotalUnits({ dosage: input, orderedAt: start, from: "2027-01-06T00:00:00Z",
+      timeZone: "UTC", durationValue: 8, durationUnit: hour }))
+      .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+  });
+  function independentProcedure(name: typeof formNames[number], code: string, display: string) {
+    const rows: FhirDosage[] = [
+      { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: { ...daily, timeOfDay: ["12:00:00"] } } },
+      { method: { coding: [{ system: "http://snomed.info/sct", code, display }] } }
+    ];
+    return name === "native" ? importCanonicalCourse(rows) : name === "R5" ? fresh(rows) : fresh({ step: [{ component: rows }] });
+  }
+  it.each(formNames)("O01 retains an undated quantity-free Wash beside known tablet supply in %s", name => {
+    const input = independentProcedure(name, "785900008", "Wash");
+    const options = { orderedAt: start, from: start, timeZone: "UTC", limit: 2 };
+    const total = outcome(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: day }));
+    console.log("C41-O01", JSON.stringify({ name, total }));
+    expect(total).toMatchObject({ totalUnits: 2, unit: "tab" });
+    const course = importCanonicalCourse(input);
+    expect(course.stages.flatMap(stage => stage.administrations).some(member => member.method?.coding?.some(coding => coding.code === "785900008"))).toBe(true);
+    expect(nextDueDoses(input, options)).toEqual(["2027-01-02T12:00:00+00:00", "2027-01-03T12:00:00+00:00"]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/wash/i);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ล้าง");
+  });
+  it.each(formNames)("O01 keeps unresolved medication timing distinct from quantity-free procedures in %s", name => {
+    for (const [code, display] of [["738991002", "Apply"], ["738990001", "Administer"]]) {
+      const input = independentProcedure(name, code, display);
+      expect(() => calculateTotalUnits({ dosage: input, orderedAt: start, from: start, timeZone: "UTC",
+        durationValue: 2, durationUnit: day })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+});
+
+it("FULL6332001022 I02 retains a relative phase origin as unlocated until a clinical opening is supplied", () => {
+  const day = FhirPeriodUnit.Day;
+  const course: CanonicalCourse = { kind: "course", stages: [
+    { administrations: [] },
+    { administrations: [{ kind: "administration", phaseOrigin: { value: 1, unit: day }, delayMinutes: 30,
+      amounts: [{ quantity: { value: 2, unit: "tab" } }], schedule: { recurrence: { count: 3 } } }] }
+  ] };
+  const projected = projectCanonicalCourse(course);
+  for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+    const options = { from: "2027-01-02T08:00:00Z", timeZone: "UTC", limit: 1 };
+    expect(nextDueDoses(input, options)).toEqual([]);
+    expect(nextDueDoses(input, { ...options, orderedAt: "2027-01-02T00:00:00Z" }))
+      .toEqual(["2027-01-03T00:30:00+00:00"]);
+  }
+});
