@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatSig,
+  formatSig, FhirPeriodUnit,
   parseSig as parsePublicSig, importCanonicalCourse, projectCanonicalCourse,
   calculateTotalUnits,
   fromFhirDosage,
@@ -1137,20 +1137,21 @@ describe("complete qualified MealState timing ownership", () => {
       const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      expect(member.schedule?.recurrence?.offset).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      expect(member.provisionalSchedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(member.provisionalSchedule?.recurrence?.offset).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence?.offsetMax).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(preview).toContain(fixture.phrase);
         expect(preview.split(fixture.phrase)).toHaveLength(2);
         expect(preview).not.toContain("with meals");
       }
-      expect(nextDueDoses(input, { ...timing, limit: fixture.frequency * 2 })).toHaveLength(fixture.frequency * 2);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: fixture.frequency * 2, unit: "tab" });
+      expect(nextDueDoses(input, { ...timing, limit: fixture.frequency * 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/timing|frequency/i);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
     }
@@ -1321,20 +1322,21 @@ describe("qualified meal and bounded offset constituent boundaries", () => {
       expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
       const member = course.stages[0].administrations[0], row = projectCanonicalCourse(course).fhir[0];
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      expect(member.schedule?.recurrence?.offset).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      expect(member.schedule).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence).toMatchObject({ frequency: fixture.frequency, period: 1, periodUnit: "d" });
+      expect(member.provisionalSchedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(member.provisionalSchedule?.recurrence?.offset).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(member.provisionalSchedule?.recurrence?.offsetMax).toBeUndefined();
       if (fixture.days) expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
       else expect(row.timing?.repeat?.boundsDuration).toBeUndefined();
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       expect(text.split(fixture.phrase)).toHaveLength(2);
       expect(text).not.toContain("with meals");
       const days = fixture.days ?? 2, count = days * fixture.frequency;
-      expect(nextDueDoses(input, { ...timing, limit: count })).toHaveLength(count);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: count, unit: "tab" });
+      expect(nextDueDoses(input, { ...timing, limit: count })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/timing|frequency/i);
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(saved);
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
+  AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toFhirR5Dosages, type ParseOptions
 } from "../src";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
@@ -234,8 +234,8 @@ describe("opaque qualified meal boundaries", () => {
 
 describe("qualified meal event alternatives", () => {
   it.each([
-    { source: "Take 1 tablet 30 minutes before a light meal or bedtime daily", phrase: "30 minutes before a light meal or bedtime" },
-    { source: "Take 1 tablet 30 minutes before the clinic meal or bedtime daily", phrase: "30 minutes before the clinic meal or bedtime", options: clinicMeal },
+    { unresolvedOffset: true, source: "Take 1 tablet 30 minutes before a light meal or bedtime daily", phrase: "30 minutes before a light meal or bedtime" },
+    { unresolvedOffset: true, source: "Take 1 tablet 30 minutes before the clinic meal or bedtime daily", phrase: "30 minutes before the clinic meal or bedtime", options: clinicMeal },
     { source: "Take 1 tablet before a light meal or bedtime daily", phrase: "before a light meal or bedtime" },
     { source: "Take 1 tablet before the clinic meal or bedtime daily", phrase: "before the clinic meal or bedtime", options: clinicMeal },
     { source: "Take 1 tablet at bedtime or before a light meal daily", phrase: "at bedtime or before a light meal" },
@@ -244,8 +244,8 @@ describe("qualified meal event alternatives", () => {
     { source: "Take 1 tablet before a light meal or at bedtime daily", phrase: "before a light meal or at bedtime" },
     { source: "Take 1 tablet before a light meal or bedtime or breakfast daily", phrase: "before a light meal or bedtime or breakfast" },
     { source: "Take 1 tablet daily before a light meal or bedtime", phrase: "before a light meal or bedtime" },
-    { source: "Take 1 tablet 30 minutes before a light meal or bedtime daily for 7 days", phrase: "30 minutes before a light meal or bedtime", days: 7 },
-    { source: "1 tablet 30 minutes before a light meal or bedtime daily", phrase: "30 minutes before a light meal or bedtime" }
+    { unresolvedOffset: true, source: "Take 1 tablet 30 minutes before a light meal or bedtime daily for 7 days", phrase: "30 minutes before a light meal or bedtime", days: 7 },
+    { unresolvedOffset: true, source: "1 tablet 30 minutes before a light meal or bedtime daily", phrase: "30 minutes before a light meal or bedtime" }
   ])("retains a complete unresolved alternative without a definite event: $source", fixture => {
     const parsed = parseSig(fixture.source, fixture.options), original = JSON.stringify(parsed);
     const savedOptions = JSON.stringify(fixture.options);
@@ -257,12 +257,17 @@ describe("qualified meal event alternatives", () => {
       expect(rows).toHaveLength(1);
       const member = members[0];
       expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
-      expect(member.schedule?.recurrence?.offset).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMin).toBeUndefined();
-      expect(member.schedule?.recurrence?.offsetMax).toBeUndefined();
+      // A measured unresolved offset cannot use the ordinary daily default clock.
+      // Unmeasured event references retain their established same-day policy.
+      const schedule = fixture.unresolvedOffset ? member.provisionalSchedule : member.schedule;
+      if (fixture.unresolvedOffset) expect(member.schedule).toBeUndefined();
+      else expect(member.provisionalSchedule).toBeUndefined();
+      expect(schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(schedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(schedule?.recurrence?.clocks ?? []).toEqual([]);
+      expect(schedule?.recurrence?.offset).toBeUndefined();
+      expect(schedule?.recurrence?.offsetMin).toBeUndefined();
+      expect(schedule?.recurrence?.offsetMax).toBeUndefined();
       expect(member.choice).toBeUndefined();
       if (fixture.days) expect(rows[0].timing?.repeat?.boundsDuration).toMatchObject({ value: fixture.days, code: "d" });
       else expect(rows[0].timing?.repeat?.boundsDuration).toBeUndefined();
@@ -274,8 +279,11 @@ describe("qualified meal event alternatives", () => {
       }
       const days = fixture.days ?? 2;
       const due = Array.from({ length: days }, (_, index) => `2027-01-${("0" + (index + 1)).slice(-2)}T08:00:00+00:00`);
-      expect(nextDueDoses(input, { ...timing, limit: days })).toEqual(due);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: "d" }))
+      expect(nextDueDoses(input, { ...timing, limit: days })).toEqual(fixture.unresolvedOffset ? [] : due);
+      if (fixture.unresolvedOffset)
+        expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow(/timing|frequency/i);
+      else expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: days, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: days, unit: "tab", quantityKind: "scheduled" });
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(saved);
@@ -398,12 +406,16 @@ describe("selected meal nominal in measured alternatives", () => {
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(members[0].schedule).toBeUndefined();
       if (lead.indexOf("daily") >= 0)
-        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
-      expect(members[0].schedule?.recurrence?.anchors).toBeUndefined();
-      expect(members[0].schedule?.recurrence?.offset).toBeUndefined();
+        expect(members[0].provisionalSchedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].provisionalSchedule?.recurrence?.courseLength).toBeUndefined();
+      expect(members[0].provisionalSchedule?.recurrence?.anchors ?? []).toEqual([]);
+      expect(members[0].provisionalSchedule?.recurrence?.offset).toBeUndefined();
       expect(members[0].choice).toBeUndefined();
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/timing|frequency/i);
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(text.split(phrase)).toHaveLength(2);
@@ -962,7 +974,8 @@ describe("shared measured quantities before one event governor", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
       expect(rows).toHaveLength(1);
-      expect(rows[0].timing?.repeat?.when).toBeUndefined();
+      expect(course.stages[0].administrations[0].schedule).toBeUndefined();
+      expect(rows[0].timing?.repeat?.when ?? []).toEqual([]);
       expect(rows[0].timing?.repeat?.offset).toBeUndefined();
       expect(rows[0].timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
