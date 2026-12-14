@@ -3838,10 +3838,15 @@ function independentAppointmentOpening(
     const instant = treatmentRelativeInstant(member.phaseStart, treatmentStart, zone, sourceClock);
     return instant < clippedAt ? clippedAt : instant;
   }
+  const repeat = member.schedule?.recurrence;
+  if (repeat?.calendarWindow?.start) {
+    // This member owns its calendar opening. The same local admission
+    // cannot locate an undated administration in the parallel stage.
+    return datedSuccessorBoundary(member, undefined, zone, options) ?? null;
+  }
   const events = member.schedule?.explicitEvents;
   if (!events?.length) return null;
   const displacement = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
-  const repeat = member.schedule?.recurrence;
   // Only an isolated uncounted list can use a cutoff instead of a proved
   // first event. The ordinary event reader keeps the complete list and
   // decides whether a partial period affects this particular query.
@@ -3892,14 +3897,10 @@ function independentAppointmentOpening(
   const floor = scope === "visit" && visitFloor
     ? displacement > 0 ? new Date(visitFloor.getTime() - displacement) : visitFloor
     : undefined;
-  // A bare date cannot open a stage. Admit an isolated uncounted
-  // list by an eligible exact timestamp, keeping all dates for the
-  // event reader to assess against the actual supply interval.
-  if (floor && visitFloor && hasUnclockedVisitDate(member)) {
-    const located = firstExplicitOpening(events.filter(event => event.length !== 10), zone,
-      Math.min(0, displacement), false, !displacement, floor, visitFloor);
-    return located && visitFloor;
-  }
+  // A bare date cannot open a stage. Keep the isolated uncounted visit
+  // at its admission floor so the event reader can distinguish unresolved
+  // supply on that date from a disjoint query, without inventing a clock.
+  if (floor && visitFloor && hasUnclockedVisitDate(member)) return visitFloor;
   return firstExplicitOpening(events, zone, Math.min(0, displacement), false,
     !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, floor, isolated);
 }
@@ -4234,30 +4235,44 @@ function treatmentStepWindow(
     let opening = administrations[0]?.eligibleFrom ?? start;
     for (let member = 1; member < administrations.length; member++)
       if (administrations[member].eligibleFrom < opening) opening = administrations[member].eligibleFrom;
-    let replacement: Date | undefined, successorIndex = -1;
-    let clipped: boolean | undefined;
+    const clipped = !end && !dependencies?.pending && clippedAdmissionEnd({ administrations, dependencies });
+    const floor = clipped ? independentVisitFloor({ administrations, dependencies }, nextStage) : undefined;
+    let replacement: Date | undefined, independentOpening: Date | undefined, successorIndex = -1;
+    let allIndependent = true;
     for (const successor of nextStage.administrations) {
       successorIndex++;
       // Undated concurrent members inherit the phase opening, not an invented
       // calendar start. An authored clock refines its date's opening.
-      if (!successor.schedule?.recurrence?.calendarWindow?.start && !successor.schedule?.explicitEvents?.length) continue;
-      // After a qualified clip, a date list belongs to this visit alone.
-      // Keep explicit replacements and authored calendar starts on their
-      // own path. Only a proven opening for every sibling can restart the stage.
-      if (!end && !successor.phasePredecessors?.length && !successor.schedule.recurrence?.calendarWindow?.start) {
-        clipped ??= !!independentVisitFloor({ administrations, dependencies }, nextStage);
-        if (clipped) continue;
+      if (!successor.schedule?.recurrence?.calendarWindow?.start && !successor.schedule?.explicitEvents?.length) {
+        allIndependent = false;
+        continue;
+      }
+      // A located appointment participates in the same cutover as a calendar
+      // member. Stage scope requires a proved instant, never a visit floor.
+      if (clipped && !successor.phasePredecessors?.length && successor.schedule?.explicitEvents?.length &&
+          !successor.schedule.recurrence?.calendarWindow?.start) {
+        const first = independentAppointmentOpening(successor, timeZone, "stage", floor, options);
+        if (!first || first < clipped) allIndependent = false;
+        else if (!independentOpening || first < independentOpening) independentOpening = first;
+        continue;
       }
       const boundary = datedSuccessorBoundary(successor, opening, timeZone, options, false,
         retainedDatedAdmissions === undefined ? undefined
           : retainedDatedAdmissions?.find(item => item.edge === "next" && item.sourceIndex === successorIndex)?.admission ?? null,
         captureDated && (admission => captureDated("next", successorIndex, admission)));
-      if (!boundary) { replacement = undefined; break; }
+      if (!boundary) { replacement = undefined; allIndependent = false; break; }
       if (!replacement || boundary < replacement) replacement = boundary;
     }
+    // Closing the previous admission does not complete its phase. Every
+    // successor must own an opening before it can open the whole next stage.
+    // Otherwise each dated member retains its existing local eligibility.
+    if (clipped && !allIndependent) replacement = undefined;
+    else if (independentOpening && (!replacement || independentOpening < replacement))
+      replacement = independentOpening;
     if (replacement && (!end || replacement < end)) {
       end = replacement;
       completionPoint = undefined;
+      if (clipped) completionPending = false;
     }
   }
   if (!end) {
@@ -4297,28 +4312,7 @@ function treatmentStepWindow(
         emptyAtKnownOrigin = end.getTime() === start.getTime();
       }
     }
-    // A precise event locates its own opening after a qualified clip. Every
-    // parallel member must have one. An undated member cannot borrow a date.
-    if (!end && !nextStart && nextStage?.administrations[0]?.schedule?.explicitEvents?.length &&
-        !dependencies?.pending && administrations.some(member => member.endExclusive && !member.completionEnd)) {
-      // Share the isolated visit's eligibility floor and event clocks.
-      // Only the actual opening of every member can advance this planner.
-      // A possible month or year must never supply an exact boundary.
-      const floor = independentVisitFloor({ administrations, dependencies }, nextStage);
-      let opening: Date | null = null;
-      for (const successor of nextStage.administrations) {
-        const first = independentAppointmentOpening(successor, timeZone, "stage", floor, options);
-        if (!first) { opening = null; break; }
-        opening = earlierDate(opening, first);
-      }
-      const boundary = opening;
-      if (boundary && administrations.every(member => member.endExclusive && member.endExclusive <= boundary)) {
-        // This appointment owns its own opening. The earlier quota still limits
-        // its own doses but does not delay an independently authored cutover.
-        end = boundary;
-        completionPending = false;
-      }
-    }
+
   }
   // A known end can already precede the query fallback without an authored
   // opening. Resolve that empty window before checking clinical stage order.

@@ -452,6 +452,8 @@ export function remainingDosePositions(
     const eventAlternatives = options?.some(option => option.when) ? options : undefined;
     if (!size && !eventAlternatives) return;
     const selected = { ...schedule, when: when?.length ? when : undefined, timeOfDay: clocks?.length ? clocks : undefined,
+      ...(schedule.when?.length && !when?.length
+        ? { offset: undefined, offsetMin: undefined, offsetMax: undefined } : {}),
       ...(options ? { eventAlternatives } : {}) };
     // A count supplied by the previous Time must account for all positions
     // in each choice before a single position can be removed.
