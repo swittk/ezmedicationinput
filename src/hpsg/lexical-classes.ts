@@ -817,22 +817,53 @@ const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => (
 }));
 export const DIRECTIVES_BY_FIRST = byFirstToken(actionDirectivePrefixes, prefix => prefix.parts[0]);
 export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
-/** The same registered directive subject/prefix owns the consequent boundary
- * for intrinsic condition daughters and the compatibility guard reader. */
-export function guardConsequentPrefixAt(tokens: readonly LexToken[], head: number, minimumSource: number) {
-  let start = head;
-  let prefix: typeof ACTION_DIRECTIVE_PREFIXES[number] | undefined;
-  for (const candidate of ACTION_DIRECTIVE_PREFIXES) {
-    const first = head - candidate.parts.length;
-    if (first >= 0 && tokens[first].sourceStart >= minimumSource &&
-        candidate.parts.every((part, offset) => normalizeTokenLower(tokens[first + offset]) === part)) {
-      start = first; prefix = candidate; break;
+type DirectiveSuffix = {
+  next?: Map<string, DirectiveSuffix>;
+  ordinal?: number;
+};
+let directiveSuffix: DirectiveSuffix | undefined;
+
+function directiveSuffixIndex(): DirectiveSuffix {
+  if (directiveSuffix) return directiveSuffix;
+  const root: DirectiveSuffix = {};
+  for (let ordinal = 0; ordinal < ACTION_DIRECTIVE_PREFIXES.length; ordinal++) {
+    const { parts } = ACTION_DIRECTIVE_PREFIXES[ordinal];
+    let node = root;
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const children = node.next ??= new Map();
+      let next = children.get(parts[i]);
+      if (!next) children.set(parts[i], next = {});
+      node = next;
+    }
+    node.ordinal ??= ordinal;
+  }
+  return directiveSuffix = root;
+}
+
+/** Read only the registered suffixes ending at the actual directive head.
+ * A nearer or longer match must not outrank an earlier declared prefix. */
+export function guardConsequentPrefixAt(tokens: readonly LexToken[], head: number, minimumSource: number,
+    trailing?: readonly LexToken[]) {
+  const tokenAt = (i: number) => i < tokens.length ? tokens[i] : trailing?.[i - tokens.length];
+  let start = head, best = Infinity;
+  let node: DirectiveSuffix | undefined = head > 0 ? directiveSuffixIndex() : undefined;
+  for (let i = head - 1; node?.next && i >= 0; i--) {
+    const token = tokenAt(i);
+    if (!token) break;
+    node = node.next.get(normalizeTokenLower(token));
+    if (node?.ordinal !== undefined && node.ordinal < best && token.sourceStart >= minimumSource) {
+      best = node.ordinal; start = i;
     }
   }
-  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
-      ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[start - 1]))) start--;
-  if (start > 0 && tokens[start - 1].sourceStart >= minimumSource &&
-      ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[start - 1]))) start--;
+  let previous = start > 0 ? tokenAt(start - 1) : undefined;
+  if (previous && previous.sourceStart >= minimumSource &&
+      ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(previous))) {
+    start--;
+    previous = start > 0 ? tokenAt(start - 1) : undefined;
+  }
+  if (previous && previous.sourceStart >= minimumSource &&
+      ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(previous))) start--;
+  const prefix = ACTION_DIRECTIVE_PREFIXES[best];
   return { start, prefix, explicitConsequent: Boolean(prefix && !prefix.polarity && !prefix.modality && !prefix.force) };
 }
 

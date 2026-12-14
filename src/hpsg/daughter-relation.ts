@@ -140,6 +140,9 @@ export class DaughterFactor<T extends Operand> {
   private seen?: WeakSet<T>;
   constructor(readonly port: object) {}
 
+  /** The declared primary join has no key for this fixed operand. */
+  get empty(): boolean { return this.port === emptyDaughterPort; }
+
   retain(entry: T): void {
     const n = this.witnesses.length;
     if (n) {

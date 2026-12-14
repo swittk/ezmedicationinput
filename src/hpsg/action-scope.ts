@@ -3090,19 +3090,28 @@ export function selectedProcedurePrnDaughtersCompatible(
             directive.frame.polarity === AdvicePolarity.Negate ||
             !prn && !directive.safetyScopeTarget &&
               !(repeatGuard && directive.frame.predicate.semanticClass === "repeat")) continue;
-        const tokens = left.tokens.concat(right.tokens);
-        const head = tokens.findIndex(token => token.sourceStart === directive.head.start);
+        const first = left.tokens, second = right.tokens, source = directive.head.start;
+        let head = 0;
+        while (head < first.length && first[head].sourceStart !== source) head++;
+        if (head === first.length) {
+          let i = 0;
+          while (i < second.length && second[i].sourceStart !== source) i++;
+          if (i === second.length) continue;
+          head += i;
+        }
         if (head < 1) continue;
-        const consequent = guardConsequentPrefixAt(tokens, head, antecedent.sourceEnd);
-        if (consequent.explicitConsequent && consequent.prefix &&
-            consequent.start === head - consequent.prefix.parts.length &&
-            // A predicate can include the space up to its consequent.
-            // In either representation the same adjacent tokens meet at
-            // this boundary; an intervening delimiter remains separate.
-            (tokens[consequent.start - 1]?.sourceEnd === antecedent.sourceEnd ||
-             tokens[consequent.start]?.sourceStart === antecedent.sourceEnd &&
-             antecedent.predicate && !("operator" in antecedent.predicate) &&
-             tokens[consequent.start - 1]?.sourceEnd === antecedent.predicate.span?.end)) return false;
+        const consequent = guardConsequentPrefixAt(first, head, antecedent.sourceEnd, second);
+        const start = consequent.start;
+        if (!consequent.explicitConsequent || !consequent.prefix ||
+            start !== head - consequent.prefix.parts.length) continue;
+        const before = start <= first.length ? first[start - 1] : second[start - first.length - 1];
+        const at = start < first.length ? first[start] : second[start - first.length];
+        // A predicate can include the space up to its consequent.
+        // In either representation the same adjacent tokens meet at
+        // this boundary; an intervening delimiter remains separate.
+        if (before?.sourceEnd === antecedent.sourceEnd ||
+            at?.sourceStart === antecedent.sourceEnd && antecedent.predicate &&
+            !("operator" in antecedent.predicate) && before?.sourceEnd === antecedent.predicate.span?.end) return false;
       }
     }
     const marker = antecedent.consequentMarker;

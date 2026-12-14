@@ -240,6 +240,8 @@ it("keeps one empty primary interface before observing any closed payload on eit
     }
     expect(index.operands(lefts, true)).toHaveLength(1);
     expect(index.operands(rights, false)).toHaveLength(1);
+    expect(index.factor(lefts[0], true, lefts).empty).toBe(true);
+    expect(index.factor(rights[0], false, rights).empty).toBe(true);
     expect(reads).toEqual([0, 0]);
     expect(secondary).toEqual([0, 0]);
     const failed = index.deduction(lefts[0].sign, rights[0].sign);
@@ -257,6 +259,8 @@ it("keeps one empty primary interface before observing any closed payload on eit
       expect(index.operands(lefts, true)[0]).toBe(lefts[1]);
       retire(rights[0]);
       expect(index.operands(rights, false)[0]).toBe(rights[1]);
+      expect(index.factor(lefts[1], true, lefts).empty).toBe(true);
+      expect(index.factor(rights[1], false, rights).empty).toBe(true);
     }
     const observed: Proof[] = [];
     for (let i = 0; i < width; i++) {
@@ -266,6 +270,10 @@ it("keeps one empty primary interface before observing any closed payload on eit
     }
     expect(index.operands(observed, true)).toHaveLength(width);
     expect(index.operands(observed, false)).toHaveLength(width);
+    for (const item of observed) {
+      expect(index.factor(item, true, observed).empty).toBe(false);
+      expect(index.factor(item, false, observed).empty).toBe(false);
+    }
     expect(reads).toEqual([width, width]);
     expect(index.admits(observed[0].sign, observed[0].sign)).toBe(true);
     expect(index.deduction(observed[0].sign, observed[0].sign)).not.toBe(failed);

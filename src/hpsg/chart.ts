@@ -4462,7 +4462,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     const side = (neighborsOnLeft ? retrieval.rhs : retrieval.lhs)!;
     const own = neighborsOnLeft ? retrieval.byStart[currentSign.span.start] : retrieval.byEnd[currentSign.span.end];
     if (own) side.publish(own);
-    const state = side.state(current), representative = state?.current();
+    const state = side.state(current);
+    if (!state || state.empty) return;
+    const representative = state.current();
     if (!representative) return;
     // The same original factor promotes a hidden proof when its earlier
     // witness dies, even when no concrete opposite row has been published.
