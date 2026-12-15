@@ -2910,6 +2910,28 @@ export function selectedInstructionCondition(
   const first = firstMember, last = quantityPeriod || directedClock || clockPeriod || terminalPeriod && selectedFinalArgumentPeriod(targetSign)
     ? endToken : lastMember;
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
+  if (sourceTokens && last.sourceEnd <= daughter.sourceStart && daughter.relation === AdviceRelation.If &&
+      !daughter.alternative && daughter.clinicalGuard && daughter.clinicalCondition?.kind === "measurement") {
+    const prior = sourceTokens[boundary - 1];
+    const next = sourceTokens[boundary];
+    // An overt consequent delimiter followed immediately by a registered
+    // administration head closes this measured guard toward that head,
+    // not backward onto the complete earlier timed course.
+    const link = next && /^[,:]$/u.test(next.original) ? boundary : prior && /^[,:]$/u.test(prior.original) ? boundary - 1 : -1;
+    const followingAction = link >= 0 && actionMatchAt(sourceTokens, link + 1, options)?.definition;
+    if (followingAction && daughter.sourceEnd <= sourceTokens[link].sourceStart &&
+        (followingAction.primaryAdministrationHead || followingAction.definesDose &&
+          followingAction.administrationMethod)) {
+      for (const frame of targetSign.synsem.valence.instructionActions ?? []) {
+        let measured = false, course = false;
+        for (const arg of frame.args) {
+          if (arg.role === AdviceArgumentRole.Amount && arg.quantity) measured = true;
+          if (arg.role === AdviceArgumentRole.Duration && arg.span) course = true;
+          if (measured && course) return undefined;
+        }
+      }
+    }
+  }
   // An alternative marker introduces its following consequent. Its selected
   // antecedent can precede it; that does not make an earlier dose its target.
   if (daughter.alternative && daughter.sourceEnd > first.sourceStart) return undefined;

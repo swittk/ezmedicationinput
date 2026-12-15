@@ -46,7 +46,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, markedWeekdayHold, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
-import { prepareInstructionCandidates, widerResultValence } from "./procedural-context";
+import { prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -23332,6 +23332,30 @@ function courseResultModifier(context: HpsgClauseContext, source: ScalarUnificat
     selectedCourseResult: right.courseEnd }, start, end);
 }
 
+/** A selected Until dependent cannot adopt a later, independently
+ * guarded Action as its governor. That Action already has its own scope. */
+function crossesSelectedActionQualifier(context: HpsgClauseContext,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  if (right.stage !== "scalar-source" || !right.source.measuredClinicalScope ||
+      right.receiving?.kind !== "scalar-administration" || !right.receiving.bound ||
+      !right.receiving.doseRange) return false;
+  if (left.stage === "instruction-text") return !!left.courseEnd && !left.courseEndPrefix;
+  if (left.stage !== "scalar-source" || left.receiving?.kind !== "scalar-modifier" ||
+      left.receiving.coordinationMarker) return false;
+  const range = left.receiving.selectedCourseRange;
+  const amount = right.receiving.doseRange;
+  if (!range || range.end > amount.start) return false;
+  const qualifier = selectedActionValenceAt(context, range.start, range.end);
+  const owner = selectedActionValenceAt(context, amount.start, amount.end);
+  if (!qualifier || !owner || qualifier.frame === owner.frame ||
+      qualifier.frame.span.end > owner.frame.span.start) return false;
+  for (const arg of qualifier.frame.args)
+    if (arg.role === AdviceArgumentRole.Duration &&
+        arg.span?.start === range.start && arg.span.end === range.end) return true;
+  return false;
+}
+
 function absorbedMeasurementTail(context: HpsgClauseContext,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, split: number): boolean {
@@ -24345,7 +24369,7 @@ export function utteranceCurrentQuery(
         const read = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
         return read ? scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.fields), read) : null;
       }
-      if (incompatibleScalarAmounts(scalar, left, right)) return undefined;
+      if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
         // its resulting Dose presence does not execute that producer again.
@@ -24494,7 +24518,7 @@ export function utteranceCurrentQuery(
         return receiving ? { stage: "scalar-source", source: scalar, receiving,
           memberRead: { fields: scalarProcedureFields(scalar, left.fields) } } : null;
       }
-      if (incompatibleScalarAmounts(scalar, left, right)) return undefined;
+      if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
           (left.stage === "scalar-source" ? left.memberRead.fields : 0) |
