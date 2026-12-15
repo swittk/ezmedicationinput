@@ -2692,7 +2692,7 @@ export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequ
  * Undefined leaves an undeclared native obligation open. It is not a new
  * grammatical refusal of the original construction. */
 export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
-  left: ProcedureSequenceInputConstraint, right: ProcedureSequenceInputConstraint):
+  left: ProcedureSequenceInputConstraint, right: ProcedureSequenceInputConstraint, packed?: true):
   ProcedureSequenceConstraint | undefined {
   if (left.spanEnd !== right.spanStart) return;
   const selection = selectSchema(left.traits, right.traits, undefined, undefined, false);
@@ -2729,6 +2729,11 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   const neutral = left.neutral && right.neutral &&
     neutralProcedureTechniqueEdge(left.technique, right.technique, marker.relation) &&
     associativeProcedureMethod(left.method, right.method);
+  // The original closed neutral relation retains the same ordered source
+  // columns and dependencies across associations. A packed interior-right
+  // split adds no new readings; discard it before allocating the Method,
+  // technique or mother descriptor. Explicit deduction still accepts it.
+  if (packed && (serial || neutral) && right.members !== 1) return;
   // This is the original explicit-edge technique operation, including its
   // retained left-path priority and After's temporal orientation. The result
   // records bounded positions in the actual unchanged Action columns.

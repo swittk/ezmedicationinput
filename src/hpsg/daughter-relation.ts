@@ -105,7 +105,7 @@ export interface CompiledConstraintPlan {
   classify(sign: HpsgSign, identity: number, rankFeatureLimit?: number,
     sharedSources?: readonly TextRange[]): HpsgActiveConstraint | undefined;
   compose(left: HpsgActiveConstraint, right: HpsgActiveConstraint,
-    start: number, split: number, end: number): HpsgActiveConstraint | undefined;
+    start: number, split: number, end: number, packed?: true): HpsgActiveConstraint | undefined;
   readonly project?: (producer: object, active: HpsgActiveConstraint,
     start: number, end: number, inputs?: HpsgDaughterProjectionInputs) => HpsgActiveConstraint | undefined | null;
 }
@@ -273,8 +273,8 @@ export function compileDaughterPlan<TContext>(
       classify(sign, identity, rankFeatureLimit, sharedSources) {
         return constraint.classify(context, sign, identity, rankFeatureLimit, sharedSources);
       },
-      compose(left, right, start, split, end) {
-        return constraint.compose(context, left, right, start, split, end);
+      compose(left, right, start, split, end, packed) {
+        return constraint.compose(context, left, right, start, split, end, packed);
       },
       project: constraint.project && ((producer, active, start, end, inputs) =>
         constraint.project!(context, producer, active, start, end, inputs)),

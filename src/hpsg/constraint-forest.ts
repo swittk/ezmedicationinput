@@ -4882,8 +4882,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       let active = term?.active;
       if (!active) {
         stats.filteringPairs++;
-        active = transition.compose(a, b, left.start, left.end, right.end);
-        if (active && production.equivalentPackedSplit?.(active, a, b)) active = undefined;
+        active = transition.compose(a, b, left.start, left.end, right.end, true);
         if (row) row.set(rightTerm!, active ? term = { active } : false);
         if (!active) return;
       }

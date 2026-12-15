@@ -2382,12 +2382,6 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   };
   return {
     nativeConstraintEdges: () => true,
-    equivalentPackedSplit(mother, left, right) {
-      const body = mother as ProcedureSequenceConstraint;
-      if (body.kind !== "procedure-sequence" || !(body.serial || body.neutral) || body.marker) return false;
-      const a = sequenceInput(left as IndependentActionInput), b = sequenceInput(right as IndependentActionInput);
-      return a?.kind === "procedure-sequence" && b?.kind === "procedure-sequence" && b.members !== 1;
-    },
     daughterRoles(active) {
       const state = active as IndependentActionInput;
       const sparse = sequenceRoles(sequenceInput(state));
@@ -2474,14 +2468,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       evidenceIncrement: 1
     },
     classify(context, sign) { return input(context, sign); },
-    compose(context, left, right, start, _split, end) {
+    compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
       const procedure = composeProcedureEventConstraint(a, b);
       if (procedure) return procedure;
       const method = composeProcedureMethodConstraint(a, b);
       if (method) return method;
       const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
-      if (leftSequence && rightSequence) return composeProcedureSequenceConstraint(context, leftSequence, rightSequence);
+      if (leftSequence && rightSequence) return composeProcedureSequenceConstraint(context, leftSequence, rightSequence, packed);
       if (a.kind === "prepared-transfer" &&
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||
            a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))
