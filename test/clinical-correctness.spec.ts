@@ -12293,7 +12293,8 @@ describe("bounded bedtime medication references and phone follow-up", () => {
     "id": "th-or-call-first",
     "source": "รับประทาน 1 เม็ดตอนเช้าและ 2 เม็ดก่อนนอน นาน 2 วัน ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้โทรติดต่อคลินิกและงดยาก่อนนอน",
     "rule": "or",
-    "followUp": "call"
+    "followUp": "call",
+    "followUpFirst": true
   }
 ];
   it.each(fixtures)("retains the selected bedtime guard and separate follow-up: $id", fixture => {
@@ -12321,6 +12322,14 @@ describe("bounded bedtime medication references and phone follow-up", () => {
       const followUps = graphs.flatMap(graph => graph!.actions
         .map((action, index) => ({ action, relations: graph!.relations.filter(relation => relation.toActionIndex === index) }))
         .filter(value => ["call", "contact"].includes(value.action.predicate.lemma)));
+      if (fixture.followUpFirst) {
+        expect(followUps).toHaveLength(1);
+        const held = graphs.flatMap(graph => graph!.actions)
+          .find(action => action.predicate.semanticClass === "withhold-administration");
+        expect(held).toBeDefined();
+        expect(followUps[0].action.span.end).toBeLessThan(held!.span.start);
+        expect(members.flatMap(member => member.syntax?.leftovers ?? [])).toHaveLength(0);
+      }
       if (fixture.followUp) {
         expect(followUps.length).toBeGreaterThan(0);
         for (const { action, relations } of followUps) {

@@ -22719,6 +22719,12 @@ function scalarMemberTransport(state: UtteranceConstraint,
   if (closed && right.stage === "scalar-members" && scalarMemberSeries(right) &&
       (left.stage === "scope-predicate" && left.source.executable && left.source.marked ||
         scalarLocalTime(left))) return "retain-right";
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
+      right.stage === "scalar-source" && (right.source.directiveCoordination === "marked-ancillary" || right.source.directiveCoordination === "ancillary") &&
+      right.source.followUp)
+    // The registered marked Follow-up is an original adjunct; it cannot
+    // supply its own Amount or grow the selected medication series.
+    return "retain";
   const directive = right.stage === "scalar-source" && !!right.source.directiveScope &&
     right.source.pendingEnd === undefined ||
     left.stage === "pending-scalars" &&
