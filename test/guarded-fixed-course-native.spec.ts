@@ -24,3 +24,21 @@ it.each([
     });
   }
 });
+
+it("keeps each measured guard and fixed course on its own independently linked dose", async () => {
+  const source = "If SBP < 90, take 1 tablet every morning for 7 days. " +
+    "If temperature > 38, take 3 tablets every morning for 5 days";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  expect(await parseSigAsync(source, { locale: "en" })).toEqual(parsed);
+  for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const doses = importCanonicalCourse(value).stages.flatMap(stage => stage.administrations);
+    expect(doses).toHaveLength(2);
+    expect(doses).toMatchObject([
+      { amounts: [{ quantity: { value: 1 } }], predicate: { name: "sbp" },
+        schedule: { recurrence: { courseLength: { value: 7 } } } },
+      { amounts: [{ quantity: { value: 3 } }], predicate: { name: "temperature" },
+        schedule: { recurrence: { courseLength: { value: 5 } } } }
+    ]);
+  }
+});

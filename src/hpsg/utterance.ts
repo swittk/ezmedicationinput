@@ -23003,7 +23003,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
   if (closed && (scalarMemberSeries(left) || amount?.doseRange && amount.bound && signedSuccessor) &&
       (right.stage === "pending-scalars" && right.hasAmountSource || scalarMemberSeries(right))) return "join";
   if (closed && right.stage === "scalar-members" && scalarMemberSeries(right) &&
-      (left.stage === "scope-predicate" && left.source.executable && left.source.marked ||
+      (left.stage === "scope-predicate" && left.source.executable &&
+        (left.source.marked || left.source.clinical && right.hasIndependentLink) ||
         scalarLocalTime(left))) return "retain-right";
   if (closed && (left.stage === "scalar-members" && left.hasAmountSource ||
                  left.stage === "closed-directive-pair" && left.hasAmountSource && state.members === 2) &&
@@ -23044,6 +23045,12 @@ function scalarMemberTransport(state: UtteranceConstraint,
   if (left.stage === "pending-scalars" && left.hasAmountSource &&
       retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && observesPendingScalarTiming(right.receiving))
+    return "retain";
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource && left.hasIndependentLink &&
+      !left.trailingAlternative && right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
+      observesPendingScalarTiming(right.receiving))
+    // The original independent group retains both measured owners. Only
+    // its selected right-daughter endpoint can receive this refinement.
     return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Cadence &&
@@ -23236,10 +23243,9 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
   }
 }
 
-function guardEndpointAsAmount(context: HpsgClauseContext,
+function absorbedMeasurementTail(context: HpsgClauseContext,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, split: number): boolean {
-  if (left.stage !== "scalar-source" && left.stage !== "scalar-amount") return false;
   const receivesScope = right.stage === "terminal-directive-observation" && (!!right.leadingGuard || !!right.signedTarget) ||
     right.stage === "marked-directive-observation" && !!right.signedTarget ||
     right.stage === "pending-scalars" && (!!right.innerAlternative ||
@@ -23249,6 +23255,14 @@ function guardEndpointAsAmount(context: HpsgClauseContext,
     right.stage === "scalar-source" && right.source.directiveScope === "target" &&
       right.source.signedNegative && !(right.source.traits & SIGN_TRAIT_BITS.dose);
   if (!receivesScope) return false;
+  if (left.stage === "instruction-text") {
+    // An opaque terminal fragment inside the registered measurement
+    // cannot also be an adjunct of the amount after its delimiter.
+    return right.stage === "pending-scalars" && right.marker.stage === "conjunction-marker" &&
+      !!right.marker.receiving?.marker.implicit &&
+      isGuardMeasurementEndpoint(context, split - 1, split, context.tokens[start].sourceStart);
+  }
+  if (left.stage !== "scalar-source" && left.stage !== "scalar-amount") return false;
   const amount = scalarAmountRead(left), range = amount?.doseRange;
   if (!amount || amount.bound || amount.guarded || amount.timed || amount.literalAmount === undefined ||
       !range || range.start < context.tokens[start].sourceStart) return false;
@@ -24110,7 +24124,7 @@ export function utteranceCurrentQuery(
           return pendingTimeQuery(right, left, split);
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
-        if (innerOtherwiseCannotBindSequence(left, right) || guardEndpointAsAmount(context, left, right, start, split)) return undefined;
+        if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
@@ -24251,7 +24265,7 @@ export function utteranceCurrentQuery(
           return { stage: "pending-time", body: right, marker: left, memberStart: split };
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
-        if (innerOtherwiseCannotBindSequence(left, right) || guardEndpointAsAmount(context, left, right, start, split)) return undefined;
+        if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
