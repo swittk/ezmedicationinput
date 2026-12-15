@@ -1534,6 +1534,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
         pending = argument;
       }
+      // An Action's source extent also covers adjuncts that are not its
+      // valence arguments. Once its actual Amount is bound, a longer
+      // extent alone does not make the Amount or the Action unavailable
+      // to the original adjacent unifier. Keep that extent open in I:
+      // a receiver cannot close the member until the suffix is covered.
+      if (!pending && head.dose?.actionBinding && !head.dose.actionBinding.preparation &&
+          hold.target.dose &&
+          selectedActionOrigin(head.dose.actionBinding.administration ?? head.dose.actionBinding.frame) === selectedActionOrigin(action) &&
+          head.dose.actionBinding.argument.span?.end === end) continue;
       if (pending?.span?.end !== action.span.end) return;
       if (head.dose) {
         if (!head.dose.actionBinding || pending.role !== AdviceArgumentRole.Time ||
