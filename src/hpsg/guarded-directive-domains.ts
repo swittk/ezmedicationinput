@@ -1733,7 +1733,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
     !Object.keys(hold.target).length;
   const time = action.args[bare ? 0 : 1];
-  const targeted = bare || selectsHoldCalendar(sign);
+  const targeted = bare || (!dose || !!sign.span.start) && selectsHoldCalendar(sign);
   if ((dose && !sign.span.start || targeted) &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       (bare || sign.type === "head-complement-phrase" && action.args.length === 2 &&

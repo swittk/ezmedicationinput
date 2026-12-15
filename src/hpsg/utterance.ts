@@ -22328,9 +22328,9 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   const target = selected?.conditionTarget;
   const positioned = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
     (target.when?.length || target.timeOfDay?.length) ? true : undefined;
-  const calendarPair = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
-    target.quantifier === "both" && target.excludedWeekdays?.length ? true : undefined;
-  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned || calendarPair);
+  const calendarAmount = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
+    (target.quantifier === "both" || target.dose) && target.excludedWeekdays?.length ? true : undefined;
+  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned || calendarAmount);
 }
 
 function markedDirectiveBound(featureBound: number, selectedPosition?: true, signedTarget?: true): MarkedDirectiveObservation {
@@ -23436,9 +23436,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.stage === "scalar-source" && !left.source.members && !left.source.route) {
     const read = left.receiving, prior = right.precedingTiming;
     const day = read?.kind === "scalar-modifier" && read.position?.day;
+    // Keep a single authored time with its calendar. A second timing
+    // prefix cannot occupy that same slot.
+    const time = day && read.position?.time && !(prior && prior.dimensions & ScalarModifierDimension.Time)
+      ? ScalarModifierDimension.Time : 0;
     if ((day || prior && prior.dimensions & ScalarModifierDimension.Day) &&
         (read?.kind === "empty-marker" || read?.kind === "scalar-modifier" && !read.procedureSchedule &&
-          !(read.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence)))) {
+          !(read.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence | time)))) {
       const range = { start: context.tokens[start].sourceStart,
         end: prior?.range.end ?? context.tokens[split - 1].sourceEnd };
       const dimensions = (prior?.dimensions ?? 0) | (read.kind === "scalar-modifier" ? read.dimensions : 0);

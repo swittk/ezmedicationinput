@@ -37,8 +37,9 @@ function times(dosage: Input, options: Options) {
   return due.filter(t => t < "2027-01-11").map(t => t.slice(8, 16));
 }
 
-it("requires an allocation before scheduling a conditional hold that exceeds the Monday dose", () => {
-  for (const source of [mismatch, thai]) for (const dosage of views(source)) {
+it.each([mismatch, thai])("requires an allocation when a hold exceeds the Monday dose in %s", source => {
+  expect(parseSig(source).meta.leftoverText).toBeFalsy();
+  for (const dosage of views(source)) {
     const before = JSON.stringify(dosage);
     const member = importCanonicalCourse(dosage).stages[0].administrations[0];
     expect(member.conditionTarget).toMatchObject({ dose: { value: 2 }, excludedWeekdays: ["mon"] });

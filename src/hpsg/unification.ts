@@ -9660,8 +9660,11 @@ export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   const { instructionActions: actions, instructionWithholding: holds } = sign.synsem.valence;
   if (sign.type !== "head-complement-phrase" || actions?.length !== 1 || holds?.length !== 1) return false;
   const action = actions[0], hold = holds[0], target = hold.target;
-  if (hold.adviceOnly || hold.requiresNegation || target.dose || target.hasUnconsumedSource ||
-      !(target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
+  const amount = target.dose;
+  const measured = amount && amount.value !== undefined && amount.unit && !amount.range &&
+    !amount.comparator && !amount.defaulted && Object.keys(target).length === 1;
+  if (hold.adviceOnly || hold.requiresNegation || target.hasUnconsumedSource ||
+      !(amount ? measured : target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
       action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
       selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) || action.args.length !== 2) return false;
   const [object, calendar] = action.args;
