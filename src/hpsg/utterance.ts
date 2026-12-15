@@ -21185,6 +21185,7 @@ interface ScalarModifierReceivingRead {
   readonly dosePeriodMaxRange?: TextRange;
   readonly doseAdminMaxRange?: TextRange;
   readonly statedCount?: { readonly value: number; readonly range: TextRange };
+  readonly courseStartOnly?: true;
   readonly selectedCourseRange?: TextRange;
   readonly followingCourseRange?: TextRange;
   readonly selectedCourseResult?: TextRange;
@@ -21749,7 +21750,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     read.immediateRange?.start, read.immediateRange?.end, read.cadenceRange?.start, read.cadenceRange?.end,
     Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
     Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), read.initialCadenceRange?.start,
-    read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.pairedCadence), Number(!!read.eventCadence), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
+    read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.pairedCadence), Number(!!read.eventCadence), Number(!!read.courseStartOnly), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
     read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end,
     read.openOccurrenceRange?.start, read.openOccurrenceRange?.end,
     read.dosePeriodMaxRange?.start, read.dosePeriodMaxRange?.end, read.doseAdminMaxRange?.start, read.doseAdminMaxRange?.end,
@@ -21917,6 +21918,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
     eventCadence: independentEvent && cadence && !selectedCadenceRange && ranges?.length === 1 &&
       ranges[0].start === independentEvent.start && ranges[0].end === independentEvent.end ? true : undefined,
+    courseStartOnly: head.schedule?.boundsStart !== undefined && head.schedule.boundsEnd === undefined &&
+      head.schedule.duration === undefined ? true : undefined,
     selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, openOccurrenceRange,
     independentPhaseOrigin: timing?.independentPhaseOrigin ? true : undefined,
     dosePeriodMaxRange, doseAdminMaxRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
@@ -22353,7 +22356,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       left.productRoute && context.tokens[start].sourceStart < markerRange.start) && markerRange.end <= right.position.firstDay;
   const doseLimitOverlap = overlap !== 0 &&
     !(overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax));
-  if (overlap && !joinsOpenTimes && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
+  // A start date and its duration or end date occupy complementary
+  // parts of one course. Retain the original span of both daughters.
+  const datedCourse = overlap === ScalarModifierDimension.Course && !coordinationMarker &&
+    left.courseStartOnly && !right.courseStartOnly && left.selectedCourseRange && right.selectedCourseRange &&
+    left.selectedCourseRange.end <= right.selectedCourseRange.start;
+  if (overlap && !datedCourse && !joinsOpenTimes && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
   // The original ownerless Clock/Event conjunction discharges here.
   // Disjunction keeps its actual marker: only a receiving choice rule
   // can select the alternatives. It cannot become the same closed Time.
@@ -22420,7 +22428,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     selectedCadenceRange: cadencePair ? undefined : left.selectedCadenceRange ?? right.selectedCadenceRange,
     pairedCadence: cadencePair || left.pairedCadence || right.pairedCadence ? true : undefined,
     eventCadence: left.eventCadence || right.eventCadence,
-    selectedCourseRange: left.selectedCourseRange ?? right.selectedCourseRange,
+    courseStartOnly: datedCourse ? undefined : left.courseStartOnly ?? right.courseStartOnly,
+    selectedCourseRange: datedCourse ? unionTextRanges(left.selectedCourseRange, right.selectedCourseRange)
+      : left.selectedCourseRange ?? right.selectedCourseRange,
     selectedCourseResult: left.selectedCourseResult ?? right.selectedCourseResult,
     independentPhaseOrigin: left.independentPhaseOrigin || right.independentPhaseOrigin ? true : undefined,
     followingCourseRange: left.followingCourseRange ?? right.followingCourseRange,
