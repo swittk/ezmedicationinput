@@ -1775,26 +1775,37 @@ export function eventRelativeTimeAt(
   if (!event) return undefined;
   const eventEnd = start + event.length;
   if (eventEnd >= limit) return undefined;
-  for (let index = start; index < limit; index++)
-    if (!quantityTokenAvailable(context, index)) return undefined;
   const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[eventEnd]));
   const qualified = relationHasSemanticClass(qualifier, "locative") ||
     relationHasSemanticClass(qualifier, "accompaniment");
-  for (let index = eventEnd; index < limit; index++) {
-    if (index > eventEnd && (!qualified || index === eventEnd + 1)) continue;
+  // Without a governing qualifier only the adjacent offset slot can be
+  // selected. Do not traverse the enclosing source for every bare Event.
+  const offsetEnd = qualified ? limit : eventEnd + 1;
+  let selected: EventRelativeTimeExpression | undefined;
+  for (let index = eventEnd; index < offsetEnd; index++) {
+    if (index === eventEnd + 1) continue;
     const relation = resolveEventOffsetRelationSurface(normalizeTokenLower(tokens[index]));
     if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
       const duration = clinicalDurationAt(context, index + 1, true);
-      if (duration && (duration.end === limit || allowTrailingQualifier)) return {
-        timing: event.timing, relation, duration, eventEnd, anchorEnd: index, end: duration.end
-      };
+      if (duration && (duration.end === limit || allowTrailingQualifier)) {
+        selected = { timing: event.timing, relation, duration, eventEnd, anchorEnd: index, end: duration.end };
+        break;
+      }
     }
     const duration = clinicalDurationAt(context, index, true);
     const trailing = duration && (duration.end + 1 === limit || allowTrailingQualifier && duration.end < limit)
       ? RELATIVE_INTERVAL_TRAILING_RELATIONS.get(normalizeTokenLower(tokens[duration.end])) : undefined;
     if (duration && (trailing === AdviceRelation.Before || trailing === AdviceRelation.After)) {
-      return { timing: event.timing, relation: trailing, duration, eventEnd, anchorEnd: index, end: duration.end + 1 };
+      selected = { timing: event.timing, relation: trailing, duration, eventEnd, anchorEnd: index, end: duration.end + 1 };
+      break;
     }
+  }
+  if (selected) {
+    // Keep the exact previous availability requirement, including the
+    // remaining context when a caller permits a following qualifier.
+    for (let index = start; index < limit; index++)
+      if (!quantityTokenAvailable(context, index)) return undefined;
+    return selected;
   }
   return undefined;
 }
