@@ -15652,18 +15652,9 @@ function join(
       (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
       sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite, "ellipsis") &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
-  if (eventEllipsis && !boundRepeat && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
-      !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
-  // A new numbered period delimits the scope of its course and
-  // time references before the schedule can be shared backward.
-  const priorPeriod = predecessor.synsem.valence.temporal?.periodHeader;
-  const nextPeriod = successor.synsem.valence.temporal?.periodHeader;
-  const periodBoundary = connective.implicit && priorPeriod && nextPeriod?.unit === priorPeriod.unit &&
-    !priorPeriod.openEnded && nextPeriod.ordinal === priorPeriod.ordinal + 1 &&
-    nextPeriod.sourceRange.start === successor.sourceRange.start;
-  // An explicit edge orders a selected procedural member, but
-  // only another medication or temporal domain starts a new phase.
-  if (procedureInPhase && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
+  const localProcedure = procedureInPhase || connective.kind === "coordination" && !condition &&
+    procedureSign && sequencedProcedureOperand(procedureSign);
+  if (localProcedure && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
       predecessor === a.members[a.members.length - 1] && !predecessor.choice && !successor.choice &&
       !successor.synsem.valence.instructionActions?.some(action =>
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time))) {
@@ -15685,6 +15676,17 @@ function join(
       }
     }
   }
+  if (eventEllipsis && !boundRepeat && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
+      !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
+  // A new numbered period delimits the scope of its course and
+  // time references before the schedule can be shared backward.
+  const priorPeriod = predecessor.synsem.valence.temporal?.periodHeader;
+  const nextPeriod = successor.synsem.valence.temporal?.periodHeader;
+  const periodBoundary = connective.implicit && priorPeriod && nextPeriod?.unit === priorPeriod.unit &&
+    !priorPeriod.openEnded && nextPeriod.ordinal === priorPeriod.ordinal + 1 &&
+    nextPeriod.sourceRange.start === successor.sourceRange.start;
+  // An explicit edge orders a selected procedural member, but
+  // only another medication or temporal domain starts a new phase.
   if (procedureInPhase) {
     const synsem = successor.synsem, site = synsem.valence.site;
     const markers = synsem.cont.instructionRelationMarkers;
@@ -18819,7 +18821,8 @@ function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): numb
   return (isAdministration || scheduledNominalAction(sign) || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
     (indexedAddition(sign) || openLocatedApplication(sign) || independentInstructionOperand(sign)
       ? UtteranceRole.ImplicitIndependent : 0) | (nextDayFragment(sign) ? 5 : 0) |
-    (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
+    (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) ||
+      independentClockTime(sign) || closedSelectedProcedureSite(sign) ? 1 : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ||
       localTerminalAlternative(sign) ? 2 : 0) |
     (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
@@ -22251,9 +22254,9 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
-        adjunct: true, terminal: false, acceptsMarker: 4, frontedPendingRight: 0 },
+        adjunct: true, terminal: false, acceptsMarker: 1 | 4, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal,
-        right: UtteranceRole.AfterPhrase | 4 } };
+        right: UtteranceRole.AfterPhrase | 1 | 4 } };
   }
   if (source.kind === "guarded-scalar" && !source.directiveScope &&
       (source.independentAdvice || source.followUp && source.members === 1) &&
@@ -24462,6 +24465,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (x !== undefined && y !== undefined) return terminalDirectiveBound(x + y + 4);
   }
   if ((left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
+      left.stage === "conjunction-marker" && right.stage === "scalar-source" && right.source.selectedProcedureSite === "closed" ||
       left.stage === "sequence-marker" && (named(right) || right.stage === "procedure-program-observation" ||
         right.stage === "terminal-directive-observation" ||
         right.stage === "scalar-source" && right.source.selectedProcedureSite === "closed")) &&
@@ -25620,7 +25624,8 @@ export function utterancePhraseRule(
       !connective.condition && independentInstructionOperand(right);
     if (connective && (independentInstruction || !connective.condition && scheduledNominalAction(right) || administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
-        connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || pendingActivityTime(right) || independentClockTime(right)) ||
+        connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) ||
+          pendingActivityTime(right) || independentClockTime(right) || !connective.condition && closedSelectedProcedureSite(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
           alternativeTiming(right) || connective.condition && localTerminalAlternative(right) ||
           !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
