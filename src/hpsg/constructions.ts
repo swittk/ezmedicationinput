@@ -1478,16 +1478,31 @@ function finiteGuardAdministration(
 
 /** An intrinsic medication operand must cover the complete atom. A quantity
  * prefix alone does not exclude an unresolved proposition about that quantity. */
-function completeGuardMedicationOperand(tokens: readonly Token[], options?: ParseOptions): boolean {
-  const context = { tokens, options, limit: tokens.length };
-  const amount = medicationAmountAt(context, 0);
-  if (!amount || amount.end >= tokens.length) return false;
+function completeGuardMedicationOperand(tokens: readonly Token[], options?: ParseOptions, start = 0, limit = tokens.length): boolean {
+  const context = { tokens, options, limit };
+  const amount = medicationAmountAt(context, start);
+  if (!amount || amount.end >= limit) return false;
   const clockStart = amount.end +
     (CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[amount.end])) ? 1 : 0);
-  const clock = parseClockAt(tokens, clockStart, tokens.length);
+  const clock = parseClockAt(tokens, clockStart, limit);
   if (!clock) return false;
   const end = clockStart + clock.tokens.length;
-  return end === tokens.length || closedCadenceNominalEnd(context, end) === tokens.length;
+  return end === limit || closedCadenceNominalEnd(context, end) === limit;
+}
+
+/** Close a sequence of already typed independent medication operands.
+ * The next guard marker cannot turn this sequence into a measurement
+ * variable name. Each delimiter is visited at most once in this atom. */
+function precedingMedicationSeries(members: readonly Token[], end: number, options?: ParseOptions): number | undefined {
+  let limit = end, boundary: number | undefined;
+  for (let index = end - 1; index > 0; index--) {
+    const delimiter = conditionDelimiterSourceStart(members[index]);
+    if (delimiter === undefined) continue;
+    if (!completeGuardMedicationOperand(members, options, index + 1, limit)) break;
+    boundary = delimiter;
+    limit = index;
+  }
+  return boundary;
 }
 
 /** A complete independent Maximum is not an opaque Boolean predicate.
@@ -1689,6 +1704,12 @@ function guardPredicateConstituent(
           // explicit sequence with a finite administration. Neither operand
           // belongs to the name of the following measurement.
           const markerIndex = members.findIndex(token => token.sourceStart === prefixEnd);
+          const priorMemberEnd = precedingMedicationSeries(members, markerIndex, context.options);
+          if (priorMemberEnd !== undefined) {
+            const earlier = atom(from, priorMemberEnd)?.synsem.cont.guard?.expression;
+            if (earlier && guardFinalPredicateScope(earlier, context.lexicon, context.options) !== "unresolved")
+              return undefined;
+          }
           for (let index = 1; index < markerIndex; index++) {
             const token = members[index];
             const sequence = ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(token));
@@ -1697,7 +1718,7 @@ function guardPredicateConstituent(
             if (sequence) {
               const next = finiteGuardAdministration(context, members, index + 1, markerIndex, from + marker.end);
               if (next?.amount.lexeme.end !== markerIndex) continue;
-            } else if (!completeGuardMedicationOperand(members.slice(index + 1, markerIndex), context.options)) {
+            } else if (!completeGuardMedicationOperand(members, context.options, index + 1, markerIndex)) {
               // A measured consequent can have its own Time and Duration.
               // Between two measurements it cannot be part of the second
               // variable name. Registered names were resolved above.

@@ -91,6 +91,25 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.items[1].fhir.text).toContain("20:00");
   });
 
+  it.each([
+    ["2 tabs at 08:00 if SBP > 160, 1 tab at 20:00 if SBP > 180", [2, 1], [160, 180]],
+    ["1 tab at 08:00, 2 tabs at 14:00 if SBP > 160, 3 tabs at 20:00", [1, 2, 3], [undefined, 160, undefined]],
+    ["1 tab at 08:00 if SBP > 160, 2 tabs at 14:00, 3 tabs at 20:00 if SBP > 180", [1, 2, 3], [160, undefined, 180]]
+  ] as const)("retains independently measured clock owners: %s", (sig, amounts, guards) => {
+    const parsed = parseSig(sig);
+    expect(parsed.items).toHaveLength(amounts.length);
+    for (let i = 0; i < amounts.length; i++) {
+      const dosage = parsed.items[i].fhir;
+      expect(dosage.doseAndRate?.[0]?.doseQuantity?.value).toBe(amounts[i]);
+      expect(dosage.timing?.repeat?.timeOfDay).toEqual([
+        i === 0 ? "08:00:00" : i === amounts.length - 1 ? "20:00:00" : "14:00:00"
+      ]);
+      const condition = getDosageCondition(dosage);
+      if (guards[i] === undefined) expect(condition).toBeUndefined();
+      else expect(condition).toMatchObject({ kind: "measurement", name: "sbp", value: guards[i] });
+    }
+  });
+
   it("preserves ordinary fractional tablet doses without cycle syntax", () => {
     const parsed = parseSig("take .5 tab at 08:00");
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({
