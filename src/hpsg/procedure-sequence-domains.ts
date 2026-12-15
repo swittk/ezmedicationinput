@@ -1,3 +1,5 @@
+import { inertProcedureSequenceTechnique } from "./administration-technique";
+import { durationProcedure } from "./unification";
 import type { NativeUnificationSource } from "./unification";
 import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
@@ -287,6 +289,100 @@ function procedureEventView(sem: HpsgSynsem): HpsgSynsem {
   return { ...sem, valence: { ...sem.valence, site: undefined,
     instructions: selected?.length ? selected : undefined },
     nonlocal: emptyNonlocal(sem) ? undefined : sem.nonlocal };
+}
+
+/** A complete native dependency cover for ordered local proof columns.
+ * A local lexical alias can be shorter, but may only name the identical
+ * selected Action and cannot contribute an independent open field. Only
+ * the authored Then incidence crosses a certified cell. Intermediate
+ * chains therefore have one continuation interface, their left prefix.
+ * Unproved covers retain ordinary native competition. */
+export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inventory) {
+  const { limit } = context;
+  const steps: { start: number; end: number; frame: AdviceFrame; link?: ProcedureSequenceMarkerConstraint }[] = [];
+  const localEnd = new Int32Array(limit), prefix = new Uint8Array(limit + 1);
+  let at = 0, terminal = false;
+  while (at < limit) {
+    const row = starts[at];
+    if (!row) return;
+    let selected: HpsgSign | undefined;
+    for (const { sign } of row) {
+      if (!sign || !procedureSequenceConstraint(context, sign)?.serial) continue;
+      if (selected) return;
+      selected = sign;
+    }
+    if (!selected) return;
+    const end = selected.span.end, frame = selected.synsem.valence.instructionActions![0];
+    if (frame.span.start !== selected.tokens[0].sourceStart ||
+        frame.span.end !== selected.tokens[selected.tokens.length - 1].sourceEnd) return;
+    // Every lexical alias is local and preserves the same exact argument
+    // records. A genuine alternative or any outward port keeps the full graph.
+    for (let i = at; i < end; i++) {
+      for (const { sign } of starts[i] ?? []) {
+        if (!sign || sign === selected) continue;
+        const { head, valence, cont, nonlocal } = sign.synsem;
+        const action = valence.instructionActions?.[0];
+        if (i !== at || sign.span.end > end || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+            !action || valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+            !equalStructuredValues(action, frame) || nonlocal && !emptyNonlocal(sign.synsem) ||
+            !onlyProcedureSourceFields(head, ["method", "route"]) ||
+            !onlyProcedureSourceFields(valence, ["instructionActions", "instructionDirectives"]) ||
+            !onlyProcedureSourceFields(cont, ["clauseKind"])) return;
+        if (head.method &&
+            (!head.method.procedureHead || !selectedActionOwnsMethod(action, head.method) ||
+             head.route && !equalStructuredValues(head.route.sourceRange, head.method.sourceRange))) return;
+        if (!head.method && head.route) return;
+      }
+      localEnd[i] = end;
+    }
+    const step = { start: at, end, frame, link: undefined as ProcedureSequenceMarkerConstraint | undefined };
+    steps.push(step);
+    prefix[end] = 1;
+    if (end === limit) break;
+    const next = programLink(starts[end]);
+    if (!next) return;
+    if (next.span.end === limit && terminalDelimiter(next)) {
+      terminal = true;
+      prefix[limit] = 1;
+      localEnd[end] = limit;
+      break;
+    }
+    const link = procedureSequenceMarkerConstraint(next);
+    if (!link || link.relation !== AdviceRelation.Then) return;
+    for (let i = end + 1; i < next.span.end; i++)
+      if (starts[i]?.some(entry => !!entry.sign)) return;
+    step.link = link;
+    prefix[next.span.end] = 1;
+    at = next.span.end;
+  }
+  if (steps.length < 2) return;
+  for (let i = 1; i < steps.length; i++) {
+    const prior = steps[i - 1], next = steps[i];
+    for (let p = prior.end; p < next.start; p++) localEnd[p] = next.end;
+    localEnd[prior.start] = next.start;
+  }
+  if (terminal) localEnd[steps[steps.length - 1].start] = limit;
+  const admits = (start: number, end: number) => end <= localEnd[start] || start === 0 && !!prefix[end];
+  const splits: number[][] = [];
+  for (let i = 1; i < steps.length; i++) {
+    const left = steps[i - 1], right = steps[i];
+    // The selected marker may initially attach to either daughter.
+    splits[right.end] = [left.end, right.start];
+    if (right.link) splits[right.link.spanEnd] = [right.end];
+  }
+  if (terminal) {
+    const last = steps[steps.length - 1], prior = steps[steps.length - 2];
+    splits[limit] = [prior.end, last.start, last.end];
+  }
+  return Object.assign(admits, { sealed: { admits, end: (start: number) => start === 0 ? limit : localEnd[start],
+    splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
+
+}
+
+function onlyProcedureSourceFields(value: object, allowed: readonly string[]): boolean {
+  for (const key in value)
+    if ((value as Record<string, unknown>)[key] !== undefined && allowed.indexOf(key) < 0) return false;
+  return true;
 }
 
 /** Closed actions expose only their real sequence links. Resolve all
@@ -2419,6 +2515,13 @@ export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
   readonly owned: number;
   readonly method: ProcedureMethodInterface;
   readonly technique: ProcedureSequenceTechnique;
+  /** A positive preparation head may open an independent scope. */
+  readonly preparationOnly?: true;
+  /** The one selected duration Action retains its alternative role. */
+  readonly singleDuration?: true;
+  /** The native body is an associative list of independent positive Actions.
+   * An exterior marker is not part of this proof until its join. */
+  readonly serial?: true;
   /** Complete token support, including an attached exterior marker. */
   readonly spanStart: number;
   readonly spanEnd: number;
@@ -2439,7 +2542,7 @@ export interface ProcedureSequenceMarkerConstraint extends HpsgActiveConstraint 
   readonly rows: 0;
   readonly features: 0;
   readonly owned: 0;
-  readonly relation: AdviceRelation.Before | AdviceRelation.After;
+  readonly relation: AdviceRelation.Before | AdviceRelation.After | AdviceRelation.Then;
   readonly spanStart: number;
   readonly spanEnd: number;
   readonly sourceStart: number;
@@ -2470,7 +2573,7 @@ type ProcedureSequenceFields = Omit<ProcedureSequenceConstraint, "kind" | "key" 
 function sparseProcedureConstraint(fields: ProcedureSequenceFields): ProcedureSequenceConstraint {
   const key = ["procedure-sequence", fields.type, fields.traits, fields.members, fields.directives,
     fields.rows, fields.events, fields.relations, fields.features, fields.owned, fields.method.key, fields.technique.key,
-    fields.spanStart, fields.spanEnd, fields.sourceStart, fields.sourceEnd,
+    fields.spanStart, fields.spanEnd, fields.sourceStart, fields.sourceEnd, Number(!!fields.preparationOnly), Number(!!fields.singleDuration), Number(!!fields.serial),
     sparseBoundaryKey(fields.first), sparseBoundaryKey(fields.last), fields.markerSide, fields.marker?.key].join("|");
   return { ...fields, kind: "procedure-sequence", key, countFreeKey: key };
 }
@@ -2481,8 +2584,14 @@ function sparseProcedureConstraint(fields: ProcedureSequenceFields): ProcedureSe
  * Event or scope and retain their original Directive, without a verb filter. */
 export function procedureSequenceConstraint(context: HpsgClauseContext, sign: HpsgSign):
   ProcedureSequenceConstraint | undefined {
-  const action = procedureActionConstraint(sign) ?? closedProcedureActionObservation(sign, "empty");
-  if (!action) return;
+  let action = procedureActionConstraint(sign) ?? closedProcedureActionObservation(sign, "empty");
+  if (!action) {
+    const observed = closedProcedureActionObservation(sign, "closed-arguments");
+    const frame = observed && sign.synsem.valence.instructionActions![0];
+    const definition = frame && frameActionDefinition(frame, context.options);
+    if (!observed || !definition?.procedural || definition.primaryAdministrationHead) return;
+    action = observed;
+  }
   const technique = procedureSequenceLeafTechnique(action.technique);
   if (!technique) return;
   const frame = sign.synsem.valence.instructionActions![0];
@@ -2501,6 +2610,9 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
   return sparseProcedureConstraint({
     type: sign.type, traits, members: 1, directives: 1, rows: 0, events: 0, relations: 0,
     features: action.features, owned: action.owned, method, technique,
+    preparationOnly: frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "prepare_device" ? true : undefined,
+    singleDuration: durationProcedure(sign.synsem) ? true : undefined,
+    serial: inertProcedureSequenceTechnique(technique) ? true : undefined,
     spanStart: sign.span.start, spanEnd: sign.span.end,
     sourceStart: sign.tokens[0].sourceStart, sourceEnd: sign.tokens[sign.tokens.length - 1].sourceEnd,
     first: boundary, last: boundary
@@ -2548,7 +2660,7 @@ export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequ
       !onlySparseProcedureFields(cont, ["instructionRelationMarkers"]) ||
       nonlocal && !onlySparseProcedureFields(nonlocal, []) ||
       markers?.length !== 1 || markers[0].implicit ||
-      markers[0].kind !== AdviceRelation.Before && markers[0].kind !== AdviceRelation.After ||
+      markers[0].kind !== AdviceRelation.Before && markers[0].kind !== AdviceRelation.After && markers[0].kind !== AdviceRelation.Then ||
       !onlySparseProcedureFields(markers[0], ["kind", "sourceRange"]) ||
       sign.warnings?.length || sign.selectedScheduleDaughters?.length || sign.ownedScheduleDaughterStart !== undefined ||
       sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.siteTokenIndices?.length ||
@@ -2558,7 +2670,7 @@ export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequ
     if (sign.tokens[index].index !== sign.span.start + index ||
         sign.consumedTokenIndices[index] !== sign.span.start + index) return;
   const marker = markers[0], source = marker.sourceRange, relation = marker.kind;
-  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return;
+  if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After && relation !== AdviceRelation.Then) return;
   if (source.start !== sign.tokens[0].sourceStart || source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       source.start >= source.end) return;
   const traits = signTraits(sign);
@@ -2608,6 +2720,13 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   if (!marker || left.sourceEnd > marker.sourceStart || marker.sourceEnd > right.sourceStart ||
       left.last.originEnd > marker.sourceStart || marker.sourceEnd > right.first.originStart ||
       left.sourceEnd > right.sourceStart) return;
+  const serial = left.serial && right.serial && marker.relation === AdviceRelation.Then;
+  // For these closed unmeasured leaves the only crossing edge is transparent
+  // THEN. Both indexed columns and rank are ordered concatenation; neither
+  // Method binding nor technique can observe a split. Use the left-associated
+  // form without discarding a single actual lexical interpretation. Other
+  // programs retain every split when a dependency can observe the difference.
+  if (serial && right.members !== 1) return;
   // This is the original explicit-edge technique operation, including its
   // retained left-path priority and After's temporal orientation. The result
   // records bounded positions in the actual unchanged Action columns.
@@ -2622,6 +2741,8 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
     relations: left.relations + right.relations + 1,
     features: members + rows + Number(method.kind === "method-fields") + 1,
     owned: left.owned + right.owned, method, technique,
+    preparationOnly: left.preparationOnly && right.preparationOnly,
+    serial: serial ? true : undefined,
     spanStart: left.spanStart, spanEnd: right.spanEnd, sourceStart: left.sourceStart, sourceEnd: right.sourceEnd,
     first: left.first, last: right.last
   });

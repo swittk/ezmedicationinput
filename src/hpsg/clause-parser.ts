@@ -30,7 +30,7 @@ import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomains, measuredConsequent, selectedSiteDaughter } from "./clinical-daughter-domains";
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
+import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
@@ -12547,6 +12547,11 @@ function uniqueLexicalProcedure(context: HpsgClauseContext, limit: number, entri
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  nativeDependencyCut(context, grammar, starts) {
+    if (canPlanNativeUnification(context.deps) && nativeProductions(grammar))
+      return serialProcedureCoverage(context, starts);
+  },
+
   daughterFactors(context, starts, partition) {
     const inputs = clinicalMemberInputs(context, starts);
     const initial = selectedInstruction(context, starts);
@@ -18092,12 +18097,16 @@ const BASE_GRAMMAR: ClauseGrammar = {
 
 // The Duration nominal requires its actual signed head on either reading.
 // Keep the existing Event and Site restrictions of the ordinary grammar.
-function durationGrammar(admit: (sign: HpsgSign) => boolean): ClauseGrammar {
-  const general = (sign: HpsgSign) => sign.type !== "procedure-duration-sign" && admit(sign);
+function durationGrammar(admit: (sign: HpsgSign | NativeUnificationSource) => boolean): ClauseGrammar {
+  const general = (sign: HpsgSign | NativeUnificationSource) =>
+    sign.type !== "procedure-duration-sign" && admit(sign);
+  const daughterKeys = [
+    { left: general, right: general, source: (operand: object) => general(operand as NativeUnificationSource) }
+  ];
   return {
     lexicalRules: BASE_GRAMMAR.lexicalRules,
     phraseRules: [...PHRASE_RULES.map(rule => rule === UNIFY_ADJACENT ?
-      { ...rule, daughterKeys: [{ left: general, right: general }] } : rule),
+      { ...rule, daughterKeys } : rule),
       PROCEDURE_DURATION_RULE]
   };
 }

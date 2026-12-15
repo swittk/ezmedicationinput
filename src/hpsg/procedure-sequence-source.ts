@@ -102,7 +102,7 @@ function joinColumn<T>(left: SourceVector<T> | undefined,
   return new JoinedVector(left, right);
 }
 
-/** Join only the original selected, explicit Before/After boundary. Both
+/** Join the original selected, explicit temporal boundary. Both
  * sources keep every current Action, directive, local row, Event and inherited
  * relation record unchanged. Their declared source locality orders the new
  * relation between the left and right relation columns, without reading them.
@@ -112,10 +112,10 @@ export function joinDisjointProcedureSequenceSources(
   marker: HpsgInstructionRelationMarker
 ): ProcedureSequenceSource | undefined {
   const range = marker.sourceRange;
-  if (marker.implicit || marker.kind !== AdviceRelation.Before && marker.kind !== AdviceRelation.After ||
+  if (marker.implicit || marker.kind !== AdviceRelation.Before && marker.kind !== AdviceRelation.After && marker.kind !== AdviceRelation.Then ||
       left.sourceEnd > range.start || range.end > right.sourceStart ||
       left.lastActionRange.end > range.start || range.end > right.firstActionRange.start)
-    throw new TypeError("Declared procedure sequence requires its ordered disjoint Before/After boundary");
+    throw new TypeError("Declared procedure sequence requires its ordered disjoint temporal boundary");
   const method = joinDisjointProcedureMethodSources(left.method, right.method);
   if (left.method && right.method && !method) return undefined;
   const edge = selectedInstructionBoundaryRelation(marker, left.lastAction, right.firstAction);

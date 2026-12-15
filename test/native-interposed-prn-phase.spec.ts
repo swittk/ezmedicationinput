@@ -13,7 +13,7 @@ it("retains each phase's interposed PRN, exact clock, and course", () => {
 });
 
 it("keeps independent measured phases and both shared-nominal meal alternatives", () => {
-  const source = "Take 1 tablet once daily as needed at 08:00 and 30 minutes before or 1 hour after dinner for 1 day, then " +
+  const source = "Take 1 tablet twice daily as needed at 08:00 and 30 minutes before or 1 hour after dinner for 1 day, then " +
     "take 2 tablets twice daily as needed at 09:00 and 45 minutes before or 2 hours after dinner for 2 days";
   const parsed = parseSig(source);
   expect(parsed.meta.leftoverText).toBeUndefined();
@@ -32,7 +32,7 @@ it("keeps independent measured phases and both shared-nominal meal alternatives"
       for (const member of members) {
         expect(member.asNeeded).toBe(true);
         expect(member.amounts?.[0].quantity?.value).toBe(i + 1);
-        expect(member.schedule?.recurrence?.frequency).toBe(i + 1);
+        expect(member.schedule?.recurrence?.frequency).toBe(2);
         expect(member.schedule?.recurrence?.sharedCount?.groupId).toBe(shared?.groupId);
       }
       const text = formatSig(form, "short", { locale: "en", realizationMode: "normalized" });

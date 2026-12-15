@@ -1316,20 +1316,64 @@ function scalarPreparationRecipient(synsem: HpsgSynsem): AdviceFrame | undefined
   return actions[1];
 }
 
+/** A measured, registered Activity supplies a Time argument, not an
+ * independently executed Action. Its lexical instruction reading keeps
+ * the actual two selected arguments until a recipient binds the Event. */
+export function scalarActivityTime(synsem: HpsgSynsem): HpsgEventSelection | undefined {
+  const events = synsem.cont.eventSelections;
+  if (events?.length !== 1 || synsem.head.schedule?.activityTiming?.length !== 1) return;
+  const event = events[0], timing = event.timing, daughter = event.daughters[0];
+  if (!timing || timing.schedule.activityTiming?.length !== 1 || event.kind !== "complement" ||
+      event.condition || event.initialActivity || event.daughters.length !== 1 ||
+      daughter.nominal.kind !== "activity" || daughter.nominal.action || daughter.nominal.actionSynsem ||
+      !daughter.quantity || (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After) ||
+      timing.arguments.length !== 2) return;
+  let activity = false, duration = false;
+  for (const argument of timing.arguments) {
+    if (argument.role === AdviceArgumentRole.Activity) activity = true;
+    else if (argument.role === AdviceArgumentRole.Duration) duration = true;
+    else return;
+  }
+  if (activity && duration) return event;
+}
+
+/** The selected Event can also carry a single authored, non-executable
+ * Time. The frame is a rendering witness of that very Event, not a second
+ * selected Action. Its text never becomes a scheduled trigger here. */
+export function scalarAuthoredEventTime(synsem: HpsgSynsem): HpsgEventSelection | undefined {
+  const events = synsem.cont.eventSelections;
+  if (events?.length !== 1) return;
+  const event = events[0], instruction = event.instruction;
+  if (event.kind !== "complement" || event.representation !== "instruction" || event.timing ||
+      event.condition || event.initialActivity || event.daughters.length !== 1 ||
+      event.arguments?.length !== 1 || instruction?.frames?.length !== 1 ||
+      instruction.coding || instruction.attachment !== "administration") return;
+  const daughter = event.daughters[0], arg = event.arguments[0], frame = instruction.frames[0];
+  if (daughter.nominal.action || daughter.nominal.actionSynsem || frame.force !== AdviceForce.Instruction ||
+      frame.args.length !== 1 || frame.args[0] !== arg || arg.role !== AdviceArgumentRole.Time ||
+      !arg.authoredPhrase || arg.span?.start !== event.source.start || arg.span.end !== event.source.end ||
+      frame.span.start !== event.source.start || frame.span.end !== event.source.end) return;
+  return event;
+}
+
 /** A completed schedule Event has no hidden Action constructor. Retain its
  * actual Event/source record in D; only the selected administration may own it. */
 function scalarScheduleEvents(synsem: HpsgSynsem, owner: AdviceFrame | undefined): boolean {
   const events = synsem.cont.eventSelections, syntax = synsem.cont.eventSyntax;
   if (!events?.length) return !syntax;
-  if (!synsem.head.schedule || syntax && syntax.kind !== "phrase") return false;
+  const authored = scalarAuthoredEventTime(synsem);
+  if (!synsem.head.schedule && !authored || syntax && syntax.kind !== "phrase") return false;
   let selectedSyntax = !syntax;
+  const activity = scalarActivityTime(synsem);
   for (const event of events) {
-    if (event.representation !== "schedule" || !event.timing || event.condition ||
-        event.owner && (!owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(owner))) return false;
-    for (const daughter of event.daughters)
-      if (daughter.nominal.kind !== "event" || daughter.nominal.action || daughter.nominal.actionSynsem) return false;
-    for (const argument of event.timing.arguments ?? [])
-      if (argument.role !== AdviceArgumentRole.Time) return false;
+    if (event.owner && (!owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(owner))) return false;
+    if (event !== activity && event !== authored) {
+      if (event.representation !== "schedule" || !event.timing || event.condition) return false;
+      for (const daughter of event.daughters)
+        if (daughter.nominal.kind !== "event" || daughter.nominal.action || daughter.nominal.actionSynsem) return false;
+      for (const argument of event.timing.arguments ?? [])
+        if (argument.role !== AdviceArgumentRole.Time) return false;
+    }
     if (syntax?.kind === "phrase" && syntax.selection === event) selectedSyntax = true;
   }
   return selectedSyntax;
@@ -1355,16 +1399,19 @@ function scalarSourceOwned(sign: HpsgSign): number | undefined {
 
 function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
+  const activity = scalarActivityTime(sign.synsem);
+  const unownedActivity = activity && !activity.owner && !activity.administration &&
+    !head.method && !head.dose && !valence.instructionActions?.length;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyProcedureFields(valence, guarded
-        ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
-        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionCoordinations", "instructions"]) ||
+        ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
+        : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions"]) ||
       !onlyProcedureFields(cont, guarded ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed"] : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
       head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" ||
-      head.schedule?.attachmentClass === "procedure" ||
+      head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
       valence.prn?.conditional ||
       sign.type === "utterance-adjunct-phrase") return;
   const guards = valence.instructionConditionAntecedents;
@@ -1386,6 +1433,23 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
         valence.instructionCoordinations?.length) return;
     action = actions[0];
   } else if (directives?.length || valence.instructionCoordinations?.length) return;
+  // The installed lexical reader retains the positive owner's latent target.
+  // A completed target needs no source completion and cannot select a clinical
+  // withholding operation without negating this same administration Action.
+  for (const hold of valence.instructionWithholding ?? []) {
+    if (prepared || !action || action.predicate.semanticClass !== "administration" ||
+        action.force === AdviceForce.Warning || action.force === AdviceForce.Caution ||
+        !hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
+    if (!hold.targetComplete) {
+      // The positive Method's actual Site is still ahead of this source.
+      // Its negation target remains latent until another rule selects it.
+      const target = hold.targetSource, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+      if (head.dose || !method || !target?.length ||
+          target[0].start !== action.span.start || target[target.length - 1].end !== action.span.end ||
+          action.span.end <= end || !action.args.some(argument => argument.role === AdviceArgumentRole.Site &&
+            argument.span && end <= argument.span.start && argument.span.end === action.span.end)) return;
+    }
+  }
   if (binding && (!action || binding.preparation && !prepared ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
   for (const value of valence.instructionAmounts ?? []) {
@@ -1404,7 +1468,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
   // Clock/meal refinement can retain an authored row without adding an
   // Action. Such rows contribute rank while the existing head/owner proof
   // still excludes any row carrying another selected recipient.
-  for (const instruction of valence.instructions ?? []) if (instruction.frames?.length) return;
+  const authoredTime = scalarAuthoredEventTime(sign.synsem);
+  for (const instruction of valence.instructions ?? [])
+    if (instruction.frames?.length && instruction !== authoredTime?.instruction) return;
   const scopeOwner = !action || action.force !== AdviceForce.Warning && action.force !== AdviceForce.Caution;
   if (guarded) {
     const occurrences = actions?.length ? selectedActionOccurrences(actions) : undefined;
@@ -1425,7 +1491,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
       if (value.selectedScope === "procedure" || value.owner &&
           (!action || selectedActionOrigin(value.owner) !== selectedActionOrigin(action))) return;
   }
-  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && sign.type !== "connector-sign") return;
+  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && !authoredTime && sign.type !== "connector-sign") return;
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
@@ -1677,9 +1743,13 @@ function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputCo
 function sequenceRoles(value: ProcedureSequenceInputConstraint | undefined): { left: number; right: number } {
   if (!value) return { left: 0, right: 0 };
   if (value.kind === "procedure-sequence-marker") return { left: 256, right: 256 };
-  if (value.markerSide === "leading") return { left: 0, right: 512 };
-  if (value.markerSide === "trailing") return { left: 512, right: 0 };
-  return { left: 256 | 512, right: 256 | 512 };
+  const serialLink = value.serial && value.marker?.relation === AdviceRelation.Then;
+  // The normal-form proof is also a posting constraint, so omitted
+  // associations do not reach the expensive producing equation.
+  if (value.markerSide === "leading") return { left: 0, right: serialLink && value.members > 1 ? 2048 : 512 };
+  if (value.markerSide === "trailing") return { left: serialLink ? 1024 : 512, right: 0 };
+  return { left: 256 | 512 | (value.serial ? 0 : 2048),
+    right: 256 | 512 | (!value.serial || value.members === 1 ? 1024 : 0) };
 }
 
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
@@ -1981,7 +2051,7 @@ function completeProcedureOccurrence(sign: HpsgSign): boolean {
  * original duration Action/Event producer and the argumentless sequence
  * leaf share these source and closure predicates, but keep distinct argument
  * obligations and producing roles. No row, Event or semantic head is supplied. */
-export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: "duration" | "empty"):
+export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: "duration" | "empty" | "closed-arguments"):
   Pick<ProcedureActionConstraint, "features" | "owned" | "technique"> | undefined {
   const { valence: v, cont: c } = sign.synsem;
   if (sign.type !== "instruction-sign" || !completeProcedureOccurrence(sign) ||
@@ -1992,23 +2062,35 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
   const low = sign.tokens[0].sourceStart, high = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const origin = selectedActionOrigin(action);
   if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
-      action.predicate.semanticClass === "cleanse" || action.predicate.semanticClass === "repeat" ||
-      (argumentShape === "duration" ? !action.args.length : action.args.length !== 0) ||
+      argumentShape !== "closed-arguments" && action.predicate.semanticClass === "cleanse" ||
+      action.predicate.semanticClass === "repeat" ||
+      (argumentShape === "duration" && !action.args.length || argumentShape === "empty" && action.args.length !== 0) ||
       intrinsicActionDirective(action)?.terminalMethodManner ||
       action.span.start !== low || action.span.end !== high || low >= high ||
       origin.span.start < low || origin.span.end > high ||
       directive.frame !== action || !onlyProcedureFields(directive, ["frame", "head"]) ||
       directive.head.start !== low || directive.head.end <= low || directive.head.end > high ||
       hasOpenInstructionDirective(sign.synsem) || hasDirectiveGovernor(v.instructionActions)) return;
-  for (const argument of action.args)
-    if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || !argument.span ||
-        argument.span.start < low || argument.span.end > high || argument.span.start >= argument.span.end) return;
+  for (const argument of action.args) {
+    if (!argument.span || argument.span.start < low || argument.span.end > high ||
+        argument.span.start >= argument.span.end) return;
+    if (argumentShape === "closed-arguments") {
+      // Read local measured and nominal complements, not a reference
+      // whose actual antecedent may lie in the other sequence member.
+      if (argument.role !== AdviceArgumentRole.Container && argument.role !== AdviceArgumentRole.Site &&
+          argument.role !== AdviceArgumentRole.Material && argument.role !== AdviceArgumentRole.Substance &&
+          (argument.role !== AdviceArgumentRole.Duration || !argument.quantity)) return;
+    } else if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity) return;
+  }
   const closure = selectedDirectiveClosure(sign);
   if (!closure.closed || closure.heads.length !== 1) return;
   const technique = independentActionTechnique(sign.synsem);
   if (!technique) return;
   const owned = sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
-  if (owned !== sourceLength([action.span], sign.tokens)) return;
+  // Bound lexical complements can be real owned arguments without counting
+  // toward clinical source rank (for example a preparation vessel). Keep
+  // their exact original score rather than treating the Action hull as rank.
+  if (argumentShape !== "closed-arguments" && owned !== sourceLength([action.span], sign.tokens)) return;
   return { features: 2, owned, technique };
 }
 

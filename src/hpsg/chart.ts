@@ -184,6 +184,11 @@ interface ObservedGoal<TContext> {
 }
 
 export interface HpsgLexicalClosure<TContext> {
+  /** A finite lexical dependency cover can constrain native full-root
+   * demand without changing the grammar, its production or its agenda. */
+  nativeDependencyCut?(context: TContext, grammar: HpsgGrammar<TContext>,
+    starts: readonly (readonly LiveDaughter[] | undefined)[]): ForestSpanAdmission | undefined;
+
   /** Publish prospective lexical obligations before any rule observes
    * its daughters. The actual winner still belongs to the live chart. */
   prepare?(context: TContext, lexicalEnd: number,
@@ -2313,7 +2318,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   retain?: (winner: HpsgSign | undefined, extend: (nativeOnly?: boolean) => boolean,
     through: () => number, replaceBlocked?: DeferredLeaves["replaceBlocked"]) => void,
   currentPair?: ConstraintPairAdmission<TContext>,
-  receiver?: (forest: ReturnType<typeof constraintForest<TContext>>) => void
+  receiver?: (forest: ReturnType<typeof constraintForest<TContext>>) => void,
+  dependencyCut?: ForestSpanAdmission
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   let visited: HpsgSign[] = [];
@@ -2445,7 +2451,11 @@ function selectStagedBest<TContext extends HpsgChartContext>(
       return first && last >= first ? last - first + 1 : undefined;
     } };
   }
-  const currentAdmits = sections?.admitsStaged ?? signedScope;
+  const originalGate = sections?.admitsStaged ?? signedScope;
+  const currentAdmits = !dependencyCut ? originalGate : originalGate
+    ? Object.assign((start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]) =>
+      dependencyCut(start, end, observe) && originalGate(start, end, observe), { sealed: dependencyCut.sealed })
+    : dependencyCut;
   currentPair?.bindSpan?.(currentAdmits);
   let forest = deductions?.graph;
   if (forest) {
@@ -4286,6 +4296,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   if (!retainOrdinaryDaughters && lexicalDomains?.provisional)
     for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   lexicalClosure?.prepare?.(context, agenda.length, start => byStart[start]);
+  const dependencyCut = options.bestOnly && !grammar.observedFeatureStructure
+    ? lexicalClosure?.nativeDependencyCut?.(context, grammar, byStart) : undefined;
+
   let forestRelations: ForestDaughterRelations<TContext> | undefined;
   if (!postings) {
     // A native family can classify only completed local daughters.
@@ -5251,43 +5264,52 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           sections?.provisional?.discard();
           validating = false;
         }
-        publishAdmission("domains", domains, domains = undefined);
+        // Resolve this agenda cut before notifying its Work. Clearing the
+        // current domain and then picking it again is not a source change.
+        let nextDomain: typeof domains, nextPaths = paths;
         if (observerScope) {
-          publishAdmission("domains", domains, domains = observerScope);
-          publishAdmission("paths", paths, paths = staged);
+          nextDomain = observerScope;
+          nextPaths = staged;
         } else if (sections?.broaden && !broadened && winner && !external && sections.broaden(winner)) {
           broadened = true;
-          publishAdmission("domains", domains, domains = sections);
-          publishAdmission("paths", paths, paths = staged);
+          nextDomain = sections;
+          nextPaths = staged;
         } else if (sections?.completeProduct && !external && !releasedProduct) {
           releasedProduct = true;
-          publishAdmission("domains", domains, domains = sections);
-          publishAdmission("paths", paths, paths = staged);
+          nextDomain = sections;
+          nextPaths = staged;
         }
         if (ranked && sections === ranked) {
           ranked = undefined;
-          publishAdmission("domains", domains, domains = originalDomains);
-          publishAdmission("paths", paths, paths = staged);
-        } else if (!domains && incident && ranked && sections?.deferRank &&
+          nextDomain = originalDomains;
+          nextPaths = staged;
+        } else if (!nextDomain && incident && ranked && sections?.deferRank &&
             !external && (!winner || !closedRoot(winner, end))) {
           // No complete root was selected. A fragment cannot witness a
           // preference for either independent requirement. Resume the
           // outer recipient competition with the original full alternatives.
-          publishAdmission("domains", domains, domains = ranked);
+          nextDomain = ranked;
           incident = undefined;
-        } else if (!domains && incident) {
+        } else if (!nextDomain && incident) {
           // A failure to establish local ownership says nothing about the
           // enclosing production. Retain its original argument competition.
           if (external || !winner || !incident.owns(winner)) {
-            publishAdmission("domains", domains, domains = lexicalDomains);
-            publishAdmission("paths", paths, paths = staged);
-          } else publishAdmission("domains", domains, domains = incident);
+            nextDomain = lexicalDomains;
+            nextPaths = staged;
+          } else nextDomain = incident;
           incident = undefined;
         }
-        if (!domains && ranked) publishAdmission("domains", domains, domains = ranked);
+        if (!nextDomain && ranked) nextDomain = ranked;
         // Keep the active incidence proof while resolving one missing
         // span. The parent is reconsidered only after its daughters settle.
-        domains ?? publishAdmission("domains", domains, domains = sections);
+        nextDomain ??= sections;
+        // Publication is one settled transition. Observers querying either
+        // slot during delivery now see the same cut.
+        const previousDomain = domains, previousPaths = paths;
+        domains = nextDomain;
+        paths = nextPaths;
+        publishAdmission("domains", previousDomain, domains);
+        publishAdmission("paths", previousPaths, paths);
         if (domains === sections) {
           // Deduction can fail locally. There is no new rank evidence
           // until at least one mother enters the chart.
@@ -5547,7 +5569,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       incremental && roots ? (best, extend, through, replaceBlocked) => {
         closed = { sections, best, ranked: roots.length, cut: !!deferred, extend, through, replaceBlocked,
           observedOwner: !!lexicalClosure?.compareOwnedRoots, fixed, domain, neutral: admitted(0) };
-      } : undefined, currentPair, receiver);
+      } : undefined, currentPair, receiver, dependencyCut);
   }
   } finally {
     closeObservations?.();

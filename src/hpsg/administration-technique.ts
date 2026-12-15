@@ -457,6 +457,13 @@ export function procedureSequenceLeafTechnique(
   return procedureTechniqueState(leaf.first, leaf.last);
 }
 
+/** An inert leaf can neither start nor finish a crossing technique.
+ * A serial chain of these observations has no technique-path ambiguity. */
+export function inertProcedureSequenceTechnique(technique: ProcedureSequenceTechnique): boolean {
+  const inert = (kind: TechniqueBoundary) => kind === "blocked" || kind === "other";
+  return !technique.path && inert(technique.first) && inert(technique.last);
+}
+
 const procedureTechniquePoints: TechniquePathSelectors<ProcedureTechniquePoint> = {
   kind: value => value.kind,
   same: (left, right) => left.position === right.position,
@@ -474,7 +481,7 @@ function shiftedProcedureTechnique(path: TechniquePath<ProcedureTechniquePoint> 
     ...(path.continuation ? { continuation: shift(path.continuation) } : {}) };
 }
 
-/** The explicit Before/After part of composeAdministrationTechnique. All
+/** The explicit ordered-boundary part of composeAdministrationTechnique. All
  * inherited relations have both endpoints in one original daughter; exactly
  * the new edge crosses. Method is absent/procedure, Dose and scopes absent,
  * and selected Actions stay unchanged under this producing declaration.
@@ -485,7 +492,7 @@ function shiftedProcedureTechnique(path: TechniquePath<ProcedureTechniquePoint> 
 export function composeProcedureSequenceTechnique(
   left: ProcedureSequenceTechnique, right: ProcedureSequenceTechnique,
   leftMembers: number, rightMembers: number,
-  relation: AdviceRelation.Before | AdviceRelation.After
+  relation: AdviceRelation.Before | AdviceRelation.After | AdviceRelation.Then
 ): ProcedureSequenceTechnique {
   if (leftMembers < 1 || rightMembers < 1)
     throw new TypeError("A declared procedure technique requires nonempty Action sources");
@@ -515,7 +522,7 @@ export function composeProcedureSequenceTechnique(
 export function composeProcedureSequenceTechniquePayload(
   left: ProcedureSequenceTechnique, right: ProcedureSequenceTechnique,
   leftLast: AdviceFrame, rightFirst: AdviceFrame,
-  relation: AdviceRelation.Before | AdviceRelation.After,
+  relation: AdviceRelation.Before | AdviceRelation.After | AdviceRelation.Then,
   leftPath?: HpsgAdministrationTechnique, rightPath?: HpsgAdministrationTechnique
 ): HpsgAdministrationTechnique | undefined {
   if (left.path?.kind !== leftPath?.kind || right.path?.kind !== rightPath?.kind)

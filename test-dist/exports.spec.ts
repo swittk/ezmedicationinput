@@ -45,7 +45,12 @@ function runNode(args: string[], code: string): {
   originalInstruction?: string;
   longText: string;
 } {
-  const output = execFileSync(process.execPath, [...args, "-e", code], {
+  // A thrown error in a one-line bundle can print the entire bundled
+  // source and hide its real diagnostic behind the subprocess buffer limit.
+  const guarded = "try {\n" + code + "\n} catch (error) {\n" +
+    "console.error(error instanceof Error ? error.name + ': ' + error.message : String(error));\n" +
+    "process.exitCode = 1;\n}";
+  const output = execFileSync(process.execPath, [...args, "-e", guarded], {
     cwd: ROOT_DIR,
     encoding: "utf8"
   }).trim();

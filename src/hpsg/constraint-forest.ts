@@ -76,6 +76,13 @@ export interface ConstraintWorkObservation {
  * belongs to this live request, never to the pure deduction table. */
 export type ForestSpanAdmission = ((start: number, end: number,
   observe?: HpsgMotherAcceptance["observeLive"]) => boolean) & {
+  /** A sealed lexical cover can prove a permanent absence, independently
+   * of any live source publication. A false result never enters deferral. */
+  readonly sealed?: {
+    admits(start: number, end: number): boolean;
+    end(start: number): number;
+    splits?(start: number, end: number): readonly number[] | undefined;
+  };
   /** The original source may prove all spans open through its actual gate. */
   unrestricted?(): boolean;
 };
@@ -2195,6 +2202,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   // A single original posting cursor is shared by every request reaching
   // this native endpoint in the same direction.
   const boundaryStarts: ConstraintNode[][] = [], boundaryEnds: ConstraintNode[][] = [];
+  const exactBoundary = admits?.sealed?.splits ? new Map<number, GoalInput[]>() : undefined;
+
   const boundaryStates = [new Map<number, BoundaryState>(), new Map<number, BoundaryState>()];
   const pendingBoundaryScans = new Set<BoundaryState>();
   const pendingBoundaryRequests = new Set<BoundaryState>();
@@ -2221,6 +2230,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     queued: boolean;
     readonly children: Map<GraphGoal, number>;
     readonly pending: GoalInput[];
+    leftSplits?: number[];
+    rightSplits?: number[];
   }
   type GraphGoals = Set<number> & {
     readonly known: Set<number>;
@@ -2537,13 +2548,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       graphSeeds[family].grant(start, end, local);
     }
     function request(family: number, start: number, end: number, local = partial): void {
-      if (start >= end) return;
+      if (start >= end || admits?.sealed?.admits(start, end) === false) return;
       const row = goals(family, local), span = start * stride + end;
       if (row.known.has(span)) return;
       row.known.add(span);
       activate(record(family, start, end, local, false));
     }
     function anchored(family: number, start: number, end: number, local: boolean, backwards = false): GraphGoal {
+      if (!backwards && admits?.sealed) end = Math.min(end, admits.sealed.end(start));
       const row = goals(family, local), axis = backwards ? row.suffixes : row.prefixes;
       const key = backwards ? end : start;
       let goal = axis.get(key);
@@ -2665,8 +2677,44 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           stats.graphGoalDependencyVisits++;
           if (goal.backwards) {
             if (start + trim < child.start) { child.start = start + trim; queue(child); }
-          } else if (end - trim > child.end) { child.end = end - trim; queue(child); }
+          } else {
+            const edge = admits?.sealed ? Math.min(end - trim, admits.sealed.end(child.start)) : end - trim;
+            if (edge > child.end) { child.end = edge; queue(child); }
+          }
         }
+      }
+      const splits = !goal.open && admits?.sealed?.splits?.(start, end);
+      if (splits && exactBoundary) {
+        // The declaration closes every other dependency for this root.
+        // Observe its actual incident source rows with per-port cursors,
+        // not every other prefix ending anywhere in the input.
+        const read = (left: boolean, through: number[]) => {
+          const arrivals: GoalInput[] = [];
+          for (let i = 0; i < splits.length; i++) {
+            const split = splits[i];
+            const key = left ? start * stride + split : split * stride + end;
+            const values = exactBoundary.get(key);
+            if (!values) continue;
+            let at = through[i] ?? 0;
+            for (; at < values.length; at++) arrivals.push(values[at]);
+            through[i] = at;
+          }
+          arrivals.sort((a, b) => a.at - b.at);
+          for (const input of arrivals) {
+            stats.graphGoalInputVisits++;
+            if (left) { extend(goal, input); continue; }
+            const right = roles(family, input.node)?.right;
+            if (!right) continue;
+            for (let source = 0; source < masks.length; source++) {
+              stats.graphGoalRoleProbes++;
+              if (masks[source] === undefined || masks[source]!.left & right)
+                request(source, start, input.node.start, local);
+            }
+          }
+        };
+        if (goal.readRight) read(false, goal.rightSplits ??= []);
+        if (goal.readLeft) read(true, goal.leftSplits ??= []);
+        continue;
       }
       if (!goal.open && goal.readRight) {
         const values = boundaryEnds[end] ?? [];
@@ -4734,6 +4782,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const completeStaticPairs = new WeakMap<ConstraintNode, WeakSet<ConstraintNode>>();
     const fragmentStaticPairs = new WeakMap<ConstraintNode, WeakSet<ConstraintNode>>();
     const pair = (left: ConstraintNode, right: ConstraintNode, partial = false) => {
+      if (admits?.sealed?.admits(left.start, right.end) === false) return;
+      const splits = admits?.sealed?.splits?.(left.start, right.end);
+      if (splits && splits.indexOf(left.end) < 0) return;
       if (permitsScope && !permitsScope(left.start, right.end)) {
         deferReceiptPair(left, right, partial);
         return;
@@ -7280,6 +7331,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const node = carrierNodes[boundaryThrough];
       (boundaryStarts[node.start] ??= []).push(node);
       (boundaryEnds[node.end] ??= []).push(node);
+      if (exactBoundary) {
+        const key = node.start * (limit + 1) + node.end;
+        let row = exactBoundary.get(key);
+        if (!row) exactBoundary.set(key, row = []);
+        row.push({ node, at: boundaryThrough, far: node.end });
+      }
       arrivals.push(node);
       if (!isNativeNode(node)) continue;
       if (fragmentsOpen) {
