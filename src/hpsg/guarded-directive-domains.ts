@@ -1488,6 +1488,24 @@ export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseCo
   return object.span;
 }
 
+/** A measured Action may still owe its original anatomical recipient.
+ * Certify the pending Amount/Site order without filling either slot. */
+function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean): boolean {
+  let amount: TextRange | undefined, site: TextRange | undefined;
+  for (const argument of action.args) {
+    const span = argument.span;
+    if (!span || span.end <= end) continue;
+    if (span.start < end || span.end > action.span.end) return false;
+    if (argument.role === AdviceArgumentRole.Amount) {
+      if (bound || amount || !expectsAmount || !argument.quantity) return false;
+      amount = span;
+    } else if (argument.role === AdviceArgumentRole.Site && !site) {
+      site = span;
+    } else return false;
+  }
+  return !!site && site.end === action.span.end && (bound || !!amount && amount.end <= site.start);
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const clinical = guarded && !!head.dose && !!cont.clinicalAdjunct?.condition &&
@@ -1556,6 +1574,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
           !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length),
           !!head.schedule?.duration)) continue;
+      if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding, !!hold.target.dose)) continue;
       let pending: AdviceFrame["args"][number] | undefined;
       for (const argument of action.args) {
         const span = argument.span;
