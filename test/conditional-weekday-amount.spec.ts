@@ -113,3 +113,28 @@ it("leaves a non-pair or a disjoint hold unresolved and propagates clinician err
     for (const read of reads(dosage, options)) expect(read).toThrow(failure);
   }
 });
+
+it.each([
+  "Take 2 tablets at bedtime Tuesdays and Fridays",
+  "รับประทาน 2 เม็ด ก่อนนอน วันอังคารและวันศุกร์"
+])("keeps the measured bedtime dose before a weekday list in %s", source => {
+  expect(parseSig(source).meta.leftoverText).toBeFalsy();
+  for (const dosage of views(source)) {
+    expect(times(dosage, week)).toEqual(["05T22:00", "08T22:00"]);
+    expect(calculateTotalUnits({ dosage, ...week }).totalUnits).toBe(4);
+  }
+});
+
+it("limits the conditional mismatch to the second day of an unmarked weekday list", () => {
+  const source = "รับประทาน 2 เม็ด ก่อนนอน วันอังคารและวันศุกร์ งดยา 3 เม็ด วันศุกร์ถ้าเวียนศีรษะ";
+  expect(parseSig(source).meta.leftoverText).toBeFalsy();
+  for (const dosage of views(source)) {
+    refuses(dosage, week);
+    const consulted: string[] = [];
+    const allowed = { ...week, evaluateCondition: (_: unknown, at: string) => { consulted.push(at); return true; } };
+    expect(times(dosage, allowed)).toEqual(["05T22:00", "08T22:00"]);
+    expect(calculateTotalUnits({ dosage, ...allowed }).totalUnits).toBe(4);
+    expect(consulted.length).toBeGreaterThan(0);
+    expect(consulted.every(at => new Date(at).getUTCDay() === 5)).toBe(true);
+  }
+});

@@ -19208,6 +19208,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 interface NativeUtteranceConstraints {
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
+  conditionedCalendar?: true;
   administration: boolean; juxtaposition: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
   adjunct: boolean; terminal: boolean; terminalBody: boolean;
@@ -21974,7 +21975,7 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
-        adjunct: true, terminal: false, acceptsMarker: open ? 2 : 0, localAlternateDirective: open || undefined,
+        conditionedCalendar: open ? undefined : true, adjunct: true, terminal: false, acceptsMarker: open ? 2 : 0, localAlternateDirective: open || undefined,
         frontedPendingRight: slots },
       nativeRoles: { left: UtteranceRole.BeforePhrase | slots | UtteranceRole.Terminal |
           (open ? UtteranceRole.Pending | UtteranceRole.Warning : UtteranceRole.BeforeConjunction),
@@ -23427,6 +23428,17 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  // A bound administration followed by a local directive still owns
+  // its calendar. The following guard can close on the directive first.
+  if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
+      left.receiving.lastDayStart !== undefined && !left.receiving.requiredSite) {
+    if (right.stage === "terminal-directive-observation" && right.directiveAlternative === "local")
+      return terminalDirectiveBound(left.source.features + right.featureBound, undefined, undefined, "bound");
+    if (right.stage === "scalar-source" && right.source.calendarHold === "conditioned")
+      return terminalDirectiveBound(left.source.features + right.source.features, undefined, undefined,
+        undefined, undefined, true);
+  }
   if (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
       left.hasAmountSource && retainsScalarMemberMarker(active, left.marker)) {
     if (right.stage === "instruction-text" && right.courseEndPrefix && left.outgoingCourse &&
@@ -24814,7 +24826,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
-    const adjunctInput = leftComposed && bc ? right : ac && rightComposed ? left :
+    const adjunctInput = (leftComposed || ac?.administration && bc?.conditionedCalendar) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
         markedInstructionWarning(b) && (a ? independentInstructionBody(a, b) : ac?.measuredProhibition)) &&
       (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? right :

@@ -1271,6 +1271,29 @@ function timeArgumentsFromParts(
     }
   }
   const members = argumentCoordinationMembers(parts, start, endExclusive);
+  // In an Event followed by a weekday list, the conjunction belongs
+  // to the calendar. Preserve each selected day and its own source.
+  if (members.length > 1 && singleEnd === endExclusive && members[0].end > start + 1 &&
+      (directed || relation === AdviceRelation.On)) {
+    const event = eventTimingExpressionAt(parts, start);
+    const split = event && start + event.length;
+    const days = split && split < members[0].end && weekdayNominalAt({ tokens: parts, options, limit: singleEnd }, split);
+    if (event && split && days && days.end === singleEnd && !days.alternative &&
+        days.dayOfWeek.length === members.length && (!options?.instructionConceptMap ||
+          !resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, singleEnd), options))) {
+      const point = timeArgumentFromParts(parts, start, split, input, false, options, nominalComplement, relation);
+      if (point?.role === AdviceArgumentRole.Time && point.normalized === event.timing) {
+        const result: AdviceArgument[] = [{ ...point, relation, span: rangeFor(parts, start, split, offset) }];
+        for (let i = 0; i < members.length; i++) {
+          const from = i ? members[i].start : split, end = members[i].end;
+          const day = timeArgumentFromParts(parts, from, end, input, false, options, false, AdviceRelation.On);
+          if (day?.role !== AdviceArgumentRole.Time || day.normalized !== days.dayOfWeek[i]) break;
+          result.push({ ...day, relation: AdviceRelation.On, span: rangeFor(parts, from, end, offset) });
+        }
+        if (result.length === members.length + 1) return result;
+      }
+    }
+  }
   // A calendar can qualify one complete Event. Its internal
   // conjunction then connects weekdays.
   // Keep the whole authored nominal on the lexical Time.
