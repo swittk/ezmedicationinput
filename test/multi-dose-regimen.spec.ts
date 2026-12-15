@@ -133,7 +133,7 @@ function repeat(result: ReturnType<typeof parseSig>, index: number) {
 
 describe("heterogeneous multi-dose regimens", () => {
   it("splits omitted-head English then/and continuations into independent Dosage items", () => {
-    const result = parseSig(
+    const result = parseProductionSig(
       "take 1 tab at 12:00, then 2 tabs at 16:00, and 1.5 tabs before sleep",
       { context: TABLET_CONTEXT }
     );
@@ -144,6 +144,13 @@ describe("heterogeneous multi-dose regimens", () => {
     expect(repeat(result, 0)?.timeOfDay).toEqual(["12:00:00"]);
     expect(repeat(result, 1)?.timeOfDay).toEqual(["16:00:00"]);
     expect(repeat(result, 2)?.when).toEqual(["HS"]);
+    for (const wire of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2, 1.5]);
+      expect(rows[0].schedule?.recurrence?.clocks).toEqual(["12:00:00"]);
+      expect(rows[1].schedule?.recurrence?.clocks).toEqual(["16:00:00"]);
+      expect(rows[2].schedule?.recurrence?.anchors).toEqual(["HS"]);
+    }
     expect(result.items.map((item) => item.meta.leftoverText)).toEqual([undefined, undefined, undefined]);
     expect(result.items.map((item) => item.longText)).toEqual([
       "Take 1 tablet orally at 12:00 pm.",
