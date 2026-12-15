@@ -28,6 +28,7 @@ import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteA
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { onsetArgument, cadenceTimeArgument, dependentRepeatLimit, isCadenceArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { calendarDateSchedule, treatmentRelativePeriodStartAt, coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { licensesTrailingEventOffset } from "./hpsg/event-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
@@ -6794,6 +6795,37 @@ function buildActionFrame(
     courseCompanion = tail.courseCompanion;
   }
   if (parsed.trailingCourse) pushArgument(args, parsed.trailingCourse);
+  // A registered Event and the terminal Duration it cannot select are
+  // two daughters of the positive measured administration. Protect the
+  // provider's whole nominal and retain real trailing offsets unchanged.
+  if (amount?.quantity && definitionCanRepresentPrimaryAdministration(definition) &&
+      polarity !== AdvicePolarity.Negate && !parsed.trailingCourse &&
+      !args.some(arg => arg.role === AdviceArgumentRole.Duration)) {
+    for (let i = 0; i < args.length; i++) {
+      const time = args[i];
+      if (time.role !== AdviceArgumentRole.Time || !time.span || !time.relation ||
+          !relationHasGrammarFeature(time.relation, "timeComplement") ||
+          time.span.end !== offset + parts[semanticEnd - 1]?.sourceEnd ||
+          options?.instructionConceptMap && resolveMedicationInstructionConcept(time.text, options)) continue;
+      const start = partIndexForAbsoluteSourceStart(parts, time.span.start, offset);
+      if (start === undefined) continue;
+      const registered = eventTimingExpressionAt(parts, start);
+      if (!registered) continue;
+      const split = start + registered.length;
+      if (split >= semanticEnd) continue;
+      const possible = eventOffsetQuantityAt({ tokens: parts, options, limit: semanticEnd }, split);
+      if (!possible || possible.next !== semanticEnd || licensesTrailingEventOffset(possible)) continue;
+      const nominal = durationNominalAt(parts, split, semanticEnd);
+      if (nominal?.span.end !== semanticEnd || !nominal.synsem.head.schedule?.duration) continue;
+      const selected = timeArgumentFromParts(parts, start, split, input, false, options, false, time.relation);
+      const course = durationArgumentAt(parts, split, semanticEnd, input, offset);
+      if (!selected || !course?.quantity || course.span?.end !== time.span.end) continue;
+      args[i] = { ...selected, relation: time.relation, span: rangeFor(parts, start, split, offset) };
+      pushArgument(args, { ...course, relation: AdviceRelation.For });
+      break;
+    }
+  }
+
   const coordinatedActivities = relationTimes && relationTimes.length > 1 &&
     relationTimes.every(arg => arg.role === AdviceArgumentRole.Activity && arg.relation) &&
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);

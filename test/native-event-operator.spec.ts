@@ -41,6 +41,7 @@ it("keeps both zero-offset conjunction members without creating a stat occurrenc
 it.each([
   ["Take 1 tablet morning and evening after meals for 7 days", ["PCM", "PCV"], 7],
   ["กินยา 1 เม็ด เช้าและเย็นก่อนอาหาร 3 วัน", ["ACM", "ACV"], 3],
+  ["รับประทาน 1 เม็ดก่อนอาหารเช้าและหลังอาหารเย็น 7 วัน", ["ACM", "PCV"], 7],
   ["Take 1 tablet before breakfast and after dinner for 7 days.", ["ACM", "PCV"], 7]
 ] as const)("keeps the owned Events and course on one authored Amount: %s", (source, anchors, days) => {
   const parsed = parseSig(source);

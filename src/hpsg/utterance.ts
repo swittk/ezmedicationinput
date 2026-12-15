@@ -22515,7 +22515,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   const signedEvents = (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") && !coordinationMarker.implicit &&
     !(left.coordinationMarker && right.coordinationMarker) && markerRange &&
     leftTime?.event && rightTime?.event && leftTime.event.end <= markerRange.start && markerRange.end <= rightTime.event.start &&
-    (left.eventFragment || left.bareEvent || left.immediateRange) && (right.eventFragment || right.bareEvent);
+    (left.eventFragment || left.bareEvent || left.bareTimeConstituents || left.immediateRange) &&
+    (right.eventFragment || right.bareEvent || right.bareTimeConstituents);
   // An outer link after the modified Event stays open for its peer.
   const immediateTarget = rightTime?.event ?? rightTime?.eventChoice;
   const immediateEvent = (left.qualifierOccurrence || left.position?.time === EventTiming.Immediate) &&
@@ -25428,7 +25429,7 @@ export function utteranceCurrentQuery(
   context: HpsgClauseContext
 ): HpsgCurrentDaughterQuery<UtteranceCurrent> {
   const localTimeWitnesses = new WeakMap<AdviceFrame, {
-    byStart: Map<number, number>; byEnd: Map<number, number>; course: Map<number, number>;
+    byStart: Map<number, number>; byEnd: Map<number, number>; course: Map<number, number>; courseAtEnd?: number;
   }>();
   function hasTimeArgument(read: { byStart: Map<number, number>; byEnd: Map<number, number> },
     range: TextRange): boolean {
@@ -25471,17 +25472,20 @@ export function utteranceCurrentQuery(
         } else if (arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For && arg.quantity) {
           const known = positions.course.get(start);
           positions.course.set(start, known === undefined || known === end ? end : -1);
+          if (end === frame.span.end) positions.courseAtEnd = positions.courseAtEnd === undefined ||
+            positions.courseAtEnd === start ? start : -1;
         }
       }
       localTimeWitnesses.set(frame, positions);
     }
-    // Both original times belong to the same selected Amount owner.
-    // Actual Event governors may precede the nominal or complete its tail.
-    // A following Course is still that Action's explicit Duration.
-    if (selected.dimensions & ScalarModifierDimension.Course) {
-      const course = selected.selectedCourseRange;
-      if (!course || second.end > course.start || positions.course.get(course.start) !== course.end) return false;
-    }
+    // The finite Course must also be selected by this Action, not a
+    // trailing Time offset or an unqualified series of distinct events.
+    // It may be outstanding or already present on the right operand.
+    const course = selected.selectedCourseRange;
+    if (course) {
+      if (second.end > course.start || positions.course.get(course.start) !== course.end) return false;
+    } else if (selected.dimensions & ScalarModifierDimension.Course ||
+        positions.courseAtEnd === undefined || positions.courseAtEnd < second.end) return false;
     return hasTimeArgument(positions, first) && hasTimeArgument(positions, second);
   }
   return {
