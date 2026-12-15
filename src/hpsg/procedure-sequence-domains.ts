@@ -1959,7 +1959,22 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
   for (let at = 1; at <= context.limit; at++) {
     const row = at < context.limit ? starts[at] : undefined;
     const connector = row?.length === 1 ? row[0].sign : undefined;
-    const delimiter = implicitCoordinationDelimiter(connector) ? connector : programLink(row);
+    let delimiter = implicitCoordinationDelimiter(connector) ? connector : programLink(row);
+    if (!delimiter && row && row.length > 1) {
+      // An Event-list reading of the punctuation supplies no valid Time
+      // daughter before a proved next measured preparation. Keep the
+      // original complete Then rather than an alias inside it.
+      const sequence = sole(row, sign => sign.type === "connector-sign" &&
+        sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+        !sign.synsem.cont.instructionRelationMarkers[0].implicit && !sign.synsem.cont.coordinationMarker);
+      if (sequence && preparedTransfer(context, starts, sequence.span.end) &&
+          row.every(({ sign }) => sign === sequence || sign?.type === "event-coordinator-sign" &&
+            sign.span.end < sequence.span.end && sign.synsem.cont.eventSyntax?.kind === "connector" &&
+            onlyProcedureSourceFields(sign.synsem.cont, ["eventSyntax"]) &&
+            onlyProcedureSourceFields(sign.synsem.head, []) && onlyProcedureSourceFields(sign.synsem.valence, [])))
+        delimiter = sequence;
+    }
     if (at < context.limit && !delimiter) continue;
     // A selected sequence edge may be inside the operand. Check its
     // actual owners below before using an outer program boundary.
