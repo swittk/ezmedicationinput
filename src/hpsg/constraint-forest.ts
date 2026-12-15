@@ -2156,16 +2156,29 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     extendClosed = undefined;
   }
   function bindNativeSource(next: DeferredLeaves | undefined): void {
-    const previousScope = deferredLeaves?.scope ?? deferredLeaves;
-    const nextScope = next?.scope ?? next;
-    if (previousScope !== nextScope || deferredLeaves?.exclusions !== next?.exclusions)
+    const previous = deferredLeaves;
+    // Immutable section exclusions can be introduced or retired within
+    // one chart. They are not separate live owners: publish only the
+    // original leaf incidences whose effective membership changed.
+    const priorSet: ReadonlySet<HpsgSign> | undefined = previous instanceof Set ? previous : previous?.exclusions;
+    const nextSet: ReadonlySet<HpsgSign> | undefined = next instanceof Set ? next : next?.exclusions;
+    const previousScope = previous?.scope ?? (previous instanceof Set ? undefined : previous);
+    const nextScope = next?.scope ?? (next instanceof Set ? undefined : next);
+    if (previousScope !== nextScope)
       throw new TypeError("Missing native-source-delta for a different deferred source scope");
-    // Scope names the original subscription owner; all membership changes
-    // still arrive through that owner's exact native incidence.
-    const stop = next?.onChange?.(admissionChanged), previous = stopNativeSource;
+    const stop = next?.onChange?.(admissionChanged), release = stopNativeSource;
     deferredLeaves = next;
     stopNativeSource = stop;
-    previous?.();
+    release?.();
+    if (priorSet === nextSet) return;
+    if (priorSet) for (const sign of priorSet) {
+      if (nextSet?.has(sign) || next?.has(sign)) continue;
+      admissionChanged(sign, false);
+    }
+    if (nextSet) for (const sign of nextSet) {
+      if (priorSet?.has(sign) || previous?.has(sign)) continue;
+      admissionChanged(sign, true);
+    }
   }
   function consumeNativeChanges(checked = false): void {
     if (!nativeReady || consumingNative || !pendingNative.size) return;
