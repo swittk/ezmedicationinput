@@ -21466,7 +21466,7 @@ function markedBoundModifier(body: ScalarAdministrationReceivingRead,
   const base = (preparedEnd === undefined ? undefined : { end: preparedEnd }) ??
     (!body.guarded ? body.clockRange ?? body.ownedEventRange
     : undefined) ?? closedQualifier ?? courseAlternative ??
-    (marker.coordination === "conjunction" && body.bound && body.directiveClosed ? body.doseRange : undefined);
+    (body.bound && body.directiveClosed ? body.doseRange : undefined);
   if ((!body.bound && !body.unmeasured) || !marker.sourceRange || marker.implicit ||
       (body.lastDayStart !== undefined && (marker.coordination === "conjunction" || marker.coordination === "disjunction")
         ? body.lastDayStart >= marker.sourceRange.start : !base || base.end > marker.sourceRange.start) ||
@@ -22027,6 +22027,15 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         left: right.left | UtteranceRole.TreatmentIndex }, start, end);
       return right.outgoing ? markedBoundModifier(body, right.outgoing, start) : body;
     }
+    // A repeated, overt Method keeps its own bound Amount when
+    // the left conjunction is read before its Site or schedule.
+    if (left?.kind === "coordination-marker" && right?.kind === "scalar-administration" &&
+        source.type === "head-marker-phrase" && source.scopeOwner && source.members === 1 &&
+        right.bound && right.doseRange && !right.incoming && left.marker.sourceRange &&
+        !left.marker.implicit &&
+        (left.marker.coordination === "conjunction" || left.marker.coordination === "disjunction") &&
+        left.marker.sourceRange.end <= right.doseRange.start)
+      return scalarAdministrationReceiving(context, { ...right, incoming: left.marker }, start, end);
     if (left?.kind === "scalar-administration" && right?.kind === "coordination-marker" &&
         source.type === "head-marker-phrase" &&
         source.scopeOwner && source.members === 1)
@@ -22078,6 +22087,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return link && !joined ? markedBoundModifier(body, link, start) : body;
     }
     // A selected Site fills the complement without changing the bound Dose.
+    if (left?.kind === "scalar-recipient" && left.siteRange && !left.dimensions &&
+        right?.kind === "scalar-administration" && right.bound && right.doseRange &&
+        !(left.coordinationMarker && right.incoming)) {
+      const marker = left.coordinationMarker ?? right.incoming, link = marker?.sourceRange;
+      if (marker && !marker.implicit && link && left.siteRange.end <= link.start && link.end <= right.doseRange.start)
+        return scalarAdministrationReceiving(context, { ...right, incoming: marker }, start, end);
+    }
     if (administration?.bound && recipient?.siteRange &&
         (!recipient.coordinationMarker || recipient.coordinationMarker.sourceRange &&
           recipient.siteRange.end <= recipient.coordinationMarker.sourceRange.start && left === administration) &&
@@ -22120,11 +22136,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     return;
   }
   if (source.type === "head-marker-phrase") {
-    if (right?.kind === "coordination-marker" && right.marker.coordination === "conjunction" &&
+    if (right?.kind === "coordination-marker" &&
+        (right.marker.coordination === "conjunction" || right.marker.coordination === "disjunction") &&
         !right.marker.implicit && right.marker.sourceRange && left?.kind === "scalar-administration" &&
         left.doseRange && !left.bound && !left.outgoing && left.doseRange.end <= right.marker.sourceRange.start)
       return scalarAdministrationReceiving(context, { ...left, outgoing: right.marker }, start, end);
-    if (left?.kind === "coordination-marker" && left.marker.coordination === "conjunction" &&
+    if (left?.kind === "coordination-marker" &&
+        (left.marker.coordination === "conjunction" || left.marker.coordination === "disjunction") &&
         !left.marker.implicit && left.marker.sourceRange && right?.kind === "scalar-administration" &&
         right.doseRange && !right.incoming && left.marker.sourceRange.end <= right.doseRange.start)
       return scalarAdministrationReceiving(context, { ...right, incoming: left.marker }, start, end);
@@ -22183,7 +22201,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       const last = left === recipient ? nextEvent : existingEvent;
       const ordered = first && last && first.end <= last.start;
       const linked = ordered && boundary && first.end <= boundary.start && boundary.end <= last.start;
-      if (nonLimitOverlap && !(nonLimitOverlap === ScalarModifierDimension.Time && ordered && (!marker || linked))) return;
+      const secondCadence = !marker && nonLimitOverlap === ScalarModifierDimension.Cadence &&
+        recipient.selectedCadenceRange && modifier.selectedCadenceRange &&
+        recipient.selectedCadenceRange.end <= modifier.selectedCadenceRange.start;
+      if (nonLimitOverlap && !secondCadence && !(nonLimitOverlap === ScalarModifierDimension.Time && ordered && (!marker || linked))) return;
       const eventRange = existingEvent && nextEvent ? {
         start: Math.min(existingEvent.start, nextEvent.start),
         end: Math.max(existingEvent.end, nextEvent.end)
@@ -22195,7 +22216,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return scalarRecipientReceiving({ ...recipient, timed: recipient.timed || modifier.timed, dimensions: recipient.dimensions | modifier.dimensions,
         eventRange, coordinationMarker: linked ? undefined : marker,
         clockRange: modifier.timeFrontier?.clock ?? recipient.clockRange,
-        selectedCadenceRange: modifier.selectedCadenceRange ?? recipient.selectedCadenceRange,
+        selectedCadenceRange: secondCadence ? undefined : modifier.selectedCadenceRange ?? recipient.selectedCadenceRange,
         selectedCourseRange: modifier.selectedCourseRange ?? recipient.selectedCourseRange,
         dosePeriodMaxRange: unionTextRanges(recipient.dosePeriodMaxRange, modifier.dosePeriodMaxRange),
         doseAdminMaxRange: unionTextRanges(recipient.doseAdminMaxRange, modifier.doseAdminMaxRange),
