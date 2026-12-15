@@ -1933,7 +1933,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
   // closure. Its own cadence cannot license a medication member.
   const localSafety = implicit
     ? scopedSafetyInstruction(right) ||
-        negative && (sharedProhibition(right) || independentInstructionHead(right, true))
+        negative && (sharedProhibition(right) || independentInstructionHead(right, true)) ||
+        independentWarningAdvice(right)
     : coordination && negative && sharedProhibition(right) &&
         right.synsem.valence.instructionActions?.some(frame => frame.args.some(isCadenceArgument));
   const advice = right.synsem, actions = advice.valence.instructionActions;
@@ -16716,6 +16717,25 @@ function independentInstructionHead(sign: HpsgSign, warning: boolean): boolean {
   return false;
 }
 
+function independentWarningAdvice(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const actions = valence.instructionActions, rows = valence.instructions;
+  if (actions?.length !== 1 || !rows?.length || head.dose || head.method?.headClass === "administration" ||
+      head.schedule && head.schedule.attachmentClass !== "procedure" ||
+      valence.prn || valence.instructionWithholding?.length || cont.condition || cont.guard ||
+      cont.clinicalAdjunct || cont.utterance) return false;
+  const owner = actions[0];
+  if (owner.force !== AdviceForce.Warning || owner.polarity === AdvicePolarity.Negate ||
+      !(owner.modality || owner.predicate.semanticClass === "avoidance") ||
+      owner.span.start !== sign.tokens[0].sourceStart || owner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  for (const event of cont.eventSelections ?? [])
+    if (event.owner !== owner || event.representation !== "instruction") return false;
+  for (const row of rows)
+    if (row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === owner) return true;
+  return false;
+}
+
 /** An independent directive can own a subsequent marked warning.
  * Its own guard has already selected all of its consequents. */
 function independentInstructionBody(sign: HpsgSign, adjunct?: HpsgSign): boolean {
@@ -18674,7 +18694,7 @@ function locallyOwnedIndication(adjunct: HpsgSign, members: readonly HpsgUtteran
 /** A closed independent warning owns its terminal delimiter without becoming
  * an administration. Its actual directive complements must already be local. */
 function terminalInstruction(sign: HpsgSign): boolean {
-  return negativeAdjunct(sign) && closed(sign) && selectedDirectiveClosure(sign).closed;
+  return (negativeAdjunct(sign) || independentWarningAdvice(sign)) && closed(sign) && selectedDirectiveClosure(sign).closed;
 }
 
 /** Withhold is an affirmative directive. Its selected Target and Time
@@ -22947,7 +22967,8 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   if (!cont.scopeClosed) {
     const withholding = valence.instructionWithholding;
     const warning = !withholding?.length && action.force === AdviceForce.Warning &&
-      action.polarity === AdvicePolarity.Negate && !action.modality &&
+      (action.polarity === AdvicePolarity.Negate && !action.modality ||
+        !action.polarity && (!!action.modality || action.predicate.semanticClass === "avoidance")) &&
       (!action.args.length || action.predicate.semanticClass !== "administration" &&
         action.predicate.semanticClass !== "withhold-administration" &&
         !action.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
