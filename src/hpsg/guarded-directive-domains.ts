@@ -1,3 +1,4 @@
+import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
@@ -7,7 +8,7 @@ import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenc
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
@@ -1242,6 +1243,7 @@ export function composePreparedTransferConstraint(left: PreparedTransferConstrai
 type DirectiveScope = "target" | "fronted" | "postposed";
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  readonly courseResult?: TextRange;
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
@@ -1418,14 +1420,24 @@ function scalarSourceOwned(sign: HpsgSign): number | undefined {
  * scheduled qualifiers. A fixed Course is an extent of that same Action,
  * not another target or a licence to expose its half-built record. */
 function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
-  expectsAmount: boolean, expectsTime: boolean): boolean {
+  expectsAmount: boolean, expectsTime: boolean, selectedCourse: boolean): boolean {
   let amount: AdviceFrame["args"][number]["span"];
   let course: AdviceFrame["args"][number]["span"];
-  let firstTime = Infinity, lastTime = end, authoredTime = false, statedCourseRelation = false;
+  let result: AdviceFrame["args"][number]["span"];
+  let firstTime = Infinity, lastTime = 0;
+  let authoredTime = false, explicitCourse = false;
   for (const argument of action.args) {
     const span = argument.span;
-    if (span && argument.role === AdviceArgumentRole.Time) authoredTime = true;
-    if (!span || span.end <= end) continue;
+    if (!span) continue;
+    if (argument.role === AdviceArgumentRole.Duration) {
+      if (course || argument.relation !== undefined && argument.relation !== AdviceRelation.For ||
+          span.end <= end && !selectedCourse || span.start < end && end < span.end) return false;
+      course = span;
+      explicitCourse = argument.relation === AdviceRelation.For;
+      continue;
+    }
+    if (argument.role === AdviceArgumentRole.Time) authoredTime = true;
+    if (span.end <= end) continue;
     if (span.start < end || span.end > action.span.end) return false;
     switch (argument.role) {
       case AdviceArgumentRole.Amount:
@@ -1437,17 +1449,15 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
         firstTime = Math.min(firstTime, span.start);
         lastTime = span.end;
         break;
-      case AdviceArgumentRole.Duration:
-        if (course || argument.relation !== undefined && argument.relation !== AdviceRelation.For) return false;
-        course = span;
-        statedCourseRelation = argument.relation === AdviceRelation.For;
+      case AdviceArgumentRole.Result:
+        if (result || argument.relation !== AdviceRelation.Until) return false;
+        result = span;
         break;
       default: return false;
     }
   }
-  // A bare Duration without a scheduled source is not necessarily a
-  // Course: it can bind the duration of the individual administration.
-  return !!course && (statedCourseRelation || authoredTime) && course.end === action.span.end && lastTime <= course.start &&
+  return !!course && (explicitCourse || authoredTime || selectedCourse) && (result?.end ?? course.end) === action.span.end && lastTime <= course.start &&
+    (!result || course.end <= result.start) &&
     (bound || !!amount && amount.end <= Math.min(firstTime, course.start));
 }
 
@@ -1513,7 +1523,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
       if (!method || !target?.length || target[0].start !== action.span.start ||
           target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
       if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
-          !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length))) continue;
+          !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length),
+          !!head.schedule?.duration)) continue;
       let pending: AdviceFrame["args"][number] | undefined;
       for (const argument of action.args) {
         const span = argument.span;
@@ -1581,9 +1592,36 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
   return clinical ? measuredClinicalScalar(result) : result;
 }
 
+/** A registered Until Result is a dependent of its original Action, not
+ * another Action head or Amount. The native semantic rule still verifies
+ * the shared owner, Course and disjunction against the exact daughters. */
+function courseResultConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  if (sign.type !== "instruction-sign" || evidenceAt(sign, 0)?.rule !== "hpsg.lex.action.resultComplement") return;
+  const owned = scalarSourceOwned(sign), actions = sign.synsem.valence.instructionActions;
+  if (owned === undefined || actions?.length !== 1 || !sign.tokens[1]) return;
+  const action = actions[0], start = sign.tokens[1].sourceStart;
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  let selected = false;
+  for (const arg of action.args)
+    if (arg.role === AdviceArgumentRole.Result && arg.relation === AdviceRelation.Until &&
+        arg.span?.start === start && arg.span.end === end) {
+      if (selected) return;
+      selected = true;
+    }
+  if (!selected || action.span.end !== end) return;
+  return retainCourseResult(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    sign.synsem.cont.clauseKind, 0, owned, false, sign.tokens.length, false), { start, end });
+}
+
+function retainCourseResult<T extends ScalarUnificationConstraint | GuardedScalarConstraint>(source: T,
+  range: TextRange): T {
+  const key = source.key + "|course-result:" + range.start + ":" + range.end;
+  return { ...source, courseResult: range, key, countFreeKey: key };
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   return readScalarConstraint(sign, false) ?? withholdingScopeTarget(sign) ??
-    authoredRelativeDirectiveTime(sign) ?? selectedProcedureSiteConstraint(sign);
+    authoredRelativeDirectiveTime(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
 }
 
 /** The independent Action's original Site valence carries its own selected
@@ -2098,11 +2136,15 @@ export function composeGuardedScalarConstraint(
 export function composeScalarScopeConstraint(
   left: ScalarScopeConstraint, right: ScalarScopeConstraint, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
-  if (left.kind === "scope-predicate" || right.kind === "scope-predicate")
+  if (left.kind === "scope-predicate" || right.kind === "scope-predicate") {
     return composeScopePredicateConstraint(left, right);
-  if (left.kind === "guarded-scalar" || right.kind === "guarded-scalar")
-    return composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd);
-  return composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd);
+  }
+  const result = left.kind === "guarded-scalar" || right.kind === "guarded-scalar"
+    ? composeGuardedScalarConstraint(left, right, sourceStart, sourceEnd)
+    : composeScalarUnificationConstraint(left, right, sourceStart, sourceEnd);
+  return result && right.courseResult && left.kind === "scalar-unification" &&
+    left.type === "connector-sign" && !left.members && result.type === "head-marker-phrase"
+    ? retainCourseResult(result, right.courseResult) : result;
 }
 
 /** The ordinary coordinate-actions operation reads these open facts. The

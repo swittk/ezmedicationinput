@@ -5,7 +5,7 @@ import { orderedRightOperands } from "./selected-operands";
 import { closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
-import { ArgumentEvidenceIndex, EvidenceHistory, evidenceLength } from "./evidence-history";
+import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
 import { applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, type SelectedSiteOwnerView } from "./action-binding";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -20950,6 +20950,7 @@ interface UtterancePendingScalarsCurrent {
   readonly marker: ScalarMemberMarkerCurrent;
   readonly hasAmountSource: boolean;
   readonly innerAlternative?: ConditionalLinkObservation;
+  readonly outgoingCourse?: TextRange;
 }
 
 /** The original scope owns the changed last member. This current view
@@ -21012,6 +21013,7 @@ interface ScalarModifierReceivingRead {
   readonly statedCount?: { readonly value: number; readonly range: TextRange };
   readonly selectedCourseRange?: TextRange;
   readonly followingCourseRange?: TextRange;
+  readonly selectedCourseResult?: TextRange;
   readonly initialIndicationRange?: TextRange;
   readonly constraints: NativeUtteranceConstraints;
   readonly position?: WeekdayPosition;
@@ -21038,6 +21040,7 @@ interface ScalarAdministrationReceivingRead {
   readonly boundCadence?: TextRange;
   readonly boundPrn?: TextRange;
   readonly boundCourse?: TextRange;
+  readonly boundCourseResult?: TextRange;
   readonly boundOccurrenceRange?: TextRange;
   readonly clockRange?: TextRange;
   readonly eventChoiceRange?: TextRange;
@@ -21136,6 +21139,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
+    (read.boundCourseResult ? "|course-result:" + read.boundCourseResult.start + ":" + read.boundCourseResult.end : "") +
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.eventChoiceRange?.start ?? "") + ":" + (read.eventChoiceRange?.end ?? "") + ":" + (read.activityRange?.start ?? "") + ":" + (read.activityRange?.end ?? "") + ":" +
       (read.boundOccurrenceRange?.start ?? "") + ":" + (read.boundOccurrenceRange?.end ?? "") + ":" +
@@ -21209,8 +21213,11 @@ function markedBoundModifier(body: ScalarAdministrationReceivingRead,
   marker: ScalarCoordinationReceivingRead["marker"], start: number): MarkedBoundModifierRead | undefined {
   const closedQualifier = marker.coordination === "conjunction" && body.bound && body.directiveClosed
     ? lastScalarQualifier(body) : undefined;
+  // A Course can own an outgoing opposite without exposing the
+  // guarded member's Time as a donor. C still consumes that actual link.
+  const courseAlternative = marker.coordination === "disjunction" && body.bound ? body.boundCourse : undefined;
   const base = (!body.guarded ? body.clockRange ?? body.ownedEventRange
-    : undefined) ?? closedQualifier;
+    : undefined) ?? closedQualifier ?? courseAlternative;
   if ((!body.bound && !body.unmeasured) || !marker.sourceRange || marker.implicit ||
       (body.lastDayStart !== undefined && (marker.coordination === "conjunction" || marker.coordination === "disjunction")
         ? body.lastDayStart >= marker.sourceRange.start : !base || base.end > marker.sourceRange.start) ||
@@ -21463,6 +21470,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     weekdayPositionKey(read.position)].join("|") + (read.statedCount ? "|count:" + read.statedCount.value + ":" +
       read.statedCount.range.start + ":" + read.statedCount.range.end : "") + (read.eventChoice ? "|event-choice" : "") +
     (read.productRoute ? "|product-route" : "") +
+    (read.selectedCourseResult ? "|course-result:" + read.selectedCourseResult.start + ":" + read.selectedCourseResult.end : "") +
     (read.timeFrontier ? "|open-time:" + [read.timeFrontier.clock?.start, read.timeFrontier.clock?.end,
       read.timeFrontier.eventChoice?.start, read.timeFrontier.eventChoice?.end,
       read.timeFrontier.event?.start, read.timeFrontier.event?.end, read.timeFrontier.activity?.start,
@@ -21633,11 +21641,18 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   // This tag belongs to the original scoped construction, whether its
   // selected dose has an authored Action or just an unheaded Amount.
   const predicate = left?.kind === "scope-predicate" ? left : right?.kind === "scope-predicate" ? right : undefined;
-  if (source.kind === "guarded-scalar" && source.type === "conditional-instruction-phrase" && administration && predicate) {
+  const scopedMarker = left?.kind === "marked-bound-modifier" ? left :
+    right?.kind === "marked-bound-modifier" ? right : undefined;
+  const scopeTarget = administration ?? scopedMarker?.body;
+  if (source.kind === "guarded-scalar" && source.type === "conditional-instruction-phrase" && scopeTarget && predicate) {
     // This condition guards the actual measured source. It does not add a
     // PRN licence or change which observations its cadence can inherit.
-    if (source.measuredClinicalScope)
-      return scalarAdministrationReceiving(context, { ...administration, guarded: true }, start, end);
+    if (source.measuredClinicalScope) {
+      const body = scalarAdministrationReceiving(context, { ...scopeTarget, guarded: true }, start, end);
+      // Predicate closure does not consume the body's outgoing link.
+      return scopedMarker ? markedBoundModifier(body, scopedMarker.marker, start) : body;
+    }
+    if (!administration || scopedMarker) return;
     const amount = administration.doseRange;
     const targetStart = context.tokens[left?.kind === "scalar-administration" ? start : split].sourceStart;
     const targetEnd = context.tokens[(right?.kind === "scalar-administration" ? end : split) - 1].sourceEnd;
@@ -21826,8 +21841,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
     }
   }
-  if (source.type !== "clause-sign" || left?.kind !== "scalar-modifier" ||
-      right?.kind !== "scalar-modifier") return;
+  if (left?.kind !== "scalar-modifier" || right?.kind !== "scalar-modifier" ||
+      source.type !== "clause-sign" && !(source.type === "head-adjunct-phrase" &&
+        (left.selectedCourseResult || right.selectedCourseResult))) return;
+  if (left.selectedCourseResult && right.selectedCourseResult &&
+      !equalStructuredValues(left.selectedCourseResult, right.selectedCourseResult)) return;
   const dimensions = left.dimensions | right.dimensions;
   let coordinationMarker = left.coordinationMarker ?? right.coordinationMarker;
   const markerRange = coordinationMarker?.sourceRange;
@@ -21929,6 +21947,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     selectedCadenceRange: left.selectedCadenceRange ?? right.selectedCadenceRange,
     eventCadence: left.eventCadence || right.eventCadence,
     selectedCourseRange: left.selectedCourseRange ?? right.selectedCourseRange,
+    selectedCourseResult: left.selectedCourseResult ?? right.selectedCourseResult,
     followingCourseRange: left.followingCourseRange ?? right.followingCourseRange,
     occurrenceBoundRange: left.occurrenceBoundRange ?? right.occurrenceBoundRange,
     statedCount: left.statedCount ?? right.statedCount,
@@ -22166,6 +22185,9 @@ interface UtteranceScopePredicateCurrent {
 interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly stage: "instruction-text";
   readonly featureBound: number;
+  readonly courseEnd?: TextRange;
+  readonly courseEndPrefix?: TextRange;
+  readonly courseLink?: TextRange;
 }
 interface OpenAlternativePair extends HpsgActiveConstraint {
   readonly stage: "open-alternative-pair";
@@ -22431,6 +22453,7 @@ interface UtterancePendingScalarsQuery extends HpsgActiveConstraint {
   readonly marker: ScalarMemberMarkerQuery;
   readonly hasAmountSource: boolean;
   readonly innerAlternative?: ConditionalLinkObservation;
+  readonly outgoingCourse?: TextRange;
 }
 
 interface UtteranceScopedScalarsQuery extends HpsgActiveConstraint {
@@ -22602,9 +22625,14 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const opensEventLink = event && !priorEvent && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") &&
     !marker.implicit && marker.sourceRange && event.end <= marker.sourceRange.start;
   if (clock || joinsTime || joinsEvents || opensEventLink || (event || eventChoice) && !marker) observed |= ScalarModifierDimension.Time;
-  if (cadence || event && time.eventCadence && !marker) observed |= ScalarModifierDimension.Cadence;
+  const outgoing = marker && !marker.implicit ? marker.sourceRange : undefined;
+  if (cadence || event && time.eventCadence && (!marker || outgoing && event.end <= outgoing.start))
+    observed |= ScalarModifierDimension.Cadence;
   if (prn && source.prn) observed |= ScalarModifierDimension.Prn;
-  if (course && !marker) observed |= ScalarModifierDimension.Course;
+  if (course && (!marker || marker.coordination === "disjunction" && outgoing && course.end <= outgoing.start))
+    // The selected Course lies fully before the outgoing disjunction.
+    // Keep its real range on this member; no opposite is chosen here.
+    observed |= ScalarModifierDimension.Course;
   if (time.occurrenceBoundRange && !marker) observed |= ScalarModifierDimension.OccurrenceBound;
   const day = time.position?.day ? time.position : undefined;
   const priorDay = owner.read.lastDayStart;
@@ -22618,7 +22646,9 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
       (marker.coordination === "conjunction" || marker.coordination === "disjunction") && day.lastDay < marker.sourceRange.start))
     observed |= ScalarModifierDimension.Day;
   const overlap = owner.read.dimensions & observed;
-  if (!observed || observed !== time.dimensions || overlap && !(overlap === ScalarModifierDimension.Day && joinsDays) && !(overlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents))) return;
+  if (!observed || observed !== time.dimensions || overlap && !(overlap === ScalarModifierDimension.Day && joinsDays) && !(overlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents))) {
+    return;
+  }
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||
@@ -22930,7 +22960,7 @@ function scalarLocalTime(input: UtteranceCurrent | UtteranceCurrentConstraint): 
 /** Only native ranges which have already selected their owner contribute
  * to a pending member refinement. No missing timing axis is inferred. */
 function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean {
-  if (!read.dimensions || read.route || read.procedureSchedule || read.coordinationMarker) return false;
+  if (!read.dimensions || read.route || read.procedureSchedule) return false;
   const time = read.timeFrontier?.clock ?? read.timeFrontier?.event;
   const day = read.position?.day ? read.position : undefined;
   const positionTime = read.position?.time ? read.position.lastTime : undefined;
@@ -22939,6 +22969,10 @@ function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean
   const observed = (time || positionTime !== undefined ? ScalarModifierDimension.Time : 0) |
     (day ? ScalarModifierDimension.Day : 0) |
     (cadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0);
+  const marker = read.coordinationMarker;
+  if (marker && (marker.implicit || marker.coordination !== "disjunction" || !marker.sourceRange ||
+      !course || Math.max(course.end, time?.end ?? 0, positionTime ?? 0, day?.lastDay ?? 0, cadence?.end ?? 0) > marker.sourceRange.start))
+    return false;
   return observed === read.dimensions && (!course || read.frontedCourse ||
     Math.max(time?.end ?? 0, positionTime ?? 0, day?.lastDay ?? 0, cadence?.end ?? 0) <= course.start);
 }
@@ -23243,6 +23277,44 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
   }
 }
 
+/** Read the endpoint of the original Action's selected Course. The
+ * native production still owns the disjunction and provider meaning. */
+function boundCourseResultRead(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  if (source.type !== "coordination-phrase" && source.type !== "administration-clause" ||
+      source.members !== 1 || !source.scopeOwner ||
+      source.preparationBinding || left.stage !== "scalar-source" || right.stage !== "instruction-text" ||
+      !right.courseEnd || right.courseEndPrefix) return;
+  const marked = left.receiving?.kind === "marked-bound-modifier" ? left.receiving : undefined;
+  const read = marked?.body ?? (left.receiving?.kind === "scalar-administration" ? left.receiving : undefined);
+  const link = marked?.marker.sourceRange ?? right.courseLink;
+  const result = right.courseEnd;
+  if (!read?.bound || !read.doseRange || !read.boundCourse || read.boundCourseResult ||
+      marked && (marked.marker.implicit || marked.marker.coordination !== "disjunction" || right.courseLink) ||
+      !link || read.boundCourse.end > link.start || link.end > result.start ||
+      result.end !== context.tokens[end - 1].sourceEnd || source.pendingEnd !== undefined) return;
+  // The original one-Action coordination closes Course valence, not
+  // administration choice. Carry the selected Amount by reference.
+  return scalarAdministrationReceiving(context, { ...read, boundCourseResult: result,
+    openDirectiveEnd: undefined, directiveClosed: true }, start, end);
+}
+
+function courseResultModifier(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): ScalarModifierReceivingRead | undefined {
+  if (!source.schedule || source.members || left.stage !== "scalar-source" || right.stage !== "instruction-text" ||
+      !right.courseEnd || right.courseEndPrefix || left.receiving?.kind !== "scalar-modifier") return;
+  const read = left.receiving, marker = read.coordinationMarker, course = read.selectedCourseRange;
+  if (marker && (marker.implicit || marker.coordination !== "disjunction" || right.courseLink)) return;
+  const link = marker?.sourceRange ?? right.courseLink;
+  if (!course || !link || read.selectedCourseResult || course.end > link.start || link.end > right.courseEnd.start) return;
+  // The registered stopping result supplies this Course's open endpoint.
+  // Values and provider resolutions remain on the original lexical edge.
+  return scalarModifierReceivingAt(context, { ...read, coordinationMarker: undefined,
+    selectedCourseResult: right.courseEnd }, start, end);
+}
+
 function absorbedMeasurementTail(context: HpsgClauseContext,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, split: number): boolean {
@@ -23314,6 +23386,26 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
+      left.hasAmountSource && retainsScalarMemberMarker(active, left.marker)) {
+    if (right.stage === "instruction-text" && right.courseEndPrefix && left.outgoingCourse &&
+        left.outgoingCourse.end <= right.courseEndPrefix.start)
+      // The registered Until marker is not itself the stopping result.
+      return left;
+    if (right.stage === "instruction-text" && right.courseEnd && left.outgoingCourse &&
+        left.outgoingCourse.end <= right.courseEnd.start)
+      return { ...left, outgoingCourse: undefined,
+        ...("key" in left ? { key: left.key + ":closed-course:" + right.courseEnd.end } : {}) } as P;
+    if (right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
+        right.receiving.selectedCourseRange && observesPendingScalarTiming(right.receiving)) {
+      const link = right.receiving.coordinationMarker?.sourceRange;
+      if (link && !left.outgoingCourse)
+        // Retain the actual stopping-criteria link and original member.
+        // Its later native result can close the Course but adds no Dose.
+        return { ...left, outgoingCourse: link,
+          ...("key" in left ? { key: left.key + ":outgoing-course:" + link.start + ":" + link.end } : {}) } as P;
+    }
+  }
   if (state.pending && state.members === 1 && right.stage === "terminal-directive-observation" &&
       !right.outerPending && (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
       state.pending.kind === "independent" && equalStructuredValues(state.pending, left.pending))
@@ -24018,6 +24110,26 @@ export function utteranceCurrentQuery(
       // An isolated instruction fragment has no executable Action. Keep
       // its original text on the lexical edge, never infer polarity here.
       const { head, valence, cont, nonlocal } = sign.synsem;
+      const relations = cont.instructionRelationMarkers;
+      if (sign.type === "connector-sign" && relations?.length === 1 && relations[0].kind === AdviceRelation.Until) {
+        const range = relations[0].sourceRange;
+        if (range.start === sign.tokens[0].sourceStart && range.end === sign.tokens[sign.tokens.length - 1].sourceEnd)
+          return { stage: "instruction-text", courseEndPrefix: range, key: "instruction-course-prefix:" +
+            range.start + ":" + range.end, featureBound: 0 };
+      }
+      if (sign.type === "instruction-sign") {
+        const rule = evidenceAt(sign, 0)?.rule;
+        let selectedResult = false;
+        if (rule === "hpsg.lex.action.resultComplement" && valence.instructionActions?.length === 1)
+          for (const arg of valence.instructionActions[0].args)
+            if (arg.role === AdviceArgumentRole.Result && arg.relation === AdviceRelation.Until &&
+                arg.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) { selectedResult = true; break; }
+        if (rule === "hpsg.lex.instruction.openEndedCourseCondition" || selectedResult) {
+          const courseEnd = { start: sign.tokens[0].sourceStart, end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+          return { stage: "instruction-text", courseEnd, key: "instruction-course-end:" + rule + ":" +
+            courseEnd.start + ":" + courseEnd.end, featureBound: 1 };
+        }
+      }
       if (sign.type === "instruction-sign" && valence.instructions?.length === 1 &&
           !valence.instructions[0].frames?.length && valence.instructions[0].attachment === "administration" &&
           onlyDefinedFields(head, []) && onlyDefinedFields(valence, ["instructions"]) &&
@@ -24052,9 +24164,11 @@ export function utteranceCurrentQuery(
           current.stage === "scalar-amount" ? current.receiving : undefined,
           current.stage === "scalar-members" ? current.hasIndependentLink : undefined,
           current.stage === "scalar-members" ? current.trailingAlternative : undefined);
-      if (current.stage === "pending-scalars")
-        return pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery,
-          current.hasAmountSource, current.innerAlternative);
+      if (current.stage === "pending-scalars") {
+        const value = pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery,
+          current.hasAmountSource, current.innerAlternative), link = current.outgoingCourse;
+        return link ? { ...value, outgoingCourse: link, key: value.key + ":outgoing-course:" + link.start + ":" + link.end } : value;
+      }
       if (current.stage === "independent-source")
         return independentSourceQuery(current.source, current.owner.ownerAtTail, current.memberRead.fields);
       if (current.stage === "marked-source")
@@ -24194,6 +24308,16 @@ export function utteranceCurrentQuery(
         return { ...left, source: predicate,
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
       const scalar = scalarProcedureSource(active);
+      if (scalar?.courseResult && left.stage === "alternative-marker" &&
+          right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
+        const link = left.receiving.marker.sourceRange;
+        return { ...right, courseLink: link, key: right.key + ":link:" + link.start + ":" + link.end };
+      }
+      if (scalar) {
+        const course = boundCourseResultRead(context, scalar, left, right, start, end) ??
+          courseResultModifier(context, scalar, left, right, start, end);
+        if (course) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), course);
+      }
       if (scalar?.calendarHold === "marked" && left.stage === "implicit-delimiter" && right.stage === "scalar-source")
         return scalarSourceQuery(scalar, 0);
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
@@ -24331,6 +24455,17 @@ export function utteranceCurrentQuery(
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate };
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
+      if (scalar?.courseResult && left.stage === "alternative-marker" &&
+          right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
+        const link = left.receiving.marker.sourceRange;
+        return { ...right, courseLink: link, key: right.key + ":link:" + link.start + ":" + link.end };
+      }
+      if (scalar) {
+        const course = boundCourseResultRead(context, scalar, left, right, start, end) ??
+          courseResultModifier(context, scalar, left, right, start, end);
+        if (course) return { stage: "scalar-source", source: scalar,
+          memberRead: { fields: scalarProcedureFields(scalar, 0) }, receiving: course };
+      }
       if (scalar?.calendarHold === "marked" && left.stage === "implicit-delimiter" && right.stage === "scalar-source")
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
@@ -24361,6 +24496,10 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end) {
       const query = queryInput as UtteranceCurrentConstraint;
+      if (producer === independentActions && query.stage === "instruction-text" &&
+          query.courseEnd && scalarProcedureSource(active)?.courseResult)
+        // A lexical stopping result has no independent Utterance role.
+        return undefined;
       if (producer === independentActions && query.stage === "scope-predicate" &&
           query.source.marked && query.source.key === active.key)
         return { key: "foreign-marked-predicate:" + query.source.key, members: 1, rankMode: 12,
