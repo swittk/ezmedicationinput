@@ -3471,6 +3471,7 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
   type Scalar = ScalarUnificationConstraint;
   const scalar = (t: NonNullable<Term>) => t as Scalar;
   const cells: Array<{ start: number; end: number; linkEnd: number }> = [];
+  let material: boolean | undefined;
   let start = 0;
   while (start < limit) {
     const predicates: Candidate[] = [];
@@ -3480,16 +3481,20 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
       guardEnd = candidate.end;
       predicates.push(candidate);
     }
-    if (!predicates.length) return;
-    const boundary = unique(guardEnd, t => (t as PredicateBoundaryConstraint).kind === "predicate-boundary");
-    if (!boundary) return;
+    const localMaterial = !predicates.length;
+    if (material !== undefined && localMaterial !== material) return;
+    material = localMaterial;
+    const boundary = !localMaterial
+      ? unique(guardEnd, t => (t as PredicateBoundaryConstraint).kind === "predicate-boundary") : undefined;
+    if (!localMaterial && !boundary) return;
+    const stop = boundary?.end ?? start;
     // Read the unique declared endpoint of each strictly local incidence.
     // No special lexical name or fixed number of daughters is assumed. A
     // dependent or differently partitioned reading leaves the cover open.
-    let body: Candidate | undefined = unique(boundary.end, t =>
-      scalar(t).kind === "scalar-unification" && scalar(t).members === 1);
+    let body: Candidate | undefined = unique(stop, t =>
+      scalar(t).kind === "scalar-unification" && scalar(t).members === 1 &&
+      (!localMaterial || !!scalar(t).localProcedureAnchor));
     if (!body) return;
-    const stop = boundary.end;
     while (body.end < limit) {
       const prefix: Candidate = body;
       const possible = production.daughterRoles?.(prefix.active).left;
@@ -3509,8 +3514,9 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     }
     const closed = body.active;
     const end = body.end;
-    let local = false;
-    for (const predicate of predicates) {
+    let local = localMaterial && scalar(closed).localProcedureAnchor &&
+      scalar(closed).localProcedureActivity === "bound";
+    if (boundary) for (const predicate of predicates) {
       const marked = production.compose(context, predicate.active, boundary.active, start, guardEnd, boundary.end, true);
       if (!marked) continue;
       if ((marked as ScalarScopeConstraint).kind !== "scope-predicate") return;
@@ -3522,7 +3528,10 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     if (!local) return;
     let linkEnd = end;
     if (end < limit) {
-      const link = unique(end, t => (t as PreparedConjunctionConstraint).kind === "conjunction-marker");
+      const link = unique(end, t => {
+        const kind = (t as PreparedConjunctionConstraint | ImplicitThenConstraint).kind;
+        return kind === (localMaterial ? "implicit-then-marker" : "conjunction-marker");
+      });
       if (!link || link.end <= end) return;
       linkEnd = link.end;
     }
@@ -3531,7 +3540,9 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
           sign.span.end > (i < end ? end : linkEnd) || sign.synsem.nonlocal?.scopeRequirements?.length ||
           sign.synsem.head.dose || sign.synsem.head.schedule && sign.synsem.head.schedule.attachmentClass !== "procedure" ||
           sign.synsem.valence.prn || sign.synsem.valence.instructionReferences?.length ||
-          i !== start && sign.synsem.valence.instructionCondition) return;
+          (localMaterial || i !== start) && sign.synsem.valence.instructionCondition ||
+          localMaterial && (sign.synsem.cont.coordinationMarker || sign.synsem.cont.guard ||
+            sign.synsem.cont.clinicalAdjunct || sign.synsem.cont.condition)) return;
     cells.push({ start, end, linkEnd });
     start = linkEnd;
   }
