@@ -152,6 +152,7 @@ describe("A measured prohibition beside another directive", () => {
     "Do not take 1 tablet for 8 pm use, 2 tablets daily. Do not drive."
   ])("keeps the recurrence on the original warning in %s", source => {
     const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
     const actions = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
     expect(actions).toMatchObject([
       { predicate: { lemma: "take" }, polarity: "negate" },
@@ -177,6 +178,7 @@ describe("A measured prohibition beside another directive", () => {
     "ห้ามหยอดตาข้างละ 1 หยด วันละครั้ง ห้ามขับรถ"
   ])("ties the schedule to the signed amount in %s", source => {
     const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
     const [first] = parsed.meta.canonical.clauses[0].instructionGraph!.actions;
     expect(first.polarity).toBe("negate");
     expect(first.args).toContainEqual(expect.objectContaining({ role: "time" }));
@@ -195,7 +197,9 @@ describe("A measured prohibition beside another directive", () => {
     ["Take 1 tablet daily. Do not exceed 2 tablets per day.", 7],
     ["Take 1 tablet at 8 am and 8 pm daily, hold the 8 pm dose on Monday.", 13]
   ] as const)("retains the separate positive schedule in %s", (source, total) => {
-    for (const dosage of views(parseSig(source))) {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const dosage of views(parsed)) {
       expect(calculateTotalUnits({ dosage, ...query, ...week }).totalUnits).toBe(total);
       expect(nextDueDoses(dosage, query)).toHaveLength(2);
     }
@@ -233,6 +237,7 @@ describe("A local need on a prohibited measured dose", () => {
     "Do not take 1 tablet as needed daily. Do not drive."
   ])("keeps the indication within the warning in %s", source => {
     const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.prn?.enabled).not.toBe(true);
     const [first, second] = clause.instructionGraph!.actions;

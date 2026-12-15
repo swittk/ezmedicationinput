@@ -1243,6 +1243,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
+  readonly measuredProhibition?: "bare" | "time" | "need" | "both";
   readonly relativeTime?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
   readonly siteBoundary?: ProcedureSequenceBoundary;
@@ -1634,13 +1635,19 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const actions = valence.instructionActions, directives = valence.instructionDirectives;
   const withholding = valence.instructionWithholding;
   if (actions?.length !== 1 || directives?.length !== 1 || withholding?.length !== 1 ||
-      withholding[0].requiresNegation || withholding[0].target.dose ||
+      withholding[0].requiresNegation ||
       !onlyProcedureFields(head, []) ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructionWithholding", "instructions"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const action = actions[0];
+  const dose = withholding[0].target.dose;
+  if (dose && (sign.type !== "instruction-sign" || !dose.unit || !dose.value || dose.range || dose.comparator ||
+      action.modality || action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning ||
+      selectedActionOrigin(withholding[0].frame) !== selectedActionOrigin(action) ||
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity &&
+        arg.quantity.value === dose.value && arg.quantity.unit === dose.unit))) return;
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (selectedActionOrigin(directives[0].frame) !== selectedActionOrigin(action) ||
       action.span.start !== sign.tokens[0].sourceStart || action.span.end < high) return;
@@ -1658,8 +1665,12 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   }
   const closure = selectedDirectiveClosure(sign);
   if (pendingEnd === undefined ? !closure.closed : closure.heads.length !== 1) return;
-  return scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  const target = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingEnd, "target", action.polarity === AdvicePolarity.Negate ? true : undefined);
+  if (!dose) return target;
+  if (pendingEnd !== undefined) return;
+  const key = target.key + "|measured-prohibition";
+  return { ...target, key, countFreeKey: key, measuredProhibition: "bare" };
 }
 
 /** A closed ancillary command has an original Action and Directive,
@@ -1751,6 +1762,23 @@ function composeScalarConstraintFields(
         SIGN_TRAIT_BITS["site-location"] | SIGN_TRAIT_BITS["event-adjunct"]));
     return procedureSiteScalar(scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
+  }
+  if (left.directiveScope === "target" && left.signedNegative && left.pendingEnd === undefined &&
+      left.measuredProhibition && left.measuredProhibition !== "both" && !right.members && !right.route && !right.cycle &&
+      (right.schedule && !right.prn && right.type === "schedule-sign" ||
+       right.prn && !right.schedule && right.type === "prn-sign")) {
+    const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (selected?.construction.operation !== "unify" || selected.motherType !== "clause-sign") return;
+    const timed = scalarConstraint(selected.motherType, left.traits, false, false, false, false,
+      left.clause, 1, left.owned + right.owned, left.scopeOwner, left.sourceWidth + right.sourceWidth,
+      false, undefined, undefined, "target", true);
+    // Modifiers are arguments of the signed Action. Neither contributes
+    // to an executable schedule. Retain only the open slots in the key.
+    const slot = right.prn ? "need" : "time";
+    if (left.measuredProhibition === slot) return;
+    const measuredProhibition = left.measuredProhibition === "bare" ? slot : "both";
+    const key = timed.key + "|measured-prohibition:" + measuredProhibition;
+    return { ...timed, measuredProhibition, key, countFreeKey: key };
   }
   if (left.directiveScope === "target" && left.pendingEnd === sourceEnd &&
       !right.directiveScope && !right.members && !right.route && !right.prn && !right.cycle &&
@@ -2503,17 +2531,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "scope-predicate")
         return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
-        // Only an open signed Time endpoint can consume a relative Event.
+        // An open Time selects its Event. A measured prohibition can instead
+        // bind a schedule to its own signed Action.
         // Bare guarded and measured operands never enter that join.
-        const pendingTime = state.directiveScope === "target" && state.pendingEnd !== undefined;
+        const pendingTime = state.directiveScope === "target" && (state.pendingEnd !== undefined || state.measuredProhibition);
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
         return { left: scalar | sparse.left | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: scalar | sparse.right | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
-            (!state.members && (state.relativeTime || state.schedule &&
-            state.traits & SIGN_TRAIT_BITS["event-adjunct"]) ? SignedTimeScopeRole : 0) };
+            (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
+            (state.type === "schedule-sign" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }
       if (state.kind === "conjunction-marker")
         return { left: scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft };
