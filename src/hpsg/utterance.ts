@@ -21794,6 +21794,14 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
        source.kind === "guarded-scalar" && source.measuredClinicalScope && left.guarded && left.doseRange &&
          left.doseRange.end <= context.tokens[split].sourceStart))
     return scalarAdministrationReceiving(context, left, start, end);
+  if (source.type === "head-marker-phrase" && source.members === 1 && source.scopeOwner &&
+      source.kind === "scalar-unification" && right?.kind === "empty-marker" &&
+      left?.kind === "scalar-administration" && left.bound && left.directiveClosed &&
+      left.doseRange && left.doseRange.end <= context.tokens[split].sourceStart &&
+      !left.incoming && !left.outgoing)
+    // A feature-free daughter can extend the original span, but
+    // cannot certify closing an unresolved receiving construction.
+    return scalarAdministrationReceiving(context, { ...left, directiveClosed: false }, start, end);
   if (source.kind === "guarded-scalar" && source.followUp && source.members === 1 &&
       !!(source.traits & SIGN_TRAIT_BITS.dose) && administration?.doseRange)
     // This is the original medication read beside its scoped advice,
@@ -22359,6 +22367,9 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
   if (adjunct.statedCount) licensed |= ScalarModifierDimension.StatedCount;
   if (adjunct.dosePeriodMaxRange) licensed |= ScalarModifierDimension.DosePeriodMax;
   if (adjunct.doseAdminMaxRange) licensed |= ScalarModifierDimension.DoseAdminMax;
+  // Calendar, ordinal and closed-window restrictions are fields of an
+  // already selected measured phase, not separate dose owners.
+  licensed |= adjunct.dimensions & scalarRestrictions;
   if (licensed !== adjunct.dimensions) return;
   return { ...body, occupied: body.occupied | licensed };
 }
@@ -23886,6 +23897,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
+  if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
+      !left.outerPending && !left.alternativeTail && !left.trailingAlternative &&
+      state.members === (left.memberCount ?? 2) && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-modifier" && !right.receiving.coordinationMarker &&
+      right.receiving.dimensions === ScalarModifierDimension.CalendarDate)
+    // The original continuation already kept the distinct members.
+    // A postposed actual date refines its selected member without
+    // becoming another Amount or supplying another clock.
+    return left;
   if (!state.pending && state.members === 2 && (right.stage === "closed-directive-pair" ||
       right.stage === "open-alternative-pair" && !right.outerPending &&
         context.tokens[split - 1].sourceEnd <= right.alternative.pending.sourceRange.start) &&
