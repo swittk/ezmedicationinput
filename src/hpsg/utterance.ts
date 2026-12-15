@@ -23934,6 +23934,20 @@ function localTerminalReceipt(source: UtteranceCurrent | UtteranceCurrentConstra
     !source.signedMemberMarker && !source.trailingAlternative;
 }
 
+/** An unconsumed implicit boundary still awaits its exterior predicate.
+ * An explicitly marked and independently guarded Action cannot become a
+ * local adjunct inside that unfinished target. The existing coordination
+ * Work binds it after the actual guarded target, preserving both scopes. */
+function crossesOpenProcedureScope(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  const state = active as UtteranceConstraint | undefined;
+  return state?.kind === "utterance" && state.members === 1 &&
+    left.stage === "terminal-directive-observation" && !!left.outerPending?.implicit &&
+    equalStructuredValues(left.outerPending, state.pending) &&
+    !left.selectedAdministration && !left.signedTarget && !left.leadingGuard &&
+    right.stage === "scalar-source" && right.source.scopedProcedureLink === true;
+}
+
 function rejectsNewMemberForProcedureActivity(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
   const state = active as UtteranceConstraint | undefined;
@@ -25087,7 +25101,8 @@ export function utteranceCurrentQuery(
         if (left.stage === "terminal-directive-observation" && left.outgoingProcedureScopeLink &&
             right.stage === "scope-predicate" &&
             left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
-        if (rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
+        if (crossesOpenProcedureScope(active, left, right) ||
+            rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const transported = transportUnmeasuredTime<UtterancePendingTimeQuery>(context, active, left, right, start, split, end);
         if (transported) return transported.stage === "pending-time"
           ? pendingTimeQuery(transported.body, transported.marker, transported.memberStart,
@@ -25259,7 +25274,8 @@ export function utteranceCurrentQuery(
         if (left.stage === "terminal-directive-observation" && left.outgoingProcedureScopeLink &&
             right.stage === "scope-predicate" &&
             left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
-        if (rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
+        if (crossesOpenProcedureScope(active, left, right) ||
+            rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const transported = transportUnmeasuredTime<UtterancePendingTimeCurrent>(context, active, left, right, start, split, end);
         if (transported) return transported;
         if (left.stage === "implicit-delimiter" && left.pending.kind === "coordination" &&
