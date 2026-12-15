@@ -8885,6 +8885,7 @@ export function instructionActionLexicalCandidates(
     let preparedMedium: AdviceArgument | undefined;
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
+    let checkedSiteBoundary = false;
     let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
     let repeatedNoun: { end: number; labels?: Record<string, string> } | undefined;
@@ -9256,6 +9257,24 @@ export function instructionActionLexicalCandidates(
       if (primaryAmount?.unit && primaryAmount.end < index && prefix?.polarity !== AdvicePolarity.Negate &&
           (coordinationConnectorKind(key(parts[index])) === "conjunction" || LIST_SEPARATORS.has(key(parts[index])))) {
         const temporalContext = { tokens: parts, options, limit: end };
+        // The first coordinated Amount can follow a complete measured
+        // administration at a named Site. Check its original frame once
+        // per head, before an Object can absorb the second Amount.
+        if (!checkedSiteBoundary && !prefix?.modality &&
+            coordinationConnectorKind(key(parts[index])) === "conjunction" &&
+            medicationAmountAt(temporalContext, index + 1)?.unit === primaryAmount.unit) {
+          checkedSiteBoundary = true;
+          const local = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+            options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+          const args = local?.frame.args;
+          if (args?.length === 2 && args.some(a => a.role === AdviceArgumentRole.Amount) &&
+              args.some(a => a.role === AdviceArgumentRole.Site && (a.conceptId || a.coding?.code) &&
+                a.span?.end === parts[index - 1].sourceEnd)) {
+            completedValence = local;
+            end = index;
+            break;
+          }
+        }
         // In the opposite order, a complete measured Activity precedes
         // the clock. The following Time belongs to its own conjunct.
         if (CLOCK_LEAD_TOKENS.has(key(parts[index + 1])) && referenceClocksAt(parts, index + 1, sourceText, 0, options)) {

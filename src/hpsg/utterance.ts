@@ -21466,7 +21466,7 @@ function markedBoundModifier(body: ScalarAdministrationReceivingRead,
   const base = (preparedEnd === undefined ? undefined : { end: preparedEnd }) ??
     (!body.guarded ? body.clockRange ?? body.ownedEventRange
     : undefined) ?? closedQualifier ?? courseAlternative ??
-    (marker.coordination === "conjunction" && body.bound && body.clinicalQuantity && body.directiveClosed ? body.doseRange : undefined);
+    (marker.coordination === "conjunction" && body.bound && body.directiveClosed ? body.doseRange : undefined);
   if ((!body.bound && !body.unmeasured) || !marker.sourceRange || marker.implicit ||
       (body.lastDayStart !== undefined && (marker.coordination === "conjunction" || marker.coordination === "disjunction")
         ? body.lastDayStart >= marker.sourceRange.start : !base || base.end > marker.sourceRange.start) ||
@@ -22079,7 +22079,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     }
     // A selected Site fills the complement without changing the bound Dose.
     if (administration?.bound && recipient?.siteRange &&
-        !recipient.coordinationMarker && !administration.guarded && source.kind === "scalar-unification" &&
+        (!recipient.coordinationMarker || recipient.coordinationMarker.sourceRange &&
+          recipient.siteRange.end <= recipient.coordinationMarker.sourceRange.start && left === administration) &&
+        !administration.guarded && source.kind === "scalar-unification" &&
         (source.type === "head-complement-phrase" || source.type === "head-adjunct-phrase" || source.type === "clause-sign") &&
         source.scopeOwner && source.members === 1 &&
         source.traits & SIGN_TRAIT_BITS.site && source.traits & SIGN_TRAIT_BITS.dose) {
@@ -22096,7 +22098,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           !!course && course.start <= openEnd && openEnd <= course.end ||
           !!event && !administration.ownedEventRange && event.end === openEnd &&
             event.end === context.tokens[end - 1].sourceEnd);
-        return scalarAdministrationReceiving(context, { ...administration,
+        const body = scalarAdministrationReceiving(context, { ...administration,
           openDirectiveEnd: source.pendingEnd === undefined || closesDirective ? undefined : openEnd,
           directiveClosed: source.pendingEnd === undefined || closesDirective || administration.directiveClosed,
           dimensions: administration.dimensions | recipient.dimensions,
@@ -22108,6 +22110,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           boundDosePeriodMaxRange: unionTextRanges(administration.boundDosePeriodMaxRange, recipient.dosePeriodMaxRange),
           boundDoseAdminMaxRange: unionTextRanges(administration.boundDoseAdminMaxRange, recipient.doseAdminMaxRange),
           ownedEventRange: event ?? administration.ownedEventRange }, start, end);
+        return recipient.coordinationMarker ? markedBoundModifier(body, recipient.coordinationMarker, start) : body;
       }
     }
     if (administration?.bound && modifier)
@@ -22127,7 +22130,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return scalarAdministrationReceiving(context, { ...right, incoming: left.marker }, start, end);
     if (left?.kind === "empty-marker" && right?.kind === "scalar-recipient") return right;
     if (right?.kind === "empty-marker" && left?.kind === "scalar-recipient") return left;
-    if (recipient?.eventRange && !recipient.coordinationMarker) {
+    if ((recipient?.eventRange || recipient?.siteRange) && !recipient.coordinationMarker) {
       const mark = left?.kind === "coordination-marker" ? left.marker :
         right?.kind === "coordination-marker" ? right.marker : undefined;
       if (mark?.coordination === "conjunction" && !mark.implicit && mark.sourceRange)
@@ -22155,6 +22158,19 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     return scalarRecipientReceiving({ ...left,
       siteSource: { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd } });
   if (source.type === "clause-sign") {
+    // A trailing schedule can qualify a coordinated Site constituent.
+    // The recipient range spans the two registered Sites. Only the
+    // original Site construction decides their individual allocation.
+    if (left?.kind === "scalar-recipient" && right?.kind === "scalar-recipient" &&
+        left.siteRange && right.siteRange && !left.dimensions && !left.timed &&
+        !left.siteSource && !right.siteSource && !(left.coordinationMarker && right.coordinationMarker)) {
+      const marker = left.coordinationMarker ?? right.coordinationMarker;
+      const link = marker?.sourceRange;
+      if (marker?.coordination === "conjunction" && !marker.implicit && link &&
+          left.siteRange.end <= link.start && link.end <= right.siteRange.start)
+        return scalarRecipientReceiving({ ...right, coordinationMarker: undefined,
+          route: left.route || right.route, siteRange: { start: left.siteRange.start, end: right.siteRange.end } });
+    }
     if (recipient && modifier && !modifier.procedureSchedule) {
       const existingEvent = recipient.eventRange, nextEvent = modifier.timeFrontier?.event;
       const markedRecipient = recipient.coordinationMarker, markedModifier = modifier.coordinationMarker;
@@ -22185,6 +22201,21 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         doseAdminMaxRange: unionTextRanges(recipient.doseAdminMaxRange, modifier.doseAdminMaxRange),
         hasClock: recipient.hasClock || modifier.hasClock, recurring: recipient.recurring || modifier.recurring, route, position });
     }
+    // A Site and Amount may straddle a conjunction. Keep the
+    // direction of its actual boundary, without assigning the Site
+    // across the link or inheriting the opposite dose's timing.
+    if (administration && !administration.bound && administration.doseRange &&
+        recipient?.siteRange && !recipient.dimensions && !recipient.timed) {
+      const marker = recipient.coordinationMarker ?? administration.incoming ?? administration.outgoing;
+      const link = marker?.sourceRange, site = recipient.siteRange, dose = administration.doseRange;
+      if (marker?.coordination === "conjunction" && !marker.implicit && link &&
+          !(recipient.coordinationMarker && (administration.incoming || administration.outgoing))) {
+        if (link.end <= dose.start && (site.end <= link.start || link.end <= site.start))
+          return scalarAdministrationReceiving(context, { ...administration, incoming: marker }, start, end);
+        if (dose.end <= link.start && (link.end <= site.start || site.end <= link.start))
+          return scalarAdministrationReceiving(context, { ...administration, outgoing: marker }, start, end);
+      }
+    }
     // A Site on an unheaded Amount is a valence contribution. Preserve
     // the Amount's roles and project the recipient's temporal fields once.
     if (administration && !administration.bound && !administration.unmeasured &&
@@ -22204,7 +22235,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (administration && !administration.bound && administration.doseRange && modifier &&
         (modifier.coordinationMarker || administration.incoming)) {
       const marker = modifier.coordinationMarker ?? administration.incoming;
-      const link = marker?.sourceRange, time = modifier.timeFrontier?.event;
+      const link = marker?.sourceRange, time = modifier.timeFrontier?.event ?? modifier.timeFrontier?.clock;
       const amount = administration.doseRange;
       // Amount + (Event + Coordinator) exposes the same outgoing
       // link as (Amount + Event) + Coordinator. Keep its source range.
