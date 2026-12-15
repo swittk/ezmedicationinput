@@ -21229,6 +21229,7 @@ interface ScalarAdministrationReceivingRead {
   readonly clockRange?: TextRange;
   readonly eventChoiceRange?: TextRange;
   readonly ownedEventRange?: TextRange;
+  readonly immediateEventOwner?: true;
   readonly activityRange?: TextRange;
   readonly authoredTimeRange?: TextRange;
   readonly hasEventSelection?: boolean;
@@ -21341,7 +21342,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
       (read.boundStatedCount?.start ?? "") + ":" + (read.boundStatedCount?.end ?? "") + ":" +
       (read.boundDosePeriodMaxRange?.start ?? "") + ":" + (read.boundDosePeriodMaxRange?.end ?? "") + ":" +
       (read.boundDoseAdminMaxRange?.start ?? "") + ":" + (read.boundDoseAdminMaxRange?.end ?? "") + ":" +
-      (read.ownedEventRange?.start ?? "") + ":" + (read.ownedEventRange?.end ?? "") + ":" +
+      (read.immediateEventOwner ? "immediate:" : "") + (read.ownedEventRange?.start ?? "") + ":" + (read.ownedEventRange?.end ?? "") + ":" +
       (read.authoredTimeRange?.start ?? "") + ":" + (read.authoredTimeRange?.end ?? "") + ":" +
       Number(!!read.hasEventSelection) + ":" + Number(!!read.directiveClosed) + ":" + (read.openDirectiveEnd ?? "") + ":" + Number(!!read.withholdingTarget) : "");
   return { ...read, key, right, constraints };
@@ -22350,11 +22351,15 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   const signedEvents = (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") && !coordinationMarker.implicit &&
     !(left.coordinationMarker && right.coordinationMarker) && markerRange &&
     leftTime?.event && rightTime?.event && leftTime.event.end <= markerRange.start && markerRange.end <= rightTime.event.start &&
-    (left.eventFragment || left.bareEvent) && (right.eventFragment || right.bareEvent);
-  const independentEvent = (!coordinationMarker || signedEvents) && overlap === ScalarModifierDimension.Time &&
+    (left.eventFragment || left.bareEvent || left.immediateRange) && (right.eventFragment || right.bareEvent);
+  // An outer link after the modified Event stays open for its peer.
+  const immediateEvent = left.position?.time === EventTiming.Immediate && leftTime?.event && rightTime?.event && leftTime.event.end <= rightTime.event.start &&
+    (!coordinationMarker || !left.coordinationMarker && !coordinationMarker.implicit && markerRange &&
+      rightTime.event.end <= markerRange.start);
+  const independentEvent = (!coordinationMarker || signedEvents || immediateEvent) && overlap === ScalarModifierDimension.Time &&
     !(left.route || right.route || left.procedureSchedule || right.procedureSchedule) &&
     !!left.position?.time && !!right.position?.time && left.position.lastTime < right.position.firstTime &&
-    (signedEvents || bareTimeConstituents || leftTime?.event && rightTime?.event &&
+    (signedEvents || bareTimeConstituents || immediateEvent || leftTime?.event && rightTime?.event &&
       (left.eventFragment || left.bareEvent || left.bareTimeConstituents) &&
       (right.eventFragment || right.bareEvent || right.bareTimeConstituents));
   // Two ordered independent recurrences can survive scalar unification.
@@ -23309,12 +23314,14 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     owner.read.clockRange.end <= marker.sourceRange.start && marker.sourceRange.end <= eventChoice.start;
   const event = time.timeFrontier?.event, activity = time.timeFrontier?.activity;
   const priorEvent = owner.read.ownedEventRange;
+  const immediateModifier = owner.read.immediateEventOwner && priorEvent && event && priorEvent.end <= event.start &&
+    (!marker || marker.sourceRange && !marker.implicit && event.end <= marker.sourceRange.start);
   const joinsEvents = priorEvent && event && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") && !marker.implicit &&
     marker.sourceRange && priorEvent.end <= marker.sourceRange.start && marker.sourceRange.end <= event.start;
   const authoredTime = time.timeFrontier?.authoredTime;
   if (authoredTime && !marker) observed |= ScalarModifierDimension.AuthoredTime;
   if (activity && !marker) observed |= ScalarModifierDimension.ActivityTime;
-  const opensEventLink = event && !priorEvent && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") &&
+  const opensEventLink = event && (!priorEvent || immediateModifier) && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") &&
     !marker.implicit && marker.sourceRange && event.end <= marker.sourceRange.start;
   if (clock || joinsTime || joinsEvents || opensEventLink || (event || eventChoice) && !marker) observed |= ScalarModifierDimension.Time;
   const outgoing = marker && !marker.implicit ? marker.sourceRange : undefined;
@@ -23345,7 +23352,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const nonLimitOverlap = overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
   const joinsCadence = !marker && nonLimitOverlap === ScalarModifierDimension.Cadence &&
     !!cadence && !!owner.read.boundCadence && owner.read.boundCadence.end <= cadence.start;
-  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents))) return;
+  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || immediateModifier))) return;
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||
@@ -23368,7 +23375,9 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     clockRange: clock ?? owner.read.clockRange,
     eventChoiceRange: joinsEvents && marker?.coordination === "disjunction"
       ? { start: priorEvent.start, end: event.end } : eventChoice ?? owner.read.eventChoiceRange,
-    ownedEventRange: joinsEvents && marker?.coordination === "disjunction" ? undefined : joinsEvents ? { start: priorEvent.start, end: event.end } : event ?? priorEvent,
+    immediateEventOwner: event ? !priorEvent && time.position?.time === EventTiming.Immediate ? true : undefined
+      : owner.read.immediateEventOwner,
+    ownedEventRange: joinsEvents && marker?.coordination === "disjunction" ? undefined : joinsEvents || immediateModifier ? { start: priorEvent.start, end: event.end } : event ?? priorEvent,
     activityRange: activity ?? owner.read.activityRange,
     authoredTimeRange: authoredTime ?? owner.read.authoredTimeRange,
     hasEventSelection: !!authoredTime || !!eventChoice || !!activity || !!event && time.eventFragment || owner.read.hasEventSelection }, start, end);
