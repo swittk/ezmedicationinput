@@ -3339,8 +3339,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // Without an external modifier, a role absent from every position
     // has no possible donor. A scoped or partly supplied list still
     // needs separate evidence for each recipient and its route.
-    const hasSite = !complete || !!signs[0].synsem.valence.site;
-    const hasRoute = !complete || !!signs[0].synsem.head.route;
+    // A terminal clock restriction with no Site or Route cannot donate
+    // either field. Keep requiring identical presence on every recipient.
+    const clockOnly = !complete && terminalCondition(end) && !anatomicalSelector;
+    const hasSite = !complete && !clockOnly || !!signs[0].synsem.valence.site;
+    const hasRoute = !complete && !clockOnly || !!signs[0].synsem.head.route;
     // A fully lexical Amount and Clock can stand on their own.
     // With no overt Action anywhere there is no Method donor either.
     const explicit = !complete || !!signs[0].synsem.head.method;
@@ -3447,7 +3450,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (!current || !prior || !clinical?.condition || !bound || scopes!.length !== 1 ||
         !target || target.site || target.timeOfDay?.length !== 1 ||
         current.members.length !== members.length || current.members.length !== prior.members.length ||
-        current.links.length !== prior.links.length || current.adjuncts?.length !== 1) return false;
+        current.links.length !== prior.links.length) return false;
+    // An unmarked condition binds on the member itself. A delimited
+    // adjunct also leaves one explicit scope on the utterance.
+    const direct = modifier.type === "conditional-instruction-phrase" && !current.adjuncts?.length;
+    if (!direct && current.adjuncts?.length !== 1) return false;
     const origin = selectedActionOrigin(bound);
     let selected = 0, retainedUnresolved = 0;
     for (let i = 0; i < current.members.length; i++) {
@@ -3478,7 +3485,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           row => row.condition.boundWithholdingActions?.some(action => selectedActionOrigin(action) === origin))) return false;
       }
     }
-    if (selected + retainedUnresolved !== 1) return false;
+    if (selected + retainedUnresolved !== 1 || direct && selected !== 1) return false;
     for (let i = 0; i < current.links.length; i++)
       if (!equalStructuredValues(current.links[i], prior.links[i])) return false;
     return true;
@@ -3496,6 +3503,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const marker = next?.length === 1 && next[0].sign;
     if (!marker || memberBoundary(marker) !== "coordination") return;
     return { delimiter, marker };
+  }
+  function terminalCondition(at: number): boolean {
+    return nextCondition(at) || !!starts[at]?.some(({ sign }) =>
+      sign?.synsem.valence.instructionCondition?.clinicalCondition);
   }
   function nextCondition(at: number): boolean {
     const row = starts[at];
@@ -3543,7 +3554,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (marked.consumedTokenIndices.length !== marked.span.end - marked.span.start ||
             !target || target.sourceActionRanges?.length !== 1 ||
             (target.members ? !sharedSiteClocks(target) :
-              Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges" && key !== "timeOfDay")) ||
+              Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges" && key !== "timeOfDay" &&
+                !(key === "dose" && !target.site && target.timeOfDay?.length === 1))) ||
             target.timeOfDay && !target.timeOfDay.length ||
             !marked.synsem.cont.scopedAdministrations?.length ||
             marked.synsem.valence.instructionActions?.length !== 1 ||
@@ -4288,7 +4300,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // too. Keep the individual signs until the source proof has run.
       const delimited = !mixed && !attachments && !competing && !phases && lexical && !lexical.fronted &&
         !begin && !intro && end < limit && atClauseEnd(starts, end, limit);
-      const scopedList = !mixed && (anatomicalSelector || !begin && !intro && !phases && nextCondition(end) &&
+      const scopedList = !mixed && (anatomicalSelector || !begin && !intro && !phases && terminalCondition(end) &&
         members.every(member => member.time?.synsem.head.schedule?.timeOfDay?.length === 1)) && !attachments && !competing &&
         lexical && !members.some(m => m.antecedent);
       const independent = lexical?.independent;
@@ -4605,7 +4617,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             // Only the selected local scopes and measured owners contribute
             // rank: every branch retains its native grouping, but unfixed
             // qualifier effects or ownership do not get a finite certificate.
-            if (a && b && x && y && (retainedAdviceOnly(modifier) || x.adjuncts?.length === subsequent.length + 1 &&
+            const direct = modifier.type === "conditional-instruction-phrase" && !subsequent.length &&
+              a && b && ownsClockProjection(a, left, modifier) && ownsClockProjection(b, right, modifier);
+            if (a && b && x && y && (direct || retainedAdviceOnly(modifier) || x.adjuncts?.length === subsequent.length + 1 &&
                 y.adjuncts?.length === subsequent.length + 1) &&
                 x.members.length === y.members.length && x.members.every((member, i) => {
                   const other = y.members[i];
@@ -4631,7 +4645,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               !subsequent.length && !followingOperands && left && right &&
               terminal.every((modifier, i) => ownsClockProjection(basis[2 * i], left, modifier) &&
                 ownsClockProjection(basis[2 * i + 1], right, modifier));
-            if ((first?.conditionTarget?.site || clock) && terminal.every(modifier => {
+            const advisory = !subsequent.length && !followingOperands && left && right &&
+              terminal.every((modifier, i) => ownsAdvisoryProjection(basis[2 * i], left, modifier) &&
+                ownsAdvisoryProjection(basis[2 * i + 1], right, modifier));
+            if (advisory || (first?.conditionTarget?.site || clock) && terminal.every(modifier => {
               const actual = modifier.synsem.cont.clinicalAdjunct;
               return actual && equalStructuredValues(actual.condition, first.condition) &&
                 equalStructuredValues(actual.conditionTarget, first.conditionTarget);
