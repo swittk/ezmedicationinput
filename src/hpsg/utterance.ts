@@ -23563,9 +23563,12 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   if (cadence || time.pairedCadence && !marker || event && time.eventCadence && (!marker || outgoing && event.end <= outgoing.start))
     observed |= ScalarModifierDimension.Cadence;
   if (prn && source.prn) observed |= ScalarModifierDimension.Prn;
-  if (course && (!marker || marker.coordination === "disjunction" && outgoing && course.end <= outgoing.start))
-    // The selected Course lies fully before the outgoing disjunction.
-    // Keep its real range on this member; no opposite is chosen here.
+  if (course && (!marker ||
+      marker.coordination === "conjunction" && joinsEvents && event.end <= course.start ||
+      marker.coordination === "disjunction" && outgoing && course.end <= outgoing.start))
+    // A selected Course can follow a discharged conjunction inside
+    // this administration, or precede an open outer disjunction.
+    // It is never moved across an outstanding link.
     observed |= ScalarModifierDimension.Course;
   if (time.occurrenceBoundRange && !marker) observed |= ScalarModifierDimension.OccurrenceBound;
   if (time.statedCount && !marker) observed |= ScalarModifierDimension.StatedCount;
@@ -24162,7 +24165,12 @@ function extendPendingTimeSource(context: HpsgClauseContext | undefined,
   left: Pick<UtteranceScalarSourceCurrent, "source" | "receiving">,
   right: Pick<UtteranceScalarSourceCurrent, "source" | "receiving">,
   start: number, split: number, end: number): UtteranceScalarSourceCurrent | undefined {
-  if (!context || !pendingTimeRead(left.receiving, true) || !pendingTimeRead(right.receiving, true) ||
+  const qualifier = right.receiving;
+  const boundsPendingTime = qualifier?.kind === "scalar-modifier" &&
+    qualifier.dimensions === ScalarModifierDimension.Course && !!qualifier.selectedCourseRange &&
+    !qualifier.coordinationMarker && !qualifier.route && !qualifier.procedureSchedule;
+  if (!context || !pendingTimeRead(left.receiving, true) ||
+      !(pendingTimeRead(right.receiving, true) || boundsPendingTime) ||
       left.receiving?.kind === "scalar-recipient" && right.receiving?.kind === "scalar-recipient" ||
       left.source.kind !== "scalar-unification" || right.source.kind !== "scalar-unification" ||
       right.source.type === "utterance-adjunct-phrase") return;
@@ -25419,6 +25427,63 @@ export function utteranceCurrentQuery(
   utteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>,
   context: HpsgClauseContext
 ): HpsgCurrentDaughterQuery<UtteranceCurrent> {
+  const localTimeWitnesses = new WeakMap<AdviceFrame, {
+    byStart: Map<number, number>; byEnd: Map<number, number>; course: Map<number, number>;
+  }>();
+  function hasTimeArgument(read: { byStart: Map<number, number>; byEnd: Map<number, number> },
+    range: TextRange): boolean {
+    const anchoredTail = read.byStart.get(range.start), anchoredHead = read.byEnd.get(range.end);
+    return anchoredTail !== undefined && anchoredTail <= range.end ||
+      anchoredHead !== undefined && anchoredHead >= range.start;
+  }
+  function ownedTimeCannotOpenMember(active: HpsgActiveConstraint | undefined,
+    left: UtteranceCurrent | UtteranceCurrentConstraint,
+    right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, end: number): boolean {
+    if (!isConstructedUtterance(active) || left.stage !== "scalar-source" || right.stage !== "pending-time") return false;
+    const value = active as UtteranceConstraint, dose = left.receiving;
+    const selected = right.body.receiving, link = right.marker.receiving?.marker;
+    const first = dose?.kind === "scalar-administration" && dose.bound && !dose.guarded ? dose.ownedEventRange : undefined;
+    const second = selected?.kind === "scalar-modifier" ? selected.timeFrontier?.event : undefined;
+    if (value.pending || value.members !== 2 || !first || !second || !dose || dose.kind !== "scalar-administration" || !dose.doseRange ||
+        !link?.sourceRange || link.implicit || link.coordination !== "conjunction" ||
+        first.end > link.sourceRange.start || link.sourceRange.end > second.start ||
+        !left.source.pendingEnd || second.end > left.source.pendingEnd ||
+        right.body.source.members || right.pendingRecipientMarker || right.rawRecipient || right.localSite ||
+        !selected || selected.kind !== "scalar-modifier" || selected.route || selected.procedureSchedule ||
+        selected.coordinationMarker ||
+        (selected.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) ||
+        (selected.dimensions & ScalarModifierDimension.Cadence) && !selected.eventCadence) return false;
+    const owner = selectedActionValenceAt(context, dose.doseRange.start, dose.doseRange.end);
+    const frame = owner?.frame, amount = owner?.dose?.actionBinding?.argument.span;
+    if (!frame || owner?.attachmentClass !== "administration" || frame.polarity || frame.modality ||
+        frame.span.start !== context.tokens[start].sourceStart || frame.span.end !== left.source.pendingEnd ||
+        amount?.start !== dose.doseRange.start || amount.end !== dose.doseRange.end ||
+        context.tokens[end - 1].sourceEnd < second.end) return false;
+    let positions = localTimeWitnesses.get(frame);
+    if (!positions) {
+      positions = { byStart: new Map(), byEnd: new Map(), course: new Map() };
+      for (const arg of frame.args) {
+        if (!arg.span || arg.span.end <= arg.span.start) continue;
+        const { start, end } = arg.span;
+        if (arg.role === AdviceArgumentRole.Time) {
+          positions.byStart.set(start, Math.min(end, positions.byStart.get(start) ?? Infinity));
+          positions.byEnd.set(end, Math.max(start, positions.byEnd.get(end) ?? -1));
+        } else if (arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For && arg.quantity) {
+          const known = positions.course.get(start);
+          positions.course.set(start, known === undefined || known === end ? end : -1);
+        }
+      }
+      localTimeWitnesses.set(frame, positions);
+    }
+    // Both original times belong to the same selected Amount owner.
+    // Actual Event governors may precede the nominal or complete its tail.
+    // A following Course is still that Action's explicit Duration.
+    if (selected.dimensions & ScalarModifierDimension.Course) {
+      const course = selected.selectedCourseRange;
+      if (!course || second.end > course.start || positions.course.get(course.start) !== course.end) return false;
+    }
+    return hasTimeArgument(positions, first) && hasTimeArgument(positions, second);
+  }
   return {
     operation: procedureMemberInputs,
     native(sign) {
@@ -25648,6 +25713,7 @@ export function utteranceCurrentQuery(
           const body = refineOpenMeasuredPhase(active, left, right.receiving);
           if (body) return openMeasuredPhaseQuery(body);
         }
+        if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
           if (selection === undefined) return undefined;
@@ -25829,6 +25895,7 @@ export function utteranceCurrentQuery(
           const body = refineOpenMeasuredPhase(active, left, right.receiving);
           if (body) return body;
         }
+        if (ownedTimeCannotOpenMember(active, left, right, start, end)) return undefined;
         if (left.stage === "scalar-source" && right.stage === "pending-time" && isConstructedUtterance(active)) {
           const selection = boundTimeJoin(left.receiving, right.body.receiving, right.marker.receiving?.marker);
           if (selection === undefined) return undefined;
