@@ -5703,7 +5703,8 @@ function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
         site.administrationTargetCount || site.lateralComplement || site.lateralComplementRequired ||
         frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality) return false;
     for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Site && arg.span &&
-      arg.span.start === range.start && arg.span.end === range.end && sameCoding(arg.coding, site.coding)) return true;
+      arg.span.start === (site.nominalRange ?? range).start && arg.span.end === range.end &&
+      sameCoding(arg.coding, site.coding)) return true;
     return false;
   }
   return owned(left!, x) && owned(right!, y);
@@ -13817,7 +13818,7 @@ export function materializeProcedureMethodPayload(source: BoundProcedureMethodSo
 function publishProcedureSequence(columns: MaterializedProcedureSequence): HpsgSynsem {
   const valence = constructUnifiedValence({
     instructionActions: columns.actions, instructionDirectives: columns.directives,
-    instructions: columns.instructions
+    instructions: columns.instructions, site: columns.site
   });
   const cont = constructUnifiedContent({ clauseKind: columns.clause, administrationTechnique: columns.path });
   cont.eventSelections = columns.events;
@@ -13835,7 +13836,7 @@ function procedureSequenceSynsem(source: NativeProcedureSequenceSource): HpsgSyn
 }
 
 export type ProcedureSequenceOperand = NativeProcedureSequenceSource | NativeMarkerSource |
-  BoundProcedureMethodSource | ProcedureEventInputSource;
+  BoundProcedureMethodSource | ProcedureEventInputSource | NativeScalarOperandSource;
 type ProcedureSequenceInputConstraint = ProcedureSequenceConstraint | ProcedureSequenceMarkerConstraint;
 
 /** The original Before/After and head-marker operations on their certified
@@ -13848,6 +13849,8 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
   function input(source: ProcedureSequenceOperand): ProcedureSequenceInputConstraint | ProcedureMethodOccurrence | undefined {
     if (source.kind === "procedure-sequence") return source.producing;
     if (source.kind === "bound-procedure-method") return source.producing.sequence;
+    if (source.kind === "scalar-unification" || source.kind === "scalar-input")
+      return source.producing.kind === "scalar-unification" ? source.producing.procedureSequence : undefined;
     return source.nativeSign ? classify(source.nativeSign) : undefined;
   }
   function body(source: ProcedureSequenceOperand): ProcedureSequenceSource {
@@ -13866,7 +13869,7 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
       throw new TypeError("A procedure leaf requires its actual singleton technique observation");
     const result = procedureSequenceSource({
       head: semantic.head, method, technique, path: semantic.cont.administrationTechnique,
-      actions: semantic.valence.instructionActions!,
+      site: semantic.valence.site, actions: semantic.valence.instructionActions!,
       directives: semantic.valence.instructionDirectives!, instructions: semantic.valence.instructions,
       events: semantic.cont.eventSelections, relations: semantic.cont.instructionRelations,
       clause: semantic.cont.clauseKind,
@@ -13883,7 +13886,7 @@ export function procedureSequencePayload(_context: HpsgUnificationContext,
       if (producing.kind === "procedure-sequence-marker") return nativeMarkerSource(sign, producing);
       const procedure = procedureSequenceSource({
         technique: producing.technique, path: sign.synsem.cont.administrationTechnique,
-        head: sign.synsem.head, actions: sign.synsem.valence.instructionActions!,
+        head: sign.synsem.head, site: sign.synsem.valence.site, actions: sign.synsem.valence.instructionActions!,
         directives: sign.synsem.valence.instructionDirectives!, instructions: sign.synsem.valence.instructions,
         events: sign.synsem.cont.eventSelections, relations: sign.synsem.cont.instructionRelations,
         clause: sign.synsem.cont.clauseKind, sourceStart: sign.tokens[0].sourceStart,

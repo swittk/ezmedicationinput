@@ -22,6 +22,7 @@ import { JoinedVector, materialize, type SourceVector } from "./source-history";
  * these records; a row's Event-local frame is not replaced by its Action. */
 export interface ProcedureSequenceLeaf {
   readonly head?: HpsgSynsem["head"];
+  readonly site?: HpsgSynsem["valence"]["site"];
   readonly technique: ProcedureSequenceTechnique;
   readonly path?: HpsgAdministrationTechnique;
   readonly actions: AdviceFrame[];
@@ -43,6 +44,7 @@ export interface ProcedureSequenceSource {
   readonly technique: ProcedureSequenceTechnique;
   readonly path: HpsgAdministrationTechnique | undefined;
   readonly head: HpsgSynsem["head"] | undefined;
+  readonly site?: HpsgSynsem["valence"]["site"];
   readonly actions: SourceVector<AdviceFrame>;
   readonly directives: SourceVector<HpsgInstructionDirective>;
   readonly instructions: SourceVector<HpsgInstructionFeature> | undefined;
@@ -86,7 +88,7 @@ export function procedureSequenceSource(leaf: ProcedureSequenceLeaf): ProcedureS
     throw new TypeError("Declared procedure source must contain its actual boundary Action origins");
   return {
     kind: "procedure-sequence", technique: leaf.technique, path: retainedProcedurePath(leaf),
-    head: leaf.head, actions: leaf.actions, directives: retainedColumn(leaf.directives)!,
+    head: leaf.head, site: leaf.site, actions: leaf.actions, directives: retainedColumn(leaf.directives)!,
     instructions: leaf.instructions, events: retainedColumn(leaf.events), relations: retainedColumn(leaf.relations),
     method: leaf.method, clause: leaf.clause, firstAction, lastAction, firstActionRange, lastActionRange,
     sourceStart: leaf.sourceStart, sourceEnd: leaf.sourceEnd
@@ -112,10 +114,20 @@ export function joinDisjointProcedureSequenceSources(
   marker: HpsgInstructionRelationMarker
 ): ProcedureSequenceSource | undefined {
   const range = marker.sourceRange;
-  if (marker.implicit || marker.kind !== AdviceRelation.Before && marker.kind !== AdviceRelation.After && marker.kind !== AdviceRelation.Then ||
+  if (marker.implicit && marker.kind !== AdviceRelation.Then ||
+      marker.kind !== AdviceRelation.Before && marker.kind !== AdviceRelation.After && marker.kind !== AdviceRelation.Then ||
       left.sourceEnd > range.start || range.end > right.sourceStart ||
       left.lastActionRange.end > range.start || range.end > right.firstActionRange.start)
     throw new TypeError("Declared procedure sequence requires its ordered disjoint temporal boundary");
+  if ((left.site || right.site) && (left.method || right.method || left.events?.length || right.events?.length))
+    throw new TypeError("Closed independent procedure Site requires the declared owner projection");
+  // This is the original distinct-owner Then equation. Two independently
+  // owned Sites remain on their actual Action arguments, and neither is
+  // made a shared recipient. One Site retains its original selected object.
+  if (left.site && right.site && (marker.kind !== AdviceRelation.Then || !left.site.actionOwner ||
+      !right.site.actionOwner || left.site.actionOwner.span.end > right.site.actionOwner.span.start))
+    throw new TypeError("Ordered procedure Sites lost their distinct native owners");
+  const site = left.site && right.site ? undefined : left.site ?? right.site;
   const method = joinDisjointProcedureMethodSources(left.method, right.method);
   if (left.method && right.method && !method) return undefined;
   const edge = selectedInstructionBoundaryRelation(marker, left.lastAction, right.firstAction);
@@ -124,7 +136,7 @@ export function joinDisjointProcedureSequenceSources(
   const path = composeProcedureSequenceTechniquePayload(left.technique, right.technique,
     left.lastAction, right.firstAction, marker.kind, left.path, right.path);
   return {
-    kind: "procedure-sequence", technique, path,
+    kind: "procedure-sequence", technique, path, site,
     head: method === left.method ? left.head : method === right.method ? right.head : undefined,
     actions: joinOrderedActionSources(left.actions, right.actions),
     directives: new JoinedVector(left.directives, right.directives),
@@ -144,6 +156,7 @@ export function joinDisjointProcedureSequenceSources(
 export interface MaterializedProcedureSequence {
   readonly path: HpsgAdministrationTechnique | undefined;
   readonly head: HpsgSynsem["head"] | undefined;
+  readonly site?: HpsgSynsem["valence"]["site"];
   readonly actions: AdviceFrame[];
   readonly directives: HpsgInstructionDirective[];
   readonly instructions: HpsgInstructionFeature[] | undefined;
@@ -166,7 +179,7 @@ export function materializeProcedureSequenceSource(
   const previous = publications.get(source);
   if (previous) return previous;
   const result = publish({
-    path: source.path, head: source.head,
+    path: source.path, head: source.head, site: source.site,
     actions: source.actions instanceof JoinedVector
       ? materializeOrderedActionSource(source.actions) : source.actions,
     directives: materialize(source.directives),

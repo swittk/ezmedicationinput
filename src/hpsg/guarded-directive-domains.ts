@@ -2,7 +2,8 @@ import { bareConditionOperand, signTraits, selectSchema, SIGN_TRAIT_BITS } from 
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint,
-  type ProcedureSequenceConstraint, type ProcedureSequenceInputConstraint } from "./procedure-sequence-domains";
+  procedureSequenceConstraintForSite, type ProcedureSequenceBoundary, type ProcedureSequenceConstraint,
+  type ProcedureSequenceInputConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
@@ -1243,6 +1244,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   readonly relativeTime?: true;
+  readonly selectedProcedureSite?: "pending" | "closed";
+  readonly siteBoundary?: ProcedureSequenceBoundary;
+  readonly procedureSequence?: ProcedureSequenceConstraint;
   readonly directiveCoordination?: "ancillary" | "marked-ancillary" | "marked-target" | "coordinated";
   readonly kind: "scalar-unification";
   readonly type: HpsgSign["type"];
@@ -1524,7 +1528,65 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
-  return readScalarConstraint(sign, false) ?? withholdingScopeTarget(sign) ?? authoredRelativeDirectiveTime(sign);
+  return readScalarConstraint(sign, false) ?? withholdingScopeTarget(sign) ??
+    authoredRelativeDirectiveTime(sign) ?? selectedProcedureSiteConstraint(sign);
+}
+
+/** The independent Action's original Site valence carries its own selected
+ * coding and extent. In particular, the same word's lexical Method cannot
+ * promote this reading into a medication administration. */
+function selectedProcedureSiteConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const action = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  if (!action || !directive || action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) ||
+      !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["site", "instructionActions", "instructionDirectives"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
+      sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+      action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Site ||
+      action.args[0].relation || !action.args[0].coding?.code || !action.args[0].span ||
+      !intrinsicActionDirective(action) || hasDirectiveGovernor(valence.instructionActions)) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined || action.span.start !== sign.tokens[0].sourceStart) return;
+  const range = action.args[0].span, site = valence.site, origin = selectedActionOrigin(action);
+  const technique = independentActionTechnique(sign.synsem);
+  if (!technique || technique.value) return;
+  const boundary: ProcedureSequenceBoundary = {
+    actionStart: action.span.start, actionEnd: action.span.end, originStart: origin.span.start, originEnd: origin.span.end,
+    headStart: directive.head.start, headEnd: directive.head.end, activityForm: directive.activityForm,
+    nonfinite: directive.activityForm === "nonfinite", cleansing: action.predicate.semanticClass === "cleanse", technique
+  };
+  const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (range.end !== action.span.end) return;
+  if (!site) {
+    if (sign.type !== "instruction-sign" || high !== directive.head.end || range.start < high ||
+        range.end <= high || directive.head.start !== action.span.start) return;
+    return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 1, owned, true, sign.tokens.length, false, range.start, range.end), "pending", boundary);
+  }
+  if (sign.type !== "clause-sign" || site.attachmentClass !== "procedure" ||
+      site.coordination || site.preparationHeads?.length || site.destination || site.restrictions?.length ||
+      site.administrationOwner || site.treatmentLocus || site.distributive || site.administrationTargetCount ||
+      site.lateralComplement || site.lateralComplementRequired ||
+      !site.actionOwner || selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
+      site.coding?.system !== action.args[0].coding.system || site.coding?.code !== action.args[0].coding.code ||
+      !site.range || site.range.end !== high || range.end !== high ||
+      (site.nominalRange ?? site.range).start !== range.start || !selectedDirectiveClosure(sign).closed) return;
+  return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed", boundary);
+}
+
+export function closedSelectedProcedureSite(sign: HpsgSign): boolean {
+  return selectedProcedureSiteConstraint(sign)?.selectedProcedureSite === "closed";
+}
+
+function procedureSiteScalar(value: ScalarUnificationConstraint,
+  selectedProcedureSite: "pending" | "closed", siteBoundary: ProcedureSequenceBoundary): ScalarUnificationConstraint {
+  const key = [value.key, "owned-site", selectedProcedureSite, siteBoundary.technique.key,
+    siteBoundary.actionStart, siteBoundary.actionEnd, siteBoundary.originStart, siteBoundary.originEnd,
+    siteBoundary.headStart, siteBoundary.headEnd, siteBoundary.activityForm, Number(siteBoundary.cleansing)].join("|");
+  return { ...value, selectedProcedureSite, siteBoundary, key, countFreeKey: key };
 }
 
 /** The lexical relative Event is a Time argument, not a scheduled
@@ -1669,6 +1731,19 @@ type ScalarConstraintFields = Omit<ScalarUnificationConstraint, "kind" | "key" |
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
+  if (left.selectedProcedureSite || right.selectedProcedureSite) {
+    if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
+        right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route || right.schedule ||
+        (right.type !== "site-sign" && right.type !== "head-marker-phrase") || left.pendingEnd !== sourceEnd ||
+        !left.siteBoundary) return;
+    const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
+    const traits = ((left.traits | right.traits | SIGN_TRAIT_BITS.procedure) &
+      ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["site-head"] |
+        SIGN_TRAIT_BITS["site-location"] | SIGN_TRAIT_BITS["event-adjunct"]));
+    return procedureSiteScalar(scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
+      1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
+  }
   if (left.directiveScope === "target" && left.pendingEnd === sourceEnd &&
       !right.directiveScope && !right.members && !right.route && !right.prn && !right.cycle &&
       (right.schedule || right.relativeTime) && right.traits & SIGN_TRAIT_BITS["event-adjunct"]) {
@@ -1884,6 +1959,7 @@ export interface ImplicitThenConstraint extends HpsgActiveConstraint {
   readonly members: 0;
   readonly features: 0;
   readonly owned: 0;
+  readonly sequence?: ProcedureSequenceMarkerConstraint;
 }
 
 /** A lexical Method or conjunction can participate in both original operations.
@@ -1941,7 +2017,8 @@ function scalarInput(active: IndependentActionInput): ScalarScopeConstraint | un
 
 function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputConstraint | undefined {
   if (active.kind === "procedure-sequence" || active.kind === "procedure-sequence-marker") return active;
-  if (active.kind === "procedure-action") return active.sequence;
+  if (active.kind === "procedure-action" || active.kind === "implicit-then-marker") return active.sequence;
+  if (active.kind === "scalar-unification") return active.procedureSequence;
   if (active.kind === "procedure-atom") return procedureSequenceConstraintFromAtom(active);
 }
 
@@ -2368,6 +2445,14 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     const value = independentActionInput(sign) ?? procedureMethodInputConstraint(context, sign);
+    if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.siteBoundary) {
+      return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
+        sign.span.start, sign.span.end, value.owned) };
+    }
+    if (value?.kind === "implicit-then-marker") {
+      const sequence = procedureSequenceMarkerConstraint(sign);
+      if (sequence) return { ...value, sequence, key: value.key + "|" + sequence.key, countFreeKey: value.key + "|" + sequence.key };
+    }
     // Preserve every existing native producer choice. Only a still
     // unclassified actual leaf can enter the separate sequence-only ingress.
     if (!value) return procedureSequenceMarkerConstraint(sign) ?? procedureSequenceConstraint(context, sign);
@@ -2404,9 +2489,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | (pendingTime ? SignedTimeScopeRole : 0) |
+        return { left: scalar | sparse.left | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+          right: scalar | sparse.right | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.schedule &&
             state.traits & SIGN_TRAIT_BITS["event-adjunct"]) ? SignedTimeScopeRole : 0) };
       }
@@ -2416,7 +2501,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
         right: (state.stage === "recipient" ? 8 : 0) | scalar
       };
-      if (state.kind === "implicit-then-marker") return { left: 2, right: 0 };
+      if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left, right: sparse.right };
       if (state.kind === "marked-independent-actions") return { left: 0, right: 0 };
       const marked = !state.incoming && !state.terminal && state.members >= 2 && state.amountFree &&
         state.commandRole === BoundaryRole.Open && state.eventsInherited;
@@ -2475,7 +2560,11 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const method = composeProcedureMethodConstraint(a, b);
       if (method) return method;
       const leftSequence = sequenceInput(a), rightSequence = sequenceInput(b);
-      if (leftSequence && rightSequence) return composeProcedureSequenceConstraint(context, leftSequence, rightSequence, packed);
+      if (leftSequence && rightSequence) {
+        const sequence = composeProcedureSequenceConstraint(context, leftSequence, rightSequence, packed);
+        if (sequence) return sequence;
+        if (a.kind !== "implicit-then-marker") return;
+      }
       if (a.kind === "prepared-transfer" &&
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||
            a.stage === "marked" && b.kind === "prepared-transfer" && b.stage === "recipient"))
@@ -2491,9 +2580,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
-      if (leftScalar && rightScalar)
-        return composeScalarScopeConstraint(leftScalar, rightScalar,
+      if (leftScalar && rightScalar) {
+        const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
+        if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.siteBoundary)
+          return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary,
+            start, end, result.owned) };
+        return result;
+      }
       if (a.kind === "implicit-then-marker" && b.kind === "independent-actions")
         return leadingImplicitActionConstraint(b);
       if (a.kind !== "independent-actions" || b.kind !== "independent-actions" ||

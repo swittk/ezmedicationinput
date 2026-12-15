@@ -17546,9 +17546,11 @@ function independentActionBoundPayload(context: HpsgClauseContext,
       const sequenceState = producing as ProcedureSequenceConstraint;
       if (sequenceState.kind === "procedure-sequence") {
         if (!("kind" in left) || left.kind !== "procedure-sequence" && left.kind !== "marker" &&
-            left.kind !== "bound-procedure-method" && left.kind !== "procedure-action" ||
+            left.kind !== "bound-procedure-method" && left.kind !== "procedure-action" &&
+            left.kind !== "scalar-unification" && left.kind !== "scalar-input" ||
             !("kind" in right) || right.kind !== "procedure-sequence" && right.kind !== "marker" &&
-            right.kind !== "bound-procedure-method" && right.kind !== "procedure-action")
+            right.kind !== "bound-procedure-method" && right.kind !== "procedure-action" &&
+            right.kind !== "scalar-unification" && right.kind !== "scalar-input")
           throw new TypeError("The declared procedure sequence requires its actual selected source operands");
         return sequence.compose(sequenceState, left, right, start, split, end, accept);
       }
@@ -17849,7 +17851,10 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
     constructedRoles(_context, producer) {
       // Constructed coordination can receive a leading marker; a marked
       // preparation can consume its lexical Method. Keep the declared roles.
-      if (producer === UNIFY_ADJACENT.restricted) return { left: 1 | 8 | 32 | 64 | 256 | 512, right: 2 | 32 | 64 | 256 | 512 };
+      if (producer === UNIFY_ADJACENT.restricted) return {
+        left: 1 | 8 | 32 | 64 | 256 | 512 | 1024 | 2048 | 16384 | 65536 | 131072,
+        right: 2 | 32 | 64 | 256 | 512 | 1024 | 2048 | 32768 | 65536 | 131072
+      };
       // The one non-Utterance result mode belongs to the actual native seed,
       // so every constructed result of this bound producer is excluded.
       if (producer === UTTERANCE_RULE.restricted) return { left: 0, right: 0 };

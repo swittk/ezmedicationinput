@@ -62,7 +62,7 @@ function conditionBarriers(source: ConditionSource): ConditionBarriers {
   const existing = sourceBarriers.get(identity);
   if (existing) {
     if (!("synsem" in existing)) return existing;
-    const observed = conditionBarriers(existing);
+    const observed = sourceConditionBarriers(compileConditionSourceRow(existing));
     sourceBarriers.set(identity, observed);
     return observed;
   }
@@ -308,21 +308,39 @@ function projectConditionArguments(actions: readonly AdviceFrame[],
 
 function nativeConditionRow(source: NativePayloadSource): ConditionSourceRow {
   const identity = conditionSourceIdentity(source), existing = sourceBarriers.get(identity);
-  const prior = existing && ("synsem" in existing ? conditionBarriers(source) : existing);
-  if (prior?.source) return prior.source;
-  const sign = source.nativeSign;
-  if (!sign) throw new TypeError("Native condition source was not published by its original constructor");
-  const tokens = sign.tokens;
+  if (existing && !("synsem" in existing) && existing.source) return existing.source;
+  const input = existing && "synsem" in existing ? existing : source.nativeSign;
+  if (!input) throw new TypeError("Native condition source was not published by its original constructor");
+  const row = compileConditionSourceRow(input);
+  sourceBarriers.set(identity, sourceConditionBarriers(row));
+  return row;
+}
+
+/** Consume the actual selected token and Action source once. Scalar C
+ * records the source view; ordered C can extend that same row without
+ * materializing its daughter or maintaining a second delimiter reader. */
+function compileConditionSourceRow(sign: HpsgConditionInput): ConditionSourceRow {
+  const cursor = new SourceCursor(sign.tokens);
+  const firstToken = cursor.next();
+  if (!firstToken) throw new TypeError("A selected condition source requires a token");
   const row: ConditionSourceRow = { limit: 1, first: Infinity, last: -Infinity,
-    firstToken: tokens[0], secondToken: tokens[1], beforeLast: tokens[tokens.length - 2],
-    lastToken: tokens[tokens.length - 1] };
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
+    firstToken, lastToken: firstToken };
+  const local: ConditionToken[] = [firstToken];
+  let first = true;
+  for (let token: ConditionToken | undefined = firstToken; token; token = cursor.next()) {
     if (conditionTargetToken(token)) {
       if (row.first === Infinity) row.first = token.sourceStart;
       row.last = token.sourceEnd;
     }
-    recordDelimiter(row, tokens, i);
+    if (!first) {
+      if (!row.secondToken) row.secondToken = token;
+      row.beforeLast = row.lastToken;
+      row.lastToken = token;
+      if (local.length === 3) { local[0] = local[1]; local[1] = local[2]; local[2] = token; }
+      else local.push(token);
+    }
+    first = false;
+    recordDelimiter(row, local, local.length - 1);
   }
   projectConditionArguments(sign.synsem.valence.instructionActions ?? [], span => {
     // The original strict start and inclusive end, expressed on the
@@ -339,8 +357,6 @@ function nativeConditionRow(source: NativePayloadSource): ConditionSourceRow {
       return conditionNode(node?.covered ?? false, node?.left, node?.right, node?.point, values);
     });
   });
-  const result = sourceConditionBarriers(row);
-  sourceBarriers.set(identity, result);
   return row;
 }
 

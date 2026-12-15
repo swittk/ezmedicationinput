@@ -349,7 +349,7 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
       break;
     }
     const link = procedureSequenceMarkerConstraint(next);
-    if (!link || link.relation !== AdviceRelation.Then) return;
+    if (!link || link.implicit || link.relation !== AdviceRelation.Then) return;
     for (let i = end + 1; i < next.span.end; i++)
       if (starts[i]?.some(entry => !!entry.sign)) return;
     step.link = link;
@@ -2515,6 +2515,13 @@ export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
   readonly features: number;
   readonly owned: number;
   readonly method: ProcedureMethodInterface;
+  readonly ownerClosedSite?: true;
+  readonly siteMembers?: true;
+  /** Exact count of closed, independent Site ports on a uniform ordered
+   * headless body. Undefined keeps an interacting technique or link open. */
+  readonly siteArity?: number;
+  readonly beginsWithSite?: true;
+  readonly endsWithSite?: true;
   readonly technique: ProcedureSequenceTechnique;
   /** A positive preparation head may open an independent scope. */
   readonly preparationOnly?: true;
@@ -2546,6 +2553,7 @@ export interface ProcedureSequenceMarkerConstraint extends HpsgActiveConstraint 
   readonly features: 0;
   readonly owned: 0;
   readonly relation: AdviceRelation.Before | AdviceRelation.After | AdviceRelation.Then;
+  readonly implicit?: true;
   readonly spanStart: number;
   readonly spanEnd: number;
   readonly sourceStart: number;
@@ -2554,10 +2562,11 @@ export interface ProcedureSequenceMarkerConstraint extends HpsgActiveConstraint 
 
 export type ProcedureSequenceInputConstraint = ProcedureSequenceConstraint | ProcedureSequenceMarkerConstraint;
 
-function sparseProcedureTraits(method: ProcedureMethodInterface, rows: number, marked = false): number {
+function sparseProcedureTraits(method: ProcedureMethodInterface, rows: number, marked = false, site = false): number {
   let traits = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["instruction-action"] |
     SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS["scope-target"];
   if (rows) traits |= SIGN_TRAIT_BITS.adjunct;
+  if (site) traits |= SIGN_TRAIT_BITS.site | SIGN_TRAIT_BITS.complement;
   if (method.kind === "method-fields") {
     traits |= SIGN_TRAIT_BITS["administration-head"];
     if (method.fields.productFormKey) traits |= SIGN_TRAIT_BITS["method-specialization"];
@@ -2576,6 +2585,8 @@ type ProcedureSequenceFields = Omit<ProcedureSequenceConstraint, "kind" | "key" 
 function sparseProcedureConstraint(fields: ProcedureSequenceFields): ProcedureSequenceConstraint {
   const key = ["procedure-sequence", fields.type, fields.traits, fields.members, fields.directives,
     fields.rows, fields.events, fields.relations, fields.features, fields.owned, fields.method.key, fields.technique.key,
+    Number(!!fields.ownerClosedSite), Number(!!fields.siteMembers), fields.siteArity,
+    Number(!!fields.beginsWithSite), Number(!!fields.endsWithSite),
     fields.spanStart, fields.spanEnd, fields.sourceStart, fields.sourceEnd, Number(!!fields.preparationOnly), Number(!!fields.singleDuration), Number(!!fields.serial),
     sparseBoundaryKey(fields.first), sparseBoundaryKey(fields.last), Number(!!fields.neutral), fields.markerSide, fields.marker?.key].join("|");
   return { ...fields, kind: "procedure-sequence", key, countFreeKey: key };
@@ -2612,7 +2623,7 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
   };
   return sparseProcedureConstraint({
     type: sign.type, traits, members: 1, directives: 1, rows: 0, events: 0, relations: 0,
-    features: action.features, owned: action.owned, method, technique,
+    features: action.features, owned: action.owned, method, technique, siteArity: 0,
     preparationOnly: frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "prepare_device" ? true : undefined,
     singleDuration: durationProcedure(sign.synsem) ? true : undefined,
     serial: inertProcedureSequenceTechnique(technique) ? true : undefined, neutral: true,
@@ -2645,6 +2656,24 @@ export function procedureSequenceConstraintFromAtom(atom: ProcedureAtomConstrain
   });
 }
 
+/** The Site was closed by the original adjacent equation on the actual
+ * Action and nominal. Only its aggregate presence is an outward rank/role
+ * observation; the actual Site owner stays on the original source. */
+export function procedureSequenceConstraintForSite(context: HpsgClauseContext, boundary: ProcedureSequenceBoundary,
+  spanStart: number, spanEnd: number, owned: number): ProcedureSequenceConstraint | undefined {
+  const technique = procedureSequenceLeafTechnique(boundary.technique);
+  if (!technique) return;
+  const method = procedureMethodInterfaceIndex(context).native(undefined);
+  return sparseProcedureConstraint({
+    type: "clause-sign", traits: sparseProcedureTraits(method, 0, false, true),
+    members: 1, directives: 1, rows: 0, events: 0, relations: 0, features: 3, owned,
+    method, ownerClosedSite: true, siteMembers: true, siteArity: 1,
+    beginsWithSite: true, endsWithSite: true, technique, neutral: true,
+    spanStart, spanEnd, sourceStart: boundary.actionStart, sourceEnd: boundary.actionEnd,
+    first: boundary, last: boundary
+  });
+}
+
 function onlySparseProcedureFields(value: object, fields: readonly string[]): boolean {
   for (const field of Object.keys(value))
     if ((value as Record<string, unknown>)[field] !== undefined && fields.indexOf(field) < 0) return false;
@@ -2662,12 +2691,12 @@ export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequ
       !onlySparseProcedureFields(head, []) || !onlySparseProcedureFields(valence, []) ||
       !onlySparseProcedureFields(cont, ["instructionRelationMarkers"]) ||
       nonlocal && !onlySparseProcedureFields(nonlocal, []) ||
-      markers?.length !== 1 || markers[0].implicit ||
+      markers?.length !== 1 || markers[0].implicit && markers[0].kind !== AdviceRelation.Then ||
       markers[0].kind !== AdviceRelation.Before && markers[0].kind !== AdviceRelation.After && markers[0].kind !== AdviceRelation.Then ||
-      !onlySparseProcedureFields(markers[0], ["kind", "sourceRange"]) ||
+      !onlySparseProcedureFields(markers[0], ["kind", "sourceRange", "implicit"]) ||
       sign.warnings?.length || sign.selectedScheduleDaughters?.length || sign.ownedScheduleDaughterStart !== undefined ||
       sign.choiceClockStops?.length || sign.prohibitedAlternative || sign.siteTokenIndices?.length ||
-      sign.evidence.length !== 1 || sign.evidence[0].lexicalCategory !== "connector" ||
+      !markers[0].implicit && (sign.evidence.length !== 1 || sign.evidence[0].lexicalCategory !== "connector") ||
       sign.tokens.length !== sign.span.end - sign.span.start || sign.consumedTokenIndices.length !== sign.tokens.length) return;
   for (let index = 0; index < sign.tokens.length; index++)
     if (sign.tokens[index].index !== sign.span.start + index ||
@@ -2678,10 +2707,10 @@ export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequ
       source.start >= source.end) return;
   const traits = signTraits(sign);
   if (traits !== (SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker)) return;
-  const key = ["procedure-sequence-marker", traits, marker.kind,
+  const key = ["procedure-sequence-marker", traits, marker.kind, Number(!!marker.implicit),
     sign.span.start, sign.span.end, source.start, source.end].join("|");
   return { kind: "procedure-sequence-marker", type: "connector-sign", traits,
-    members: 0, rows: 0, features: 0, owned: 0, relation,
+    members: 0, rows: 0, features: 0, owned: 0, relation, implicit: marker.implicit ? true : undefined,
     spanStart: sign.span.start, spanEnd: sign.span.end, sourceStart: source.start, sourceEnd: source.end,
     key, countFreeKey: key };
 }
@@ -2708,8 +2737,10 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
         selection.construction.kind !== "head-marker" || selection.motherType !== "head-marker-phrase" ||
         selection.construction.headSide !== (leading ? "right" : "left") ||
         (leading ? marker.sourceEnd > body.sourceStart : body.sourceEnd > marker.sourceStart)) return;
+    if (marker.implicit && (body.method.kind !== "absent-method" || body.events ||
+        !leading && marker.spanEnd === context.limit)) return;
     return sparseProcedureConstraint({
-      ...body, type: selection.motherType, traits: sparseProcedureTraits(body.method, body.rows, true),
+      ...body, type: selection.motherType, traits: sparseProcedureTraits(body.method, body.rows, true, !!body.ownerClosedSite),
       spanStart: left.spanStart, spanEnd: right.spanEnd, markerSide: leading ? "leading" : "trailing", marker
     });
   }
@@ -2723,17 +2754,41 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   if (!marker || left.sourceEnd > marker.sourceStart || marker.sourceEnd > right.sourceStart ||
       left.last.originEnd > marker.sourceStart || marker.sourceEnd > right.first.originStart ||
       left.sourceEnd > right.sourceStart) return;
-  const serial = left.serial && right.serial && marker.relation === AdviceRelation.Then;
+  const siteMembers = left.siteMembers || right.siteMembers;
+  if (marker.implicit && (!siteMembers || left.method.kind !== "absent-method" || right.method.kind !== "absent-method" ||
+      left.events || right.events)) return;
+  const anySite = left.ownerClosedSite || right.ownerClosedSite;
+  const separateSites = left.ownerClosedSite && right.ownerClosedSite;
+  if (anySite && (left.method.kind !== "absent-method" || right.method.kind !== "absent-method" ||
+      left.events || right.events || separateSites && marker.relation !== AdviceRelation.Then)) return;
+  const ownerClosedSite = anySite && !separateSites ? true : undefined;
+  const serial = !anySite && left.serial && right.serial && marker.relation === AdviceRelation.Then;
   // Record the proof on the actual production. The packed graph may
   // share its association; explicitly requested constructions stay valid.
-  const neutral = left.neutral && right.neutral &&
-    neutralProcedureTechniqueEdge(left.technique, right.technique, marker.relation) &&
+  const neutralTechnique = neutralProcedureTechniqueEdge(left.technique, right.technique, marker.relation);
+  const neutral = !separateSites && left.neutral && right.neutral && neutralTechnique &&
     associativeProcedureMethod(left.method, right.method);
-  // The original closed neutral relation retains the same ordered source
-  // columns and dependencies across associations. A packed interior-right
-  // split adds no new readings; discard it before allocating the Method,
-  // technique or mother descriptor. Explicit deduction still accepts it.
-  if (packed && (serial || neutral) && right.members !== 1) return;
+  const siteArity = left.siteArity !== undefined && right.siteArity !== undefined &&
+    marker.relation === AdviceRelation.Then && neutralTechnique ? left.siteArity + right.siteArity : undefined;
+  if (packed && right.members !== 1) {
+    if (siteArity && siteArity > 1) {
+      // Each pair of closed Sites has different actual owners. Their
+      // Then equation retains neither aggregate when joined, and one
+      // aggregate if just one daughter has it. Thus an even run has no
+      // aggregate; an odd run can retain exactly its odd-position ports.
+      // A single rightmost Action retains its own eligible port. The
+      // only additional split needed keeps any earlier eligible port by
+      // cancelling the last two Sites together, with their actual
+      // intervening zero-Site Actions and the authored ordered links.
+      // A Site-specific later recipient still sees every such owner.
+      if (!(siteArity % 2 && right.siteArity === 2 && right.beginsWithSite && right.endsWithSite)) return;
+    } else if (serial || neutral) {
+      // The closed neutral relation retains the same source columns and
+      // dependencies across associations. Explicit deduction still accepts
+      // every association; packed construction need not allocate them.
+      return;
+    }
+  }
   // This is the original explicit-edge technique operation, including its
   // retained left-path priority and After's temporal orientation. The result
   // records bounded positions in the actual unchanged Action columns.
@@ -2743,7 +2798,10 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
   if (!method) return;
   const members = left.members + right.members, rows = left.rows + right.rows;
   return sparseProcedureConstraint({
-    type: selection.motherType, traits: sparseProcedureTraits(method, rows),
+    type: selection.motherType, traits: sparseProcedureTraits(method, rows, false, !!ownerClosedSite),
+    ownerClosedSite, siteMembers, siteArity,
+    beginsWithSite: siteArity === undefined ? undefined : left.beginsWithSite,
+    endsWithSite: siteArity === undefined ? undefined : right.endsWithSite,
     members, directives: left.directives + right.directives, rows, events: left.events + right.events,
     relations: left.relations + right.relations + 1,
     features: members + rows + Number(method.kind === "method-fields") + 1,
