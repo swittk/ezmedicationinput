@@ -1252,6 +1252,8 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly calendarExclusion?: true;
+  readonly courseQualifier?: true;
+  readonly positionedTime?: true;
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureActivityEnd?: number;
   readonly amountOwner?: TextRange;
@@ -1550,6 +1552,11 @@ function calendarExclusionSource(source: ScalarUnificationConstraint): ScalarUni
 
 // This is a bounded, typed Calendar adjunct source. An unresolved
 // lexical reading retains provenance only; it supplies no exclusion value.
+function positionedCalendarSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = source.key + "|positioned-time";
+  return { ...source, key, countFreeKey: key, positionedTime: true };
+}
+
 export function localCalendarExclusion(calendar: HpsgSynsem["cont"]["clinicalAdjunct"]): boolean {
   if (!calendar || calendar.localRanges.length !== 1 || calendar.evidence.length !== 1) return false;
   const evidence = calendar.evidence[0];
@@ -1731,10 +1738,22 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
-  const result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
+  let result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  const timing = head.schedule;
+  if (timing && (timing.timeOfDay?.length || timing.when?.length || timing.clockWindow || timing.eventWindow ||
+      timing.calendarEvents?.length || timing.eventAlternatives?.length)) result = positionedCalendarSource(result);
   if (calendarExclusion) return calendarExclusionSource(result);
+  if (!head.method && !head.dose && !site && !valence.prn && !action &&
+      head.schedule?.duration !== undefined && valence.temporal?.durations?.length === 1 &&
+      valence.temporal.durations[0].kind === "duration" &&
+      onlyProcedureFields(head.schedule, ["duration", "durationMax", "durationComparator", "durationUnit",
+        "durationRange", "sourceRanges", "attachmentClass"])) {
+    const key = result.key + "|course-qualifier";
+    result = { ...result, key, countFreeKey: key, courseQualifier: true };
+  }
+
   if (sign.type === "connector-sign" && cont.coordinationMarker?.coordination === "disjunction" &&
       !cont.coordinationMarker.implicit && context?.clinicalCache.immediateSuccessors) {
     const key = result.key + "|alternative";
@@ -2246,12 +2265,15 @@ function composeScalarConstraintFields(
   if (!selected) return;
   const operation = selected.construction.operation;
   const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
-  if (exclusion && (!left.schedule && !(left.traits & SIGN_TRAIT_BITS.dose) ||
+  // A recurrence-wide Calendar and a Calendar on one selected Time have
+  // different receiving slots. A positioned operand uses its existing
+  // local-Time relation, never the recurrence qualifier equation.
+  if (exclusion && (left.positionedTime || !left.schedule ||
       left.calendarExclusion || operation !== "unify" || selected.construction.headSide === "right")) return;
   // A later Time adjunct refines an already restricted head. An
   // unsaturated Calendar adjunct has no head for that Time to select.
   const carryExclusion = left.calendarExclusion && left.type !== "clinical-adjunct-sign" &&
-    left.schedule && !right.calendarExclusion && right.schedule &&
+    left.schedule && !right.calendarExclusion && right.courseQualifier &&
     !right.members && !(right.traits & SIGN_TRAIT_BITS.dose) &&
     operation === "unify" && selected.construction.headSide !== "right";
   if (left.calendarExclusion && !carryExclusion || right.calendarExclusion && !exclusion) return;
@@ -2303,6 +2325,11 @@ function composeScalarConstraintFields(
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
   if (exclusion || carryExclusion) return calendarExclusionSource(result);
+  if (left.positionedTime || right.positionedTime) {
+    const positioned = positionedCalendarSource(result);
+    return left.immediate || right.immediate ? immediateSource(positioned) : positioned;
+  }
+
   return left.immediate || right.immediate ? immediateSource(result) : result;
 }
 
