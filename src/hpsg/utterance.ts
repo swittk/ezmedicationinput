@@ -20544,15 +20544,22 @@ function projectIndependentActions(input: HpsgActiveConstraint): UtteranceConstr
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | acceptsMarker } };
   }
   const active = input as IndependentActionConstraint;
-  if (active.kind !== "independent-actions" || active.members < 2) return null;
-  // MUST_REMOVE_BEFORE_033_MERGE: the selected member/link treatment query
-  // after scope/Amount closure is not yet factored. Semantic closure owns
-  // replacing this explicit unknown with that bounded correlated reader.
-  if (active.treatment) return null;
+  if (active.kind !== "independent-actions") return null;
   return independentActionsObservation(active);
 }
 
-function independentActionsObservation(active: IndependentActionConstraint | MarkedIndependentActionConstraint): UtteranceConstraint {
+function independentActionsObservation(
+  active: IndependentActionConstraint | MarkedIndependentActionConstraint,
+  current?: UtteranceSourceQuery | UtteranceMarkedSourceQuery
+): UtteranceConstraint | null {
+  if (active.members < 2) return null;
+  // Equal packed Action keys can carry different selected Site owners.
+  // Treatment therefore requires the forest's original current row, whose
+  // owner position and member fields travel together through scope and Dose.
+  // A null static projection requests that row from receiverRows.
+  if (active.treatment && !current) return null;
+  if (current && (current.source.kind !== active.kind || current.source.key !== active.key)) return null;
+  if (current) active = current.source;
   // Each constructed Action group is one actual constituent. The producer
   // proves exact directive/source closure. An incoming coordinator, terminal
   // relation or the marked source's leading implicit boundary keeps its
@@ -22678,13 +22685,8 @@ export function utteranceCurrentQuery(
         }
       }
       if (producer !== independentActions ||
-          query.stage !== "independent-source" && query.stage !== "marked-source" ||
-          (active as IndependentActionConstraint | MarkedIndependentActionConstraint).kind !== query.source.kind ||
-          query.source.key !== active.key || query.source.members < 2) return null;
-      // This licenses the current source constituent only. The carrier must
-      // also advance the query on its actual receiving producing edge and
-      // retain every joint source restriction for the selected Site/owner.
-      return independentActionsObservation(query.source);
+          query.stage !== "independent-source" && query.stage !== "marked-source") return null;
+      return independentActionsObservation(active as IndependentActionConstraint | MarkedIndependentActionConstraint, query);
     }
   };
 }

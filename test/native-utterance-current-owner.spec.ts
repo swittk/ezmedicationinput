@@ -362,14 +362,25 @@ describe("actual native current Site owner query", () => {
     expect(application.fs.features.RIGHT_DTR).toBe(dose.fs);
     expect(procedureTreatmentRight(application.synsem)).toBe(true);
     expect(procedureTreatmentRight(right)).toBe(true);
+    const project = required(compileDaughterPlan(utterance, f.context).constraint?.project, "static projection");
+    const ownerKeys = new Set<string>();
     for (const arm of f.arms) {
       const current = source(arm.root);
+      const { start, end } = arm.root.span;
+      expect(current.source.treatment).toBe(true);
+      expect(project(production, current.source, start, end)).toBeNull();
+      const row = required(query.classify(current), "selected treatment owner");
+      ownerKeys.add(row.key);
+      const observation = required(query.project(production, current.source, row, start, end), "treatment projection");
+      expect(observation.key).toBe("foreign:" + current.source.key);
+      expect(query.project(production, { ...current.source, key: "different" }, row, start, end)).toBeNull();
       expect(procedureTreatmentLeft(arm.root.synsem)).toBe(true);
       expect(procedureTreatmentLeft(current.memberRead)).toBe(true);
       expect(procedureMemberMode({ synsem: arm.root.synsem }, { synsem: application.synsem }, link, true)).toBe(1);
       expect(procedureMemberMode(current.memberRead, right, link, true)).toBe(1);
       expect(current.owner.site).toBe(arm.root.synsem.valence.site);
     }
+    expect(ownerKeys.size).toBe(2);
   });
 
   it("transports the current owner through original completed and pending scalar refinements", () => {
