@@ -22547,7 +22547,10 @@ function scalarMemberTransport(state: UtteranceConstraint,
         scalarLocalTime(left))) return "retain-right";
   const directive = right.stage === "scalar-source" && !!right.source.directiveScope &&
     right.source.pendingEnd === undefined;
-  if (!(right.stage === "scope-predicate" && right.source.executable || scalarLocalTime(right) || directive)) return;
+  // A delimiter with no semantic fields can follow a pending clinical
+  // scope. It does not consume or replace the original signed coordinator.
+  const empty = right.stage === "scalar-source" && right.receiving?.kind === "empty-marker";
+  if (!(right.stage === "scope-predicate" && right.source.executable || scalarLocalTime(right) || directive || empty)) return;
   if (left.stage === "pending-scalars" && left.hasAmountSource &&
       retainsPendingTimeMarker(state, left.marker.receiving?.marker)) return "retain";
   if (left.stage === "scalar-members" && left.hasAmountSource && (!("multiple" in left) || left.multiple) &&
