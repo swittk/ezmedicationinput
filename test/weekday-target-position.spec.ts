@@ -96,3 +96,27 @@ it("removes only the matched Tuesday position in an inclusive weekday list or da
     expect(calculateTotalUnits({ dosage, ...q }).totalUnits).toBe(13);
   }
 });
+
+it.each(["morning", "07:15"])("withholds only the %s dose on either branch of every ordered weekday pair", position => {
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  for (const first of days) for (const second of days) {
+    if (first === second) continue;
+    const pair = [first, second];
+    for (const held of pair) {
+      const source = `Take 2 capsules twice daily on ${first}s or ${second}s, hold the ${position} dose on ${held}.`;
+      for (const dosage of views(source)) {
+        const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+        expect(rows, source).toHaveLength(2);
+        for (let i = 0; i < pair.length; i++) {
+          const day = pair[i];
+          const date = String(days.indexOf(day) + 4).padStart(2, "0");
+          const choice = rows[i].choice!;
+          const q = { ...week, ...clinic, alternativeChoices: { [choice.groupId]: choice.branchId } };
+          const expected = day === held ? [date + "T19:45"] : [date + "T07:15", date + "T19:45"];
+          expect(times(dosage, q), source).toEqual(expected);
+          expect(calculateTotalUnits({ dosage, ...q }).totalUnits, source).toBe(2 * expected.length);
+        }
+      }
+    }
+  }
+}, 60000);

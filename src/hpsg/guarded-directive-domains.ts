@@ -10,7 +10,7 @@ import { independentActionTechnique, composeIndependentActionTechnique, type Ind
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
-import { commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -1244,7 +1244,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
-  readonly calendarHold?: "open" | "closed";
+  readonly calendarHold?: "open" | "closed" | "targeted" | "marked" | "selected" | "attached";
   readonly measuredProhibition?: "bare" | "time" | "need" | "both";
   readonly relativeTime?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
@@ -1650,7 +1650,8 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const action = actions[0];
   const dose = withholding[0].target.dose;
   const time = action.args[1];
-  if (dose && !sign.span.start && sign.type === "head-complement-phrase" &&
+  const targeted = selectsHoldCalendar(sign);
+  if ((dose && !sign.span.start || targeted) && sign.type === "head-complement-phrase" &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       action.args.length === 2 && action.args[0].role === AdviceArgumentRole.Object &&
       action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
@@ -1660,6 +1661,7 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
       selectedActionOrigin(directives[0].frame) === selectedActionOrigin(action)) {
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, time.span.end, "target");
+    if (targeted) return calendarState(open, "targeted");
     const key = open.key + "|calendar-hold";
     return { ...open, calendarHold: "open", key, countFreeKey: key };
   }
@@ -1804,14 +1806,15 @@ function composeScalarConstraintFields(
     return procedureSiteScalar(scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
   }
-  if (left.calendarHold === "open") {
+  if (left.calendarHold === "open" || left.calendarHold === "marked") {
     if (left.pendingEnd !== sourceEnd || right.members || !right.schedule || right.route || right.prn ||
         right.cycle || right.type !== "head-marker-phrase" && right.type !== "schedule-sign" && right.type !== "clause-sign") return;
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (schema?.construction.operation !== "unify" || schema.motherType !== "clause-sign") return;
-    const held = scalarConstraint(schema.motherType, left.traits | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["clinical-adjunct"],
+    const held = scalarConstraint(schema.motherType, (left.traits & ~SIGN_TRAIT_BITS.marked) | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["clinical-adjunct"],
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
+    if (left.calendarHold === "marked") return calendarState(held, "selected");
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
@@ -2125,6 +2128,11 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
   return { kind: "predicate-boundary", key, countFreeKey: key, traits, sourceWidth, owned, members: 0, features: 0 };
 }
 
+function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>): ScalarUnificationConstraint {
+  const key = value.key + "|calendar:" + calendarHold;
+  return { ...value, calendarHold, key, countFreeKey: key };
+}
+const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
 const SignedTimeScopeRole = 8192;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
@@ -2608,13 +2616,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "procedure-atom") return sparse;
       if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
-      if (state.kind === "predicate-boundary") return { left: 0, right: PredicateBoundaryRole };
+      if (state.kind === "predicate-boundary") return { left: HoldBoundary, right: PredicateBoundaryRole };
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
       if (state.kind === "scope-predicate")
         return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.calendarHold === "targeted") return { left: 0, right: HoldBoundary };
+        if (state.calendarHold === "marked") return { left: SignedTimeScopeRole, right: 0 };
+        if (state.calendarHold === "selected") return { left: 0, right: HoldRecipient };
+        if (state.calendarHold === "attached") return { left: 0, right: 0 };
         // An open Time selects its Event. A measured prohibition can instead
         // bind a schedule to its own signed Action.
         // Bare guarded and measured operands never enter that join.
@@ -2622,7 +2634,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | sparse.left | (pendingTime ? SignedTimeScopeRole : 0) |
+        return { left: scalar | sparse.left | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
           right: scalar | sparse.right | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
@@ -2709,6 +2721,21 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
         const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.executable)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
+      }
+      if (a.kind === "predicate-boundary" && b.kind === "scalar-unification" && b.calendarHold === "targeted") {
+        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+        if (schema?.motherType !== "head-marker-phrase") return;
+        return calendarState(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+          false, false, false, false, b.clause, 1, a.owned + b.owned, true,
+          a.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked");
+      }
+      if (b.kind === "scalar-unification" && b.calendarHold === "selected" && a.kind === "scalar-unification") {
+        if (a.members !== 1 || !a.schedule || !a.scopeOwner || a.pendingEnd !== undefined || a.preparationBinding ||
+            !(a.traits & SIGN_TRAIT_BITS.dose) || !(a.traits & SIGN_TRAIT_BITS["administration-head"])) return;
+        const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
+        if (schema?.construction.operation !== "coordinate-actions") return;
+        return calendarState(scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, a.prn, a.cycle,
+          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "attached");
       }
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;

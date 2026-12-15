@@ -9636,6 +9636,24 @@ export function commandRole(daughter: HpsgConditionInput | NativeUnificationSour
   return !before && explicitWarningList(daughter) ? BoundaryRole.WarningList : BoundaryRole.Command;
 }
 
+/** A local Object with a pending calendar argument still needs its weekday
+ * before the hold can become an independent command. The schedule relation
+ * and the grammar must agree on that boundary. */
+export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
+  const { instructionActions: actions, instructionWithholding: holds } = sign.synsem.valence;
+  if (sign.type !== "head-complement-phrase" || actions?.length !== 1 || holds?.length !== 1) return false;
+  const action = actions[0], hold = holds[0], target = hold.target;
+  if (hold.adviceOnly || hold.requiresNegation || target.dose || target.hasUnconsumedSource ||
+      !(target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
+      action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) || action.args.length !== 2) return false;
+  const [object, calendar] = action.args;
+  const end = conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd;
+  return object.role === AdviceArgumentRole.Object && object.span?.end === end &&
+    calendar.role === AdviceArgumentRole.Time && calendar.relation === AdviceRelation.On &&
+    !!calendar.span && end <= calendar.span.start && calendar.span.end === action.span.end;
+}
+
 function independentCommand(daughter: HpsgConditionInput, before: boolean): boolean {
   const synsem = daughter.synsem;
   const actions = synsem.valence.instructionActions;
@@ -9647,6 +9665,7 @@ function independentCommand(daughter: HpsgConditionInput, before: boolean): bool
       // before the Clock closes over the selected medication target.
       const end = conditionInputToken(daughter.tokens, daughter.tokens.length - 1)!.sourceEnd;
       if (!before && !synsem.head.schedule && action.span.end > end) {
+        if (selectsHoldCalendar(daughter)) continue;
         const time = action.args.find(arg => isClockTimeArgument(arg) && arg.span &&
           end <= arg.span.start && arg.span.end === action.span.end);
         if (time && synsem.valence.instructionWithholding?.some(member =>
@@ -13324,7 +13343,8 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeScalarUnificationSource<TProducing> | undefined {
-  const operation = producing.kind !== "scope-predicate" && producing.directiveCoordination === "coordinated"
+  const operation = producing.kind !== "scope-predicate" &&
+    (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached")
     ? "coordinate-actions" : "unify";
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);

@@ -21032,6 +21032,9 @@ interface ScalarAdministrationReceivingRead {
   readonly unmeasured?: true;
   readonly unmeasuredSite?: TextRange;
   readonly requiredSite?: TextRange;
+  // One source offset, independent of the number of coordinated days.
+  // Values and frequency remain on the selected schedule.
+  readonly lastDayStart?: number;
   readonly boundCadence?: TextRange;
   readonly boundPrn?: TextRange;
   readonly boundCourse?: TextRange;
@@ -21127,6 +21130,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   const key = [read.dimensions, Number(read.timed), Number(read.hasClock), Number(!!read.unmeasured), read.doseRange?.start,
     read.doseRange?.end, Number(read.indicationEligible), Number(read.guarded),
     read.indicationRange?.start, read.indicationRange?.end, read.left, right, Number(juxtaposition)].join("|") +
+    (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
     (read.unmeasuredSite ? "|site:" + read.unmeasuredSite.start + ":" + read.unmeasuredSite.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
@@ -21207,8 +21211,9 @@ function markedBoundModifier(body: ScalarAdministrationReceivingRead,
     ? lastScalarQualifier(body) : undefined;
   const base = (!body.guarded ? body.clockRange ?? body.ownedEventRange
     : undefined) ?? closedQualifier;
-  if ((!body.bound && !body.unmeasured) || !base || !marker.sourceRange || marker.implicit ||
-      base.end > marker.sourceRange.start ||
+  if ((!body.bound && !body.unmeasured) || !marker.sourceRange || marker.implicit ||
+      (body.lastDayStart !== undefined && (marker.coordination === "conjunction" || marker.coordination === "disjunction")
+        ? body.lastDayStart >= marker.sourceRange.start : !base || base.end > marker.sourceRange.start) ||
       body.eventChoiceRange && marker.sourceRange.end > body.eventChoiceRange.start) return;
   const adjunct = !!body.directiveClosed;
   return { kind: "marked-bound-modifier", body, marker,
@@ -21405,6 +21410,8 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   }
   const literalAmount = fixedScalarDose(dose);
   const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, outgoing, literalAmount,
+    lastDayStart: bound && sign.synsem.head.schedule?.dayOfWeek?.length && timing?.constraints?.length === 1
+      ? timing.constraints[0].sourceRange.start : undefined,
     boundCadence: cadence, boundPrn: prn, boundCourse: bound ? selectedScalarCourseRange(sign.synsem) : undefined,
     boundOccurrenceRange: bound ? selectedOccurrenceBoundRange(sign.synsem) : undefined,
     clockRange, eventChoiceRange,
@@ -21553,7 +21560,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   // A bare registered product form contributes a Route, not a selected
   // Dose, Method, or temporal owner (these are excluded by this shape).
   const productRoute = head.route?.productFormKey && head.route.attachmentClass !== "procedure" ? true : undefined;
-  if ((!head.route || productRoute) && (dimensions & ~qualifierDimensions) === ScalarModifierDimension.Time) {
+  if ((!head.route || productRoute) && (dimensions & ~(qualifierDimensions | ScalarModifierDimension.Day)) === ScalarModifierDimension.Time) {
     if (clocks?.length === 1 && (!anchors?.length || eventChoice) &&
         !clocks[0].owner && clocks[0].selectedScope !== "procedure" && !clocks[0].relation &&
         head.schedule?.timeOfDay?.length && !head.schedule.when?.length)
@@ -21615,6 +21622,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number): ScalarReceivingRead | undefined {
   if (!context || source.cycle || source.preparationBinding) return;
+  if (source.calendarHold === "attached" && left?.kind === "scalar-administration" && left.bound && left.doseRange)
+    return scalarAdministrationReceiving(context, left, start, end);
   const administration = left?.kind === "scalar-administration" ? left :
     right?.kind === "scalar-administration" ? right : undefined;
   const modifier = left?.kind === "scalar-modifier" ? left :
@@ -21642,7 +21651,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   }
   if (source.type === "head-marker-phrase" && source.members === 1 && source.scopeOwner &&
       right?.kind === "empty-marker" && left?.kind === "scalar-administration" && left.bound &&
-      source.pendingEnd !== undefined && source.pendingEnd > context.tokens[end - 1].sourceEnd)
+      (source.pendingEnd !== undefined && source.pendingEnd > context.tokens[end - 1].sourceEnd ||
+       left.directiveClosed && left.boundCadence && left.boundCadence.end <= context.tokens[split].sourceStart))
     return scalarAdministrationReceiving(context, left, start, end);
   if (source.kind === "guarded-scalar" && source.followUp && source.members === 1 &&
       !!(source.traits & SIGN_TRAIT_BITS.dose) && administration?.doseRange)
@@ -21839,7 +21849,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     left.cadenceRange && right.cadenceRange && left.cadenceRange.end <= right.cadenceRange.start;
   // Preserve the actual weekday alternatives on the daughter signs.
   // Only an explicit conjunction closes the coordination slot here.
-  const signedDays = dimensions === ScalarModifierDimension.Day && overlap && right.position?.day &&
+  const signedDays = overlap === ScalarModifierDimension.Day && right.position?.day &&
+    !(dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time | ScalarModifierDimension.Cadence)) &&
     !(left.coordinationMarker && right.coordinationMarker) && markerRange && !coordinationMarker?.implicit &&
     (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
     (left.position?.day ? left.position.lastDay < markerRange.start :
@@ -21861,7 +21872,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     clock: leftTime.clock ?? rightTime.clock, eventChoice: leftTime.eventChoice ?? rightTime.eventChoice
   } : independentEvent && leftTime?.event && rightTime?.event ? {
     [alternativeEvents ? "eventChoice" : "event"]: { start: leftTime.event.start, end: rightTime.event.end }
-  } : leftTime && retainsTime(right) ? leftTime : rightTime && retainsTime(left) ? rightTime : undefined;
+  } : left.position?.day && !leftTime && rightTime?.clock && !left.hasClock &&
+      !(left.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence)) &&
+      left.position.lastDay < rightTime.clock.start
+    ? rightTime : leftTime && retainsTime(right) ? leftTime : rightTime && retainsTime(left) ? rightTime : undefined;
   const authoredTime = leftTime?.authoredTime ?? rightTime?.authoredTime;
   const activity = leftTime?.activity ?? rightTime?.activity;
   const timeFrontier = authoredTime || activity ? { ...positionalTime, authoredTime, activity } : positionalTime;
@@ -21910,6 +21924,16 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
 
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
+  if (source.calendarHold === "marked" || source.calendarHold === "selected") {
+    const selected = source.calendarHold === "selected";
+    return { key: "foreign-calendar-target:" + source.key, members: 1, rankMode: 12,
+      actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+        adjunct: selected, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: selected ? UtteranceRole.BeforePhrase : 0,
+        right: selected ? UtteranceRole.AfterPhrase | UtteranceRole.Following : 0 } };
+  }
   if (source.selectedProcedureSite === "closed") {
     // The completed Action owns the Site and can take a terminal delimiter
     // or participate as a procedure adjunct. It supplies no Dose or Route.
@@ -22550,8 +22574,19 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   if (prn && source.prn) observed |= ScalarModifierDimension.Prn;
   if (course && !marker) observed |= ScalarModifierDimension.Course;
   if (time.occurrenceBoundRange && !marker) observed |= ScalarModifierDimension.OccurrenceBound;
+  const day = time.position?.day ? time.position : undefined;
+  const priorDay = owner.read.lastDayStart;
+  // The weekday phrase already owns both sides of this choice. Its
+  // original schedule carries the alternatives through attachment.
+  if (day && marker?.coordination === "disjunction" && !marker.implicit && marker.sourceRange &&
+      day.firstDay < marker.sourceRange.start && marker.sourceRange.end <= day.lastDay) marker = undefined;
+  const joinsDays = day && priorDay !== undefined && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") &&
+    !marker.implicit && marker.sourceRange && priorDay < marker.sourceRange.start && marker.sourceRange.end <= day.firstDay;
+  if (day && (!marker || joinsDays || marker.sourceRange && !marker.implicit &&
+      (marker.coordination === "conjunction" || marker.coordination === "disjunction") && day.lastDay < marker.sourceRange.start))
+    observed |= ScalarModifierDimension.Day;
   const overlap = owner.read.dimensions & observed;
-  if (!observed || observed !== time.dimensions || overlap && !(overlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents))) return;
+  if (!observed || observed !== time.dimensions || overlap && !(overlap === ScalarModifierDimension.Day && joinsDays) && !(overlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents))) return;
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||
@@ -22561,6 +22596,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     directiveClosed: closesDirective || owner.read.directiveClosed,
     dimensions: owner.read.dimensions | observed, timed: owner.read.timed || time.timed,
     hasClock: owner.read.hasClock || time.hasClock,
+    lastDayStart: day?.lastDay ?? priorDay,
     boundCadence: cadence ?? owner.read.boundCadence,
     boundPrn: prn ?? owner.read.boundPrn,
     boundCourse: course ?? owner.read.boundCourse,
@@ -22572,7 +22608,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     activityRange: activity ?? owner.read.activityRange,
     authoredTimeRange: authoredTime ?? owner.read.authoredTimeRange,
     hasEventSelection: !!authoredTime || !!eventChoice || !!activity || !!event && time.eventFragment || owner.read.hasEventSelection }, start, end);
-  return marker && !joinsEvents ? markedBoundModifier(body, marker, start) : body;
+  return marker && !joinsEvents && !joinsDays ? markedBoundModifier(body, marker, start) : body;
 }
 
 function scalarQueryInput(input: UtteranceCurrentConstraint): boolean {
@@ -22895,6 +22931,19 @@ function scalarMemberTransport(state: UtteranceConstraint,
   // extent until the coordinated Course charges its actual final recipient.
   // The original production retains that dependency; this is only a group
   // interface, not a claim that the antecedent's latent target was closed.
+  // A weekday coordinated with a measured weekday can also be an
+  // utterance pair. Only retain that group when the selected rule actually
+  // produced two members. It still owns the frequency and both days.
+  if (closed && state.members === 2 && amount?.bound && amount.doseRange &&
+      amount.lastDayStart !== undefined && right.stage === "pending-time" &&
+      (right.marker.stage === "conjunction-marker" || right.marker.stage === "alternative-marker")) {
+    const marker = right.marker.receiving?.marker;
+    const next = right.body.receiving;
+    if (marker?.sourceRange && !marker.implicit && amount.lastDayStart < marker.sourceRange.start &&
+        next?.kind === "scalar-modifier" && next.position?.day && !next.coordinationMarker &&
+        !next.route && !next.procedureSchedule && marker.sourceRange.end <= next.position.firstDay &&
+        !(next.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time))) return "join";
+  }
   const signedSuccessor = right.stage === "pending-scalars" && right.hasAmountSource ||
     right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" && !!right.receiving.incoming;
   if (closed && (scalarMemberSeries(left) || amount?.doseRange && amount.bound && signedSuccessor) &&
@@ -22984,6 +23033,16 @@ function incompatibleScalarAmounts(source: ScalarUnificationConstraint | Guarded
     a.literalAmount !== b.literalAmount && !b.bound &&
     (source.type === "head-complement-phrase" || source.type === "head-adjunct-phrase" ||
       source.type === "clause-sign");
+}
+
+function pendingWeekdayClock(active: HpsgActiveConstraint | undefined,
+  left: UtterancePendingTimeCurrent | UtterancePendingTimeQuery, right: ScalarReceivingRead | undefined): boolean {
+  const day = left.body.receiving;
+  return day?.kind === "scalar-modifier" && day.dimensions === ScalarModifierDimension.Day &&
+    !!day.position?.day && right?.kind === "scalar-modifier" && right.dimensions === ScalarModifierDimension.Time &&
+    !!right.timeFrontier?.clock && day.position.lastDay < right.timeFrontier.clock.start &&
+    !right.coordinationMarker && !right.procedureSchedule && !right.route &&
+    retainsPendingTimeMarker(active, left.marker.receiving?.marker);
 }
 
 function pendingTimeRead(read: ScalarReceivingRead | undefined, conjunction = false): boolean {
@@ -23085,6 +23144,9 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
       isConstructedUtterance(active) && !(active as UtteranceConstraint).pending &&
       (active as UtteranceConstraint).members === (left.stage === "unmeasured-time" ? 1 : 2))
     return {...left, pendingRecipientMarker: right.range};
+  if (left.stage === "pending-time" && right.stage === "scalar-source" && right.source.calendarHold === "selected" &&
+      left.body.receiving?.kind === "scalar-modifier" && left.body.receiving.position?.day &&
+      retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
   if (right.stage === "pending-time" &&
       (left.stage === "scalar-source" || left.stage === "unmeasured-time" && !left.instruction)) {
     const read = left.receiving;
@@ -23975,8 +24037,8 @@ export function utteranceCurrentQuery(
         if (innerOtherwiseCannotBindSequence(left, right) || guardEndpointAsAmount(context, left, right, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
-        if (left.stage === "pending-time" && left.marker.stage === "conjunction-marker" &&
-            right.stage === "scalar-source" && isConstructedUtterance(active)) {
+        if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
+            (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving))) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
           return body ? pendingTimeQuery(scalarSourceQuery(body.source, body.memberRead.fields, body.receiving),
             left.marker, left.memberStart) : null;
@@ -24042,6 +24104,8 @@ export function utteranceCurrentQuery(
         return { ...left, source: predicate,
           key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
       const scalar = scalarProcedureSource(active);
+      if (scalar?.calendarHold === "marked" && left.stage === "implicit-delimiter" && right.stage === "scalar-source")
+        return scalarSourceQuery(scalar, 0);
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const read = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
         return read ? scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.fields), read) : null;
@@ -24114,8 +24178,8 @@ export function utteranceCurrentQuery(
         if (innerOtherwiseCannotBindSequence(left, right) || guardEndpointAsAmount(context, left, right, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
-        if (left.stage === "pending-time" && left.marker.stage === "conjunction-marker" &&
-            right.stage === "scalar-source" && isConstructedUtterance(active)) {
+        if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
+            (left.marker.stage === "conjunction-marker" || pendingWeekdayClock(active, left, right.receiving))) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
           return body ? { stage: "pending-time", body, marker: left.marker, memberStart: left.memberStart } : null;
         }
@@ -24177,6 +24241,8 @@ export function utteranceCurrentQuery(
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate };
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
+      if (scalar?.calendarHold === "marked" && left.stage === "implicit-delimiter" && right.stage === "scalar-source")
+        return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const receiving = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
         return receiving ? { stage: "scalar-source", source: scalar, receiving,
@@ -24217,9 +24283,13 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && query.stage === "procedure-program-observation" && query.source.key === active.key)
         return projectIndependentActions(active, start);
       if (producer === utteranceProduction && query.stage === "pending-time" && isConstructedUtterance(active))
-        // The actual scalar source bounds the sole retained Time member,
-        // including its original nested shared-adjunct refinement.
-        return { ...active, featureBound: query.body.source.features + Number(!!query.localSite) * 4 };
+        // A pending day can already carry the selected withholding Action.
+        // Bound the complete span, including that Action, without tracking
+        // histories or counting alternative derivations.
+        return { ...active, featureBound: query.body.receiving?.kind === "scalar-modifier" &&
+          query.body.receiving.position?.day
+          ? 2 * (end - start + context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart)
+          : query.body.source.features + Number(!!query.localSite) * 4 };
       if (producer === utteranceProduction && isConstructedUtterance(active)) {
         const state = active as UtteranceConstraint;
         if ((query.stage === "closed-directive-pair" || query.stage === "open-alternative-pair") &&

@@ -120,3 +120,30 @@ it("keeps a final command's course local after a choice of days", () => {
     expect(calculateTotalUnits({ dosage, ...q, durationValue: 28 }).totalUnits).toBe(8);
   }
 });
+
+it.each(["and", "or"])("applies both-dose holds to either weekday of every ordered %s pair", link => {
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  for (const first of days) for (const second of days) {
+    if (first === second) continue;
+    const pair = [first, second];
+    for (const held of pair) {
+      const source = `Take 2 capsules twice daily on ${first}s ${link} ${second}s, hold both doses on ${held}.`;
+      const parsed = parseSig(source);
+      expect(parsed.meta.leftoverText, source).toBeFalsy();
+      const remaining = held === first ? second : first;
+      const date = String(days.indexOf(remaining) + 4).padStart(2, "0");
+      for (const dosage of views(parsed)) {
+        if (link === "and") {
+          expect(calculateTotalUnits({ dosage, ...week }).totalUnits, source).toBe(4);
+          const due = nextDueDoses(dosage, week).filter(t => t < "2027-01-11");
+          expect(due.map(t => t.slice(8, 10)), source).toEqual([date, date]);
+        } else {
+          const { due, totals } = alternatives(dosage);
+          expect(totals(), source).toEqual(pair.map(day => day === held ? 0 : 4));
+          expect(due.map(times => times.map(t => t.slice(0, 2))), source)
+            .toEqual(pair.map(day => day === held ? [] : [date, date]));
+        }
+      }
+    }
+  }
+}, 60000);
