@@ -23046,15 +23046,16 @@ function scalarMemberTransport(state: UtteranceConstraint,
     right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" && !!right.receiving.incoming;
   if (closed && (scalarMemberSeries(left) || amount?.doseRange && amount.bound && signedSuccessor) &&
       (right.stage === "pending-scalars" && right.hasAmountSource || scalarMemberSeries(right))) return "join";
-  // An empty boundary has no member or reference to add to an
-  // independently linked original group.
-  if (closed && right.stage === "scalar-members" && right.hasIndependentLink &&
-      right.hasAmountSource && left.stage === "scalar-source" &&
-      left.source.type === "connector-sign" && left.receiving?.kind === "empty-marker")
+  // A licensed semantically empty boundary adds no member or reference;
+  // retain the original closed group, regardless of its internal links.
+  if (closed && state.members > 1 && right.stage === "scalar-members" &&
+      (!("multiple" in right) || right.multiple) && right.hasAmountSource &&
+      left.stage === "scalar-source" && left.source.type === "connector-sign" &&
+      left.receiving?.kind === "empty-marker")
     return "retain-right";
   if (closed && right.stage === "scalar-members" && scalarMemberSeries(right) &&
       (left.stage === "scope-predicate" && left.source.executable &&
-        (left.source.marked || left.source.clinical && right.hasIndependentLink) ||
+        (left.source.marked || left.source.clinical && !right.trailingAlternative) ||
         scalarLocalTime(left))) return "retain-right";
   if (closed && (left.stage === "scalar-members" && left.hasAmountSource ||
                  left.stage === "closed-directive-pair" && left.hasAmountSource && state.members === 2) &&
@@ -23096,11 +23097,11 @@ function scalarMemberTransport(state: UtteranceConstraint,
       retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && observesPendingScalarTiming(right.receiving))
     return "retain";
-  if (closed && left.stage === "scalar-members" && left.hasAmountSource && left.hasIndependentLink &&
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
       !left.trailingAlternative && right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
       observesPendingScalarTiming(right.receiving))
-    // The original independent group retains both measured owners. Only
-    // its selected right-daughter endpoint can receive this refinement.
+    // The original group retains all members. The producing equation,
+    // not this observation, selects the time-bearing member.
     return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Cadence &&
