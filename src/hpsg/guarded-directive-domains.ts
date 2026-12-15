@@ -2193,6 +2193,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
   };
   return {
     nativeConstraintEdges: () => true,
+    equivalentPackedSplit(mother, left, right) {
+      const body = mother as ProcedureSequenceConstraint;
+      if (body.kind !== "procedure-sequence" || !(body.serial || body.neutral) || body.marker) return false;
+      const a = sequenceInput(left as IndependentActionInput), b = sequenceInput(right as IndependentActionInput);
+      return a?.kind === "procedure-sequence" && b?.kind === "procedure-sequence" && b.members !== 1;
+    },
     daughterRoles(active) {
       const state = active as IndependentActionInput;
       const sparse = sequenceRoles(sequenceInput(state));

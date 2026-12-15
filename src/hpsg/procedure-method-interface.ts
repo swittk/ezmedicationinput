@@ -1,6 +1,7 @@
 import { NativePortIndex, type NativePortClass } from "./native-relation-admission";
 import { mergeMethodFields, type MethodMergeFields } from "./procedure-method-source";
 import type { HpsgMethodFeature } from "./signature";
+import { equalStructuredValues } from "../stable-structure";
 
 interface ProcedureMethodObservation {
   readonly port: NativePortClass;
@@ -15,6 +16,27 @@ export type ProcedureMethodInterface = ProcedureMethodObservation & (
   { readonly kind: "absent-method"; readonly fields: undefined } |
   { readonly kind: "method-fields"; readonly fields: MethodMergeFields }
 );
+
+/** A single shared Method value is associative when all observable
+ * fields match and the only differing field is its ordered source range.
+ * The original tie picks the leftmost range and appends every source head.
+ * Competing wording, a reference or a selected owner keeps both splits. */
+export function associativeProcedureMethod(
+  left: ProcedureMethodInterface, right: ProcedureMethodInterface
+): boolean {
+  const a = left.fields, b = right.fields;
+  if (!a || !b) return true;
+  return a.headClass === "procedure" && b.headClass === "procedure" &&
+    a.procedureHead === true && b.procedureHead === true &&
+    !a.actionOwner && !b.actionOwner && !a.doseReference && !b.doseReference &&
+    a.verb === b.verb && a.text === b.text && a.productFormKey === b.productFormKey &&
+    a.defaultRoute === b.defaultRoute && a.usesSiteRoute === b.usesSiteRoute &&
+    a.lexicalHeadLength === b.lexicalHeadLength && a.requiresPreparation === b.requiresPreparation &&
+    a.durationValence === b.durationValence && a.supportVerb === b.supportVerb &&
+    a.applicationVerb === b.applicationVerb &&
+    !!a.sourceRange && !!b.sourceRange && a.sourceRange.end <= b.sourceRange.start &&
+    equalStructuredValues(a.textElement, b.textElement) && equalStructuredValues(a.coding, b.coding);
+}
 
 /** One instance belongs to one parse's Method merge equation. Equal keys
  * certify that equation's observations only: they do not prove range

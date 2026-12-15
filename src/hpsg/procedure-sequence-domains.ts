@@ -1,4 +1,5 @@
-import { inertProcedureSequenceTechnique } from "./administration-technique";
+import { associativeProcedureMethod } from "./procedure-method-interface";
+import { inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
 import { durationProcedure } from "./unification";
 import type { NativeUnificationSource } from "./unification";
 import { nativeSourceMeaning, nativeSourceIdentity } from "./source-history";
@@ -2522,6 +2523,8 @@ export interface ProcedureSequenceConstraint extends HpsgActiveConstraint {
   /** The native body is an associative list of independent positive Actions.
    * An exterior marker is not part of this proof until its join. */
   readonly serial?: true;
+  /** Every internal edge has an associative Method and no technique effect. */
+  readonly neutral?: true;
   /** Complete token support, including an attached exterior marker. */
   readonly spanStart: number;
   readonly spanEnd: number;
@@ -2574,7 +2577,7 @@ function sparseProcedureConstraint(fields: ProcedureSequenceFields): ProcedureSe
   const key = ["procedure-sequence", fields.type, fields.traits, fields.members, fields.directives,
     fields.rows, fields.events, fields.relations, fields.features, fields.owned, fields.method.key, fields.technique.key,
     fields.spanStart, fields.spanEnd, fields.sourceStart, fields.sourceEnd, Number(!!fields.preparationOnly), Number(!!fields.singleDuration), Number(!!fields.serial),
-    sparseBoundaryKey(fields.first), sparseBoundaryKey(fields.last), fields.markerSide, fields.marker?.key].join("|");
+    sparseBoundaryKey(fields.first), sparseBoundaryKey(fields.last), Number(!!fields.neutral), fields.markerSide, fields.marker?.key].join("|");
   return { ...fields, kind: "procedure-sequence", key, countFreeKey: key };
 }
 
@@ -2612,7 +2615,7 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
     features: action.features, owned: action.owned, method, technique,
     preparationOnly: frame.predicate.semanticClass === "prepare" || frame.predicate.semanticClass === "prepare_device" ? true : undefined,
     singleDuration: durationProcedure(sign.synsem) ? true : undefined,
-    serial: inertProcedureSequenceTechnique(technique) ? true : undefined,
+    serial: inertProcedureSequenceTechnique(technique) ? true : undefined, neutral: true,
     spanStart: sign.span.start, spanEnd: sign.span.end,
     sourceStart: sign.tokens[0].sourceStart, sourceEnd: sign.tokens[sign.tokens.length - 1].sourceEnd,
     first: boundary, last: boundary
@@ -2636,7 +2639,7 @@ export function procedureSequenceConstraintFromAtom(atom: ProcedureAtomConstrain
   };
   return sparseProcedureConstraint({
     type: atom.type, traits: occurrence.traits, members: 1, directives: 1, rows: 1, events: 1, relations: 0,
-    features: atom.features, owned: atom.owned, method: occurrence.method, technique,
+    features: atom.features, owned: atom.owned, method: occurrence.method, technique, neutral: true,
     spanStart: occurrence.spanStart, spanEnd: occurrence.spanEnd, sourceStart: occurrence.sourceStart, sourceEnd: occurrence.sourceEnd,
     first: boundary, last: boundary
   });
@@ -2721,12 +2724,11 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
       left.last.originEnd > marker.sourceStart || marker.sourceEnd > right.first.originStart ||
       left.sourceEnd > right.sourceStart) return;
   const serial = left.serial && right.serial && marker.relation === AdviceRelation.Then;
-  // For these closed unmeasured leaves the only crossing edge is transparent
-  // THEN. Both indexed columns and rank are ordered concatenation; neither
-  // Method binding nor technique can observe a split. Use the left-associated
-  // form without discarding a single actual lexical interpretation. Other
-  // programs retain every split when a dependency can observe the difference.
-  if (serial && right.members !== 1) return;
+  // Record the proof on the actual production. The packed graph may
+  // share its association; explicitly requested constructions stay valid.
+  const neutral = left.neutral && right.neutral &&
+    neutralProcedureTechniqueEdge(left.technique, right.technique, marker.relation) &&
+    associativeProcedureMethod(left.method, right.method);
   // This is the original explicit-edge technique operation, including its
   // retained left-path priority and After's temporal orientation. The result
   // records bounded positions in the actual unchanged Action columns.
@@ -2742,7 +2744,7 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
     features: members + rows + Number(method.kind === "method-fields") + 1,
     owned: left.owned + right.owned, method, technique,
     preparationOnly: left.preparationOnly && right.preparationOnly,
-    serial: serial ? true : undefined,
+    serial: serial ? true : undefined, neutral: neutral ? true : undefined,
     spanStart: left.spanStart, spanEnd: right.spanEnd, sourceStart: left.sourceStart, sourceEnd: right.sourceEnd,
     first: left.first, last: right.last
   });

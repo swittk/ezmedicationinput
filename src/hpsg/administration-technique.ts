@@ -464,6 +464,19 @@ export function inertProcedureSequenceTechnique(technique: ProcedureSequenceTech
   return !technique.path && inert(technique.first) && inert(technique.last);
 }
 
+/** When either endpoint is blocked or outside the technique alphabet,
+ * this edge cannot start, continue or redirect a retained technique path.
+ * Original transition points never use an "other" head or complement. */
+export function neutralProcedureTechniqueEdge(
+  left: ProcedureSequenceTechnique, right: ProcedureSequenceTechnique,
+  relation: AdviceRelation.Before | AdviceRelation.After | AdviceRelation.Then
+): boolean {
+  if (left.path || right.path) return false;
+  const first = relation === AdviceRelation.After ? right.first : left.last;
+  const last = relation === AdviceRelation.After ? left.last : right.first;
+  return first === "other" || first === "blocked" || last === "other" || last === "blocked";
+}
+
 const procedureTechniquePoints: TechniquePathSelectors<ProcedureTechniquePoint> = {
   kind: value => value.kind,
   same: (left, right) => left.position === right.position,

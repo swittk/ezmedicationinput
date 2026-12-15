@@ -1085,6 +1085,12 @@ export interface HpsgRestrictedProduction<TContext> {
   /** Native compose is a pure relation on the classified daughter nodes.
    * Its compiled edges may supply obligations between all live values. */
   nativeConstraintEdges?(context: TContext): boolean;
+  /** A certified duplicate association has the same selected lexical
+   * alternatives, source ports and final meaning as the retained split.
+   * Suppress its packed edge before requesting Work, not its grammar rule
+   * or an explicitly requested original construction. */
+  equivalentPackedSplit?(mother: HpsgActiveConstraint, left: HpsgActiveConstraint,
+    right: HpsgActiveConstraint): boolean;
   /** Guard observed on the current chart, including before replay. */
   liveAdmits?(context: TContext, left: HpsgSign, right: HpsgSign): boolean;
   /** Snapshot the sources of this guard for closed-query extensions.
