@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { AdviceArgumentRole, importCanonicalCourse, parseSig } from "../src";
-it.each([";", "."])("retains two ordinary material actions separated by %s", separator => {
+it.each([";", ".", ", then"])("retains two ordinary material actions separated by %s", separator => {
   const s = "Rinse with water before use" + separator + " rinse with clean water after use";
   const p = parseSig(s);
   expect(p.meta.leftoverText ?? "").toBe("");

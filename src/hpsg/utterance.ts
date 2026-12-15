@@ -342,7 +342,8 @@ function closedIndependentProcedure(sign: HpsgSign): boolean {
 
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
-  if (scheduledNominalAction(sign) || link.kind === "independent" && link.implicit && closedIndependentProcedure(sign)) return true;
+  if (scheduledNominalAction(sign) ||
+      (link.kind === "independent" && link.implicit || link.kind === "sequence") && closedIndependentProcedure(sign)) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
   if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
@@ -18832,6 +18833,7 @@ function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, 
  * body, including locally coordinated Actions, as its own member. */
 function sequencedProcedureOperand(sign: HpsgSign,
   selectedRelation?: HpsgInstructionRelationMarker, options?: ParseOptions): boolean {
+  if (!selectedRelation && closedIndependentProcedure(sign)) return true;
   const s = sign.synsem, actions = s.valence.instructionActions, site = s.valence.site;
   if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
       s.cont.utterance || s.cont.condition || s.cont.guard || s.cont.clinicalAdjunct ||
@@ -18919,7 +18921,8 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   if (completedMeasuredWarning(sign)) slots |= UtteranceRole.BeforeSequence;
   if (frontedPendingCalendar(sign))
     slots |= UtteranceRole.BeforeCalendar | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
-  if (localWithholdingDirective(sign, true) || closedIndependentProcedure(sign)) slots |= UtteranceRole.BeforeIndependent;
+  if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
+  if (closedIndependentProcedure(sign)) slots |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
   return slots;
 }
 /** Open Event syntax still needs its own head or nominal. It cannot
@@ -22509,7 +22512,7 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   }
   if (source.localProcedureActivity === "bound" && source.localProcedureAnchor) {
-    const mode = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent;
+    const mode = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
     const accepts = 1 | 4 | UtteranceRole.ImplicitIndependent;
     return { key: "foreign-procedure-activity:" + source.key, members: 1, rankMode: 12,
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
@@ -24576,7 +24579,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         key: "closed-directive-pair:procedure-activity:" + state.members };
   }
   if (!state.pending && right.stage === "terminal-directive-observation" && right.localProcedureActivity &&
-      right.outerPending?.kind === "independent" && right.outerPending.implicit) {
+      (right.outerPending?.kind === "independent" && right.outerPending.implicit ||
+       right.outerPending?.kind === "sequence" && !right.outerPending.condition)) {
     const count = left.stage === "scalar-source" && left.source.localProcedureActivity === "bound" ? 1 :
       left.stage === "closed-directive-pair" && left.localProcedureSeries ? left.memberCount ?? 2 : undefined;
     if (count !== undefined && state.members === count + 1)
@@ -26003,8 +26007,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         connective.condition && bc?.localAlternateDirective ? true : undefined);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
-    const localProcedure = ac?.closedLocalProcedure && right.pending?.kind === "independent" &&
-      right.pending.implicit && !right.pending.condition;
+    const localProcedure = ac?.closedLocalProcedure && right.pending && !right.pending.condition &&
+      (right.pending.kind === "independent" && right.pending.implicit || right.pending.kind === "sequence");
     if (rightComposed && right.pending &&
         (leftAdministration || localProcedure || a && leadingProcedureOperand(a, right.pending, context))) {
       // The headless coordination must satisfy pairedWeekdayPositions.
