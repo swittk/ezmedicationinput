@@ -21189,6 +21189,7 @@ interface ScalarModifierReceivingRead {
   readonly timeFrontier?: ScalarTimeFrontier;
   readonly key: string;
   readonly coordinationMarker?: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
+  readonly leadingMarker?: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
   readonly immediateRange?: TextRange;
   readonly cadenceRange?: TextRange;
   readonly immediateNeutral: boolean;
@@ -21787,8 +21788,9 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     ? UtteranceRole.ClockRecipient : 0;
   const right = UtteranceRole.AfterPhrase | acceptsMarker | recipient | (displaced ? UtteranceRole.Juxtaposition : 0);
   const constraints = { ...read.constraints, acceptsMarker, frontedPendingRight: slots, juxtaposition: displaced };
-  const marker = read.coordinationMarker;
+  const marker = read.coordinationMarker, lead = read.leadingMarker;
   const key = [read.dimensions, marker?.coordination, marker?.implicit, marker?.sourceRange?.start, marker?.sourceRange?.end,
+    lead?.coordination, lead?.implicit, lead?.sourceRange?.start, lead?.sourceRange?.end,
     read.immediateRange?.start, read.immediateRange?.end, read.cadenceRange?.start, read.cadenceRange?.end,
     Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
     Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), treatmentIndexStart, read.nextDayEvent?.start, read.nextDayEvent?.end, read.dayOnset?.start, read.dayOnset?.end, read.initialCadenceRange?.start,
@@ -22216,7 +22218,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (left?.kind === "coordination-marker" &&
         (left.marker.coordination === "conjunction" || left.marker.coordination === "disjunction") &&
         !left.marker.implicit && left.marker.sourceRange && right?.kind === "scalar-administration" &&
-        right.doseRange && !right.incoming && left.marker.sourceRange.end <= right.doseRange.start)
+        right.doseRange &&
+        (!right.incoming || !!right.incoming.sourceRange && left.marker.sourceRange.end <= right.incoming.sourceRange.start) &&
+        left.marker.sourceRange.end <= right.doseRange.start)
       return scalarAdministrationReceiving(context, { ...right, incoming: left.marker }, start, end);
     if (left?.kind === "empty-marker" && right?.kind === "scalar-recipient") return right;
     if (right?.kind === "empty-marker" && left?.kind === "scalar-recipient") return left;
@@ -22229,9 +22233,16 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const modifier = left?.kind === "scalar-modifier" ? left : right?.kind === "scalar-modifier" ? right : undefined;
     const marker = left?.kind === "coordination-marker" ? left.marker :
       right?.kind === "coordination-marker" ? right.marker : undefined;
-    if (modifier && (modifier.dimensions || modifier.productRoute) && marker)
+    if (modifier && (modifier.dimensions || modifier.productRoute) && marker) {
+      if (left === modifier && modifier.coordinationMarker && !modifier.leadingMarker &&
+          modifier.position?.day && modifier.coordinationMarker.sourceRange && marker.sourceRange &&
+          modifier.coordinationMarker.sourceRange.end <= modifier.position.firstDay &&
+          modifier.position.lastDay < marker.sourceRange.start)
+        return scalarModifierReceivingAt(context, { ...modifier,
+          leadingMarker: modifier.coordinationMarker, coordinationMarker: marker }, start, end);
       return scalarModifierReceivingAt(context, { ...modifier,
         coordinationMarker: modifier.coordinationMarker ?? marker }, start, end);
+    }
     if (left?.kind === "empty-marker" && right?.kind === "scalar-modifier")
       return scalarModifierReceivingAt(context, right, start, end);
     if (right?.kind === "empty-marker" && left?.kind === "scalar-modifier")
@@ -22327,12 +22338,16 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return scalarAdministrationReceiving(context, administration, start, end);
     if (administration && !administration.bound && administration.doseRange && modifier &&
         (modifier.coordinationMarker || administration.incoming)) {
-      const marker = modifier.coordinationMarker ?? administration.incoming;
+      const bothLinks = !!modifier.coordinationMarker && !!administration.incoming;
+      const marker = bothLinks ? administration.incoming : (modifier.coordinationMarker ?? administration.incoming);
+      const outer = bothLinks ? modifier.coordinationMarker : modifier.leadingMarker ?? marker;
       const link = marker?.sourceRange, time = modifier.timeFrontier?.event ?? modifier.timeFrontier?.clock;
+      const dayEnd = modifier.position?.day ? modifier.position.lastDay : undefined;
+      const dayStart = modifier.position?.day ? modifier.position.firstDay : undefined;
       const amount = administration.doseRange;
       // Amount + (Event + Coordinator) exposes the same outgoing
       // link as (Amount + Event) + Coordinator. Keep its source range.
-      if (left === administration && !administration.incoming && !administration.outgoing &&
+      if (left === administration && !administration.incoming && !administration.outgoing && !modifier.leadingMarker &&
           marker?.coordination === "conjunction" && !marker.implicit && time && link &&
           amount.end <= time.start && time.end <= link.start &&
           modifier.dimensions === ScalarModifierDimension.Time && !(administration.dimensions & modifier.dimensions))
@@ -22340,19 +22355,30 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           independentPhaseOrigin: administration.independentPhaseOrigin || modifier.independentPhaseOrigin ? true : undefined,
           dimensions: administration.dimensions | modifier.dimensions,
           timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
-      const incomingTime = time && link && time.end <= link.start && link.end <= amount.start;
-      const followsAmount = administration.incoming === marker && time && link &&
+      const incomingTime = !modifier.leadingMarker && time && link && time.end <= link.start && link.end <= amount.start;
+      const incomingDay = dayEnd !== undefined && link && dayEnd < link.start && link.end <= amount.start &&
+        (!bothLinks && !modifier.leadingMarker || !!outer?.sourceRange && !outer.implicit && outer.coordination === "conjunction" &&
+          dayStart !== undefined &&
+          (outer.sourceRange.end <= dayStart || dayEnd < outer.sourceRange.start && outer.sourceRange.end <= link.start));
+      const resultIncoming = bothLinks && outer?.sourceRange && dayEnd !== undefined && dayEnd < outer.sourceRange.start
+        ? marker : outer;
+      const followsAmount = !bothLinks && !modifier.leadingMarker && administration.incoming === marker && time && link &&
         link.end <= amount.start && amount.end <= time.start;
+      const followsAmountDay = !bothLinks && !modifier.leadingMarker && administration.incoming === marker &&
+        dayStart !== undefined && link && link.end <= amount.start && amount.end <= dayStart;
+      const dayJoin = incomingDay || followsAmountDay;
       if (marker?.coordination === "conjunction" && !marker.implicit &&
-          (incomingTime || followsAmount) &&
+          (incomingTime && !bothLinks || dayJoin || followsAmount) &&
           !(modifier.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course |
+            (dayJoin ? ScalarModifierDimension.Day | ScalarModifierDimension.Cadence : 0) |
             (modifier.eventCadence || !modifier.recurring && !modifier.cadenceRange && !modifier.selectedCadenceRange
               ? ScalarModifierDimension.Cadence : 0))) &&
           (!(administration.dimensions & modifier.dimensions) ||
             !((administration.dimensions & modifier.dimensions) &
-              ~(ScalarModifierDimension.Time | (modifier.eventCadence ? ScalarModifierDimension.Cadence : 0))) &&
-            (incomingTime || followsAmount)))
-        return scalarAdministrationReceiving(context, { ...administration, incoming: marker,
+              ~(ScalarModifierDimension.Time | (dayJoin ? ScalarModifierDimension.Day | ScalarModifierDimension.Cadence : 0) |
+                (modifier.eventCadence ? ScalarModifierDimension.Cadence : 0))) &&
+            (incomingTime && !bothLinks || dayJoin || followsAmount)))
+        return scalarAdministrationReceiving(context, { ...administration, incoming: resultIncoming,
           dimensions: administration.dimensions | modifier.dimensions,
           timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
     }
@@ -22439,12 +22465,37 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     leftCadence && rightCadence && leftCadence.end <= rightCadence.start;
   // Preserve the actual weekday alternatives on the daughter signs.
   // Only an explicit conjunction closes the coordination slot here.
-  const signedDays = overlap === ScalarModifierDimension.Day && right.position?.day &&
+  const leftDayLink = left.coordinationMarker;
+  const rightOuterDayLink = right.coordinationMarker && !right.coordinationMarker.implicit &&
+    right.coordinationMarker.sourceRange && right.position?.day &&
+    (right.coordinationMarker.coordination === "conjunction" || right.coordinationMarker.coordination === "disjunction") &&
+    right.position.lastDay < right.coordinationMarker.sourceRange.start ? right.coordinationMarker : undefined;
+  const internalDayLink = right.leadingMarker && rightOuterDayLink && !leftDayLink ? right.leadingMarker
+    : leftDayLink && rightOuterDayLink ? leftDayLink : coordinationMarker;
+  const internalDayRange = internalDayLink?.sourceRange;
+  const dayOverlap = (overlap & ScalarModifierDimension.Day) !== 0 &&
+    (!(overlap & ~ScalarModifierDimension.Day) ||
+      !(overlap & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence)) &&
+      !left.selectedCadenceRange && !right.selectedCadenceRange && !left.cadenceRange && !right.cadenceRange);
+  const signedDays = dayOverlap && !!right.position?.day &&
     !(dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time | ScalarModifierDimension.Cadence)) &&
-    !(left.coordinationMarker && right.coordinationMarker) && markerRange && !coordinationMarker?.implicit &&
-    (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
-    (left.position?.day ? left.position.lastDay < markerRange.start :
-      left.productRoute && context.tokens[start].sourceStart < markerRange.start) && markerRange.end <= right.position.firstDay;
+    !left.leadingMarker && (!(left.coordinationMarker && right.coordinationMarker) || !!rightOuterDayLink) &&
+    !!internalDayRange && !internalDayLink?.implicit &&
+    (internalDayLink?.coordination === "conjunction" || internalDayLink?.coordination === "disjunction") &&
+    (left.position?.day ? left.position.lastDay < internalDayRange.start :
+      left.productRoute && context.tokens[start].sourceStart < internalDayRange.start) &&
+    internalDayRange.end <= right.position.firstDay;
+  const unsignedDays = dayOverlap && !!right.position?.day &&
+    !(dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time | ScalarModifierDimension.Cadence)) &&
+    !left.leadingMarker && !right.leadingMarker &&
+    (left.position?.day ? left.position.lastDay < right.position.firstDay :
+      !!left.productRoute && !!(left.dimensions & ScalarModifierDimension.Day) && context.tokens[start].sourceStart < right.position.firstDay) &&
+    (!coordinationMarker ||
+      !(left.coordinationMarker && right.coordinationMarker) && !!markerRange && (
+        coordinationMarker.implicit && coordinationMarker.coordination === "conjunction" &&
+          (left.position?.day ? left.position.lastDay < markerRange.start : context.tokens[start].sourceStart < markerRange.start) &&
+          markerRange.end <= right.position.firstDay ||
+        rightOuterDayLink === coordinationMarker));
   const clockPair = !coordinationMarker && overlap === ScalarModifierDimension.Time &&
     !(left.route && !left.productRoute || right.route && !right.productRoute ||
       left.procedureSchedule || right.procedureSchedule) &&
@@ -22467,13 +22518,15 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     left.selectedCourseRange.end <= right.selectedCourseRange.start;
   const nextClock = overlap === ScalarModifierDimension.Time && !coordinationMarker &&
     leftTime?.clock && right.nextDayEvent && leftTime.clock.end <= right.nextDayEvent.start;
-  if (overlap && !nextClock && !datedCourse && !joinsOpenTimes && !clockPair && !eventToClock && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
+  if (overlap && !nextClock && !datedCourse && !joinsOpenTimes && !clockPair && !eventToClock && !independentEvent && !cadencePair && !signedDays && !unsignedDays && !doseLimitOverlap) return;
   // The original ownerless Clock/Event conjunction discharges here.
   // Disjunction keeps its actual marker: only a receiving choice rule
   // can select the alternatives. It cannot become the same closed Time.
   const alternativeEvents = independentEvent && signedEvents && coordinationMarker?.coordination === "disjunction";
   if (alternativeEvents) coordinationMarker = undefined;
-  if ((joinsOpenTimes || signedDays || (independentEvent && signedEvents || eventToClock)) && coordinationMarker?.coordination === "conjunction") coordinationMarker = undefined;
+  if (signedDays && internalDayLink?.coordination === "conjunction") coordinationMarker = rightOuterDayLink;
+  else if (unsignedDays && coordinationMarker?.implicit) coordinationMarker = undefined;
+  else if ((joinsOpenTimes || (independentEvent && signedEvents || eventToClock)) && coordinationMarker?.coordination === "conjunction") coordinationMarker = undefined;
   const qualifierDimensions = ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn | ScalarModifierDimension.Course |
     ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.StatedCount |
     ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
@@ -22522,7 +22575,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   // fields. Their selected ranges and predicates survive without inspecting
   // a daughter vector. A PRN removes only the bare Event predicate; its
   // ordinary alternative/sequence predicates remain separately observed.
-  return scalarModifierReceivingAt(context, { ...left, dimensions, position, coordinationMarker, route,
+  return scalarModifierReceivingAt(context, { ...left, dimensions, position, coordinationMarker, leadingMarker: undefined, route,
     eventChoice, productRoute, timeFrontier, immediateRange, cadenceRange, immediateNeutral: left.immediateNeutral && right.immediateNeutral,
     cadenceNeutral: left.cadenceNeutral && right.cadenceNeutral,
     recurring: left.recurring || right.recurring, procedureSchedule: left.procedureSchedule || right.procedureSchedule,
