@@ -22902,7 +22902,7 @@ function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarCo
 function openMethodWithoutReceivingEndpoint(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined, start: number): boolean {
   return source.type === "head-marker-phrase" && source.scopeOwner && source.members === 1 &&
-    left?.kind === "scalar-administration" && left.unmeasured && !left.bound &&
+    left?.kind === "scalar-administration" && left.unmeasured === true && !left.bound &&
     right?.kind === "coordination-marker" && !right.marker.implicit &&
     !markedBoundModifier(left, right.marker, start);
 }
