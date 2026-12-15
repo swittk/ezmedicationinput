@@ -22065,6 +22065,20 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       timed: administration.timed || modifier.timed
     }, start, end);
   }
+  if (source.kind === "scalar-unification" && source.type === "head-adjunct-phrase" &&
+      source.members === 1 && source.scopeOwner && source.schedule && !source.prn &&
+      left?.kind === "scalar-administration" && left.unmeasured && left.directiveClosed &&
+      !left.incoming && !left.outgoing && !left.requiredSite && !left.requiredTime &&
+      right?.kind === "scalar-modifier" && right.selectedCourseRange &&
+      !right.coordinationMarker && !right.procedureSchedule && !right.route &&
+      !(right.dimensions & ~(ScalarModifierDimension.Course | ScalarModifierDimension.Cadence)) &&
+      !(left.dimensions & right.dimensions) &&
+      (!(right.dimensions & ScalarModifierDimension.Cadence) || right.selectedCadenceRange))
+    // The unmeasured Method can receive a Course without becoming an
+    // Amount owner. Keep its own duration and original preparation link.
+    return scalarAdministrationReceiving(context, { ...left,
+      boundCourse: right.selectedCourseRange, boundCadence: right.selectedCadenceRange ?? left.boundCadence,
+      dimensions: left.dimensions | right.dimensions, timed: left.timed || right.timed }, start, end);
   // This tag belongs to the original scoped construction, whether its
   // selected dose has an authored Action or just an unheaded Amount.
   const predicate = left?.kind === "scope-predicate" ? left : right?.kind === "scope-predicate" ? right : undefined;
@@ -22981,6 +22995,14 @@ function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   if (dose.kind === "scalar-modifier" && !dose.coordinationMarker &&
       dose.dimensions & (ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) &&
       observesPendingScalarTiming(dose))
+    return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
+  if (dose.kind === "scalar-administration" && dose.unmeasured && dose.directiveClosed &&
+      !dose.bound && !dose.doseRange && !dose.guarded && !dose.incoming && !dose.outgoing &&
+      !dose.unmeasuredObject && !dose.unmeasuredSite && !dose.requiredSite && !dose.requiredTime &&
+      dose.boundCadence && pending.sourceRange.end <= dose.boundCadence.start &&
+      !(dose.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)))
+    // A scheduled Method can carry the same unfilled Amount port as a
+    // bare scheduled phase. The original sequence still selects its donor.
     return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
   if (dose.kind !== "scalar-administration" || !dose.bound || dose.guarded || !dose.doseRange ||
       pending.sourceRange.end > dose.doseRange.start) return;
@@ -24886,6 +24908,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return ("key" in left ? scalarMembersQuery(true, true, undefined, true) :
         { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true }) as P;
   }
+  if (!state.pending && state.members > 2 && left.stage === "scalar-members" &&
+      left.hasAmountSource && right.stage === "open-measured-phase" && right.dose &&
+      context.tokens[split - 1].sourceEnd <= right.link.start && right.link.end <= right.dose.start)
+    // A new measured Amount advances the ordered group; the established
+    // dependent members and their own donors stay on the original edge.
+    return ("key" in left ? scalarMembersQuery(true, true, undefined, true) :
+      { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true }) as P;
   if (!state.pending && right.stage === "open-measured-phase" && right.dose &&
       left.stage === "closed-directive-pair" && left.hasAmountSource &&
       left.orderedProcedureEnd !== undefined && left.orderedProcedureEnd <= right.link.start &&
@@ -24893,6 +24922,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       !left.outerPending && state.members === (left.memberCount ?? 2) + 1)
     return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
       key: "closed-directive-pair:amount:" + state.members };
+  if (!state.pending && state.members > 2 && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.unmeasured &&
+      left.receiving.directiveClosed && !left.receiving.doseRange && !left.receiving.guarded &&
+      left.receiving.boundCourse && right.stage === "pending-scalars" && right.hasAmountSource &&
+      (right.marker.stage === "sequence-marker" || right.marker.stage === "implicit-then-marker") &&
+      left.receiving.boundCourse.end <= right.marker.pending.sourceRange.start)
+    // Keep the leading scheduled Method as its own member. The right
+    // group carries an actual Amount and does not donate it backwards.
+    return ("key" in left ? scalarMembersQuery(true, true, undefined, true) :
+      { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true }) as P;
   if (!state.pending && state.members === 2 && right.stage === "open-measured-phase") {
     const read = left.stage === "scalar-source" ? left.receiving : undefined;
     const measured = read?.kind === "scalar-administration" && read.bound &&
@@ -24901,10 +24940,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       !left.outerPending && !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
       !left.trailingAlternative && right.dose && context.tokens[split - 1].sourceEnd <= right.link.start &&
       right.link.end <= right.dose.start;
+    const unmeasured = read?.kind === "scalar-administration" && read.unmeasured &&
+      read.directiveClosed && !read.doseRange && !read.guarded && !read.requiredSite && !read.requiredTime &&
+      !read.incoming && !read.outgoing && read.boundCourse && right.dose &&
+      read.boundCourse.end <= right.link.start && right.link.end <= right.dose.start;
     // The native join already consumed the phase link. The closed first
     // member cannot supply or change the next Amount; its actual scope
     // stays on its own original edge.
-    if (measured || terminal)
+    if (measured || terminal || unmeasured)
       return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
   }
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
