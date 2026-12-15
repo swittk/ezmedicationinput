@@ -2550,7 +2550,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     function request(family: number, start: number, end: number, local = partial): void {
       if (start >= end || admits?.sealed?.admits(start, end) === false) return;
       const row = goals(family, local), span = start * stride + end;
-      if (row.known.has(span)) return;
+      // An existing anchored obligation grants the exact span and follows
+      // its actual first-daughter incidences. Every binary proof has that
+      // boundary path; this fixed request would discover the same children
+      // by walking the opposite endpoint again.
+      if (end <= (row.prefixes.get(start)?.end ?? start) ||
+          start >= (row.suffixes.get(end)?.start ?? end) || row.known.has(span)) return;
       row.known.add(span);
       activate(record(family, start, end, local, false));
     }
