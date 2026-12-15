@@ -23895,6 +23895,14 @@ function scalarMemberTransport(state: UtteranceConstraint,
     // The actual measured preceding daughter retains its own Amount.
     // The existing right-hand signed scope does not fill that slot.
     return "join";
+  if (closed && state.members === 2 && right.stage === "scalar-members" &&
+      right.hasAmountSource && (!("multiple" in right) || right.multiple) &&
+      (left.stage === "detached-amount" || left.stage === "scalar-source" &&
+        left.receiving?.kind === "scalar-modifier" && left.receiving.productRoute &&
+        !left.receiving.dimensions && !left.receiving.coordinationMarker))
+    // The original two-member result retains the preposed Amount or
+    // product Route on its first member, not a third administration.
+    return "join";
   if (one && left.stage === "detached-amount") {
     // The detached Amount must meet its actual Method, not refine a
     // distinct Amount in a one-member native result.
