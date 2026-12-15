@@ -20920,6 +20920,7 @@ interface ScalarRecipientReceivingRead {
   readonly eventRange?: TextRange;
   readonly coordinationMarker?: ScalarCoordinationReceivingRead["marker"];
   readonly siteRange?: TextRange;
+  readonly siteSource?: TextRange;
   readonly selectedCadenceRange?: TextRange;
   readonly hasClock?: boolean;
   readonly dimensions: number;
@@ -21059,7 +21060,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
     ? valence.temporal.recurrenceRanges[0] : undefined;
   return scalarRecipientReceiving({ kind: "scalar-recipient", key: "",
     dimensions: scalarModifierDimensions(sign), eventRange, coordinationMarker: marker,
-    siteRange: valence.site.range, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
+    siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
     recurring, route: !!head.route, position, left, right, constraints });
 }
 
@@ -21071,6 +21072,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       Number(read.route) + ":" + weekdayPositionKey(read.position) + ":" +
       (read.eventRange?.start ?? "") + ":" + (read.eventRange?.end ?? "") + ":" +
       (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" +
+      (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" + Number(!!read.hasClock) +
       (read.coordinationMarker ? ":" + scalarCoordinationReceiving(read.coordinationMarker).key : ""),
     right: UtteranceRole.AfterPhrase | acceptsMarker,
@@ -21407,7 +21409,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         !modifier?.procedureSchedule && !(local.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time)) &&
         !(recipient && prior.unmeasuredSite)) {
       const site = prior.unmeasuredSite ?? recipient?.siteRange, required = prior.requiredSite;
-      if (required && (!site || required.start > site.start || site.end !== required.end)) return;
+      if (required && (!site || required.start > site.start ||
+          site.end !== required.end && (!recipient?.siteSource || recipient.siteSource.start > required.start ||
+            recipient.siteSource.end !== required.end))) return;
       const event = recipient?.eventRange ?? modifier?.timeFrontier?.event, previous = prior.ownedEventRange;
       const outwardLink = left?.kind === "marked-bound-time" ? left.marker : undefined;
       if (outwardLink && local.coordinationMarker) return;
