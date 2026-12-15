@@ -74,3 +74,33 @@ it("uses a matching selected time and leaves an unrelated time or weekday alone"
       expect(selected(dosage).map(o => calculateTotalUnits({ ...o, dosage }).totalUnits)).toEqual([monday, 1]);
   }
 });
+
+const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+it.each(weekdays)("resolves weekday positions when the hold names %s", held => {
+  const other = weekdays[(weekdays.indexOf(held) + 3) % weekdays.length];
+  for (const days of [[held, other], [other, held]]) {
+    for (const [time, position, quantity] of [
+      ["", "morning", undefined],
+      ["in the morning ", "morning", 0],
+      ["at bedtime ", "bedtime", 0],
+      ["at 08:00 ", "morning", 0],
+      ["at 20:00 ", "morning", 1]
+    ] as const) {
+      const source = `Take 1 tablet ${time}${days.join(" or ")}, hold the ${position} dose on ${held}.`;
+      for (const dosage of forms(source)) {
+        const members = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+        expect(members, source).toHaveLength(2);
+        for (let i = 0; i < days.length; i++) {
+          const choice = members[i].choice!;
+          expect(members[i].schedule?.recurrence?.dayOfWeek, source).toEqual([days[i].slice(0, 3).toLowerCase()]);
+          const options = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+          const total = () => calculateTotalUnits({ ...options, dosage }).totalUnits;
+          if (days[i] === held && quantity === undefined)
+            expect(total, source).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+          else expect(total(), source).toBe(days[i] === held ? quantity : 1);
+        }
+      }
+    }
+  }
+}, 30000);

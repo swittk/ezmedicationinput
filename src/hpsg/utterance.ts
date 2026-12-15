@@ -17886,6 +17886,11 @@ function extendCore(
       if (match !== undefined) { match = undefined; break; }
       match = i;
     }
+    // A unique weekday and time can select a nonadjacent branch even
+    // when the instruction does not distribute across the choice.
+    if (match !== undefined && singleAction && selectedDay.excludedWeekdays?.length &&
+        (selectedDay.when?.length || selectedDay.timeOfDay?.length || selectedDay.clockRanges?.length))
+      deferredPosition = true;
     if (match !== undefined && (distribute || deferredPosition || conditionalTargets)) {
       // A distributed instruction may also have an independent follow-up.
       // Preserve its scope while allocating the single withholding target
@@ -18205,10 +18210,11 @@ function extendCore(
         adjunct.synsem.head.schedule?.dayOfWeek?.length && !adjunct.synsem.cont.coordinationMarker &&
         original.synsem.valence.temporal?.constraints?.some(c => c.value.dayOfWeek?.length &&
           c.selectedScope !== "procedure" && c.sourceRange.end <= recipientMember.sourceRange.start)) return undefined;
-    // A postposed indication selects the whole measured choice when
+    // A postposed indication or weekday hold selects the whole measured choice when
     // its alternatives share one actual administration. Use its full
     // phrase for attachment, preserving each position’s local SYNSEM.
-    if (index !== edge && headSide === "left" && (dateStart !== undefined || adjunct.synsem.valence.instructionCondition?.prnReading) &&
+    if (index !== edge && headSide === "left" &&
+        (dateStart !== undefined || deferredPosition && selectedDay || adjunct.synsem.valence.instructionCondition?.prnReading) &&
         recipientMember.choice && recipientMember.choice.groupId === currentEdge.choice?.groupId) {
       const neighbor = currentEdge, binding = original.synsem.head.dose?.actionBinding;
       const whole = memberSigns.get(neighbor)!, owner = measuredAdministrationOwner(neighbor.synsem);
@@ -21591,7 +21597,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     }
   }
   const independentEvent = !clockTime && !eventTime && !head.route &&
-    (dimensions & ~qualifierDimensions) === ScalarModifierDimension.Time
+    (dimensions & ~(qualifierDimensions | ScalarModifierDimension.Day)) === ScalarModifierDimension.Time
     ? selectedScalarEventRange(sign.synsem) : undefined;
   const timeFrontier = clockTime || eventTime || independentEvent
     ? { clock: clockTime, eventChoice: eventTime, event: independentEvent } : undefined;
@@ -21899,6 +21905,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     !(read.dimensions & ~(qualifierDimensions | ScalarModifierDimension.AuthoredTime | ScalarModifierDimension.ActivityTime));
   // A qualifier with no anchor cannot replace the registered Time.
   // Compute the same frontier whether it attaches before or after marking.
+  const calendarOnly = (read: ScalarModifierReceivingRead) =>
+    read.position?.day && !read.hasClock && !read.route && !read.procedureSchedule &&
+    !(read.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence));
   const positionalTime = joinsOpenTimes ? {
     clock: leftTime.clock ?? rightTime.clock, eventChoice: leftTime.eventChoice ?? rightTime.eventChoice
   } : independentEvent && leftTime?.event && rightTime?.event ? {
@@ -21906,7 +21915,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   } : left.position?.day && !leftTime && rightTime?.clock && !left.hasClock &&
       !(left.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence)) &&
       left.position.lastDay < rightTime.clock.start
-    ? rightTime : leftTime && retainsTime(right) ? leftTime : rightTime && retainsTime(left) ? rightTime : undefined;
+    ? rightTime : leftTime && (retainsTime(right) || calendarOnly(right)) ? leftTime
+    : rightTime && (retainsTime(left) || rightTime.event && calendarOnly(left)) ? rightTime : undefined;
   const authoredTime = leftTime?.authoredTime ?? rightTime?.authoredTime;
   const activity = leftTime?.activity ?? rightTime?.activity;
   const timeFrontier = authoredTime || activity ? { ...positionalTime, authoredTime, activity } : positionalTime;
