@@ -3930,6 +3930,11 @@ function matchLicensedInstructionBody(
     const explicitFreeTextDirective = FREE_TEXT_DIRECTIVE_STARTS.has(
       normalizeTokenLower(bodyTokens[0])
     );
+    // Unstructured prose cannot end inside a registered conditional
+    // head. A real selected Action or complete registered instruction at
+    // the same source keeps its own native reading.
+    if (!hasStructuredInstruction && range.end < (intrinsicConditionMarkerAt(context, bodyStart)?.markerEnd ?? range.end))
+      return [];
     if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective &&
         !boundedTemporalNominal && !unresolvedTail) {
       return [];
