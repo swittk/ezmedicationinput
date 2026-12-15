@@ -22121,6 +22121,7 @@ interface OpenAlternativePair extends HpsgActiveConstraint {
   readonly alternative: ConditionalLinkObservation;
   readonly amount: TextRange;
   readonly pendingEnd: number;
+  readonly precedingTime?: TextRange;
   readonly outerPending?: HpsgUtterance["pending"];
   /** Other independently linked members stay in the original carrier. */
   readonly memberCount?: number;
@@ -22152,6 +22153,7 @@ interface OpenDirectivePrefix {
 
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "terminal-directive-observation";
+  readonly measuredGroup?: true;
   readonly featureBound: number;
   readonly directiveAlternative?: "local" | "bound";
   readonly leadingGuard?: ConditionalLinkObservation;
@@ -22668,6 +22670,43 @@ function currentConjunctionMarker(sign: HpsgSign): UtteranceConjunctionCurrent |
   return value?.stage === "conjunction-marker" && !value.pending.implicit ? value : null;
 }
 
+function nativeMeasuredCoordination(context: HpsgClauseContext, sign: HpsgSign,
+  value: HpsgUtterance): TerminalDirectiveObservation | undefined {
+  if (sign.type !== "utterance-phrase" || value.kind !== "coordination" || value.pending ||
+      value.mealPattern || value.adjuncts?.length || value.members.length < 2 ||
+      value.links.length + 1 !== value.members.length) return;
+  let bound = 0, lastEnd = 0;
+  for (let i = 0; i < value.members.length; i++) {
+    const member = value.members[i], source = memberSigns.get(member);
+    if (!source || member.synsem !== source.synsem || member.phase !== 0 ||
+        member.choice || member.allowance || !scalarAmountSource(source)) return;
+    const receiving = scalarAdministrationRead(context, source, false,
+      source.synsem.head.dose?.actionBinding ? true : undefined);
+    const head = source.synsem.head;
+    const schedule = head.schedule;
+    if (!(receiving?.doseRange && receiving.timed ||
+        head.dose && !head.dose.actionBinding && schedule &&
+          (schedule.when?.length || schedule.timeOfDay?.length) &&
+          !schedule.eventAlternatives && !source.synsem.cont.coordinationMarker) ||
+        receiving?.requiredSite || receiving?.unmeasured || source.synsem.cont.scopeClosed ||
+        source.synsem.valence.instructionCondition) return;
+    const targets = source.synsem.valence.instructionWithholding;
+    if (targets) for (const target of targets) if (!target.requiresNegation) return;
+    if (i) {
+      const link = value.links[i - 1];
+      if (link.from !== i - 1 || link.to !== i || link.kind !== "coordination" || link.condition ||
+          link.replacedPosition || link.phaseBoundary || lastEnd > link.sourceRange.start ||
+          link.sourceRange.end > source.tokens[0].sourceStart) return;
+    }
+    lastEnd = source.tokens[source.tokens.length - 1].sourceEnd;
+    bound += 2 * source.tokens.length + 4;
+  }
+  // Already-formed native coordination can be a single parent operand.
+  // Its constituents remain on the source edge, not another candidate list.
+  const receipt = terminalDirectiveBound(bound);
+  return { ...receipt, measuredGroup: true, key: receipt.key + ":measured-group" };
+}
+
 function currentScalarMembers(sign: HpsgSign, value: HpsgUtterance): "plain" | "scoped" | undefined {
   const s = sign.synsem;
   // The native pending and multi-member scalar mothers have no separate head.
@@ -22869,7 +22908,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
     // The registered marked Follow-up is an original adjunct; it cannot
     // supply its own Amount or grow the selected medication series.
     return "retain";
-  const directive = right.stage === "marked-directive-observation" && !!right.selectedPosition ||
+  const directive = right.stage === "marked-directive-observation" &&
+      (!!right.selectedPosition || left.stage === "pending-scalars") ||
     right.stage === "scalar-source" && !!right.source.directiveScope &&
     right.source.pendingEnd === undefined ||
     left.stage === "pending-scalars" &&
@@ -23116,9 +23156,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.measuredGroup && right.stage === "marked-directive-observation")
+    // The registered marked domain already selected the whole native
+    // operand. This observes the same closure, without relocating its scope.
+    return terminalDirectiveBound(left.featureBound + right.featureBound, undefined, undefined,
+      undefined, undefined, right.signedTarget);
   if (state.members === 1 && left.stage === "terminal-directive-observation" &&
       (!state.pending || retainsPendingTimeMarker(active, left.signedMemberMarker)) &&
-      left.signedTarget && !left.leadingGuard && !left.trailingAlternative && right.stage === "conditional-link") {
+      (left.signedTarget || !left.prefix && !left.directiveAlternative && !left.followUp) &&
+      !left.leadingGuard && !left.trailingAlternative && right.stage === "conditional-link") {
     // The opposite cue follows a closed signed source. It is not that
     // source's leading guard and has not selected a recipient yet.
     const read = retainSignedMember(left, left.featureBound + 2 * (end - split),
@@ -23236,10 +23283,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         context.tokens[split - 1].sourceEnd <= right.alternative.pending.sourceRange.start) &&
       left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier" &&
       !left.receiving.procedureSchedule && !left.receiving.route &&
-      left.receiving.dimensions === ScalarModifierDimension.Time)
-    // The preceding local Time only refines the original incidence.
-    // The two closed prior owners are not projected as a Dose donor.
+      left.receiving.dimensions === ScalarModifierDimension.Time) {
+    // Remember the actual observed Time, not another Dose donor. It can
+    // receive its own earlier detached Amount without resolving Otherwise.
+    const time = left.receiving.timeFrontier?.event ?? left.receiving.timeFrontier?.clock;
+    if (right.stage === "open-alternative-pair" && !right.precedingTime && time &&
+        time.end <= right.alternative.pending.sourceRange.start)
+      return { ...right, precedingTime: time, key: right.key + ":prior:" + time.start + ":" + time.end };
     return right;
+  }
   if (state.members === 1 && left.stage === "conjunction-marker" &&
       right.stage === "scalar-source" && right.source.directiveScope === "target" &&
       right.source.signedNegative && right.source.pendingEnd === undefined &&
@@ -23252,12 +23304,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       (!state.pending || retainsPendingTimeMarker(active, left.signedMemberMarker)))
     return retainSignedMember(left, left.featureBound + right.source.features + 4,
       left.precedingTime, left.signedMemberMarker);
-  if (right.stage === "terminal-directive-observation" && right.signedTarget && state.members === 1) {
+  if (right.stage === "terminal-directive-observation" && state.members === 1 &&
+      (right.signedTarget || right.precedingAmount && !right.leadingGuard && !right.prefix)) {
     if (left.stage === "conjunction-marker" && retainsPendingTimeMarker(active, left.receiving?.marker))
       return retainSignedMember(right, right.featureBound, right.precedingTime, left.receiving?.marker);
     if (!state.pending && left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier") {
       const read = left.receiving, time = read.timeFrontier?.event, marker = read.coordinationMarker;
       if (time && !read.procedureSchedule && !read.route && !(read.dimensions & ~ScalarModifierDimension.Time) &&
+          (!right.precedingAmount || time.end <= right.precedingAmount.doseRange.start) &&
           (!marker || marker.coordination === "conjunction" && marker.sourceRange &&
            time.end <= marker.sourceRange.start && marker.sourceRange.end <= context.tokens[split].sourceStart))
         return retainSignedMember(right, left.source.features + right.featureBound, time);
@@ -23297,8 +23351,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
           context.tokens[split - 1].sourceEnd <= cue.pending.sourceRange.start)) {
       // A signed restriction and an opposite authored dose keep their
       // two actual sources. This transports no exclusive-choice decision.
-      if (pendingEnd !== undefined) return { stage: "open-alternative-pair", alternative: cue, amount: range,
-        pendingEnd, key: "open-signed-alternative:" + cue.key + ":" + range.start + ":" + range.end + ":" + pendingEnd };
+      if (pendingEnd !== undefined) {
+        const time = left.precedingTime;
+        return { stage: "open-alternative-pair", alternative: cue, amount: range, precedingTime: time,
+          pendingEnd, key: "open-signed-alternative:" + cue.key + ":" + range.start + ":" + range.end + ":" +
+            pendingEnd + (time ? ":" + time.start + ":" + time.end : "") };
+      }
       return { stage: "closed-directive-pair", hasAmountSource: true, alternativeTail: range,
         key: "closed-directive-pair:amount:" + range.start + ":" + range.end };
     }
@@ -23361,6 +23419,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       // still needs its original antecedent after the temporal refinement.
       return retainSignedMember(left, left.featureBound + 2 * (end - split), left.precedingTime, left.signedMemberMarker);
   }
+  if (!state.pending && left.stage === "detached-amount" && right.stage === "open-alternative-pair" &&
+      !right.outerPending && state.members === (right.memberCount ?? 2) &&
+      left.doseRange.end <= context.tokens[split].sourceStart &&
+      context.tokens[split].sourceStart <= right.alternative.pending.sourceRange.start &&
+      right.alternative.pending.sourceRange.end <= right.amount.start &&
+      (!right.precedingTime || left.doseRange.end <= right.precedingTime.start &&
+        right.precedingTime.end <= right.alternative.pending.sourceRange.start))
+    // This incidence keeps the existing member count. The distinct source
+    // Amount at the far side of the cue keeps its own open Time.
+    return right;
   if (left.stage === "closed-directive-pair" && left.alternativeTail &&
       state.members === (left.memberCount ?? 2) &&
       (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending)) {
@@ -23531,8 +23599,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       right.stage === "marked-directive-observation" && !state.pending) {
     const receipt = receivedDirective(state, left.source, right);
     const read = left.receiving;
-    if (receipt?.signedTarget && read?.kind === "scalar-administration" && read.doseRange &&
-        read.literalAmount !== undefined && read.timed && read.incoming?.coordination === "conjunction") {
+    if (receipt && read?.kind === "scalar-administration" && read.doseRange && read.literalAmount !== undefined &&
+        read.timed && (receipt.signedTarget && read.incoming?.coordination === "conjunction" ||
+          !read.bound && !read.requiredSite && !read.withholdingTarget && !read.unmeasured &&
+          read.doseRange.end <= context.tokens[split].sourceStart)) {
       const range = read.doseRange, amount = read.literalAmount;
       const precedingAmount: DetachedAmountObservation = { stage: "detached-amount", doseRange: range,
         literalAmount: amount, key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + amount };
@@ -23609,8 +23679,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return retainSignedMember(left, left.featureBound + right.source.features, left.precedingTime, left.signedMemberMarker);
   if (state.pending) return;
   if (left.stage === "terminal-directive-observation" && right.stage === "scope-predicate" &&
-      !right.source.marked)
-    return terminalDirectiveBound(left.featureBound + 2 * right.source.sourceWidth);
+      (!right.source.marked || right.source.clinical && right.source.executable && !left.prefix &&
+        !left.leadingGuard && !left.trailingAlternative))
+    return retainSignedMember(left, left.featureBound + 2 * right.source.sourceWidth,
+      left.precedingTime, left.signedMemberMarker);
   if (left.stage === "scope-predicate" && left.source.executable &&
       right.stage === "terminal-directive-observation" &&
       right.leadingGuard?.pending.condition?.alternative &&
@@ -23694,6 +23766,10 @@ export function utteranceCurrentQuery(
           return body ? { stage: "pending-scoped-scalars", body, marker: currentMarker }
             : { stage: "pending-scalars", marker: currentMarker, hasAmountSource };
         }
+      }
+      if (value) {
+        const measured = nativeMeasuredCoordination(context, sign, value);
+        if (measured) return measured;
       }
       if (scalarFields(sign) === ScalarField.Amount && administration(sign))
         return { stage: "scalar-amount", sign, receiving: scalarAdministrationRead(context, sign) };
