@@ -2811,7 +2811,8 @@ function completeProcedureOccurrence(sign: HpsgSign): boolean {
  * original duration Action/Event producer and the argumentless sequence
  * leaf share these source and closure predicates, but keep distinct argument
  * obligations and producing roles. No row, Event or semantic head is supplied. */
-export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: "duration" | "empty" | "closed-arguments"):
+export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: "duration" | "empty" | "closed-arguments",
+  context?: HpsgClauseContext):
   Pick<ProcedureActionConstraint, "features" | "owned" | "technique"> | undefined {
   const { valence: v, cont: c } = sign.synsem;
   if (sign.type !== "instruction-sign" || !completeProcedureOccurrence(sign) ||
@@ -2837,6 +2838,13 @@ export function closedProcedureActionObservation(sign: HpsgSign, argumentShape: 
     if (argumentShape === "closed-arguments") {
       // Read local measured and nominal complements, not a reference
       // whose actual antecedent may lie in the other sequence member.
+      if (argument.role === AdviceArgumentRole.Object && context) {
+        const definition = frameActionDefinition(action, context.options);
+        const amount = context.clinicalCache.lexicalAmountEnd?.get(argument.span.start);
+        if (definition?.procedural && !definition.primaryAdministrationHead &&
+            !argument.relation && !argument.medicationReferenceI18n && !argument.administrationSiteReference &&
+            !argument.quantity && (amount === undefined || amount > argument.span.end)) continue;
+      }
       if (argument.role !== AdviceArgumentRole.Container && argument.role !== AdviceArgumentRole.Site &&
           argument.role !== AdviceArgumentRole.Material && argument.role !== AdviceArgumentRole.Substance &&
           (argument.role !== AdviceArgumentRole.Duration || !argument.quantity)) return;

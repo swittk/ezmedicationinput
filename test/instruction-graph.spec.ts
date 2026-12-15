@@ -18755,3 +18755,23 @@ describe("measured phases surrounding complete procedures", () => {
     }
   });
 });
+
+it("retains the procedures on both sides of a measured administration across exports", () => {
+  const source = "Wash hands, pull lower eyelid down, instill one drop in right eye, close eye.";
+  const parsed = parsePublicSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeUndefined();
+  for (const input of [parsed.meta.canonical.course, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    const members = course.stages.flatMap(stage => stage.administrations);
+    const doses = members.filter(member => member.amounts?.length);
+    expect(doses.map(member => [member.amounts?.[0].quantity?.value, member.target?.text]))
+      .toEqual([[1, "right eye"]]);
+    const procedures = new Map<number, string>();
+    for (const member of members) for (const action of member.syntax?.instructionGraph?.actions ?? []) {
+      if (action.predicate.lemma === "wash" || action.predicate.lemma === "pull" || action.predicate.lemma === "close")
+        procedures.set(action.span.start, action.sourceText);
+    }
+    expect([...procedures].sort(([a], [b]) => a - b).map(entry => entry[1]))
+      .toEqual(["Wash hands", "pull lower eyelid down", "close eye"]);
+  }
+});

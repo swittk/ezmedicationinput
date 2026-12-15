@@ -2600,7 +2600,7 @@ export function procedureSequenceConstraint(context: HpsgClauseContext, sign: Hp
   ProcedureSequenceConstraint | undefined {
   let action = procedureActionConstraint(sign) ?? closedProcedureActionObservation(sign, "empty");
   if (!action) {
-    const observed = closedProcedureActionObservation(sign, "closed-arguments");
+    const observed = closedProcedureActionObservation(sign, "closed-arguments", context);
     const frame = observed && sign.synsem.valence.instructionActions![0];
     const definition = frame && frameActionDefinition(frame, context.options);
     if (!observed || !definition?.procedural || definition.primaryAdministrationHead) return;
