@@ -1537,7 +1537,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
       if (pending?.span?.end !== action.span.end) return;
       if (head.dose) {
         if (!head.dose.actionBinding || pending.role !== AdviceArgumentRole.Time ||
-            !hold.target.when?.length && !hold.target.timeOfDay?.length) return;
+            !hold.target.when?.length && !hold.target.timeOfDay?.length &&
+            !(hold.target.clockWindow && pending.authoredPhrase && hold.target.dose)) return;
       } else if (pending.role !== AdviceArgumentRole.Site) return;
     }
   }
