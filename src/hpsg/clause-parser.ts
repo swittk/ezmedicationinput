@@ -7,7 +7,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint, scopedLocalCoverage } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -12552,7 +12552,7 @@ function uniqueLexicalProcedure(context: HpsgClauseContext, limit: number, entri
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   nativeDependencyCut(context, grammar, starts) {
     if (canPlanNativeUnification(context.deps) && nativeProductions(grammar))
-      return serialProcedureCoverage(context, starts);
+      return serialProcedureCoverage(context, starts) ?? scopedLocalCoverage(context, starts, UNIFY_ADJACENT.restricted!);
   },
 
   daughterFactors(context, starts, partition) {

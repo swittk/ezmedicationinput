@@ -55,11 +55,14 @@ it("keeps the selected native analysis when the additional vocabulary is unrelat
   }
 });
 
-it("retains each independently guarded local Activity across an extended conjunction", () => {
-  const sites = ["hands", "face", "neck", "hands", "face", "neck", "hands", "face"];
+it.each([8, 16])("retains each independently guarded local Activity across %i clauses", width => {
+  const anatomy = ["hands", "face", "neck"];
+  const sites: string[] = [];
+  for (let i = 0; i < width; i++) sites.push(anatomy[i % anatomy.length]);
   const conditions = sites.map((_, i) => i % 2 ? "red" : "irritated");
   const source = sites.map((site, i) => "if " + conditions[i] + ", wash " + site + " after use").join(" and ");
   const parsed = parseSig(source);
+  expect(parseSig(source, vocabulary)).toEqual(parsed);
   expect(parsed.meta.leftoverText || "").toBe("");
   const graph = parsed.meta.canonical.clauses[0].instructionGraph;
   expect(graph?.actions.map(action => action.args.find(argument => argument.role === AdviceArgumentRole.Site)?.text))

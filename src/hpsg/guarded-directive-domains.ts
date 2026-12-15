@@ -3,7 +3,7 @@ import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
-import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
+import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint,
   procedureSequenceConstraintForSite, type ProcedureSequenceBoundary, type ProcedureSequenceConstraint,
   type ProcedureSequenceInputConstraint, type ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
@@ -3429,4 +3429,116 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         a.commandRole | b.commandRole, a.eventsInherited && b.eventsInherited, false);
     }
   };
+}
+
+/** Seal the continuation interface of separately closed procedure scopes.
+ * Local ambiguities still compete; only an exterior association proved
+ * redundant by the original scope and conjunction roles is absent. */
+export function scopedLocalCoverage(context: HpsgClauseContext,
+  starts: readonly (readonly { sign?: HpsgSign }[] | undefined)[],
+  production: HpsgRestrictedProduction<HpsgClauseContext>) {
+  const { limit } = context;
+  type Term = ReturnType<typeof production.classify>;
+  type Candidate = { active: NonNullable<Term>; end: number };
+  const classified: Array<Candidate[] | undefined> = [];
+  function candidates(start: number): Candidate[] {
+    let row = classified[start];
+    if (!row) {
+      classified[start] = row = [];
+      for (const { sign } of starts[start] ?? []) {
+        if (!sign) continue;
+        const active = production.classify(context, sign, 0);
+        if (active) row.push({ active, end: sign.span.end });
+      }
+    }
+    return row;
+  }
+  function unique(start: number, accepts: (value: NonNullable<Term>) => boolean): Candidate | undefined {
+    let one: Candidate | undefined;
+    for (const entry of candidates(start)) {
+      if (!accepts(entry.active)) continue;
+      if (one && (one.end !== entry.end || one.active.key !== entry.active.key)) return;
+      one = entry;
+    }
+    return one;
+  }
+  type Scalar = ScalarUnificationConstraint;
+  const scalar = (t: NonNullable<Term>) => t as Scalar;
+  const cells: Array<{ start: number; end: number; linkEnd: number }> = [];
+  let start = 0;
+  while (start < limit) {
+    const predicates: Candidate[] = [];
+    let guardEnd = -1;
+    for (const candidate of candidates(start)) if ((candidate.active as ScalarScopeConstraint).kind === "scope-predicate") {
+      if (guardEnd >= 0 && candidate.end !== guardEnd) return;
+      guardEnd = candidate.end;
+      predicates.push(candidate);
+    }
+    if (!predicates.length) return;
+    const boundary = unique(guardEnd, t => (t as PredicateBoundaryConstraint).kind === "predicate-boundary");
+    if (!boundary) return;
+    // Read the unique declared endpoint of each strictly local incidence.
+    // No special lexical name or fixed number of daughters is assumed. A
+    // dependent or differently partitioned reading leaves the cover open.
+    let body: Candidate | undefined = unique(boundary.end, t =>
+      scalar(t).kind === "scalar-unification" && scalar(t).members === 1);
+    if (!body) return;
+    const stop = boundary.end;
+    while (body.end < limit) {
+      const prefix: Candidate = body;
+      const possible = production.daughterRoles?.(prefix.active).left;
+      if (!possible) return;
+      let next: Candidate | undefined;
+      for (const daughter of candidates(prefix.end)) {
+        const role = production.daughterRoles?.(daughter.active).right;
+        if (!role || !(possible & role) || scalar(daughter.active).kind !== "scalar-unification" ||
+            scalar(daughter.active).members !== 0 || scalar(daughter.active).type === "connector-sign") continue;
+        const joined = production.compose(context, prefix.active, daughter.active, stop, prefix.end, daughter.end, true);
+        if (!joined || scalar(joined).kind !== "scalar-unification" || scalar(joined).members !== 1) continue;
+        if (next && (next.end !== daughter.end || next.active.key !== joined.key)) return;
+        next = { active: joined, end: daughter.end };
+      }
+      if (!next) break;
+      body = next;
+    }
+    const closed = body.active;
+    const end = body.end;
+    let local = false;
+    for (const predicate of predicates) {
+      const marked = production.compose(context, predicate.active, boundary.active, start, guardEnd, boundary.end, true);
+      if (!marked) continue;
+      if ((marked as ScalarScopeConstraint).kind !== "scope-predicate") return;
+      const scope = production.compose(context, marked, closed, start, boundary.end, end, true);
+      if (scope && !(scope as ScalarScopeConstraint & { localProcedureScope?: true }).localProcedureScope)
+        return;
+      local ||= !!scope;
+    }
+    if (!local) return;
+    let linkEnd = end;
+    if (end < limit) {
+      const link = unique(end, t => (t as PreparedConjunctionConstraint).kind === "conjunction-marker");
+      if (!link || link.end <= end) return;
+      linkEnd = link.end;
+    }
+    for (let i = start; i < linkEnd; i++)
+      for (const { sign } of starts[i] ?? []) if (!sign || sign.warnings?.length ||
+          sign.span.end > (i < end ? end : linkEnd) || sign.synsem.nonlocal?.scopeRequirements?.length ||
+          sign.synsem.head.dose || sign.synsem.head.schedule && sign.synsem.head.schedule.attachmentClass !== "procedure" ||
+          sign.synsem.valence.prn || sign.synsem.valence.instructionReferences?.length ||
+          i !== start && sign.synsem.valence.instructionCondition) return;
+    cells.push({ start, end, linkEnd });
+    start = linkEnd;
+  }
+  if (cells.length < 2) return;
+  const ends = new Int32Array(limit);
+  const splits: number[][] = [];
+  for (let i = 0; i < cells.length; i++) {
+    const { start, end, linkEnd } = cells[i];
+    const prior = cells[i - 1];
+    if (i) splits[end] = [prior.end, start];
+    if (linkEnd !== end) splits[linkEnd] = [end];
+    for (let p = start; p < end; p++) ends[p] = p === start ? linkEnd : end;
+    for (let p = end; p < linkEnd; p++) ends[p] = cells[i + 1].end;
+  }
+  return sealOrderedPrefix(limit, ends, splits);
 }

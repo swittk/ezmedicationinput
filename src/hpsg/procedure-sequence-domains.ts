@@ -292,6 +292,16 @@ function procedureEventView(sem: HpsgSynsem): HpsgSynsem {
     nonlocal: emptyNonlocal(sem) ? undefined : sem.nonlocal };
 }
 
+/** An ordered cover leaves local source spans intact. Only the certified
+ * exterior prefix receives the authored link splits. */
+export function sealOrderedPrefix(limit: number, localEnd: Int32Array,
+  splits: readonly (readonly number[] | undefined)[], prefix?: Uint8Array) {
+  const admits = (start: number, end: number) => end <= localEnd[start] ||
+    start === 0 && (!prefix || !!prefix[end]);
+  return Object.assign(admits, { sealed: { admits, end: (start: number) => start === 0 ? limit : localEnd[start],
+    splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
+}
+
 /** A complete native dependency cover for ordered local proof columns.
  * A local lexical alias can be shorter, but may only name the identical
  * selected Action and cannot contribute an independent open field. Only
@@ -363,7 +373,6 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
     localEnd[prior.start] = next.start;
   }
   if (terminal) localEnd[steps[steps.length - 1].start] = limit;
-  const admits = (start: number, end: number) => end <= localEnd[start] || start === 0 && !!prefix[end];
   const splits: number[][] = [];
   for (let i = 1; i < steps.length; i++) {
     const left = steps[i - 1], right = steps[i];
@@ -375,9 +384,7 @@ export function serialProcedureCoverage(context: HpsgClauseContext, starts: Inve
     const last = steps[steps.length - 1], prior = steps[steps.length - 2];
     splits[limit] = [prior.end, last.start, last.end];
   }
-  return Object.assign(admits, { sealed: { admits, end: (start: number) => start === 0 ? limit : localEnd[start],
-    splits: (start: number, end: number) => start === 0 ? splits[end] : undefined } });
-
+  return sealOrderedPrefix(limit, localEnd, splits, prefix);
 }
 
 function onlyProcedureSourceFields(value: object, allowed: readonly string[]): boolean {
