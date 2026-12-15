@@ -1,3 +1,4 @@
+import { uniqueIndependentMaximum } from "./chart";
 import { associativeProcedureMethod } from "./procedure-method-interface";
 import { inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
 import { durationProcedure } from "./unification";
@@ -25,7 +26,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgActiveConstraint, HpsgInstructionDirective, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
-import { closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
+import { closedLiteralActionObject, closedProcedureActionObservation, procedureActionConstraint } from "./guarded-directive-domains";
 import {
   composeProcedureSequenceTechnique, procedureSequenceLeafTechnique,
   type IndependentActionTechnique, type ProcedureSequenceTechnique
@@ -537,16 +538,19 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   // Once a projected Time has been chosen, validate that exact source
   // and owner again on the mother before accepting the product.
   const projected = steps.some(step => localTime(step.origin));
+  const independentlyProjected = !!utterance && independentBoundaries && !localModifiers &&
+    (!trailing || terminalDelimiter(trailing)) && steps.every(step => !!localTime(step.origin));
   const daughters = projected || localModifiers ? new WeakMap<HpsgSign, { left: HpsgSign; right: HpsgSign }>() : undefined;
   let selectedSteps: HpsgSign[] | undefined;
   let certifiedCourse: HpsgSign | undefined;
-  return {
+  let certifiedLocalMethods: readonly HpsgSign[] | undefined;
+  const domains = {
     retainDaughters: daughters ? (sign: HpsgSign, left: HpsgSign, right: HpsgSign) => {
       if (admission.separated && (sign.synsem.head.schedule || sign.synsem.cont.eventSelections?.length ||
           localModifiers && (sign.synsem.valence.instructionManners?.length || sign.synsem.valence.site?.nominalRange)))
         daughters.set(sign, { left, right });
     } : undefined,
-    admitsStaged: timed ? (start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]) => {
+    admitsStaged: timed || independentlyProjected ? (start: number, end: number, observe?: HpsgMotherAcceptance["observeLive"]) => {
       observe?.(() => admission.separated, admission, "separated");
       return !admission.separated || end <= domain[start];
     } : undefined,
@@ -602,6 +606,21 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
           continue;
         }
         if (time) {
+          if (!carrierViews.length && independentBoundaries && time.span) {
+            const object = step.origin.args[0].span!;
+            for (const { sign: head } of inventory[step.start] ?? []) {
+              const action = head?.synsem.valence.instructionActions?.[0];
+              if (!head?.synsem.head.method || !action || selectedActionOrigin(action) !== step.origin ||
+                  head.tokens[head.tokens.length - 1].sourceEnd !== object.end) continue;
+              for (const { sign: local } of inventory[head.span.end] ?? []) {
+                const event = local?.synsem.cont.eventSelections?.[0];
+                if (!local || local.span.end !== step.end || !event || event.owner ||
+                    event.source.start < object.end || event.source.end !== time.span.end) continue;
+                const selected = combineAdjacent(head, local);
+                if (selected && selectedDirectiveClosure(selected).closed) carrierViews.push(selected);
+              }
+            }
+          }
           const selected = unique(carrierViews);
           const sem = selected?.synsem, clock = sem?.valence.temporal?.clocks?.[0];
           const events = sem?.cont.eventSelections;
@@ -759,6 +778,23 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
               (independentBoundaries || equalStructuredValues(arg.span, site.range)))) return;
         terminals.push(witness);
       }
+      // A proved local Method and its Event have no shared receiver at
+      // the original closed boundary. Select the existing utterance
+      // product, not every binary bracketing of each intervening interval.
+      if (combineUtterance && independentBoundaries && !closedTail &&
+          (!trailing || terminalDelimiter(trailing)) && terminals.every((sign, i) =>
+            !!localTime(steps[i].origin) && !!closedLiteralActionObject(sign, context) &&
+            sign.synsem.cont.eventSelections?.length === 1 &&
+            sign.synsem.cont.eventSelections[0].owner === sign.synsem.valence.instructionActions?.[0])) {
+        const selected = terminals.slice();
+        const product = joinIndependentOperands(terminals, (left, i, right) => {
+          const marked = combineUtterance(steps[i - 1].link!, right);
+          return marked && combineUtterance(left, marked);
+        });
+        certifiedCourse = product && (trailing ? combineUtterance(product, trailing) : product);
+        if (certifiedCourse) certifiedLocalMethods = selected;
+        return certifiedCourse;
+      }
       if (utterance && independentBoundaries && needsNativeCarrier && administered.length === steps.length) {
         const compound = joinIndependentOperands(administered, (left, i, right) => {
           const marked = combineUtterance!(steps[i - 1].link!, right);
@@ -851,6 +887,17 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
         if (course.pending || course.members.length !== steps.length || course.links.length !== steps.length - 1) return false;
         for (let i = 0; i < steps.length; i++) {
           const step = steps[i], member = course.members[i], actions = member.synsem.valence.instructionActions;
+          if (certifiedLocalMethods) {
+            const source = certifiedLocalMethods[i];
+            if (member.authored === false || member.choice || member.allowance || actions?.length !== 1 ||
+                selectedActionOrigin(actions[0]) !== step.origin || !equalSynsemMeaning(member.synsem, source.synsem)) return false;
+            if (i) {
+              const link = course.links[i - 1], marker = utteranceLink(steps[i - 1].link!)!;
+              if (link.kind !== marker.kind || link.from !== i - 1 || link.to !== i || link.condition ||
+                  !equalStructuredValues(link.sourceRange, marker.sourceRange)) return false;
+            }
+            continue;
+          }
           if (timed) {
             if (member.authored === false || member.allowance || actions?.length !== 1 ||
                 selectedActionOrigin(actions[0]) !== step.origin ||
@@ -915,6 +962,20 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
         schedule.attachmentClass === "procedure" : !schedule;
     }
   };
+  // If the original local Action and Event closure is already proved
+  // from lexical incidences, do not prepare a second global chart for
+  // those same independent cells. The native chart reuses this product.
+  if (independentlyProjected) {
+    const product = domains.completeProduct(starts, uniqueIndependentMaximum);
+    if (product && certifiedLocalMethods && domains.owns(product)) return product;
+    // No proof was published. The normal native dependency domains are
+    // unchanged, including their pending local source obligations.
+    admission.separated = true;
+    certifiedCourse = undefined;
+    certifiedLocalMethods = undefined;
+    selectedSteps = undefined;
+  }
+  return domains;
 }
 
 type PreparationBinding = NonNullable<NonNullable<HpsgSynsem["head"]["dose"]>["actionBinding"]>;
