@@ -21231,7 +21231,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, "dayOfWeek", "timeOfDay", "when",
       "dayOfMonth", "calendarEvents", "clockWindow",
       "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
-      ...(selectedOccurrenceBoundRange(sign.synsem) ? ["occurrenceCap"] : []),
+      ...(selectedOccurrenceBoundRange(sign.synsem) ? ["occurrenceCap", "countMax"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ["maxDosePerPeriod"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ["maxDosePerAdministration"] : []),
       ...(selectedScalarCount(sign.synsem) ? ["count"] : []), ...(eventChoice ? ["eventAlternatives"] : [])]) &&
@@ -21371,14 +21371,17 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
 /** An occurrence constraint is its own original medication-wide feature.
  * Its cap cannot provide a cadence or satisfy a local procedure limit. */
 function selectedOccurrenceBoundRange(synsem: HpsgSynsem): TextRange | undefined {
-  const cap = synsem.head.schedule?.occurrenceCap, constraints = synsem.valence.temporal?.constraints;
-  if (!cap || !constraints) return;
+  const cap = synsem.head.schedule?.occurrenceCap, maximum = synsem.head.schedule?.countMax;
+  const constraints = synsem.valence.temporal?.constraints;
+  if ((!cap && maximum === undefined) || !constraints) return;
   let selected: TextRange | undefined;
   for (const constraint of constraints) {
-    const value = constraint.value.occurrenceCap;
-    if (!value) continue;
-    if (selected || constraint.occurrenceScope !== "medication" || value.max !== cap.max ||
-        value.period !== cap.period || value.periodUnit !== cap.periodUnit) return;
+    const value = constraint.value.occurrenceCap, countMax = constraint.value.countMax;
+    if (!value && countMax === undefined) continue;
+    if (selected || constraint.occurrenceScope !== "medication" ||
+        (value ? !cap || maximum !== undefined || countMax !== undefined || value.max !== cap.max ||
+          value.period !== cap.period || value.periodUnit !== cap.periodUnit :
+          cap || maximum === undefined || maximum !== countMax)) return;
     selected = constraint.sourceRange;
   }
   return selected;
