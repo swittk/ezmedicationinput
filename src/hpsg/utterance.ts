@@ -18894,6 +18894,12 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
  * a C adjunct while that dependency has not been discharged. */
 function openTemporalGovernor(sign: HpsgSign): boolean {
   const { head, cont, valence } = sign.synsem;
+  // A provisional Event condition has not selected an executable
+  // predicate or an instruction. Leave its open role to the original
+  // Event/condition grammar rather than publish it as a scope adjunct.
+  if (cont.eventSyntax?.kind === "phrase" && cont.eventSyntax.selection.representation === "condition" &&
+      !cont.eventSelections?.length && !valence.instructionCondition && !cont.condition &&
+      !head.method && !head.dose && !head.schedule && !valence.instructionActions?.length) return true;
   if (sign.tokens.length !== 1 || head.dose || head.method || head.schedule ||
       valence.instructionActions?.length || cont.utterance || cont.eventSelections?.length ||
       cont.coordinationMarker || valence.instructionCondition) return false;
@@ -18905,9 +18911,9 @@ function openTemporalGovernor(sign: HpsgSign): boolean {
 
 function scopeOperand(sign: HpsgSign): boolean {
   const { head, cont } = sign.synsem;
-  return generalEventOperandClosed(sign) || sign.type === "utterance-adjunct-phrase" ||
-    !!cont.clinicalAdjunct || !!cont.scopedAdministrations?.length || !!head.schedule ||
-    !!pendingConditionalTarget(sign.synsem);
+  return (!openTemporalGovernor(sign) && generalEventOperandClosed(sign)) ||
+    sign.type === "utterance-adjunct-phrase" || !!cont.clinicalAdjunct ||
+    !!cont.scopedAdministrations?.length || !!head.schedule || !!pendingConditionalTarget(sign.synsem);
 }
 export function terminalDelimiter(sign: HpsgSign): boolean {
   return sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
@@ -22523,6 +22529,7 @@ interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly courseEndPrefix?: TextRange;
   readonly courseLink?: TextRange;
   readonly separatedText?: TextRange;
+  readonly authoredInstruction?: TextRange;
 }
 interface OpenAlternativePair extends HpsgActiveConstraint {
   readonly stage: "open-alternative-pair";
@@ -22539,6 +22546,8 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly hasAmountSource?: true;
   readonly literalObjectMembers?: true;
   readonly orderedProcedureEnd?: number;
+  readonly frontedActivity?: TextRange;
+  readonly frontedActivitySite?: TextRange;
   readonly alternativeTail?: TextRange;
   readonly directiveAntecedent?: true;
   readonly trailingAlternative?: ConditionalLinkObservation;
@@ -22738,6 +22747,7 @@ interface DetachedAmountObservation extends HpsgActiveConstraint {
   readonly stage: "detached-amount";
   readonly doseRange: TextRange;
   readonly literalAmount: number;
+  readonly ownerRange?: TextRange;
 }
 
 function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | undefined {
@@ -22752,8 +22762,10 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
       !onlyDefinedFields(cont, ["clauseKind"]) || !onlyDefinedFields(nonlocal, [])) return;
   const value = fixedScalarDose(dose);
   if (value === undefined) return;
-  return { stage: "detached-amount", doseRange: range, literalAmount: value,
-    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + value };
+  const ownerRange = (binding.administration ?? binding.frame).span;
+  return { stage: "detached-amount", doseRange: range, literalAmount: value, ownerRange,
+    key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + value +
+      ":" + ownerRange.start + ":" + ownerRange.end };
 }
 
 export type UtteranceCurrent = ConditionalLinkObservation | InstructionTextObservation | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
@@ -22906,6 +22918,32 @@ function openMethodWithoutReceivingEndpoint(source: ScalarUnificationConstraint 
     left?.kind === "scalar-administration" && left.unmeasured === true && !left.bound &&
     right?.kind === "coordination-marker" && !right.marker.implicit &&
     !markedBoundModifier(left, right.marker, start);
+}
+
+/** Read a Dose from its exact original Method+Site/Amount incidence.
+ * The native equation has already bound the owner; this view does not
+ * consume the lexical Time still outstanding on that same Action. */
+function boundSelectedSiteAmount(context: HpsgClauseContext, source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  left: ScalarUnificationConstraint | GuardedScalarConstraint, amount: DetachedAmountObservation,
+  start: number, split: number, end: number): ScalarAdministrationReceivingRead | undefined {
+  const owner = amount.ownerRange, range = amount.doseRange;
+  if (!owner || source.kind !== "scalar-unification" || source.type !== "head-complement-phrase" ||
+      left.type !== "head-complement-phrase" || !(left.traits & SIGN_TRAIT_BITS.site) ||
+      !(left.traits & SIGN_TRAIT_BITS["administration-head"]) || left.traits & SIGN_TRAIT_BITS.dose ||
+      source.members !== 1 || !(source.traits & SIGN_TRAIT_BITS.dose) ||
+      source.prn || source.schedule || source.preparationBinding ||
+      left.pendingEnd !== owner.end || context.tokens[start].sourceStart !== owner.start ||
+      context.tokens[split].sourceStart !== range.start || context.tokens[end - 1].sourceEnd !== range.end) return;
+  const openDirectiveEnd = source.pendingEnd;
+  return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound: true,
+    doseRange: range, literalAmount: amount.literalAmount, openDirectiveEnd, directiveClosed: openDirectiveEnd === undefined,
+    left: UtteranceRole.Pending | UtteranceRole.TreatmentIndex | UtteranceRole.Juxtaposition |
+      UtteranceRole.Terminal | UtteranceRole.Following,
+    right: 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning,
+    constraints: { administration: true, juxtaposition: false, terminalBody: true,
+      acceptsMarker: 8, terminal: false, adjunct: false, frontedPendingRight: 0 },
+    guarded: false, indicationEligible: false, timed: false, hasClock: false, dimensions: 0
+  }, start, end);
 }
 
 /** The original scalar operation retains an unbound Dose and the selected
@@ -23878,13 +23916,35 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     }
   }
 
+  if (!state.pending && right.stage === "closed-directive-pair" && right.hasAmountSource &&
+      right.orderedProcedureEnd !== undefined && !right.frontedActivity && !right.outerPending &&
+      state.members === (right.memberCount ?? 2) &&
+      (left.stage === "scalar-source" && left.source.localProcedureActivity === "open" ||
+       left.stage === "instruction-text" && left.authoredInstruction)) {
+    // The source is still a fronted adjunct of this original pair, not a
+    // medication Time. An earlier closed Procedure can bind its own Activity.
+    const frontedActivity = { start: context.tokens[start].sourceStart, end: context.tokens[split - 1].sourceEnd };
+    return { ...right, frontedActivity, key: right.key + ":fronted-activity:" +
+      frontedActivity.start + ":" + frontedActivity.end };
+  }
+  if (!state.pending && right.stage === "closed-directive-pair" && right.frontedActivity &&
+      !right.frontedActivitySite && !right.outerPending && state.members === (right.memberCount ?? 2) &&
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-recipient" &&
+      left.receiving.siteRange && !left.receiving.route && !left.receiving.dimensions &&
+      !left.receiving.coordinationMarker && left.receiving.siteRange.end === right.frontedActivity.start) {
+    const site = left.receiving.siteRange;
+    return { ...right, frontedActivitySite: site, key: right.key + ":left-site:" + site.start + ":" + site.end };
+  }
   const prefixProcedure = left.stage === "procedure-program-observation" &&
     (left.source.markerSide === "trailing" && left.source.marker?.implicit &&
       left.source.marker.relation === AdviceRelation.Then &&
       left.source.marker.sourceEnd === context.tokens[split - 1].sourceEnd ||
     !left.source.marker && right.stage === "closed-directive-pair" && (right.outerPending?.kind === "coordination" || right.outerPending?.kind === "independent") &&
       right.outerPending.implicit && left.source.sourceEnd <= right.outerPending.sourceRange.start) ||
-    left.stage === "scalar-source" && left.source.selectedProcedureSite === "closed" ||
+    left.stage === "scalar-source" && (left.source.selectedProcedureSite === "closed" ||
+      left.source.selectedProcedureSite === "pending" && right.stage === "closed-directive-pair" &&
+      right.frontedActivitySite && left.source.pendingStart === right.frontedActivitySite.start &&
+      left.source.pendingEnd === right.frontedActivitySite.end) ||
     left.stage === "terminal-directive-observation" && left.positiveProcedure;
   if (!state.pending && prefixProcedure) {
     if (state.members === 1 && right.stage === "terminal-directive-observation" && right.frontedProcedure) {
@@ -23895,7 +23955,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (right.stage === "closed-directive-pair" && right.hasAmountSource &&
         right.orderedProcedureEnd !== undefined && state.members === (right.memberCount ?? 2) &&
         (!right.outerPending || right.outerPending.sourceRange.start >= context.tokens[split - 1].sourceEnd))
-      return { ...right, outerPending: undefined, key: right.key + ":fronted-procedure" };
+      return { ...right, frontedActivity: undefined, frontedActivitySite: undefined,
+        outerPending: undefined, key: right.key + ":fronted-procedure" };
   }
   if (state.members === 1 && left.stage === "terminal-directive-observation" && left.frontedProcedure &&
       (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
@@ -24824,6 +24885,14 @@ export function utteranceCurrentQuery(
             courseEnd.start + ":" + courseEnd.end, featureBound: 1 };
         }
       }
+      if (sign.type === "instruction-sign" && valence.patientInstruction?.text &&
+          onlyDefinedFields(head, []) && onlyDefinedFields(valence, ["patientInstruction"]) &&
+          onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, [])) {
+        const authoredInstruction = { start: sign.tokens[0].sourceStart,
+          end: sign.tokens[sign.tokens.length - 1].sourceEnd };
+        return { stage: "instruction-text", featureBound: 1, authoredInstruction,
+          key: "authored-instruction:" + authoredInstruction.start + ":" + authoredInstruction.end };
+      }
       if (valence.instructions?.length === 1 &&
           !valence.instructions[0].frames?.length && valence.instructions[0].attachment === "administration" &&
           onlyDefinedFields(head, []) && onlyDefinedFields(valence, ["instructions"]) &&
@@ -25028,6 +25097,10 @@ export function utteranceCurrentQuery(
       }
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return scalarSourceQuery(scalar, 0);
+      if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
+        const read = boundSelectedSiteAmount(context, scalar, left.source, right, start, split, end);
+        if (read) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.memberFields), read);
+      }
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const read = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
         return read ? scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.fields), read) : null;
@@ -25186,6 +25259,11 @@ export function utteranceCurrentQuery(
       }
       if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
+      if (scalar && left.stage === "scalar-source" && right.stage === "detached-amount") {
+        const receiving = boundSelectedSiteAmount(context, scalar, left.source, right, start, split, end);
+        if (receiving) return { stage: "scalar-source", source: scalar, receiving,
+          memberRead: { fields: scalarProcedureFields(scalar, left.memberRead.fields) } };
+      }
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const receiving = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
         return receiving ? { stage: "scalar-source", source: scalar, receiving,
@@ -25237,7 +25315,7 @@ export function utteranceCurrentQuery(
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause") return undefined;
-        if (source.pendingProcedureActivityEnd !== undefined) return undefined;
+        if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner) return undefined;
         if (!query.receiving && source.kind === "scalar-unification" &&
             source.members === 1 && source.scopeOwner && !source.directiveScope &&
             !source.selectedProcedureSite && !source.preparationBinding &&

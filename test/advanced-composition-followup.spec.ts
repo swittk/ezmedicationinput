@@ -3746,6 +3746,12 @@ describe("saved R5 source replay observes all live timing values", () => {
     "invalidates the %s authored Thai source after editing its second clock", (kind) => {
     const source = "ล้างมือก่อนหยอดตา หยอดตาขวา 1 หยด เวลา 08:00 และ 20:00 แล้วหลับตา";
     const parsed = parseSig(source, { locale: "th" });
+    const clause = parsed.meta.canonical.clauses.find(value => value.dose?.value === 1);
+    expect(parsed.meta.leftoverText || "").toBe("");
+    expect(clause?.dose).toMatchObject({ value: 1, unit: "drop" });
+    expect(clause?.site?.coding?.code).toBe("1290032005");
+    expect(clause?.schedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+    expect(clause?.instructionGraph?.actions.map(action => action.predicate.lemma)).toEqual(["wash", "close"]);
     const row = structuredClone(kind === "fresh" ? parsed.fhir[0]
       : JSON.parse(JSON.stringify(parsed.fhir[0])) as FhirDosage);
     const options = { locale: "th", realizationMode: "roundtrip" as const };

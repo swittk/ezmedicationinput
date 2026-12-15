@@ -1246,6 +1246,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly pendingProcedureActivityEnd?: number;
+  readonly amountOwner?: TextRange;
   readonly siteOperation?: "form-site-relative" | "restrict-site";
   readonly immediate?: true;
   readonly repeatSlots?: number;
@@ -1519,9 +1520,10 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       clockEnd = span.end;
     } else return false;
   }
-  return !!site && Math.max(site.end, clockEnd) === action.span.end &&
+  return !!site && Math.max(site.end, clockEnd, amount?.end ?? -1) === action.span.end &&
     (clockEnd < 0 || site.end <= clockStart || clockEnd <= site.start) &&
-    (bound || !!amount && amount.end <= Math.min(site.start, clockStart));
+    (bound || !!amount && amount.end <= clockStart &&
+      (amount.end <= site.start || site.end <= amount.start));
 }
 
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -1619,6 +1621,26 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             !(hold.target.clockWindow && pending.authoredPhrase && hold.target.dose)) return;
       } else if (pending.role !== AdviceArgumentRole.Site) return;
     }
+  }
+  if (binding && !action && sign.type === "dose-sign" && !binding.preparation && !binding.administration &&
+      !method && !head.route && !head.schedule && !valence.site && !valence.prn &&
+      !valence.instructionAmounts && !guards && !cont.eventSyntax && !cont.eventSelections) {
+    const amount = binding.argument, span = amount.span, frame = binding.frame;
+    if (amount.role !== AdviceArgumentRole.Amount || !amount.quantity || !span ||
+        span.start !== sign.tokens[0].sourceStart || span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        frame.span.start >= span.start || frame.span.end < span.end || frame.polarity || frame.modality) return;
+    let selectedSite: TextRange | undefined;
+    for (const arg of frame.args) {
+      if (arg.role !== AdviceArgumentRole.Site) continue;
+      if (selectedSite || !arg.span || !arg.coding?.code || arg.span.start < frame.span.start ||
+          arg.span.end > span.start) return;
+      selectedSite = arg.span;
+    }
+    if (!selectedSite) return;
+    const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 0, owned, false, sign.tokens.length, false);
+    const key = scalar.key + "|amount-owner:" + frame.span.start + ":" + frame.span.end;
+    return { ...scalar, key, countFreeKey: key, amountOwner: frame.span };
   }
   if (binding && (!action || binding.preparation && !prepared ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action))) return;
@@ -2093,6 +2115,13 @@ function composeScalarConstraintFields(
       1, left.owned + right.owned, left.scopeOwner, left.sourceWidth + right.sourceWidth,
       false, undefined, undefined, "target", left.signedNegative);
   }
+  // A selected lexical Amount does not introduce another Action.
+  // Its already-declared original owner must be the same pending Method;
+  // final native unification verifies the actual Action identity.
+  if (left.amountOwner || right.amountOwner &&
+      (left.members !== 1 || left.traits & SIGN_TRAIT_BITS.dose ||
+        !(left.traits & SIGN_TRAIT_BITS.site) || !(left.traits & SIGN_TRAIT_BITS["administration-head"]) ||
+        left.pendingEnd !== right.amountOwner.end || sourceStart !== right.amountOwner.start)) return;
   if (left.relativeTime || right.relativeTime || left.directiveScope || right.directiveScope || left.members && right.members ||
       (left.traits & SIGN_TRAIT_BITS["administration-head"]) &&
       (right.traits & SIGN_TRAIT_BITS["administration-head"])) return;

@@ -3461,6 +3461,22 @@ function refineDefaultDirectObject(
   return { object, finalManner };
 }
 
+/** The registered anatomical prefix and the already selected Amount
+ * occupy disjoint slots. A complete provider nominal still wins. */
+function measuredSitePrefix(c: ActionArgumentParseContext, start: number, end: number): AdviceArgument | undefined {
+  const { definition, parts, amount, input, offset, options } = c;
+  const span = amount?.span;
+  if (!definition.definesDose || !definition.acceptsAmount || !definition.administrationMethod ||
+      !span || !amount.quantity?.unit || start >= end ||
+      span.end !== offset + parts[end - 1].sourceEnd ||
+      span.start <= offset + parts[start].sourceStart) return;
+  const index = partIndexForAbsoluteSourceStart(parts, span.start, offset);
+  if (index === undefined || index <= start || index >= end) return;
+  const site = argumentFromParts(parts, start, index, input, undefined, options);
+  if (site?.role === AdviceArgumentRole.Site && site.coding?.code)
+    return { ...site, span: rangeFor(parts, start, index, offset) };
+}
+
 function appendDefaultRelationArguments(
   c: ActionArgumentParseContext,
   args: AdviceArgument[],
@@ -3513,6 +3529,11 @@ function appendDefaultRelationArguments(
   if (complement && relationHasSemanticClass(relation, "locative") &&
       (unresolvedObjectArgument(complement) || fallbackRole === AdviceArgumentRole.Site &&
         complement.role === AdviceArgumentRole.Site && !hasAdviceArgumentFacts(complement))) {
+    const measuredSite = measuredSitePrefix(c, relIndex + 1, relationTargetEnd);
+    if (measuredSite) {
+      pushArgument(args, { ...measuredSite, relation });
+      return { args, semanticEnd };
+    }
     const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options,
       fallbackRole === AdviceArgumentRole.Site ? fallbackRole : undefined,
       c.definition.argumentParserConfig?.directObjectDuration && !c.amount && relationTargetEnd === segmentEnd
@@ -3846,7 +3867,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
        !object.conceptId && !object.coding && !object.components?.length &&
        isPerDoseMarker(key(parts[argumentStart])) && argumentStart + 1 < objectEnd &&
        c.amount.span.start === offset + parts[argumentStart + 1].sourceStart));
-  const args = parsedArgs(amountOnly ? undefined : object, finalManner, directSite);
+  const measuredSite = !directSite && object && unresolvedObjectArgument(object)
+    ? measuredSitePrefix(c, argumentStart, objectEnd) : undefined;
+  const args = parsedArgs(amountOnly ? undefined : measuredSite ?? object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
   // The quantified Event and its governed companion can precede
