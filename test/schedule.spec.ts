@@ -1834,9 +1834,10 @@ describe("scalar R5 retained-course execution parity", () => {
     orderedAt: "2026-11-02T00:00:00+07:00",
     from: "2026-11-02T00:00:00+07:00"
   };
-  const course = parseSig("Take 1 tablet at 08:00 for 7 days then stop for 7 days repeat for 3 cycles").fhirNext;
+  const source = "Take 1 tablet at 08:00 for 7 days then stop for 7 days repeat for 3 cycles";
 
   it("keeps later active cycles and the final cycle bound when one retained R5 row is supplied", () => {
+    const course = parseSig(source).fhirNext;
     const row = toFhirR5Dosages(course)[0];
     for (const dosage of [row, { ...row, text: undefined, patientInstruction: undefined }]) {
       expect(nextDueDoses(dosage, {
@@ -1849,6 +1850,7 @@ describe("scalar R5 retained-course execution parity", () => {
   });
 
   it("counts three active weeks as 21 tablets rather than only the first seven", () => {
+    const course = parseSig(source).fhirNext;
     const row = toFhirR5Dosages(course)[0];
     for (const dosage of [course, [row], row, { ...row, text: undefined, patientInstruction: undefined }]) {
       expect(calculateTotalUnits({
