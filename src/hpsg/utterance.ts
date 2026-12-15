@@ -15585,7 +15585,7 @@ function join(
   const medication = predecessor.synsem.head.dose;
   const procedureInPhase = connective.kind === "sequence" && !condition && medication && medication.attachmentClass !== "procedure" &&
     procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
-  const eventEllipsis = !procedureInPhase && !independentLimit && !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
+  const eventEllipsis = !(procedureInPhase && selectedRelation) && !independentLimit && !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
   // marker and its branch-local time, as for an excluded weekday.
