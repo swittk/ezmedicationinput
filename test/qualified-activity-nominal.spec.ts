@@ -200,6 +200,12 @@ describe("A measured prohibition beside another directive", () => {
     const parsed = parseSig(source);
     expect(parsed.meta.leftoverText).toBeFalsy();
     for (const dosage of views(parsed)) {
+      if (total === 14) {
+        const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toMatch(/^Do not take 1 tablet (?:once )?daily\. Take 2 capsules orally daily in the morning\.$/);
+        expect(th).toMatch(/^ห้ามรับประทาน 1 เม็ด\s*วันละครั้ง\. รับประทานครั้งละ 2 แคปซูล .*เช้า\.$/u);
+      }
       expect(calculateTotalUnits({ dosage, ...query, ...week }).totalUnits).toBe(total);
       expect(nextDueDoses(dosage, query)).toHaveLength(2);
     }
@@ -220,6 +226,7 @@ describe("A measured prohibition beside another directive", () => {
 
   it("keeps a new affirmative dose after an explicit sequence", () => {
     const parsed = parseSig("Do not take 1 tablet for 8 pm use, then take 2 tablets daily.");
+    expect(parsed.meta.leftoverText).toBeFalsy();
     for (const dosage of views(parsed)) {
       expect(calculateTotalUnits({ dosage, ...query, ...week }).totalUnits).toBe(14);
       expect(nextDueDoses(dosage, query)).toHaveLength(2);

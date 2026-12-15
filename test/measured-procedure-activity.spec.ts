@@ -45,3 +45,49 @@ it("keeps an independently measured bedtime medication outside the preceding pre
     expect(amounts).toEqual(["mL", "tab"]);
   }
 });
+
+it.each([
+  ["Use 1 mL morning and evening.", 1],
+  ["Take 2 mL morning and evening.", 2],
+  ["Use 1 tablet morning and evening.", 1]
+] as const)("keeps both selected times on one measured administration in %s", (source, amount) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", limit: 14, durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { MORN: "07:15", EVE: "19:30" } };
+  for (const data of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = structuredClone(data);
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity.value).toBe(amount);
+    expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(amount * 14);
+    const due = nextDueDosesDetailed(dosage, week);
+    expect(due).toHaveLength(14);
+    expect(due.slice(0, 2).map(d => d.time.slice(0, 16))).toEqual(["2027-01-04T07:15", "2027-01-04T19:30"]);
+  }
+});
+
+it.each(["Use 1 mL morning or evening.", "Use 1 tablet morning or evening."])(
+  "requires a choice between measured event alternatives in %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const from = "2027-01-04T00:00:00Z";
+    const query = { from, orderedAt: from, timeZone: "UTC", limit: 2, eventClock: { MORN: "07:15", EVE: "19:30" } };
+    for (const data of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const dosage = structuredClone(data);
+      expect(() => nextDueDosesDetailed(dosage, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    }
+  }
+);
+
+it("keeps a following daily tablet separate from two measured liquid times", () => {
+  const parsed = parseSig("Use 1 mL morning and evening. Take 1 tablet daily.");
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const data of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const members = importCanonicalCourse(structuredClone(data)).stages.flatMap(stage => stage.administrations);
+    expect(members.map(m => m.amounts?.[0].quantity)).toMatchObject([{ value: 1, unit: "mL" }, { value: 1, unit: "tab" }]);
+    expect(members.map(m => m.schedule?.recurrence?.anchors)).toEqual([["MORN", "EVE"], undefined]);
+    expect(members[1].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  }
+});

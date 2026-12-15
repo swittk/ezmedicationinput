@@ -1203,9 +1203,22 @@ export function selectedWithholdingDaughter(
   if (negative && !administration || (negative || pendingNegation) && frame.modality === AdviceModality.Need)
     return undefined;
   const limit = measuredWeekdayLimit(context, frame);
-  const selected = selectMedicationWithholdingFrame(context, frame, definition, negative || pendingNegation, limit);
+  // A complete alternative selects the withholding sense for advice.
+  // It cannot contribute either weekday to an exclusion.
+  const [amount, time] = frame.args;
+  let adviceDose: ReturnType<typeof selectedMedicationMeasure> | undefined;
+  if (!negative && !pendingNegation && !frame.modality && frame.args.length === 2 &&
+      definition?.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+      amount.role === AdviceArgumentRole.Object && time.role === AdviceArgumentRole.Time &&
+      time.relation === AdviceRelation.On && time.span) {
+    const tokens = argumentTokens(context.tokens, time.span);
+    const days = weekdayNominalPrefixAt({ tokens, options: context.options }, 0);
+    if (days?.alternative && !days.pendingMember && days.end === tokens.length)
+      adviceDose = selectedMedicationMeasure(context, frame, amount);
+  }
+  const selected = adviceDose ? frame : selectMedicationWithholdingFrame(context, frame, definition, negative || pendingNegation, limit);
   if (!selected) return undefined;
-  const targetScope = limit ? "medication-target" : withholdingDirectionalTargetScope(context, selected);
+  const targetScope = adviceDose ? "advice" : limit ? "medication-target" : withholdingDirectionalTargetScope(context, selected);
   // A pending negative reading has a different valence. A refined
   // reference can also carry a newly selected nominal argument.
   const shared = !pendingNegation && selected === frame;
@@ -1221,7 +1234,7 @@ export function selectedWithholdingDaughter(
     }
   }
   const selection: Pick<HpsgInstructionWithholdingDaughter, "clockWindowRange"> = {};
-  const target = limit ?? withholdingDoseTarget(context, selected, selection, terminalClock);
+  const target = adviceDose ? { dose: adviceDose } : limit ?? withholdingDoseTarget(context, selected, selection, terminalClock);
   return { frame: candidate, target, ...selection,
     ...(targetScope === "calendar-advice" ? { calendarAdviceOnly: true as const }
       : targetScope === "advice" ? { adviceOnly: true as const } : {}),
