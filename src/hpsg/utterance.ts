@@ -20977,7 +20977,7 @@ interface UtterancePendingScopedScalarsCurrent {
 
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
-const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024 }
+const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048 }
 /** Receiving occupancy for the two different registered Time sources.
  * The originating graph edge retains all branch witnesses and values. */
 interface ScalarTimeFrontier {
@@ -21515,7 +21515,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   const closed = !read.coordinationMarker;
   const cadence = closed && !!(read.dimensions & ScalarModifierDimension.Cadence);
   const prn = closed && !!(read.dimensions & ScalarModifierDimension.Prn);
-  const schedule = !!(read.dimensions & ~ScalarModifierDimension.Prn);
+  const schedule = !!(read.dimensions & ~(ScalarModifierDimension.Prn | ScalarModifierDimension.Division));
   // These are the original acceptedUtteranceLinks predicates that remain
   // possible without an Action, Amount, Site, Condition or relative Time.
   const acceptsMarker = closed ? (read.eventFragment ? 8 : 0) | (read.independentClock ? 1 : 0) |
@@ -21526,7 +21526,9 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       ? UtteranceRole.BeforeImplicitCoordination : 0);
   const displaced = closed && read.eventFragment && !!context.clinicalCache.displacedEventGaps?.has(start);
   const left = (read.left & ~(UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination)) | slots;
-  const right = UtteranceRole.AfterPhrase | acceptsMarker | (displaced ? UtteranceRole.Juxtaposition : 0);
+  const recipient = read.dimensions & ScalarModifierDimension.Division && !read.hasClock
+    ? UtteranceRole.ClockRecipient : 0;
+  const right = UtteranceRole.AfterPhrase | acceptsMarker | recipient | (displaced ? UtteranceRole.Juxtaposition : 0);
   const constraints = { ...read.constraints, acceptsMarker, frontedPendingRight: slots, juxtaposition: displaced };
   const marker = read.coordinationMarker;
   const key = [read.dimensions, marker?.coordination, marker?.implicit, marker?.sourceRange?.start, marker?.sourceRange?.end,
@@ -21573,7 +21575,11 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     return scalarCoordinationReceiving(cont.coordinationMarker);
   if (!context) return;
   if (valence.site) return scalarRecipientReceivingRead(context, sign);
-  if (head.dose) return scalarAdministrationRead(context, sign, source.kind === "guarded-scalar");
+  // A count of divisions qualifies a quantity without supplying one.
+  // It still carries the dose slot for an independent clock.
+  const division = !!head.dose?.divisionCount &&
+    onlyDefinedFields(head.dose, ["divisionCount", "divisionInstruction"]);
+  if (head.dose && !division) return scalarAdministrationRead(context, sign, source.kind === "guarded-scalar");
   const activity = scalarActivityTime(sign.synsem), authoredTime = scalarAuthoredEventTime(sign.synsem);
   const openTime = activity ?? authoredTime;
   if (openTime && !openTime.owner && !openTime.administration && !head.method && !head.route &&
@@ -21601,7 +21607,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const eventChoice = !!alternatives?.length && event?.representation === "schedule" &&
     event.coordination === "disjunction" && event.timing?.schedule.eventAlternatives === alternatives &&
     !head.schedule?.dayOfWeek?.length && !head.schedule?.when?.length;
-  if (source.kind !== "scalar-unification" || !scalarReceiverShape(sign, false, false, false, eventChoice, true)) return;
+  if (source.kind !== "scalar-unification" || !scalarReceiverShape(sign, division, false, false, eventChoice, true)) return;
   const position = eventChoice ? undefined : schedulePosition(sign.synsem);
   const hasPosition = !!(head.schedule?.dayOfWeek?.length || head.schedule?.timeOfDay?.length || head.schedule?.when?.length);
   // A Cadence or Course cannot conceal an unproved positional owner.
@@ -21621,7 +21627,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
       Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || occurrenceBoundRange ||
         dosePeriodMaxRange || doseAdminMaxRange || statedCount)) return;
-  const dimensions = scalarModifierDimensions(sign) | (eventChoice ? ScalarModifierDimension.Time : 0);
+  const dimensions = scalarModifierDimensions(sign) | (division ? ScalarModifierDimension.Division : 0) | (eventChoice ? ScalarModifierDimension.Time : 0);
   if (!dimensions && !head.route) return;
   const relation = utteranceDaughterRelation(context);
   const left = relation.left(sign), right = relation.right(sign);
