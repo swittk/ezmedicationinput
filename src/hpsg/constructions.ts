@@ -2795,10 +2795,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
 const precedingMeasurementHeads = new WeakMap<HpsgClauseContext,
   { heads: number[]; head: number; markerEnd: number }>();
 
-/** A complete registered measured guard owns its terminal numeral read.
- * Other uses of the same lexeme remain available to other native rules. */
-export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: number, end: number,
-  sourceStart = context.tokens[start].sourceStart): boolean {
+function precedingMeasurementHead(context: HpsgClauseContext, start: number): number {
   let row = precedingMeasurementHeads.get(context);
   if (!row) {
     row = { heads: [], head: -1, markerEnd: -1 };
@@ -2815,7 +2812,14 @@ export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: nu
     }
     row.heads.push(row.head);
   }
-  const head = row.heads[start - 1] ?? -1;
+  return row.heads[start - 1] ?? -1;
+}
+
+/** A complete registered measured guard owns its terminal numeral read.
+ * Other uses of the same lexeme remain available to other native rules. */
+export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: number, end: number,
+  sourceStart = context.tokens[start].sourceStart): boolean {
+  const head = precedingMeasurementHead(context, start);
   if (head < 0) return false;
   const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
   const value = context.state.input.slice(first, last);
@@ -2826,6 +2830,31 @@ export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: nu
     while (condition?.kind === "all" || condition?.kind === "any")
       condition = condition.conditions[condition.conditions.length - 1];
     if (condition?.kind === "measurement" && condition.text.endsWith(value)) return true;
+  }
+  return false;
+}
+
+/** The registered measurement owns the interior of its source phrase.
+ * A complete scalar Action cannot adopt just that interior as a sibling
+ * qualifier, even when a marker was grouped with the comparator tail. */
+export function scalarCrossesMeasuredGuard(context: HpsgClauseContext, start: number,
+  split: number, end: number): boolean {
+  const head = precedingMeasurementHead(context, start);
+  if (head < 0) return false;
+  const first = context.tokens[start].sourceStart, boundary = context.tokens[split].sourceStart;
+  const last = context.tokens[end - 1].sourceEnd;
+  for (const sign of intrinsicConditionCandidatesAt(context, head)) {
+    const guard = sign.synsem.valence.instructionCondition;
+    if (!guard?.clinicalGuard || guard.sourceStart > first || guard.sourceEnd <= first ||
+        guard.sourceEnd >= last) continue;
+    if (boundary > guard.sourceEnd && context.tokens[split - 1].sourceEnd !== guard.sourceEnd) {
+      const lead = selectedConsequentPrefixAt(context.tokens, split, guard.sourceEnd, context.options);
+      if (lead.start === split || context.tokens[lead.start - 1]?.sourceEnd !== guard.sourceEnd) continue;
+    }
+    let predicate = guard.clinicalCondition;
+    while (predicate?.kind === "all" || predicate?.kind === "any")
+      predicate = predicate.conditions[predicate.conditions.length - 1];
+    if (predicate?.kind === "measurement") return true;
   }
   return false;
 }

@@ -1,5 +1,5 @@
 import { evidenceAt } from "./evidence-history";
-import { bareConditionOperand, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
+import { bareConditionOperand, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint,
@@ -2844,6 +2844,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
       if (leftScalar && rightScalar) {
+        if (leftScalar.kind === "scalar-unification" && !leftScalar.members &&
+            !(leftScalar.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+            rightScalar.kind === "scalar-unification" && rightScalar.scopeOwner &&
+            rightScalar.traits & SIGN_TRAIT_BITS.dose && !rightScalar.preparationBinding &&
+            scalarCrossesMeasuredGuard(context, start, _split, end))
+          return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
         if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.siteBoundary)
