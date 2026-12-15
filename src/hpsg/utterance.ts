@@ -21939,9 +21939,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     return;
   }
   if (source.type === "restricted-site-phrase" && left?.kind === "scalar-recipient" && !right)
-    // Source meaning still owns the relative predicate; timing and
-    // treatment-locus incidence remain on the existing Site.
-    return left;
+    // Keep the core Site range for anatomy and separately carry the
+    // actual complete selected restriction's source extent.
+    return scalarRecipientReceiving({ ...left,
+      siteSource: { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd } });
   if (source.type === "clause-sign") {
     if (recipient && modifier && !modifier.procedureSchedule) {
       const existingEvent = recipient.eventRange, nextEvent = modifier.timeFrontier?.event;

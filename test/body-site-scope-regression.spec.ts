@@ -333,6 +333,7 @@ describe("EC existing registered provider capabilities", () => {
         bodySiteRestriction: () => "PROVIDER-RESTRICTION" });
       const site = parseSite();
       expect(site.text).toContain("skin where itchy");
+      expect(site.span && source.slice(site.span.start, site.span.end)).toBe("skin where itchy");
       expect(site.i18n?.[locale]).toBe("PROVIDER-SKIN PROVIDER-RESTRICTION");
       registerInstructionActionLocaleAdapter({ ...original, locale, bodySiteRestriction: () => undefined });
       expect(parseSite().i18n?.[locale]).toBeUndefined();

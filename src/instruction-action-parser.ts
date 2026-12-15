@@ -858,7 +858,7 @@ function qualifiedSiteArgumentFromParts(
   input: string,
   options?: ParseOptions,
   outerRelationIndex = -1
-): AdviceArgument | undefined {
+): { readonly argument: AdviceArgument; readonly start: number } | undefined {
   for (let markerIndex = start + 1; markerIndex + 1 < endExclusive; markerIndex += 1) {
     if (!siteRelativeMarkerAt(parts[markerIndex])) continue;
     const baseStart = outerRelationIndex >= start && outerRelationIndex < markerIndex &&
@@ -892,12 +892,9 @@ function qualifiedSiteArgumentFromParts(
     );
     if (!predicate.lemma) {
       const sourceLocale = baseLanguageTag(inferMedicationLocale(text, "en")) ?? "en";
-      return {
-        role: AdviceArgumentRole.Site,
-        text,
-        normalized: text,
-        i18n: { [sourceLocale]: text }
-      };
+      return { start: baseStart, argument: {
+        role: AdviceArgumentRole.Site, text, normalized: text, i18n: { [sourceLocale]: text }
+      } };
     }
 
     const i18n: Record<string, string> = {};
@@ -908,12 +905,9 @@ function qualifiedSiteArgumentFromParts(
       const baseText = localizedValue(base.i18n, locale) ?? (locale === sourceLocale ? base.text : undefined);
       if (relative && baseText) i18n[locale] = joinLocalizedTokens(locale, [baseText, relative]);
     }
-    return {
-      role: AdviceArgumentRole.Site,
-      text,
-      normalized: i18n.en ?? text,
-      i18n
-    };
+    return { start: baseStart, argument: {
+      role: AdviceArgumentRole.Site, text, normalized: i18n.en ?? text, i18n
+    } };
   }
   return undefined;
 }
@@ -997,7 +991,7 @@ function argumentFromParts(
   const qualifiedSite = qualifiedSiteArgumentFromParts(
     parts, start, endExclusive, input, options
   );
-  if (qualifiedSite) return qualifiedSite;
+  if (qualifiedSite) return qualifiedSite.argument;
   const direct = directNominalArgument(canonical, text, options);
   if (direct) {
     // A terminology entry's typed role is stronger evidence than a
@@ -1526,7 +1520,7 @@ export function coordinatedTypedArgumentFromParts(
     // a typed Site without coding the whole phrase as its bare head.
     const qualified = qualifiedSiteArgumentFromParts(parts, member.start, member.end, input, options);
     if (!qualified) return undefined;
-    daughters.push({ argument: qualified, connector: member.connector, qualifiedSite: true });
+    daughters.push({ argument: qualified.argument, connector: member.connector, qualifiedSite: true });
   }
   return coordinateInstructionNominals(
     trimSemanticText(sourceFor(parts, start, endExclusive, input)), daughters);
@@ -3669,9 +3663,9 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const qualifiedSite = qualifiedSiteArgumentFromParts(
     parts, argumentStart, segmentEnd, input, options, relIndex
   );
-  if (qualifiedSite) return { args: parsedArgs(governedActionComplement(qualifiedSite,
+  if (qualifiedSite) return { args: parsedArgs(governedActionComplement(qualifiedSite.argument,
     relationHasSemanticClass(relation, "locative") ? relation : undefined,
-    rangeFor(parts, argumentStart, segmentEnd, offset))) };
+    rangeFor(parts, qualifiedSite.start, segmentEnd, offset))) };
   const measuredTime = measuredFirstDoseTime(c);
   if (measuredTime) return measuredTime;
   // A withholding target owns both the qualified Object and its
