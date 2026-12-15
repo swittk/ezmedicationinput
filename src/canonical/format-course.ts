@@ -2117,6 +2117,26 @@ export function formatCanonicalCourse(
     const stageSharedLabels = localAllowance ? localAllowance.sharedLabels : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
+    let beforeAuthoredSentence: Set<CanonicalAdministration> | undefined;
+    const source = oneOrCourse.instruction;
+    if (style === "long" && options?.separator === undefined && source &&
+        oneOrCourse.provenance?.sourceTextAgreed === true) {
+      for (let i = 1; i < step.administrations.length; i++) {
+        const previous = step.administrations[i - 1];
+        const next = step.administrations[i];
+        if (previous.choice || next.choice || next.schedule || next.amounts?.length ||
+            !next.patientInstruction || previous.provenance?.sourceTextAgreed !== true ||
+            next.provenance?.sourceTextAgreed !== true) continue;
+        const nextGraph = next.syntax?.instructionGraph;
+        if (nextGraph?.sourceText !== source || nextGraph.actions.length !== 1) continue;
+        const start = nextGraph.actions[0].span?.start;
+        if (start === undefined || start < 1 || !source.startsWith(next.patientInstruction, start)) continue;
+        let boundary = start - 1;
+        while (boundary > 0 && /\s/u.test(source[boundary])) boundary--;
+        if (source[boundary] !== "." && source[boundary] !== "!" && source[boundary] !== "?") continue;
+        (beforeAuthoredSentence ??= new Set()).add(previous);
+      }
+    }
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
@@ -2492,7 +2512,8 @@ export function formatCanonicalCourse(
         // patient field; this comparison changes punctuation only.
         const patient = getPrimitiveTranslation(member.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
           environment.locale) ?? member.patientInstruction;
-        return Boolean(patient?.trim() && text.endsWith(patient.trim()));
+        return Boolean(patient?.trim() && text.endsWith(patient.trim()) ||
+          beforeAuthoredSentence?.has(member) && /[.!?]$/u.test(text));
       } : undefined,
       deferAdvice ? member => {
         const graph = member.syntax?.instructionGraph;

@@ -311,7 +311,12 @@ describe("hasUntranslatedText", () => {
 
   it.each(["Take 1 tablet twice daily; use the blue bottle", "Take 1 tablet prn mysterious buzzing"])(
     "retains untranslated parsed arguments or leftovers: %s", text => {
-      for (const input of inputs(text)) expect(hasUntranslatedText(input, "th")).toBe(true);
+      const parsed = parseSig(text);
+      const rows = fresh(toFhirR5Dosages(parsed.fhir));
+      for (const input of [parsed, rows, fresh(parsed.fhirNext)])
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      // An independent instruction must be reported on the row that owns it.
+      expect(rows.some(row => hasUntranslatedText(row, "th"))).toBe(true);
     });
 
   it("uses the graph's explicit source language for retained authored fragments", () => {

@@ -2,7 +2,7 @@ import { isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
-import { bareConditionOperand, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
+import { bareConditionOperand, intrinsicConditionMarkerAt, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint,
@@ -64,7 +64,22 @@ function hasSelectedEventNominal(context: HpsgClauseContext | undefined, boundar
       mealRelationFromToken(normalizeTokenLower(token)) !== relation) return false;
   const { parts, members } = eventExpressionPartsAt(context, boundary + 1);
   const event = relatedEventTimingExpression(parts, relation);
-  return !!event && event.timing === target[0] && members[event.length - 1]?.sourceEnd === range.end;
+  return !!event && event.timing === target[0] && members[event.length - 1]?.sourceEnd === range.end &&
+    !pendingMethodPredicate(context, range.end);
+}
+
+/** An independently closed Method cannot also supply the still-open
+ * operand of an immediately authored predicate. That native predicate
+ * keeps its original source and competing attachment rights. */
+function pendingMethodPredicate(context: HpsgClauseContext | undefined, end: number): boolean {
+  if (!context) return false;
+  let lo = 0, hi = context.limit;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (context.tokens[mid].sourceEnd < end) lo = mid + 1;
+    else hi = mid;
+  }
+  return context.tokens[lo]?.sourceEnd === end && !!intrinsicConditionMarkerAt(context, lo + 1);
 }
 
 import { scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
@@ -1575,6 +1590,7 @@ export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseCo
         range.start >= range.end || !argument.normalized) return;
     time = range;
   }
+  if (time && pendingMethodPredicate(context, time.end)) return;
   const amountEnd = context?.clinicalCache.lexicalAmountEnd?.get(object.span.start);
   if (amountEnd !== undefined && amountEnd <= object.span.end) return;
   const closure = selectedDirectiveClosure(sign);

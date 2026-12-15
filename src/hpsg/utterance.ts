@@ -23056,6 +23056,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly alternativeTail?: TextRange;
   readonly directiveAntecedent?: true;
   readonly trailingAlternative?: ConditionalLinkObservation;
+  readonly followingPredicate?: ScopePredicateConstraint;
   readonly outerPending?: HpsgUtterance["pending"];
   /** Other independently linked members stay in the original carrier. */
   readonly memberCount?: number;
@@ -23099,6 +23100,7 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly precedingTiming?: { readonly range: TextRange; readonly dimensions: number };
   readonly precedingAmount?: DetachedAmountObservation;
   readonly signedMemberMarker?: ScalarCoordinationReceivingRead["marker"];
+  readonly followingPredicate?: ScopePredicateConstraint;
   readonly trailingAlternative?: ConditionalLinkObservation;
 }
 
@@ -24683,8 +24685,18 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // A separately authored phase fills only the original leading link.
     // The signed or measured source inside the right group stays put.
     return { stage: "closed-directive-pair", hasAmountSource: true,
+      hasClosedUndosedMethod: right.selectedAdministration?.unmeasured && !right.selectedAdministration.doseRange
+        ? true : undefined,
+      followingPredicate: right.followingPredicate,
       directiveAntecedent: right.signedTarget || right.scopedTail,
       trailingAlternative: right.trailingAlternative, key: "closed-directive-pair:independent:" + right.key };
+  if (!state.pending && left.stage === "closed-directive-pair" && left.hasClosedUndosedMethod &&
+      !left.outerPending && !left.trailingAlternative && !left.followingPredicate &&
+      state.members === (left.memberCount ?? 2) && right.stage === "scope-predicate")
+    // The existing rightmost Method is independent; preserve the
+    // subsequent predicate's incidence for its actual consequent.
+    return { ...left, followingPredicate: right.source,
+      key: left.key + ":following-predicate:" + right.source.key };
   // A calendar prefix can end at the signed adjunct. Retain the exact
   // prefix extent for its earlier amount. No weekday combinations are expanded.
   if (!state.pending && state.members === 1 && end === context.limit &&
@@ -25249,6 +25261,29 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
   if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
+  if (state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.selectedAdministration?.unmeasured && !left.selectedAdministration.doseRange &&
+      left.outerPending && equalStructuredValues(state.pending, left.outerPending) &&
+      right.stage === "scope-predicate" && !left.followingPredicate && !left.leadingGuard && !left.trailingAlternative) {
+    // The condition follows the original undosed Method's position. The
+    // native pending Utterance owns the original predicate source; this
+    // receipt does not bind it to that Method or flatten its consequent.
+    return { ...left, followingPredicate: right.source, featureBound: left.featureBound + 2 * right.source.sourceWidth,
+      key: left.key + ":following-predicate:" + right.source.key };
+  }
+  if (state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.followingPredicate && left.outerPending && equalStructuredValues(state.pending, left.outerPending) &&
+      right.stage === "scalar-source") {
+    if (right.receiving?.kind === "empty-marker")
+      return left; // The original guard lead does not close its predicate.
+    if (right.source.followUp && !right.source.schedule && !(right.source.traits & SIGN_TRAIT_BITS.dose)) {
+      // Its registered follow-up closes the original conditional support,
+      // not the measured recipient or the preceding Method's Time.
+      return { ...left, followingPredicate: undefined, scopedTail: true,
+        featureBound: left.featureBound + right.source.features + 4,
+        key: left.key + ":scoped-follow-up:" + right.source.key };
+    }
+  }
   const ownsClosedUndosedMethod = (read: ScalarAdministrationReceivingRead | undefined) =>
     !!read?.unmeasured && !read.guarded && !read.doseRange && !read.requiredSite && !read.requiredTime &&
     !!read.directiveClosed && !!(read.unmeasuredObject || read.ownedEventRange);
@@ -25258,15 +25293,19 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const group = (input: P) => {
     const local = named(input);
     if (local) return { members: 1, undosed: true, local, amount: false, pending: undefined };
+    const measured = input.stage === "bound-amount-owner" ? input.read : scalarAmountRead(input);
+    if (measured?.bound && measured.doseRange && measured.directiveClosed && !measured.guarded && !measured.requiredSite)
+      return { members: 1, undosed: false, local: measured, amount: true, pending: undefined };
     if (input.stage === "closed-directive-pair" && input.hasClosedUndosedMethod &&
         !input.trailingAlternative && !input.alternativeTail)
       return { members: input.memberCount ?? 2, undosed: true, amount: !!input.hasAmountSource,
         pending: input.outerPending, local: undefined };
     if (input.stage === "terminal-directive-observation" &&
-        !input.prefix && !input.leadingGuard && !input.trailingAlternative && !input.directiveAlternative) {
+        !input.prefix && !input.leadingGuard && !input.trailingAlternative && !input.directiveAlternative &&
+        !input.followingPredicate) {
       const local = input.selectedAdministration;
       const closed = ownsClosedUndosedMethod(local);
-      if (!input.outerPending || closed)
+      if (!input.outerPending || closed || input.localProcedureActivity && !input.scopedProcedureTail)
         return { members: 1, undosed: closed, pending: input.outerPending,
           local, amount: !!local?.doseRange };
     }
