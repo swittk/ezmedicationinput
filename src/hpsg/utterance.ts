@@ -20656,6 +20656,14 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
 }
 
 function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
+  const scalar = input as ScalarUnificationConstraint;
+  if (scalar.kind === "scalar-unification" && scalar.repeatSlots) {
+    const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
+    return { key: "foreign-repeat:" + scalar.key, members: 1, rankMode: 12, actionCount: scalar.members,
+      ownCore: scalar.owned, ownFull: scalar.owned, featureBound: scalar.features, hasExternalRange: false,
+      nativeConstraints: { administration, juxtaposition: false, terminalBody: true, adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal, right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
+  }
   const program = input as ProcedureSequenceConstraint | ProcedureAtomConstraint;
   if (program.kind === "procedure-atom" && program.nonfinite ||
       program.kind === "procedure-sequence" && program.method.kind !== "absent-method" &&
@@ -22154,6 +22162,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
 
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
+  if (source.repeatSlots) return projectIndependentActions(source, start);
   if (source.calendarHold === "dated" || source.calendarHold === "conditioned") {
     const open = source.calendarHold === "dated";
     const slots = UtteranceRole.BeforeIndependent |

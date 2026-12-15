@@ -13364,7 +13364,7 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeScalarUnificationSource<TProducing> | undefined {
   const operation = producing.kind !== "scope-predicate" &&
-    (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached")
+    (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached" || producing.repeatCoordination)
     ? "coordinate-actions" : "unify";
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);
