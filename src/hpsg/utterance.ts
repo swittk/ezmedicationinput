@@ -20979,7 +20979,7 @@ interface UtterancePendingScopedScalarsCurrent {
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
 const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048,
-  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536 }
+  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536, OpenOccurrence = 131072 }
 
 // Retain separate occupancy for restrictions that can accompany a cadence.
 // Their actual dates, intervals and interpretation stay on the selected sign.
@@ -21034,6 +21034,7 @@ interface ScalarModifierReceivingRead {
   readonly pairedCadence?: true;
   readonly eventCadence?: true;
   readonly occurrenceBoundRange?: TextRange;
+  readonly openOccurrenceRange?: TextRange;
   readonly dosePeriodMaxRange?: TextRange;
   readonly doseAdminMaxRange?: TextRange;
   readonly statedCount?: { readonly value: number; readonly range: TextRange };
@@ -21252,7 +21253,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, "dayOfWeek", "timeOfDay", "when",
       "dayOfMonth", "calendarEvents", "clockWindow", "eventWindow", "unresolvedClock",
       "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
-      ...(selectedOccurrenceBoundRange(sign.synsem) ? ["occurrenceCap", "countMax"] : []),
+      ...(selectedOccurrenceBoundRange(sign.synsem) || selectedOccurrenceBoundRange(sign.synsem, "generic") ? ["occurrenceCap", "countMax"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ["maxDosePerPeriod"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ["maxDosePerAdministration"] : []),
       ...(selectedScalarCount(sign.synsem) ? ["count"] : []), ...(eventChoice ? ["eventAlternatives"] : [])]) &&
@@ -21279,6 +21280,7 @@ function scalarModifierDimensions(sign: HpsgSign): number {
     (scalarAuthoredEventTime(s) ? ScalarModifierDimension.AuthoredTime : 0) |
     (hasScheduleKeys(schedule, CADENCE) ? ScalarModifierDimension.Cadence : 0) |
     (selectedOccurrenceBoundRange(s) ? ScalarModifierDimension.OccurrenceBound : 0) |
+    (selectedOccurrenceBoundRange(s, "generic") ? ScalarModifierDimension.OpenOccurrence : 0) |
     (selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ScalarModifierDimension.DosePeriodMax : 0) |
     (selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ScalarModifierDimension.DoseAdminMax : 0) |
     (selectedScalarCount(s) ? ScalarModifierDimension.StatedCount : 0) |
@@ -21391,7 +21393,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
 
 /** An occurrence constraint is its own original medication-wide feature.
  * Its cap cannot provide a cadence or satisfy a local procedure limit. */
-function selectedOccurrenceBoundRange(synsem: HpsgSynsem): TextRange | undefined {
+function selectedOccurrenceBoundRange(synsem: HpsgSynsem, scope: "medication" | "generic" = "medication"): TextRange | undefined {
   const cap = synsem.head.schedule?.occurrenceCap, maximum = synsem.head.schedule?.countMax;
   const constraints = synsem.valence.temporal?.constraints;
   if ((!cap && maximum === undefined) || !constraints) return;
@@ -21399,7 +21401,10 @@ function selectedOccurrenceBoundRange(synsem: HpsgSynsem): TextRange | undefined
   for (const constraint of constraints) {
     const value = constraint.value.occurrenceCap, countMax = constraint.value.countMax;
     if (!value && countMax === undefined) continue;
-    if (selected || constraint.occurrenceScope !== "medication" ||
+    if (selected || constraint.occurrenceScope !== scope || scope === "generic" &&
+        (constraint.owner || constraint.selectedScope || constraint.argument?.role !== AdviceArgumentRole.Time ||
+         !constraint.argument.authoredPhrase || constraint.argument.span?.start !== constraint.sourceRange.start ||
+         constraint.argument.span.end !== constraint.sourceRange.end) ||
         (value ? !cap || maximum !== undefined || countMax !== undefined || value.max !== cap.max ||
           value.period !== cap.period || value.periodUnit !== cap.periodUnit :
           cap || maximum === undefined || maximum !== countMax)) return;
@@ -21575,6 +21580,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), read.initialCadenceRange?.start,
     read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.pairedCadence), Number(!!read.eventCadence), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
     read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end,
+    read.openOccurrenceRange?.start, read.openOccurrenceRange?.end,
     read.dosePeriodMaxRange?.start, read.dosePeriodMaxRange?.end, read.doseAdminMaxRange?.start, read.doseAdminMaxRange?.end,
     read.initialIndicationRange?.start, read.initialIndicationRange?.end,
     weekdayPositionKey(read.position)].join("|") + (read.statedCount ? "|count:" + read.statedCount.value + ":" +
@@ -21654,6 +21660,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const coordinationMarker = cont.coordinationMarker;
   const cadence = hasScheduleKeys(head.schedule, CADENCE), prn = !!valence.prn?.enabled;
   const course = hasScheduleKeys(head.schedule, COURSE), occurrenceBoundRange = selectedOccurrenceBoundRange(sign.synsem);
+  const openOccurrenceRange = selectedOccurrenceBoundRange(sign.synsem, "generic");
   const dosePeriodMaxRange = selectedDoseLimitRange(sign, "maxDosePerPeriod");
   const doseAdminMaxRange = selectedDoseLimitRange(sign, "maxDosePerAdministration");
   const statedCount = selectedScalarCount(sign.synsem);
@@ -21663,7 +21670,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   if (!followingCourseRange && duration?.some(value => value.followsCourse)) return;
 
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
-      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || scalarRestrictionDimensions(head.schedule) || occurrenceBoundRange ||
+      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || scalarRestrictionDimensions(head.schedule) || occurrenceBoundRange || openOccurrenceRange ||
         dosePeriodMaxRange || doseAdminMaxRange || statedCount)) return;
   const dimensions = scalarModifierDimensions(sign) | (division ? ScalarModifierDimension.Division : 0) | (eventChoice ? ScalarModifierDimension.Time : 0);
   if (!dimensions && !head.route) return;
@@ -21734,7 +21741,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
     eventCadence: independentEvent && cadence && !selectedCadenceRange && ranges?.length === 1 &&
       ranges[0].start === independentEvent.start && ranges[0].end === independentEvent.end ? true : undefined,
-    selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange,
+    selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, openOccurrenceRange,
     dosePeriodMaxRange, doseAdminMaxRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
   // Bind this family only when all original observations agree. An unproved
   // source remains unrepresented; it does not become a negative admission.
@@ -22138,6 +22145,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     selectedCourseResult: left.selectedCourseResult ?? right.selectedCourseResult,
     followingCourseRange: left.followingCourseRange ?? right.followingCourseRange,
     occurrenceBoundRange: left.occurrenceBoundRange ?? right.occurrenceBoundRange,
+    openOccurrenceRange: left.openOccurrenceRange ?? right.openOccurrenceRange,
     dosePeriodMaxRange: unionTextRanges(left.dosePeriodMaxRange, right.dosePeriodMaxRange),
     doseAdminMaxRange: unionTextRanges(left.doseAdminMaxRange, right.doseAdminMaxRange),
     statedCount: left.statedCount ?? right.statedCount,
