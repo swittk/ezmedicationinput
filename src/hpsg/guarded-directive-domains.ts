@@ -9,7 +9,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
-import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
+import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -1270,6 +1270,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly pendingEnd?: number;
   readonly features: number;
   readonly owned: number;
+  readonly followUp?: true;
 }
 
 function scalarConstraint(
@@ -1696,8 +1697,9 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
 function ancillaryDirectiveOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
-  if (sign.type !== "instruction-sign" || !frame || !directive ||
-      frame.force !== AdviceForce.Instruction || frame.polarity || frame.modality ||
+  const followUp = frame?.force === AdviceForce.Sequence && isFollowUpAction(frame);
+  if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && followUp)) ||
+      !frame || !directive || frame.force !== AdviceForce.Instruction && !followUp || frame.polarity || frame.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       directive.frame !== frame || !onlyProcedureFields(head, []) ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -1706,8 +1708,15 @@ function ancillaryDirectiveOperand(sign: HpsgSign): ScalarUnificationConstraint 
   if (owned === undefined || !selectedDirectiveClosure(sign).closed ||
       frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       hasDirectiveGovernor(valence.instructionActions)) return;
-  return withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+  const value = withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
+  return retainRegisteredFollowUp(value, followUp);
+}
+
+function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: T, followUp: boolean): T {
+  if (!followUp || value.followUp) return value;
+  const key = value.key + "|registered-follow-up";
+  return { ...value, followUp: true, key, countFreeKey: key };
 }
 
 function withDirectiveCoordination(value: ScalarUnificationConstraint,
@@ -1739,7 +1748,8 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
-    return withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary");
+    return retainRegisteredFollowUp(
+      withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary"), !!source.followUp);
   }
   if (!first || !second) return;
   const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
@@ -1752,11 +1762,11 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
     (value === marked ? SIGN_TRAIT_BITS["marked-action"] : 0);
   const schema = selectSchema(traits(first), traits(second), undefined, undefined, false);
   if (schema?.construction.operation !== "coordinate-actions") return;
-  return withDirectiveCoordination(scalarConstraint(schema.motherType,
+  return retainRegisteredFollowUp(withDirectiveCoordination(scalarConstraint(schema.motherType,
     (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
     target.route, target.schedule, false, false, target.clause, first.members + second.members,
     first.owned + second.owned, true, first.sourceWidth + second.sourceWidth, false,
-    undefined, undefined, "target", target.signedNegative), "coordinated");
+    undefined, undefined, "target", target.signedNegative), "coordinated"), !!(first.followUp || second.followUp));
 }
 
 /** The original ordered schema supplies the construction part of I.
@@ -1976,9 +1986,11 @@ export function composeScopePredicateConstraint(
     target.signedNegative);
   if (directive && !leftPredicate && target.measuredProhibition) {
     const key = original.key + "|measured-prohibition:" + target.measuredProhibition;
-    return guardedScalarDescriptor({ ...original, key, countFreeKey: key, measuredProhibition: target.measuredProhibition });
+    return guardedScalarDescriptor(retainRegisteredFollowUp(
+      { ...original, key, countFreeKey: key, measuredProhibition: target.measuredProhibition }, !!target.followUp));
   }
-  return guardedScalarDescriptor(!directive && predicate.executable ? measuredClinicalScalar(original) : original);
+  return guardedScalarDescriptor(retainRegisteredFollowUp(
+    !directive && predicate.executable ? measuredClinicalScalar(original) : original, !!target.followUp));
 }
 
 /** The same ordinary scalar schema equation receives a guarded source.

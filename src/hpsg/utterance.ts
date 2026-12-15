@@ -48,7 +48,7 @@ import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedM
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { prepareInstructionCandidates, widerResultValence } from "./procedural-context";
 import { selectedLocalEventInstruction, selectedTimeAction, selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, sameCoordinatedTime, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
-import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
+import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, isFollowUpAction, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
@@ -22071,6 +22071,7 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly directiveAlternative?: "local" | "bound";
   readonly leadingGuard?: ConditionalLinkObservation;
   readonly prefix?: OpenDirectivePrefix;
+  readonly followUp?: true;
 }
 
 function conditionalLinkObservation(sign: HpsgSign): ConditionalLinkObservation | undefined {
@@ -22150,7 +22151,7 @@ function observedTerminalDirective(sign: HpsgSign): TerminalDirectiveObservation
       onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []) &&
       sign.consumedTokenIndices.length === sign.span.end - sign.span.start && selectedDirectiveClosure(sign).closed)
     return terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined,
-      localTerminalAlternative(sign) ? "local" : undefined);
+      localTerminalAlternative(sign) ? "local" : undefined, isFollowUpAction(action) ? true : undefined);
 }
 
 function receivedDirective(active: HpsgActiveConstraint | undefined,
@@ -22167,10 +22168,11 @@ function terminalDirectiveObservation(body: ScalarUnificationConstraint | Guarde
 }
 
 function terminalDirectiveBound(featureBound: number, leadingGuard?: ConditionalLinkObservation,
-  prefix?: OpenDirectivePrefix, directiveAlternative?: TerminalDirectiveObservation["directiveAlternative"]): TerminalDirectiveObservation {
-  return { stage: "terminal-directive-observation", leadingGuard, prefix, directiveAlternative,
+  prefix?: OpenDirectivePrefix, directiveAlternative?: TerminalDirectiveObservation["directiveAlternative"],
+  followUp?: true): TerminalDirectiveObservation {
+  return { stage: "terminal-directive-observation", leadingGuard, prefix, directiveAlternative, followUp,
     key: "utterance-terminal-directive-observation:" + featureBound + (leadingGuard ? ":" + leadingGuard.key : "") +
-      (prefix ? ":" + prefix.predicate.key + ":" + (prefix.time?.key ?? "") + ":" + (prefix.amount?.key ?? "") + ":" + Number(!!prefix.productRoute) : "") + (directiveAlternative ? ":" + directiveAlternative : ""), featureBound };
+      (prefix ? ":" + prefix.predicate.key + ":" + (prefix.time?.key ?? "") + ":" + (prefix.amount?.key ?? "") + ":" + Number(!!prefix.productRoute) : "") + (directiveAlternative ? ":" + directiveAlternative : "") + (followUp ? ":follow-up" : ""), featureBound };
 }
 
 interface DetachedAmountObservation extends HpsgActiveConstraint {
@@ -22718,7 +22720,10 @@ function scalarMemberTransport(state: UtteranceConstraint,
       (left.stage === "scope-predicate" && left.source.executable && left.source.marked ||
         scalarLocalTime(left))) return "retain-right";
   const directive = right.stage === "scalar-source" && !!right.source.directiveScope &&
-    right.source.pendingEnd === undefined;
+    right.source.pendingEnd === undefined ||
+    left.stage === "pending-scalars" &&
+    (right.stage === "terminal-directive-observation" && !!right.followUp ||
+      right.stage === "scalar-source" && !!right.source.followUp);
   // A delimiter with no semantic fields can follow a pending clinical
   // scope. It does not consume or replace the original signed coordinator.
   const empty = right.stage === "scalar-source" && right.receiving?.kind === "empty-marker";
