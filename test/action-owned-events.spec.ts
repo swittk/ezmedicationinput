@@ -52,16 +52,29 @@ it("keeps the route of a repeated administration without an object", () => {
   }
 });
 
-it("keeps multiple independently timed named instructions without combining their targets", () => {
-  const text = "Take Averin before breakfast; take Belora after dinner; take Celoran before breakfast; take Davoran after dinner";
-  const parsed = parseSig(text, { locale: "en" });
-  expect(parsed.meta.leftoverText ?? "").toBe("");
-  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
-    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
-    const rows = course.stages.flatMap(stage => stage.administrations);
-    expect(rows.every(row => !row.amounts?.length && !row.choice)).toBe(true);
-    const objects = rows.flatMap(row => row.syntax?.instructionGraph?.actions?.map(action =>
-      action.args.map(arg => arg.normalized)) ?? []);
-    expect(objects).toEqual([["averin", "CM"], ["belora", "CV"], ["celoran", "CM"], ["davoran", "CV"]]);
-  }
-});
+for (const link of [";", "and", "or", "then"] as const) {
+  it("keeps multiple independently timed named instructions with " + link, () => {
+    const parts = [
+      "Take Averin before breakfast", "take Belora after dinner",
+      "take Celoran before breakfast", "take Davoran after dinner"
+    ];
+    const text = parts.join(link === ";" ? "; " : " " + link + " ");
+    const parsed = parseSig(text, { locale: "en" });
+    expect(parsed.meta.leftoverText ?? "").toBe("");
+    for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows.every(row => !row.amounts?.length)).toBe(true);
+      const objects = rows.flatMap(row => row.syntax?.instructionGraph?.actions?.map(action =>
+        action.args.map(arg => arg.normalized)) ?? []);
+      expect(objects).toEqual([["averin", "CM"], ["belora", "CV"], ["celoran", "CM"], ["davoran", "CV"]]);
+      expect(course.stages).toHaveLength(link === "then" ? parts.length : 1);
+      if (link === "or") {
+        expect(rows[0].choice?.groupId).toBeTruthy();
+        expect(new Set(rows.map(row => row.choice?.groupId)).size).toBe(1);
+        expect(new Set(rows.map(row => row.choice?.branchId)).size).toBe(parts.length);
+        expect(rows.every(row => (row.choice?.selectionBehavior ?? "exactly-one") === "exactly-one")).toBe(true);
+      } else expect(rows.every(row => !row.choice)).toBe(true);
+    }
+  });
+}

@@ -1,3 +1,4 @@
+import { coordinationConnectorKind } from "./lexical-classes";
 import { uniqueIndependentMaximum } from "./chart";
 import { associativeProcedureMethod } from "./procedure-method-interface";
 import { inertProcedureSequenceTechnique, neutralProcedureTechniqueEdge } from "./administration-technique";
@@ -471,7 +472,8 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
     // A marker and its following instruction can form a lexical
     // constituent too. That view must still point to the next actual
     // Action. Keep its explicit link, including attached punctuation.
-    let marker: HpsgSign | undefined;
+    let marker: HpsgSign | undefined, eventLink: "coordination" | "alternative" | undefined;
+    const scopedLink = !!utterance && native && !!localTime(origin);
     if (end < limit) {
       for (const { sign } of starts[end] ?? []) {
         if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
@@ -481,17 +483,28 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
           markedAction = selectedActionOrigin(sign.synsem.valence.instructionActions[0]);
           continue;
         }
-        if (timed && sign.type === "event-coordinator-sign") {
-          if (sign.span.end !== end + 1) return;
+        if ((timed || scopedLink) && sign.type === "event-coordinator-sign") {
+          const syntax = sign.synsem.cont.eventSyntax;
+          if (sign.span.end !== end + 1 || syntax?.kind !== "connector") return;
+          const relation = coordinationConnectorKind(syntax.connector);
+          if (relation === "conjunction") eventLink = "coordination";
+          else if (relation === "disjunction") eventLink = "alternative";
+          else if (!timed) return;
           continue;
         }
         const link = utteranceLink(sign);
-        if (marker || !link || link.condition || !timed &&
+        const explicit = scopedLink && link && !link.implicit &&
+          (link.kind === "coordination" || link.kind === "alternative") && sign.type === "connector-sign";
+        if (!link || link.condition || !timed && !explicit &&
             (!sign.synsem.cont.instructionRelationMarkers?.length || sign.synsem.cont.coordinationMarker &&
               !implicitCoordinationDelimiter(sign))) return;
+        if (marker) {
+          if (!explicit || !equalStructuredValues(utteranceLink(marker), link)) return;
+          continue;
+        }
         marker = sign;
       }
-      if (!marker) return;
+      if (!marker || scopedLink && eventLink && utteranceLink(marker)?.kind !== eventLink) return;
       for (let i = end + 1; i < marker.span.end; i++) for (const { sign } of starts[i] ?? [])
         if (!sign || sign.span.end !== marker.span.end || utteranceLink(sign)?.kind !== utteranceLink(marker)?.kind) return;
       if (markedAction && markedAction.span.start !== tokens[marker.span.end]?.sourceStart) return;
@@ -538,8 +551,18 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
   // Once a projected Time has been chosen, validate that exact source
   // and owner again on the mother before accepting the product.
   const projected = steps.some(step => localTime(step.origin));
-  const independentlyProjected = !!utterance && independentBoundaries && !localModifiers &&
-    (!trailing || terminalDelimiter(trailing)) && steps.every(step => !!localTime(step.origin));
+  let entireChoice = steps.length >= 2;
+  for (let i = 0; entireChoice && i + 1 < steps.length; i++) {
+    const marker = steps[i].link;
+    entireChoice = !!marker && utteranceLink(marker)?.kind === "alternative";
+  }
+  const independentlyProjected = !!utterance && !localModifiers &&
+    (!trailing || terminalDelimiter(trailing)) && steps.every(step => {
+      const link = step.link && utteranceLink(step.link);
+      return !!localTime(step.origin) && (!step.link || link && !link.condition &&
+        (link.kind === "sequence" || link.kind === "independent" || link.kind === "coordination" ||
+          entireChoice && link.kind === "alternative"));
+    });
   const daughters = projected || localModifiers ? new WeakMap<HpsgSign, { left: HpsgSign; right: HpsgSign }>() : undefined;
   let selectedSteps: HpsgSign[] | undefined;
   let certifiedCourse: HpsgSign | undefined;
@@ -606,7 +629,7 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
           continue;
         }
         if (time) {
-          if (!carrierViews.length && independentBoundaries && time.span) {
+          if (!carrierViews.length && independentlyProjected && time.span) {
             const object = step.origin.args[0].span!;
             for (const { sign: head } of inventory[step.start] ?? []) {
               const action = head?.synsem.valence.instructionActions?.[0];
@@ -781,13 +804,13 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       // A proved local Method and its Event have no shared receiver at
       // the original closed boundary. Select the existing utterance
       // product, not every binary bracketing of each intervening interval.
-      if (combineUtterance && independentBoundaries && !closedTail &&
+      if (combineUtterance && independentlyProjected && !closedTail &&
           (!trailing || terminalDelimiter(trailing)) && terminals.every((sign, i) =>
             !!localTime(steps[i].origin) && !!closedLiteralActionObject(sign, context) &&
             sign.synsem.cont.eventSelections?.length === 1 &&
             sign.synsem.cont.eventSelections[0].owner === sign.synsem.valence.instructionActions?.[0])) {
         const selected = terminals.slice();
-        const product = joinIndependentOperands(terminals, (left, i, right) => {
+        const product = reduce(terminals, (left, i, right) => {
           const marked = combineUtterance(steps[i - 1].link!, right);
           return marked && combineUtterance(left, marked);
         });
@@ -885,12 +908,21 @@ export function procedureSequenceDomains(context: HpsgClauseContext, starts: Inv
       if (timed && (!course || sign !== certifiedCourse)) return false;
       if (course && sign === certifiedCourse) {
         if (course.pending || course.members.length !== steps.length || course.links.length !== steps.length - 1) return false;
+        const choiceGroup = certifiedLocalMethods && entireChoice ? course.members[0].choice?.groupId : undefined;
+        if (certifiedLocalMethods && entireChoice && !choiceGroup) return false;
+        const choiceBranches = choiceGroup ? new Set<string>() : undefined;
         for (let i = 0; i < steps.length; i++) {
           const step = steps[i], member = course.members[i], actions = member.synsem.valence.instructionActions;
           if (certifiedLocalMethods) {
             const source = certifiedLocalMethods[i];
-            if (member.authored === false || member.choice || member.allowance || actions?.length !== 1 ||
-                selectedActionOrigin(actions[0]) !== step.origin || !equalSynsemMeaning(member.synsem, source.synsem)) return false;
+            if (member.authored === false || member.allowance || actions?.length !== 1 ||
+                selectedActionOrigin(actions[0]) !== step.origin || !equalSynsemMeaning(member.synsem, source.synsem) ||
+                !choiceBranches && member.choice) return false;
+            if (choiceBranches) {
+              const choice = member.choice;
+              if (!choice || choice.groupId !== choiceGroup || !choice.branchId || choiceBranches.has(choice.branchId)) return false;
+              choiceBranches.add(choice.branchId);
+            }
             if (i) {
               const link = course.links[i - 1], marker = utteranceLink(steps[i - 1].link!)!;
               if (link.kind !== marker.kind || link.from !== i - 1 || link.to !== i || link.condition ||
