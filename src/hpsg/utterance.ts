@@ -22451,8 +22451,18 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         modifier.dimensions === (ScalarModifierDimension.Time | ScalarModifierDimension.PhaseOrigin))
       return scalarAdministrationReceiving(context, { ...administration,
         dimensions: administration.dimensions | modifier.dimensions }, start, end);
+    const localDose = administration?.doseRange, localTime = administration?.ownedEventRange;
+    const otherTime = modifier?.timeFrontier?.event;
+    const orderedLocalTimes = administration && !administration.bound && !administration.unmeasured &&
+      !administration.guarded && localDose && localTime && otherTime &&
+      (modifier?.eventFragment || modifier?.bareEvent || modifier?.bareTimeConstituents) &&
+      !modifier.eventChoice && !modifier.route && !modifier.procedureSchedule &&
+      (localTime.end <= localDose.start && localDose.end <= otherTime.start ||
+        otherTime.end <= localDose.start && localDose.end <= localTime.start) &&
+      (administration.dimensions & modifier.dimensions) === ScalarModifierDimension.Time &&
+      !((administration.dimensions | modifier.dimensions) & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course));
     if (administration && modifier && !modifier.coordinationMarker &&
-        (!(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
+        (orderedLocalTimes || !(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
         !administration.bound && administration.dimensions === ScalarModifierDimension.Cadence &&
         !!modifier.cadenceRange && !(modifier.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) ||
         !administration.bound && !!administration.doseRange && !!modifier.eventCadence &&
@@ -22464,7 +22474,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return scalarAdministrationReceiving(context, { ...administration,
         independentPhaseOrigin: administration.independentPhaseOrigin || modifier.independentPhaseOrigin ? true : undefined,
         boundCadence: administration.boundCadence ?? modifier.selectedCadenceRange,
-        ownedEventRange: administration.ownedEventRange ?? modifier.timeFrontier?.event,
+        ownedEventRange: orderedLocalTimes ? unionTextRanges(localTime, otherTime)
+          : administration.ownedEventRange ?? modifier.timeFrontier?.event,
+        ...(orderedLocalTimes && modifier.selectedCourseRange ? { boundCourse: modifier.selectedCourseRange } : {}),
         dimensions: administration.dimensions | modifier.dimensions,
         timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
     }
@@ -24124,6 +24136,17 @@ function incompatibleScalarAmounts(source: ScalarUnificationConstraint | Guarded
   const a = read(left), b = read(right), first = a?.doseRange, last = b?.doseRange;
   if (!first || !last || first.end > last.start) return false;
   if (source.measuredClinicalScope && ownsScalarAmount(a) && ownsScalarAmount(b)) return true;
+  // Two independently authored headless Amounts do not share one slot
+  // just because their literal quantities happen to be equal. A selected
+  // Time between them already closes the first Amount's local scope.
+  if (!source.members && a && b && !a.bound && !b.bound && !a.guarded && !b.guarded &&
+      ownsScalarAmount(a) && ownsScalarAmount(b)) {
+    for (const body of [a, b]) {
+      const position = body.ownedEventRange ?? body.clockRange;
+      if (body.timed && body.dimensions & ScalarModifierDimension.Time &&
+          position && first.end <= position.start && position.end <= last.start) return true;
+    }
+  }
   // Two unqualified Amount literals cannot unify in one scalar slot.
   // This port has no procedural preferred attachment or separate binding
   // for the right Amount, so the original mergeDose compares the values.
