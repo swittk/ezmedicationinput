@@ -10021,6 +10021,29 @@ export function instructionActionLexicalCandidates(
               break;
             }
           }
+          // The signed Time and explicit PRN introduce independent
+          // lexical daughters. An exact registered Event closes at its
+          // own token, even when the PRN also selects a stated reason.
+          const exactTimeLead = activityRelationStart ??
+            (CLOCK_LEAD_TOKENS.has(key(parts[primaryAmount.end])) ? primaryAmount.end : undefined);
+          if (!wholeNominal && exactTimeLead !== undefined &&
+              primaryAmount.end <= exactTimeLead && exactTimeLead + 1 < timeEnd &&
+              (CLOCK_LEAD_TOKENS.has(key(parts[exactTimeLead])) ||
+                relationHasGrammarFeature(actionArgumentRelation(key(parts[exactTimeLead])), "timeComplement"))) {
+            let nominal = exactTimeLead + 1;
+            while (nominal < timeEnd && EVENT_ARTICLE_TOKENS.has(key(parts[nominal]))) nominal++;
+            const event = eventTimingExpressionAt(parts, nominal);
+            if (event && nominal + event.length === timeEnd) {
+              const spelling = canonicalTokenRange(parts, nominal, timeEnd);
+              const provider = options?.instructionConceptMap;
+              if (!provider || resolveMedicationInstructionConcept(spelling, options) ===
+                    resolveMedicationInstructionConcept(spelling) &&
+                  registeredArgumentEnd(parts, exactTimeLead + 1, end, sourceText, options, AdviceArgumentRole.Time) <= timeEnd) {
+                end = timeEnd;
+                break;
+              }
+            }
+          }
           if (primaryAmount.end < timeEnd && (
               primaryAmount.end + 1 === timeEnd &&
                 EVENT_TIMING_TOKENS[key(parts[primaryAmount.end])] === EventTiming.Immediate ||
