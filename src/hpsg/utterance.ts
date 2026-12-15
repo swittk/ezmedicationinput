@@ -21195,7 +21195,12 @@ function selectedScalarCount(synsem: HpsgSynsem): { readonly value: number; read
   for (const row of synsem.valence.temporal?.constraints ?? []) {
     if (row.value.count === undefined) continue;
     if (row.value.count !== value || row.value.countMax !== undefined || row.owner ||
-        row.argument || row.selectedScope || range) return;
+        row.selectedScope || range) return;
+    // An exact authored Time argument can state the same Count; it
+    // does not turn the native constraint into a second qualifier.
+    const argument = row.argument;
+    if (argument && (argument.role !== AdviceArgumentRole.Time || !argument.authoredPhrase ||
+        argument.span?.start !== row.sourceRange.start || argument.span.end !== row.sourceRange.end)) return;
     range = row.sourceRange;
   }
   return range ? { value, range } : undefined;
