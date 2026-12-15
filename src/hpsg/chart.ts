@@ -1549,9 +1549,14 @@ function ownsActivitySite(sign: HpsgSynsem, other: HpsgSynsem): boolean {
   return false;
 }
 
+function measuredRecurrence(sign: HpsgSign): boolean {
+  const { head, valence } = sign.synsem;
+  return !!head.dose && !!head.schedule && !!valence.temporal?.independentCadence;
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
-  featureCount: FeatureCount, preferWholeActionProgram = false
+  featureCount: FeatureCount, limit: number, preferWholeActionProgram = false
 ): boolean {
   if (!best) {
     return true;
@@ -1569,6 +1574,13 @@ function isBetterSign(
   const bestSpan = tokenSpanLength(best);
   if (candidateSpan !== bestSpan) {
     return candidateSpan > bestSpan;
+  }
+  // For equal partial coverage, rank an authored Dose with its own
+  // recurrence above fragments before comparing source character counts.
+  // Full roots keep their existing rank and pruning bounds.
+  if (candidateCount < limit) {
+    const measured = measuredRecurrence(candidate), prior = measuredRecurrence(best);
+    if (measured !== prior) return measured;
   }
   if (ownsActivitySite(candidate.synsem, best.synsem)) return true;
   if (ownsActivitySite(best.synsem, candidate.synsem)) return false;
@@ -5460,7 +5472,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         const witnessed = compare(candidate, incumbent);
         if (witnessed) return witnessed > 0;
       }
-      return isBetterSign(candidate, incumbent, ownedSource, featureCount, options.preferWholeActionProgram === true);
+      return isBetterSign(candidate, incumbent, ownedSource, featureCount, limit, options.preferWholeActionProgram === true);
     };
     if (completedReadings) {
       // A marked operand is closed on the right. Its only open link
