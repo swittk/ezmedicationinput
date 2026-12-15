@@ -21684,10 +21684,9 @@ function fixedScalarDose(dose: NonNullable<HpsgSynsem["head"]["dose"]>): number 
 function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, guarded = false,
   bound?: true): ScalarAdministrationReceivingRead | undefined {
   const dose = sign.synsem.head.dose;
-  const durationOwned = !!sign.synsem.head.method?.durationValence &&
-    (sign.synsem.head.schedule?.administrationDuration !== undefined ||
-      sign.synsem.head.schedule?.administrationDurationRange !== undefined);
-  const owned = !!dose?.actionBinding || !!dose?.clinicalQuantity || durationOwned;
+  const methodOwned = !!dose && !dose.defaulted && sign.synsem.head.method?.headClass === "administration" &&
+    !sign.synsem.head.method.doseReference;
+  const owned = !!dose?.actionBinding || !!dose?.clinicalQuantity || methodOwned;
   if (!dose || (bound ? !owned : !!dose.actionBinding) || dose.attachmentClass === "procedure" ||
       !bound && !scalarReceiverShape(sign, true, guarded)) return;
   const relation = utteranceDaughterRelation(context);
@@ -21819,9 +21818,9 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     // owner and its actual Dose. Do not infer a new Amount from a form.
     if (!context || source.members !== 1 || !source.scopeOwner) return;
     if ((sign.synsem.head.dose?.actionBinding || sign.synsem.head.dose?.clinicalQuantity ||
-          sign.synsem.head.dose && sign.synsem.head.method?.durationValence &&
-            (sign.synsem.head.schedule?.administrationDuration !== undefined ||
-              sign.synsem.head.schedule?.administrationDurationRange !== undefined)) &&
+          sign.synsem.head.dose && !sign.synsem.head.dose.defaulted &&
+            sign.synsem.head.method?.headClass === "administration" &&
+            !sign.synsem.head.method.doseReference) &&
         !sign.synsem.valence.site)
       return scalarAdministrationRead(context, sign, source.kind === "guarded-scalar", true);
     if (source.kind === "scalar-unification") return unmeasuredAdministrationRead(context, sign);
@@ -22064,15 +22063,23 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // not a guard transfer from the Action to the measured recipient.
     return scalarAdministrationReceiving(context, administration, start, end);
   if (source.members) {
-    if ((!left || left.kind === "scalar-administration" && left.unmeasured && !left.dimensions &&
-          !left.unmeasuredSite && !left.unmeasuredObject && !left.requiredSite) &&
-        right?.kind === "scalar-administration" &&
-        (right.clinicalQuantity || !!(right.dimensions & ScalarModifierDimension.AdminDuration)) &&
+    if ((!left && right?.kind === "scalar-administration" &&
+          (right.clinicalQuantity || !!(right.dimensions & ScalarModifierDimension.AdminDuration)) ||
+          left?.kind === "scalar-administration" && left.unmeasured &&
+          !left.unmeasuredSite && !left.unmeasuredObject && !left.requiredSite &&
+          right?.kind === "scalar-administration" && !(left.dimensions & right.dimensions)) &&
         !right.bound && !right.unmeasured &&
         !right.incoming && right.doseRange &&
         source.kind === "scalar-unification" && source.members === 1 && source.scopeOwner &&
-        source.type === "head-complement-phrase" && !source.prn && !(source.traits & SIGN_TRAIT_BITS.site)) {
+        (source.type === "head-complement-phrase" || source.type === "head-adjunct-phrase" || source.type === "clause-sign") &&
+        !source.prn && !(source.traits & SIGN_TRAIT_BITS.site)) {
       const body = scalarAdministrationReceiving(context, { ...right, bound: true, outgoing: undefined,
+        indicationEligible: false,
+        dimensions: (left?.dimensions ?? 0) | right.dimensions,
+        timed: (left?.timed ?? false) || right.timed,
+        hasClock: (left?.hasClock ?? false) || right.hasClock,
+        boundCadence: left?.boundCadence ?? right.boundCadence,
+        ownedEventRange: left?.ownedEventRange ?? right.ownedEventRange,
         directiveClosed: source.pendingEnd === undefined ? true : undefined,
         openDirectiveEnd: source.pendingEnd,
         left: right.left | UtteranceRole.TreatmentIndex }, start, end);
@@ -22382,6 +22389,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           : administration.doseRange.end <= modifier.timeFrontier.event.start))) {
       return scalarAdministrationReceiving(context, { ...administration,
         independentPhaseOrigin: administration.independentPhaseOrigin || modifier.independentPhaseOrigin ? true : undefined,
+        boundCadence: administration.boundCadence ?? modifier.selectedCadenceRange,
+        ownedEventRange: administration.ownedEventRange ?? modifier.timeFrontier?.event,
         dimensions: administration.dimensions | modifier.dimensions,
         timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
     }
