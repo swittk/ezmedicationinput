@@ -8671,16 +8671,27 @@ export function instructionActionLexicalCandidates(
     if (!head) continue;
     const { start, actionStart, argumentStart, prefix, match } = head;
     const definition = match.definition;
-    if (!dates && dateSpans?.length && definition.semanticClass === "repeat") {
+    const calendarAmount = dateSpans?.length && definition.semanticClass === "administration" &&
+      !definition.administrationDurationIntroducers?.length &&
+      !prefix && !definition.argumentParserConfig?.medicationConditionEffect && argumentStart < parts.length
+      ? medicationAmountAt({ tokens: parts, options }, argumentStart) : undefined;
+    if (!dates && dateSpans?.length && (calendarAmount?.unit || definition.semanticClass === "repeat")) {
       dates = new Map();
       for (const date of dateSpans) if (!dates.has(date.start)) dates.set(date.start, date);
     }
     // Boundary identity is shared across lexical heads. A head still
     // decides whether its actual date or dotted operand can extend it.
     const stops = argumentStops(!!dates && definition.semanticClass === "repeat");
+    // A complete Amount immediately followed by a marked calendar adjunct
+    // closes the direct argument. Keep complex rate and duration complements
+    // with their own lexical heads.
+    const calendarEdge = calendarAmount?.unit && calendarAmount.end < parts.length &&
+      dates?.get(parts[calendarAmount.end].sourceStart)?.explicitLead
+      ? calendarAmount.end : undefined;
     let end = argumentStart;
     while (end < parts.length) {
       end = stops[end];
+      if (calendarEdge !== undefined && calendarEdge <= end) { end = calendarEdge; break; }
       if (end >= parts.length || ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) break;
       // A recognized date owns its internal punctuation, including
       // the periods of a dotted month abbreviation.
