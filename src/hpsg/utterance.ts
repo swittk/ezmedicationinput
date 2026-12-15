@@ -22079,7 +22079,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     // not a guard transfer from the Action to the measured recipient.
     return scalarAdministrationReceiving(context, administration, start, end);
   if (source.members) {
-    if ((!left && right?.kind === "scalar-administration" &&
+    if (((!left || left.kind === "scalar-administration" && left.unmeasured && !left.dimensions &&
+            !left.unmeasuredSite && !left.unmeasuredObject && !left.requiredSite) &&
+          right?.kind === "scalar-administration" &&
           (right.clinicalQuantity || !!(right.dimensions & ScalarModifierDimension.AdminDuration)) ||
           left?.kind === "scalar-administration" && left.unmeasured && left.dimensions !== 0 &&
           !left.unmeasuredSite && !left.unmeasuredObject && !left.requiredSite &&
@@ -22114,12 +22116,6 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         source.type === "head-marker-phrase" &&
         source.scopeOwner && source.members === 1)
       return markedBoundModifier(left, right.marker, start);
-    if (left?.kind === "coordination-marker" && left.marker.coordination === "conjunction" &&
-        !left.marker.implicit && left.marker.sourceRange && right?.kind === "scalar-administration" &&
-        right.bound && right.doseRange && !right.incoming &&
-        left.marker.sourceRange.end <= right.doseRange.start &&
-        source.type === "head-marker-phrase" && source.scopeOwner && source.members === 1)
-      return scalarAdministrationReceiving(context, { ...right, incoming: left.marker }, start, end);
     if (!left && right?.kind === "scalar-modifier" &&
         right.dimensions === ScalarModifierDimension.UnresolvedClock && !right.coordinationMarker &&
         !right.procedureSchedule && source.kind === "scalar-unification" && source.scopeOwner &&
