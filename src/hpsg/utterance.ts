@@ -20977,7 +20977,20 @@ interface UtterancePendingScopedScalarsCurrent {
 
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
-const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048 }
+const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048,
+  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384 }
+
+// Retain separate occupancy for restrictions that can accompany a cadence.
+// Their actual dates, intervals and interpretation stay on the selected sign.
+function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): number {
+  if (!schedule) return 0;
+  return (schedule.dayOfMonth?.length ? ScalarModifierDimension.MonthDay : 0) |
+    (schedule.calendarEvents?.length ? ScalarModifierDimension.CalendarDate : 0) |
+    (schedule.clockWindow ? ScalarModifierDimension.ClockWindow : 0);
+}
+const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDimension.CalendarDate |
+  ScalarModifierDimension.ClockWindow;
+
 /** Receiving occupancy for the two different registered Time sources.
  * The originating graph edge retains all branch witnesses and values. */
 interface ScalarTimeFrontier {
@@ -21216,6 +21229,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
   const { head, valence, cont, nonlocal } = sign.synsem;
   return onlyDefinedFields(head, dose ? ["dose", "route", "schedule"] : ["route", "schedule"]) &&
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, "dayOfWeek", "timeOfDay", "when",
+      "dayOfMonth", "calendarEvents", "clockWindow",
       "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
       ...(selectedOccurrenceBoundRange(sign.synsem) ? ["occurrenceCap"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ["maxDosePerPeriod"] : []),
@@ -21238,7 +21252,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
 
 function scalarModifierDimensions(sign: HpsgSign): number {
   const s = sign.synsem, schedule = s.head.schedule;
-  return (schedule?.dayOfWeek?.length ? ScalarModifierDimension.Day : 0) |
+  return scalarRestrictionDimensions(schedule) | (schedule?.dayOfWeek?.length ? ScalarModifierDimension.Day : 0) |
     (schedule?.timeOfDay?.length || schedule?.when?.length ? ScalarModifierDimension.Time : 0) |
     (scalarActivityTime(s) ? ScalarModifierDimension.ActivityTime : 0) |
     (scalarAuthoredEventTime(s) ? ScalarModifierDimension.AuthoredTime : 0) |
@@ -21625,7 +21639,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   if (!followingCourseRange && duration?.some(value => value.followsCourse)) return;
 
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
-      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || occurrenceBoundRange ||
+      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || scalarRestrictionDimensions(head.schedule) || occurrenceBoundRange ||
         dosePeriodMaxRange || doseAdminMaxRange || statedCount)) return;
   const dimensions = scalarModifierDimensions(sign) | (division ? ScalarModifierDimension.Division : 0) | (eventChoice ? ScalarModifierDimension.Time : 0);
   if (!dimensions && !head.route) return;
@@ -22764,6 +22778,11 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   if (source.type === "head-complement-phrase" && time.route && !time.dimensions &&
       !time.coordinationMarker && !pending)
     return scalarAdministrationReceiving(context, owner.read, start, end);
+  if (source.type === "head-complement-phrase" && time.dimensions === ScalarModifierDimension.Division &&
+      !time.route && !pending && !time.coordinationMarker && owner.read.doseRange &&
+      !(owner.read.dimensions & ScalarModifierDimension.Division))
+    return scalarAdministrationReceiving(context, { ...owner.read,
+      dimensions: owner.read.dimensions | ScalarModifierDimension.Division }, start, end);
   if (source.type !== "head-adjunct-phrase" || time.route) return;
   // Read the admitted feature union, not the number or order of its
   // daughters. (Dose + Cadence) + PRN and Dose + (Cadence + PRN)
@@ -22829,6 +22848,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   if (day && (!marker || joinsDays || marker.sourceRange && !marker.implicit &&
       (marker.coordination === "conjunction" || marker.coordination === "disjunction") && day.lastDay < marker.sourceRange.start))
     observed |= ScalarModifierDimension.Day;
+  if (!marker) observed |= time.dimensions & scalarRestrictions;
   const overlap = owner.read.dimensions & observed;
   const nonLimitOverlap = overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
   const joinsCadence = !marker && nonLimitOverlap === ScalarModifierDimension.Cadence &&
