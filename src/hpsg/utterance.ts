@@ -21384,6 +21384,8 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.requiredTime ? "|open-time:" + read.requiredTime.start + ":" + read.requiredTime.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
+    (!read.bound && !read.unmeasured && read.clockRange
+      ? "|clock:" + read.clockRange.start + ":" + read.clockRange.end : "") +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
     (read.boundCourseResult ? "|course-result:" + read.boundCourseResult.start + ":" + read.boundCourseResult.end : "") +
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
@@ -21730,7 +21732,8 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const incoming = mark && amount && range!.end <= amount.start ? mark : undefined;
   const outgoing = incoming ? undefined : mark;
   const timing = sign.synsem.valence.temporal;
-  const clockRange = bound && timing?.clocks?.length === 1 && sign.synsem.head.schedule?.timeOfDay?.length
+  const clockRange = timing?.clocks?.length === 1 && sign.synsem.head.schedule?.timeOfDay?.length &&
+    (bound || !timing.clocks[0].owner && !timing.clocks[0].relation && timing.clocks[0].selectedScope !== "procedure")
     ? timing.clocks[0].sourceRange : undefined;
   const cadence = bound && timing?.independentCadence && hasRecurringTiming(sign.synsem.head.schedule, false, false)
     && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined;
@@ -22458,6 +22461,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         modifier.dimensions === (ScalarModifierDimension.Time | ScalarModifierDimension.PhaseOrigin))
       return scalarAdministrationReceiving(context, { ...administration,
         dimensions: administration.dimensions | modifier.dimensions }, start, end);
+    const firstClock = administration?.clockRange, nextClock = modifier?.timeFrontier?.clock;
+    const orderedLocalClocks = left === administration && administration && !administration.bound &&
+      !administration.unmeasured && !administration.guarded && !administration.incoming && !administration.outgoing &&
+      administration.doseRange && firstClock && nextClock && modifier?.independentClock &&
+      !modifier.route && !modifier.procedureSchedule && !modifier.eventChoice &&
+      administration.dimensions === ScalarModifierDimension.Time && modifier.dimensions === ScalarModifierDimension.Time &&
+      administration.doseRange.end <= firstClock.start && firstClock.end <= nextClock.start;
     const localDose = administration?.doseRange, localTime = administration?.ownedEventRange;
     const otherTime = modifier?.timeFrontier?.event;
     const orderedLocalTimes = administration && !administration.bound && !administration.unmeasured &&
@@ -22469,7 +22479,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       (administration.dimensions & modifier.dimensions) === ScalarModifierDimension.Time &&
       !((administration.dimensions | modifier.dimensions) & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course));
     if (administration && modifier && !modifier.coordinationMarker &&
-        (orderedLocalTimes || !(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
+        (orderedLocalClocks || orderedLocalTimes || !(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
         !administration.bound && administration.dimensions === ScalarModifierDimension.Cadence &&
         !!modifier.cadenceRange && !(modifier.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) ||
         !administration.bound && !!administration.doseRange && !!modifier.eventCadence &&
@@ -22481,6 +22491,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return scalarAdministrationReceiving(context, { ...administration,
         independentPhaseOrigin: administration.independentPhaseOrigin || modifier.independentPhaseOrigin ? true : undefined,
         boundCadence: administration.boundCadence ?? modifier.selectedCadenceRange,
+        clockRange: orderedLocalClocks ? { start: firstClock.start, end: nextClock.end } :
+          administration.clockRange ?? modifier.timeFrontier?.clock,
         ownedEventRange: orderedLocalTimes ? unionTextRanges(localTime, otherTime)
           : administration.ownedEventRange ?? modifier.timeFrontier?.event,
         ...(orderedLocalTimes && modifier.selectedCourseRange ? { boundCourse: modifier.selectedCourseRange } : {}),
