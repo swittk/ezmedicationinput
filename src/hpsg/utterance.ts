@@ -19087,7 +19087,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
   return {
     keys: overlapKeys,
     left(sign) {
-      if (sign.type === "procedure-duration-sign") return 0;
+      if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound) return 0;
       // Link, position and preparation readings are independent slots.
       // A connector bearing another feature retains both readings.
       const link = utteranceLink(sign);
@@ -19129,7 +19129,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       return roles | ports;
     },
     right(sign) {
-      if (sign.type === "procedure-duration-sign") return 0;
+      if (sign.type === "procedure-duration-sign" || sign.synsem.valence.maximumBound) return 0;
       const consumer = markedConsumer(sign) ? UtteranceRole.PreparationUse : 0;
       if (sign.synsem.cont.eventSyntax?.kind === "positions")
         return consumer | UtteranceRole.Following | UtteranceRole.Terminal;
@@ -20977,7 +20977,7 @@ interface UtterancePendingScopedScalarsCurrent {
 
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
-const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256 }
+const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024 }
 /** Receiving occupancy for the two different registered Time sources.
  * The originating graph edge retains all branch witnesses and values. */
 interface ScalarTimeFrontier {
@@ -21015,8 +21015,11 @@ interface ScalarModifierReceivingRead {
   readonly frontedCourse: boolean;
   readonly initialCadenceRange?: TextRange;
   readonly selectedCadenceRange?: TextRange;
+  readonly pairedCadence?: true;
   readonly eventCadence?: true;
   readonly occurrenceBoundRange?: TextRange;
+  readonly dosePeriodMaxRange?: TextRange;
+  readonly doseAdminMaxRange?: TextRange;
   readonly statedCount?: { readonly value: number; readonly range: TextRange };
   readonly selectedCourseRange?: TextRange;
   readonly followingCourseRange?: TextRange;
@@ -21049,6 +21052,9 @@ interface ScalarAdministrationReceivingRead {
   readonly boundCourse?: TextRange;
   readonly boundCourseResult?: TextRange;
   readonly boundOccurrenceRange?: TextRange;
+  readonly boundStatedCount?: TextRange;
+  readonly boundDosePeriodMaxRange?: TextRange;
+  readonly boundDoseAdminMaxRange?: TextRange;
   readonly clockRange?: TextRange;
   readonly eventChoiceRange?: TextRange;
   readonly ownedEventRange?: TextRange;
@@ -21102,7 +21108,11 @@ interface ScalarRecipientReceivingRead {
   readonly coordinationMarker?: ScalarCoordinationReceivingRead["marker"];
   readonly siteRange?: TextRange;
   readonly siteSource?: TextRange;
+  readonly clockRange?: TextRange;
   readonly selectedCadenceRange?: TextRange;
+  readonly selectedCourseRange?: TextRange;
+  readonly dosePeriodMaxRange?: TextRange;
+  readonly doseAdminMaxRange?: TextRange;
   readonly hasClock?: boolean;
   readonly dimensions: number;
   readonly recurring: boolean;
@@ -21150,6 +21160,9 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.eventChoiceRange?.start ?? "") + ":" + (read.eventChoiceRange?.end ?? "") + ":" + (read.activityRange?.start ?? "") + ":" + (read.activityRange?.end ?? "") + ":" +
       (read.boundOccurrenceRange?.start ?? "") + ":" + (read.boundOccurrenceRange?.end ?? "") + ":" +
+      (read.boundStatedCount?.start ?? "") + ":" + (read.boundStatedCount?.end ?? "") + ":" +
+      (read.boundDosePeriodMaxRange?.start ?? "") + ":" + (read.boundDosePeriodMaxRange?.end ?? "") + ":" +
+      (read.boundDoseAdminMaxRange?.start ?? "") + ":" + (read.boundDoseAdminMaxRange?.end ?? "") + ":" +
       (read.ownedEventRange?.start ?? "") + ":" + (read.ownedEventRange?.end ?? "") + ":" +
       (read.authoredTimeRange?.start ?? "") + ":" + (read.authoredTimeRange?.end ?? "") + ":" +
       Number(!!read.hasEventSelection) + ":" + Number(!!read.directiveClosed) + ":" + (read.openDirectiveEnd ?? "") + ":" + Number(!!read.withholdingTarget) : "");
@@ -21171,6 +21184,33 @@ function selectedScalarCount(synsem: HpsgSynsem): { readonly value: number; read
   return range ? { value, range } : undefined;
 }
 
+function selectedDoseLimitRange(sign: HpsgSign,
+  field: "maxDosePerPeriod" | "maxDosePerAdministration"): TextRange | undefined {
+  const limits = sign.synsem.head.schedule?.[field];
+  if (!limits?.length) return;
+  if (field === "maxDosePerPeriod") {
+    for (const constraint of sign.synsem.valence.temporal?.constraints ?? [])
+      if (constraint.value.maxDosePerPeriod?.length && constraint.selectedScope === "procedure") return;
+  }
+  let start = Infinity, end = -1;
+  for (const proof of sign.evidence) {
+    if (!proof.tokenIndices.length || !proof.scheduleFields || proof.scheduleFields.indexOf(field) < 0) continue;
+    for (const index of proof.tokenIndices) {
+      const token = sign.tokens[index - sign.span.start];
+      if (!token) continue;
+      if (token.sourceStart < start) start = token.sourceStart;
+      if (token.sourceEnd > end) end = token.sourceEnd;
+    }
+  }
+  return start < end ? { start, end } : undefined;
+}
+
+function unionTextRanges(left: TextRange | undefined, right: TextRange | undefined): TextRange | undefined {
+  if (!left) return right;
+  if (!right) return left;
+  return { start: Math.min(left.start, right.start), end: Math.max(left.end, right.end) };
+}
+
 function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, recipient = false,
   eventChoice = false, followsCourse = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem;
@@ -21178,7 +21218,9 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, "dayOfWeek", "timeOfDay", "when",
       "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
       ...(selectedOccurrenceBoundRange(sign.synsem) ? ["occurrenceCap"] : []),
-      ...(!dose && selectedScalarCount(sign.synsem) ? ["count"] : []), ...(eventChoice ? ["eventAlternatives"] : [])]) &&
+      ...(selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ["maxDosePerPeriod"] : []),
+      ...(selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ["maxDosePerAdministration"] : []),
+      ...(selectedScalarCount(sign.synsem) ? ["count"] : []), ...(eventChoice ? ["eventAlternatives"] : [])]) &&
     onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
@@ -21202,14 +21244,17 @@ function scalarModifierDimensions(sign: HpsgSign): number {
     (scalarAuthoredEventTime(s) ? ScalarModifierDimension.AuthoredTime : 0) |
     (hasScheduleKeys(schedule, CADENCE) ? ScalarModifierDimension.Cadence : 0) |
     (selectedOccurrenceBoundRange(s) ? ScalarModifierDimension.OccurrenceBound : 0) |
-    (!s.head.dose && selectedScalarCount(s) ? ScalarModifierDimension.StatedCount : 0) |
+    (selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ScalarModifierDimension.DosePeriodMax : 0) |
+    (selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ScalarModifierDimension.DoseAdminMax : 0) |
+    (selectedScalarCount(s) ? ScalarModifierDimension.StatedCount : 0) |
     (s.valence.prn?.enabled ? ScalarModifierDimension.Prn : 0) |
     (hasScheduleKeys(schedule, COURSE) ? ScalarModifierDimension.Course : 0);
 }
 
 function lastScalarQualifier(body: ScalarAdministrationReceivingRead): TextRange | undefined {
   let last: TextRange | undefined;
-  for (const range of [body.boundPrn, body.boundCadence, body.boundCourse, body.boundOccurrenceRange])
+  for (const range of [body.boundPrn, body.boundCadence, body.boundCourse, body.boundOccurrenceRange,
+      body.boundStatedCount, body.boundDosePeriodMaxRange, body.boundDoseAdminMaxRange])
     if (range && (!last || range.end > last.end)) last = range;
   return last;
 }
@@ -21275,9 +21320,18 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
       constraints.terminal || constraints.juxtaposition || constraints.frontedPendingRight || constraints.acceptsMarker !== acceptsMarker) return;
   const cadence = valence.temporal?.independentCadence && valence.temporal.recurrenceRanges?.length === 1
     ? valence.temporal.recurrenceRanges[0] : undefined;
+  const clocks = valence.temporal?.clocks;
+  const clockRange = clocks?.length === 1 && !clocks[0].owner && clocks[0].selectedScope !== "procedure" &&
+    !clocks[0].relation && head.schedule?.timeOfDay?.length && !head.schedule.when?.length
+    ? clocks[0].sourceRange : undefined;
+  const course = hasScheduleKeys(head.schedule, COURSE) ? selectedScalarCourseRange(sign.synsem) : undefined;
+  const dosePeriodMaxRange = selectedDoseLimitRange(sign, "maxDosePerPeriod");
+  const doseAdminMaxRange = selectedDoseLimitRange(sign, "maxDosePerAdministration");
   return scalarRecipientReceiving({ kind: "scalar-recipient", key: "", timed: independentlyTimed(sign),
     dimensions: scalarModifierDimensions(sign), eventRange, coordinationMarker: marker,
-    siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
+    siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range,
+    clockRange, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
+    selectedCourseRange: course, dosePeriodMaxRange, doseAdminMaxRange,
     recurring, route: !!head.route, position, left, right, constraints });
 }
 
@@ -21290,7 +21344,11 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
       (read.eventRange?.start ?? "") + ":" + (read.eventRange?.end ?? "") + ":" +
       (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" +
       (read.siteSource?.start ?? "") + ":" + (read.siteSource?.end ?? "") + ":" +
-      (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" + Number(!!read.hasClock) +
+      (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
+      (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" +
+      (read.selectedCourseRange?.start ?? "") + ":" + (read.selectedCourseRange?.end ?? "") + ":" +
+      (read.dosePeriodMaxRange?.start ?? "") + ":" + (read.dosePeriodMaxRange?.end ?? "") + ":" +
+      (read.doseAdminMaxRange?.start ?? "") + ":" + (read.doseAdminMaxRange?.end ?? "") + ":" + Number(!!read.hasClock) +
       (read.coordinationMarker ? ":" + scalarCoordinationReceiving(read.coordinationMarker).key : ""),
     right: UtteranceRole.AfterPhrase | acceptsMarker,
     constraints: { ...read.constraints, acceptsMarker } };
@@ -21428,6 +21486,9 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
       ? timing.constraints[0].sourceRange.start : undefined,
     boundCadence: cadence, boundPrn: prn, boundCourse: bound ? selectedScalarCourseRange(sign.synsem) : undefined,
     boundOccurrenceRange: bound ? selectedOccurrenceBoundRange(sign.synsem) : undefined,
+    boundStatedCount: bound ? selectedScalarCount(sign.synsem)?.range : undefined,
+    boundDosePeriodMaxRange: bound ? selectedDoseLimitRange(sign, "maxDosePerPeriod") : undefined,
+    boundDoseAdminMaxRange: bound ? selectedDoseLimitRange(sign, "maxDosePerAdministration") : undefined,
     clockRange, eventChoiceRange,
     ownedEventRange: event && event.representation === "schedule" && !eventChoiceRange
       ? event.source : boundAnchor ?? selectedScalarEventRange(sign.synsem),
@@ -21472,8 +21533,10 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     read.immediateRange?.start, read.immediateRange?.end, read.cadenceRange?.start, read.cadenceRange?.end,
     Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
     Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), read.initialCadenceRange?.start,
-    read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.eventCadence), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
-    read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end, read.initialIndicationRange?.start, read.initialIndicationRange?.end,
+    read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.pairedCadence), Number(!!read.eventCadence), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
+    read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end,
+    read.dosePeriodMaxRange?.start, read.dosePeriodMaxRange?.end, read.doseAdminMaxRange?.start, read.doseAdminMaxRange?.end,
+    read.initialIndicationRange?.start, read.initialIndicationRange?.end,
     weekdayPositionKey(read.position)].join("|") + (read.statedCount ? "|count:" + read.statedCount.value + ":" +
       read.statedCount.range.start + ":" + read.statedCount.range.end : "") + (read.eventChoice ? "|event-choice" : "") +
     (read.productRoute ? "|product-route" : "") +
@@ -21547,6 +21610,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const coordinationMarker = cont.coordinationMarker;
   const cadence = hasScheduleKeys(head.schedule, CADENCE), prn = !!valence.prn?.enabled;
   const course = hasScheduleKeys(head.schedule, COURSE), occurrenceBoundRange = selectedOccurrenceBoundRange(sign.synsem);
+  const dosePeriodMaxRange = selectedDoseLimitRange(sign, "maxDosePerPeriod");
+  const doseAdminMaxRange = selectedDoseLimitRange(sign, "maxDosePerAdministration");
   const statedCount = selectedScalarCount(sign.synsem);
   const duration = valence.temporal?.durations;
   const followingCourseRange = duration?.length === 1 && duration[0].followsCourse &&
@@ -21554,7 +21619,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   if (!followingCourseRange && duration?.some(value => value.followsCourse)) return;
 
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
-      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || occurrenceBoundRange || statedCount)) return;
+      Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || occurrenceBoundRange ||
+        dosePeriodMaxRange || doseAdminMaxRange || statedCount)) return;
   const dimensions = scalarModifierDimensions(sign) | (eventChoice ? ScalarModifierDimension.Time : 0);
   if (!dimensions && !head.route) return;
   const relation = utteranceDaughterRelation(context);
@@ -21571,7 +21637,9 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     ranges?.length === 1 && scheduleAdjunctBody(sign.synsem) ? ranges[0] : undefined;
   const anchors = timing?.eventAnchors, clocks = timing?.clocks;
   let clockTime: TextRange | undefined, eventTime: TextRange | undefined;
-  const qualifierDimensions = ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn | ScalarModifierDimension.Course;
+  const qualifierDimensions = ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn | ScalarModifierDimension.Course |
+    ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.StatedCount |
+    ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
   // A bare registered product form contributes a Route, not a selected
   // Dose, Method, or temporal owner (these are excluded by this shape).
   const productRoute = head.route?.productFormKey && head.route.attachmentClass !== "procedure" ? true : undefined;
@@ -21622,7 +21690,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
     eventCadence: independentEvent && cadence && !selectedCadenceRange && ranges?.length === 1 &&
       ranges[0].start === independentEvent.start && ranges[0].end === independentEvent.end ? true : undefined,
-    selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
+    selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange,
+    dosePeriodMaxRange, doseAdminMaxRange, statedCount, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
   // Bind this family only when all original observations agree. An unproved
   // source remains unrepresented; it does not become a negative admission.
   if (left !== (UtteranceRole.BeforePhrase | read.constraints.frontedPendingRight) ||
@@ -21737,11 +21806,38 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return link && !joined ? markedBoundModifier(body, link, start) : body;
     }
     // A selected Site fills the complement without changing the bound Dose.
-    if (administration?.bound && recipient?.siteRange && !recipient.dimensions &&
+    if (administration?.bound && recipient?.siteRange &&
         !recipient.coordinationMarker && !administration.guarded && source.kind === "scalar-unification" &&
-        source.type === "head-complement-phrase" && source.scopeOwner && source.members === 1 &&
-        source.traits & SIGN_TRAIT_BITS.site && source.traits & SIGN_TRAIT_BITS.dose)
-      return scalarAdministrationReceiving(context, administration, start, end);
+        (source.type === "head-complement-phrase" || source.type === "head-adjunct-phrase" || source.type === "clause-sign") &&
+        source.scopeOwner && source.members === 1 &&
+        source.traits & SIGN_TRAIT_BITS.site && source.traits & SIGN_TRAIT_BITS.dose) {
+      const nonLimitOverlap = administration.dimensions & recipient.dimensions &
+        ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
+      const joinsCadence = nonLimitOverlap === ScalarModifierDimension.Cadence &&
+        !!administration.boundCadence && !!recipient.selectedCadenceRange &&
+        administration.boundCadence.end <= recipient.selectedCadenceRange.start;
+      if (!nonLimitOverlap || joinsCadence) {
+        const openEnd = administration.openDirectiveEnd;
+        const clock = recipient.clockRange, course = recipient.selectedCourseRange, event = recipient.eventRange;
+        const closesDirective = openEnd !== undefined && (
+          !!clock && clock.start <= openEnd && openEnd <= clock.end ||
+          !!course && course.start <= openEnd && openEnd <= course.end ||
+          !!event && !administration.ownedEventRange && event.end === openEnd &&
+            event.end === context.tokens[end - 1].sourceEnd);
+        return scalarAdministrationReceiving(context, { ...administration,
+          openDirectiveEnd: source.pendingEnd === undefined || closesDirective ? undefined : openEnd,
+          directiveClosed: source.pendingEnd === undefined || closesDirective || administration.directiveClosed,
+          dimensions: administration.dimensions | recipient.dimensions,
+          timed: administration.timed || recipient.timed,
+          hasClock: administration.hasClock || !!recipient.hasClock,
+          clockRange: clock ?? administration.clockRange,
+          boundCadence: joinsCadence ? undefined : recipient.selectedCadenceRange ?? administration.boundCadence,
+          boundCourse: course ?? administration.boundCourse,
+          boundDosePeriodMaxRange: unionTextRanges(administration.boundDosePeriodMaxRange, recipient.dosePeriodMaxRange),
+          boundDoseAdminMaxRange: unionTextRanges(administration.boundDoseAdminMaxRange, recipient.doseAdminMaxRange),
+          ownedEventRange: event ?? administration.ownedEventRange }, start, end);
+      }
+    }
     if (administration?.bound && modifier)
       return completeBoundAdjunctRead(context, source, { read: administration }, modifier, start, end);
     if (left?.kind === "marked-bound-modifier" && right?.kind === "scalar-modifier")
@@ -21789,11 +21885,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       const marker = markedRecipient ?? markedModifier, boundary = marker?.sourceRange;
       if (marker && (marker.coordination !== "conjunction" || marker.implicit || !boundary)) return;
       const overlap = recipient.dimensions & modifier.dimensions;
+      const nonLimitOverlap = overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
       const first = left === recipient ? existingEvent : nextEvent;
       const last = left === recipient ? nextEvent : existingEvent;
       const ordered = first && last && first.end <= last.start;
       const linked = ordered && boundary && first.end <= boundary.start && boundary.end <= last.start;
-      if (overlap && !(overlap === ScalarModifierDimension.Time && ordered && (!marker || linked))) return;
+      if (nonLimitOverlap && !(nonLimitOverlap === ScalarModifierDimension.Time && ordered && (!marker || linked))) return;
       const eventRange = existingEvent && nextEvent ? {
         start: Math.min(existingEvent.start, nextEvent.start),
         end: Math.max(existingEvent.end, nextEvent.end)
@@ -21804,7 +21901,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       if (!route && recipient.position && modifier.position && !position) return;
       return scalarRecipientReceiving({ ...recipient, timed: recipient.timed || modifier.timed, dimensions: recipient.dimensions | modifier.dimensions,
         eventRange, coordinationMarker: linked ? undefined : marker,
+        clockRange: modifier.timeFrontier?.clock ?? recipient.clockRange,
         selectedCadenceRange: modifier.selectedCadenceRange ?? recipient.selectedCadenceRange,
+        selectedCourseRange: modifier.selectedCourseRange ?? recipient.selectedCourseRange,
+        dosePeriodMaxRange: unionTextRanges(recipient.dosePeriodMaxRange, modifier.dosePeriodMaxRange),
+        doseAdminMaxRange: unionTextRanges(recipient.doseAdminMaxRange, modifier.doseAdminMaxRange),
         hasClock: recipient.hasClock || modifier.hasClock, recurring: recipient.recurring || modifier.recurring, route, position });
     }
     // A Site on an unheaded Amount is a valence contribution. Preserve
@@ -21840,7 +21941,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           dimensions: administration.dimensions | modifier.dimensions,
           timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
     }
-    if (administration && modifier && !modifier.coordinationMarker && (!(administration.dimensions & modifier.dimensions) ||
+    if (administration && modifier && !modifier.coordinationMarker &&
+        (!(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
         !administration.bound && administration.dimensions === ScalarModifierDimension.Cadence &&
         !!modifier.cadenceRange && !(modifier.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)))) {
       return scalarAdministrationReceiving(context, { ...administration,
@@ -21882,9 +21984,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       (right.eventFragment || right.bareEvent || right.bareTimeConstituents));
   // Two ordered independent recurrences can survive scalar unification.
   // Retain the selected cadence below without claiming a single bare range.
-  const cadencePair = overlap === ScalarModifierDimension.Cadence &&
-    !(dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) && !coordinationMarker &&
-    left.cadenceRange && right.cadenceRange && left.cadenceRange.end <= right.cadenceRange.start;
+  const leftCadence = left.cadenceRange ?? left.selectedCadenceRange;
+  const rightCadence = right.cadenceRange ?? right.selectedCadenceRange;
+  const cadencePair = overlap === ScalarModifierDimension.Cadence && !coordinationMarker &&
+    leftCadence && rightCadence && leftCadence.end <= rightCadence.start;
   // Preserve the actual weekday alternatives on the daughter signs.
   // Only an explicit conjunction closes the coordination slot here.
   const signedDays = overlap === ScalarModifierDimension.Day && right.position?.day &&
@@ -21893,14 +21996,18 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
     (left.position?.day ? left.position.lastDay < markerRange.start :
       left.productRoute && context.tokens[start].sourceStart < markerRange.start) && markerRange.end <= right.position.firstDay;
-  if (overlap && !joinsOpenTimes && !independentEvent && !cadencePair && !signedDays) return;
+  const doseLimitOverlap = overlap !== 0 &&
+    !(overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax));
+  if (overlap && !joinsOpenTimes && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
   // The original ownerless Clock/Event conjunction discharges here.
   // Disjunction keeps its actual marker: only a receiving choice rule
   // can select the alternatives. It cannot become the same closed Time.
   const alternativeEvents = independentEvent && signedEvents && coordinationMarker?.coordination === "disjunction";
   if (alternativeEvents) coordinationMarker = undefined;
   if ((joinsOpenTimes || signedDays || independentEvent && signedEvents) && coordinationMarker?.coordination === "conjunction") coordinationMarker = undefined;
-  const qualifierDimensions = ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn | ScalarModifierDimension.Course;
+  const qualifierDimensions = ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn | ScalarModifierDimension.Course |
+    ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.StatedCount |
+    ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
   const retainsTime = (read: ScalarModifierReceivingRead) =>
     (!read.route || read.productRoute) && !read.eventFragment && !read.hasClock &&
     !(read.dimensions & ~(qualifierDimensions | ScalarModifierDimension.AuthoredTime | ScalarModifierDimension.ActivityTime));
@@ -21954,13 +22061,16 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     bareTimeConstituents: independentEvent && bareTimeConstituents || !overlap &&
       ((left.bareTimeConstituents && retainsTime(right)) || (right.bareTimeConstituents && retainsTime(left))) ? true : undefined,
     frontedCourse: left.frontedCourse || right.frontedCourse,
-    initialCadenceRange: left.initialCadenceRange ?? right.initialCadenceRange,
-    selectedCadenceRange: left.selectedCadenceRange ?? right.selectedCadenceRange,
+    initialCadenceRange: cadencePair ? undefined : left.initialCadenceRange ?? right.initialCadenceRange,
+    selectedCadenceRange: cadencePair ? undefined : left.selectedCadenceRange ?? right.selectedCadenceRange,
+    pairedCadence: cadencePair || left.pairedCadence || right.pairedCadence ? true : undefined,
     eventCadence: left.eventCadence || right.eventCadence,
     selectedCourseRange: left.selectedCourseRange ?? right.selectedCourseRange,
     selectedCourseResult: left.selectedCourseResult ?? right.selectedCourseResult,
     followingCourseRange: left.followingCourseRange ?? right.followingCourseRange,
     occurrenceBoundRange: left.occurrenceBoundRange ?? right.occurrenceBoundRange,
+    dosePeriodMaxRange: unionTextRanges(left.dosePeriodMaxRange, right.dosePeriodMaxRange),
+    doseAdminMaxRange: unionTextRanges(left.doseAdminMaxRange, right.doseAdminMaxRange),
     statedCount: left.statedCount ?? right.statedCount,
     initialIndicationRange: left.initialIndicationRange ?? right.initialIndicationRange }, start, end);
 }
@@ -22176,13 +22286,22 @@ function refineOpenMeasuredPhase(active: HpsgActiveConstraint | undefined, body:
   // This is an actual feature-free source. It changes source support,
   // not the pending member's selected clinical slots.
   if (adjunct.kind === "empty-marker") return body;
+  if (adjunct.kind === "scalar-recipient") {
+    if (adjunct.coordinationMarker ||
+        (body.occupied & adjunct.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax))) return;
+    return { ...body, occupied: body.occupied | adjunct.dimensions };
+  }
   if (adjunct.kind !== "scalar-modifier" || adjunct.coordinationMarker || adjunct.procedureSchedule ||
-      adjunct.route || !adjunct.dimensions || (body.occupied & adjunct.dimensions)) return;
+      adjunct.route || !adjunct.dimensions ||
+      (body.occupied & adjunct.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax))) return;
   let licensed = 0;
   if (adjunct.timeFrontier?.event || adjunct.timeFrontier?.clock) licensed |= ScalarModifierDimension.Time;
-  if (adjunct.selectedCadenceRange || adjunct.eventCadence) licensed |= ScalarModifierDimension.Cadence;
+  if (adjunct.selectedCadenceRange || adjunct.pairedCadence || adjunct.eventCadence) licensed |= ScalarModifierDimension.Cadence;
   if (adjunct.selectedCourseRange) licensed |= ScalarModifierDimension.Course;
   if (adjunct.initialIndicationRange) licensed |= ScalarModifierDimension.Prn;
+  if (adjunct.statedCount) licensed |= ScalarModifierDimension.StatedCount;
+  if (adjunct.dosePeriodMaxRange) licensed |= ScalarModifierDimension.DosePeriodMax;
+  if (adjunct.doseAdminMaxRange) licensed |= ScalarModifierDimension.DoseAdminMax;
   if (licensed !== adjunct.dimensions) return;
   return { ...body, occupied: body.occupied | licensed };
 }
@@ -22277,6 +22396,27 @@ function procedureProgramObservation(active: HpsgActiveConstraint | undefined): 
   if (source?.kind !== "procedure-sequence" || source.method.kind !== "absent-method" ||
       source.events || source.rows) return;
   return { stage: "procedure-program-observation", source, key: "utterance-program-observation:" + source.key };
+}
+
+interface PostposedLimitObservation extends HpsgActiveConstraint {
+  readonly stage: "postposed-limit";
+  readonly featureBound: number;
+}
+
+function postposedLimitObservation(sign: HpsgSign): PostposedLimitObservation | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  if (sign.type !== "utterance-adjunct-phrase" || sign.construction?.kind !== "head-marker" ||
+      sign.construction.headSide !== "right" || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+      !onlyDefinedFields(head, ["schedule"]) ||
+      !onlyDefinedFields(head.schedule, ["sourceRanges", "attachmentClass", "maxDosePerPeriod",
+        "maxDosePerAdministration", "occurrenceCap", "count", "countMax"]) ||
+      !(head.schedule?.maxDosePerPeriod?.length || head.schedule?.maxDosePerAdministration?.length ||
+        head.schedule?.occurrenceCap || head.schedule?.count !== undefined || head.schedule?.countMax !== undefined) ||
+      !onlyDefinedFields(valence, ["temporal"]) ||
+      valence.temporal && !onlyDefinedFields(valence.temporal, ["constraints", "coordinationRanges"]) ||
+      !onlyDefinedFields(cont, ["clauseKind"]) || nonlocal && !onlyDefinedFields(nonlocal, [])) return;
+  const featureBound = 2 * sign.tokens.length + 4;
+  return { stage: "postposed-limit", featureBound, key: "utterance-postposed-limit:" + featureBound };
 }
 
 interface MarkedDirectiveObservation extends HpsgActiveConstraint {
@@ -22401,7 +22541,7 @@ function detachedAmountObservation(sign: HpsgSign): DetachedAmountObservation | 
     key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + value };
 }
 
-export type UtteranceCurrent = ConditionalLinkObservation | InstructionTextObservation | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
+export type UtteranceCurrent = ConditionalLinkObservation | InstructionTextObservation | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | ProcedureProgramObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -22510,7 +22650,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = ConditionalLinkObservation | InstructionTextObservation | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = ConditionalLinkObservation | InstructionTextObservation | ClosedDirectivePair | OpenAlternativePair | DetachedAmountObservation | PostposedLimitObservation | MarkedDirectiveObservation | TerminalDirectiveObservation | ProcedureProgramObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -22522,7 +22662,7 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
         source.scopeOwner && !source.preparationBinding &&
           (!(source.traits & SIGN_TRAIT_BITS.site) || source.kind === "scalar-unification" &&
             source.members === 1 && (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
-              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase")))) return source;
+              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
 }
 
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
@@ -22611,12 +22751,15 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   // close on one selected Amount. The ordinary typed constructor still
   // owns the merge; this view only retains the actual receiver's ranges.
   const qualifierFields = ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence |
-    ScalarModifierDimension.Course | ScalarModifierDimension.OccurrenceBound;
+    ScalarModifierDimension.Course | ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.StatedCount |
+    ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
   if (marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
-      time.dimensions && !(time.dimensions & ~qualifierFields) && !(owner.read.dimensions & time.dimensions)) {
+      time.dimensions && !(time.dimensions & ~qualifierFields) &&
+      !(owner.read.dimensions & time.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax))) {
     const prior = lastScalarQualifier(owner.read);
     let next: TextRange | undefined;
-    for (const range of [prn, cadence, course, time.occurrenceBoundRange])
+    for (const range of [prn, cadence, course, time.occurrenceBoundRange, time.statedCount?.range,
+        time.dosePeriodMaxRange, time.doseAdminMaxRange])
       if (range && (!next || range.start < next.start)) next = range;
     if (prior && next && prior.end <= marker.sourceRange.start && marker.sourceRange.end <= next.start)
       marker = undefined;
@@ -22637,7 +22780,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     !marker.implicit && marker.sourceRange && event.end <= marker.sourceRange.start;
   if (clock || joinsTime || joinsEvents || opensEventLink || (event || eventChoice) && !marker) observed |= ScalarModifierDimension.Time;
   const outgoing = marker && !marker.implicit ? marker.sourceRange : undefined;
-  if (cadence || event && time.eventCadence && (!marker || outgoing && event.end <= outgoing.start))
+  if (cadence || time.pairedCadence && !marker || event && time.eventCadence && (!marker || outgoing && event.end <= outgoing.start))
     observed |= ScalarModifierDimension.Cadence;
   if (prn && source.prn) observed |= ScalarModifierDimension.Prn;
   if (course && (!marker || marker.coordination === "disjunction" && outgoing && course.end <= outgoing.start))
@@ -22645,6 +22788,9 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     // Keep its real range on this member; no opposite is chosen here.
     observed |= ScalarModifierDimension.Course;
   if (time.occurrenceBoundRange && !marker) observed |= ScalarModifierDimension.OccurrenceBound;
+  if (time.statedCount && !marker) observed |= ScalarModifierDimension.StatedCount;
+  if (time.dosePeriodMaxRange && !marker) observed |= ScalarModifierDimension.DosePeriodMax;
+  if (time.doseAdminMaxRange && !marker) observed |= ScalarModifierDimension.DoseAdminMax;
   const day = time.position?.day ? time.position : undefined;
   const priorDay = owner.read.lastDayStart;
   // The weekday phrase already owns both sides of this choice. Its
@@ -22657,24 +22803,28 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
       (marker.coordination === "conjunction" || marker.coordination === "disjunction") && day.lastDay < marker.sourceRange.start))
     observed |= ScalarModifierDimension.Day;
   const overlap = owner.read.dimensions & observed;
-  if (!observed || observed !== time.dimensions || overlap && !(overlap === ScalarModifierDimension.Day && joinsDays) && !(overlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents))) {
-    return;
-  }
+  const nonLimitOverlap = overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
+  const joinsCadence = !marker && nonLimitOverlap === ScalarModifierDimension.Cadence &&
+    !!cadence && !!owner.read.boundCadence && owner.read.boundCadence.end <= cadence.start;
+  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents))) return;
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||
       course && course.start <= openEnd && openEnd <= course.end ||
       event && !marker && !priorEvent && event.end === openEnd && event.end === context.tokens[end - 1].sourceEnd);
   const body = scalarAdministrationReceiving(context, { ...owner.read,
-    openDirectiveEnd: closesDirective ? undefined : openEnd,
-    directiveClosed: closesDirective || owner.read.directiveClosed,
+    openDirectiveEnd: source.pendingEnd === undefined || closesDirective ? undefined : openEnd,
+    directiveClosed: source.pendingEnd === undefined || closesDirective || owner.read.directiveClosed,
     dimensions: owner.read.dimensions | observed, timed: owner.read.timed || time.timed,
     hasClock: owner.read.hasClock || time.hasClock,
     lastDayStart: day?.lastDay ?? priorDay,
-    boundCadence: cadence ?? owner.read.boundCadence,
+    boundCadence: joinsCadence ? undefined : cadence ?? owner.read.boundCadence,
     boundPrn: prn ?? owner.read.boundPrn,
     boundCourse: course ?? owner.read.boundCourse,
     boundOccurrenceRange: time.occurrenceBoundRange ?? owner.read.boundOccurrenceRange,
+    boundStatedCount: time.statedCount?.range ?? owner.read.boundStatedCount,
+    boundDosePeriodMaxRange: unionTextRanges(owner.read.boundDosePeriodMaxRange, time.dosePeriodMaxRange),
+    boundDoseAdminMaxRange: unionTextRanges(owner.read.boundDoseAdminMaxRange, time.doseAdminMaxRange),
     clockRange: clock ?? owner.read.clockRange,
     eventChoiceRange: joinsEvents && marker?.coordination === "disjunction"
       ? { start: priorEvent.start, end: event.end } : eventChoice ?? owner.read.eventChoiceRange,
@@ -22979,13 +23129,24 @@ function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean
   const course = read.selectedCourseRange;
   const observed = (time || positionTime !== undefined ? ScalarModifierDimension.Time : 0) |
     (day ? ScalarModifierDimension.Day : 0) |
-    (cadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0);
+    (cadence || read.pairedCadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0) |
+    (read.occurrenceBoundRange ? ScalarModifierDimension.OccurrenceBound : 0) |
+    (read.statedCount ? ScalarModifierDimension.StatedCount : 0) |
+    (read.dosePeriodMaxRange ? ScalarModifierDimension.DosePeriodMax : 0) |
+    (read.doseAdminMaxRange ? ScalarModifierDimension.DoseAdminMax : 0);
   const marker = read.coordinationMarker;
   if (marker && (marker.implicit || marker.coordination !== "disjunction" || !marker.sourceRange ||
       !course || Math.max(course.end, time?.end ?? 0, positionTime ?? 0, day?.lastDay ?? 0, cadence?.end ?? 0) > marker.sourceRange.start))
     return false;
   return observed === read.dimensions && (!course || read.frontedCourse ||
     Math.max(time?.end ?? 0, positionTime ?? 0, day?.lastDay ?? 0, cadence?.end ?? 0) <= course.start);
+}
+
+function scalarDoseLimitAdjunct(read: ScalarReceivingRead | undefined): boolean {
+  if (read?.kind !== "scalar-modifier" || !read.dimensions || read.route || read.procedureSchedule) return false;
+  if (read.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) return false;
+  const marker = read.coordinationMarker;
+  return !marker || marker.coordination === "conjunction" && (!!marker.implicit || !!marker.sourceRange);
 }
 
 /** This is an observation of the original Utterance edge, not a
@@ -23098,12 +23259,20 @@ function scalarMemberTransport(state: UtteranceConstraint,
       retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && observesPendingScalarTiming(right.receiving))
     return "retain";
-  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
-      !left.trailingAlternative && right.stage === "scalar-source" && right.receiving?.kind === "scalar-modifier" &&
-      observesPendingScalarTiming(right.receiving))
-    // The original group retains all members. The producing equation,
-    // not this observation, selects the time-bearing member.
-    return "retain";
+  if (one && left.stage === "scalar-source" && scalarAmountRead(left) &&
+      (right.stage === "postposed-limit" || right.stage === "scalar-source" && scalarDoseLimitAdjunct(right.receiving))) return "retain";
+  const closedPair = closed && left.stage === "closed-directive-pair" && left.hasAmountSource &&
+    !left.outerPending && !left.trailingAlternative && state.members === (left.memberCount ?? 2);
+  if ((closed && left.stage === "scalar-members" && left.hasAmountSource && !left.trailingAlternative || closedPair) &&
+      (right.stage === "postposed-limit" || right.stage === "scalar-source" &&
+        (scalarDoseLimitAdjunct(right.receiving) ||
+         right.receiving?.kind === "scalar-modifier" && observesPendingScalarTiming(right.receiving) ||
+         right.receiving?.kind === "scalar-recipient" && !right.receiving.coordinationMarker))) return "retain";
+  if (left.stage === "pending-scalars" && left.hasAmountSource &&
+      retainsScalarMemberMarker(state, left.marker) &&
+      (right.stage === "postposed-limit" || right.stage === "scalar-source" &&
+        (scalarDoseLimitAdjunct(right.receiving) ||
+         right.receiving?.kind === "scalar-recipient" && !right.receiving.coordinationMarker))) return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Cadence &&
       right.receiving.selectedCadenceRange && !right.receiving.coordinationMarker &&
@@ -23632,7 +23801,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const read = left.receiving;
     if (state.members === 2 && read?.kind === "scalar-administration" && read.bound &&
         read.directiveClosed && read.doseRange && read.doseRange.end <= right.link.start)
-      return { stage: "closed-directive-pair", key: "closed-directive-pair" };
+      return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
   }
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
@@ -24192,7 +24361,7 @@ export function utteranceCurrentQuery(
           onlyDefinedFields(head, []) && onlyDefinedFields(valence, ["instructions"]) &&
           onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []))
         return { stage: "instruction-text", key: "instruction-text:1", featureBound: 1 };
-      return markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
+      return postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
         currentScalarSource(sign, context) ?? detachedAmountObservation(sign) ??
         observedTerminalDirective(sign) ?? currentBoundAmountOwner(context, sign) ??
@@ -24201,7 +24370,7 @@ export function utteranceCurrentQuery(
     },
     classify(current): UtteranceCurrentConstraint {
       if (current.stage === "conditional-link" || current.stage === "instruction-text" || current.stage === "closed-directive-pair" || current.stage === "open-alternative-pair" ||
-          current.stage === "detached-amount" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
+          current.stage === "detached-amount" || current.stage === "postposed-limit" || current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation" ||
           current.stage === "procedure-program-observation") return current;
       if (current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
       if (current.stage === "implicit-delimiter")
@@ -24603,7 +24772,7 @@ export function utteranceCurrentQuery(
                (query.receiving.unmeasured && !!query.receiving.unmeasuredSite ||
                 !state.pending && end === context.limit && query.receiving.bound && query.receiving.directiveClosed && query.receiving.doseRange)))
           return { ...state, featureBound: query.source.features };
-        if (state.members === 1 && !state.pending && end === context.limit &&
+        if (state.members === 1 && !state.pending &&
             query.stage === "scalar-source" && scalarAmountRead(query))
           return { ...state, featureBound: 2 * (end - start +
             context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart) };
