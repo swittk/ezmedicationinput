@@ -3,7 +3,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
+import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -21768,7 +21768,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   if (source.members) {
     // The original scalar source has already certified the closed positive
     // owner and its actual Dose. Do not infer a new Amount from a form.
-    if (!context || source.members !== 1 || !source.scopeOwner || source.preparationBinding) return;
+    if (!context || source.members !== 1 || !source.scopeOwner) return;
     if ((sign.synsem.head.dose?.actionBinding || sign.synsem.head.dose?.clinicalQuantity ||
           sign.synsem.head.dose && sign.synsem.head.method?.durationValence &&
             (sign.synsem.head.schedule?.administrationDuration !== undefined ||
@@ -21928,7 +21928,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number): ScalarReceivingRead | undefined {
-  if (!context || source.cycle || source.preparationBinding) return;
+  if (!context || source.cycle || source.preparationBinding && source.members !== 1) return;
   if (source.localProcedureActivity === "marked" && right?.kind === "coordination-marker") return right;
   if (source.calendarHold === "attached" && left?.kind === "scalar-administration" && left.bound && left.doseRange)
     return scalarAdministrationReceiving(context, left, start, end);
@@ -21938,6 +21938,18 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     right?.kind === "scalar-modifier" ? right : undefined;
   const recipient = left?.kind === "scalar-recipient" ? left :
     right?.kind === "scalar-recipient" ? right : undefined;
+  if (source.preparationBinding && source.members === 1 && administration?.bound &&
+      administration.doseRange && source.schedule && modifier && !modifier.coordinationMarker &&
+      !modifier.procedureSchedule && !modifier.route && !(administration.dimensions & modifier.dimensions)) {
+    return scalarAdministrationReceiving(context, { ...administration,
+      dimensions: administration.dimensions | modifier.dimensions,
+      boundCadence: modifier.selectedCadenceRange ?? administration.boundCadence,
+      boundCourse: modifier.selectedCourseRange ?? administration.boundCourse,
+      clockRange: modifier.timeFrontier?.clock ?? administration.clockRange,
+      hasClock: administration.hasClock || modifier.hasClock,
+      timed: administration.timed || modifier.timed
+    }, start, end);
+  }
   // This tag belongs to the original scoped construction, whether its
   // selected dose has an authored Action or just an unheaded Amount.
   const predicate = left?.kind === "scope-predicate" ? left : right?.kind === "scope-predicate" ? right : undefined;
@@ -23082,10 +23094,32 @@ function boundSelectedSiteAmount(context: HpsgClauseContext, source: ScalarUnifi
  * scope and application field through the original temporal selections. Other
  * Method classes need their actual argument-changing source equation. */
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
-  const source = scalarScopeConstraint(sign, context?.options, context) ??
-    (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined);
+  const preparation = sign.synsem.head.dose?.actionBinding?.preparation &&
+    !sign.synsem.head.dose.actionBinding.administration && preparedTransferConstraint(sign);
+  const source = preparation && preparedScalarUnificationConstraint(preparation) ||
+    (scalarScopeConstraint(sign, context?.options, context) ??
+      (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined));
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   const scalar = scalarProcedureSource(source);
+  if (scalar && preparation && context) {
+    const dose = sign.synsem.head.dose!, range = doseSource(sign);
+    if (range) {
+      // The selected preparation supplies its own Amount, but its bare
+      // occurrence is not an independent timed member. A real scalar Time
+      // daughter must close its receiving dependencies.
+      const reading = scalarAdministrationReceiving(context, {
+        kind: "scalar-administration", key: "", bound: true, doseRange: range,
+        literalAmount: fixedScalarDose(dose), directiveClosed: true, guarded: false,
+        indicationEligible: false, timed: false, hasClock: false, dimensions: 0,
+        left: UtteranceRole.Pending | UtteranceRole.TreatmentIndex | UtteranceRole.Juxtaposition |
+          UtteranceRole.Terminal | UtteranceRole.Following,
+        right: 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning,
+        constraints: { administration: true, juxtaposition: false, terminalBody: true,
+          acceptsMarker: 8, terminal: false, adjunct: false, frontedPendingRight: 0 }
+      }, sign.span.start, sign.span.end);
+      return { stage: "scalar-source", source: scalar, receiving: reading, memberRead: procedureMemberRead(sign.synsem) };
+    }
+  }
   const actions = sign.synsem.valence.instructionActions;
   if (!scalar ||
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&

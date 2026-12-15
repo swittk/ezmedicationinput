@@ -1323,13 +1323,12 @@ function scalarConstraint(
     scopeOwner, sourceWidth, preparationBinding, pendingStart, pendingEnd, directiveScope, signedNegative, features, owned, key, countFreeKey: key };
 }
 
-/** Only the completed original preparation/recipient operation crosses into
- * ordinary scalar continuation. Two is that operation's real owner arity;
- * the preparation and recipient values remain in its native semantic source. */
+/** A closed preparation can select a modifier without inventing a
+ * recipient. A completed transfer retains both original Action owners. */
 export function preparedScalarUnificationConstraint(value: PreparedTransferConstraint): ScalarUnificationConstraint | undefined {
-  if (value.stage !== "administration" || !value.continuable) return;
+  if (!value.continuable || value.stage !== "preparation" && value.stage !== "administration") return;
   return scalarConstraint(value.type, value.traits, value.route, false, false, false,
-    value.clause, 2, value.owned, true, value.sourceWidth, true, value.pendingStart, value.pendingEnd);
+    value.clause, value.members, value.owned, true, value.sourceWidth, true, value.pendingStart, value.pendingEnd);
 }
 
 function scalarPreparationRecipient(synsem: HpsgSynsem): AdviceFrame | undefined {
