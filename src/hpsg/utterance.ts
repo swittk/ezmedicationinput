@@ -2106,6 +2106,22 @@ export function markedAdjunctRule(
   id: "hpsg.phrase.marked-adjunct",
   currentQuery(context) {
     if (!independentActions || !utteranceProduction) return;
+    // The signed scope producer requires an actual intrinsic predicate
+    // without a PRN reading. Only a complete lexical inventory proves it
+    // absent. An unavailable row leaves the original receiver open.
+    const predicates = context.clinicalCache.conditionLookahead;
+    if (predicates && predicates.size >= context.limit) {
+      let absent = true;
+      for (let index = 0; absent && index < context.limit; index++) {
+        const row = predicates.get(index);
+        if (!row) { absent = false; break; }
+        for (const sign of row) {
+          const candidate = sign.synsem.valence.instructionCondition;
+          if (candidate?.clinicalCondition && !candidate.prnReading) { absent = false; break; }
+        }
+      }
+      if (absent) return;
+    }
     const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
     return { ...query, project(producer, active, input, start, end) {
       const body = input as UtteranceCurrentConstraint;
