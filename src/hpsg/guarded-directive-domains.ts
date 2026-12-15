@@ -1726,15 +1726,22 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   if (owned === undefined) return;
   const action = actions[0];
   const dose = withholding[0].target.dose;
-  const time = action.args[1];
-  const targeted = selectsHoldCalendar(sign);
-  if ((dose && !sign.span.start || targeted) && sign.type === "head-complement-phrase" &&
+  // With no Object the calendar is the only argument. Its withholding
+  // reading must already belong to this exact selected action.
+  const hold = withholding[0];
+  const bare = sign.type === "instruction-sign" && action.args.length === 1 &&
+    !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
+    !Object.keys(hold.target).length;
+  const time = action.args[bare ? 0 : 1];
+  const targeted = bare || selectsHoldCalendar(sign);
+  if ((dose && !sign.span.start || targeted) &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-      action.args.length === 2 && action.args[0].role === AdviceArgumentRole.Object &&
-      action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      (bare || sign.type === "head-complement-phrase" && action.args.length === 2 &&
+        action.args[0].role === AdviceArgumentRole.Object &&
+        action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) &&
       time.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
-      time.span && time.span.start >= action.args[0].span.end && time.span.end === action.span.end &&
-      selectedActionOrigin(withholding[0].frame) === selectedActionOrigin(action) &&
+      time.span && time.span.start >= sign.tokens[sign.tokens.length - 1].sourceEnd && time.span.end === action.span.end &&
+      selectedActionOrigin(hold.frame) === selectedActionOrigin(action) &&
       selectedActionOrigin(directives[0].frame) === selectedActionOrigin(action)) {
     const open = scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, time.span.end, "target");

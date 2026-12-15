@@ -2623,6 +2623,9 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
                 if (left < 0 || right < 0) return false;
                 if (right <= end || left >= stop) return true;
                 if (left < end) return !left && (right === after || right >= stop);
+                // The delimiter may bind the withholding head before its selected
+                // calendar closes. The measured side still requires the full extent.
+                if (left === end && right === successor.span.end) return true;
                 return right === stop || left <= after && right > stop;
               }
             };

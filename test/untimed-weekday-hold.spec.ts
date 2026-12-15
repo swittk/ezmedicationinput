@@ -104,3 +104,22 @@ it.each(weekdays)("resolves weekday positions when the hold names %s", held => {
     }
   }
 }, 30000);
+
+it.each(weekdays)("keeps a bare hold on %s once across a choice", held => {
+  const i = weekdays.indexOf(held);
+  const other = weekdays[(i + 2) % 7], third = weekdays[(i + 5) % 7];
+  for (const days of [[held, other], [other, held], [other, third]]) {
+    const source = `Take 2 capsules at bedtime on ${days.join("s or ")}s, hold on ${held}.`;
+    for (const dosage of forms(source)) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+      expect(members, source).toHaveLength(2);
+      const actions = members.flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
+      expect(actions.filter(a => a.predicate.lemma === "hold"), source).toHaveLength(1);
+      for (let j = 0; j < days.length; j++) {
+        const choice = members[j].choice!;
+        const options = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits, source).toBe(days[j] === held ? 0 : 2);
+      }
+    }
+  }
+}, 30000);

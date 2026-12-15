@@ -5952,6 +5952,23 @@ function applySelectedWithholdingUpdate(
   return { actions, instructions };
 }
 
+// A delimiter before an independent withholding predicate separates
+// actions. Its sole weekday belongs to that predicate, not a list of
+// administration days on opposite sides of the delimiter.
+export function markedWeekdayHold(s: HpsgSynsem): boolean {
+  const marker = s.cont.coordinationMarker;
+  if (!marker?.implicit || marker.coordination !== "conjunction" || !marker.sourceRange ||
+      s.head.dose || s.valence.instructionActions?.length !== 1) return false;
+  const action = s.valence.instructionActions[0], days = s.valence.temporal?.constraints;
+  const target = s.cont.clinicalAdjunct?.conditionTarget;
+  return marker.sourceRange.end <= action.span.start && action.args.length === 1 &&
+    action.args[0].role === AdviceArgumentRole.Time && action.args[0].relation === AdviceRelation.On &&
+    days?.length === 1 && !!days[0].owner &&
+    selectedActionOrigin(days[0].owner) === selectedActionOrigin(action) &&
+    !!days[0].value.dayOfWeek?.length && !!target?.excludedWeekdays?.length &&
+    !target.dose && !target.condition && !target.members && selectedMedicationCalendarTarget(target, s);
+}
+
 function tryCloseWeekdayCoordination(
   leftConstraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
   rightConstraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
@@ -7168,7 +7185,7 @@ function unifyClinicalAdjunctsAndCoordination(
   }
   if (coordinationMarker?.coordination === "conjunction" && coordinationMarker.sourceRange &&
       left.valence.temporal?.constraints?.length && right.valence.temporal?.constraints?.length) {
-    const weekdayClose = tryCloseWeekdayCoordination(
+    const weekdayClose = left.head.dose && markedWeekdayHold(right) ? "close-implicit" : tryCloseWeekdayCoordination(
       left.valence.temporal.constraints, right.valence.temporal.constraints, coordinationMarker, dose, temporalContext);
     if (weekdayClose === "reject") return undefined;
     if (weekdayClose === "close-implicit") {
