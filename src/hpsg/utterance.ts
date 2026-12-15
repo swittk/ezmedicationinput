@@ -21188,6 +21188,7 @@ const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDime
  * The originating graph edge retains all branch witnesses and values. */
 interface ScalarTimeFrontier {
   readonly clock?: TextRange;
+  readonly unresolvedClock?: TextRange;
   readonly eventChoice?: TextRange;
   readonly event?: TextRange;
   readonly activity?: TextRange;
@@ -21662,7 +21663,8 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
         !valence.site.range || !valence.site.actionOwner ||
         selectedActionOrigin(valence.site.actionOwner) !== selectedActionOrigin(action)) ||
       valence.prn || cont.coordinationMarker ||
-      !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass"])) return;
+      !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "unresolvedClock",
+        "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass"])) return;
   const dimensions = scalarModifierDimensions(sign);
   let requiredSite: TextRange | undefined, requiredTime: TextRange | undefined;
   if (!closure.closed) {
@@ -21677,7 +21679,8 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
     }
     if (!requiredSite && !requiredTime) return;
   }
-  if (head.schedule && dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time)) return;
+  if (head.schedule && dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time |
+      ScalarModifierDimension.UnresolvedClock)) return;
   const relation = utteranceDaughterRelation(context), timing = valence.temporal;
   const l = relation.left(sign), r = relation.right(sign);
   const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
@@ -21834,7 +21837,8 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       read.timeFrontier.eventChoice?.start, read.timeFrontier.eventChoice?.end,
       read.timeFrontier.event?.start, read.timeFrontier.event?.end, read.timeFrontier.activity?.start,
       read.timeFrontier.activity?.end, read.timeFrontier.authoredTime?.start,
-      read.timeFrontier.authoredTime?.end].join(":") : "");
+      read.timeFrontier.authoredTime?.end, read.timeFrontier.unresolvedClock?.start,
+      read.timeFrontier.unresolvedClock?.end].join(":") : "");
   return { ...read, treatmentIndexStart, key, left, right, constraints };
 }
 
@@ -21971,8 +21975,9 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const independentEvent = !clockTime && !eventTime && head.route?.attachmentClass !== "procedure" &&
     (dimensions & ~(qualifierDimensions | ScalarModifierDimension.Day)) === ScalarModifierDimension.Time
     ? selectedScalarEventRange(sign.synsem) : undefined;
-  const timeFrontier = clockTime || eventTime || independentEvent
-    ? { clock: clockTime, eventChoice: eventTime, event: independentEvent } : undefined;
+  const unresolvedClock = head.schedule?.unresolvedClock;
+  const timeFrontier = clockTime || eventTime || independentEvent || unresolvedClock
+    ? { clock: clockTime, eventChoice: eventTime, event: independentEvent, unresolvedClock } : undefined;
   const immediateNeutral = !anchors?.length && !clocks?.length && !timing?.independentCadence;
   const cadenceNeutral = !anchors?.length && !clocks?.length && !ranges?.length && !valence.prn;
   const qualifierOccurrence = anchors?.length === 1 && anchors[0].event === EventTiming.Immediate &&
@@ -22176,12 +22181,14 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       if (openTime) {
         const times = modifier?.timeFrontier;
         const time = modifier?.immediateRange ?? times?.clock ?? times?.event ?? times?.authoredTime ??
-          modifier?.selectedCadenceRange;
+          times?.unresolvedClock ?? modifier?.selectedCadenceRange;
         if (!time || time.start !== openTime.start || time.end !== openTime.end) {
-          // A registered temporal relation owns the complete Event, and
-          // that Event can in turn contain its selected lexical nominal.
-          const event = modifier?.eventFragment && times?.event;
-          if (!event || event.start > openTime.start || event.end !== openTime.end) return;
+          // A registered temporal relation can add an overt governor
+          // to this exact Clock or Event nominal. Its end still has
+          // to discharge the same Action's complete Time argument.
+          const governed = modifier?.eventFragment && times?.event ||
+            modifier?.independentClock && times?.clock;
+          if (!governed || governed.start > openTime.start || governed.end !== openTime.end) return;
         }
       }
       const event = recipient?.eventRange ?? modifier?.timeFrontier?.event, previous = prior.ownedEventRange;

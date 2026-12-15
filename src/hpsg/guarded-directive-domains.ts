@@ -1709,22 +1709,23 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           selectedActionOrigin(head.dose.actionBinding.administration ?? head.dose.actionBinding.frame) === selectedActionOrigin(action) &&
           head.dose.actionBinding.argument.span?.end === end) continue;
       if (pending?.span?.end !== action.span.end) return;
+      // An explicitly unresolved interval has no Clock value. The
+      // original Time daughter still discharges its exact Action extent.
+      const range = hold.clockWindowRange;
+      const unresolvedWindow = pending.authoredPhrase && range && hold.target.hasUnconsumedSource &&
+        pending.span?.start === range.start && pending.span.end === range.end;
       if (head.dose) {
-        const window = hold.clockWindowRange;
-        // An explicitly unresolved interval has no Clock value. Its
-        // authored Time can still close its own measured Action on the
-        // original interval daughter; never infer either endpoint.
-        const unresolvedWindow = hold.target.dose && hold.target.hasUnconsumedSource &&
-          pending.authoredPhrase && window && pending.span?.start === window.start &&
-          pending.span.end === window.end;
         if (!head.dose.actionBinding || pending.role !== AdviceArgumentRole.Time ||
             !hold.target.when?.length && !hold.target.timeOfDay?.length &&
-            !(pendingWeekdays && hold.target.dose) &&
-            !(hold.target.clockWindow && hold.target.dose) && !unresolvedWindow) return;
-      } else if (pending.role !== AdviceArgumentRole.Site &&
-          (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose || !hold.target.when?.length ||
-           (pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After) ||
-           !hasAuthoredEventMeasure(context, sign.span.end, pending))) return;
+            !(hold.target.dose && (pendingWeekdays || hold.target.clockWindow || unresolvedWindow))) return;
+      } else if (pending.role !== AdviceArgumentRole.Site) {
+        if (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose) return;
+        const clock = pending.normalized && hold.target.timeOfDay?.length === 1 &&
+          hold.target.timeOfDay[0] === pending.normalized;
+        if (!clock && !unresolvedWindow && (!hold.target.when?.length ||
+            (pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After) ||
+            !hasAuthoredEventMeasure(context, sign.span.end, pending))) return;
+      }
     }
   }
   if (binding && !action && sign.type === "dose-sign" && !binding.preparation && !binding.administration &&
