@@ -21201,6 +21201,11 @@ interface ScalarModifierReceivingRead {
   readonly key: string;
   readonly coordinationMarker?: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
   readonly leadingMarker?: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>;
+  /** An original coordination operator has a zero-displacement qualifier,
+   * but not yet its Event complement. Neither is an occurrence on its own. */
+  readonly openEventQualifier?: TextRange;
+  /** Immediate can be observed independently of the selected cadence/form. */
+  readonly qualifierOccurrence?: TextRange;
   readonly immediateRange?: TextRange;
   readonly cadenceRange?: TextRange;
   readonly immediateNeutral: boolean;
@@ -21812,7 +21817,8 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   const key = [read.dimensions, marker?.coordination, marker?.implicit, marker?.sourceRange?.start, marker?.sourceRange?.end,
     lead?.coordination, lead?.implicit, lead?.sourceRange?.start, lead?.sourceRange?.end,
     read.immediateRange?.start, read.immediateRange?.end, read.cadenceRange?.start, read.cadenceRange?.end,
-    Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
+    read.openEventQualifier?.start, read.openEventQualifier?.end,
+    read.qualifierOccurrence?.start, read.qualifierOccurrence?.end, Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
     Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), treatmentIndexStart, read.nextDayEvent?.start, read.nextDayEvent?.end, read.dayOnset?.start, read.dayOnset?.end, read.initialCadenceRange?.start,
     read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.pairedCadence), Number(!!read.eventCadence), Number(!!read.courseStartOnly), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
     read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end,
@@ -21969,6 +21975,10 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     ? { clock: clockTime, eventChoice: eventTime, event: independentEvent } : undefined;
   const immediateNeutral = !anchors?.length && !clocks?.length && !timing?.independentCadence;
   const cadenceNeutral = !anchors?.length && !clocks?.length && !ranges?.length && !valence.prn;
+  const qualifierOccurrence = anchors?.length === 1 && anchors[0].event === EventTiming.Immediate &&
+    anchors[0].selectedScope !== "procedure" && !anchors[0].owner && !clocks?.length && independentEvent &&
+    independentEvent.start === anchors[0].sourceRange.start && independentEvent.end === anchors[0].sourceRange.end
+    ? anchors[0].sourceRange : undefined;
   const immediateRange = anchors?.length === 1 && anchors[0].event === EventTiming.Immediate &&
     anchors[0].selectedScope !== "procedure" && !clocks?.length && !timing?.independentCadence
     ? anchors[0].sourceRange : undefined;
@@ -21979,7 +21989,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const cadenceSpan = ranges?.length === 1 ? ranges[0] :
     !ranges?.length && head.schedule?.sourceRanges?.length === 1 ? head.schedule.sourceRanges[0] : undefined;
   const read = scalarModifierReceivingAt(context, { kind: "scalar-modifier", key: "", coordinationMarker,
-    eventChoice: eventChoice ? true : undefined, productRoute, timeFrontier, immediateRange, cadenceRange, immediateNeutral, cadenceNeutral, route: !!head.route, dimensions, left, right,
+    eventChoice: eventChoice ? true : undefined, productRoute, timeFrontier, qualifierOccurrence, immediateRange, cadenceRange, immediateNeutral, cadenceNeutral, route: !!head.route, dimensions, left, right,
     recurring: hasRecurringTiming(head.schedule), procedureSchedule: head.schedule?.attachmentClass === "procedure",
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     eventFragment: eventFragmentBody(sign.synsem), clockFragment: clockFragmentBody(sign.synsem),
@@ -22470,6 +22480,32 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
     !coordinationMarker.implicit && markerRange &&
     leftSingle.end <= markerRange.start && markerRange.end <= rightSingle.start;
+  // The native event production can first read either [Event link] or
+  // [link immediate]. In either bracketing this qualifier belongs to the
+  // right Event. Keep that original source open, without counting a
+  // second occurrence or flattening any outstanding alternative.
+  const qualifier = right.qualifierOccurrence ?? right.immediateRange, prefixTime = leftTime?.event;
+  if (!left.openEventQualifier && qualifier && prefixTime && markerRange &&
+      !coordinationMarker?.implicit &&
+      (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
+      !(left.coordinationMarker && right.coordinationMarker) && right.dimensions === ScalarModifierDimension.Time &&
+      (right.qualifierOccurrence || right.position?.time === EventTiming.Immediate) && rightTime?.event?.start === qualifier.start &&
+      rightTime.event.end === qualifier.end && prefixTime.end <= markerRange.start && markerRange.end <= qualifier.start)
+    return scalarModifierReceivingAt(context, { ...left, coordinationMarker, openEventQualifier: qualifier }, start, end);
+  if (left.openEventQualifier) {
+    const following = rightTime?.event;
+    if (!following || !prefixTime || !right.eventFragment || right.coordinationMarker ||
+        !left.coordinationMarker || left.openEventQualifier.end > following.start ||
+        right.dimensions !== ScalarModifierDimension.Time || right.route || right.procedureSchedule) return;
+    const choice = left.coordinationMarker.coordination === "disjunction";
+    const extent = { start: prefixTime.start, end: following.end };
+    return scalarModifierReceivingAt(context, { ...left, openEventQualifier: undefined,
+      coordinationMarker: undefined, eventChoice: choice ? true : undefined,
+      position: choice ? undefined : left.position && right.position ? positionUnion(left.position, right.position) : undefined,
+      timeFrontier: choice ? { eventChoice: extent } : { event: extent },
+      eventFragment: true, bareEvent: false, bareTimeConstituents: undefined,
+      qualifierOccurrence: undefined, immediateRange: undefined, immediateNeutral: false }, start, end);
+  }
   const overlap = left.dimensions & right.dimensions;
   // The selected Event and a separately signed nominal Time remain two
   // actual contributions. This only reads their original union, not the
@@ -22481,15 +22517,28 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     leftTime?.event && rightTime?.event && leftTime.event.end <= markerRange.start && markerRange.end <= rightTime.event.start &&
     (left.eventFragment || left.bareEvent || left.immediateRange) && (right.eventFragment || right.bareEvent);
   // An outer link after the modified Event stays open for its peer.
-  const immediateEvent = left.position?.time === EventTiming.Immediate && leftTime?.event && rightTime?.event && leftTime.event.end <= rightTime.event.start &&
-    (!coordinationMarker || !left.coordinationMarker && !coordinationMarker.implicit && markerRange &&
-      rightTime.event.end <= markerRange.start);
-  const independentEvent = (!coordinationMarker || signedEvents || immediateEvent) && overlap === ScalarModifierDimension.Time &&
-    !(left.route || right.route || left.procedureSchedule || right.procedureSchedule) &&
-    !!left.position?.time && !!right.position?.time && left.position.lastTime < right.position.firstTime &&
-    (signedEvents || bareTimeConstituents || immediateEvent || leftTime?.event && rightTime?.event &&
-      (left.eventFragment || left.bareEvent || left.bareTimeConstituents) &&
-      (right.eventFragment || right.bareEvent || right.bareTimeConstituents));
+  const immediateTarget = rightTime?.event ?? rightTime?.eventChoice;
+  const immediateEvent = (left.qualifierOccurrence || left.position?.time === EventTiming.Immediate) &&
+    leftTime?.event && immediateTarget &&
+    (!left.qualifierOccurrence || left.qualifierOccurrence.start === leftTime.event.start && left.qualifierOccurrence.end === leftTime.event.end) &&
+    leftTime.event.end <= immediateTarget.start &&
+    (!coordinationMarker || !coordinationMarker.implicit && markerRange &&
+      (!left.coordinationMarker && immediateTarget.end <= markerRange.start ||
+        !right.coordinationMarker && markerRange.end <= leftTime.event.start));
+  // A prefix/suffix coordinator is not between these Events. Preserve
+  // that outer port while the native constructor composes its local Time.
+  const outerEventLink = markerRange && !coordinationMarker?.implicit &&
+    (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
+    leftTime?.event && rightTime?.event &&
+    (left.coordinationMarker && !right.coordinationMarker && markerRange.end <= leftTime.event.start ||
+      right.coordinationMarker && !left.coordinationMarker && rightTime.event.end <= markerRange.start);
+  const independentEvent = (!coordinationMarker || signedEvents || immediateEvent || outerEventLink) && overlap === ScalarModifierDimension.Time &&
+    !(left.route && !left.productRoute || right.route && !right.productRoute || left.procedureSchedule || right.procedureSchedule) &&
+    (immediateEvent || !!left.position?.time && !!right.position?.time &&
+      left.position.lastTime < right.position.firstTime &&
+      (signedEvents || bareTimeConstituents || leftTime?.event && rightTime?.event &&
+        (left.eventFragment || left.bareEvent || left.bareTimeConstituents) &&
+        (right.eventFragment || right.bareEvent || right.bareTimeConstituents)));
   // Two ordered independent recurrences can survive scalar unification.
   // Retain the selected cadence below without claiming a single bare range.
   const leftCadence = left.cadenceRange ?? left.selectedCadenceRange;
@@ -22580,6 +22629,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     clock: { start: leftTime.clock!.start, end: rightTime.clock!.end }
   } : eventToClock ? {
     clock: rightTime.clock, event: leftTime.event
+  } : immediateEvent && rightTime?.eventChoice ? {
+    eventChoice: { start: leftTime!.event!.start, end: rightTime.eventChoice.end }
   } : independentEvent && leftTime?.event && rightTime?.event ? {
     [alternativeEvents ? "eventChoice" : "event"]: { start: leftTime.event.start, end: rightTime.event.end }
   } : left.position?.day && !leftTime && rightTime?.clock && !left.hasClock &&
@@ -22602,6 +22653,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     left.immediateNeutral ? right.immediateRange : undefined;
   const cadenceRange = right.cadenceNeutral ? left.cadenceRange :
     left.cadenceNeutral ? right.cadenceRange : undefined;
+  const qualifierOccurrence = !independentEvent && !overlap
+    ? retainsTime(right) ? left.qualifierOccurrence ?? left.immediateRange :
+      retainsTime(left) ? right.qualifierOccurrence ?? right.immediateRange : undefined
+    : undefined;
   const route = left.route || right.route, eventChoice = !!alternativeEvents || left.eventChoice || right.eventChoice;
   const productRoute = left.route ? (!right.route || right.productRoute) && left.productRoute : right.productRoute;
   const position = route || eventChoice ? undefined : nextClock ? left.position :
@@ -22612,7 +22667,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   // a daughter vector. A PRN removes only the bare Event predicate; its
   // ordinary alternative/sequence predicates remain separately observed.
   return scalarModifierReceivingAt(context, { ...left, dimensions, position, coordinationMarker, leadingMarker: undefined, route,
-    eventChoice, productRoute, timeFrontier, immediateRange, cadenceRange, immediateNeutral: left.immediateNeutral && right.immediateNeutral,
+    eventChoice, productRoute, timeFrontier, qualifierOccurrence, immediateRange, cadenceRange, immediateNeutral: left.immediateNeutral && right.immediateNeutral,
     cadenceNeutral: left.cadenceNeutral && right.cadenceNeutral,
     recurring: left.recurring || right.recurring, procedureSchedule: left.procedureSchedule || right.procedureSchedule,
     timed: left.timed || right.timed, hasClock: left.hasClock || right.hasClock,
