@@ -1,3 +1,4 @@
+import { isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
@@ -2801,7 +2802,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288
 }
 
 // These flags record candidate roles only. The adjacent source must
@@ -2843,12 +2844,19 @@ function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarU
     return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, arg.span.end), RepeatFields.SelectAmount);
   }
+  // A closed elapsed point can select an occurrence ceiling. The
+  // ceiling cannot independently license a cadence or second Amount.
+  const last = action.args[action.args.length - 1];
+  const elapsed = !!last && !valence.prn && action.force === AdviceForce.Sequence &&
+    !action.modality && last.span?.end === end && isElapsedRepeatReference(last) &&
+    (action.args.length === 1 || action.args.length === 2 && action.args[0].span &&
+      context.clinicalCache.lexicalAmountEnd?.get(action.args[0].span.start) === action.args[0].span.end);
   const adjacent = context.clinicalCache.immediateSuccessors?.has(sign.span.start);
   const span = open && action.args[0].span;
   const measured = span && context.clinicalCache.lexicalAmountEnd?.get(span.start) === span.end;
   return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
-      (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) |
+      (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) | (elapsed ? RepeatFields.Elapsed : 0) |
       (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
 }
 
@@ -2889,7 +2897,8 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, end: n
   // owns the argument values and all alternative attachment orders.
   const fields = b.repeatModifier ?? RepeatFields.Timing;
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
-      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need) || a.repeatSlots & RepeatFields.Bare && fields === RepeatFields.Cadence) &&
+      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need) || a.repeatSlots & RepeatFields.Bare && fields === RepeatFields.Cadence ||
+        a.repeatSlots & RepeatFields.Elapsed && fields === RepeatFields.Count) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
       b.type === "schedule-sign" && b.schedule) {
     const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
