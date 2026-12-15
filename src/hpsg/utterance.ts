@@ -16440,7 +16440,7 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): bo
     return !hasAnchors(s.head.schedule) ||
     phrase.members.every(item => item.phase !== phase || !hasAnchors(item.synsem.head.schedule)) ||
     extendsSharedEventChoice(sign, phrase, phase) || sharedPositionCalendar(sign, phrase, phase);
-  return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
+  return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || independentWarningAdvice(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
 }
 /** A local Event belongs to the selected Dose Action or to an
@@ -16726,7 +16726,10 @@ function independentWarningAdvice(sign: HpsgSign): boolean {
       cont.clinicalAdjunct || cont.utterance) return false;
   const owner = actions[0];
   if (owner.force !== AdviceForce.Warning || owner.polarity === AdvicePolarity.Negate ||
-      !(owner.modality || owner.predicate.semanticClass === "avoidance") ||
+      !(owner.predicate.semanticClass === "avoidance" ||
+        !!owner.modality && owner.predicate.semanticClass === "effect") ||
+      owner.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
+        arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Site) ||
       owner.span.start !== sign.tokens[0].sourceStart || owner.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
   for (const event of cont.eventSelections ?? [])
@@ -21346,8 +21349,8 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
   const range = { start: context.tokens[start].sourceStart, end: context.tokens[end - 1].sourceEnd };
   const cadence = read.boundCadence, prn = read.boundPrn, course = read.boundCourse, dose = read.doseRange;
   const juxtaposition = !!dose && (read.timed ||
-    !!cadence && dose.end <= cadence.start && cadence.end <= range.end ||
-    !!prn && dose.end <= prn.start && prn.end <= range.end) ||
+    !!read.bound && (!!cadence && dose.end <= cadence.start && cadence.end <= range.end ||
+      !!prn && dose.end <= prn.start && prn.end <= range.end)) ||
     indicatedBareAmountRange(read.indicationRange, read.doseRange, range) ||
     !!(read.unmeasured && read.constraints.juxtaposition);
   const right = (read.right & ~(UtteranceRole.ClockRecipient | UtteranceRole.TreatmentIndex)) |
@@ -21685,9 +21688,15 @@ function fixedScalarDose(dose: NonNullable<HpsgSynsem["head"]["dose"]>): number 
 function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, guarded = false,
   bound?: true): ScalarAdministrationReceivingRead | undefined {
   const dose = sign.synsem.head.dose;
-  const methodOwned = !!dose && !dose.defaulted && sign.synsem.head.method?.headClass === "administration" &&
-    !sign.synsem.head.method.doseReference;
-  const owned = !!dose?.actionBinding || !!dose?.clinicalQuantity || methodOwned;
+  const amount = doseSource(sign);
+  const durationOwned = !!sign.synsem.head.method?.durationValence &&
+    (sign.synsem.head.schedule?.administrationDuration !== undefined ||
+      sign.synsem.head.schedule?.administrationDurationRange !== undefined);
+  const methodEnd = sign.synsem.head.method?.sourceRange?.end;
+  const methodOwned = !!dose && !dose.defaulted && !dose.actionBinding && !!amount && methodEnd !== undefined &&
+    sign.synsem.head.method?.headClass === "administration" && !sign.synsem.head.method.doseReference &&
+    !!sign.synsem.head.schedule?.sourceRanges?.some(range => methodEnd <= range.start && range.end <= amount.start);
+  const owned = !!dose?.actionBinding || !!dose?.clinicalQuantity || durationOwned || methodOwned;
   if (!dose || (bound ? !owned : !!dose.actionBinding) || dose.attachmentClass === "procedure" ||
       !bound && !scalarReceiverShape(sign, true, guarded)) return;
   const relation = utteranceDaughterRelation(context);
@@ -21697,7 +21706,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const constraints = actual.nativeConstraints;
   if (!constraints?.administration || !constraints.terminalBody || constraints.connective ||
       constraints.adjunct || constraints.terminal || constraints.frontedPendingRight || constraints.acceptsMarker !== 8) return;
-  const mark = sign.synsem.cont.coordinationMarker, amount = doseSource(sign);
+  const mark = sign.synsem.cont.coordinationMarker;
   const range = mark?.sourceRange;
   if (mark && (mark.coordination !== "conjunction" || mark.implicit || !range || !amount ||
       !((range.end <= amount.start) || (!bound && amount.end <= range.start)))) return;
@@ -21820,9 +21829,14 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     // owner and its actual Dose. Do not infer a new Amount from a form.
     if (!context || source.members !== 1 || !source.scopeOwner) return;
     if ((sign.synsem.head.dose?.actionBinding || sign.synsem.head.dose?.clinicalQuantity ||
-          sign.synsem.head.dose && !sign.synsem.head.dose.defaulted &&
-            sign.synsem.head.method?.headClass === "administration" &&
-            !sign.synsem.head.method.doseReference) &&
+          sign.synsem.head.dose && sign.synsem.head.method?.durationValence &&
+            (sign.synsem.head.schedule?.administrationDuration !== undefined ||
+              sign.synsem.head.schedule?.administrationDurationRange !== undefined) ||
+          sign.synsem.head.dose && !sign.synsem.head.dose.defaulted && !sign.synsem.head.dose.actionBinding &&
+            sign.synsem.head.method?.headClass === "administration" && !sign.synsem.head.method.doseReference &&
+            sign.synsem.head.method.sourceRange !== undefined &&
+            !!sign.synsem.head.schedule?.sourceRanges?.some(range =>
+              sign.synsem.head.method!.sourceRange!.end <= range.start && range.end <= (doseSource(sign)?.start ?? -1))) &&
         !sign.synsem.valence.site)
       return scalarAdministrationRead(context, sign, source.kind === "guarded-scalar", true);
     if (source.kind === "scalar-unification") return unmeasuredAdministrationRead(context, sign);
@@ -22067,7 +22081,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   if (source.members) {
     if ((!left && right?.kind === "scalar-administration" &&
           (right.clinicalQuantity || !!(right.dimensions & ScalarModifierDimension.AdminDuration)) ||
-          left?.kind === "scalar-administration" && left.unmeasured &&
+          left?.kind === "scalar-administration" && left.unmeasured && left.dimensions !== 0 &&
           !left.unmeasuredSite && !left.unmeasuredObject && !left.requiredSite &&
           right?.kind === "scalar-administration" && !(left.dimensions & right.dimensions)) &&
         !right.bound && !right.unmeasured &&
@@ -22100,6 +22114,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         source.type === "head-marker-phrase" &&
         source.scopeOwner && source.members === 1)
       return markedBoundModifier(left, right.marker, start);
+    if (left?.kind === "coordination-marker" && left.marker.coordination === "conjunction" &&
+        !left.marker.implicit && left.marker.sourceRange && right?.kind === "scalar-administration" &&
+        right.bound && right.doseRange && !right.incoming &&
+        left.marker.sourceRange.end <= right.doseRange.start &&
+        source.type === "head-marker-phrase" && source.scopeOwner && source.members === 1)
+      return scalarAdministrationReceiving(context, { ...right, incoming: left.marker }, start, end);
     if (!left && right?.kind === "scalar-modifier" &&
         right.dimensions === ScalarModifierDimension.UnresolvedClock && !right.coordinationMarker &&
         !right.procedureSchedule && source.kind === "scalar-unification" && source.scopeOwner &&
@@ -23036,7 +23056,8 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
     const withholding = valence.instructionWithholding;
     const warning = !withholding?.length && action.force === AdviceForce.Warning &&
       (action.polarity === AdvicePolarity.Negate && !action.modality ||
-        !action.polarity && (!!action.modality || action.predicate.semanticClass === "avoidance")) &&
+        !action.polarity && (action.predicate.semanticClass === "avoidance" ||
+          !!action.modality && action.predicate.semanticClass === "effect")) &&
       (!action.args.length || action.predicate.semanticClass !== "administration" &&
         action.predicate.semanticClass !== "withhold-administration" &&
         !action.args.some(arg => arg.role === AdviceArgumentRole.Amount ||
@@ -23365,7 +23386,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
   if (!scalar ||
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         !closedLiteralActionObject(sign, context) &&
-        (!method || method.headClass !== "administration" || method.doseReference ||
+        (!method || method.headClass !== "administration" ||
           method.procedureHead && !sign.synsem.head.dose?.actionBinding ||
           !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
@@ -23965,7 +23986,9 @@ function scalarMemberTransport(state: UtteranceConstraint,
       retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && observesPendingScalarTiming(right.receiving))
     return "retain";
-  if (one && left.stage === "scalar-source" && scalarAmountRead(left) &&
+  if (one && left.stage === "scalar-source" &&
+      (scalarAmountRead(left) || left.receiving?.kind === "scalar-administration" &&
+        left.receiving.bound && left.receiving.directiveClosed && !!left.receiving.doseRange) &&
       (right.stage === "postposed-limit" || right.stage === "scalar-source" && scalarDoseLimitAdjunct(right.receiving))) return "retain";
   const closedPair = closed && left.stage === "closed-directive-pair" && left.hasAmountSource &&
     !left.outerPending && !left.trailingAlternative && state.members === (left.memberCount ?? 2);
@@ -25192,6 +25215,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     }
     return receipt;
   }
+  if (left.stage === "terminal-directive-observation" && !state.pending && state.members === 1 &&
+      !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
+      (right.stage === "postposed-limit" || right.stage === "marked-directive-observation"))
+    return terminalDirectiveBound(left.featureBound + right.featureBound);
   if (left.stage === "terminal-directive-observation" && right.stage === "scalar-source" &&
       right.source.directiveCoordination === "marked-ancillary" && !state.pending)
     // The original extension preserves the existing member and adds a
@@ -25947,7 +25974,9 @@ export function utteranceCurrentQuery(
                 !state.pending && end === context.limit && query.receiving.bound && query.receiving.directiveClosed && query.receiving.doseRange)))
           return { ...state, featureBound: query.source.features };
         if (state.members === 1 && !state.pending &&
-            query.stage === "scalar-source" && scalarAmountRead(query))
+            query.stage === "scalar-source" &&
+            (scalarAmountRead(query) || query.receiving?.kind === "scalar-administration" &&
+              query.receiving.bound && query.receiving.directiveClosed && !!query.receiving.doseRange))
           return { ...state, featureBound: 2 * (end - start +
             context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart) };
         if (!state.pending && (query.stage === "unmeasured-time" && state.members === 1 ||
