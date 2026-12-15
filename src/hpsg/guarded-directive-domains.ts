@@ -1,5 +1,5 @@
 import { evidenceAt } from "./evidence-history";
-import { bareConditionOperand, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
+import { bareConditionOperand, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
 import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenceConstraintFromAtom,
   procedureSequenceMarkerConstraint, composeProcedureSequenceConstraint,
@@ -2844,6 +2844,12 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
       if (leftScalar && rightScalar) {
+        if (leftScalar.kind === "scalar-unification" && !leftScalar.members &&
+            (leftScalar.type === "dose-sign" && rightScalar.kind === "scalar-unification" &&
+              rightScalar.type === "connector-sign" && registeredGuardOwnsScalarLink(context, start, end) ||
+             leftScalar.type === "connector-sign" && rightScalar.kind === "guarded-scalar" &&
+              rightScalar.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, _split)))
+          return;
         if (leftScalar.kind === "scalar-unification" && !leftScalar.members &&
             !(leftScalar.traits & SIGN_TRAIT_BITS["administration-head"]) &&
             rightScalar.kind === "scalar-unification" && rightScalar.scopeOwner &&

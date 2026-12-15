@@ -2859,6 +2859,21 @@ export function scalarCrossesMeasuredGuard(context: HpsgClauseContext, start: nu
   return false;
 }
 
+/** An unheaded scalar and its following marker cannot form an
+ * independent choice inside one complete, registered Boolean guard. */
+export function registeredGuardOwnsScalarLink(context: HpsgClauseContext, start: number, end: number): boolean {
+  const head = precedingMeasurementHead(context, start);
+  if (head < 0) return false;
+  const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
+  for (const sign of intrinsicConditionCandidatesAt(context, head)) {
+    const guard = sign.synsem.valence.instructionCondition;
+    if (!guard?.clinicalGuard || guard.sourceStart >= first || last >= guard.sourceEnd) continue;
+    const condition = guard.clinicalCondition;
+    if (condition?.kind === "all" || condition?.kind === "any") return true;
+  }
+  return false;
+}
+
 /** An opaque consequent can select a closed predicate without exporting a
  * medication guard or inventing a typed action inside that consequent. */
 export function hasFrontedInstructionCondition(

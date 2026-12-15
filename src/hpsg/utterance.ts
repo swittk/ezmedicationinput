@@ -26,7 +26,7 @@ import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { directPurposeAt, prnAt } from "./rules/prn-rules";
-import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, SIGN_TRAIT_BITS } from "./constructions";
+import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
@@ -22253,11 +22253,12 @@ function boundTimeJoin(antecedent: ScalarReceivingRead | undefined, successor: S
   return { stage: "bound-time-choice", dose: antecedent.doseRange, firstTime: antecedent.clockRange,
     events: successor.timeFrontier.eventChoice, link: connector.sourceRange };
 }
-/** The open measured phase owns one dose. Its trailing adjuncts fill
- * original local slots; the link itself still awaits the preceding phase. */
+/** The open scalar phase owns local timing, with an actual Dose or
+ * an outstanding administration reference. Its link awaits the
+ * preceding phase; this observation never fills that reference. */
 interface OpenMeasuredPhase {
   readonly stage: "open-measured-phase";
-  readonly dose: TextRange;
+  readonly dose?: TextRange;
   readonly link: TextRange;
   readonly occupied: number;
 }
@@ -22265,14 +22266,19 @@ interface OpenMeasuredPhaseQuery extends HpsgActiveConstraint, OpenMeasuredPhase
 
 function openMeasuredPhaseQuery(body: OpenMeasuredPhase): OpenMeasuredPhaseQuery {
   return { ...body, key: "open-measured-phase:" + [
-    body.link.start, body.link.end, body.dose.start, body.dose.end, body.occupied
+    body.link.start, body.link.end, body.dose?.start, body.dose?.end, body.occupied
   ].join(":") };
 }
 
 function openMeasuredPhase(pending: HpsgUtterance["pending"], members: number,
   dose: ScalarReceivingRead | undefined): OpenMeasuredPhase | undefined {
-  if (!pending || members !== 1 || pending.kind !== "sequence" || pending.condition || pending.implicit ||
-      dose?.kind !== "scalar-administration" || !dose.bound || dose.guarded || !dose.doseRange ||
+  if (!pending || members !== 1 || pending.kind !== "sequence" || pending.condition || pending.implicit || !dose)
+    return;
+  if (dose.kind === "scalar-modifier" && !dose.coordinationMarker &&
+      dose.dimensions & (ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) &&
+      observesPendingScalarTiming(dose))
+    return { stage: "open-measured-phase", link: pending.sourceRange, occupied: dose.dimensions };
+  if (dose.kind !== "scalar-administration" || !dose.bound || dose.guarded || !dose.doseRange ||
       pending.sourceRange.end > dose.doseRange.start) return;
   return { stage: "open-measured-phase", dose: dose.doseRange, link: pending.sourceRange, occupied: dose.dimensions };
 }
@@ -23797,6 +23803,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource &&
        (right.marker.stage !== "conjunction-marker" || left.source.calendarHold === "closed")))
     return terminalDirectiveBound(left.source.features + 2 * width + 4);
+  if (!state.pending && state.members > 1 && right.stage === "open-measured-phase" && !right.dose) {
+    const owner = scalarAmountRead(left);
+    const selected = owner?.doseRange && owner.doseRange.end <= right.link.start ||
+      (left.stage === "scalar-members" || left.stage === "closed-directive-pair") && left.hasAmountSource;
+    if (selected)
+      // Original sequencing inherited the measured Amount. Keep the
+      // existing members and source links; do not copy that Dose here.
+      return ("key" in left ? scalarMembersQuery(true, true, undefined, true) :
+        { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true }) as P;
+  }
   if (!state.pending && left.stage === "scalar-source" && right.stage === "open-measured-phase") {
     const read = left.receiving;
     if (state.members === 2 && read?.kind === "scalar-administration" && read.bound &&
@@ -24464,7 +24480,9 @@ export function utteranceCurrentQuery(
           return pendingTimeQuery(right, left, split);
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
-        if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split)) return undefined;
+        if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
+            left.stage === "alternative-marker" && right.stage === "scalar-source" &&
+            right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
@@ -24615,7 +24633,9 @@ export function utteranceCurrentQuery(
           return { stage: "pending-time", body: right, marker: left, memberStart: split };
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
-        if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split)) return undefined;
+        if (innerOtherwiseCannotBindSequence(left, right) || absorbedMeasurementTail(context, left, right, start, split) ||
+            left.stage === "alternative-marker" && right.stage === "scalar-source" &&
+            right.source.measuredClinicalScope && registeredGuardOwnsScalarLink(context, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && right.stage === "scalar-source" && isConstructedUtterance(active) &&
