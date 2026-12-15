@@ -50,6 +50,21 @@ it("keeps the selected native analysis when the additional vocabulary is unrelat
   }
 });
 
+it("retains each independently guarded local Activity across an extended conjunction", () => {
+  const sites = ["hands", "face", "neck", "hands", "face", "neck", "hands", "face"];
+  const conditions = sites.map((_, i) => i % 2 ? "red" : "irritated");
+  const source = sites.map((site, i) => "if " + conditions[i] + ", wash " + site + " after use").join(" and ");
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText || "").toBe("");
+  const graph = parsed.meta.canonical.clauses[0].instructionGraph;
+  expect(graph?.actions.map(action => action.args.find(argument => argument.role === AdviceArgumentRole.Site)?.text))
+    .toEqual(sites);
+  expect(graph?.actions.map(action => action.args.find(argument => argument.role === AdviceArgumentRole.Activity)?.text))
+    .toEqual(sites.map(() => "use"));
+  expect(graph?.relations?.filter(link => link.kind === "if").map(link => [link.toActionIndex, link.condition?.text]))
+    .toEqual(conditions.map((condition, index) => [index, condition]));
+});
+
 it("keeps qualified warm water on a twice-daily tablet with a registered qualifier", () => {
   const original = getInstructionActionLocaleAdapter("en");
   const qualifier = {
