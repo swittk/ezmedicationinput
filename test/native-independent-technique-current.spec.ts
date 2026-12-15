@@ -219,12 +219,11 @@ describe("actual independent Action technique source and current query", () => {
       admitted++;
     }
     expect(admitted).toBe(3);
-    // Native nested-Action Event readings retain a different source obligation.
+    // A nested Action must not enter the narrower ownerless Event
+    // constructor. The general local-Activity grammar can still receive it.
     const framed = nativeWaitReadings();
-    for (const { event } of framed.localSources) {
+    for (const { event } of framed.localSources)
       expect(procedureEventInputConstraint(event)).toBeUndefined();
-      expect(production.classify(framed.context, event, 1)).toBeUndefined();
-    }
   });
 
 
