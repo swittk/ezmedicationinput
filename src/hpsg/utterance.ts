@@ -21666,6 +21666,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   const { head, valence, cont } = sign.synsem;
   const method = head.method, action = valence.instructionActions?.[0];
   const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context, true);
+  const course = selectedScalarCourseRange(sign.synsem);
   if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead) ||
       method.requiresPreparation || method.doseReference || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
@@ -21675,7 +21676,8 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
         selectedActionOrigin(valence.site.actionOwner) !== selectedActionOrigin(action)) ||
       valence.prn || cont.coordinationMarker ||
       !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "unresolvedClock",
-        "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass"])) return;
+        "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
+        ...(course ? ["duration", "durationMax", "durationUnit"] as const : [])])) return;
   const dimensions = scalarModifierDimensions(sign);
   let requiredSite: TextRange | undefined, requiredTime: TextRange | undefined;
   if (!closure.closed) {
@@ -21691,7 +21693,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
     if (!requiredSite && !requiredTime) return;
   }
   if (head.schedule && dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time |
-      ScalarModifierDimension.UnresolvedClock)) return;
+      ScalarModifierDimension.UnresolvedClock | (course ? ScalarModifierDimension.Course : 0))) return;
   const relation = utteranceDaughterRelation(context), timing = valence.temporal;
   const l = relation.left(sign), r = relation.right(sign);
   const actual = restrictedUtteranceProduction.classify(context, sign, 0) as UtteranceConstraint;
@@ -21703,6 +21705,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
+    boundCourse: course,
     ownedEventRange: selectedScalarEventRange(sign.synsem) }, sign.span.start, sign.span.end);
 }
 
