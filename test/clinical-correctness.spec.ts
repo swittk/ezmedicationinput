@@ -8784,8 +8784,15 @@ describe("registered coordinated anatomical qualifier ownership", () => {
 
   it("keeps a genuinely commanded Dry action separate from the medication site", () => {
     const parsed = parseBatch("Apply 1 g to skin BID; dry hands");
-    const graph = parsed.meta.canonical.course!.stages[0].administrations[0].syntax?.instructionGraph;
-    expect(graph?.actions.some(action => action.predicate.lemma === "dry")).toBe(true);
+    const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    const doses = members.filter(member => member.amounts?.length);
+    expect(doses).toHaveLength(1);
+    expect(doses[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
+    expect(doses[0].target?.text).toBe("skin");
+    const dry = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+      .filter(action => action.predicate.lemma === "dry");
+    expect(dry).toHaveLength(1);
+    expect(dry[0].args).toEqual([expect.objectContaining({ role: "site", text: "hands" })]);
   });
 });
 

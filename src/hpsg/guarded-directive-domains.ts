@@ -2305,6 +2305,7 @@ type ProcedureActionInput = ProcedureActionConstraint & { readonly sequence?: Pr
 
 export interface PredicateBoundaryConstraint extends HpsgActiveConstraint {
   readonly kind: "predicate-boundary";
+  readonly sequence?: ProcedureSequenceMarkerConstraint;
   readonly traits: number;
   readonly sourceWidth: number;
   readonly owned: number;
@@ -2321,8 +2322,9 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
-  const key = ["predicate-boundary", traits, sourceWidth, owned].join("|");
-  return { kind: "predicate-boundary", key, countFreeKey: key, traits, sourceWidth, owned, members: 0, features: 0 };
+  const sequence = procedureSequenceMarkerConstraint(sign);
+  const key = ["predicate-boundary", traits, sourceWidth, owned, sequence?.key].join("|");
+  return { kind: "predicate-boundary", key, countFreeKey: key, traits, sourceWidth, owned, members: 0, features: 0, sequence };
 }
 
 function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
@@ -2355,7 +2357,7 @@ function scalarInput(active: IndependentActionInput): ScalarScopeConstraint | un
 
 function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputConstraint | undefined {
   if (active.kind === "procedure-sequence" || active.kind === "procedure-sequence-marker") return active;
-  if (active.kind === "procedure-action" || active.kind === "implicit-then-marker") return active.sequence;
+  if (active.kind === "procedure-action" || active.kind === "implicit-then-marker" || active.kind === "predicate-boundary") return active.sequence;
   if (active.kind === "scalar-unification") return active.procedureSequence;
   if (active.kind === "procedure-atom") return procedureSequenceConstraintFromAtom(active);
 }
@@ -2823,7 +2825,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "procedure-atom") return sparse;
       if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
-      if (state.kind === "predicate-boundary") return { left: HoldBoundary, right: PredicateBoundaryRole };
+      if (state.kind === "predicate-boundary") return { left: HoldBoundary | sparse.left, right: PredicateBoundaryRole | sparse.right };
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
@@ -2917,7 +2919,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (leftSequence && rightSequence) {
         const sequence = composeProcedureSequenceConstraint(context, leftSequence, rightSequence, packed);
         if (sequence) return sequence;
-        if (a.kind !== "implicit-then-marker") return;
+        if (a.kind !== "implicit-then-marker" && a.kind !== "predicate-boundary" && b.kind !== "predicate-boundary") return;
       }
       if (a.kind === "prepared-transfer" &&
           (a.stage === "preparation" && b.kind === "conjunction-marker" ||

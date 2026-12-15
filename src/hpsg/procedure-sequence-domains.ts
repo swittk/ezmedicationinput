@@ -2685,11 +2685,16 @@ function onlySparseProcedureFields(value: object, fields: readonly string[]): bo
  * this predicate reads its typed relation and exact authored support only. */
 export function procedureSequenceMarkerConstraint(sign: HpsgSign): ProcedureSequenceMarkerConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
-  const markers = cont.instructionRelationMarkers;
+  const markers = cont.instructionRelationMarkers, conjunction = cont.coordinationMarker;
+  if (conjunction && (!conjunction.implicit || conjunction.coordination !== "conjunction" ||
+      !onlySparseProcedureFields(conjunction, ["coordination", "sourceRange", "implicit"]) ||
+      markers?.length !== 1 || !markers[0].implicit ||
+      markers[0].sourceRange.start !== conjunction.sourceRange?.start ||
+      markers[0].sourceRange.end !== conjunction.sourceRange?.end)) return;
   if (sign.type !== "connector-sign" || sign.construction || sign.fs.type !== sign.type ||
       !sign.fs.features.SYNSEM || !sign.tokens.length ||
       !onlySparseProcedureFields(head, []) || !onlySparseProcedureFields(valence, []) ||
-      !onlySparseProcedureFields(cont, ["instructionRelationMarkers"]) ||
+      !onlySparseProcedureFields(cont, ["instructionRelationMarkers", "coordinationMarker"]) ||
       nonlocal && !onlySparseProcedureFields(nonlocal, []) ||
       markers?.length !== 1 || markers[0].implicit && markers[0].kind !== AdviceRelation.Then ||
       markers[0].kind !== AdviceRelation.Before && markers[0].kind !== AdviceRelation.After && markers[0].kind !== AdviceRelation.Then ||
@@ -2755,8 +2760,8 @@ export function composeProcedureSequenceConstraint(context: HpsgClauseContext,
       left.last.originEnd > marker.sourceStart || marker.sourceEnd > right.first.originStart ||
       left.sourceEnd > right.sourceStart) return;
   const siteMembers = left.siteMembers || right.siteMembers;
-  if (marker.implicit && (!siteMembers || left.method.kind !== "absent-method" || right.method.kind !== "absent-method" ||
-      left.events || right.events)) return;
+  if (marker.implicit && (left.method.kind !== "absent-method" || right.method.kind !== "absent-method" ||
+      left.events || right.events || !siteMembers && (left.preparationOnly || right.preparationOnly))) return;
   const anySite = left.ownerClosedSite || right.ownerClosedSite;
   const separateSites = left.ownerClosedSite && right.ownerClosedSite;
   if (anySite && (left.method.kind !== "absent-method" || right.method.kind !== "absent-method" ||

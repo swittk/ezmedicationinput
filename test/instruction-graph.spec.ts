@@ -18722,3 +18722,36 @@ describe("owned postposed procedure", () => {
     }
   });
 });
+
+describe("measured phases surrounding complete procedures", () => {
+  it.each([
+    ["do not wait 5 minutes", [["wait", AdvicePolarity.Negate, "do not wait 5 minutes"]]],
+    ["wait 5 minutes, close eyes for 1 minute", [
+      ["wait", undefined, "wait 5 minutes"], ["close", undefined, "close eyes for 1 minute"]
+    ]]
+  ] as const)("keeps every authored dose, site, action and warning around %s", (between, ordered) => {
+    const source = `Put 1 drop in right eye at 08:00, ${between}, then put 1 drop in left eye; do not touch the tip to either eye`;
+    const parsed = parsePublicSig(source, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const doses = members.filter(member => member.amounts?.length);
+      expect(doses.map(member => [member.amounts![0].quantity?.value, member.target?.text,
+        member.schedule?.recurrence?.clocks])).toEqual([
+          [1, "right eye", ["08:00:00"]], [1, "left eye", undefined]
+        ]);
+      expect(members.every(member => member.delayMinutes === undefined)).toBe(true);
+      const found = new Map<number, [string, AdvicePolarity | undefined, string | undefined]>();
+      let retainedWarning = false;
+      for (const member of members) for (const action of member.syntax?.instructionGraph?.actions ?? []) {
+        if (action.predicate.lemma === "touch" && action.polarity === AdvicePolarity.Negate &&
+            action.sourceText === "do not touch the tip to either eye") retainedWarning = true;
+        if (action.predicate.lemma === "wait" || action.predicate.lemma === "close")
+          found.set(action.span.start, [action.predicate.lemma, action.polarity, action.sourceText]);
+      }
+      expect([...found.entries()].sort(([a], [b]) => a - b).map(entry => entry[1])).toEqual(ordered);
+      expect(retainedWarning).toBe(true);
+    }
+  });
+});

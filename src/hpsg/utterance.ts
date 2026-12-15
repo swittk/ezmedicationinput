@@ -15584,7 +15584,7 @@ function join(
   const procedureSign = memberSigns.get(successor);
   const medication = predecessor.synsem.head.dose;
   const procedureInPhase = connective.kind === "sequence" && !condition && medication && medication.attachmentClass !== "procedure" &&
-    procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation);
+    procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
   const eventEllipsis = !procedureInPhase && !independentLimit && !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
@@ -15663,12 +15663,39 @@ function join(
     nextPeriod.sourceRange.start === successor.sourceRange.start;
   // An explicit edge orders a selected procedural member, but
   // only another medication or temporal domain starts a new phase.
-  if (procedureInPhase && successor.synsem.valence.site?.attachmentClass === "procedure") {
-    const synsem = successor.synsem;
-    // The Site remains on the procedure's own undosed member, not on
-    // the medication it follows. No new medication owner is assigned.
-    successor = changedMember(successor, { ...synsem,
-      valence: { ...synsem.valence, site: { ...synsem.valence.site, attachmentClass: undefined } } });
+  if (procedureInPhase && procedureSign && b.members.length === 1 && !b.adjuncts?.length &&
+      predecessor === a.members[a.members.length - 1] && !predecessor.choice && !successor.choice &&
+      !successor.synsem.valence.instructionActions?.some(action =>
+        action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time))) {
+    const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
+    if (previous && amount && amount.end <= predecessor.sourceRange.start &&
+        predecessor.synsem.head.schedule && hasScheduleKeys(predecessor.synsem.head.schedule, CADENCE)) {
+      const head = memberWithSynsem(previous, predecessor.synsem);
+      const attached = composeSharedAdjunct(head, procedureSign, context);
+      const incoming = a.links[a.links.length - 1];
+      const donor = incoming?.to === a.members.length - 1 && a.members[incoming.from];
+      const owner = donor && donor.sourceRange.start <= amount.start && amount.end <= donor.sourceRange.end &&
+        donor.synsem.head.dose === medication && donor.synsem.head.method === predecessor.synsem.head.method
+        ? donor.synsem : predecessor.synsem;
+      if (attached && closed(attached, false, owner) &&
+          attached.synsem.head.dose === medication && attached.synsem.head.schedule === predecessor.synsem.head.schedule) {
+        const members = a.members.slice();
+        members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
+        return { ...a, members };
+      }
+    }
+  }
+  if (procedureInPhase) {
+    const synsem = successor.synsem, site = synsem.valence.site;
+    const markers = synsem.cont.instructionRelationMarkers;
+    const consumed = selectedRelation && markers?.length === 1 && markers[0] === selectedRelation;
+    // The same original relation is now owned by this Utterance link.
+    // The procedure retains its separate Site, not the medication's Site.
+    if (consumed || site?.attachmentClass === "procedure")
+      successor = changedMember(successor, { ...synsem,
+        valence: site?.attachmentClass === "procedure"
+          ? { ...synsem.valence, site: { ...site, attachmentClass: undefined } } : synsem.valence,
+        cont: consumed ? { ...synsem.cont, instructionRelationMarkers: undefined } : synsem.cont });
   }
   const separate = periodBoundary || !!intervalRepeat || pauseBoundary ||
     sequential && !procedureInPhase && !clockSequenceWithinPhase(predecessor, successor) ||
@@ -18752,22 +18779,39 @@ function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, 
 /** An explicit sequence can receive a completed undosed procedural
  * body, including locally coordinated Actions, as its own member. */
 function sequencedProcedureOperand(sign: HpsgSign,
-  selectedRelation?: HpsgInstructionRelationMarker): boolean {
+  selectedRelation?: HpsgInstructionRelationMarker, options?: ParseOptions): boolean {
   const s = sign.synsem, actions = s.valence.instructionActions, site = s.valence.site;
   if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
       s.cont.utterance || s.cont.condition || s.cont.guard || s.cont.clinicalAdjunct ||
       s.valence.prn || s.valence.instructionCondition || s.valence.instructionReferences?.length ||
-      !actions?.length || !site?.actionOwner || !site.range || !closed(sign, false, undefined, selectedRelation)) return false;
+      !actions?.length || !closed(sign, false, undefined, selectedRelation)) return false;
   if (actions.some(a => a.force !== AdviceForce.Sequence || a.polarity || a.modality ||
       a.args.some(arg => arg.role === AdviceArgumentRole.Amount))) return false;
-  const owner = selectedActionOrigin(site.actionOwner);
-  return actions.some(a => selectedActionOrigin(a) === owner) && selectedDirectiveClosure(sign).closed;
+  if (!selectedDirectiveClosure(sign).closed) return false;
+  if (!site) return selectedRelation !== undefined &&
+    (!!durationProcedure(s) || actions.every(frame => {
+      const expected = frameActionDefinition(frame, options);
+      if (!expected?.procedural || expected.primaryAdministrationHead || s.head.method) return false;
+      return frame.args.every(arg => arg.span && frame.span.start <= arg.span.start &&
+        arg.span.end <= frame.span.end && arg.span.start < arg.span.end &&
+        (arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Container ||
+          arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance ||
+          arg.role === AdviceArgumentRole.Duration && !!arg.quantity));
+    }));
+  const owner = site.actionOwner && selectedActionOrigin(site.actionOwner);
+  return !!owner && !!site.range && actions.some(a => selectedActionOrigin(a) === owner);
 }
 
-function selectedLeadingProcedureLink(sign: HpsgSign) {
+function measuredProcedurePredecessor(sign: HpsgSign): boolean {
+  const { head, cont } = sign.synsem;
+  return !cont.utterance && head.method?.headClass === "administration" &&
+    !!head.dose?.actionBinding && !head.dose.actionBinding.preparation && administration(sign);
+}
+
+function selectedLeadingProcedureLink(sign: HpsgSign, options?: ParseOptions) {
   const links = sign.synsem.cont.instructionRelationMarkers;
   const link = links?.length === 1 ? links[0] : undefined;
-  if (link?.kind === AdviceRelation.Then && sequencedProcedureOperand(sign, link) &&
+  if (link?.kind === AdviceRelation.Then && sequencedProcedureOperand(sign, link, options) &&
       link.sourceRange.end <= sign.synsem.valence.instructionActions![0].span.start) return link;
 }
 
@@ -19154,7 +19198,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
       if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
       let roles = acceptedUtteranceLinks(sign, false) | recipient | delimiter |
-        (selectedLeadingProcedureLink(sign) ? UtteranceRole.Pending : 0);
+        (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
       if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
         roles |= UtteranceRole.Juxtaposition;
       if (context.clinicalCache.explicitConjunction && proceduralOperand(sign)) roles |= UtteranceRole.Juxtaposition;
@@ -19219,7 +19263,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
-  readonly postposedProcedureSite?: true;
+  readonly postposedClosedProcedure?: true;
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
   conditionedCalendar?: true;
@@ -20696,14 +20740,14 @@ function projectIndependentActions(input: HpsgActiveConstraint, start: number): 
     const acceptsMarker = !open ? (program.singleDuration ? 2 : 0) | (program.ownerClosedSite ? 4 : 0) : 0;
     const frontedPendingRight = preparation ? UtteranceRole.BeforeIndependent : 0;
     const terminalBody = !open && program.type === "procedure-sequence-phrase";
-    const postposedProcedureSite = program.ownerClosedSite && program.members === 1 &&
+    const postposedClosedProcedure = !program.preparationOnly &&
       program.markerSide === "leading" && program.marker?.relation === AdviceRelation.Then ? true : undefined;
 
     return { key: "foreign-procedure-sequence:" + program.key, members: 1, rankMode: 12,
       actionCount: program.members, ownCore: program.owned, ownFull: program.owned,
       featureBound: program.features, hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody, adjunct: true,
-        terminal: false, acceptsMarker, frontedPendingRight, postposedProcedureSite },
+        terminal: false, acceptsMarker, frontedPendingRight, postposedClosedProcedure },
       nativeRoles: { left: UtteranceRole.BeforePhrase | frontedPendingRight |
         (terminalBody ? UtteranceRole.Terminal : 0),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | acceptsMarker } };
@@ -22441,6 +22485,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
   readonly hasAmountSource?: true;
   readonly literalObjectMembers?: true;
+  readonly orderedProcedureEnd?: number;
   readonly alternativeTail?: TextRange;
   readonly directiveAntecedent?: true;
   readonly trailingAlternative?: ConditionalLinkObservation;
@@ -22465,6 +22510,7 @@ interface OpenDirectivePrefix {
 
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "terminal-directive-observation";
+  readonly selectedAdministration?: ScalarAdministrationReceivingRead;
   readonly measuredGroup?: true;
   readonly scopedTail?: true;
   readonly outerPending?: HpsgUtterance["pending"];
@@ -23713,19 +23759,34 @@ function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstrain
     return value.source.features;
 }
 
+function localTerminalReceipt(source: UtteranceCurrent | UtteranceCurrentConstraint): source is TerminalDirectiveObservation {
+  return source.stage === "terminal-directive-observation" &&
+    !source.selectedAdministration && !source.outerPending && !source.leadingGuard && !source.prefix &&
+    !source.directiveAlternative && !source.followUp && !source.signedTarget &&
+    !source.precedingAmount && !source.precedingTiming && !source.precedingTime &&
+    !source.signedMemberMarker && !source.trailingAlternative;
+}
+
 function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
   context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: P, right: P, start: number, split: number, end: number
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
-  if (state.members === 2 && !state.pending && left.stage === "scalar-source" &&
-      left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
-      left.receiving.directiveClosed && left.receiving.doseRange &&
-      right.stage === "procedure-program-observation" && right.source.ownerClosedSite && right.source.members === 1 &&
-      right.source.markerSide === "leading" && right.source.marker?.relation === AdviceRelation.Then &&
-      left.receiving.doseRange.end <= right.source.marker.sourceStart)
-    return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
+  if (!state.pending && right.stage === "procedure-program-observation" && !right.source.preparationOnly &&
+      right.source.markerSide === "leading" && right.source.marker?.relation === AdviceRelation.Then) {
+    const upper = right.source.marker.sourceStart;
+    const from = left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.bound && left.receiving.directiveClosed && left.receiving.doseRange &&
+      left.receiving.doseRange.end <= upper && state.members === 2 ||
+      left.stage === "closed-directive-pair" && left.orderedProcedureEnd !== undefined &&
+      left.orderedProcedureEnd <= upper && !left.outerPending &&
+      (state.members === (left.memberCount ?? 2) || state.members === (left.memberCount ?? 2) + 1);
+    if (from)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        orderedProcedureEnd: right.source.sourceEnd,
+        key: "closed-directive-pair:amount-procedure:" + state.members + ":" + right.source.sourceEnd };
+  }
   // A bound administration followed by a local directive still owns
   // its calendar. The following guard can close on the directive first.
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
@@ -23911,6 +23972,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.receiving.bound && left.receiving.directiveClosed && left.receiving.doseRange &&
       right.stage === "implicit-delimiter" && end === context.limit)
     return left;
+  if (state.members === 1 && state.pending?.kind === "sequence" && !state.pending.condition) {
+    if (left.stage === "open-measured-phase" && left.dose &&
+        equalStructuredValues(state.pending.sourceRange, left.link) && localTerminalReceipt(right))
+      return left;
+    if (left.stage === "sequence-marker" && equalStructuredValues(state.pending, left.pending) &&
+        right.stage === "terminal-directive-observation" && right.selectedAdministration) {
+      const measured = openMeasuredPhase(state.pending, state.members, right.selectedAdministration);
+      if (measured) return ("key" in left ? openMeasuredPhaseQuery(measured) : measured) as P;
+    }
+  }
   if (state.members === 1 && left.stage === "open-measured-phase" && right.stage === "implicit-delimiter" &&
       end === context.limit && state.pending?.kind === "sequence" &&
       state.pending.sourceRange.start === left.link.start && state.pending.sourceRange.end === left.link.end)
@@ -23943,6 +24014,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return ("key" in left ? scalarMembersQuery(true, true, undefined, true) :
         { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true }) as P;
   }
+  if (!state.pending && right.stage === "open-measured-phase" && right.dose &&
+      left.stage === "closed-directive-pair" && left.hasAmountSource &&
+      left.orderedProcedureEnd !== undefined && left.orderedProcedureEnd <= right.link.start &&
+      right.link.end <= right.dose.start &&
+      !left.outerPending && state.members === (left.memberCount ?? 2) + 1)
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+      key: "closed-directive-pair:amount:" + state.members };
   if (!state.pending && state.members === 2 && right.stage === "open-measured-phase") {
     const read = left.stage === "scalar-source" ? left.receiving : undefined;
     const measured = read?.kind === "scalar-administration" && read.bound &&
@@ -23957,6 +24035,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (measured || terminal)
       return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
   }
+  if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
+      !left.outerPending && !left.trailingAlternative && !left.alternativeTail &&
+      state.members === (left.memberCount ?? 2) && localTerminalReceipt(right))
+    // Its actual directive relevance is checked by the original extension.
+    // That adjunct adds no independently scheduled member or incoming link.
+    return left;
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
   if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
@@ -24266,8 +24350,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && right.stage === "terminal-directive-observation" &&
       left.stage === "scalar-source" && left.source.pendingEnd === undefined &&
       left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
-      left.receiving.directiveClosed && !left.receiving.requiredSite)
-    return terminalDirectiveBound(left.source.features + right.featureBound + 4);
+      left.receiving.directiveClosed && !left.receiving.requiredSite) {
+    const bound = terminalDirectiveBound(left.source.features + right.featureBound + 4);
+    if (localTerminalReceipt(right) && left.receiving.doseRange)
+      return { ...bound, selectedAdministration: left.receiving,
+        key: bound.key + ":administration:" + left.receiving.key };
+    return bound;
+  }
   if (left.stage === "conditional-link" && (!state.pending || equalStructuredValues(state.pending, left.pending))) {
     if (right.stage === "scalar-source" && right.localAlternateDirective)
       return terminalDirectiveBound(right.source.features, left, undefined, "local");
@@ -25196,7 +25285,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
-    if (leftAdministration && !left.pending && bc?.postposedProcedureSite)
+    if (ac?.administration && !left.pending && bc?.postposedClosedProcedure)
       return make(undefined, undefined, left.members + right.members);
     const adjunctInput = (leftComposed || ac?.administration && bc?.conditionedCalendar) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
@@ -25415,7 +25504,8 @@ export function utterancePhraseRule(
     { left: sign => Boolean(sign.synsem.cont.utterance) },
     { right: sign => Boolean(sign.synsem.cont.utterance) },
     { left: administrationDaughter, right: administrationDaughter },
-    { left: administrationDaughter, right: sign => !!selectedLeadingProcedureLink(sign) },
+    { left: measuredProcedurePredecessor, right: sign => (sign.type === "head-marker-phrase" || sign.type === "procedure-sequence-phrase") &&
+      !!sign.synsem.valence.instructionActions?.length },
     { left: sign => Boolean(preparationDayChoice(sign.synsem)), right: markedConsumer },
     { left: sign => Boolean(clockPositionChoice(sign.synsem)), right: sign => clockRecipient(sign.synsem) },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
@@ -25581,7 +25671,7 @@ export function utterancePhraseRule(
     }
     // The locally closed procedure carries an outstanding outer Then.
     // This original utterance operation supplies that link's predecessor.
-    const authored = administration(left) ? selectedLeadingProcedureLink(right) : undefined;
+    const authored = measuredProcedurePredecessor(left) ? selectedLeadingProcedureLink(right, context.options) : undefined;
     if (authored) {
       const value = join(left, right, { kind: "sequence", implicit: authored.implicit, sourceRange: authored.sourceRange }, context, authored);
       const selected = value && composeUtteranceDaughters(value, context,
