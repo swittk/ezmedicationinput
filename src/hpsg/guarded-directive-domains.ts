@@ -1244,7 +1244,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
-  readonly calendarHold?: "open" | "closed" | "targeted" | "marked" | "selected" | "attached";
+  readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
   readonly measuredProhibition?: "bare" | "time" | "need" | "both";
   readonly relativeTime?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
@@ -1806,7 +1806,7 @@ function composeScalarConstraintFields(
     return procedureSiteScalar(scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
   }
-  if (left.calendarHold === "open" || left.calendarHold === "marked") {
+  if (left.calendarHold === "open" || left.calendarHold === "targeted" || left.calendarHold === "marked") {
     if (left.pendingEnd !== sourceEnd || right.members || !right.schedule || right.route || right.prn ||
         right.cycle || right.type !== "head-marker-phrase" && right.type !== "schedule-sign" && right.type !== "clause-sign") return;
     const schema = selectSchema(left.traits, right.traits, undefined, undefined, false);
@@ -1814,6 +1814,7 @@ function composeScalarConstraintFields(
     const held = scalarConstraint(schema.motherType, (left.traits & ~SIGN_TRAIT_BITS.marked) | SIGN_TRAIT_BITS.procedure | SIGN_TRAIT_BITS.adjunct | SIGN_TRAIT_BITS["clinical-adjunct"],
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
+    if (left.calendarHold === "targeted") return calendarState(held, "dated");
     if (left.calendarHold === "marked") return calendarState(held, "selected");
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
@@ -2623,7 +2624,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "scope-predicate")
         return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
-        if (state.calendarHold === "targeted") return { left: 0, right: HoldBoundary };
+        if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
+        if (state.calendarHold === "dated") return { left: scalar, right: 0 };
+        if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
         if (state.calendarHold === "marked") return { left: SignedTimeScopeRole, right: 0 };
         if (state.calendarHold === "selected") return { left: 0, right: HoldRecipient };
         if (state.calendarHold === "attached") return { left: 0, right: 0 };
@@ -2721,6 +2724,18 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
         const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.executable)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
+      }
+      // The unmarked calendar is an argument of a following clinical predicate.
+      // Without that daughter it cannot license a standalone hold.
+      if (a.kind === "scalar-unification" && a.calendarHold === "targeted" &&
+          !context.clinicalCache.conditionLookahead?.get(end)?.some(sign =>
+            sign.synsem.valence.instructionCondition?.clinicalCondition)) return;
+      if (a.kind === "scalar-unification" && a.calendarHold === "dated" && b.kind === "scope-predicate") {
+        if (!b.clinical || b.marked) return;
+        const guarded = composeScopePredicateConstraint(a, b);
+        if (!guarded) return;
+        const key = guarded.key + "|calendar:conditioned";
+        return { ...guarded, calendarHold: "conditioned", key, countFreeKey: key } as GuardedScalarConstraint;
       }
       if (a.kind === "predicate-boundary" && b.kind === "scalar-unification" && b.calendarHold === "targeted") {
         const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);

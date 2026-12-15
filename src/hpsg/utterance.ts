@@ -21924,6 +21924,20 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
 
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined, start: number): UtteranceConstraint | null {
+  if (source.calendarHold === "dated" || source.calendarHold === "conditioned") {
+    const open = source.calendarHold === "dated";
+    const slots = UtteranceRole.BeforeIndependent |
+      (open ? UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeCalendar : 0);
+    return { key: "foreign-hold:" + source.key, members: 1, rankMode: 12,
+      actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
+        adjunct: true, terminal: false, acceptsMarker: open ? 2 : 0, localAlternateDirective: open || undefined,
+        frontedPendingRight: slots },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | slots | UtteranceRole.Terminal |
+          (open ? UtteranceRole.Pending | UtteranceRole.Warning : UtteranceRole.BeforeConjunction),
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following | (open ? 2 : 0) } };
+  }
   if (source.calendarHold === "marked" || source.calendarHold === "selected") {
     const selected = source.calendarHold === "selected";
     return { key: "foreign-calendar-target:" + source.key, members: 1, rankMode: 12,
@@ -22269,7 +22283,9 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   const target = selected?.conditionTarget;
   const positioned = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
     (target.when?.length || target.timeOfDay?.length) ? true : undefined;
-  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned);
+  const calendarPair = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
+    target.quantifier === "both" && target.excludedWeekdays?.length ? true : undefined;
+  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned || calendarPair);
 }
 
 function markedDirectiveBound(featureBound: number, selectedPosition?: true, signedTarget?: true): MarkedDirectiveObservation {
@@ -22901,6 +22917,9 @@ function scalarMemberTransport(state: UtteranceConstraint,
   "join" | "retain" | "retain-right" | "incompatible" | undefined {
   const closed = !state.pending && state.members > 1;
   const one = !state.pending && state.members === 1;
+  if (closed && state.members === 2 && left.stage === "scalar-members" && left.hasAmountSource &&
+      (right.stage === "scope-predicate" && !right.source.marked ||
+       right.stage === "terminal-directive-observation" && right.directiveAlternative === "local")) return "retain";
   if (closed && state.members === 2 && left.stage === "detached-amount" &&
       right.stage === "closed-directive-pair" && right.hasAmountSource)
     // The actual measured preceding daughter retains its own Amount.
@@ -23144,7 +23163,15 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
       isConstructedUtterance(active) && !(active as UtteranceConstraint).pending &&
       (active as UtteranceConstraint).members === (left.stage === "unmeasured-time" ? 1 : 2))
     return {...left, pendingRecipientMarker: right.range};
-  if (left.stage === "pending-time" && right.stage === "scalar-source" && right.source.calendarHold === "selected" &&
+  if (left.stage === "pending-time" &&
+      (right.stage === "scope-predicate" && !right.source.marked ||
+       right.stage === "marked-directive-observation" && right.signedTarget ||
+       right.stage === "terminal-directive-observation" && right.directiveAlternative === "local") &&
+      left.body.receiving?.kind === "scalar-modifier" && left.body.receiving.position?.day &&
+      retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
+  if (left.stage === "pending-time" && right.stage === "scalar-source" &&
+      (right.source.calendarHold === "selected" || right.source.calendarHold === "dated" ||
+       right.source.calendarHold === "conditioned") &&
       left.body.receiving?.kind === "scalar-modifier" && left.body.receiving.position?.day &&
       retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
   if (right.stage === "pending-time" &&
@@ -23254,6 +23281,23 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", hasAmountSource: true,
       directiveAntecedent: right.signedTarget || right.scopedTail,
       trailingAlternative: right.trailingAlternative, key: "closed-directive-pair:independent:" + right.key };
+  // A calendar prefix can end at the signed adjunct. Retain the exact
+  // prefix extent for its earlier amount. No weekday combinations are expanded.
+  if (!state.pending && state.members === 1 && end === context.limit &&
+      right.stage === "terminal-directive-observation" && right.signedTarget &&
+      left.stage === "scalar-source" && !left.source.members && !left.source.route) {
+    const read = left.receiving, prior = right.precedingTiming;
+    const day = read?.kind === "scalar-modifier" && read.position?.day;
+    if ((day || prior && prior.dimensions & ScalarModifierDimension.Day) &&
+        (read?.kind === "empty-marker" || read?.kind === "scalar-modifier" && !read.procedureSchedule &&
+          !(read.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence)))) {
+      const range = { start: context.tokens[start].sourceStart,
+        end: prior?.range.end ?? context.tokens[split - 1].sourceEnd };
+      const dimensions = (prior?.dimensions ?? 0) | (read.kind === "scalar-modifier" ? read.dimensions : 0);
+      return retainSignedMember({ ...right, precedingTiming: { range, dimensions } },
+        right.featureBound + left.source.features + 4, right.precedingTime, right.signedMemberMarker);
+    }
+  }
   if (state.members === 1 && left.stage === "terminal-directive-observation" &&
       (left.measuredGroup || left.outerPending && equalStructuredValues(state.pending, left.outerPending)) &&
       right.stage === "marked-directive-observation") {

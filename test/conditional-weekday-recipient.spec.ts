@@ -180,3 +180,25 @@ it("leaves an adjacent Thursday instruction on its own measured branch", () => {
     expect(run(input, "inactive", thu).due).toEqual(["07T07:15", "07T19:45"]);
   }
 });
+
+it.each(["the morning dose", "both doses"])("keeps a conditional hold on %s local across choice order and punctuation", target => {
+  for (const reversed of [false, true]) for (const stop of ["", "."]) {
+    const days = reversed ? "Thursdays or Tuesdays" : "Tuesdays or Thursdays";
+    const source = `Take 2 capsules twice daily on ${days}, hold ${target} on Tuesday if dizzy${stop}`;
+    for (const dosage of views(source)) {
+      const pair = branches(dosage);
+      const tue = pair[reversed ? 1 : 0], thu = pair[reversed ? 0 : 1];
+      const both = target === "both doses";
+      for (const mode of states) {
+        const held = mode === "active" || mode === "unknown";
+        const result = run(dosage, mode, tue);
+        const expected = held ? (both ? [] : ["05T19:45"]) : ["05T07:15", "05T19:45"];
+        expect(result.due, source).toEqual(expected);
+        expect(result.totalUnits, source).toBe(2 * expected.length);
+        expect(run(dosage, mode, thu), source).toEqual({
+          due: ["07T07:15", "07T19:45"], totalUnits: 4, quantityKind: "scheduled", consulted: []
+        });
+      }
+    }
+  }
+}, 30000);
