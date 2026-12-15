@@ -228,9 +228,7 @@ export interface HpsgLexicalClosure<TContext> {
   /** A compulsory terminal can support a connected lexical cover.
    * The grammar must certify every requested argument and the whole cover. */
   connectedLexicon?(context: TContext, first: HpsgSign,
-    rows: () => { starts: LexicalCover; complete: LexicalCover } | undefined): HpsgSign | LocalChartDomains | undefined;
-  /** Best-only normal form over the admitted lexical daughters. */
-  lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
+    rows: () => LexicalCover | undefined): LocalChartDomains | undefined;
   /** Complete local readings of independently governed source members. */
   directiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
     LocalChartDomains | undefined;
@@ -4123,24 +4121,17 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     if (!index && inventory && lexicalClosure?.connectedLexicon && byStart[0]?.[0].sign) {
       const first = byStart[0][0].sign;
-      const proof = lexicalClosure.connectedLexicon(context, first, () => {
+      connected = lexicalClosure.connectedLexicon(context, first, () => {
         const origins = byStart[0]!;
         if (!inventory.cover(first, origins)) return;
         const starts = inventory.rows.slice();
         starts[0] = origins.map(entry => ({ sign: entry.sign!, agendaIndex: entry.agendaIndex }));
-        return { starts, complete: completeLexicalRows(starts, limit) };
+        return starts;
       });
-      if (proof && "span" in proof) {
-        if (closedRoot(proof, limit)) return { best: proof };
-      } else connected = proof;
     }
   }
   const argumentsBound = argumentsToBind && lexicalClosure!.bindArguments!(context,
     argumentsToBind, byStart, byEnd, grammar, () => generation);
-  if (!connected && options.bestOnly && lexicalClosure?.lexicalRoot) {
-    const best = lexicalClosure.lexicalRoot(context, byStart);
-    if (best && closedRoot(best, limit)) return { best };
-  }
   // Native constraint edges retain correlated support independently of
   // a rank bound. Rank eligibility only selects the stopping strategy;
   // a declined bound must not restore concrete history multiplication.

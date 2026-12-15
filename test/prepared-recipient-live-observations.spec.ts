@@ -43,8 +43,8 @@ it("renews a signed grant from the original sole selector on a captured raw char
   };
   const closure: HpsgLexicalClosure<Context> = {
     rule: read, apply() {}, resolve: () => undefined,
-    lexicalRoot(_context, inventory) { starts = inventory; return undefined; },
-    daughterFactors() {
+    daughterFactors(_context, inventory) {
+      starts = inventory;
       return {
         dependencies: [p, q],
         project: value => value.type === left.type ? { left: p } : value.type === right.type ? { right: q } : undefined,

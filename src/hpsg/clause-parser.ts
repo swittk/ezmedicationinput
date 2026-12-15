@@ -12676,21 +12676,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         !guard.clinicalGuard && !(guard.clinicalCondition?.kind === "state" && guard.clinicalCondition.finding) ||
         !canPlanNativeUnification(context.deps)) return;
     const cover = rows();
-    if (!cover) return;
-    const root = guardedCourseRoot(context, cover.complete, UNIFY_ADJACENT, UTTERANCE_RULE,
-      boundary => measuredConsequent(context, cover.complete, boundary, UNIFY_ADJACENT, UTTERANCE_RULE));
-    if (root) return root;
-    const domains = guardedMemberDomains(context, cover.starts, UTTERANCE_RULE);
-    if (!domains) return;
-    const product = domains.lexicalProduct?.(UNIFY_ADJACENT, PROCEDURE_DURATION_RULE);
-    return product && domains.owns(product) ? product : domains;
-  },
-  lexicalRoot(context, starts) {
-    if (!canPlanNativeUnification(context.deps)) return;
-    return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
-      clinicalDaughterDomains(context, starts, PROCEDURE_DURATION_RULE)?.complete(UNIFY_ADJACENT) ??
-      calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE) ??
-      guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ?? scheduledProcedureRoot(context, starts, UNIFY_ADJACENT);
+    return cover && guardedMemberDomains(context, cover, UTTERANCE_RULE);
   },
   incidentDomains: activityDomains,
   rankGoal(candidates, starts, ends, limit, context) {
@@ -12912,12 +12898,6 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // A complete set of measured commands can contain a smaller
     // temporal coordination. Resolve the full predicate scopes first.
     const guarded = starts[0]?.[0]?.sign?.type === "medication-guard-phrase";
-    const admitted = guarded && !partial
-      ? admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, false,
-        rows => guardedCourseRoot(context, rows, UNIFY_ADJACENT, UTTERANCE_RULE,
-          boundary => measuredConsequent(context, rows, boundary, UNIFY_ADJACENT, UTTERANCE_RULE)))
-      : undefined;
-    if (admitted && "span" in admitted) return admitted;
     if (native && !partial && guarded && context.clinicalCache.explicitPhaseSequence) {
       const selected = localProcedurePhases(context, starts);
       if (selected) return selected;
@@ -13018,7 +12998,6 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (guarded && native)
       return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
         admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, true);
-    return admitted;
   },
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps)) return;
