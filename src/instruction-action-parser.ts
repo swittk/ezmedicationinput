@@ -777,6 +777,23 @@ function timeArgumentFromParts(
       relation: relative.relation, quantity, i18n: { [sourceLocale]: text } };
   }
 
+  // A coordinated Time can inherit its governing relation from the
+  // preceding conjunct. Its own registered nominal still selects the
+  // original, complete postfix offset, not a free-standing Duration.
+  if (complete && !declared && (governingRelation === AdviceRelation.Before ||
+      governingRelation === AdviceRelation.After)) {
+    const anchor = eventTimingExpressionAt(parts, start + first);
+    const measureStart = anchor && start + first + anchor.length;
+    const measure = measureStart !== undefined && measureStart < endExclusive
+      ? eventOffsetQuantityAt({ tokens: parts, options, limit: endExclusive }, measureStart) : undefined;
+    if (anchor && measure?.next === endExclusive && !measure.ranged && licensesTrailingEventOffset(measure)) {
+      const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
+      return { role: AdviceArgumentRole.Time, text, normalized: anchor.timing, relation: governingRelation,
+        quantity: { value: measure.value, unit: measure.unit,
+          ...(measure.comparator ? { comparator: measure.comparator } : {}) } };
+    }
+  }
+
   const weekday = weekdayNominalAt({ tokens: parts, options, limit: endExclusive }, start + first);
   if (weekday?.end === endExclusive) {
     const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
@@ -6797,6 +6814,17 @@ function buildActionFrame(
     temporalRelation = tail.temporalRelation;
     nextTimes = tail.nextTimes;
     courseCompanion = tail.courseCompanion;
+  }
+  if (duration?.span && duration.quantity && (duration.relation === AdviceRelation.Before || duration.relation === AdviceRelation.After) &&
+      (relationTimes ?? nextTimes)?.some(time => time.role === AdviceArgumentRole.Time &&
+        time.relation === duration!.relation && time.span && time.span.start < duration!.span!.start &&
+        time.span.end === duration!.span!.end && time.quantity?.value === duration!.quantity!.value &&
+        time.quantity?.unit === duration!.quantity!.unit && time.quantity?.comparator === duration!.quantity!.comparator)) {
+    // The two lexical readings use the same source quantity. Keep its
+    // selected Time complement; it is not a separate course or runtime.
+    for (let i = args.length - 1; i >= 0; i--)
+      if (args[i].role === AdviceArgumentRole.Duration && args[i].span?.start === duration.span.start &&
+          args[i].span?.end === duration.span.end) args.splice(i, 1);
   }
   if (parsed.trailingCourse) pushArgument(args, parsed.trailingCourse);
   // A registered Event and the terminal Duration it cannot select are
