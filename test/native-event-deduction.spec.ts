@@ -510,31 +510,30 @@ it("refreshes the current material occurrence on each retained native Event dema
   const secondForeign = selected(event.combine(other, head, noun));
   expectCurrent(other, secondForeign);
   const fresh = selected(event.combine(context, head, noun));
-  expect(fresh).not.toBe(first);
+  // A fresh demand restores the correct owner, even when reusing its selection.
   expectCurrent(context, fresh);
   const reused = selected(plan.combine(head, noun, undefined, "ordinal"));
   expect(reused).toBe(fresh);
   expectCurrent(context, fresh);
 });
 
-it("shares the nominal body across separately realized Event headers", () => {
+it("preserves proof scores while sharing a selected Event and its nominal body", () => {
   const probe = sharedNativeEventNominal(4, true), { context, noun } = probe;
   const head = eventConstituentLexicalRule().match(context, 0).find(sign =>
     sign.synsem.cont.eventSyntax?.kind === "head" && sign.span.end === 1)!;
   const ports = event.daughterPorts(context), meanings = new Set<object>();
-  const headers = new Set<object>(), bodies = new Set<object>();
+  const bodies = new Set<object>();
   let observations = 0;
   for (let rank = 0; rank < 16; rank++) {
     const selected = event.combine(context, { ...head, score: head.score + rank }, noun)!;
     const syntax = selected.synsem.cont.eventSyntax;
     if (syntax?.kind !== "phrase") throw Error("missing realized Event");
-    headers.add(syntax);
+    expect(selected.score).toBe(head.score + rank + noun.score + 8);
     bodies.add(syntax.selection.daughters);
     const before = probe.reads();
     meanings.add(ports.meaning!(ports.right(selected)));
     observations += probe.reads() - before;
   }
-  expect(headers.size).toBe(16);
   expect(bodies.size).toBe(1);
   expect(meanings.size).toBe(1);
   expect(observations).toBeLessThanOrEqual(8);
