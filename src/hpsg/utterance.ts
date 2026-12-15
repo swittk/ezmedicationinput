@@ -24817,7 +24817,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
         left.hasAmountSource && retainsScalarMemberMarker(active, left.marker) ||
        !state.pending && state.members > 1 && left.stage === "scalar-members" &&
-        left.multiple && left.hasAmountSource))
+        (!("multiple" in left) || left.multiple) && left.hasAmountSource))
     // A separated uncoded adjunct fills no port on a pending measured
     // member. Preserve its existing link without treating text as a Dose.
     return left;
