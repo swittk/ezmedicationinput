@@ -15288,9 +15288,9 @@ function join(
   }
   const condition = connective.condition && selectAlternativeCondition(connective.condition, candidates);
   if (connective.condition && !condition) return undefined;
-  const localAlternateWithholding = !!condition && b.members.length === 1 &&
-    !b.links.length && !b.adjuncts?.length && localWithholdingDirective(memberSigns.get(b.members[0])!, true);
-  if (localAlternateWithholding && condition) {
+  const localAlternateDirective = !!condition && b.members.length === 1 &&
+    !b.links.length && !b.adjuncts?.length && localTerminalAlternative(memberSigns.get(b.members[0])!);
+  if (localAlternateDirective && condition) {
     const origin = connectiveSigns.get(connective);
     const target = memberSigns.get(b.members[0])!;
     const selected = origin && combineSigns(selectedAlternativeMarker(origin, condition), target,
@@ -17422,7 +17422,7 @@ function extendCore(
     phrase = selected;
   }
   let value = phrase.synsem.cont.utterance ??
-    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
+    ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct || closedAlternativeStop(adjunct)) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase, adjunct)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
   if (adjunct.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow)
@@ -18568,6 +18568,32 @@ function localWithholdingDirective(sign: HpsgSign, selectedSense = false): boole
     selectedActionOrigin(daughter.frame) === origin));
 }
 
+/** These authored non-dose consequents close on the same selected
+ * antecedent. A Stop remains its registered Action, not a Hold synonym. */
+function localTerminalAlternative(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  if (head.method || head.dose || head.schedule || cont.utterance ||
+      valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      actions?.length !== 1 || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  if (localWithholdingDirective(sign, true)) return true;
+  const action = actions[0];
+  return action.predicate.semanticClass === "stop" && !action.polarity && !action.modality &&
+    action.span.start === sign.tokens[0]?.sourceStart &&
+    action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+}
+
+/** The alternate Stop has no schedule to refine. Its already selected
+ * condition and Action remain together when the original recipient extends. */
+function closedAlternativeStop(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return !head.method && !head.dose && !head.schedule &&
+    !!cont.scopeClosed && valence.instructionActions?.length === 1 &&
+    valence.instructionActions[0].predicate.semanticClass === "stop" &&
+    valence.instructionConditionAntecedents?.length === 1 &&
+    !!valence.instructionConditionAntecedents[0].alternative &&
+    !!valence.instructionConditionAntecedents[0].antecedent && closed(sign);
+}
+
 /** A procedure can own a measured quantity without prescribing it.
  * An implicit utterance boundary closes that sign with its daughter
  * bindings intact. It does not introduce an administration or a link. */
@@ -18693,7 +18719,7 @@ function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): numb
       ? UtteranceRole.ImplicitIndependent : 0) | (nextDayFragment(sign) ? 5 : 0) |
     (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ||
-      localWithholdingDirective(sign, true) ? 2 : 0) |
+      localTerminalAlternative(sign) ? 2 : 0) |
     (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
 }
 /** An open marker selects its own modifier domain. In particular an
@@ -19135,7 +19161,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 
 interface NativeUtteranceConstraints {
   measuredProhibition?: boolean;
-  localWithholding?: true;
+  localAlternateDirective?: true;
   administration: boolean; juxtaposition: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
   adjunct: boolean; terminal: boolean; terminalBody: boolean;
@@ -19298,7 +19324,7 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
   identity?: number;
   pending?: HpsgUtterance["pending"];
   pendingIdentity?: number;
-  pendingWithholding?: true;
+  pendingDirectiveAlternative?: true;
 }
 /** A native marked application is owned by the explicit local seed and
  * therefore cannot masquerade as this factored constructed output. */
@@ -21864,7 +21890,7 @@ interface UtteranceScalarSourceCurrent {
   readonly source: ScalarUnificationConstraint | GuardedScalarConstraint;
   readonly memberRead: ProcedureMemberRead;
   readonly receiving?: ScalarReceivingRead;
-  readonly localWithholding?: true;
+  readonly localAlternateDirective?: true;
 }
 
 interface UtteranceBoundAmountCurrent {
@@ -21996,7 +22022,7 @@ interface OpenDirectivePrefix {
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "terminal-directive-observation";
   readonly featureBound: number;
-  readonly withholding?: "local" | "bound";
+  readonly directiveAlternative?: "local" | "bound";
   readonly leadingGuard?: ConditionalLinkObservation;
   readonly prefix?: OpenDirectivePrefix;
 }
@@ -22071,14 +22097,14 @@ function observedTerminalDirective(sign: HpsgSign): TerminalDirectiveObservation
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
-  if (closedTerminalInstruction(sign) || !head.method && !head.route && !head.schedule &&
+  if (closedTerminalInstruction(sign) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       action.span.start === sign.tokens[0]?.sourceStart && action.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
       onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) &&
       onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []) &&
       sign.consumedTokenIndices.length === sign.span.end - sign.span.start && selectedDirectiveClosure(sign).closed)
     return terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined,
-      localWithholdingDirective(sign, true) ? "local" : undefined);
+      localTerminalAlternative(sign) ? "local" : undefined);
 }
 
 function receivedDirective(active: HpsgActiveConstraint | undefined,
@@ -22095,10 +22121,10 @@ function terminalDirectiveObservation(body: ScalarUnificationConstraint | Guarde
 }
 
 function terminalDirectiveBound(featureBound: number, leadingGuard?: ConditionalLinkObservation,
-  prefix?: OpenDirectivePrefix, withholding?: TerminalDirectiveObservation["withholding"]): TerminalDirectiveObservation {
-  return { stage: "terminal-directive-observation", leadingGuard, prefix, withholding,
+  prefix?: OpenDirectivePrefix, directiveAlternative?: TerminalDirectiveObservation["directiveAlternative"]): TerminalDirectiveObservation {
+  return { stage: "terminal-directive-observation", leadingGuard, prefix, directiveAlternative,
     key: "utterance-terminal-directive-observation:" + featureBound + (leadingGuard ? ":" + leadingGuard.key : "") +
-      (prefix ? ":" + prefix.predicate.key + ":" + (prefix.time?.key ?? "") + ":" + (prefix.amount?.key ?? "") + ":" + Number(!!prefix.productRoute) : "") + (withholding ? ":" + withholding : ""), featureBound };
+      (prefix ? ":" + prefix.predicate.key + ":" + (prefix.time?.key ?? "") + ":" + (prefix.amount?.key ?? "") + ":" + Number(!!prefix.productRoute) : "") + (directiveAlternative ? ":" + directiveAlternative : ""), featureBound };
 }
 
 interface DetachedAmountObservation extends HpsgActiveConstraint {
@@ -22203,7 +22229,7 @@ interface UtteranceScalarSourceQuery extends HpsgActiveConstraint {
   readonly source: ScalarUnificationConstraint | GuardedScalarConstraint;
   readonly memberFields: number;
   readonly receiving?: ScalarReceivingRead;
-  readonly localWithholding?: true;
+  readonly localAlternateDirective?: true;
 }
 
 interface UtteranceBoundAmountQuery extends HpsgActiveConstraint {
@@ -22252,10 +22278,10 @@ function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScal
 }
 
 function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarConstraint, memberFields: number,
-  receiving?: ScalarReceivingRead, localWithholding?: true): UtteranceScalarSourceQuery {
-  return { stage: "scalar-source", source, memberFields, receiving, localWithholding,
+  receiving?: ScalarReceivingRead, localAlternateDirective?: true): UtteranceScalarSourceQuery {
+  return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective,
     key: "utterance-current-scalar-source:" + source.key + ":" + memberFields +
-      (receiving ? ":" + receiving.key : "") + (localWithholding ? ":local-withholding" : "") };
+      (receiving ? ":" + receiving.key : "") + (localAlternateDirective ? ":local-withholding" : "") };
 }
 
 /** The original scalar operation retains an unbound Dose and the selected
@@ -22273,7 +22299,7 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
   const receiving = scalarReceivingRead(context, sign, scalar);
   if (sign.synsem.head.dose?.actionBinding && !receiving) return null;
   return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem), receiving,
-    localWithholding: localWithholdingDirective(sign, true) && closedTerminalInstruction(sign) ? true : undefined };
+    localAlternateDirective: localTerminalAlternative(sign) ? true : undefined };
 }
 
 /** Observe the original Amount owner before the Clock closes its latent
@@ -22825,7 +22851,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
   if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
-      left.withholding === "bound" && right.stage === "pending-scalars" &&
+      left.directiveAlternative === "bound" && right.stage === "pending-scalars" &&
       right.hasAmountSource && right.marker.stage !== "conjunction-marker")
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
   // A closed pair retains both original members on the edge. It cannot
@@ -22843,7 +22869,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
   if (state.members !== 1) return;
   if (!state.pending && left.stage === "scalar-source" && left.source.kind === "guarded-scalar" &&
-      right.stage === "terminal-directive-observation" && right.leadingGuard && right.withholding === "local")
+      right.stage === "terminal-directive-observation" && right.leadingGuard && right.directiveAlternative === "local")
     return terminalDirectiveBound(left.source.features + right.featureBound, undefined, undefined, "bound");
 
   if (left.stage === "marked-directive-observation" && right.stage === "implicit-delimiter" &&
@@ -22860,12 +22886,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
       left.receiving.directiveClosed && !left.receiving.requiredSite)
     return terminalDirectiveBound(left.source.features + right.featureBound + 4);
-  if (left.stage === "conditional-link" && right.stage === "scalar-source" && right.localWithholding &&
+  if (left.stage === "conditional-link" && right.stage === "scalar-source" && right.localAlternateDirective &&
       (!state.pending || equalStructuredValues(state.pending, left.pending)))
     return terminalDirectiveBound(right.source.features, left, undefined, "local");
   if (right.stage === "terminal-directive-observation") {
     if (left.stage === "conditional-link" && (!state.pending || equalStructuredValues(state.pending, left.pending)))
-      return terminalDirectiveBound(right.featureBound, left, undefined, right.withholding);
+      return terminalDirectiveBound(right.featureBound, left, undefined, right.directiveAlternative);
     if (state.pending && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.leadingGuard &&
         equalStructuredValues(state.pending, right.leadingGuard.pending))
       return right;
@@ -22876,7 +22902,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // on the original C pair. Do not reinterpret its opposite as a dose.
     return terminalDirectiveBound(left.source.features + right.featureBound);
   if (!state.pending && (left.stage === "scalar-source" && left.source.directiveScope === "target" &&
-      left.source.pendingEnd === undefined || left.stage === "terminal-directive-observation" && left.withholding === "local") &&
+      left.source.pendingEnd === undefined || left.stage === "terminal-directive-observation" && left.directiveAlternative === "local") &&
       right.stage === "pending-scalars" &&
       right.hasAmountSource && right.marker.stage !== "conjunction-marker")
     // The native original independent construction resolves the signed
@@ -23068,7 +23094,7 @@ export function utteranceCurrentQuery(
         return { ...current, key: "utterance-current-delimiter:" + current.end };
       if (current.stage === "open-measured-phase") return openMeasuredPhaseQuery(current);
       if (current.stage === "bound-time-choice") return boundTimeChoiceQuery(current);
-      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localWithholding);
+      if (current.stage === "scalar-source") return scalarSourceQuery(current.source, current.memberRead.fields, current.receiving, current.localAlternateDirective);
       if (current.stage === "bound-amount-owner") return { ...current, key: "bound-amount-owner:" + current.fields + ":" + current.read.key };
       if (current.stage === "scope-predicate")
         return { stage: "scope-predicate", source: current.source, receiving: current.receiving,
@@ -23505,7 +23531,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         !!context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign),
       acceptsMarker: acceptedUtteranceLinks(sign, isAdministration),
-      localWithholding: localWithholdingDirective(sign, true) && closedTerminalInstruction(sign) ? true : undefined,
+      localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
       adjunct: guarded || measuredWarning || sign.type !== "procedure-duration-sign" &&
         !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
@@ -23544,14 +23570,14 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const make = (pending?: HpsgUtterance["pending"], owner?: number,
       members = left.members, rankMode = left.rankMode,
       actionCount = rankMode === 7 ? left.actionCount! + right.actionCount! : undefined,
-      doseRun?: LiteralDoseRun, hasLiteralClock = false, position?: WeekdayPosition, pendingWithholding?: true): UtteranceConstraint => {
+      doseRun?: LiteralDoseRun, hasLiteralClock = false, position?: WeekdayPosition, pendingDirectiveAlternative?: true): UtteranceConstraint => {
       // The homogeneous recipient bounds do not cover an arbitrary number
       // of foreign Actions. The general rank domain also persists when a
       // later native leaf has no finite rank certificate.
       if (left.rankMode === 12 || right.rankMode === 12) rankMode = 12;
       const ownKey = !hasExternalRange && ownCore !== undefined
         ? ":" + ownCore + (ownFull !== ownCore ? "/" + ownFull : "") : ":x";
-      const role = pending ? "p" + owner + (pendingWithholding ? "s" : "") : "c";
+      const role = pending ? "p" + owner + (pendingDirectiveAlternative ? "s" : "") : "c";
       const key = role + ":" + members +
         (rankMode !== undefined ? ownKey + ":" + rankMode : "") +
         (actionCount !== undefined ? ":a" + actionCount : "") +
@@ -23562,7 +23588,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (position ? ":w/" + position.day + "/" + position.time + "/" + position.firstDay + "/" +
           position.lastDay + "/" + position.firstTime + "/" + position.lastTime : "");
       const active: UtteranceConstraint = {
-        kind: "utterance", key, pending, pendingIdentity: owner, pendingWithholding, members, rankMode, ownCore, ownFull, hasExternalRange
+        kind: "utterance", key, pending, pendingIdentity: owner, pendingDirectiveAlternative, members, rankMode, ownCore, ownFull, hasExternalRange
       };
       // General families stay in mode 12. Their feature bound is
       // unbounded, source widths add (unknown propagates), and only
@@ -23590,17 +23616,17 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return make(undefined, undefined, 2, undefined);
     if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
-        left.literalDoseRun, Boolean(left.hasLiteralClock), left.position, left.pendingWithholding);
+        left.literalDoseRun, Boolean(left.hasLiteralClock), left.position, left.pendingDirectiveAlternative);
     const connective = ac?.connective;
     const linker = rightComposed && punctuatedLinker(connective, right.pending);
     if (linker)
       return make(linker, linker === connective ? left.identity : right.pendingIdentity, right.members, right.rankMode, undefined,
-        right.literalDoseRun, Boolean(right.hasLiteralClock), undefined, right.pendingWithholding);
+        right.literalDoseRun, Boolean(right.hasLiteralClock), undefined, right.pendingDirectiveAlternative);
     if (connective && (bc ? Boolean(bc.acceptsMarker & markerDomain(connective)) : !right.pending))
       return make(connective, left.identity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock),
         (b || right.scalarTemporal) && connective.kind === "coordination" ? right.position : undefined,
-        connective.condition && bc?.localWithholding ? true : undefined);
+        connective.condition && bc?.localAlternateDirective ? true : undefined);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
     if (rightComposed && right.pending && (leftAdministration || a && leadingProcedureOperand(a, right.pending, context))) {
@@ -23608,7 +23634,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       // There are no exclusions, offsets, Sites or other ellipsis licenses
       // in this family. A missing local Day or Time cannot be inherited.
       if (right.position && (!right.position.day || !right.position.time)) return undefined;
-      return make(undefined, undefined, right.pendingWithholding ? left.members : left.members + right.members,
+      return make(undefined, undefined, right.pendingDirectiveAlternative ? left.members : left.members + right.members,
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
         Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position);
@@ -23959,7 +23985,7 @@ export function utterancePhraseRule(
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || pendingActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
-          alternativeTiming(right) || connective.condition && localWithholdingDirective(right, true) ||
+          alternativeTiming(right) || connective.condition && localTerminalAlternative(right) ||
           !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {

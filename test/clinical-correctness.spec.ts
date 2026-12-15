@@ -8798,7 +8798,7 @@ describe("typed predicate before non-dose alternative", () => {
       expect(JSON.stringify(parsed)).toBe(saved);
     }
   );
-  it.each(["มิฉะนั้น: งดยา", "มิฉะนั้น, หยุดยา"])("retains the registered Thai no-dose alternative: %s", tail => {
+  it.each(["มิฉะนั้น: งดยา", "มิฉะนั้น, หยุดยา", "มิฉะนั้น, งดยา", "มิฉะนั้น: หยุดยา"])("retains the registered Thai no-dose alternative: %s", tail => {
     const source = "รับประทาน 1 เม็ด เฉพาะเมื่อปวด " + tail;
     const guard = parseMedicationGuard(source);
     expect(guard?.condition).toBeDefined();
@@ -8812,6 +8812,13 @@ describe("typed predicate before non-dose alternative", () => {
       expect(members[0].predicate).toEqual(guard!.condition);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(course.instruction).toBe(source);
+      expect(members[0].choice).toBeUndefined();
+      expect(members[0].syntax?.leftovers ?? []).toHaveLength(0);
+      const type = tail.endsWith("หยุดยา") ? "stop" : "withhold-administration";
+      const graph = members[0].syntax?.instructionGraph;
+      const action = graph?.actions.findIndex(value => value.predicate.semanticClass === type) ?? -1;
+      expect(action).toBeGreaterThanOrEqual(0);
+      expect(graph?.relations?.some(value => value.kind === AdviceRelation.Unless && value.toActionIndex === action)).toBe(true);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
