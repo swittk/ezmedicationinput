@@ -23049,9 +23049,10 @@ function guardEndpointAsAmount(context: HpsgClauseContext,
   if (left.stage !== "scalar-source" && left.stage !== "scalar-amount") return false;
   const receivesScope = right.stage === "terminal-directive-observation" && (!!right.leadingGuard || !!right.signedTarget) ||
     right.stage === "marked-directive-observation" && !!right.signedTarget ||
-    right.stage === "pending-scalars" && !!right.innerAlternative ||
-    right.stage === "open-alternative-pair" && right.outerPending?.kind === "coordination" &&
-      !!right.outerPending.implicit ||
+    right.stage === "pending-scalars" && (!!right.innerAlternative ||
+      right.marker.stage === "conjunction-marker" && !!right.marker.receiving?.marker.implicit) ||
+    (right.stage === "open-alternative-pair" || right.stage === "closed-directive-pair") &&
+      right.outerPending?.kind === "coordination" && !!right.outerPending.implicit ||
     right.stage === "scalar-source" && right.source.directiveScope === "target" &&
       right.source.signedNegative && !(right.source.traits & SIGN_TRAIT_BITS.dose);
   if (!receivesScope) return false;
@@ -23099,6 +23100,32 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.pending && state.members > 1 && (left.stage === "implicit-delimiter" ||
+      left.stage === "implicit-then-marker") && equalStructuredValues(state.pending, left.pending) &&
+      right.stage === "scalar-members" && right.hasAmountSource && right.trailingAlternative) {
+    // This punctuation encloses an earlier scalar group with its own
+    // open condition; it cannot promote that local cue to an outer link.
+    const receiving = scalarCoordinationReceiving({ coordination: "conjunction", implicit: true,
+      sourceRange: left.pending.sourceRange });
+    if (left.stage !== "implicit-delimiter" || left.pending.kind !== "coordination") return;
+    return ("key" in left ? pendingScalarsQuery({ stage: "conjunction-marker", receiving, key: left.key }, true,
+      right.trailingAlternative) : { stage: "pending-scalars", marker: { stage: "conjunction-marker",
+        receiving, sign: left.sign, pending: left.pending }, hasAmountSource: true,
+      innerAlternative: right.trailingAlternative }) as P;
+  }
+  if (!state.pending && state.members > 2 && left.stage === "scalar-members" &&
+      left.hasAmountSource && left.trailingAlternative && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-administration" && right.receiving.bound && right.receiving.doseRange &&
+      left.trailingAlternative.pending.sourceRange.end <= right.receiving.doseRange.start && !right.source.directiveScope) {
+    const amount = right.receiving.doseRange, pendingEnd = right.receiving.openDirectiveEnd;
+    if (pendingEnd !== undefined && pendingEnd === right.source.pendingEnd)
+      return { stage: "open-alternative-pair", alternative: left.trailingAlternative, amount,
+        pendingEnd, memberCount: state.members, key: "open-alternative-pair:" + state.members + ":" +
+          left.trailingAlternative.key + ":" + amount.start + ":" + amount.end + ":" + pendingEnd };
+    if (right.receiving.directiveClosed)
+      return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+        key: "closed-directive-pair:amount:" + state.members };
+  }
   if (!state.pending && state.members > 1 && left.stage === "scalar-members" &&
       left.hasAmountSource && !left.trailingAlternative && right.stage === "conditional-link")
     // No new dose is implied by the observed cue; the original group
