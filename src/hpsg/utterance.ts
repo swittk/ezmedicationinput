@@ -21500,6 +21500,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           acceptsMarker: 8, adjunct: false, terminal: false, terminalBody: true, frontedPendingRight: 0 } }, start, end);
       return link && !joined ? markedBoundModifier(body, link, start) : body;
     }
+    // A selected Site fills the complement without changing the bound Dose.
+    if (administration?.bound && recipient?.siteRange && !recipient.dimensions &&
+        !recipient.coordinationMarker && !administration.guarded && source.kind === "scalar-unification" &&
+        source.type === "head-complement-phrase" && source.scopeOwner && source.members === 1 &&
+        source.traits & SIGN_TRAIT_BITS.site && source.traits & SIGN_TRAIT_BITS.dose)
+      return scalarAdministrationReceiving(context, administration, start, end);
     if (administration?.bound && modifier)
       return completeBoundAdjunctRead(context, source, { read: administration }, modifier, start, end);
     if (left?.kind === "marked-bound-modifier" && right?.kind === "scalar-modifier")
@@ -21592,7 +21598,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     (signedEvents || bareTimeConstituents || leftTime?.event && rightTime?.event &&
       (left.eventFragment || left.bareEvent || left.bareTimeConstituents) &&
       (right.eventFragment || right.bareEvent || right.bareTimeConstituents));
-  if (overlap && !joinsOpenTimes && !independentEvent) return;
+  // Two ordered independent recurrences can survive scalar unification.
+  // Retain the selected cadence below without claiming a single bare range.
+  const cadencePair = dimensions === ScalarModifierDimension.Cadence && overlap && !coordinationMarker &&
+    left.cadenceRange && right.cadenceRange && left.cadenceRange.end <= right.cadenceRange.start;
+  if (overlap && !joinsOpenTimes && !independentEvent && !cadencePair) return;
   // The original ownerless Clock/Event conjunction discharges here.
   // Disjunction keeps its actual marker: only a receiving choice rule
   // can select the alternatives. It cannot become the same closed Time.
@@ -21886,7 +21896,7 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
       (!(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
           (!(source.traits & SIGN_TRAIT_BITS.site) || source.kind === "scalar-unification" &&
-            source.members === 1 && !(source.traits & SIGN_TRAIT_BITS.dose)))) return source;
+            source.members === 1 && (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" || source.type === "head-adjunct-phrase")))) return source;
 }
 
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
