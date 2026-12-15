@@ -4288,7 +4288,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // too. Keep the individual signs until the source proof has run.
       const delimited = !mixed && !attachments && !competing && !phases && lexical && !lexical.fronted &&
         !begin && !intro && end < limit && atClauseEnd(starts, end, limit);
-      const scopedList = !mixed && anatomicalSelector && !attachments && !competing &&
+      const scopedList = !mixed && (anatomicalSelector || !begin && !intro && !phases && nextCondition(end) &&
+        members.every(member => member.time?.synsem.head.schedule?.timeOfDay?.length === 1)) && !attachments && !competing &&
         lexical && !members.some(m => m.antecedent);
       const independent = lexical?.independent;
       const course = courseAfterChoice();
