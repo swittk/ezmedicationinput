@@ -2471,6 +2471,19 @@ function isClockDoseContext(
     const { tokens, limit, state } = context;
     const point = parseClockAt(tokens, start, limit, state.consumed);
     if (point) {
+      // A complete Clock owns its numeral even without a leading "at".
+      // An explicitly registered medication unit keeps its own reading.
+      if (point.tokens.length > 1 && !unitAfter(context, start + 1)) {
+        let available = true;
+        for (const part of point.tokens) {
+          if (context.clinicalCache.quantityTokenIndices?.has(part.index) ||
+              context.clinicalCache.unlicensedRateTokenIndices?.has(part.index) || state.consumed.has(part.index)) {
+            available = false;
+            break;
+          }
+        }
+        if (available) return true;
+      }
       const relation = lead && resolveActionRelationSurface(leadLower);
       if (relation === AdviceRelation.Before || relation === AdviceRelation.After)
         return !unitAfter(context, start + 1);
