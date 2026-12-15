@@ -22319,12 +22319,13 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
     // Current scope already owns this standalone Action's predicate.
     // It is available as advice on the actual adjacent recipient, not
     // an independent administration nor a scalar donor.
+    const clause = source.localProcedureScope ? UtteranceRole.BeforeConjunction : 0;
     return { key: "foreign-guarded-advice:" + source.key, members: 1, rankMode: 12,
       actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
-        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
-      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: clause },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | clause,
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
   }
   if (source.directiveCoordination) {
@@ -22576,6 +22577,8 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly localProcedureActivity?: true;
   readonly positiveProcedure?: true;
   readonly frontedProcedure?: true;
+  readonly scopedProcedureTail?: true;
+  readonly outgoingProcedureScopeLink?: TextRange;
   readonly measuredGroup?: true;
   readonly scopedTail?: true;
   readonly outerPending?: HpsgUtterance["pending"];
@@ -24246,6 +24249,46 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const bound = terminalDirectiveBound(left.source.features);
     return { ...bound, localProcedureActivity: true, key: bound.key + ":procedure-activity" };
   }
+  if (state.pending && state.members === 1 && right.stage === "scalar-source" &&
+      right.source.localProcedureActivity === "bound" &&
+      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+      equalStructuredValues(left.pending, state.pending)) {
+    const bound = terminalDirectiveBound(right.source.features);
+    return { ...bound, localProcedureActivity: true, outerPending: state.pending,
+      key: bound.key + ":procedure-activity:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
+  }
+  if (state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.outerPending && equalStructuredValues(left.outerPending, state.pending) &&
+      (left.localProcedureActivity || !left.selectedAdministration && !left.signedTarget && !left.leadingGuard) &&
+      right.stage === "scalar-source" && right.source.localProcedureScope) {
+    const bound = terminalDirectiveBound(left.featureBound + right.source.features + 4);
+    const outgoingProcedureScopeLink = right.source.outgoingScopedProcedureLink;
+    return { ...bound, scopedProcedureTail: true, outerPending: state.pending, outgoingProcedureScopeLink,
+      key: bound.key + ":scoped-procedure-tail:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end +
+        (outgoingProcedureScopeLink ? ":next:" + outgoingProcedureScopeLink.start + ":" + outgoingProcedureScopeLink.end : "") };
+  }
+  if (state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.scopedProcedureTail && left.outerPending && equalStructuredValues(left.outerPending, state.pending) &&
+      right.stage === "conjunction-marker" && right.receiving?.marker.sourceRange &&
+      !right.receiving.marker.implicit && !left.outgoingProcedureScopeLink) {
+    const link = right.receiving.marker.sourceRange;
+    return { ...left, outgoingProcedureScopeLink: link, key: left.key + ":next-scope:" + link.start + ":" + link.end };
+  }
+  if (state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.scopedProcedureTail && left.outerPending && equalStructuredValues(left.outerPending, state.pending) &&
+      right.stage === "scalar-source" && right.source.localProcedureActivity === "open")
+    return { ...left, featureBound: left.featureBound + right.source.features + 4,
+      key: left.key + ":activity:" + right.source.features };
+  if (state.members === 1 && left.stage === "scalar-source" &&
+      (left.source.selectedProcedureSite === "closed" || left.source.localProcedureActivity === "bound") &&
+      right.stage === "instruction-text" && right.authoredInstruction) {
+    // Original opaque advice competes without claiming the Action's
+    // Activity slot. Keep it as source text on this support only.
+    const bound = terminalDirectiveBound(left.source.features + right.featureBound);
+    const outer = state.pending;
+    return { ...bound, outerPending: outer, key: bound.key + ":authored-procedure-advice:" +
+      right.key + (outer ? ":" + outer.sourceRange.start + ":" + outer.sourceRange.end : "") };
+  }
   if (state.members === 1 && left.stage === "scalar-source" &&
       left.source.selectedProcedureSite === "closed" && right.stage === "scalar-source" &&
       right.source.localProcedureActivity === "open") {
@@ -24765,6 +24808,10 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // attached to their original incidence, not to a replacement reading.
     return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth, undefined, { predicate: left.source });
   if (left.stage !== "scope-predicate" || !left.source.marked) return;
+  if (left.source.clinical && right.stage === "scalar-source" && right.source.localProcedureActivity === "bound") {
+    const bound = terminalDirectiveBound(right.source.features + 2 * left.source.sourceWidth);
+    return { ...bound, localProcedureActivity: true, scopedTail: true, key: bound.key + ":scoped-procedure" };
+  }
   if (right.stage === "terminal-directive-observation") {
     const features = right.featureBound + 2 * left.source.sourceWidth;
     if (left.source.executable && right.signedTarget)
@@ -24974,6 +25021,11 @@ export function utteranceCurrentQuery(
     compose(producer, active, leftInput, rightInput, start, split, end) {
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
       if (producer === utteranceProduction) {
+        // A predicate beyond an explicitly recorded separate conjunction
+        // cannot retrospectively close the preceding scoped procedure.
+        if (left.stage === "terminal-directive-observation" && left.outgoingProcedureScopeLink &&
+            right.stage === "scope-predicate" &&
+            left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
         if (rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const transported = transportUnmeasuredTime<UtterancePendingTimeQuery>(context, active, left, right, start, split, end);
         if (transported) return transported.stage === "pending-time"
@@ -25139,6 +25191,11 @@ export function utteranceCurrentQuery(
     },
     transfer(producer, active, left, right, start, split, end) {
       if (producer === utteranceProduction) {
+        // A predicate beyond an explicitly recorded separate conjunction
+        // cannot retrospectively close the preceding scoped procedure.
+        if (left.stage === "terminal-directive-observation" && left.outgoingProcedureScopeLink &&
+            right.stage === "scope-predicate" &&
+            left.outgoingProcedureScopeLink.end <= context.tokens[split].sourceStart) return undefined;
         if (rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const transported = transportUnmeasuredTime<UtterancePendingTimeCurrent>(context, active, left, right, start, split, end);
         if (transported) return transported;

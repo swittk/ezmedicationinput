@@ -30,7 +30,24 @@ it("keeps separate authored materials on repeated configured heads in every view
 
 it("keeps the selected native analysis when the additional vocabulary is unrelated", () => {
   const source = "If irritated, wash hands after shaking the bottle and if red, wash face after use";
-  expect(parseSig(source, vocabulary)).toEqual(parseSig(source));
+  const parsed = parseSig(source);
+  expect(parseSig(source, vocabulary)).toEqual(parsed);
+  expect(parsed.meta.leftoverText || "").toBe("");
+  const anatomy = ["hands", "face"], activities = ["shaking the bottle", "use"];
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(input);
+    const graphs = course.stages.flatMap(stage => stage.administrations)
+      .flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+    const graph = graphs.find(candidate => candidate.actions.length === 2);
+    expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["wash", "wash"]);
+    expect(graph?.actions.map(action => action.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text))
+      .toEqual(anatomy);
+    expect(graph?.actions.map(action => action.args.find(arg => arg.role === AdviceArgumentRole.Activity)?.text))
+      .toEqual(activities);
+    expect(graph?.relations?.filter(relation => relation.kind === "if")
+      .map(relation => [relation.toActionIndex, relation.condition?.text]))
+      .toEqual([[0, "irritated"], [1, "red"]]);
+  }
 });
 
 it("keeps qualified warm water on a twice-daily tablet with a registered qualifier", () => {

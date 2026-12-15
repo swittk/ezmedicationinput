@@ -234,8 +234,10 @@
       "aliases": [
         "shake",
         "shake well",
+        "shaking",
         "เขย่า"
       ],
+      "activityAliases": ["shaking"],
       "procedural": true,
       "argumentParser": "container-activity",
       "realizer": "container-activity"

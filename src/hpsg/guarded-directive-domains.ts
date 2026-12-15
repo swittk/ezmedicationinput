@@ -1247,6 +1247,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly pendingProcedureActivityEnd?: number;
   readonly amountOwner?: TextRange;
+  readonly localProcedureScope?: true;
+  readonly scopedProcedureLink?: true;
+  readonly outgoingScopedProcedureLink?: TextRange;
   readonly siteOperation?: "form-site-relative" | "restrict-site";
   readonly immediate?: true;
   readonly repeatSlots?: number;
@@ -1757,13 +1760,22 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
         schedule.sourceRanges?.length !== 1 || !equalStructuredValues(schedule.sourceRanges[0], event.source)) return;
   } else if (event.timing) return;
   const nominal = event.daughters[0].nominal;
-  if (nominal.kind !== "activity" || !nominal.temporalActivity || nominal.argument?.role !== AdviceArgumentRole.Activity) return;
-  for (const role of event.daughters)
-    if (event.kind === "relation-coordination" && role.nominal !== nominal ||
-        role.nominal.kind !== "activity" || !role.nominal.temporalActivity ||
-        role.nominal.argument?.role !== AdviceArgumentRole.Activity ||
+  for (let i = 0; i < event.daughters.length; i++) {
+    const role = event.daughters[i], noun = role.nominal;
+    if (event.kind === "relation-coordination" && noun !== nominal || noun.kind !== "activity" ||
         role.quantity || role.timing && !schedule ||
         role.relation !== AdviceRelation.Before && role.relation !== AdviceRelation.After) return;
+    if (noun.temporalActivity && noun.argument?.role === AdviceArgumentRole.Activity) continue;
+    // A completed nonfinite Action is also a typed Activity. Its original
+    // Container or Object remains nested; none of it can donate a dose.
+    const inner = noun.actionSynsem, directive = inner?.valence.instructionDirectives?.[0];
+    if (!inner || !directive || directive.activityForm !== "nonfinite" ||
+        inner.valence.instructionDirectives?.length !== 1 ||
+        inner.valence.instructionActions?.length !== 1 ||
+        selectedActionOrigin(directive.frame) !== selectedActionOrigin(inner.valence.instructionActions[0]) ||
+        inner.head.dose || inner.head.schedule || inner.cont.condition || inner.cont.guard ||
+        inner.valence.instructionCondition || event.arguments?.[i]?.role !== AdviceArgumentRole.Activity) return;
+  }
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
@@ -1994,6 +2006,39 @@ function withDirectiveCoordination(value: ScalarUnificationConstraint,
 
 function signedConjunct(value: Pick<ScalarUnificationConstraint, "directiveScope" | "pendingEnd">): boolean {
   return value.directiveScope === "target" && value.pendingEnd === undefined;
+}
+
+/** The native coordinator already owns the selected Action identities.
+ * Independently scoped procedural conjuncts keep each guarded frame on
+ * its original support, not on a measured or shared predicate. */
+function scopedProcedureConjunction(a: IndependentActionInput, b: IndependentActionInput,
+  sourceStart: number, rightStart: number, sourceEnd: number): GuardedScalarConstraint | undefined {
+  if (a.kind === "guarded-scalar" && a.localProcedureScope && !a.outgoingScopedProcedureLink &&
+      b.kind === "conjunction-marker" && b.scalar?.kind === "scalar-unification") {
+    const marked = composeGuardedScalarConstraint(a, b.scalar, sourceStart, sourceEnd);
+    if (marked?.type !== "head-marker-phrase" || !marked.localProcedureScope) return;
+    const link = { start: rightStart, end: sourceEnd };
+    const key = marked.key + "|next-scope:" + link.start + ":" + link.end;
+    return { ...marked, key, countFreeKey: key, scopedProcedureLink: a.scopedProcedureLink,
+      outgoingScopedProcedureLink: link };
+  }
+  if (b.kind !== "guarded-scalar" || !b.localProcedureScope) return;
+  if (a.kind === "conjunction-marker" && a.scalar?.kind === "scalar-unification" && !b.scopedProcedureLink) {
+    const marked = composeGuardedScalarConstraint(a.scalar, b, sourceStart, sourceEnd);
+    if (marked?.type !== "head-marker-phrase" || !marked.localProcedureScope) return;
+    const link = b.outgoingScopedProcedureLink;
+    const key = marked.key + "|separate-scope-link" + (link ? "|next-scope:" + link.start + ":" + link.end : "");
+    return { ...marked, key, countFreeKey: key, scopedProcedureLink: true, outgoingScopedProcedureLink: link };
+  }
+  if (a.kind !== "guarded-scalar" || !a.localProcedureScope || a.scopedProcedureLink || a.outgoingScopedProcedureLink ||
+      !b.scopedProcedureLink || b.outgoingScopedProcedureLink) return;
+  const choice = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"]);
+  if (choice?.construction.operation !== "coordinate-actions") return;
+  const value = scalarConstraint(choice.motherType, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+    false, false, false, false, a.clause, a.members + b.members, a.owned + b.owned, false,
+    a.sourceWidth + b.sourceWidth, false);
+  return guardedScalarDescriptor(retainLocalProcedureScope(
+    retainIndependentAdvice(withDirectiveCoordination(value, "coordinated"), true)));
 }
 
 function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
@@ -2263,6 +2308,12 @@ function independentAdviceOperand(value: ScalarUnificationConstraint | GuardedSc
       value.directiveCoordination === "coordinated" && !!value.independentAdvice);
 }
 
+function localProcedureScopeTarget(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return value.kind === "scalar-unification" && value.members === 1 &&
+    value.pendingProcedureActivityEnd === undefined && !value.directiveScope &&
+    (value.selectedProcedureSite === "closed" || value.localProcedureActivity === "bound");
+}
+
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   scopePredicate: boolean; scopeTarget: boolean; scalarUnification: boolean;
 } {
@@ -2270,7 +2321,7 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   return {
     scopePredicate,
     scopeTarget: value.kind !== "scope-predicate" && (signedConjunct(value) && value.directiveCoordination !== "marked-target" ||
-      independentAdviceOperand(value) || value.scopeOwner && !value.preparationBinding &&
+      independentAdviceOperand(value) || localProcedureScopeTarget(value) || value.scopeOwner && !value.preparationBinding &&
       !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
       !(value.traits & SIGN_TRAIT_BITS.condition)),
     scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime && !value.directiveCoordination
@@ -2302,11 +2353,12 @@ export function composeScopePredicateConstraint(
       !scalarScopeReceivingRoles(target).scopeTarget) return;
   const directive = target.directiveScope === "target";
   const advice = independentAdviceOperand(target);
+  const procedure = localProcedureScopeTarget(target);
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
   if (advice && !predicate.executable) return;
-  if (directive || advice ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
+  if (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
   if (!selected || selected.construction.operation !== "scope" ||
       selected.construction.headSide !== (leftPredicate ? "right" : "left")) return;
@@ -2316,7 +2368,7 @@ export function composeScopePredicateConstraint(
   if (target.members) traits |= SIGN_TRAIT_BITS.procedure;
   if (predicate.executable && !directive) traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
   const original = scalarConstraint(selected.motherType, traits,
-    target.route, target.schedule, target.prn || !directive && !advice && !predicate.executable, target.cycle, target.clause, target.members,
+    target.route, target.schedule, target.prn || !directive && !advice && !procedure && !predicate.executable, target.cycle, target.clause, target.members,
     left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding,
     undefined, undefined, directive ? leftPredicate ? "fronted" : "postposed" : undefined,
     target.signedNegative);
@@ -2325,9 +2377,15 @@ export function composeScopePredicateConstraint(
     return guardedScalarDescriptor(retainRegisteredFollowUp(
       { ...original, key, countFreeKey: key, measuredProhibition: target.measuredProhibition }, !!target.followUp));
   }
-  const scoped = !directive && !advice && predicate.executable ? measuredClinicalScalar(original) : original;
+  const scoped = !directive && !advice && !procedure && predicate.executable ? measuredClinicalScalar(original) : original;
+  if (procedure) return guardedScalarDescriptor(retainLocalProcedureScope(retainIndependentAdvice(scoped, true)));
   const received = retainRegisteredFollowUp(scoped, !!target.followUp);
   return guardedScalarDescriptor(retainIndependentAdvice(received, advice && !!target.independentAdvice));
+}
+
+function retainLocalProcedureScope(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|scoped-local-procedure";
+  return { ...value, key, countFreeKey: key, localProcedureScope: true };
 }
 
 function retainIndependentAdvice(value: ScalarUnificationConstraint, advice: boolean): ScalarUnificationConstraint {
@@ -2356,8 +2414,11 @@ export function composeGuardedScalarConstraint(
   const original = retainRegisteredFollowUp(scalar, scalar.members === 1 && !!(left.followUp || right.followUp));
   const independent = !!(left.independentAdvice && !right.members && scalar.members === left.members ||
     right.independentAdvice && !left.members && scalar.members === right.members);
-  return guardedScalarDescriptor(retainIndependentAdvice(original,
-    independent && !((left.traits | right.traits) & SIGN_TRAIT_BITS.dose)));
+  const exactAdvice = retainIndependentAdvice(original,
+    independent && !((left.traits | right.traits) & SIGN_TRAIT_BITS.dose));
+  return guardedScalarDescriptor(scalar.members === 1 &&
+    (left.localProcedureScope && !right.members || right.localProcedureScope && !left.members)
+    ? retainLocalProcedureScope(exactAdvice) : exactAdvice);
 }
 
 /** One schema-only dispatch for the existing producer to bind. No role
@@ -3007,6 +3068,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           left: state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) ? RepeatModifier : 0,
           right: state.repeatSlots === RepeatFields.Attached ? 0 : state.repeatSlots & RepeatFields.Marked ? RepeatAnchor : RepeatMarker
         };
+        if (state.scopedProcedureLink) return { left: state.outgoingScopedProcedureLink ? 0 : DirectiveMarkerFromRight,
+          right: DirectiveConjunctLeft };
+        if (state.kind === "guarded-scalar" && state.localProcedureScope)
+          return { left: scalar | DirectiveConjunctLeft, right: scalar | DirectiveMarkerFromLeft };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
         if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
@@ -3145,6 +3210,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         return calendarState(scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, a.prn, a.cycle,
           a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "attached", b.calendarSequence);
       }
+      // For independently closed guarded clauses under the same overt
+      // conjunction, append the next guarded clause to the left prefix.
+      // A right-hand group would repeat the same links and scope owners:
+      // the original operation cannot expand a guard over an explicitly
+      // guarded sister. No dependent, OR, or open local argument is folded.
+      if (a.kind === "conjunction-marker" && b.kind === "guarded-scalar" &&
+          b.localProcedureScope && b.directiveCoordination === "coordinated" &&
+          !b.scopedProcedureLink && !b.outgoingScopedProcedureLink) return;
+      const scoped = scopedProcedureConjunction(a, b,
+        context.tokens[start].sourceStart, context.tokens[_split].sourceStart, context.tokens[end - 1].sourceEnd);
+      if (scoped) return scoped;
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
