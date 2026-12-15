@@ -22522,6 +22522,7 @@ interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly courseEnd?: TextRange;
   readonly courseEndPrefix?: TextRange;
   readonly courseLink?: TextRange;
+  readonly separatedText?: TextRange;
 }
 interface OpenAlternativePair extends HpsgActiveConstraint {
   readonly stage: "open-alternative-pair";
@@ -24209,6 +24210,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { ...left, orderedProcedureEnd,
       key: "closed-directive-pair:amount-procedure:" + state.members + ":" + orderedProcedureEnd };
   }
+  if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending &&
+      !left.trailingAlternative && !left.alternativeTail && state.members === (left.memberCount ?? 2) &&
+      right.stage === "instruction-text" && right.separatedText &&
+      context.tokens[split - 1].sourceEnd <= right.separatedText.start) {
+    // The adjacent independent prose is retained on the original edge.
+    // It cannot extend the closed ordered Procedure or donate a new member.
+    return { ...left, orderedProcedureEnd: undefined, key: "closed-directive-pair:text:" +
+      state.members + ":" + Number(!!left.hasAmountSource) };
+  }
   if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
       !left.outerPending && !left.trailingAlternative && !left.alternativeTail &&
       state.members === (left.memberCount ?? 2) && localTerminalReceipt(right))
@@ -24814,11 +24824,22 @@ export function utteranceCurrentQuery(
             courseEnd.start + ":" + courseEnd.end, featureBound: 1 };
         }
       }
-      if (sign.type === "instruction-sign" && valence.instructions?.length === 1 &&
+      if (valence.instructions?.length === 1 &&
           !valence.instructions[0].frames?.length && valence.instructions[0].attachment === "administration" &&
           onlyDefinedFields(head, []) && onlyDefinedFields(valence, ["instructions"]) &&
-          onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []))
-        return { stage: "instruction-text", key: "instruction-text:1", featureBound: 1 };
+          onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, [])) {
+        const first = sign.tokens[0];
+        const ranges = valence.instructions[0].evidence?.[0]?.spans;
+        const range = ranges?.length === 1 && ranges[0];
+        if (range && sign.tokens.length >= 2 && isPunctuation(normalizeTokenLower(first)) &&
+            range.start === sign.tokens[1].sourceStart && range.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+          const separatedText = { start: range.start, end: range.end };
+          return { stage: "instruction-text", key: "separated-instruction-text:" +
+            range.start + ":" + range.end, featureBound: 1, separatedText };
+        }
+        if (sign.type === "instruction-sign")
+          return { stage: "instruction-text", key: "instruction-text:1", featureBound: 1 };
+      }
       return postposedLimitObservation(sign) ?? markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
         currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? conditionalLinkObservation(sign) ?? currentDelimiter(sign) ??
         currentScalarSource(sign, context) ?? detachedAmountObservation(sign) ??
