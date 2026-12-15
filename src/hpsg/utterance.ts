@@ -20978,7 +20978,7 @@ interface UtterancePendingScopedScalarsCurrent {
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
 const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048,
-  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384 }
+  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768 }
 
 // Retain separate occupancy for restrictions that can accompany a cadence.
 // Their actual dates, intervals and interpretation stay on the selected sign.
@@ -20986,10 +20986,11 @@ function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): 
   if (!schedule) return 0;
   return (schedule.dayOfMonth?.length ? ScalarModifierDimension.MonthDay : 0) |
     (schedule.calendarEvents?.length ? ScalarModifierDimension.CalendarDate : 0) |
-    (schedule.clockWindow ? ScalarModifierDimension.ClockWindow : 0);
+    (schedule.clockWindow ? ScalarModifierDimension.ClockWindow : 0) |
+    (schedule.eventWindow ? ScalarModifierDimension.ActivityWindow : 0);
 }
 const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDimension.CalendarDate |
-  ScalarModifierDimension.ClockWindow;
+  ScalarModifierDimension.ClockWindow | ScalarModifierDimension.ActivityWindow;
 
 /** Receiving occupancy for the two different registered Time sources.
  * The originating graph edge retains all branch witnesses and values. */
@@ -21227,15 +21228,21 @@ function unionTextRanges(left: TextRange | undefined, right: TextRange | undefin
 function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, recipient = false,
   eventChoice = false, followsCourse = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem;
+  // A registered activity window has an authored counseling surface,
+  // but is observed as one temporal restriction. Its text remains on
+  // the lexical source; it neither grants cadence nor adds an Action.
+  const windowInstruction = !dose && !recipient && head.schedule?.eventWindow &&
+    valence.instructions?.length === 1 && !valence.instructions[0].frames?.length &&
+    sign.type === "instruction-sign" && evidenceAt(sign, 0)?.rule === "hpsg.lex.instruction.administrationWindow";
   return onlyDefinedFields(head, dose ? ["dose", "route", "schedule"] : ["route", "schedule"]) &&
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, "dayOfWeek", "timeOfDay", "when",
-      "dayOfMonth", "calendarEvents", "clockWindow",
+      "dayOfMonth", "calendarEvents", "clockWindow", "eventWindow",
       "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
       ...(selectedOccurrenceBoundRange(sign.synsem) ? ["occurrenceCap", "countMax"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ["maxDosePerPeriod"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ["maxDosePerAdministration"] : []),
       ...(selectedScalarCount(sign.synsem) ? ["count"] : []), ...(eventChoice ? ["eventAlternatives"] : [])]) &&
-    onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []),
+    onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []), ...(windowInstruction ? ["instructions"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
       "recurrenceRanges", "independentFrequency", "independentCadence", "countCadences", "dailyFrequencyDefault",
