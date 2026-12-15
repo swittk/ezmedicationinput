@@ -31,7 +31,7 @@ import { clinicalMemberInputs, clinicalDaughterDomains, coordinatedDaughterDomai
 import { signedMemberFactors, conjunctEvent, type ActivityPair, type SignedArgumentSpan } from "./signed-member-factors";
 import { joinIndependentOperands, joinLinkedOperands } from "./closed-native-product";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, measuredSupport, selectedActivity, sole, preparedProcedureProduct, procedureSequenceDomains, scheduledProcedureRoot, serialProcedureCoverage } from "./procedure-sequence-domains";
-import { guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
+import { RepeatMarker, RepeatAnchor, RepeatModifier, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
 import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
@@ -17866,8 +17866,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       // Constructed coordination can receive a leading marker; a marked
       // preparation can consume its lexical Method. Keep the declared roles.
       if (producer === UNIFY_ADJACENT.restricted) return {
-        left: 1 | 8 | 32 | 64 | 256 | 512 | 1024 | 2048 | 16384 | 65536 | 131072,
-        right: 2 | 32 | 64 | 256 | 512 | 1024 | 2048 | 32768 | 65536 | 131072
+        left: RepeatAnchor | RepeatModifier | 1 | 8 | 32 | 64 | 256 | 512 | 1024 | 2048 | 16384 | 65536 | 131072,
+        right: RepeatMarker | RepeatAnchor | 2 | 32 | 64 | 256 | 512 | 1024 | 2048 | 32768 | 65536 | 131072
       };
       // The one non-Utterance result mode belongs to the actual native seed,
       // so every constructed result of this bound producer is excluded.

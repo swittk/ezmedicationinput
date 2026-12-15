@@ -9,7 +9,7 @@ import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenc
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
+import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
@@ -1247,6 +1247,9 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
   readonly pendingProcedureActivityEnd?: number;
   readonly siteOperation?: "form-site-relative" | "restrict-site";
+  readonly immediate?: true;
+  readonly repeatSlots?: number;
+  readonly repeatCoordination?: true;
   readonly courseResult?: TextRange;
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
@@ -1665,7 +1668,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
-  return clinical ? measuredClinicalScalar(result) : result;
+  const timed = head.schedule?.when?.some(event => event === EventTiming.Immediate) ? immediateSource(result) : result;
+  return clinical ? measuredClinicalScalar(timed) : timed;
 }
 
 /** A registered Until Result is a dependent of its original Action, not
@@ -2139,9 +2143,10 @@ function composeScalarConstraintFields(
   // so the same source has one bound across all lexical partitions.
   const scopeOwner = owner?.scopeOwner ?? true;
   const sourceWidth = left.sourceWidth + right.sourceWidth;
-  return scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
+  const result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  return left.immediate || right.immediate ? immediateSource(result) : result;
 }
 
 /** Preserve the existing public scalar equation and its strict input kind.
@@ -2538,6 +2543,55 @@ export function leadingImplicitActionConstraint(source: IndependentActionConstra
   return markedActionConstraint(source);
 }
 
+function immediateSource(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|immediate";
+  return { ...value, immediate: true, key, countFreeKey: key };
+}
+
+// These roles index only original UNIFY incidences. The marker closes
+// an Action, and only a measured Immediate can consume that marked Action.
+export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 << 22;
+const enum RepeatFields { Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16 }
+
+function repeatState(value: ScalarUnificationConstraint, repeatSlots: number): ScalarUnificationConstraint {
+  const key = value.key + "|repeat:" + repeatSlots;
+  return { ...value, repeatSlots, repeatCoordination: repeatSlots === RepeatFields.Attached && value.members === 2 ? true : undefined, key, countFreeKey: key };
+}
+
+function repeatActionSource(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont } = sign.synsem;
+  const action = valence.instructionActions?.[0];
+  if (action?.predicate.semanticClass !== "repeat" || action.polarity || sign.warnings?.length ||
+      valence.instructionActions?.length !== 1 || head.method || head.dose || head.schedule ||
+      action.span.start !== sign.tokens[0]?.sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  // An Amount or nominal Object alone does not resolve whether the
+  // following cadence belongs to a separate administration.
+  const open = action.args.length === 1 && !valence.prn &&
+    (action.args[0].role === AdviceArgumentRole.Amount || action.args[0].role === AdviceArgumentRole.Object);
+  return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0));
+}
+
+function repeatJoin(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
+  if (b.kind !== "scalar-unification") return;
+  if (a.kind === "predicate-boundary" && b.repeatSlots && !(b.repeatSlots & (RepeatFields.Marked | RepeatFields.OpenAmount))) {
+    return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
+      false, false, b.prn, false, b.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+      b.repeatSlots | RepeatFields.Marked);
+  }
+  if (a.kind !== "scalar-unification") return;
+  if (a.repeatSlots && !(a.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) && b.type === "prn-sign" && b.prn) {
+    return repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, false, true, false,
+      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), RepeatFields.Head | RepeatFields.Need);
+  }
+  if (b.repeatSlots && b.repeatSlots & RepeatFields.Marked && !a.repeatSlots &&
+      a.immediate && a.traits & SIGN_TRAIT_BITS.dose && a.pendingEnd === undefined && a.members <= 1)
+    return repeatState(scalarConstraint(a.members ? "coordination-phrase" : "clause-sign", a.traits | b.traits, a.route, true, a.prn, false,
+      a.clause, a.members + 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Attached);
+}
+
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
   const scalar = scalarScopeConstraint(sign, options, context);
   const preparation = preparedTransferConstraint(sign);
@@ -2884,7 +2938,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     }
     // Preserve every existing native producer choice. Only a still
     // unclassified actual leaf can enter the separate sequence-only ingress.
-    if (!value) return procedureSequenceMarkerConstraint(sign) ?? procedureSequenceConstraint(context, sign);
+    if (!value) return procedureSequenceMarkerConstraint(sign) ?? procedureSequenceConstraint(context, sign) ?? repeatActionSource(sign);
     if (value.kind === "procedure-action") {
       const sequence = procedureSequenceConstraint(context, sign);
       if (sequence) {
@@ -2905,13 +2959,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "procedure-atom") return sparse;
       if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
-      if (state.kind === "predicate-boundary") return { left: HoldBoundary | sparse.left, right: PredicateBoundaryRole | sparse.right };
+      if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left, right: PredicateBoundaryRole | sparse.right };
       const input = scalarInput(state), receiving = input && scalarScopeReceivingRoles(input);
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
       if (state.kind === "scope-predicate")
         return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.repeatSlots) return {
+          left: state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) ? RepeatModifier : 0,
+          right: state.repeatSlots === RepeatFields.Attached ? 0 : state.repeatSlots & RepeatFields.Marked ? RepeatAnchor : RepeatMarker
+        };
         if (state.calendarHold === "targeted") return { left: SignedTimeScopeRole, right: HoldBoundary };
         if (state.calendarHold === "dated") return { left: scalar, right: 0 };
         if (state.calendarHold === "conditioned") return { left: 0, right: 0 };
@@ -2925,9 +2983,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | sparse.left | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
+        return { left: scalar | sparse.left | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+          right: scalar | sparse.right | (state.type === "prn-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }
@@ -2991,6 +3049,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      if (a.kind === "scalar-unification" && a.repeatSlots || b.kind === "scalar-unification" && b.repeatSlots) {
+        return repeatJoin(a, b);
+      }
       const procedure = composeProcedureEventConstraint(a, b);
       if (procedure) return procedure;
       const method = composeProcedureMethodConstraint(a, b);
