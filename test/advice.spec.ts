@@ -2570,11 +2570,23 @@ describe("coordinated procedure activity relations", () => {
       expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
       expect(clause.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(clause.schedule?.activityTiming).toBeUndefined();
+      const retained = (result: typeof parsed) => {
+        expect(result.meta.leftoverText || "").toBe("");
+        const wash = result.meta.canonical.clauses.flatMap(item => item.instructionGraph?.actions ?? [])
+          .find(action => action.predicate.lemma === "wash");
+        expect(wash?.args.filter(arg => arg.role === AdviceArgumentRole.Activity).map(arg => arg.relation))
+          .toEqual([AdviceRelation.Before, AdviceRelation.After]);
+      };
+      retained(parsed);
       for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
         const course = importCanonicalCourse(input);
         expect(course.stages.flatMap(stage => stage.administrations)).toHaveLength(1);
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-          .toMatch(/before (?:use )?and after use/u);
+        const generated = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(generated).toMatch(/before (?:use )?and after use/u);
+        const reparsed = parsePublicSig(generated, { locale: "en" });
+        retained(reparsed);
+        expect(reparsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
+        expect(reparsed.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
         expect(calculateTotalUnits({ dosage: input, from: "2026-12-05T00:00:00Z",
           orderedAt: "2026-12-05T00:00:00Z", timeZone: "UTC", durationValue: 2,
           durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(2);

@@ -1,3 +1,4 @@
+import { equalStructuredValues } from "../stable-structure";
 import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
@@ -1243,6 +1244,8 @@ export function composePreparedTransferConstraint(left: PreparedTransferConstrai
 type DirectiveScope = "target" | "fronted" | "postposed";
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly pendingProcedureActivityEnd?: number;
   readonly siteOperation?: "form-site-relative" | "restrict-site";
   readonly courseResult?: TextRange;
   readonly directiveScope?: DirectiveScope;
@@ -1705,9 +1708,47 @@ function siteRelativeScalar(sign: HpsgSign): ScalarUnificationConstraint | undef
     undefined, 0, owned, true, sign.tokens.length, false);
 }
 
+function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem, event = cont.eventSelections?.[0];
+  if (!event || sign.type !== "event-complement-phrase" && sign.type !== "event-coordination-phrase" ||
+      !onlyProcedureFields(head, ["schedule"]) || !onlyProcedureFields(valence, ["instructions", "temporal"]) ||
+      valence.temporal && !onlyProcedureFields(valence.temporal, []) ||
+      !onlyProcedureFields(cont, ["clauseKind", "eventSelections", "eventSyntax"]) ||
+      nonlocal && !onlyProcedureFields(nonlocal, []) || cont.eventSelections?.length !== 1 ||
+      cont.eventSyntax?.kind !== "phrase" || cont.eventSyntax.selection !== event ||
+      (event.kind !== "complement" && event.kind !== "relation-coordination" && event.kind !== "coordination") ||
+      event.owner || event.administration || event.condition || event.representation !== "instruction" ||
+      event.initialActivity || !event.daughters.length ||
+      valence.instructions?.length !== 1 || valence.instructions[0] !== event.instruction ||
+      event.instruction.frames?.length || event.source.start !== sign.tokens[0].sourceStart ||
+      event.source.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
+  const schedule = head.schedule;
+  if (schedule) {
+    if (schedule.attachmentClass !== "procedure" ||
+        !onlyProcedureFields(schedule, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
+        !schedule.activityTiming?.length || !event.timing ||
+        !equalStructuredValues(schedule.activityTiming, event.timing.schedule.activityTiming) ||
+        schedule.sourceRanges?.length !== 1 || !equalStructuredValues(schedule.sourceRanges[0], event.source)) return;
+  } else if (event.timing) return;
+  const nominal = event.daughters[0].nominal;
+  if (nominal.kind !== "activity" || !nominal.temporalActivity || nominal.argument?.role !== AdviceArgumentRole.Activity) return;
+  for (const role of event.daughters)
+    if (event.kind === "relation-coordination" && role.nominal !== nominal ||
+        role.nominal.kind !== "activity" || !role.nominal.temporalActivity ||
+        role.nominal.argument?.role !== AdviceArgumentRole.Activity ||
+        role.quantity || role.timing && !schedule ||
+        role.relation !== AdviceRelation.Before && role.relation !== AdviceRelation.After) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const scalar = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
+    0, owned, true, sign.tokens.length, false);
+  const key = scalar.key + "|local-procedure-activity:" + event.daughters.length;
+  return { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" };
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   return readScalarConstraint(sign, false, context) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
-    authoredRelativeDirectiveTime(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
+    authoredRelativeDirectiveTime(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
 }
 
 /** The independent Action's original Site valence carries its own selected
@@ -1722,7 +1763,7 @@ function selectedProcedureSiteConstraint(sign: HpsgSign): ScalarUnificationConst
       !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["site", "instructionActions", "instructionDirectives"]) ||
       !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, []) ||
       sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
-      action.args.length !== 1 || action.args[0].role !== AdviceArgumentRole.Site ||
+      !action.args.length || action.args[0].role !== AdviceArgumentRole.Site ||
       action.args[0].relation || !action.args[0].coding?.code || !action.args[0].span ||
       !intrinsicActionDirective(action) || hasDirectiveGovernor(valence.instructionActions)) return;
   const owned = scalarSourceOwned(sign);
@@ -1736,12 +1777,24 @@ function selectedProcedureSiteConstraint(sign: HpsgSign): ScalarUnificationConst
     nonfinite: directive.activityForm === "nonfinite", cleansing: action.predicate.semanticClass === "cleanse", technique
   };
   const high = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (range.end !== action.span.end) return;
+  let pendingActivity: number | undefined;
+  if (action.args.length > 1) {
+    // The Site may close first while the same registered Action still
+    // requires its authored Activity roles. Their values stay on D.
+    for (let i = 1; i < action.args.length; i++) {
+      const arg = action.args[i];
+      if (arg.role !== AdviceArgumentRole.Activity || !arg.span || arg.span.start < range.end ||
+          (arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After)) return;
+      pendingActivity = Math.max(pendingActivity ?? 0, arg.span.end);
+    }
+    if (pendingActivity !== action.span.end) return;
+  } else if (range.end !== action.span.end) return;
   if (!site) {
     if (sign.type !== "instruction-sign" || high !== directive.head.end || range.start < high ||
         range.end <= high || directive.head.start !== action.span.start) return;
-    return procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    const value = procedureSiteScalar(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
       cont.clauseKind, 1, owned, true, sign.tokens.length, false, range.start, range.end), "pending", boundary);
+    return procedureActivityExtent(value, pendingActivity);
   }
   if (sign.type !== "clause-sign" || site.attachmentClass !== "procedure" ||
       site.coordination || site.preparationHeads?.length || site.destination || site.restrictions?.length ||
@@ -1755,8 +1808,15 @@ function selectedProcedureSiteConstraint(sign: HpsgSign): ScalarUnificationConst
     cont.clauseKind, 1, owned, true, sign.tokens.length, false), "closed", boundary);
 }
 
+function procedureActivityExtent(value: ScalarUnificationConstraint, extent: number | undefined): ScalarUnificationConstraint {
+  if (extent === undefined) return value;
+  const key = value.key + "|pending-procedure-activity:" + extent;
+  return { ...value, key, countFreeKey: key, pendingProcedureActivityEnd: extent };
+}
+
 export function closedSelectedProcedureSite(sign: HpsgSign): boolean {
-  return selectedProcedureSiteConstraint(sign)?.selectedProcedureSite === "closed";
+  const state = selectedProcedureSiteConstraint(sign);
+  return state?.selectedProcedureSite === "closed" && state.pendingProcedureActivityEnd === undefined;
 }
 
 function procedureSiteScalar(value: ScalarUnificationConstraint,
@@ -1964,6 +2024,17 @@ type ScalarConstraintFields = Omit<ScalarUnificationConstraint, "kind" | "key" |
 function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
+  if (right.localProcedureActivity === "open" &&
+      (left.selectedProcedureSite === "closed" || left.localProcedureActivity === "bound")) {
+    if (left.pendingProcedureActivityEnd !== undefined && left.pendingProcedureActivityEnd !== sourceEnd) return;
+    const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
+    if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
+        selected.construction.headSide !== "left") return;
+    const result = scalarConstraint(selected.motherType, left.traits, false, false, false, false,
+      left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
+    const key = result.key + "|local-procedure-activity-bound";
+    return { ...result, key, countFreeKey: key, localProcedureActivity: "bound" };
+  }
   if (left.selectedProcedureSite || right.selectedProcedureSite) {
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
         right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route || right.schedule ||
@@ -1974,8 +2045,9 @@ function composeScalarConstraintFields(
     const traits = ((left.traits | right.traits | SIGN_TRAIT_BITS.procedure) &
       ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["site-head"] |
         SIGN_TRAIT_BITS["site-location"] | SIGN_TRAIT_BITS["event-adjunct"]));
-    return procedureSiteScalar(scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
+    const value = procedureSiteScalar(scalarConstraint(schema.motherType, traits, false, false, false, false, left.clause,
       1, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false), "closed", left.siteBoundary);
+    return procedureActivityExtent(value, left.pendingProcedureActivityEnd);
   }
   if (left.calendarHold === "open" || left.calendarHold === "targeted" || left.calendarHold === "marked") {
     if (left.pendingEnd !== sourceEnd || right.members || !right.schedule || right.route || right.prn ||
@@ -2043,7 +2115,16 @@ function composeScalarConstraintFields(
       left.scopeOwner, left.sourceWidth + right.sourceWidth, false);
     return { ...body, siteOperation: operation };
   }
-  if (operation !== "unify" || selected.motherType === "site-coordination-phrase") return;
+  if (left.localProcedureActivity === "bound" && right.type === "connector-sign" &&
+      operation === "unify" && selected.construction.kind === "head-marker" && selected.construction.headSide === "left") {
+    const value = scalarConstraint(selected.motherType, left.traits | SIGN_TRAIT_BITS.marked,
+      false, false, false, false, left.clause, left.members, left.owned + right.owned, true,
+      left.sourceWidth + right.sourceWidth, false);
+    const key = value.key + "|marked-procedure-activity";
+    return { ...value, key, countFreeKey: key, localProcedureActivity: "marked" };
+  }
+  if (right.localProcedureActivity === "open" || left.localProcedureActivity === "open" ||
+      operation !== "unify" || selected.motherType === "site-coordination-phrase") return;
   let traits = (left.traits | right.traits) & ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked);
   if (selected.motherType !== "site-sign" && selected.motherType !== "restricted-site-phrase")
     traits &= ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]);
@@ -2785,8 +2866,7 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign);
-
-    if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.siteBoundary) {
+    if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.pendingProcedureActivityEnd === undefined && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };
     }
@@ -2985,7 +3065,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           return;
         const result = composeScalarScopeConstraint(leftScalar, rightScalar,
           context.tokens[start].sourceStart, context.tokens[end - 1].sourceEnd);
-        if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.siteBoundary)
+        if (result?.kind === "scalar-unification" && result.selectedProcedureSite === "closed" && result.pendingProcedureActivityEnd === undefined && result.siteBoundary)
           return { ...result, procedureSequence: procedureSequenceConstraintForSite(context, result.siteBoundary,
             start, end, result.owned) };
         return result;

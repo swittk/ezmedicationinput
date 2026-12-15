@@ -18876,6 +18876,20 @@ function frontedSlots(sign: HpsgSign, guarded: boolean): number {
 /** Open Event syntax still needs its own head or nominal. It cannot
  * enter ordinary scope through the member unifier. Keep independently
  * selected targets, linked programs and meal-pattern refinement live. */
+/** A bare relation still requires its registered endpoints. A source
+ * preservation lexical reading of the same standalone governor cannot own
+ * a C adjunct while that dependency has not been discharged. */
+function openTemporalGovernor(sign: HpsgSign): boolean {
+  const { head, cont, valence } = sign.synsem;
+  if (sign.tokens.length !== 1 || head.dose || head.method || head.schedule ||
+      valence.instructionActions?.length || cont.utterance || cont.eventSelections?.length ||
+      cont.coordinationMarker || valence.instructionCondition) return false;
+  if (hasOpenInstructionRelation(sign.synsem)) return true;
+  const relation = valence.patientInstruction &&
+    resolveAdviceRelationSurface(normalizeTokenLower(sign.tokens[0]));
+  return relation === AdviceRelation.Before || relation === AdviceRelation.After;
+}
+
 function scopeOperand(sign: HpsgSign): boolean {
   const { head, cont } = sign.synsem;
   return generalEventOperandClosed(sign) || sign.type === "utterance-adjunct-phrase" ||
@@ -19202,6 +19216,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
       if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
+      if (openTemporalGovernor(sign)) return recipient | delimiter;
       let roles = acceptedUtteranceLinks(sign, false) | recipient | delimiter |
         (selectedLeadingProcedureLink(sign, context.options) ? UtteranceRole.Pending : 0);
       if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
@@ -21823,6 +21838,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number): ScalarReceivingRead | undefined {
   if (!context || source.cycle || source.preparationBinding) return;
+  if (source.localProcedureActivity === "marked" && right?.kind === "coordination-marker") return right;
   if (source.calendarHold === "attached" && left?.kind === "scalar-administration" && left.bound && left.doseRange)
     return scalarAdministrationReceiving(context, left, start, end);
   const administration = left?.kind === "scalar-administration" ? left :
@@ -22249,7 +22265,15 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       nativeRoles: { left: selected ? UtteranceRole.BeforePhrase : 0,
         right: selected ? UtteranceRole.AfterPhrase | UtteranceRole.Following : 0 } };
   }
-  if (source.selectedProcedureSite === "closed") {
+  if (source.localProcedureActivity === "marked" && read?.kind === "coordination-marker") {
+    return { key: "foreign-marked-procedure:" + source.key + ":" + read.key, members: 1, rankMode: 12,
+      actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+  }
+  if (source.selectedProcedureSite === "closed" || source.localProcedureActivity === "bound") {
     // The completed Action owns the Site and can take a terminal delimiter
     // or participate as a procedure adjunct. It supplies no Dose or Route.
     return { key: "foreign-procedure-site:" + source.key, members: 1, rankMode: 12,
@@ -22516,6 +22540,7 @@ interface OpenDirectivePrefix {
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "terminal-directive-observation";
   readonly selectedAdministration?: ScalarAdministrationReceivingRead;
+  readonly localProcedureActivity?: true;
   readonly measuredGroup?: true;
   readonly scopedTail?: true;
   readonly outerPending?: HpsgUtterance["pending"];
@@ -22840,6 +22865,17 @@ function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarCo
   return { stage: "scalar-source", source, memberFields, receiving, localAlternateDirective,
     key: "utterance-current-scalar-source:" + source.key + ":" + memberFields +
       (receiving ? ":" + receiving.key : "") + (localAlternateDirective ? ":local-withholding" : "") };
+}
+
+/** An unmeasured Method and its overt outgoing linker do not fill a
+ * directive's receiving ports when no selected endpoint precedes that
+ * link. The original producer still owns the open marked constituent. */
+function openMethodWithoutReceivingEndpoint(source: ScalarUnificationConstraint | GuardedScalarConstraint,
+  left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined, start: number): boolean {
+  return source.type === "head-marker-phrase" && source.scopeOwner && source.members === 1 &&
+    left?.kind === "scalar-administration" && left.unmeasured && !left.bound &&
+    right?.kind === "coordination-marker" && !right.marker.implicit &&
+    !markedBoundModifier(left, right.marker, start);
 }
 
 /** The original scalar operation retains an unbound Dose and the selected
@@ -23772,6 +23808,15 @@ function localTerminalReceipt(source: UtteranceCurrent | UtteranceCurrentConstra
     !source.signedMemberMarker && !source.trailingAlternative;
 }
 
+function rejectsNewMemberForProcedureActivity(active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  const state = active as UtteranceConstraint | undefined;
+  return state?.kind === "utterance" && !state.pending &&
+    left.stage === "closed-directive-pair" && left.orderedProcedureEnd !== undefined &&
+    right.stage === "terminal-directive-observation" && !!right.localProcedureActivity &&
+    state.members !== (left.memberCount ?? 2);
+}
+
 function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
   context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: P, right: P, start: number, split: number, end: number
@@ -24039,6 +24084,37 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // stays on its own original edge.
     if (measured || terminal)
       return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
+  }
+  if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
+      left.source.localProcedureActivity === "bound" &&
+      (right.stage === "implicit-delimiter" || right.stage === "implicit-then-marker")) {
+    const bound = terminalDirectiveBound(left.source.features);
+    return { ...bound, localProcedureActivity: true, key: bound.key + ":procedure-activity" };
+  }
+  if (state.members === 1 && left.stage === "scalar-source" &&
+      left.source.selectedProcedureSite === "closed" && right.stage === "scalar-source" &&
+      right.source.localProcedureActivity === "open") {
+    const bound = terminalDirectiveBound(left.source.features + right.source.features);
+    const outer = state.pending;
+    return { ...bound, localProcedureActivity: true, outerPending: outer,
+      key: bound.key + ":procedure-activity" + (outer ? ":" + outer.sourceRange.start + ":" + outer.sourceRange.end : "") };
+  }
+  if (state.pending && state.members === 1 &&
+      left.stage === "conjunction-marker" && retainsPendingTimeMarker(active, left.receiving?.marker) &&
+      right.stage === "scalar-source" && right.source.localProcedureActivity === "open") {
+    const bound = terminalDirectiveBound(right.source.features);
+    return { ...bound, localProcedureActivity: true, outerPending: state.pending,
+      key: bound.key + ":procedure-activity:" + state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
+      left.orderedProcedureEnd === context.tokens[split - 1].sourceEnd &&
+      state.members === (left.memberCount ?? 2) &&
+      (right.stage === "scalar-source" && right.source.localProcedureActivity === "open" ||
+       right.stage === "terminal-directive-observation" && right.localProcedureActivity &&
+        right.outerPending?.kind === "coordination")) {
+    const orderedProcedureEnd = context.tokens[end - 1].sourceEnd;
+    return { ...left, orderedProcedureEnd,
+      key: "closed-directive-pair:amount-procedure:" + state.members + ":" + orderedProcedureEnd };
   }
   if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
       !left.outerPending && !left.trailingAlternative && !left.alternativeTail &&
@@ -24707,6 +24783,7 @@ export function utteranceCurrentQuery(
     compose(producer, active, leftInput, rightInput, start, split, end) {
       const left = leftInput as UtteranceCurrentConstraint, right = rightInput as UtteranceCurrentConstraint;
       if (producer === utteranceProduction) {
+        if (rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const transported = transportUnmeasuredTime<UtterancePendingTimeQuery>(context, active, left, right, start, split, end);
         if (transported) return transported.stage === "pending-time"
           ? pendingTimeQuery(transported.body, transported.marker, transported.memberStart,
@@ -24837,6 +24914,9 @@ export function utteranceCurrentQuery(
           (right.stage === "recipient-predicate" ||
            right.stage === "scalar-source" && right.source.type === "site-predicate-sign"))
         return scalarSourceQuery(scalar, 0);
+      if (scalar && left.stage === "scalar-source" &&
+          (right.stage === "conjunction-marker" || right.stage === "alternative-marker") &&
+          openMethodWithoutReceivingEndpoint(scalar, left.receiving, right.receiving, start)) return undefined;
       if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
@@ -24864,6 +24944,7 @@ export function utteranceCurrentQuery(
     },
     transfer(producer, active, left, right, start, split, end) {
       if (producer === utteranceProduction) {
+        if (rejectsNewMemberForProcedureActivity(active, left, right)) return undefined;
         const transported = transportUnmeasuredTime<UtterancePendingTimeCurrent>(context, active, left, right, start, split, end);
         if (transported) return transported;
         if (left.stage === "implicit-delimiter" && left.pending.kind === "coordination" &&
@@ -24992,6 +25073,9 @@ export function utteranceCurrentQuery(
           (right.stage === "recipient-predicate" ||
            right.stage === "scalar-source" && right.source.type === "site-predicate-sign"))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
+      if (scalar && left.stage === "scalar-source" &&
+          (right.stage === "conjunction-marker" || right.stage === "alternative-marker") &&
+          openMethodWithoutReceivingEndpoint(scalar, left.receiving, right.receiving, start)) return undefined;
       if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
@@ -25031,6 +25115,7 @@ export function utteranceCurrentQuery(
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause") return undefined;
+        if (source.pendingProcedureActivityEnd !== undefined) return undefined;
         if (!query.receiving && source.kind === "scalar-unification" &&
             source.members === 1 && source.scopeOwner && !source.directiveScope &&
             !source.selectedProcedureSite && !source.preparationBinding &&
@@ -25172,7 +25257,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       acceptsMarker: acceptedUtteranceLinks(sign, isAdministration),
       localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
       adjunct: guarded || measuredWarning || sign.type !== "procedure-duration-sign" &&
-        !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
+        !connective && !isAdministration && !openTemporalGovernor(sign) && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
       terminal: terminalDelimiter(sign),
       frontedPendingRight
