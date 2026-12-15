@@ -389,9 +389,9 @@ export function completeImplicitProcedureSequence(
 
 /** An intrinsic temporal linker is complete only after its actual event
  * endpoints discharge it. Sequence punctuation can also delimit a phase. */
-export function hasOpenInstructionRelation(synsem: HpsgSynsem): boolean {
+export function hasOpenInstructionRelation(synsem: HpsgSynsem, selected?: HpsgInstructionRelationMarker): boolean {
   return Boolean(synsem.cont.instructionRelationMarkers?.some(marker =>
-    !marker.implicit && relationHasSemanticClass(marker.kind, "temporal")));
+    marker !== selected && !marker.implicit && relationHasSemanticClass(marker.kind, "temporal")));
 }
 
 const EMPTY_RELATION_CONTENT: Pick<

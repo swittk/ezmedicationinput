@@ -18698,3 +18698,27 @@ it("keeps unlinked graph actions distinct from a supplied dose without inventing
   }
   expect(row).toStrictEqual(original);
 });
+
+describe("owned postposed procedure", () => {
+  it.each([
+    ["Apply 1 g to skin BID; dry hands", "dry", "dry hands"],
+    ["Apply 1 g to skin BID; then wash hands", "wash", "wash hands"]
+  ])("retains the measured dose and the separately owned Site in %s", (source, lemma, wording) => {
+    const parsed = parsePublicSig(source, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const members = course.stages.flatMap(stage => stage.administrations);
+      const amounts = members.flatMap(member => member.amounts ?? []);
+      expect(amounts).toHaveLength(1);
+      expect(amounts[0]).toMatchObject({ quantity: { value: 1, unit: "g" } });
+      const procedures = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .filter(action => action.predicate.lemma === lemma);
+      expect(procedures).toHaveLength(1);
+      expect(procedures[0]).toMatchObject({
+        sourceText: wording,
+        args: [{ role: AdviceArgumentRole.Site, text: "hands" }]
+      });
+    }
+  });
+});

@@ -1,3 +1,4 @@
+import type { HpsgInstructionRelationMarker } from "./signature";
 import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
@@ -151,9 +152,10 @@ function closedScope(s: HpsgSynsem): boolean {
     !s.valence.instructionSiteEllipsis && (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }
 const admitClosedScope: HpsgMotherAcceptance = (_type, _start, _end, s) => closedScope(s);
-function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
+function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: HpsgSynsem,
+  selectedRelation?: HpsgInstructionRelationMarker): boolean {
   return closedScope(s) &&
-    !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then &&
+    !s.cont.instructionRelationMarkers?.some(link => link !== selectedRelation && link.kind === AdviceRelation.Then &&
       // A selected consequent has already used its own Then marker.
       (link.implicit || measuredIndication(s)?.consequentMarker !== link) &&
       !(link.implicit && pendingConditionalTarget(s) &&
@@ -164,9 +166,10 @@ function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: Hps
     // An elided dose may discharge against its actual predecessor only
     // while the selected binding and Method both remain identical.
     !hasOpenActionDose(doseOwner && s.head.dose === doseOwner.head.dose && s.head.method === doseOwner.head.method
-      ? doseOwner : s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s);
+      ? doseOwner : s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s, selectedRelation);
 }
-function closed(sign: HpsgSign | NativeUnificationSource, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
+function closed(sign: HpsgSign | NativeUnificationSource, lateralComplement = false, doseOwner?: HpsgSynsem,
+  selectedRelation?: HpsgInstructionRelationMarker): boolean {
   const s = nativeSourceMeaning(sign);
   if (!closedWithholding(sign)) return false;
   if ("producing" in s) {
@@ -174,7 +177,7 @@ function closed(sign: HpsgSign | NativeUnificationSource, lateralComplement = fa
     // dose valence; its actual incoming and terminal links remain observable.
     const incoming = "procedure" in s ? undefined : s.incoming;
     if (incoming || s.terminal?.some(link => link.kind === AdviceRelation.Then)) return false;
-  } else if (!closedValence(s, lateralComplement, doseOwner)) return false;
+  } else if (!closedValence(s, lateralComplement, doseOwner, selectedRelation)) return false;
   // A selected recipient can begin with a complete anatomical noun.
   // The head's own Site slot remains open until the daughter includes
   // the whole selected complement, including any local restriction.
@@ -7576,7 +7579,7 @@ function conditionalTargetDaughter(
     if (condition) instructionConditionAntecedents.push(condition);
   }
   const instructionRelationMarkers:
-    NonNullable<HpsgSynsem["cont"]["instructionRelationMarkers"]>[number][] | undefined =
+    HpsgInstructionRelationMarker[] | undefined =
       adjunct.cont.instructionRelationMarkers ? [] : undefined;
   if (instructionRelationMarkers) for (const marker of adjunct.cont.instructionRelationMarkers!) {
     let scopedThen = false;
@@ -14891,7 +14894,8 @@ function sharedApplicationSchedule(value: HpsgUtterance, support: HpsgUtteranceM
 
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
-  context: HpsgClauseContext
+  context: HpsgClauseContext,
+  selectedRelation?: HpsgInstructionRelationMarker
 ): HpsgUtterance | undefined {
   let leftValue = utterance(left);
   const rightValue = utterance(right);
@@ -15577,7 +15581,11 @@ function join(
   // An explicit sequence or Repeat still uses ordinary ellipsis.
   const independentLimit = connective.implicit && connective.kind === "independent" && !condition &&
     indicatedLimit(successorSign);
-  const eventEllipsis = !independentLimit && !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
+  const procedureSign = memberSigns.get(successor);
+  const medication = predecessor.synsem.head.dose;
+  const procedureInPhase = connective.kind === "sequence" && !condition && medication && medication.attachmentClass !== "procedure" &&
+    procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation);
+  const eventEllipsis = !procedureInPhase && !independentLimit && !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
   // marker and its branch-local time, as for an excluded weekday.
@@ -15655,10 +15663,6 @@ function join(
     nextPeriod.sourceRange.start === successor.sourceRange.start;
   // An explicit edge orders a selected procedural member, but
   // only another medication or temporal domain starts a new phase.
-  const procedureSign = memberSigns.get(successor);
-  const medication = predecessor.synsem.head.dose;
-  const procedureInPhase = sequential && !condition && medication && medication.attachmentClass !== "procedure" &&
-    procedureSign && sequencedProcedureOperand(procedureSign);
   if (procedureInPhase && successor.synsem.valence.site?.attachmentClass === "procedure") {
     const synsem = successor.synsem;
     // The Site remains on the procedure's own undosed member, not on
@@ -18747,16 +18751,24 @@ function markedApplicationDaughters(context: HpsgClauseContext, left: HpsgSign, 
 
 /** An explicit sequence can receive a completed undosed procedural
  * body, including locally coordinated Actions, as its own member. */
-function sequencedProcedureOperand(sign: HpsgSign): boolean {
+function sequencedProcedureOperand(sign: HpsgSign,
+  selectedRelation?: HpsgInstructionRelationMarker): boolean {
   const s = sign.synsem, actions = s.valence.instructionActions, site = s.valence.site;
   if (s.head.dose || s.head.schedule || s.head.method?.headClass === "administration" ||
       s.cont.utterance || s.cont.condition || s.cont.guard || s.cont.clinicalAdjunct ||
       s.valence.prn || s.valence.instructionCondition || s.valence.instructionReferences?.length ||
-      !actions?.length || !site?.actionOwner || !site.range || !closed(sign)) return false;
+      !actions?.length || !site?.actionOwner || !site.range || !closed(sign, false, undefined, selectedRelation)) return false;
   if (actions.some(a => a.force !== AdviceForce.Sequence || a.polarity || a.modality ||
       a.args.some(arg => arg.role === AdviceArgumentRole.Amount))) return false;
   const owner = selectedActionOrigin(site.actionOwner);
   return actions.some(a => selectedActionOrigin(a) === owner) && selectedDirectiveClosure(sign).closed;
+}
+
+function selectedLeadingProcedureLink(sign: HpsgSign) {
+  const links = sign.synsem.cont.instructionRelationMarkers;
+  const link = links?.length === 1 ? links[0] : undefined;
+  if (link?.kind === AdviceRelation.Then && sequencedProcedureOperand(sign, link) &&
+      link.sourceRange.end <= sign.synsem.valence.instructionActions![0].span.start) return link;
 }
 
 function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): number {
@@ -19141,7 +19153,8 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       const recipient = consumer | (clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0);
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
       if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | recipient | delimiter;
-      let roles = acceptedUtteranceLinks(sign, false) | recipient | delimiter;
+      let roles = acceptedUtteranceLinks(sign, false) | recipient | delimiter |
+        (selectedLeadingProcedureLink(sign) ? UtteranceRole.Pending : 0);
       if (context.clinicalCache.displacedEventGaps?.has(sign.span.start) && eventFragment(sign))
         roles |= UtteranceRole.Juxtaposition;
       if (context.clinicalCache.explicitConjunction && proceduralOperand(sign)) roles |= UtteranceRole.Juxtaposition;
@@ -19206,6 +19219,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
+  readonly postposedProcedureSite?: true;
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
   conditionedCalendar?: true;
@@ -20682,11 +20696,14 @@ function projectIndependentActions(input: HpsgActiveConstraint, start: number): 
     const acceptsMarker = !open ? (program.singleDuration ? 2 : 0) | (program.ownerClosedSite ? 4 : 0) : 0;
     const frontedPendingRight = preparation ? UtteranceRole.BeforeIndependent : 0;
     const terminalBody = !open && program.type === "procedure-sequence-phrase";
+    const postposedProcedureSite = program.ownerClosedSite && program.members === 1 &&
+      program.markerSide === "leading" && program.marker?.relation === AdviceRelation.Then ? true : undefined;
+
     return { key: "foreign-procedure-sequence:" + program.key, members: 1, rankMode: 12,
       actionCount: program.members, ownCore: program.owned, ownFull: program.owned,
       featureBound: program.features, hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody, adjunct: true,
-        terminal: false, acceptsMarker, frontedPendingRight },
+        terminal: false, acceptsMarker, frontedPendingRight, postposedProcedureSite },
       nativeRoles: { left: UtteranceRole.BeforePhrase | frontedPendingRight |
         (terminalBody ? UtteranceRole.Terminal : 0),
         right: UtteranceRole.AfterPhrase | UtteranceRole.Following | acceptsMarker } };
@@ -23702,6 +23719,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.members === 2 && !state.pending && left.stage === "scalar-source" &&
+      left.receiving?.kind === "scalar-administration" && left.receiving.bound &&
+      left.receiving.directiveClosed && left.receiving.doseRange &&
+      right.stage === "procedure-program-observation" && right.source.ownerClosedSite && right.source.members === 1 &&
+      right.source.markerSide === "leading" && right.source.marker?.relation === AdviceRelation.Then &&
+      left.receiving.doseRange.end <= right.source.marker.sourceStart)
+    return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
   // A bound administration followed by a local directive still owns
   // its calendar. The following guard can close on the directive first.
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
@@ -25172,6 +25196,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
+    if (leftAdministration && !left.pending && bc?.postposedProcedureSite)
+      return make(undefined, undefined, left.members + right.members);
     const adjunctInput = (leftComposed || ac?.administration && bc?.conditionedCalendar) && bc ? right : ac && rightComposed ? left :
       b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
         markedInstructionWarning(b) && (a ? independentInstructionBody(a, b) : ac?.measuredProhibition)) &&
@@ -25389,6 +25415,7 @@ export function utterancePhraseRule(
     { left: sign => Boolean(sign.synsem.cont.utterance) },
     { right: sign => Boolean(sign.synsem.cont.utterance) },
     { left: administrationDaughter, right: administrationDaughter },
+    { left: administrationDaughter, right: sign => !!selectedLeadingProcedureLink(sign) },
     { left: sign => Boolean(preparationDayChoice(sign.synsem)), right: markedConsumer },
     { left: sign => Boolean(clockPositionChoice(sign.synsem)), right: sign => clockRecipient(sign.synsem) },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
@@ -25551,6 +25578,16 @@ export function utterancePhraseRule(
       if (selected && preparationDayChoice(left.synsem) &&
           selected.members.some(item => preparationDayChoice(item.synsem))) return;
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
+    }
+    // The locally closed procedure carries an outstanding outer Then.
+    // This original utterance operation supplies that link's predecessor.
+    const authored = administration(left) ? selectedLeadingProcedureLink(right) : undefined;
+    if (authored) {
+      const value = join(left, right, { kind: "sequence", implicit: authored.implicit, sourceRange: authored.sourceRange }, context, authored);
+      const selected = value && composeUtteranceDaughters(value, context,
+        left.span.start === 0 && right.span.end === context.limit);
+      const mother = selected && makeMother(left, right, selected, context, this.id, acceptMother);
+      if (mother) return mother;
     }
     if (juxtaposed(left, right, context)) {
       const value = join(left, right, {
