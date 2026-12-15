@@ -3,7 +3,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
+import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -312,9 +312,29 @@ function localSiteProcedure(sign: HpsgSign | undefined, context: HpsgClauseConte
   const definition = frameActionDefinition(action, context.options);
   return !!definition?.procedural && (definition.acceptsAmount === false || definition.definesDose === false);
 }
+/** A closed named Activity remains owned by its source Action. The
+ * ordinary independent delimiter can concatenate it as an instruction,
+ * without turning either side into an administration. */
+function closedIndependentProcedure(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
+  if (frames?.length !== 1 || head.dose || head.method?.headClass === "administration" ||
+      head.schedule && head.schedule.attachmentClass !== "procedure" ||
+      cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
+      valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      !cont.eventSelections?.length || !closed(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  const frame = frames[0];
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+      frame.span.start !== sign.tokens[0].sourceStart ||
+      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+  return cont.eventSelections.some(event => event.owner === frame && event.representation === "instruction" &&
+    event.arguments?.some(arg => arg.role === AdviceArgumentRole.Activity &&
+      (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
+      frame.args.indexOf(arg) >= 0));
+}
+
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
   if (!link || link.condition) return false;
-  if (scheduledNominalAction(sign)) return true;
+  if (scheduledNominalAction(sign) || link.kind === "independent" && link.implicit && closedIndependentProcedure(sign)) return true;
   if (link.kind === "alternative" && !link.implicit && localSiteProcedure(sign, context)) return true;
   if (sign.span.start !== 0) return false;
   if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
@@ -467,7 +487,7 @@ function indicatedLimit(sign: HpsgSign): boolean {
 }
 
 function independentInstructionOperand(sign: HpsgSign): boolean {
-  if (indicatedLimit(sign)) return true;
+  if (indicatedLimit(sign) || closedIndependentProcedure(sign)) return true;
   if (sign.type !== "method-sign") return false;
   const { head, valence, cont, nonlocal } = sign.synsem, method = head.method;
   const action = valence.instructionActions?.[0], range = method?.sourceRange;
@@ -15586,7 +15606,10 @@ function join(
   const medication = predecessor.synsem.head.dose;
   const procedureInPhase = connective.kind === "sequence" && !condition && medication && medication.attachmentClass !== "procedure" &&
     procedureSign && sequencedProcedureOperand(procedureSign, selectedRelation, context.options);
-  const eventEllipsis = !(procedureInPhase && selectedRelation) && !independentLimit && !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
+  const closedProcedure = connective.kind === "independent" && connective.implicit && !connective.condition &&
+    closedIndependentProcedure(memberSigns.get(successor) ?? successorSign);
+  const eventEllipsis = !closedProcedure && !(procedureInPhase && selectedRelation) && !independentLimit &&
+    !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
   // marker and its branch-local time, as for an excluded weekday.
@@ -18692,7 +18715,7 @@ function closedAlternativeStop(sign: HpsgSign): boolean {
  * An implicit utterance boundary closes that sign with its daughter
  * bindings intact. It does not introduce an administration or a link. */
 function closedTerminalInstruction(sign: HpsgSign): boolean {
-  if (terminalInstruction(sign) || closedSelectedProcedureSite(sign)) return true;
+  if (terminalInstruction(sign) || closedSelectedProcedureSite(sign) || closedIndependentProcedure(sign)) return true;
   const { head, valence, cont } = sign.synsem;
   if (!head.dose && cont.scopeClosed && cont.clinicalAdjunct?.withholding &&
       valence.instructionConditionAntecedents?.length === 1 && valence.instructionActions?.length &&
@@ -18884,7 +18907,7 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
   if (completedMeasuredWarning(sign)) slots |= UtteranceRole.BeforeSequence;
   if (frontedPendingCalendar(sign))
     slots |= UtteranceRole.BeforeCalendar | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
-  if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
+  if (localWithholdingDirective(sign, true) || closedIndependentProcedure(sign)) slots |= UtteranceRole.BeforeIndependent;
   return slots;
 }
 /** Open Event syntax still needs its own head or nominal. It cannot
@@ -20754,6 +20777,8 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
 }
 
 function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
+  const anchor = materialActivityAnchor(input);
+  if (anchor) return projectScalarReceiving(anchor, undefined, start);
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.repeatSlots) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
@@ -22360,7 +22385,18 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   }
-  if (source.selectedProcedureSite === "closed" || source.localProcedureActivity === "bound") {
+  if (source.localProcedureActivity === "bound") {
+    const mode = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent;
+    const accepts = 1 | 4 | UtteranceRole.ImplicitIndependent;
+    return { key: "foreign-procedure-activity:" + source.key, members: 1, rankMode: 12,
+      actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
+        adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: mode },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode,
+        right: UtteranceRole.AfterPhrase | accepts } };
+  }
+  if (source.selectedProcedureSite === "closed" || source.localProcedureAnchor) {
     // The completed Action owns the Site and can take a terminal delimiter
     // or participate as a procedure adjunct. It supplies no Dose or Route.
     return { key: "foreign-procedure-site:" + source.key, members: 1, rankMode: 12,
@@ -23040,7 +23076,7 @@ function boundSelectedSiteAmount(context: HpsgClauseContext, source: ScalarUnifi
  * scope and application field through the original temporal selections. Other
  * Method classes need their actual argument-changing source equation. */
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
-  const source = scalarScopeConstraint(sign, context?.options, context);
+  const source = scalarScopeConstraint(sign, context?.options, context) ?? selectedMaterialActivityAnchor(sign);
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   const scalar = scalarProcedureSource(source);
   const actions = sign.synsem.valence.instructionActions;
@@ -24360,6 +24396,11 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const bound = terminalDirectiveBound(left.source.features);
     return { ...bound, localProcedureActivity: true, key: bound.key + ":procedure-activity" };
   }
+  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
+      left.source.localProcedureActivity === "bound" &&
+      right.stage === "terminal-directive-observation" && right.localProcedureActivity &&
+      right.outerPending?.kind === "independent" && right.outerPending.implicit)
+    return { stage: "closed-directive-pair", key: "closed-directive-pair:procedure-activity" };
   if (state.pending && state.members === 1 && right.stage === "scalar-source" &&
       right.source.localProcedureActivity === "bound" &&
       (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
@@ -25249,6 +25290,8 @@ export function utteranceCurrentQuery(
         return null;
       }
       if (producer !== independentActions) return null;
+      const anchor = materialActivityAnchor(active);
+      if (anchor) return scalarSourceQuery(anchor, scalarProcedureFields(anchor, 0));
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active);
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
@@ -25285,6 +25328,9 @@ export function utteranceCurrentQuery(
           (right.stage === "conjunction-marker" || right.stage === "alternative-marker") &&
           openMethodWithoutReceivingEndpoint(scalar, left.receiving, right.receiving, start)) return undefined;
       if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
+      if (scalar?.localProcedureActivity === "bound" && left.stage === "independent-source" &&
+          left.source.activityAnchor && right.stage === "scalar-source" && right.source.localProcedureActivity === "open")
+        return scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.memberFields));
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
         // its resulting Dose presence does not execute that producer again.
@@ -25427,6 +25473,9 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.marked &&
           left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
         return { ...left, source: predicate };
+      const anchor = producer === independentActions ? materialActivityAnchor(active) : undefined;
+      if (anchor) return { stage: "scalar-source", source: anchor,
+        memberRead: { fields: scalarProcedureFields(anchor, 0) } };
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
       if (scalar?.courseResult && left.stage === "alternative-marker" &&
           right.stage === "instruction-text" && right.courseEnd && left.receiving?.marker.sourceRange) {
@@ -25459,6 +25508,10 @@ export function utteranceCurrentQuery(
           (right.stage === "conjunction-marker" || right.stage === "alternative-marker") &&
           openMethodWithoutReceivingEndpoint(scalar, left.receiving, right.receiving, start)) return undefined;
       if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
+      if (scalar?.localProcedureActivity === "bound" && left.stage === "independent-source" &&
+          left.source.activityAnchor && right.stage === "scalar-source" && right.source.localProcedureActivity === "open")
+        return { stage: "scalar-source", source: scalar,
+          memberRead: { fields: scalarProcedureFields(scalar, left.memberRead.fields) } };
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
           (left.stage === "scalar-source" ? left.memberRead.fields : 0) |

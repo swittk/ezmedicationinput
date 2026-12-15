@@ -6194,6 +6194,16 @@ function analyzeFrameRelations(
   // temporal relations cannot become arguments of the preceding action.
   let nextRelationIndex = relIndex >= 0 && !conditionalTail
     ? relationIndex(parts, relIndex + 1, argumentLimit, options) : -1;
+  // A caller-declared material is a complete lexical daughter. A word
+  // inside its own source (such as a relation marker) is not a second
+  // complement. Re-enter relation selection at the actual nominal boundary.
+  if (nextRelationIndex >= 0 && relationHasGrammarFeature(rawRelation, "accompanimentComplement") &&
+      options?.instructionConceptMap) {
+    const start = relIndex + 1;
+    const end = Math.max(registeredArgumentEnd(parts, start, argumentLimit, input, options, AdviceArgumentRole.Substance),
+      registeredArgumentEnd(parts, start, argumentLimit, input, options, AdviceArgumentRole.Material));
+    if (nextRelationIndex < end) nextRelationIndex = relationIndex(parts, end, argumentLimit, options);
+  }
   // A governed action or Until result owns its internal locative nominal.
   // Continue to the next independent adjunct before bounding that constituent;
   // a relation-looking word at the result's start cannot erase the result.

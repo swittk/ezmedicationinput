@@ -11,7 +11,7 @@ import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
 import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
-import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
+import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -1246,6 +1246,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly localProcedureAnchor?: true;
   readonly pendingProcedureActivityEnd?: number;
   readonly amountOwner?: TextRange;
   readonly localProcedureScope?: true;
@@ -2122,7 +2123,7 @@ function composeScalarConstraintFields(
   left: ScalarConstraintFields, right: ScalarConstraintFields, sourceStart: number, sourceEnd: number
 ): ScalarUnificationConstraint | undefined {
   if (right.localProcedureActivity === "open" &&
-      (left.selectedProcedureSite === "closed" || left.localProcedureActivity === "bound")) {
+      (left.selectedProcedureSite === "closed" || left.localProcedureAnchor || left.localProcedureActivity === "bound")) {
     if (left.pendingProcedureActivityEnd !== undefined && left.pendingProcedureActivityEnd !== sourceEnd) return;
     const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
     if (selected?.construction.operation !== "unify" || selected.construction.kind !== "head-adjunct" ||
@@ -2472,6 +2473,7 @@ export interface IndependentActionConstraint extends HpsgActiveConstraint {
   readonly type: HpsgSign["type"];
   readonly amountFree: boolean;
   readonly preparation: boolean;
+  readonly activityAnchor?: ScalarUnificationConstraint;
   readonly site: boolean;
   readonly treatment: boolean;
   readonly technique: IndependentActionTechnique;
@@ -2536,6 +2538,7 @@ function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNull
 }
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
+const LocalProcedureActivityRole = 1 << 23;
 const SignedTimeScopeRole = 8192;
 const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
 const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
@@ -2551,10 +2554,25 @@ function sharedPreparedInput(prepared: PreparedTransferConstraint | PreparedConj
   return { ...prepared, scalar, key, countFreeKey: key };
 }
 
+/** The completed Method/Material equation already proved the original
+ * Activity governor's exact occurrence. Observe its local adjunct port
+ * without materializing the Method or changing its sequence interface. */
+export function materialActivityAnchor(active: HpsgActiveConstraint | undefined): ScalarUnificationConstraint | undefined {
+  const source = active as ProcedureAtomConstraint | undefined;
+  if (source?.kind !== "procedure-atom" || source.nonfinite || !source.sequence) return;
+  const occurrence = source.sequence;
+  const value = scalarConstraint(source.type, occurrence.traits, false, false, false, false,
+    "administration", source.members, source.owned, true, occurrence.spanEnd - occurrence.spanStart, false);
+  const key = value.key + "|material-activity-anchor";
+  return { ...value, localProcedureAnchor: true, key, countFreeKey: key };
+}
+
 function scalarInput(active: IndependentActionInput): ScalarScopeConstraint | undefined {
   if (active.kind === "scalar-unification" || active.kind === "guarded-scalar" || active.kind === "scope-predicate") return active;
   if (active.kind === "prepared-transfer") return active.scalar ?? preparedScalarUnificationConstraint(active);
   if (active.kind === "conjunction-marker") return active.scalar;
+  if (active.kind === "independent-actions") return active.activityAnchor;
+  if (active.kind === "procedure-atom") return materialActivityAnchor(active);
 }
 
 function sequenceInput(active: IndependentActionInput): ProcedureSequenceInputConstraint | undefined {
@@ -2606,8 +2624,38 @@ function closedActionEventRow(action: AdviceFrame, event: HpsgEventSelection,
 /** Classify the actual local native proof once. An unresolved scope,
  * selected clock, guard, relative argument or unowned source remains a
  * typed native obligation; it is never admitted as an unknown wildcard. */
+/** A closed, selected local material argument leaves the same procedure
+ * Activity port open whether its original Method is retained or implicit. */
+export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const owner = valence.instructionActions?.[0], event = cont.eventSelections?.[0];
+  if (!owner || !event || event.owner !== owner || event.arguments?.length !== 1 ||
+      event.representation !== "instruction" || event.timing || event.condition ||
+      valence.instructionActions?.length !== 1 || cont.eventSelections?.length !== 1 ||
+      head.dose || head.schedule || valence.site || valence.prn || valence.instructionCondition ||
+      cont.coordinationMarker || cont.instructionRelationMarkers?.length || nonlocal?.scopeRequirements?.length ||
+      owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality ||
+      selectedActionAttachment(owner, undefined, head.method) !== "procedure" ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const arg = event.arguments[0], high = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+  if (!arg.span || arg.span.end !== high || owner.span.end !== high ||
+      (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) ||
+      arg.relation !== AdviceRelation.With || owner.args.indexOf(arg) < 0) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
+    1, owned, true, sign.tokens.length, false);
+  const key = value.key + "|procedure-anchor";
+  return { ...value, localProcedureAnchor: true, key, countFreeKey: key };
+}
+
 export function independentActionConstraint(sign: HpsgSign): IndependentActionConstraint | undefined {
-  return independentActionSource(sign, "source");
+  const source = independentActionSource(sign, "source");
+  if (!source || source.members !== 1 || !source.amountFree || source.incoming || source.terminal) return source;
+  const anchor = selectedMaterialActivityAnchor(sign);
+  if (!anchor) return source;
+  const key = source.key + "|" + anchor.key;
+  return { ...source, key, countFreeKey: key, activityAnchor: anchor };
 }
 
 /** A real marked source has its own open leading relation. Its observation
@@ -2796,6 +2844,8 @@ function independentActionInput(sign: HpsgSign, options: ParseOptions | undefine
   if (boundary) return boundary;
   const source = independentActionConstraint(sign);
   if (source) return source;
+  const anchor = selectedMaterialActivityAnchor(sign);
+  if (anchor) return anchor;
   const marker = implicitThenConstraint(sign);
   if (marker) return marker;
   const marked = markedIndependentActionConstraint(sign);
@@ -3159,7 +3209,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
-      if (state.kind === "procedure-atom") return sparse;
+      if (state.kind === "procedure-atom")
+        return { left: sparse.left | (!state.nonfinite && state.sequence ? LocalProcedureActivityRole : 0), right: sparse.right };
       if (state.kind === "procedure-action") return { left: 16 | sparse.left, right: sparse.right };
       if (state.kind === "procedure-event") return { left: 0, right: 16 };
       if (state.kind === "predicate-boundary") return { left: RepeatMarker | HoldBoundary | sparse.left, right: PredicateBoundaryRole | sparse.right };
@@ -3192,9 +3243,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | sparse.left | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
+        return { left: scalar | sparse.left | (state.localProcedureAnchor ? LocalProcedureActivityRole : 0) | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+          right: scalar | sparse.right | (state.localProcedureActivity === "open" ? LocalProcedureActivityRole : 0) | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }
@@ -3208,7 +3259,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "marked-independent-actions") return { left: 0, right: 0 };
       const marked = !state.incoming && !state.terminal && state.members >= 2 && state.amountFree &&
         state.commandRole === BoundaryRole.Open && state.eventsInherited;
-      return { left: !state.incoming && !state.terminal ? 1 : 0,
+      return { left: (!state.incoming && !state.terminal ? 1 : 0) |
+          (state.activityAnchor ? LocalProcedureActivityRole : 0),
         right: (state.incoming ? 1 : 0) | (marked ? 2 : 0) };
     },
     ranking: {

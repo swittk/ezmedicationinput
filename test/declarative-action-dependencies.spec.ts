@@ -16,6 +16,7 @@ const vocabulary: ParseOptions = {
 it("keeps separate authored materials on repeated configured heads in every view", () => {
   const source = "Rinse with water for injection before use; rinse with clean water after use";
   const result = parseSig(source, vocabulary);
+  expect(result.meta.leftoverText ?? "").toBe("");
   for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
     const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
     const actions = course.stages.flatMap(stage => stage.administrations)
@@ -25,6 +26,10 @@ it("keeps separate authored materials on repeated configured heads in every view
     expect(materials.map(arg => arg.conceptId)).toEqual(["clinic-water", "clinic-water"]);
     expect(materials.map(arg => source.slice(arg.span!.start, arg.span!.end)))
       .toEqual(["water for injection", "clean water"]);
+    expect(actions.map(action => {
+      const activity = action.args.find(arg => arg.role === AdviceArgumentRole.Activity);
+      return [activity?.relation, activity?.text];
+    })).toEqual([["before", "use"], ["after", "use"]]);
   }
 });
 
