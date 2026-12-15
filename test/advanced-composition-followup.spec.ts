@@ -3765,6 +3765,22 @@ describe("saved R5 source replay observes all live timing values", () => {
     expect(formatSig(structuredClone(row), "long", options)).toBe(source);
   });
 
+  it.each([
+    "Instill one drop in right eye at 08:00 and 20:00",
+    "Instill in right eye one drop at 08:00 and 20:00",
+    "หยอดตาขวา 1 หยด เวลา 08:00 และ 20:00"
+  ])("retains the selected anatomical site and amount together with both clocks: %s", source => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.leftoverText || "").toBe("");
+    expect(parsed.meta.canonical.clauses).toHaveLength(1);
+    const [clause] = parsed.meta.canonical.clauses;
+    expect(clause.dose).toMatchObject({ value: 1, unit: "drop" });
+    expect(clause.site?.coding?.code).toBe("1290032005");
+    expect(clause.schedule?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00"]);
+    expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  });
+
   it("does not replay BID source after a code-only R5 schedule is edited to TID", () => {
     const source = "ล้างมือก่อนหยอดตา หยอดตาขวา 1 หยด bid แล้วหลับตา";
     const parsed = structuredClone(parseSig(source, { locale: "th" }).fhir[0]);
