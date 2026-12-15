@@ -1641,7 +1641,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         if (!head.dose.actionBinding || pending.role !== AdviceArgumentRole.Time ||
             !hold.target.when?.length && !hold.target.timeOfDay?.length &&
             !(pendingWeekdays && hold.target.dose) &&
-            !(hold.target.clockWindow && pending.authoredPhrase && hold.target.dose)) return;
+            !(hold.target.clockWindow && hold.target.dose)) return;
       } else if (pending.role !== AdviceArgumentRole.Site) return;
     }
   }

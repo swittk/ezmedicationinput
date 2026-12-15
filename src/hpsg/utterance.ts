@@ -21146,8 +21146,8 @@ function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): 
       ? ScalarModifierDimension.AdminDuration : 0);
 }
 const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDimension.CalendarDate |
-  ScalarModifierDimension.ClockWindow | ScalarModifierDimension.ActivityWindow | ScalarModifierDimension.PhaseOrigin |
-  ScalarModifierDimension.AdminDuration;
+  ScalarModifierDimension.ClockWindow | ScalarModifierDimension.ActivityWindow | ScalarModifierDimension.UnresolvedClock |
+  ScalarModifierDimension.PhaseOrigin | ScalarModifierDimension.AdminDuration;
 
 /** Receiving occupancy for the two different registered Time sources.
  * The originating graph edge retains all branch witnesses and values. */
@@ -21924,6 +21924,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     head.schedule?.period !== undefined && head.schedule.periodUnit && !anchors?.length && !clocks?.length && !valence.prn
     ? ranges[0] : undefined;
   const initialIndicationRange = valence.prn?.enabled && !valence.prn.conditional ? valence.prn.sourceRange : undefined;
+  const cadenceSpan = ranges?.length === 1 ? ranges[0] :
+    !ranges?.length && head.schedule?.sourceRanges?.length === 1 ? head.schedule.sourceRanges[0] : undefined;
   const read = scalarModifierReceivingAt(context, { kind: "scalar-modifier", key: "", coordinationMarker,
     eventChoice: eventChoice ? true : undefined, productRoute, timeFrontier, immediateRange, cadenceRange, immediateNeutral, cadenceNeutral, route: !!head.route, dimensions, left, right,
     recurring: hasRecurringTiming(head.schedule), procedureSchedule: head.schedule?.attachmentClass === "procedure",
@@ -21936,8 +21938,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     dayOnset: timing?.dayOnset?.sourceRange,
     nextDayEvent: nextDayFragment(sign) ? timing?.dayOnset?.sourceRange : undefined,
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
-    eventCadence: independentEvent && cadence && !selectedCadenceRange && ranges?.length === 1 &&
-      ranges[0].start === independentEvent.start && ranges[0].end === independentEvent.end ? true : undefined,
+    eventCadence: independentEvent && cadence && !selectedCadenceRange && cadenceSpan &&
+      cadenceSpan.start === independentEvent.start && cadenceSpan.end === independentEvent.end ? true : undefined,
     courseStartOnly: head.schedule?.boundsStart !== undefined && head.schedule.boundsEnd === undefined &&
       head.schedule.duration === undefined ? true : undefined,
     selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, openOccurrenceRange,
@@ -22063,6 +22065,20 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         source.type === "head-marker-phrase" &&
         source.scopeOwner && source.members === 1)
       return markedBoundModifier(left, right.marker, start);
+    if (!left && right?.kind === "scalar-modifier" &&
+        right.dimensions === ScalarModifierDimension.UnresolvedClock && !right.coordinationMarker &&
+        !right.procedureSchedule && source.kind === "scalar-unification" && source.scopeOwner &&
+        source.members === 1 && source.type === "head-adjunct-phrase" && source.schedule &&
+        !source.prn && !(source.traits & SIGN_TRAIT_BITS.dose) && !(source.traits & SIGN_TRAIT_BITS.site)) {
+      const leftRole = UtteranceRole.Pending | UtteranceRole.TreatmentIndex | UtteranceRole.Juxtaposition |
+        UtteranceRole.Terminal | UtteranceRole.Following;
+      const rightRole = 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning;
+      return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
+        unmeasured: true, directiveClosed: true, dimensions: right.dimensions, timed: false, hasClock: false,
+        indicationEligible: false, guarded: false, left: leftRole, right: rightRole,
+        constraints: { administration: true, juxtaposition: false, acceptsMarker: 8, adjunct: false,
+          terminal: false, terminalBody: true, frontedPendingRight: 0 } }, start, end);
+    }
     const local = recipient ?? modifier;
     const prior = administration?.unmeasured ? administration :
       left?.kind === "marked-bound-modifier" && left.body.unmeasured ? left.body : undefined;
@@ -22070,7 +22086,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         source.members === 1 && (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase" ||
           source.type === "clause-sign") &&
         (source.schedule || recipient?.siteRange || prior.unmeasuredSite) && !source.prn &&
-        !modifier?.procedureSchedule && !(local.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time)) &&
+        !modifier?.procedureSchedule && !(local.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time | ScalarModifierDimension.ClockWindow | ScalarModifierDimension.UnresolvedClock)) &&
         !(recipient && prior.unmeasuredSite)) {
       if (prior.unmeasuredObject && (recipient || local.coordinationMarker || !modifier ||
           !modifier.dimensions || prior.unmeasuredObject.end > context.tokens[split].sourceStart)) return;
@@ -22296,9 +22312,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         link.end <= amount.start && amount.end <= time.start;
       if (marker?.coordination === "conjunction" && !marker.implicit &&
           (incomingTime || followsAmount) &&
-          !(modifier.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course)) &&
+          !(modifier.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course |
+            (modifier.eventCadence || !modifier.recurring && !modifier.cadenceRange && !modifier.selectedCadenceRange
+              ? ScalarModifierDimension.Cadence : 0))) &&
           (!(administration.dimensions & modifier.dimensions) ||
-            (administration.dimensions & modifier.dimensions) === ScalarModifierDimension.Time && (incomingTime || followsAmount)))
+            !((administration.dimensions & modifier.dimensions) &
+              ~(ScalarModifierDimension.Time | (modifier.eventCadence ? ScalarModifierDimension.Cadence : 0))) &&
+            (incomingTime || followsAmount)))
         return scalarAdministrationReceiving(context, { ...administration, incoming: marker,
           dimensions: administration.dimensions | modifier.dimensions,
           timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
@@ -22327,7 +22347,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     if (administration && modifier && !modifier.coordinationMarker &&
         (!(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
         !administration.bound && administration.dimensions === ScalarModifierDimension.Cadence &&
-        !!modifier.cadenceRange && !(modifier.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)))) {
+        !!modifier.cadenceRange && !(modifier.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) ||
+        !administration.bound && !!administration.doseRange && !!modifier.eventCadence &&
+        modifier.dimensions === (ScalarModifierDimension.Time | ScalarModifierDimension.Cadence) &&
+        !(administration.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence)) &&
+        !!modifier.timeFrontier?.event &&
+        (left === modifier ? modifier.timeFrontier.event.end <= administration.doseRange.start
+          : administration.doseRange.end <= modifier.timeFrontier.event.start))) {
       return scalarAdministrationReceiving(context, { ...administration,
         independentPhaseOrigin: administration.independentPhaseOrigin || modifier.independentPhaseOrigin ? true : undefined,
         dimensions: administration.dimensions | modifier.dimensions,
@@ -22384,6 +22410,19 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     (coordinationMarker?.coordination === "conjunction" || coordinationMarker?.coordination === "disjunction") &&
     (left.position?.day ? left.position.lastDay < markerRange.start :
       left.productRoute && context.tokens[start].sourceStart < markerRange.start) && markerRange.end <= right.position.firstDay;
+  const clockPair = !coordinationMarker && overlap === ScalarModifierDimension.Time &&
+    !(left.route && !left.productRoute || right.route && !right.productRoute ||
+      left.procedureSchedule || right.procedureSchedule) &&
+    !!leftTime?.clock && !!rightTime?.clock && leftTime.clock.end <= rightTime.clock.start;
+  const eventToClock = (!coordinationMarker ||
+      !(left.coordinationMarker && right.coordinationMarker) &&
+      (coordinationMarker.coordination === "conjunction" || coordinationMarker.coordination === "disjunction") &&
+      !coordinationMarker.implicit && !!markerRange && !!leftTime?.event && !!rightTime?.clock &&
+      leftTime.event.end <= markerRange.start && markerRange.end <= rightTime.clock.start) &&
+    overlap === ScalarModifierDimension.Time &&
+    !(left.route && !left.productRoute || right.route && !right.productRoute ||
+      left.procedureSchedule || right.procedureSchedule) &&
+    !!left.eventCadence && !!leftTime?.event && !!rightTime?.clock && leftTime.event.end <= rightTime.clock.start;
   const doseLimitOverlap = overlap !== 0 &&
     !(overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax));
   // A start date and its duration or end date occupy complementary
@@ -22393,13 +22432,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     left.selectedCourseRange.end <= right.selectedCourseRange.start;
   const nextClock = overlap === ScalarModifierDimension.Time && !coordinationMarker &&
     leftTime?.clock && right.nextDayEvent && leftTime.clock.end <= right.nextDayEvent.start;
-  if (overlap && !nextClock && !datedCourse && !joinsOpenTimes && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
+  if (overlap && !nextClock && !datedCourse && !joinsOpenTimes && !clockPair && !eventToClock && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
   // The original ownerless Clock/Event conjunction discharges here.
   // Disjunction keeps its actual marker: only a receiving choice rule
   // can select the alternatives. It cannot become the same closed Time.
   const alternativeEvents = independentEvent && signedEvents && coordinationMarker?.coordination === "disjunction";
   if (alternativeEvents) coordinationMarker = undefined;
-  if ((joinsOpenTimes || signedDays || independentEvent && signedEvents) && coordinationMarker?.coordination === "conjunction") coordinationMarker = undefined;
+  if ((joinsOpenTimes || signedDays || (independentEvent && signedEvents || eventToClock)) && coordinationMarker?.coordination === "conjunction") coordinationMarker = undefined;
   const qualifierDimensions = ScalarModifierDimension.Cadence | ScalarModifierDimension.Prn | ScalarModifierDimension.Course |
     ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.StatedCount |
     ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
@@ -22413,6 +22452,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     !(read.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Cadence));
   const positionalTime = joinsOpenTimes ? {
     clock: leftTime.clock ?? rightTime.clock, eventChoice: leftTime.eventChoice ?? rightTime.eventChoice
+  } : clockPair ? {
+    clock: { start: leftTime.clock!.start, end: rightTime.clock!.end }
+  } : eventToClock ? {
+    clock: rightTime.clock, event: leftTime.event
   } : independentEvent && leftTime?.event && rightTime?.event ? {
     [alternativeEvents ? "eventChoice" : "event"]: { start: leftTime.event.start, end: rightTime.event.end }
   } : left.position?.day && !leftTime && rightTime?.clock && !left.hasClock &&
@@ -23791,7 +23834,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
   if (closed && right.stage === "scalar-members" && scalarMemberSeries(right) &&
       (left.stage === "scope-predicate" && left.source.executable &&
         (left.source.marked || left.source.clinical && !right.trailingAlternative) ||
-        scalarLocalTime(left))) return "retain-right";
+        scalarLocalTime(left) ||
+        left.stage === "instruction-text" && !left.courseEnd && !left.courseEndPrefix)) return "retain-right";
   if (closed && (left.stage === "scalar-members" && left.hasAmountSource ||
                  left.stage === "closed-directive-pair" && left.hasAmountSource && state.members === 2) &&
       right.stage === "scalar-source" && right.source.followUp && !(right.source.traits & SIGN_TRAIT_BITS.dose) &&
@@ -23853,10 +23897,10 @@ function scalarMemberTransport(state: UtteranceConstraint,
   // A clinical predicate with no executable guard cannot discharge the
   // exact pending member link. Its native source remains on this incidence.
   if (left.stage === "pending-scalars" && left.hasAmountSource && right.stage === "scope-predicate" &&
-      right.source.clinical && !right.source.executable && retainsScalarMemberMarker(state, left.marker))
+      !right.source.executable && retainsScalarMemberMarker(state, left.marker))
     return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
-      right.stage === "scope-predicate" && right.source.clinical && !right.source.executable)
+      right.stage === "scope-predicate" && !right.source.executable)
     return "retain";
   if (!(right.stage === "scope-predicate" && right.source.executable || scalarLocalTime(right) || directive || empty)) return;
   if (left.stage === "pending-scalars" && left.hasAmountSource &&
@@ -24526,7 +24570,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const width = end - split + context.tokens[end - 1].sourceEnd - context.tokens[split].sourceStart;
   if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
-      (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource && right.marker.stage !== "conjunction-marker"))
+      (right.stage === "open-measured-phase" || right.stage === "pending-scalars" && right.hasAmountSource &&
+        (right.marker.stage !== "conjunction-marker" || !!right.marker.receiving?.marker.implicit)))
     return terminalDirectiveBound(left.featureBound + 2 * width + 4);
   if (!state.pending && state.members === 1 && left.stage === "scalar-source" &&
       (left.source.measuredProhibition || left.source.calendarHold === "closed") && left.source.pendingEnd === undefined &&
