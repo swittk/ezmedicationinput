@@ -13202,6 +13202,38 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   pending: context => !!context.clinicalCache.temporalWorkflows,
   prepare(context, limit, starting) {
+    // Only the interior shared by all licensed predicate readings can
+    // exclude a competing opaque object. A consequent starts outside
+    // that interior and retains its own original lexical action.
+    let protectedEnd: Int32Array | undefined, through = 0;
+    let amounts: Map<number, number> | undefined;
+    for (let start = 0; start < context.limit; start++) {
+      if (protectedEnd && through > start) protectedEnd[start] = through;
+      let shared = Infinity;
+      for (const entry of starting(start) ?? []) {
+        if (entry.agendaIndex >= limit) break;
+        const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
+        const amount = sign?.synsem.head.dose;
+        if (sign && !sign.synsem.head.method && amount &&
+            (amount.clinicalQuantity || amount.range || amount.unit && amount.value !== undefined)) {
+          const sourceStart = sign.tokens[0].sourceStart, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+          const indexed = amounts ??= new Map();
+          const prior = indexed.get(sourceStart);
+          // A short, independently typed Amount suffices to refute the
+          // claim that the entire same-start nominal is opaque.
+          if (prior === undefined || end < prior) indexed.set(sourceStart, end);
+        }
+
+        if (!sign || !condition?.clinicalGuard && !sign.synsem.cont.clinicalAdjunct?.calendarDayCondition) continue;
+        shared = Math.min(shared, sign.span.end);
+      }
+      if (shared !== Infinity && shared > start + 1) {
+        protectedEnd ??= new Int32Array(context.limit);
+        through = Math.max(through, shared);
+      }
+    }
+    context.clinicalCache.lexicalPredicateEnd = protectedEnd;
+    context.clinicalCache.lexicalAmountEnd = amounts;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
     // A pending Site reading can later check the exact Action SYNSEM.

@@ -1461,13 +1461,43 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
     (bound || !!amount && amount.end <= Math.min(firstTime, course.start));
 }
 
-function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificationConstraint | undefined {
+/** A literal native Object has been consumed by its own Method. It is
+ * neither a measured Amount nor an open medication reference. Its
+ * wording and identity stay on the original source. */
+export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseContext): TextRange | undefined {
+  const protectedEnd = context?.clinicalCache.lexicalPredicateEnd?.[sign.span.start];
+  if (protectedEnd && sign.span.end <= protectedEnd) return;
+  const { head, valence } = sign.synsem, method = head.method;
+  const action = valence.instructionActions?.length === 1 ? valence.instructionActions[0] : undefined;
+  const object = action?.args[0], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (method?.headClass !== "procedure" || method.doseReference || head.dose ||
+      !action || action.predicate.semanticClass !== "administration" ||
+      action.force !== AdviceForce.Sequence || action.modality || action.polarity ||
+      object?.role !== AdviceArgumentRole.Object || !object.span || object.relation ||
+      object.medicationReferenceI18n || object.quantity || object.span.end > end ||
+      action.span.start !== sign.tokens[0].sourceStart || !selectedActionOwnsMethod(action, method)) return;
+  // This lexical observation closes only the selected Object. A
+  // separate Time, condition or other argument has its own typed
+  // transfer; treating it as part of the Object can shadow that proof.
+  if (action.args.length !== 1 || action.span.end !== object.span.end) return;
+  const amountEnd = context?.clinicalCache.lexicalAmountEnd?.get(object.span.start);
+  if (amountEnd !== undefined && amountEnd <= object.span.end) return;
+  const closure = selectedDirectiveClosure(sign);
+  if (closure.heads.length !== 1 || !closure.closed) return;
+  return object.span;
+}
+
+function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const clinical = guarded && !!head.dose && !!cont.clinicalAdjunct?.condition &&
     !cont.clinicalAdjunct.withholding && !cont.clinicalAdjunct.conditionTarget && !cont.clinicalAdjunct.unresolved;
   const activity = scalarActivityTime(sign.synsem);
   const unownedActivity = activity && !activity.owner && !activity.administration &&
     !head.method && !head.dose && !valence.instructionActions?.length;
+  const localObject = closedLiteralActionObject(sign, context);
+  const routeRange = head.route?.sourceRange, methodRange = head.method?.sourceRange;
+  const objectRoute = !!(localObject && routeRange && methodRange && routeRange.start >= methodRange.start &&
+    routeRange.end <= methodRange.end);
   const owned = scalarSourceOwned(sign);
   if (owned === undefined ||
       !onlyProcedureFields(head, ["method", "route", "dose", "schedule"]) ||
@@ -1478,7 +1508,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
         : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
-      head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" ||
+      head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" && !objectRoute ||
       head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
       valence.prn?.conditional ||
       sign.type === "utterance-adjunct-phrase") return;
@@ -1493,7 +1523,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
-  if (method && (method.headClass !== "administration" || !prepared && (method.procedureHead || method.doseReference))) return;
+  if (method && !localObject && (method.headClass !== "administration" || !prepared && (method.procedureHead || method.doseReference))) return;
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
   else if (actions?.length) {
@@ -1629,8 +1659,8 @@ function retainCourseResult<T extends ScalarUnificationConstraint | GuardedScala
   return { ...source, courseResult: range, key, countFreeKey: key };
 }
 
-export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
-  return readScalarConstraint(sign, false) ?? withholdingScopeTarget(sign) ??
+export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
+  return readScalarConstraint(sign, false, context) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
 }
 
@@ -2033,13 +2063,13 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
 
 /** Classify the actual closed source directly. No temporary unguarded Sign
  * is manufactured and no antecedent/history is discarded to reuse a reader. */
-export function guardedScalarConstraint(sign: HpsgSign): GuardedScalarConstraint | undefined {
-  const value = readScalarConstraint(sign, true);
+export function guardedScalarConstraint(sign: HpsgSign, context?: HpsgClauseContext): GuardedScalarConstraint | undefined {
+  const value = readScalarConstraint(sign, true, context);
   return value && guardedScalarDescriptor(value);
 }
 
-export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign) ?? scalarUnificationConstraint(sign) ?? ancillaryDirectiveOperand(sign, options);
+export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, context?: HpsgClauseContext): ScalarScopeConstraint | undefined {
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign, context) ?? scalarUnificationConstraint(sign, context) ?? ancillaryDirectiveOperand(sign, options);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
@@ -2356,8 +2386,8 @@ export function leadingImplicitActionConstraint(source: IndependentActionConstra
   return markedActionConstraint(source);
 }
 
-function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined): IndependentActionInput | undefined {
-  const scalar = scalarScopeConstraint(sign, options);
+function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
+  const scalar = scalarScopeConstraint(sign, options, context);
   const preparation = preparedTransferConstraint(sign);
   if (preparation) return sharedPreparedInput(preparation, scalar);
   const conjunction = preparedConjunctionConstraint(sign);
@@ -2683,7 +2713,7 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 // technique contradiction49199 is corrected by the shared native operation.
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
-    const value = independentActionInput(sign, context.options) ?? procedureMethodInputConstraint(context, sign);
+    const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign);
     if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };
