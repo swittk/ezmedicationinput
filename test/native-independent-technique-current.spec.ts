@@ -1,3 +1,4 @@
+import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import "../src/index";
 import { describe, expect, it, vi } from "vitest";
 import { tokenize } from "../src/parser";
@@ -12,7 +13,7 @@ import { nativeUnificationContext } from "../src/hpsg/native-unification-context
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule, type HpsgEventSelection } from "../src/hpsg/event-constituents";
 import { UNIFY_ADJACENT, procedureEventBoundPayload, procedureMethodBoundPayload, procedureSequenceBoundPayload } from "../src/hpsg/clause-parser";
 import { independentActionConstraint, procedureEventInputConstraint, composeProcedureEventConstraint } from "../src/hpsg/guarded-directive-domains";
-import { commandRole, independentActionPayload, procedureMethodPayload, detachedProcedureActivity } from "../src/hpsg/unification";
+import { commandRole, independentActionPayload, procedureMethodPayload, detachedProcedureActivity, durationProcedure } from "../src/hpsg/unification";
 import type { BoundProcedureMethodSource, IndependentActionSource, NativeMarkerSource, NativeProcedureSequenceSource } from "../src/hpsg/unification";
 import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, procedureSequenceConstraintFromAtom,
   composeProcedureSequenceConstraint, type ProcedureSequenceInputConstraint } from "../src/hpsg/procedure-sequence-domains";
@@ -454,6 +455,16 @@ describe("actual Method and local material source", () => {
       expect(producing).toMatchObject({ kind: "procedure-atom", members: 1, rows: 1, features: 4, owned: 16 });
       const ordinary = required(UNIFY_ADJACENT.combine(fixture.context, methodSign, eventSign),
         "original finalized native Method/material construction");
+      const receiver = utterancePhraseRule(UNIFY_ADJACENT.restricted);
+      const observer = receiver.restricted!;
+      const observed = observer.classify(fixture.context, ordinary, 0, 12);
+      const project = required(compileDaughterPlan(receiver, fixture.context).constraint?.project,
+        "original Method/material receiving interface");
+      const projected = required(project(UNIFY_ADJACENT.restricted!, producing, methodSign.span.start, eventSign.span.end),
+        "nonfinite material observer");
+      expect((projected as { nativeConstraints?: unknown }).nativeConstraints)
+        .toEqual((observed as { nativeConstraints?: unknown }).nativeConstraints);
+      expect(observer.daughterRoles?.(projected)).toEqual(observer.daughterRoles?.(observed));
       const accepted: object[] = [];
       const accept: HpsgMotherAcceptance = Object.assign(() => true, {
         native(source: object) { accepted.push(source); return true; }
@@ -1650,4 +1661,67 @@ it("publishes original local endpoint siblings at the actual Map birth and Actio
     write.before === undefined && write.after === siblings)).toBe(true);
   expect(writes.some(write => write.target === siblings && write.key === sibling &&
     write.before === undefined && write.after === edge)).toBe(true);
+});
+
+it("preserves the original registered single Action/Event receiving observation", () => {
+  const fixture = nativeWaitReadings(true);
+  const production = required(UNIFY_ADJACENT.restricted, "original adjacent production");
+  const equations = UNIFY_ADJACENT.daughterRelation(fixture.context);
+  const payload = required(production.nativePayload?.(fixture.context,
+    UNIFY_ADJACENT.daughterPorts(fixture.context),
+    "left" in equations ? [equations] : equations), "original registered native factory");
+  const receiver = required(utterancePhraseRule(production).restricted, "original Utterance descriptor");
+  const query = utteranceCurrentQuery(production, receiver, fixture.context);
+  const rows: { actionStage: string | null; eventStage: string | null; currentStage: string;
+    actual: unknown; expected: unknown; actualRoles: unknown; expectedRoles: unknown;
+    projected: unknown; projectedRoles: unknown; start: number; duration: boolean; sourceKind: string; rank: number; selectedAction: boolean; selectedEvent: boolean }[] = [];
+  for (const { action, event, mother } of fixture.localSources) {
+    const left = payload.native(action), right = payload.native(event);
+    if (!left || !right) continue;
+    const a = required(production.classify(fixture.context, action, 0), "original Action interface");
+    const b = required(production.classify(fixture.context, event, 1), "original Event interface");
+    const producing = required(production.compose(fixture.context, a, b,
+      action.span.start, event.span.start, event.span.end), "original typed Action/Event equation");
+    const accept: HpsgMotherAcceptance = Object.assign(() => true, { native: () => true });
+    fixture.context.clinicalCache.selectedProcedureRuns = { selected: new Map(), accept };
+    fixture.context.clinicalCache.localProcedureArguments = new Map([[event.span.start,
+      { governor: action, selected: new Set<NonNullable<HpsgSign["synsem"]["cont"]["eventSelections"]>[number]>() }]]);
+    const source = required(payload.compose(producing, left, right,
+      action.span.start, event.span.start, event.span.end, accept), "original live Action/Event constructor");
+    const actual = payload.materialize(source);
+    expect(independentActionConstraint(actual)).toEqual(producing);
+    expect((producing as { durationProcedure?: boolean }).durationProcedure).toBe(!!durationProcedure(mother.synsem));
+    expect(actual.synsem).toEqual(mother.synsem);
+    expect(actual.evidence).toEqual(mother.evidence);
+    expect(actual.score).toBe(mother.score);
+    expect(actual.fs.features.LEFT_DTR).toBe(action.fs);
+    expect(actual.fs.features.RIGHT_DTR).toBe(event.fs);
+    const current = required(query.native(actual), "completed original current source");
+    const currentInput = required(query.classify(current), "completed original current interface");
+    const projected = query.project(production, producing, currentInput, actual.span.start, actual.span.end);
+    const ordinary = required(receiver.classify(fixture.context, mother, rows.length, 12),
+      "original native receiving interface");
+    const plain = receiver.project?.(fixture.context, production, producing, actual.span.start, actual.span.end);
+    rows.push({ actionStage: query.native(action)?.stage ?? null, eventStage: query.native(event)?.stage ?? null,
+      currentStage: current.stage,
+      actual: projected ? (projected as { nativeConstraints?: unknown }).nativeConstraints : null,
+      expected: (ordinary as { nativeConstraints?: unknown }).nativeConstraints,
+      actualRoles: projected ? receiver.daughterRoles?.(projected) : null,
+      expectedRoles: receiver.daughterRoles?.(ordinary),
+      projected: plain ? (plain as { nativeConstraints?: unknown }).nativeConstraints : null,
+      projectedRoles: plain ? receiver.daughterRoles?.(plain) : null, start: actual.span.start,
+      duration: !!durationProcedure(mother.synsem),
+      sourceKind: "kind" in source ? String(source.kind) : "unknown", rank: actual.score,
+      selectedAction: actual.synsem.valence.instructionActions?.[0] === mother.synsem.valence.instructionActions?.[0],
+      selectedEvent: actual.synsem.cont.eventSelections?.[0] === mother.synsem.cont.eventSelections?.[0] });
+  }
+  expect(rows).toHaveLength(3);
+  for (const row of rows) {
+    expect(row.selectedAction).toBe(true);
+    expect(row.selectedEvent).toBe(true);
+    expect(row.actual, JSON.stringify(rows)).toEqual(row.expected);
+    expect(row.actualRoles, JSON.stringify(rows)).toEqual(row.expectedRoles);
+    expect(row.projected, JSON.stringify(rows)).toEqual(row.expected);
+    expect(row.projectedRoles, JSON.stringify(rows)).toEqual(row.expectedRoles);
+  }
 });

@@ -1,3 +1,4 @@
+import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
@@ -28,7 +29,7 @@ import { directPurposeAt, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
-import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
@@ -20523,8 +20524,24 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
   };
 }
 
-function projectIndependentActions(input: HpsgActiveConstraint): UtteranceConstraint | null {
-  const program = input as ProcedureSequenceConstraint;
+function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
+  const program = input as ProcedureSequenceConstraint | ProcedureAtomConstraint;
+  if (program.kind === "procedure-atom" && program.nonfinite ||
+      program.kind === "procedure-sequence" && program.method.kind !== "absent-method" &&
+      program.rows !== 0 && program.rows === program.events) {
+    // The sequence may have duration Actions at both endpoints with its
+    // selected material Event in the interior. The native row/Event proof
+    // survives enclosing relations, unlike either endpoint's activity form.
+    // A material Method owns no Dose or independent terminal schedule.
+    return { key: "foreign-procedure-material:" + program.key, members: 1, rankMode: 12,
+      actionCount: program.members, featureBound: program.features, ownCore: program.owned,
+      ownFull: program.owned, hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: UtteranceRole.BeforePhrase |
+        (start === 0 && program.members === 1 ? UtteranceRole.Pending : 0),
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
+  }
   if (program.kind === "procedure-sequence" && program.method.kind === "absent-method" &&
       !program.rows && !program.events) {
     // This producer owns all original positive, unmeasured Action heads.
@@ -20545,14 +20562,19 @@ function projectIndependentActions(input: HpsgActiveConstraint): UtteranceConstr
   }
   const active = input as IndependentActionConstraint;
   if (active.kind !== "independent-actions") return null;
-  return independentActionsObservation(active);
+  return independentActionsObservation(active, start);
 }
 
 function independentActionsObservation(
   active: IndependentActionConstraint | MarkedIndependentActionConstraint,
+  start: number,
   current?: UtteranceSourceQuery | UtteranceMarkedSourceQuery
 ): UtteranceConstraint | null {
-  if (active.members < 2) return null;
+  const single = active.members === 1;
+  // Only the original closed Action/Event constituent has this unary
+  // interface. A Site, amount or open boundary still needs its own read.
+  if (active.members < 1 || single && (active.kind !== "independent-actions" ||
+      active.site || active.incoming || active.terminal || !active.amountFree || !active.eventsInherited)) return null;
   // Equal packed Action keys can carry different selected Site owners.
   // Treatment therefore requires the forest's original current row, whose
   // owner position and member fields travel together through scope and Dose.
@@ -20565,19 +20587,22 @@ function independentActionsObservation(
   // relation or the marked source's leading implicit boundary keeps its
   // outer scope open; that leading boundary is not an incoming coordinator.
   const closed = active.kind === "independent-actions" && !active.incoming && !active.terminal;
-  const acceptsMarker = active.site && active.amountFree && closed ? 4 : 0;
-  const frontedPendingRight = active.preparation && closed ? UtteranceRole.BeforeIndependent : 0;
+  const acceptsMarker = closed ? (active.site && active.amountFree ? 4 : 0) |
+    (single && active.durationProcedure ? 2 : 0) : 0;
+  const terminalBody = single && active.commandRole === BoundaryRole.Command;
+  const frontedPendingRight = (active.preparation || terminalBody) && closed ? UtteranceRole.BeforeIndependent : 0;
   return {
     key: "foreign:" + active.key,
     members: 1, rankMode: 12, actionCount: active.members,
     ownCore: active.owned, ownFull: active.owned, hasExternalRange: false,
     featureBound: active.features,
     nativeConstraints: {
-      administration: false, juxtaposition: false, terminalBody: false,
+      administration: false, juxtaposition: false, terminalBody,
       adjunct: true, terminal: false, acceptsMarker, frontedPendingRight
     },
     nativeRoles: {
-      left: UtteranceRole.BeforePhrase | frontedPendingRight,
+      left: UtteranceRole.BeforePhrase | frontedPendingRight |
+        (single && start === 0 ? UtteranceRole.Pending : 0) | (terminalBody ? UtteranceRole.Terminal : 0),
       right: UtteranceRole.AfterPhrase | UtteranceRole.Following | acceptsMarker
     }
   };
@@ -22686,7 +22711,7 @@ export function utteranceCurrentQuery(
       }
       if (producer !== independentActions ||
           query.stage !== "independent-source" && query.stage !== "marked-source") return null;
-      return independentActionsObservation(active as IndependentActionConstraint | MarkedIndependentActionConstraint, query);
+      return independentActionsObservation(active as IndependentActionConstraint | MarkedIndependentActionConstraint, start, query);
     }
   };
 }
@@ -23127,7 +23152,7 @@ export function utterancePhraseRule(
       if (markedApplicationDaughters(context, left, right))
         return rule.combine(context, left, right, acceptMother);
     },
-    project(_context, producer, active, _start, _end, inputs?: HpsgDaughterProjectionInputs) {
+    project(_context, producer, active, start, _end, inputs?: HpsgDaughterProjectionInputs) {
       if (producer === rule.restricted) {
         // Only an explicit premise for this original support can prove that
         // the ordinary interface carries no current-query obligation.
@@ -23137,7 +23162,7 @@ export function utterancePhraseRule(
       }
       // The actual grammar binds its producer once. Unknown producers carry
       // no receiving license; they are never treated as a typed exclusion.
-      return independentActions && producer === independentActions ? projectIndependentActions(active) : null;
+      return independentActions && producer === independentActions ? projectIndependentActions(active, start) : null;
     }
   },
   daughterRelation(context) {

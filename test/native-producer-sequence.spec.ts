@@ -1,3 +1,4 @@
+import { compileDaughterPlan } from "../src/hpsg/daughter-relation";
 import "../src/index";
 import { expect, it } from "vitest";
 import { tokenize } from "../src/parser";
@@ -8,7 +9,7 @@ import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
 import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { connectorLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
 import { EVENT_CONSTITUENT_PHRASE_RULE, eventConstituentLexicalRule } from "../src/hpsg/event-constituents";
-import { UNIFY_ADJACENT } from "../src/hpsg/clause-parser";
+import { UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { signTraits } from "../src/hpsg/constructions";
 import { ownedClinicalSourceRanges, sourceLength } from "../src/hpsg/chart";
 import type { HpsgActiveConstraint, HpsgSign } from "../src/hpsg/signature";
@@ -71,6 +72,17 @@ it("retains both duration operations and composes the actual sparse sequence in 
     const left = join(trailing.active, atom.active, trailing.sign, atom.sign);
     const leading = join(markerI, atom.active, marker, atom.sign);
     const right = join(durationI, leading.active, duration, leading.sign);
+    const u = UTTERANCE_RULE.restricted!;
+    const project = required(compileDaughterPlan(UTTERANCE_RULE, context).constraint?.project,
+      "original procedure receiving equation");
+    for (const result of [leading, right]) {
+      const ordinary = u.classify(context, result.sign, 0, 12);
+      const projected = required(project(production, result.active, result.sign.span.start, result.sign.span.end),
+        "declared nonfinite procedure projection");
+      expect((projected as { nativeConstraints?: unknown }).nativeConstraints)
+        .toEqual((ordinary as { nativeConstraints?: unknown }).nativeConstraints);
+      expect(u.daughterRoles?.(projected)).toEqual(u.daughterRoles?.(ordinary));
+    }
     expect(left.active).toEqual(right.active);
     for (const result of [left, right]) {
       expect(result.active).toMatchObject({ kind: "procedure-sequence", members: 2, rows: 1, events: 1, relations: 1, features: 5 });

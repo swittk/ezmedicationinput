@@ -9,7 +9,7 @@ import { independentActionTechnique, composeIndependentActionTechnique, type Ind
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective } from "./action-directives";
-import { commandRole, BoundaryRole, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
 import { scopeSelectedSite } from "./action-scope";
@@ -1714,6 +1714,8 @@ export interface IndependentActionConstraint extends HpsgActiveConstraint {
   readonly owned: number;
   readonly commandRole: BoundaryRole;
   readonly eventsInherited: boolean;
+  /** Existing selected intrinsic Duration alternative permission. */
+  readonly durationProcedure: boolean;
 }
 
 export interface ImplicitThenConstraint extends HpsgActiveConstraint {
@@ -1770,12 +1772,12 @@ function sequenceRoles(value: ProcedureSequenceInputConstraint | undefined): { l
 
 function actionConstraint(type: HpsgSign["type"], members: number, site: boolean, incoming: boolean, terminal: boolean,
   clause: IndependentActionConstraint["clause"], owned: number, amountFree: boolean, preparation: boolean, treatment: boolean,
-  technique: IndependentActionTechnique, commandRole: BoundaryRole, eventsInherited: boolean): IndependentActionConstraint {
+  technique: IndependentActionTechnique, commandRole: BoundaryRole, eventsInherited: boolean, durationProcedure: boolean): IndependentActionConstraint {
   const features = members * 2 + Number(site) + Number(!!clause);
   // Member/source rank is an actual coupled observation until the rank
   // fold discharges it. Neither key names a semantic payload or a proof.
-  const key = ["independent-actions", type, members, Number(site), Number(incoming), Number(terminal), clause, owned, Number(amountFree), Number(preparation), Number(treatment), technique.key, commandRole, Number(eventsInherited)].join("|");
-  return { key, countFreeKey: key, kind: "independent-actions", type, members, site, incoming, terminal, clause, features, owned, amountFree, preparation, treatment, technique, commandRole, eventsInherited };
+  const key = ["independent-actions", type, members, Number(site), Number(incoming), Number(terminal), clause, owned, Number(amountFree), Number(preparation), Number(treatment), technique.key, commandRole, Number(eventsInherited), Number(durationProcedure)].join("|");
+  return { key, countFreeKey: key, kind: "independent-actions", type, members, site, incoming, terminal, clause, features, owned, amountFree, preparation, treatment, technique, commandRole, eventsInherited, durationProcedure };
 }
 
 function onlyProcedureFields(value: object, fields: readonly string[]): boolean {
@@ -1818,7 +1820,7 @@ export function markedIndependentActionConstraint(sign: HpsgSign): MarkedIndepen
 function markedActionConstraint(source: IndependentActionConstraint): MarkedIndependentActionConstraint {
   const value = actionConstraint("head-marker-phrase", source.members, source.site, false, false, source.clause,
     source.owned, source.amountFree, source.preparation, source.treatment, source.technique,
-    source.commandRole, source.eventsInherited);
+    source.commandRole, source.eventsInherited, source.durationProcedure);
   const key = "marked:" + value.key;
   return { ...value, kind: "marked-independent-actions", key, countFreeKey: key };
 }
@@ -2024,7 +2026,7 @@ function independentActionSource(
   const technique = independentActionTechnique(sign.synsem);
   if (!technique) return;
   return actionConstraint(sign.type, actions.length, !!site, !!marker, !leading && !!tails?.length, c.clauseKind, owned, amountFree, preparation,
-    !!site?.treatmentLocus, technique, commandRole(sign, false), inheritedOrderedEvents(actions, events));
+    !!site?.treatmentLocus, technique, commandRole(sign, false), inheritedOrderedEvents(actions, events), !!durationProcedure(sign.synsem));
 }
 
 /** The original head-adjunct operation has two different native inputs.
@@ -2037,6 +2039,7 @@ export interface ProcedureActionConstraint extends HpsgActiveConstraint {
   readonly preparation: boolean;
   readonly technique: IndependentActionTechnique;
   readonly commandRole: BoundaryRole;
+  readonly durationProcedure: boolean;
 }
 
 export interface ProcedureEventConstraint extends HpsgActiveConstraint {
@@ -2119,9 +2122,10 @@ export function procedureActionConstraint(sign: HpsgSign): ProcedureActionConstr
   const { features, owned, technique } = observed;
   const action = sign.synsem.valence.instructionActions![0];
   const preparation = action.predicate.semanticClass === "prepare" || action.predicate.semanticClass === "prepare_device";
-  const boundary = commandRole(sign, false);
-  const key = ["procedure-action", owned, Number(preparation), technique.key, boundary].join("|");
-  return { kind: "procedure-action", members: 1, features, owned, preparation, technique, commandRole: boundary, key, countFreeKey: key };
+  const boundary = commandRole(sign, false), duration = !!durationProcedure(sign.synsem);
+  const key = ["procedure-action", owned, Number(preparation), technique.key, boundary, Number(duration)].join("|");
+  return { kind: "procedure-action", members: 1, features, owned, preparation, technique, commandRole: boundary,
+    durationProcedure: duration, key, countFreeKey: key };
 }
 
 /** The row and Event must be the same actual native occurrence. An equal
@@ -2163,7 +2167,7 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
   const a = left as ProcedureEventInputConstraint, b = right as ProcedureEventInputConstraint;
   if (a.kind !== "procedure-action" || b.kind !== "procedure-event") return;
   return actionConstraint("head-adjunct-phrase", 1, false, false, false, "administration",
-    a.owned + b.owned, true, a.preparation, false, a.technique, a.commandRole, true);
+    a.owned + b.owned, true, a.preparation, false, a.technique, a.commandRole, true, a.durationProcedure);
 }
 
 /** Existing native factor declaration. compose receives only open
@@ -2283,7 +2287,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       return actionConstraint("coordination-phrase", a.members + b.members, a.site || b.site, false, b.terminal, a.clause, a.owned + b.owned,
         a.amountFree && b.amountFree, a.preparation && b.preparation, a.treatment || b.treatment,
         composeIndependentActionTechnique(a.technique, b.technique, a.members, b.members),
-        a.commandRole | b.commandRole, a.eventsInherited && b.eventsInherited);
+        a.commandRole | b.commandRole, a.eventsInherited && b.eventsInherited, false);
     }
   };
 }
