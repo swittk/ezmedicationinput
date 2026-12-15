@@ -21177,6 +21177,8 @@ interface ScalarModifierReceivingRead {
   readonly bareTimeConstituents?: true;
   readonly frontedCourse: boolean;
   readonly treatmentIndexStart?: number;
+  readonly nextDayEvent?: TextRange;
+  readonly dayOnset?: TextRange;
   readonly initialCadenceRange?: TextRange;
   readonly selectedCadenceRange?: TextRange;
   readonly pairedCadence?: true;
@@ -21395,6 +21397,10 @@ function unionTextRanges(left: TextRange | undefined, right: TextRange | undefin
 function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, recipient = false,
   eventChoice = false, followsCourse = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem;
+  const temporal = valence.temporal;
+  const dayOnset = !dose && !recipient && temporal?.singleDayOnset && temporal.dayOnset &&
+    !temporal.independentPhaseOrigin && head.schedule?.phaseStartReference === "treatment-day-start" &&
+    (temporal.dayOnset.event ? nextDayFragment(sign) : !temporal.eventAnchors?.length);
   // A registered activity window has an authored counseling surface,
   // but is observed as one temporal restriction. Its text remains on
   // the lexical source; it neither grants cadence nor adds an Action.
@@ -21419,13 +21425,13 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []), ...((windowInstruction || unresolvedInstruction) ? ["instructions"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
-      "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
+      ...(dayOnset ? ["dayOnset", "singleDayOnset"] : []), "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
       ...(dose ? ["doseRanges"] : recipient ? [] : ["coordinationRanges"])]) &&
     onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections",
       ...(dose ? guarded ? ["scopeClosed"] : ["coordinationMarker"] : ["coordinationMarker"])]) &&
     (!cont.eventSyntax || cont.eventSyntax.kind === "phrase") &&
     !cont.eventSelections?.some(event => event.representation !== "schedule") &&
-    !valence.temporal?.eventAnchors?.some(anchor => !!anchor.onset) &&
+    (dayOnset || !valence.temporal?.eventAnchors?.some(anchor => !!anchor.onset)) &&
     !valence.temporal?.durations?.some(duration => duration.kind !== "duration" ||
       duration.followsCourse && !followsCourse) &&
     (!nonlocal || onlyDefinedFields(nonlocal, []));
@@ -21734,7 +21740,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   const schedule = !!(read.dimensions & ~(ScalarModifierDimension.Prn | ScalarModifierDimension.Division));
   // These are the original acceptedUtteranceLinks predicates that remain
   // possible without an Action, Amount, Site, Condition or relative Time.
-  const acceptsMarker = closed ? (read.eventFragment ? 8 : 0) | (read.independentClock ? 1 : 0) |
+  const acceptsMarker = closed ? (read.nextDayEvent ? 5 : 0) | (read.eventFragment ? 8 : 0) | (read.independentClock ? 1 : 0) |
     (read.clockFragment || read.bareEvent || cadence || prn ? 2 : 0) | (cadence || prn ? 4 : 0) : 0;
   const treatmentIndexStart = read.treatmentIndexStart === range.start ? range.start : undefined;
   const slots = (closed && initialModifierCoversRange(start, read.initialCadenceRange, range)
@@ -21751,7 +21757,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   const key = [read.dimensions, marker?.coordination, marker?.implicit, marker?.sourceRange?.start, marker?.sourceRange?.end,
     read.immediateRange?.start, read.immediateRange?.end, read.cadenceRange?.start, read.cadenceRange?.end,
     Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
-    Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), treatmentIndexStart, read.initialCadenceRange?.start,
+    Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), treatmentIndexStart, read.nextDayEvent?.start, read.nextDayEvent?.end, read.dayOnset?.start, read.dayOnset?.end, read.initialCadenceRange?.start,
     read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.pairedCadence), Number(!!read.eventCadence), Number(!!read.courseStartOnly), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
     read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end,
     read.openOccurrenceRange?.start, read.openOccurrenceRange?.end,
@@ -21918,6 +21924,8 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     bareTimeConstituents: independentEvent && !cont.eventSelections?.length &&
       anchors?.every(anchor => anchor.bare && anchor.event !== EventTiming.Immediate) ? true : undefined,
     treatmentIndexStart: frontedTreatmentIndex(sign)?.start,
+    dayOnset: timing?.dayOnset?.sourceRange,
+    nextDayEvent: nextDayFragment(sign) ? timing?.dayOnset?.sourceRange : undefined,
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
     eventCadence: independentEvent && cadence && !selectedCadenceRange && ranges?.length === 1 &&
       ranges[0].start === independentEvent.start && ranges[0].end === independentEvent.end ? true : undefined,
@@ -22301,6 +22309,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           first < amount.start && amount.end <= event.start)
         return scalarAdministrationReceiving(context, administration, start, end);
     }
+    if (administration && left === administration && !administration.bound && administration.doseRange &&
+        administration.hasClock && administration.dimensions === ScalarModifierDimension.Time &&
+        modifier?.nextDayEvent && !modifier.coordinationMarker && !modifier.route && !modifier.procedureSchedule &&
+        modifier.dimensions === (ScalarModifierDimension.Time | ScalarModifierDimension.PhaseOrigin))
+      return scalarAdministrationReceiving(context, { ...administration,
+        dimensions: administration.dimensions | modifier.dimensions }, start, end);
     if (administration && modifier && !modifier.coordinationMarker &&
         (!(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
         !administration.bound && administration.dimensions === ScalarModifierDimension.Cadence &&
@@ -22364,7 +22378,9 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   const datedCourse = overlap === ScalarModifierDimension.Course && !coordinationMarker &&
     left.courseStartOnly && !right.courseStartOnly && left.selectedCourseRange && right.selectedCourseRange &&
     left.selectedCourseRange.end <= right.selectedCourseRange.start;
-  if (overlap && !datedCourse && !joinsOpenTimes && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
+  const nextClock = overlap === ScalarModifierDimension.Time && !coordinationMarker &&
+    leftTime?.clock && right.nextDayEvent && leftTime.clock.end <= right.nextDayEvent.start;
+  if (overlap && !nextClock && !datedCourse && !joinsOpenTimes && !independentEvent && !cadencePair && !signedDays && !doseLimitOverlap) return;
   // The original ownerless Clock/Event conjunction discharges here.
   // Disjunction keeps its actual marker: only a receiving choice rule
   // can select the alternatives. It cannot become the same closed Time.
@@ -22408,7 +22424,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     left.cadenceNeutral ? right.cadenceRange : undefined;
   const route = left.route || right.route, eventChoice = !!alternativeEvents || left.eventChoice || right.eventChoice;
   const productRoute = left.route ? (!right.route || right.productRoute) && left.productRoute : right.productRoute;
-  const position = route || eventChoice ? undefined :
+  const position = route || eventChoice ? undefined : nextClock ? left.position :
     left.position && right.position ? positionUnion(left.position, right.position) : left.position ?? right.position;
   if (!route && !eventChoice && left.position && right.position && !position) return;
   // The original producer has already unified these independent scalar
@@ -22427,6 +22443,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     bareTimeConstituents: independentEvent && bareTimeConstituents || !overlap &&
       ((left.bareTimeConstituents && retainsTime(right)) || (right.bareTimeConstituents && retainsTime(left))) ? true : undefined,
     frontedCourse: left.frontedCourse || right.frontedCourse,
+    dayOnset: left.dayOnset ?? right.dayOnset,
+    nextDayEvent: nextClock ? undefined : left.nextDayEvent ?? right.nextDayEvent,
     initialCadenceRange: cadencePair ? undefined : left.initialCadenceRange ?? right.initialCadenceRange,
     selectedCadenceRange: cadencePair ? undefined : left.selectedCadenceRange ?? right.selectedCadenceRange,
     pairedCadence: cadencePair || left.pairedCadence || right.pairedCadence ? true : undefined,
@@ -23661,7 +23679,8 @@ function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean
   const positionTime = read.position?.time ? read.position.lastTime : undefined;
   const cadence = read.selectedCadenceRange ?? (read.eventCadence ? read.timeFrontier?.event : undefined);
   const course = read.selectedCourseRange;
-  const observed = (time || positionTime !== undefined ? ScalarModifierDimension.Time : 0) |
+  const observed = (read.dayOnset || read.independentPhaseOrigin ? ScalarModifierDimension.PhaseOrigin : 0) |
+    (time || positionTime !== undefined ? ScalarModifierDimension.Time : 0) |
     (day ? ScalarModifierDimension.Day : 0) |
     (cadence || read.pairedCadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0) |
     (read.occurrenceBoundRange ? ScalarModifierDimension.OccurrenceBound : 0) |
