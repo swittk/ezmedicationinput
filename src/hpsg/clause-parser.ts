@@ -112,7 +112,7 @@ import { bareSiteLexicalRule, siteLexicalRule } from "./rules/site-rules";
 import {
   connectorLexicalRule,
   configuredRouteCoveringSplit,
-  directiveMarkerLexicalRule,
+  directiveMarkerLexicalRule, selectedDirectiveMethod,
   phaseAdjustmentLexicalRule,
   doseLexicalRule,
   mealPatternLexicalRule,
@@ -716,9 +716,8 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
       admits: (owner, governor) => owner === governor
     };
   },
-  left: "method-sign",
   daughterKeys: [{
-    left: sign => !!sign.synsem.head.method?.sourceRange && !sign.synsem.head.dose &&
+    left: sign => (sign.type === "method-sign" || selectedDirectiveMethod(sign)) && !!sign.synsem.head.method?.sourceRange && !sign.synsem.head.dose &&
       sign.synsem.valence.instructionActions?.length === 1,
     right: sign => !!sign.synsem.head.dose?.actionBinding
   }],
@@ -726,7 +725,8 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgNativePhraseRule<HpsgClauseContext> = {
     const method = owner.synsem.head.method, head = method?.sourceRange;
     const actions = owner.synsem.valence.instructionActions;
     if (!head || owner.synsem.head.dose || actions?.length !== 1 ||
-        owner.tokens.some(token => token.sourceStart < head.start || token.sourceEnd > head.end)) return [];
+        !selectedDirectiveMethod(owner) &&
+          (owner.type !== "method-sign" || owner.tokens.some(token => token.sourceStart < head.start || token.sourceEnd > head.end))) return [];
     let spans: Map<string, HpsgSign["span"]> | undefined;
     for (const argument of actions[0].args) {
       if (!argument.span || argument.role !== AdviceArgumentRole.Amount &&

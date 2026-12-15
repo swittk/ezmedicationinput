@@ -10,7 +10,7 @@ import type { NativeUnificationSource } from "../unification";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
 import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
-import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
+import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments, selectedActionOrigin } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
   phaseTargetRestrictors as fixedLexicalPhaseTargetRestrictors,
@@ -362,6 +362,23 @@ export function phaseAdjustmentLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
     });
     return [head];
   });
+}
+
+/** An authored prefix and its original administration head form one
+ * Method owner. A marked phrase with an unrelated earlier head cannot
+ * nominate this Action's Amount. The observation survives chart copies. */
+export function selectedDirectiveMethod(sign: HpsgSign): boolean {
+  const { head, valence } = sign.synsem;
+  const method = head.method, action = valence.instructionActions?.[0];
+  const directive = valence.instructionDirectives?.[0], range = method?.sourceRange;
+  return sign.type === "head-marker-phrase" && sign.construction?.kind === "head-marker" &&
+    sign.construction.leftType === "connector-sign" && method?.headClass === "administration" &&
+    !!range && !!action && valence.instructionActions?.length === 1 &&
+    action.polarity !== AdvicePolarity.Negate && !!directive && valence.instructionDirectives?.length === 1 &&
+    selectedActionOrigin(directive.frame) === selectedActionOrigin(action) &&
+    range.start === directive.head.start && range.end === directive.head.end &&
+    action.span.start === sign.tokens[0]?.sourceStart && action.span.start < range.start &&
+    range.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd;
 }
 
 export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

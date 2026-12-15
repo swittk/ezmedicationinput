@@ -11822,6 +11822,7 @@ describe("registered administration predicates and nominal prohibitions", () => 
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       const member = members[0];
+      if (administration) expect(member.syntax?.leftovers ?? []).toHaveLength(0);
       expect(member.amounts[0].quantity).toMatchObject({ value, unit });
       expect(member.asNeeded).not.toBe(true);
       expect(member.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "swallow")).not.toBe(true);
@@ -12411,6 +12412,8 @@ describe("registered guard boundaries and fractional endpoints", () => {
 
 it.each([
     { source: "If SBP > 160 do call your doctor", administration: false,
+      condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } },
+    { source: "If SBP > 160 please give 5 mL", administration: true,
       condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } },
     { source: "If SBP > 160 do give 5 mL", administration: true,
       condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160 } },
