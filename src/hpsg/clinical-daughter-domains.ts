@@ -3442,7 +3442,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   /** The same selected scope can constrain a fixed clock without a
    * recipient partition. All non-target members retain their original
    * native features and the signed source binds its one actual occurrence. */
-  function ownsClockProjection(result: HpsgSign, body: HpsgSign, modifier: HpsgSign): boolean {
+  function ownsClockProjection(result: HpsgSign, body: HpsgSign, modifier: HpsgSign,
+      following: readonly HpsgSign[] = []): boolean {
     const current = result.synsem.cont.utterance, prior = body.synsem.cont.utterance;
     const clinical = modifier.synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
     const scopes = modifier.synsem.cont.scopedAdministrations;
@@ -3454,7 +3455,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // An unmarked condition binds on the member itself. A delimited
     // adjunct also leaves one explicit scope on the utterance.
     const direct = modifier.type === "conditional-instruction-phrase" && !current.adjuncts?.length;
-    if (!direct && current.adjuncts?.length !== 1) return false;
+    if (direct ? following.length : current.adjuncts?.length !== 1 + following.length) return false;
     const origin = selectedActionOrigin(bound);
     let selected = 0, retainedUnresolved = 0;
     for (let i = 0; i < current.members.length; i++) {
@@ -3483,9 +3484,21 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         const closed = after.synsem.cont.scopedAdministrations;
         if (selected++ || !after.synsem.cont.clinicalAdjunct?.condition || !closed?.some(
           row => row.condition.boundWithholdingActions?.some(action => selectedActionOrigin(action) === origin))) return false;
+        if (following.length) {
+          // Successive restrictions share the same measured selector. Require
+          // one retained lexical owner per predicate, in source order.
+          if (closed.length !== following.length + 1) return false;
+          for (let j = 0; j < closed.length; j++) {
+            const input = j ? following[j - 1] : modifier;
+            const original = input.synsem.cont.scopedAdministrations?.[0].condition.boundWithholdingActions;
+            const actual = closed[j].condition.boundWithholdingActions;
+            if (original?.length !== 1 || actual?.length !== 1 ||
+                selectedActionOrigin(original[0]) !== selectedActionOrigin(actual[0])) return false;
+          }
+        }
       }
     }
-    if (selected + retainedUnresolved !== 1 || direct && selected !== 1) return false;
+    if (selected + retainedUnresolved !== 1 || (direct || following.length) && selected !== 1) return false;
     for (let i = 0; i < current.links.length; i++)
       if (!equalStructuredValues(current.links[i], prior.links[i])) return false;
     return true;
@@ -3669,7 +3682,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (scoped.length > 1) {
       const first = scoped[0].synsem.cont;
       const bindings = first.scopedAdministrations;
-      if (first.clinicalAdjunct?.conditionTarget?.site && bindings && scoped.every(sign => {
+      const target = first.clinicalAdjunct?.conditionTarget;
+      const chained = target?.timeOfDay?.length === 1 && (from !== end || nextCondition(scoped[0].span.end));
+      if ((target?.site || chained) && bindings && scoped.every(sign => {
         const { clinicalAdjunct, scopedAdministrations: actual } = sign.synsem.cont;
         return equalStructuredValues(clinicalAdjunct, first.clinicalAdjunct) &&
           actual?.length === bindings.length && bindings.every(({ condition }, i) => {
@@ -4513,13 +4528,17 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         const subsequent: HpsgSign[] = [];
         let edge = terminal.length ? terminal[0].span.end : limit;
         while (edge < limit && nextCondition(edge)) {
-          if (terminal.length !== 1 || !terminal[0].synsem.cont.clinicalAdjunct?.conditionTarget?.site) {
+          const firstTarget = terminal[0].synsem.cont.clinicalAdjunct?.conditionTarget;
+          if (terminal.length !== 1 || !firstTarget || !firstTarget.site && firstTarget.timeOfDay?.length !== 1) {
             terminal.length = 0;
             break;
           }
           const next = selectedTerminalModifiers(unify, edge);
-          if (next.length !== 1 || next[0].span.end <= edge ||
-              !next[0].synsem.cont.clinicalAdjunct?.conditionTarget?.site) {
+          const target = next[0]?.synsem.cont.clinicalAdjunct?.conditionTarget;
+          if (next.length !== 1 || next[0].span.end <= edge || !target ||
+              (firstTarget.site ? !target.site : target.site ||
+                !equalStructuredValues(firstTarget.timeOfDay, target.timeOfDay) ||
+                !equalStructuredValues(firstTarget.dose, target.dose))) {
             terminal.length = 0;
             break;
           }
@@ -4583,10 +4602,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           }
           const evaluate = (joined: HpsgSign, modifier: HpsgSign): HpsgSign | undefined => {
             let scoped = utterance.combine(context, joined, modifier);
-            const owns = (root: HpsgSign) => ownsPartition(root) ||
-              ownsAdvisoryProjection(root, joined, modifier) || ownsClockProjection(root, joined, modifier);
+            const owns = (root: HpsgSign, initial = false) => ownsPartition(root) ||
+              ownsAdvisoryProjection(root, joined, modifier) || ownsClockProjection(root, joined, modifier, initial ? [] : subsequent);
             const partitioned = modifier.synsem.cont.clinicalAdjunct?.conditionTarget?.site;
-            if (!scoped || !partitioned && !owns(scoped)) return;
+            if (!scoped || !partitioned && !owns(scoped, true)) return;
             for (const scope of subsequent) {
               scoped = utterance.combine(context, scoped, scope);
               if (!scoped) return;
@@ -4642,9 +4661,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             // explicitly unresolved. Require both folds to preserve the actual
             // owners, links and choices before admitting the signed roots.
             const clock = first?.conditionTarget?.timeOfDay?.length === 1 &&
-              !subsequent.length && !followingOperands && left && right &&
-              terminal.every((modifier, i) => ownsClockProjection(basis[2 * i], left, modifier) &&
-                ownsClockProjection(basis[2 * i + 1], right, modifier));
+              !followingOperands && left && right &&
+              terminal.every((modifier, i) => ownsClockProjection(basis[2 * i], left, modifier, subsequent) &&
+                ownsClockProjection(basis[2 * i + 1], right, modifier, subsequent));
             const advisory = !subsequent.length && !followingOperands && left && right &&
               terminal.every((modifier, i) => ownsAdvisoryProjection(basis[2 * i], left, modifier) &&
                 ownsAdvisoryProjection(basis[2 * i + 1], right, modifier));
