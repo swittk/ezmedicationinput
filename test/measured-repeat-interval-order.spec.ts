@@ -31,8 +31,11 @@ it.each([
 });
 
 it("uses the authored minutes instead of a fixed repeat delay", () => {
-  for (const input of views("Take 1 tablet now, repeat 2 tablets every 30 minutes"))
+  for (const link of [", ", " then ", " "]) for (const input of views("Take 1 tablet now" + link + "repeat 2 tablets every 30 minutes")) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages.map(stage => stage.administrations.map(m => m.amounts?.[0].quantity?.value))).toEqual([[1], [2]]);
     expect(nextDueDosesDetailed(input, query).map(d => d.time.slice(11, 16))).toEqual(["00:00", "00:30", "01:00", "01:30"]);
+  }
 });
 
 it("counts the stated limit on the independently measured repeat", () => {

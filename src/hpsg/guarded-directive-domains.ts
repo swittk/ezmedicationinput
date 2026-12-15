@@ -1,4 +1,5 @@
 import { equalStructuredValues } from "../stable-structure";
+import { acceptsElidedRepeatDose } from "../instruction-action-terminology";
 import { evidenceAt } from "./evidence-history";
 import { bareConditionOperand, registeredGuardOwnsScalarLink, scalarCrossesMeasuredGuard, signTraits, selectSchema, SIGN_TRAIT_BITS } from "./constructions";
 import { nativeSourceMeaning, foldPhaseRow } from "./source-history";
@@ -16,7 +17,7 @@ import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, sele
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
-import { scopeSelectedSite } from "./action-scope";
+import { scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
@@ -1252,6 +1253,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly outgoingScopedProcedureLink?: TextRange;
   readonly siteOperation?: "form-site-relative" | "restrict-site";
   readonly immediate?: true;
+  readonly repeatAlternative?: true;
+  readonly repeatModifier?: number;
   readonly repeatSlots?: number;
   readonly repeatCoordination?: true;
   readonly courseResult?: TextRange;
@@ -1699,7 +1702,24 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (sign.type === "connector-sign" && cont.coordinationMarker?.coordination === "disjunction" &&
+      !cont.coordinationMarker.implicit && context?.clinicalCache.immediateSuccessors) {
+    const key = result.key + "|alternative";
+    return { ...result, repeatAlternative: true, key, countFreeKey: key };
+  }
   const timed = head.schedule?.when?.some(event => event === EventTiming.Immediate) ? immediateSource(result) : result;
+  if (sign.type === "schedule-sign" && head.schedule && !clinical && context?.clinicalCache.immediateSuccessors) {
+    const schedule = head.schedule;
+    const repeatModifier = (schedule.period || schedule.frequency ? RepeatFields.Cadence : 0) |
+      (schedule.timeOfDay?.length || schedule.when?.length ? RepeatFields.Event : 0) |
+      (schedule.dayOfWeek?.length ? RepeatFields.Day : 0) |
+      (schedule.duration ? RepeatFields.Course : 0) |
+      (schedule.count || schedule.countMax ? RepeatFields.Count : 0);
+    if (repeatModifier) {
+      const key = timed.key + "|modifier:" + repeatModifier;
+      return { ...timed, repeatModifier, key, countFreeKey: key };
+    }
+  }
   return clinical ? measuredClinicalScalar(timed) : timed;
 }
 
@@ -2647,45 +2667,122 @@ function immediateSource(value: ScalarUnificationConstraint): ScalarUnificationC
 // These roles index only original UNIFY incidences. The marker closes
 // an Action, and only a measured Immediate can consume that marked Action.
 export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 << 22;
-const enum RepeatFields { Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16 }
+export const enum RepeatFields {
+  Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
+  SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144
+}
+
+// These flags record candidate roles only. The adjacent source must
+// still carry its own Immediate and Amount on the actual native join.
+function dependentRepeat(slots: number): boolean {
+  return !!(slots & RepeatFields.Head) && !!(slots & RepeatFields.Antecedent) &&
+    !(slots & (RepeatFields.OpenAmount | RepeatFields.Marked));
+}
 
 function repeatState(value: ScalarUnificationConstraint, repeatSlots: number): ScalarUnificationConstraint {
   const key = value.key + "|repeat:" + repeatSlots;
-  return { ...value, repeatSlots, repeatCoordination: repeatSlots === RepeatFields.Attached && value.members === 2 ? true : undefined, key, countFreeKey: key };
+  // The peer join coordinates actions. Later marking and sequencing
+  // use ordinary unification even when the daughter contains a peer.
+  const peers = repeatSlots & RepeatFields.Peer ? 2 : 1;
+  const coordinate = repeatSlots & RepeatFields.Attached
+    ? !(repeatSlots & RepeatFields.Sequence) && value.members > peers
+    : peers === 2 && !(repeatSlots & RepeatFields.Marked);
+  return { ...value, repeatSlots, repeatCoordination: coordinate ? true : undefined, key, countFreeKey: key };
 }
 
-function repeatActionSource(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+function repeatActionSource(sign: HpsgSign, context: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont } = sign.synsem;
   const action = valence.instructionActions?.[0];
   if (action?.predicate.semanticClass !== "repeat" || action.polarity || sign.warnings?.length ||
       valence.instructionActions?.length !== 1 || head.method || head.dose || head.schedule ||
-      action.span.start !== sign.tokens[0]?.sourceStart || action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd) return;
+      action.span.start !== sign.tokens[0]?.sourceStart) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   // An Amount or nominal Object alone does not resolve whether the
   // following cadence belongs to a separate administration.
   const open = action.args.length === 1 && !valence.prn &&
     (action.args[0].role === AdviceArgumentRole.Amount || action.args[0].role === AdviceArgumentRole.Object);
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (action.span.end !== end) {
+    const arg = action.args[0];
+    if (!open || action.modality || action.force !== AdviceForce.Sequence || !arg.span ||
+        arg.span.start < end || arg.span.end !== action.span.end ||
+        !acceptsElidedRepeatDose(frameActionDefinition(action, context.options))) return;
+    return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+      cont.clauseKind, 1, owned, false, sign.tokens.length, false, undefined, arg.span.end), RepeatFields.SelectAmount);
+  }
+  const adjacent = context.clinicalCache.immediateSuccessors?.has(sign.span.start);
+  const span = open && action.args[0].span;
+  const measured = span && context.clinicalCache.lexicalAmountEnd?.get(span.start) === span.end;
   return repeatState(scalarConstraint(sign.type, signTraits(sign), false, false, !!valence.prn, false,
-    cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0));
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), RepeatFields.Head | (open ? RepeatFields.OpenAmount : 0) |
+      (adjacent ? RepeatFields.Antecedent : 0) | (measured ? RepeatFields.MeasuredObject : 0) |
+      (!action.args.length && unmeasuredRepeat(action) ? RepeatFields.Bare : 0));
 }
 
-function repeatJoin(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
-  if (b.kind !== "scalar-unification") return;
-  if (a.kind === "predicate-boundary" && b.repeatSlots && !(b.repeatSlots & (RepeatFields.Marked | RepeatFields.OpenAmount))) {
+function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, end: number): ScalarUnificationConstraint | GuardedScalarConstraint | undefined {
+  if (a.kind === "scalar-unification" && a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
+      !(a.repeatSlots & (RepeatFields.Need | RepeatFields.Marked)) && b.kind === "scope-predicate") {
+    const selected = selectSchema(a.traits, b.traits, undefined, undefined, true);
+    if (selected?.construction.operation !== "scope" || selected.construction.headSide !== "left") return;
+    return guardedScalarDescriptor(repeatState(scalarConstraint(selected.motherType, a.traits | SIGN_TRAIT_BITS.adjunct,
+      false, false, false, false, a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+      (a.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need));
+  }
+  if (b.kind !== "scalar-unification" && b.kind !== "guarded-scalar") return;
+  // A bare Repeat may take cadence before its indication. Keep that
+  // intermediate phrase open until the indication binds the cadence.
+  if (b.repeatSlots && b.repeatSlots & RepeatFields.Bare && b.repeatSlots & RepeatFields.Cadence &&
+      !(b.repeatSlots & RepeatFields.Need)) return;
+  if (b.repeatSlots && b.repeatSlots & RepeatFields.Head &&
+      !(b.repeatSlots & (RepeatFields.Marked | RepeatFields.OpenAmount)) &&
+      (a.kind === "predicate-boundary" || b.repeatSlots & RepeatFields.Antecedent &&
+        (a.kind === "procedure-sequence-marker" && a.relation === AdviceRelation.Then || a.kind === "conjunction-marker"))) {
+    const width = a.kind === "procedure-sequence-marker" ? a.spanEnd - a.spanStart : a.sourceWidth;
     return repeatState(scalarConstraint("head-marker-phrase", b.traits | SIGN_TRAIT_BITS.marked,
-      false, false, b.prn, false, b.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
-      b.repeatSlots | RepeatFields.Marked);
+      false, false, b.prn, false, b.clause, b.members, a.owned + b.owned, false, width + b.sourceWidth, false),
+      b.repeatSlots | RepeatFields.Marked | (a.kind === "procedure-sequence-marker" ? RepeatFields.Sequence : 0));
   }
-  if (a.kind !== "scalar-unification") return;
-  if (a.repeatSlots && !(a.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) && b.type === "prn-sign" && b.prn) {
+  if (a.kind !== "scalar-unification" && a.kind !== "guarded-scalar") return;
+  if (a.repeatSlots && a.repeatSlots & RepeatFields.Peer) return;
+  if (a.repeatSlots && dependentRepeat(a.repeatSlots) && b.kind === "scalar-unification" &&
+      b.directiveCoordination === "marked-ancillary" && b.members === 1) {
+    const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
+    if (schema?.construction.operation !== "coordinate-actions") return;
+    return repeatState(scalarConstraint(schema.motherType, (a.traits | b.traits) & ~SIGN_TRAIT_BITS.marked,
+      false, false, a.prn, false, a.clause, 2, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false),
+      a.repeatSlots | RepeatFields.Peer);
+  }
+  // Each adjunct spends a distinct slot. The original native join
+  // owns the argument values and all alternative attachment orders.
+  const fields = b.repeatModifier ?? RepeatFields.Timing;
+  if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
+      (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need) || a.repeatSlots & RepeatFields.Bare && fields === RepeatFields.Cadence) &&
+      !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
+      b.type === "schedule-sign" && b.schedule) {
+    const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
+    if (selected?.construction.operation !== "unify") return;
+    return repeatState(scalarConstraint(selected.motherType, a.traits | b.traits, false, false, a.prn, false,
+      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), a.repeatSlots | fields);
+  }
+  if (a.repeatSlots === RepeatFields.SelectAmount && b.type === "dose-sign" && a.pendingEnd === end && !b.members)
+    return repeatState(scalarConstraint("head-complement-phrase", a.traits | b.traits, false, false, false, false,
+      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Measured);
+  if (a.repeatSlots === RepeatFields.Measured && b.type === "schedule-sign" && b.schedule)
+    return repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, true, false, false,
+      a.clause, 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Scheduled);
+  if (a.repeatSlots && a.repeatSlots & RepeatFields.Head && !(a.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) && b.type === "prn-sign" && b.prn) {
     return repeatState(scalarConstraint("clause-sign", a.traits | b.traits, false, false, true, false,
-      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), RepeatFields.Head | RepeatFields.Need);
+      a.clause, 1, a.owned + b.owned, false, a.sourceWidth + b.sourceWidth, false), (a.repeatSlots & ~RepeatFields.OpenAmount) | RepeatFields.Need);
   }
-  if (b.repeatSlots && b.repeatSlots & RepeatFields.Marked && !a.repeatSlots &&
-      a.immediate && a.traits & SIGN_TRAIT_BITS.dose && a.pendingEnd === undefined && a.members <= 1)
-    return repeatState(scalarConstraint(a.members ? "coordination-phrase" : "clause-sign", a.traits | b.traits, a.route, true, a.prn, false,
-      a.clause, a.members + 1, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Attached);
+  if (b.repeatSlots && (b.repeatSlots & RepeatFields.Marked || dependentRepeat(b.repeatSlots)) && !a.repeatSlots &&
+      a.immediate && a.traits & SIGN_TRAIT_BITS.dose && a.pendingEnd === undefined && a.members <= 1) {
+    const sequence = !(b.repeatSlots & RepeatFields.Marked) || !!(b.repeatSlots & RepeatFields.Sequence);
+    return repeatState(scalarConstraint(a.members && !sequence ? "coordination-phrase" : "clause-sign",
+      a.traits | b.traits, a.route, true, a.prn, false,
+      a.clause, a.members + b.members, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), RepeatFields.Attached | (b.repeatSlots & RepeatFields.Peer) | (sequence ? RepeatFields.Sequence : 0));
+  }
 }
 
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
@@ -3042,7 +3139,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     }
     // Preserve every existing native producer choice. Only a still
     // unclassified actual leaf can enter the separate sequence-only ingress.
-    if (!value) return procedureSequenceMarkerConstraint(sign) ?? procedureSequenceConstraint(context, sign) ?? repeatActionSource(sign);
+    if (!value) return procedureSequenceMarkerConstraint(sign) ?? procedureSequenceConstraint(context, sign) ?? repeatActionSource(sign, context);
     if (value.kind === "procedure-action") {
       const sequence = procedureSequenceConstraint(context, sign);
       if (sequence) {
@@ -3057,6 +3154,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     daughterRoles(active) {
       const state = active as IndependentActionInput;
       const sparse = sequenceRoles(sequenceInput(state));
+      if (state.kind === "procedure-sequence-marker" && state.relation === AdviceRelation.Then)
+        return { left: sparse.left | RepeatMarker, right: sparse.right };
       if (state.kind === "procedure-sequence" || state.kind === "procedure-sequence-marker") return sparse;
       if (state.kind === "procedure-method") return { left: 128, right: 0 };
       if (state.kind === "procedure-material") return { left: 0, right: 128 };
@@ -3068,11 +3167,13 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const scalar = (receiving?.scalarUnification ? 32 : 0) |
         (receiving?.scopePredicate || receiving?.scopeTarget ? 64 : 0);
       if (state.kind === "scope-predicate")
-        return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar };
+        return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar | RepeatModifier };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
         if (state.repeatSlots) return {
-          left: state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & (RepeatFields.Marked | RepeatFields.Need)) ? RepeatModifier : 0,
-          right: state.repeatSlots === RepeatFields.Attached ? 0 : state.repeatSlots & RepeatFields.Marked ? RepeatAnchor : RepeatMarker
+          left: state.repeatSlots === RepeatFields.SelectAmount || state.repeatSlots === RepeatFields.Measured || state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & RepeatFields.Marked)
+            ? RepeatModifier | DirectiveConjunctLeft : 0,
+          right: !(state.repeatSlots & RepeatFields.Head) ? 0 : state.repeatSlots & RepeatFields.Marked
+            ? RepeatAnchor : RepeatMarker | (dependentRepeat(state.repeatSlots) ? RepeatAnchor : 0)
         };
         if (state.scopedProcedureLink) return { left: state.outgoingScopedProcedureLink ? 0 : DirectiveMarkerFromRight,
           right: DirectiveConjunctLeft };
@@ -3091,14 +3192,14 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
         const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
           state.directiveCoordination === "ancillary");
-        return { left: scalar | sparse.left | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
+        return { left: scalar | sparse.left | (state.repeatAlternative && !state.members ? DirectiveMarkerFromRight : 0) | (state.immediate && state.traits & SIGN_TRAIT_BITS.dose ? RepeatAnchor : 0) | (state.members === 1 && state.schedule && state.traits & SIGN_TRAIT_BITS.dose ? HoldRecipient : 0) | (pendingTime ? SignedTimeScopeRole : 0) |
             (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
-          right: scalar | sparse.right | (state.type === "prn-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+          right: scalar | sparse.right | (state.selectedProcedureSite === "closed" ? DirectiveMarkerFromRight : 0) | (state.type === "prn-sign" || state.type === "dose-sign" || state.type === "schedule-sign" ? RepeatModifier : 0) | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
             (!state.members && (state.relativeTime || state.prn && state.type === "prn-sign" || state.schedule &&
             (state.type === "schedule-sign" || state.type === "clause-sign" || state.type === "head-marker-phrase" || state.traits & SIGN_TRAIT_BITS["event-adjunct"])) ? SignedTimeScopeRole : 0) };
       }
       if (state.kind === "conjunction-marker")
-        return { left: scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft };
+        return { left: RepeatMarker | scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft };
       if (state.kind === "prepared-transfer") return {
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
         right: (state.stage === "recipient" ? 8 : 0) | scalar
@@ -3157,8 +3258,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
-      if (a.kind === "scalar-unification" && a.repeatSlots || b.kind === "scalar-unification" && b.repeatSlots) {
-        return repeatJoin(a, b);
+      if ((a.kind === "scalar-unification" || a.kind === "guarded-scalar") && a.repeatSlots ||
+          (b.kind === "scalar-unification" || b.kind === "guarded-scalar") && b.repeatSlots) {
+        return repeatJoin(a, b, context.tokens[end - 1].sourceEnd);
       }
       const procedure = composeProcedureEventConstraint(a, b);
       if (procedure) return procedure;
@@ -3227,6 +3329,16 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       const scoped = scopedProcedureConjunction(a, b,
         context.tokens[start].sourceStart, context.tokens[_split].sourceStart, context.tokens[end - 1].sourceEnd);
       if (scoped) return scoped;
+      if (a.kind === "scalar-unification" && a.repeatAlternative && !a.members &&
+          b.kind === "scalar-unification" && (b.directiveCoordination === "ancillary" || b.selectedProcedureSite === "closed") && b.members === 1) {
+        const schema = selectSchema(a.traits, b.traits);
+        if (schema?.construction.kind !== "head-marker" || schema.construction.headSide !== "right") return;
+        const marked = withDirectiveCoordination(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
+          b.route, b.schedule, false, false, b.clause, b.members, a.owned + b.owned, b.scopeOwner,
+          a.sourceWidth + b.sourceWidth, false), "marked-ancillary");
+        const key = marked.key + "|alternative";
+        return { ...marked, key, countFreeKey: key, repeatAlternative: true };
+      }
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);

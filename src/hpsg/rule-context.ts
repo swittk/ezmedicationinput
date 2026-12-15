@@ -284,6 +284,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     conditionLookahead?: Map<number, HpsgSign[]>;
     /** Shared interior of the registered predicate alternatives starting at each lexical head. */
     lexicalPredicateEnd?: Int32Array;
+    /** Endpoints of actual Immediate signs and their adjacent sequence links. */
+    immediateSuccessors?: Set<number>;
     /** Smallest exact native Amount extent at each original source start. */
     lexicalAmountEnd?: Map<number, number>;
     /** Nearest preceding temporal governor at each visited token boundary. */

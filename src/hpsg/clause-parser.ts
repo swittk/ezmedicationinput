@@ -13206,6 +13206,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // exclude a competing opaque object. A consequent starts outside
     // that interior and retains its own original lexical action.
     let protectedEnd: Int32Array | undefined, through = 0;
+    let immediateEnds: Set<number> | undefined, successors: Set<number> | undefined;
     let amounts: Map<number, number> | undefined;
     for (let start = 0; start < context.limit; start++) {
       if (protectedEnd && through > start) protectedEnd[start] = through;
@@ -13213,6 +13214,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       for (const entry of starting(start) ?? []) {
         if (entry.agendaIndex >= limit) break;
         const sign = entry.sign, condition = sign?.synsem.valence.instructionCondition;
+        if (sign?.synsem.head.schedule?.when?.some(event => event === EventTiming.Immediate)) {
+          (immediateEnds ??= new Set()).add(sign.span.end);
+          (successors ??= new Set()).add(sign.span.end);
+        }
+        if (sign?.type === "connector-sign" && immediateEnds?.has(start) &&
+            (sign.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
+             sign.synsem.cont.instructionRelationMarkers?.some(marker => marker.kind === AdviceRelation.Then)))
+          successors!.add(sign.span.end);
         const amount = sign?.synsem.head.dose;
         if (sign && !sign.synsem.head.method && amount &&
             (amount.clinicalQuantity || amount.range || amount.unit && amount.value !== undefined)) {
@@ -13234,6 +13243,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     context.clinicalCache.lexicalPredicateEnd = protectedEnd;
     context.clinicalCache.lexicalAmountEnd = amounts;
+    context.clinicalCache.immediateSuccessors = successors;
     const workflows = context.clinicalCache.temporalWorkflows;
     if (!workflows || !canPlanNativeUnification(context.deps)) return;
     // A pending Site reading can later check the exact Action SYNSEM.
