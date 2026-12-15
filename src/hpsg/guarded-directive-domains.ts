@@ -10,8 +10,13 @@ import { preparedRecipientDomains, sealOrderedPrefix, procedureSequenceConstrain
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
-import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
+import { EventTiming, AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirDayOfWeek, type AdviceFrame, type ParseOptions, type TextRange } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, selectedActionAttachment, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
+
+const FHIR_DAYS_OF_WEEK = new Set<string>([
+  FhirDayOfWeek.Monday, FhirDayOfWeek.Tuesday, FhirDayOfWeek.Wednesday,
+  FhirDayOfWeek.Thursday, FhirDayOfWeek.Friday, FhirDayOfWeek.Saturday, FhirDayOfWeek.Sunday
+]);
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -1611,12 +1616,15 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           !!hold.target.dose, hold.target.timeOfDay)) continue;
       if (method.durationValence && !action.args.length && !head.dose && !hold.target.dose) continue;
       let pending: AdviceFrame["args"][number] | undefined;
+      let pendingWeekdays = true;
       for (const argument of action.args) {
         const span = argument.span;
         if (!span || span.end <= end) continue;
         if (span.start < end || span.end > action.span.end || pending &&
             (!head.dose || pending.role !== AdviceArgumentRole.Time ||
              argument.role !== AdviceArgumentRole.Time || pending.span!.end > span.start)) return;
+        if (argument.role !== AdviceArgumentRole.Time || !argument.normalized ||
+            !FHIR_DAYS_OF_WEEK.has(argument.normalized)) pendingWeekdays = false;
         pending = argument;
       }
       // An Action's source extent also covers adjuncts that are not its
@@ -1632,6 +1640,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (head.dose) {
         if (!head.dose.actionBinding || pending.role !== AdviceArgumentRole.Time ||
             !hold.target.when?.length && !hold.target.timeOfDay?.length &&
+            !(pendingWeekdays && hold.target.dose) &&
             !(hold.target.clockWindow && pending.authoredPhrase && hold.target.dose)) return;
       } else if (pending.role !== AdviceArgumentRole.Site) return;
     }
