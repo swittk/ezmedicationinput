@@ -1548,16 +1548,22 @@ function calendarExclusionSource(source: ScalarUnificationConstraint): ScalarUni
   return { ...source, key, countFreeKey: key, calendarExclusion: true };
 }
 
-export function closedCalendarExclusion(calendar: HpsgSynsem["cont"]["clinicalAdjunct"]): boolean {
-  return !!calendar && !!(calendar.excludedDates?.length || calendar.excludedWeekdays?.length) &&
+// This is a bounded, typed Calendar adjunct source. An unresolved
+// lexical reading retains provenance only; it supplies no exclusion value.
+export function localCalendarExclusion(calendar: HpsgSynsem["cont"]["clinicalAdjunct"]): boolean {
+  if (!calendar || calendar.localRanges.length !== 1 || calendar.evidence.length !== 1) return false;
+  const evidence = calendar.evidence[0];
+  if (calendar.unresolved)
+    return evidence.kind === "unresolved" && evidence.rule === "hpsg.lex.clinical.calendar-exclusion.unresolved" &&
+      onlyProcedureFields(calendar, ["unresolved", "localRanges", "evidence"]);
+  return !!(calendar.excludedDates?.length || calendar.excludedWeekdays?.length) &&
     onlyProcedureFields(calendar, ["excludedDates", "excludedWeekdays", "localRanges", "evidence"]) &&
-    calendar.localRanges.length === 1 && calendar.evidence.length === 1 &&
-    calendar.evidence[0].kind === "calendar-exclusion";
+    evidence.kind === "calendar-exclusion";
 }
 
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
-  const calendarExclusion = closedCalendarExclusion(cont.clinicalAdjunct);
+  const calendarExclusion = localCalendarExclusion(cont.clinicalAdjunct);
   const clinical = guarded && !!head.dose && !!cont.clinicalAdjunct?.condition &&
     !cont.clinicalAdjunct.withholding && !cont.clinicalAdjunct.conditionTarget && !cont.clinicalAdjunct.unresolved;
   const activity = scalarActivityTime(sign.synsem);
