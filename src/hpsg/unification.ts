@@ -13235,8 +13235,8 @@ export function leadingIndependentActionSource(
 /** An ordinary selected unification retains its semantic record separately
  * from its source vectors. The operation input exposes only the original
  * readers' fields; the payload itself is never a Sign. */
-type NativeScalarResultConstraint = ScalarUnificationConstraint | GuardedScalarConstraint;
-type NativeScalarInputConstraint = NativeScalarResultConstraint | ScopePredicateConstraint;
+type NativeScalarResultConstraint = ScalarUnificationConstraint | GuardedScalarConstraint | ScopePredicateConstraint;
+type NativeScalarInputConstraint = NativeScalarResultConstraint;
 
 interface NativeScalarSourceBase<TProducing extends NativeScalarInputConstraint> extends NativePayloadSource {
   readonly producing: TProducing;
@@ -13254,6 +13254,7 @@ export interface NativeScalarInputSource<TProducing extends NativeScalarInputCon
 export interface NativeScalarUnificationSource<TProducing extends NativeScalarResultConstraint = ScalarUnificationConstraint>
   extends NativeScalarSourceBase<TProducing> {
   readonly kind: "scalar-unification";
+  readonly conditionPredicate?: HpsgSign;
   readonly history: EvidenceHistory;
   /** The original factory records this only after its live native acceptance. */
   readonly recordSchedule: boolean;
@@ -13355,6 +13356,7 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   };
   const source: NativeScalarUnificationSource<TProducing> = {
     kind: "scalar-unification", producing, semantic, conditionInput, type: construction.motherType,
+    conditionPredicate: producing.kind === "scope-predicate" ? leftSource.nativeSign : undefined,
     span, tokens, coverage, firstToken: leftSource.firstToken, lastToken: rightSource.lastToken,
     fs, history, score, traits, selection: construction, recordSchedule,
     siteIndices, selectedScheduleDaughters

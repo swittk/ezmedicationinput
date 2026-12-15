@@ -7,7 +7,7 @@ import { procedureSequencePayload, type ProcedureSequenceOperand, type NativePro
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
-  type ImplicitThenConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint } from "./guarded-directive-domains";
+  type ImplicitThenConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint, type ScalarScopeConstraint } from "./guarded-directive-domains";
 import type { HpsgMotherAcceptance, HpsgNativePayload, HpsgDaughterPorts, HpsgPhraseRule } from "./signature";
 import { evidenceLength, evidenceAt } from "./evidence-history";
 import { canonicalSource, foldPhaseRow, JoinedVector, nativeSourceIdentity, nativeSourceMeaning, sourceFirst, sourceLast, SourceCursor, type PhaseList, type SourceVector } from "./source-history";
@@ -17465,7 +17465,7 @@ function independentActionBoundPayload(context: HpsgClauseContext,
     native(sign) {
       const producing = UNIFY_ADJACENT.restricted!.classify(context, sign, 0);
       if (!producing) return;
-      const state = producing as IndependentActionConstraint | MarkedIndependentActionConstraint |
+      const state = producing as IndependentActionConstraint | MarkedIndependentActionConstraint | PredicateBoundaryConstraint |
         PreparedTransferConstraint | ProcedureEventInputConstraint | ImplicitThenConstraint | PreparedConjunctionConstraint |
         ScalarScopeConstraint | ProcedureMethodInputConstraint | ProcedureAtomConstraint |
         ProcedureSequenceConstraint | ProcedureSequenceMarkerConstraint;
@@ -17480,7 +17480,8 @@ function independentActionBoundPayload(context: HpsgClauseContext,
           throw new TypeError("A prepared source leaf requires its original lexical operation");
         return nativePreparedTransferSource(sign, state, state.stage);
       }
-      if (state.kind === "implicit-then-marker" || state.kind === "conjunction-marker")
+      if (state.kind === "implicit-then-marker" || state.kind === "conjunction-marker" ||
+          state.kind === "predicate-boundary")
         return nativeMarkerSource(sign, state);
       return payload.native(sign);
     },
@@ -17507,7 +17508,7 @@ function independentActionBoundPayload(context: HpsgClauseContext,
       // original operation. The selected producing constraint chooses the
       // operation; the daughter's retained source kind does not choose it.
       const scalar = producing as ScalarScopeConstraint;
-      if (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") {
+      if (scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar" || scalar.kind === "scope-predicate") {
         const leftInput = left.nativeSign ?? ("conditionInput" in left ? left.conditionInput : undefined);
         const rightInput = right.nativeSign ?? ("conditionInput" in right ? right.conditionInput : undefined);
         if (!leftInput || !rightInput)
@@ -17516,12 +17517,11 @@ function independentActionBoundPayload(context: HpsgClauseContext,
           (completeSourceLimit, temporal, projectClosedProgram) => {
             const leftPredicate = (left.producing as ScalarScopeConstraint).kind === "scope-predicate";
             const rightPredicate = (right.producing as ScalarScopeConstraint).kind === "scope-predicate";
-            if ((leftPredicate || rightPredicate) && scalar.kind !== "guarded-scalar")
-              throw new TypeError("The declared scope operation requires its guarded producing constraint");
-            const source = leftPredicate || rightPredicate
+            const closesScope = scalar.kind === "guarded-scalar" && (leftPredicate || rightPredicate);
+            const source = closesScope
               ? composeNativeConditionScope(scalar, left, right, leftInput, rightInput, {
-                  left: leftPredicate ? left.nativeSign : undefined,
-                  right: rightPredicate ? right.nativeSign : undefined
+                  left: leftPredicate ? left.nativeSign ?? ("conditionPredicate" in left ? left.conditionPredicate : undefined) : undefined,
+                  right: rightPredicate ? right.nativeSign ?? ("conditionPredicate" in right ? right.conditionPredicate : undefined) : undefined
                 }, context.deps, completeSourceLimit, accept, temporal, undefined, projectClosedProgram)
               : composeNativeScalarSource(scalar, left, right, leftInput, rightInput,
                   context.deps, completeSourceLimit, accept, temporal, undefined, projectClosedProgram);
@@ -18085,7 +18085,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
   }
 };
 export const UTTERANCE_RULE = { ...utterancePhraseRule(UNIFY_ADJACENT.restricted), outside: outsideBindings };
-const MARKED_ADJUNCT_RULE = markedAdjunctRule();
+const MARKED_ADJUNCT_RULE = markedAdjunctRule(UNIFY_ADJACENT.restricted, UTTERANCE_RULE.restricted);
 const PHRASE_RULES: ClauseGrammar["phraseRules"] = [MARKED_ADJUNCT_RULE, UTTERANCE_RULE, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,

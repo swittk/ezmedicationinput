@@ -2099,8 +2099,21 @@ function markedAdjunctPorts(context: HpsgClauseContext): HpsgDaughterPorts {
   };
 }
 
-export function markedAdjunctRule(): HpsgNativePhraseRule<HpsgClauseContext> { return {
+export function markedAdjunctRule(
+  independentActions?: HpsgRestrictedProduction<HpsgClauseContext>,
+  utteranceProduction?: HpsgRestrictedProduction<HpsgClauseContext>
+): HpsgNativePhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.marked-adjunct",
+  currentQuery(context) {
+    if (!independentActions || !utteranceProduction) return;
+    const query = utteranceCurrentQuery(independentActions, utteranceProduction, context);
+    return { ...query, project(producer, active, input, start, end) {
+      const body = input as UtteranceCurrentConstraint;
+      if (body.stage !== "scalar-source" || body.source.kind !== "guarded-scalar" ||
+          !body.source.directiveScope) return undefined;
+      return query.project(producer, active, body, start, end);
+    } };
+  },
   admission: "join",
   left: "connector-sign",
   daughterKeys: [
@@ -18533,7 +18546,10 @@ function localWithholdingDirective(sign: HpsgSign, selectedSense = false): boole
  * bindings intact. It does not introduce an administration or a link. */
 function closedTerminalInstruction(sign: HpsgSign): boolean {
   if (terminalInstruction(sign)) return true;
-  const { head, valence } = sign.synsem;
+  const { head, valence, cont } = sign.synsem;
+  if (!head.dose && cont.scopeClosed && cont.clinicalAdjunct?.withholding &&
+      valence.instructionConditionAntecedents?.length === 1 && valence.instructionActions?.length === 1 &&
+      closed(sign) && selectedDirectiveClosure(sign).closed) return true;
   if (sign.type === "procedure-sequence-phrase" && sign.construction?.kind === "procedure-sequence" &&
       !head.method && !head.dose && !head.schedule && !valence.site &&
       valence.instructionActions?.length && closed(sign) && selectedDirectiveClosure(sign).closed)
@@ -21680,6 +21696,23 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
 
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined): UtteranceConstraint | null {
+  if (source.directiveScope && source.pendingEnd === undefined) {
+    // An open predicate must close against its actual directive first.
+    // Its already-complete negative target is a terminal adjunct, never a dose.
+    const target = source.directiveScope === "target";
+    const terminalBody = !target || !!source.signedNegative;
+    const frontedPendingRight = UtteranceRole.BeforeIndependent |
+      (target ? UtteranceRole.BeforeImplicitCoordination :
+        source.directiveScope === "fronted" && !source.signedNegative ? UtteranceRole.BeforeConjunction : 0);
+    return { key: "foreign-scoped-directive:" + source.key, members: 1, rankMode: 12,
+      actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | frontedPendingRight |
+        (!target ? UtteranceRole.BeforeConjunction : 0) | (terminalBody ? UtteranceRole.Terminal : 0),
+        right: UtteranceRole.AfterPhrase | (!target && !terminalBody ? UtteranceRole.Following : 0) } };
+  }
   if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-modifier") return null;
   const position = read.kind === "scalar-modifier" || read.kind === "scalar-recipient" ? read.position : undefined;
   return { key: "foreign-" + read.kind + ":" + source.key + ":" + read.key,
@@ -21800,7 +21833,61 @@ interface UtteranceScopePredicateCurrent {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrent = UtteranceTimeAttachment |
+/** A one-member Utterance may receive an authored guard after its
+ * directive closes. Keep the actual bound without selecting its scope
+ * a second time; only the original receiving equation may do that. */
+interface TerminalDirectiveObservation extends HpsgActiveConstraint {
+  readonly stage: "terminal-directive-observation";
+  readonly featureBound: number;
+}
+interface MarkedDirectiveObservation extends HpsgActiveConstraint {
+  readonly stage: "marked-directive-observation";
+  readonly featureBound: number;
+}
+
+function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
+  const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
+  if (sign.type !== "utterance-adjunct-phrase" || !cont.scopeClosed ||
+      sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
+      head.dose || head.method || valence.instructionActions?.length !== 1 ||
+      valence.instructionConditionAntecedents?.length !== 1 ||
+      !valence.instructionConditionAntecedents[0].clinicalCondition ||
+      !selectedDirectiveClosure(sign).closed) return;
+  const action = valence.instructionActions[0];
+  if (!selected?.withholding && (!selected?.programBoundary?.implicit ||
+      action.polarity !== AdvicePolarity.Negate || !action.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+        (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return;
+  const featureBound = 2 * sign.tokens.length + 4;
+  return { stage: "marked-directive-observation",
+    key: "utterance-marked-directive-observation:" + featureBound, featureBound };
+}
+
+function observedTerminalDirective(sign: HpsgSign): TerminalDirectiveObservation | undefined {
+  const { head, valence, cont } = sign.synsem;
+  if (head.dose || cont.utterance || valence.instructionActions?.length !== 1 ||
+      !closedTerminalInstruction(sign)) return;
+  return terminalDirectiveBound(2 * sign.tokens.length + 4);
+}
+
+function receivedDirective(active: HpsgActiveConstraint | undefined,
+  body: ScalarUnificationConstraint | GuardedScalarConstraint, modifier: MarkedDirectiveObservation):
+  TerminalDirectiveObservation | undefined {
+  const u = active as UtteranceConstraint;
+  if (u?.kind !== "utterance" || u.pending || u.members !== 1) return;
+  return terminalDirectiveBound(body.features + modifier.featureBound);
+}
+
+function terminalDirectiveObservation(body: ScalarUnificationConstraint | GuardedScalarConstraint,
+  predicate: ScopePredicateConstraint): TerminalDirectiveObservation {
+  return terminalDirectiveBound(body.features + 2 * predicate.sourceWidth);
+}
+
+function terminalDirectiveBound(featureBound: number): TerminalDirectiveObservation {
+  return { stage: "terminal-directive-observation",
+    key: "utterance-terminal-directive-observation:" + featureBound, featureBound };
+}
+
+export type UtteranceCurrent = MarkedDirectiveObservation | TerminalDirectiveObservation | UtteranceTimeAttachment |
   UtteranceSourceCurrent | UtteranceMarkedSourceCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent | UtteranceDelimiterCurrent | UtterancePendingCurrent | UtteranceAmountCurrent |
   UtteranceTimeMarkerCurrent | UtteranceBoundAmountCurrent | UtteranceScalarsCurrent | UtterancePendingScalarsCurrent |
   UtteranceScopedScalarsCurrent | UtterancePendingScopedScalarsCurrent | UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | UtterancePendingTimeCurrent | UtteranceBoundTimeChoice | OpenMeasuredPhase;
@@ -21900,7 +21987,7 @@ interface UtteranceScopePredicateQuery extends HpsgActiveConstraint {
   readonly receiving: ScalarScopeReceivingRead;
 }
 
-export type UtteranceCurrentConstraint = UtteranceTimeAttachmentQuery |
+export type UtteranceCurrentConstraint = MarkedDirectiveObservation | TerminalDirectiveObservation | UtteranceTimeAttachmentQuery |
   UtteranceSourceQuery | UtteranceMarkedSourceQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery | UtteranceDelimiterQuery | UtterancePendingQuery | UtteranceScalarsQuery |
   UtteranceTimeMarkerQuery | UtterancePendingScalarsQuery | UtteranceBoundAmountQuery |
   UtteranceScopedScalarsQuery | UtterancePendingScopedScalarsQuery | UtteranceScalarSourceQuery | UtteranceScopePredicateQuery | UtterancePendingTimeQuery | UtteranceBoundTimeChoiceQuery | OpenMeasuredPhaseQuery;
@@ -22354,6 +22441,32 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
   }
 }
 
+/** Transport one original marked/terminal member. This records only
+ * the bound of the actual selected source, not a reason, recipient, or
+ * inferred schedule. The receiving rule still owns every clinical choice. */
+function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
+  context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: P, right: P, split: number, end: number
+): TerminalDirectiveObservation | P | undefined {
+  const state = active as UtteranceConstraint | undefined;
+  if (state?.kind !== "utterance" || state.members !== 1) return;
+  if (left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
+      left.receiving.bound && right.stage === "marked-directive-observation" && !state.pending)
+    return receivedDirective(state, left.source, right);
+  const complete = (input: P) => input.stage === "terminal-directive-observation" ||
+    input.stage === "scalar-source" && input.source.directiveScope && input.source.pendingEnd === undefined;
+  if ((left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+      complete(right) && state.pending?.sourceRange.end === context.tokens[split - 1].sourceEnd) return right;
+  if (state.pending) return;
+  if (right.stage === "implicit-delimiter" && end === context.limit && complete(left)) return left;
+  if (left.stage !== "scope-predicate" || !left.source.marked) return;
+  if (right.stage === "terminal-directive-observation")
+    return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth);
+  if (right.stage === "scalar-source" && right.source.directiveScope === "target" &&
+      right.source.pendingEnd === undefined && end === context.limit)
+    return terminalDirectiveObservation(right.source, left.source);
+}
+
 /** Bind one native current relation to the original source descriptors.
  * Source transport and the subsequent receiving operation are different
  * stages of this same query; a source observation cannot certify a later
@@ -22435,10 +22548,12 @@ export function utteranceCurrentQuery(
             onlyDefinedFields(cont, ["sitePredicate"]) && (!nonlocal || onlyDefinedFields(nonlocal, [])))
           return { stage: "recipient-predicate", range: predicate.range };
       }
-      return postposedTime(sign) ?? currentSequenceMarker(sign) ?? currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? currentDelimiter(sign) ?? currentScalarSource(sign, context) ??
-        currentBoundAmountOwner(context, sign);
+      return markedDirectiveObservation(sign) ?? postposedTime(sign) ?? currentSequenceMarker(sign) ??
+        currentImplicitThenMarker(sign) ?? currentTimeMarker(sign) ?? currentDelimiter(sign) ??
+        currentScalarSource(sign, context) ?? observedTerminalDirective(sign) ?? currentBoundAmountOwner(context, sign);
     },
     classify(current): UtteranceCurrentConstraint {
+      if (current.stage === "terminal-directive-observation" || current.stage === "marked-directive-observation") return current;
       if (current.stage === "postposed-time" || current.stage === "unmeasured-time" || current.stage === "unmeasured-time-pair" || current.stage === "recipient-marker" || current.stage === "recipient-predicate") return timeAttachmentQuery(current);
       if (current.stage === "implicit-delimiter")
         return { ...current, key: "utterance-current-delimiter:" + current.end };
@@ -22526,6 +22641,8 @@ export function utteranceCurrentQuery(
           return pendingTimeQuery(right, left, split);
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
+        const directive = transportDirectiveReceipt(context, active, left, right, split, end);
+        if (directive) return directive;
         if (left.stage === "pending-time" && left.marker.stage === "conjunction-marker" &&
             right.stage === "scalar-source" && isConstructedUtterance(active)) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
@@ -22569,6 +22686,11 @@ export function utteranceCurrentQuery(
         return null;
       }
       if (producer !== independentActions) return null;
+      const predicate = active as ScopePredicateConstraint;
+      if (predicate.kind === "scope-predicate" && predicate.marked &&
+          left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
+        return { ...left, source: predicate,
+          key: "utterance-current-scope-predicate:" + predicate.key + ":" + left.receiving.key };
       const scalar = scalarProcedureSource(active);
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const read = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
@@ -22638,6 +22760,8 @@ export function utteranceCurrentQuery(
           return { stage: "pending-time", body: right, marker: left, memberStart: split };
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
+        const directive = transportDirectiveReceipt(context, active, left, right, split, end);
+        if (directive) return directive;
         if (left.stage === "pending-time" && left.marker.stage === "conjunction-marker" &&
             right.stage === "scalar-source" && isConstructedUtterance(active)) {
           const body = extendPendingTimeSource(context, independentActions, left.body, right, left.memberStart, split, end);
@@ -22674,6 +22798,10 @@ export function utteranceCurrentQuery(
         }
         return null;
       }
+      const predicate = active as ScopePredicateConstraint;
+      if (producer === independentActions && predicate.kind === "scope-predicate" && predicate.marked &&
+          left.stage === "scope-predicate" && right.stage === "implicit-delimiter")
+        return { ...left, source: predicate };
       const scalar = producer === independentActions ? scalarProcedureSource(active) : undefined;
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const receiving = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
@@ -22702,6 +22830,13 @@ export function utteranceCurrentQuery(
     },
     project(producer, active, queryInput, start, end) {
       const query = queryInput as UtteranceCurrentConstraint;
+      if (producer === independentActions && query.stage === "scope-predicate" &&
+          query.source.marked && query.source.key === active.key)
+        return { key: "foreign-marked-predicate:" + query.source.key, members: 1, rankMode: 12,
+          ownCore: query.source.owned, ownFull: query.source.owned, featureBound: 0, hasExternalRange: false,
+          nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+            adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+          nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
       if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key)
         return projectScalarReceiving(query.source, query.receiving);
       if (producer === utteranceProduction && query.stage === "pending-time" && isConstructedUtterance(active))
@@ -22710,6 +22845,11 @@ export function utteranceCurrentQuery(
         return { ...active, featureBound: query.body.source.features + Number(!!query.localSite) * 4 };
       if (producer === utteranceProduction && isConstructedUtterance(active)) {
         const state = active as UtteranceConstraint;
+        if (query.stage === "terminal-directive-observation" && state.members === 1)
+          return { ...state, featureBound: query.featureBound };
+        if (state.members === 1 && query.stage === "scalar-source" &&
+            query.source.directiveScope && query.source.pendingEnd === undefined)
+          return { ...state, featureBound: query.source.features };
         if (!state.pending && (query.stage === "unmeasured-time" && state.members === 1 ||
             query.stage === "unmeasured-time-pair" && state.members === 2))
           return { ...state, featureBound: query.bound };
