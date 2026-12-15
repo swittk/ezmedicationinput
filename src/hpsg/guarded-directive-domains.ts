@@ -1247,6 +1247,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly selectedProcedureSite?: "pending" | "closed";
   readonly siteBoundary?: ProcedureSequenceBoundary;
   readonly procedureSequence?: ProcedureSequenceConstraint;
+  readonly measuredClinicalScope?: true;
   readonly directiveCoordination?: "ancillary" | "marked-ancillary" | "marked-target" | "coordinated";
   readonly kind: "scalar-unification";
   readonly type: HpsgSign["type"];
@@ -1410,6 +1411,8 @@ function scalarSourceOwned(sign: HpsgSign): number | undefined {
 
 function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
+  const clinical = guarded && !!head.dose && !!cont.clinicalAdjunct?.condition &&
+    !cont.clinicalAdjunct.withholding && !cont.clinicalAdjunct.conditionTarget && !cont.clinicalAdjunct.unresolved;
   const activity = scalarActivityTime(sign.synsem);
   const unownedActivity = activity && !activity.owner && !activity.administration &&
     !head.method && !head.dose && !valence.instructionActions?.length;
@@ -1419,7 +1422,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
       !onlyProcedureFields(valence, guarded
         ? ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions", "instructionConditionAntecedents"]
         : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions"]) ||
-      !onlyProcedureFields(cont, guarded ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed"] : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]) ||
+      !onlyProcedureFields(cont, guarded
+        ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
+        : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
       head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" ||
       head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
@@ -1427,9 +1432,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
       sign.type === "utterance-adjunct-phrase") return;
   const guards = valence.instructionConditionAntecedents;
   if (guarded) {
-    if (!cont.scopeClosed || !valence.prn?.enabled || !guards?.length) return;
+    if (!cont.scopeClosed || !clinical && !valence.prn?.enabled || !guards?.length) return;
     for (const guard of guards)
-      if (!guard.predicate || !guard.prnReading?.enabled || guard.clinicalGuard || guard.alternative) return;
+      if (!guard.predicate || guard.alternative || (clinical
+        ? !guard.clinicalGuard || !guard.clinicalCondition
+        : !guard.prnReading?.enabled || guard.clinicalGuard)) return;
   }
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
@@ -1522,9 +1529,10 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
-  return scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
+  const result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  return clinical ? measuredClinicalScalar(result) : result;
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign): ScalarUnificationConstraint | undefined {
@@ -1796,6 +1804,8 @@ export function composeScalarUnificationConstraint(
 export interface ScopePredicateConstraint extends HpsgActiveConstraint {
   readonly kind: "scope-predicate";
   readonly clinical?: true;
+  /** The existing lexical guard declares an executable clinical predicate. */
+  readonly executable?: true;
   readonly marked?: true;
   readonly type: HpsgSign["type"];
   readonly traits: number;
@@ -1815,6 +1825,11 @@ export interface GuardedScalarConstraint extends Omit<ScalarUnificationConstrain
 export type ScalarScopeConstraint =
   ScalarUnificationConstraint | ScopePredicateConstraint | GuardedScalarConstraint;
 
+function measuredClinicalScalar(value: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = value.key + "|measured-clinical";
+  return { ...value, measuredClinicalScope: true, key, countFreeKey: key };
+}
+
 function guardedScalarDescriptor(value: ScalarUnificationConstraint): GuardedScalarConstraint {
   const key = "guarded:" + value.key;
   return { ...value, kind: "guarded-scalar", key, countFreeKey: key };
@@ -1824,15 +1839,17 @@ export function scopePredicateConstraint(sign: HpsgSign): ScopePredicateConstrai
   const { head, valence, cont, nonlocal } = sign.synsem;
   const predicate = valence.instructionCondition;
   const clinical = !!predicate?.clinicalCondition && !predicate.prnReading;
+  const executable = clinical && !!predicate?.clinicalGuard;
   if (!predicate?.predicate || !clinical && !predicate.prnReading?.enabled ||
-      predicate.clinicalGuard || predicate.alternative || !bareConditionOperand(sign) ||
+      predicate.clinicalGuard && !executable || predicate.alternative || !bareConditionOperand(sign) ||
       !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, ["instructionCondition"]) ||
       !onlyProcedureFields(cont, []) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const traits = signTraits(sign), sourceWidth = sign.tokens.length;
-  const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical)].join("|");
-  return { kind: "scope-predicate", clinical: clinical ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
+  const key = ["scope-predicate", sign.type, traits, sourceWidth, owned, Number(clinical), Number(executable)].join("|");
+  return { kind: "scope-predicate", clinical: clinical ? true : undefined,
+    executable: executable ? true : undefined, type: sign.type, traits, sourceWidth, members: 0, features: 0,
     owned, key, countFreeKey: key };
 }
 
@@ -1887,7 +1904,7 @@ export function composeScopePredicateConstraint(
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
       !scalarScopeReceivingRoles(target).scopeTarget) return;
   const directive = target.directiveScope === "target";
-  if (directive !== !!predicate.clinical) return;
+  if (directive ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
   if (!selected || selected.construction.operation !== "scope" ||
       selected.construction.headSide !== (leftPredicate ? "right" : "left")) return;
@@ -1895,11 +1912,13 @@ export function composeScopePredicateConstraint(
     ~(SIGN_TRAIT_BITS.condition | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked | SIGN_TRAIT_BITS["marked-action"]);
   traits |= SIGN_TRAIT_BITS.adjunct;
   if (target.members) traits |= SIGN_TRAIT_BITS.procedure;
-  return guardedScalarDescriptor(scalarConstraint(selected.motherType, traits,
-    target.route, target.schedule, !directive, target.cycle, target.clause, target.members,
+  if (predicate.executable && !directive) traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
+  const original = scalarConstraint(selected.motherType, traits,
+    target.route, target.schedule, target.prn || !directive && !predicate.executable, target.cycle, target.clause, target.members,
     left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding,
     undefined, undefined, directive ? leftPredicate ? "fronted" : "postposed" : undefined,
-    target.signedNegative));
+    target.signedNegative);
+  return guardedScalarDescriptor(!directive && predicate.executable ? measuredClinicalScalar(original) : original);
 }
 
 /** The same ordinary scalar schema equation receives a guarded source.
@@ -1915,7 +1934,8 @@ export function composeGuardedScalarConstraint(
 ): GuardedScalarConstraint | undefined {
   if (left.kind !== "guarded-scalar" && right.kind !== "guarded-scalar") return;
   const value = composeScalarConstraintFields(left, right, sourceStart, sourceEnd);
-  return value && guardedScalarDescriptor(value);
+  return value && guardedScalarDescriptor(left.measuredClinicalScope || right.measuredClinicalScope
+    ? measuredClinicalScalar(value) : value);
 }
 
 /** One schema-only dispatch for the existing producer to bind. No role
@@ -2574,7 +2594,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         if (mark?.construction.kind !== "head-marker" || mark.construction.headSide !== "left") return;
         const traits = a.traits | SIGN_TRAIT_BITS.marked;
         const sourceWidth = a.sourceWidth + b.sourceWidth, owned = a.owned + b.owned;
-        const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned].join("|");
+        const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned, Number(!!a.executable)].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
       }
       const coordination = composeDirectiveCoordination(a, b);

@@ -21490,6 +21490,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   // selected dose has an authored Action or just an unheaded Amount.
   const predicate = left?.kind === "scope-predicate" ? left : right?.kind === "scope-predicate" ? right : undefined;
   if (source.kind === "guarded-scalar" && source.type === "conditional-instruction-phrase" && administration && predicate) {
+    // This condition guards the actual measured source. It does not add a
+    // PRN licence or change which observations its cadence can inherit.
+    if (source.measuredClinicalScope)
+      return scalarAdministrationReceiving(context, { ...administration, guarded: true }, start, end);
     const amount = administration.doseRange;
     const targetStart = context.tokens[left?.kind === "scalar-administration" ? start : split].sourceStart;
     const targetEnd = context.tokens[(right?.kind === "scalar-administration" ? end : split) - 1].sourceEnd;
