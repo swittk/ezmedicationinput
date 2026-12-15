@@ -2792,6 +2792,43 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   return signs;
 }
 
+const precedingMeasurementHeads = new WeakMap<HpsgClauseContext,
+  { heads: number[]; head: number; markerEnd: number }>();
+
+/** A complete registered measured guard owns its terminal numeral read.
+ * Other uses of the same lexeme remain available to other native rules. */
+export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: number, end: number): boolean {
+  let row = precedingMeasurementHeads.get(context);
+  if (!row) {
+    row = { heads: [], head: -1, markerEnd: -1 };
+    precedingMeasurementHeads.set(context, row);
+  }
+  while (row.heads.length < start) {
+    const at = row.heads.length, token = context.tokens[at];
+    if (conditionDelimiterSourceStart(token) !== undefined) {
+      row.head = -1;
+      row.markerEnd = -1;
+    } else if (token.sourceStart >= row.markerEnd) {
+      const marker = intrinsicConditionMarkerAt(context, at);
+      if (marker?.lexical) { row.head = at; row.markerEnd = marker.markerEnd; }
+    }
+    row.heads.push(row.head);
+  }
+  const head = row.heads[start - 1] ?? -1;
+  if (head < 0) return false;
+  const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
+  const value = context.state.input.slice(first, last);
+  for (const sign of intrinsicConditionCandidatesAt(context, head)) {
+    const guard = sign.synsem.valence.instructionCondition;
+    if (!guard?.clinicalGuard || guard.sourceEnd !== last) continue;
+    let condition = guard.clinicalCondition;
+    while (condition?.kind === "all" || condition?.kind === "any")
+      condition = condition.conditions[condition.conditions.length - 1];
+    if (condition?.kind === "measurement" && condition.text.endsWith(value)) return true;
+  }
+  return false;
+}
+
 /** An opaque consequent can select a closed predicate without exporting a
  * medication guard or inventing a typed action inside that consequent. */
 export function hasFrontedInstructionCondition(

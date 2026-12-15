@@ -5446,16 +5446,31 @@ describe("independent fronted guard scopes without alternatives", () => {
     { name: "three fronted", source: f1 + "; " + f2 + "; Only if systolic BP > 140, take 0.5 tablet at noon",
       amounts: [1, 2, 0.5], expected: [0, 0, 2, 2, 3, 3, 3.5, 0] },
     { name: "single fronted", source: f2, amounts: [2], expected: [0, 0, 2, 2, 2, 2, 2, 0] },
-    { name: "after withholding", source: p1 + "; otherwise hold; " + f2,
+    { name: "after withholding", source: p1 + "; otherwise hold; " + f2, hold: true,
       amounts: [1, 2], expected: [0, 0, 2, 2, 3, 3, 3, 0] },
+    { name: "unguarded continuation after withholding", source: p1 + "; otherwise hold; Take 2 tablets at bedtime",
+      amounts: [1, 2], hold: true, unguarded: 1, expected: [2, 2, 2, 2, 3, 3, 3, 2] },
     { name: "unconditional prefix", source: "Take 1 tablet in the morning; " + f2,
       amounts: [1, 2], unguarded: 0, expected: [1, 1, 3, 3, 3, 3, 3, 1] }
-  ])("keeps every independent predicate for $name", ({ source, amounts, expected, unguarded }) => {
+  ])("keeps every independent predicate for $name", ({ source, amounts, expected, unguarded, hold }) => {
     const parsed = parseBatch(source);
     for (const dosage of [parsed.meta.canonical.course, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const before = structuredClone(dosage);
       const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
       expect(members.map(member => member.amounts?.[0].quantity?.value)).toEqual(amounts);
+      if (hold) for (let index = 0; index < members.length; index++) {
+        const syntax = members[index].syntax;
+        const graph = syntax?.instructionGraph;
+        const withholding = graph?.actions.filter(action => action.predicate.semanticClass === "withhold-administration") ?? [];
+        expect(withholding).toHaveLength(index === 0 ? 1 : 0);
+        if (index === 0) {
+          expect(source.slice(withholding[0].span.start, withholding[0].span.end)).toBe("hold");
+          const target = graph!.actions.indexOf(withholding[0]);
+          expect(graph!.relations?.find(edge => edge.toActionIndex === target && edge.kind === AdviceRelation.Unless)
+            ?.condition?.measurement).toMatchObject({ kind: "measurement", name: "sbp", operation: "gt", value: 120 });
+        }
+        expect(syntax?.leftovers ?? []).toHaveLength(0);
+      }
       for (const [index, member] of members.entries()) {
         expect(member.choice).toBeUndefined();
         expect(Boolean(member.predicate)).toBe(index !== unguarded);
