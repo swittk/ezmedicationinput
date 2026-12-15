@@ -1767,7 +1767,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       (schedule.timeOfDay?.length || schedule.when?.length ? RepeatFields.Event : 0) |
       (schedule.dayOfWeek?.length ? RepeatFields.Day : 0) |
       (schedule.duration ? RepeatFields.Course : 0) |
-      (schedule.count || schedule.countMax ? RepeatFields.Count : 0);
+      (schedule.count || schedule.countMax ? RepeatFields.Count : 0) |
+      (schedule.occurrenceCap ? RepeatFields.PeriodLimit : 0);
     if (repeatModifier) {
       const key = timed.key + "|modifier:" + repeatModifier;
       return { ...timed, repeatModifier, key, countFreeKey: key };
@@ -2805,7 +2806,7 @@ export const RepeatMarker = 1 << 20, RepeatAnchor = 1 << 21, RepeatModifier = 1 
 export const enum RepeatFields {
   Head = 1, Marked = 2, Need = 4, Attached = 8, OpenAmount = 16,
   SelectAmount = 32, Measured = 64, Scheduled = 128, Timing = 256,
-  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288
+  Sequence = 512, Antecedent = 1024, MeasuredObject = 2048, Cadence = 4096, Event = 8192, Course = 16384, Count = 32768, Day = 65536, Bare = 131072, Peer = 262144, Elapsed = 524288, PeriodLimit = 1048576
 }
 
 // These flags record candidate roles only. The adjacent source must
@@ -2901,7 +2902,7 @@ function repeatJoin(a: IndependentActionInput, b: IndependentActionInput, end: n
   const fields = b.repeatModifier ?? RepeatFields.Timing;
   if (a.repeatSlots && a.repeatSlots & RepeatFields.Antecedent &&
       (a.repeatSlots & (RepeatFields.MeasuredObject | RepeatFields.Need) || a.repeatSlots & RepeatFields.Bare && fields === RepeatFields.Cadence ||
-        a.repeatSlots & RepeatFields.Elapsed && fields === RepeatFields.Count) &&
+        a.repeatSlots & RepeatFields.Elapsed && (fields === RepeatFields.Count || fields === RepeatFields.PeriodLimit)) &&
       !(a.repeatSlots & (RepeatFields.Marked | fields)) &&
       b.type === "schedule-sign" && b.schedule) {
     const selected = selectSchema(a.traits, b.traits, undefined, undefined, false);
