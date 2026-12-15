@@ -23,6 +23,35 @@ import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, sele
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
+import { eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
+import { normalizeTokenLower } from "./lexical-classes";
+
+const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
+/** The published Time may preserve the Event nominal but omit its displacement.
+ * Ask for the original measure at the Method boundary or at the complete
+ * authored Time endpoint. The later Event rule still checks attachment. */
+function hasAuthoredEventMeasure(context: HpsgClauseContext | undefined, boundary: number,
+  argument: AdviceFrame["args"][number]): boolean {
+  const range = argument.span;
+  if (!context || !range) return false;
+  const leading = eventOffsetQuantityAt(context, boundary);
+  const head = leading && context.tokens[leading.next];
+  if (leading?.minutes !== undefined && head && head.sourceStart < range.start &&
+      mealRelationFromToken(normalizeTokenLower(head)) === argument.relation) return true;
+  let endings = trailingEventMeasures.get(context);
+  if (!endings) {
+    endings = new Map();
+    trailingEventMeasures.set(context, endings);
+    for (let at = 0; at < context.limit; at++) {
+      const measure = eventOffsetQuantityAt(context, at);
+      if (measure?.minutes === undefined || measure.next > context.limit ||
+          !licensesTrailingEventOffset(measure)) continue;
+      endings.set(context.tokens[measure.next - 1].sourceEnd, context.tokens[at].sourceStart);
+    }
+  }
+  return (endings.get(range.end) ?? -1) > range.start;
+}
+
 import { scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
 import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedDirectiveDomains } from "./directive-domains";
@@ -1687,7 +1716,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             !(hold.target.clockWindow && hold.target.dose)) return;
       } else if (pending.role !== AdviceArgumentRole.Site &&
           (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose || !hold.target.when?.length ||
-           pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After)) return;
+           (pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After) ||
+           !hasAuthoredEventMeasure(context, sign.span.end, pending))) return;
     }
   }
   if (binding && !action && sign.type === "dose-sign" && !binding.preparation && !binding.administration &&
