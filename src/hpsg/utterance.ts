@@ -20860,9 +20860,11 @@ interface UtteranceScalarsCurrent {
   readonly hasAmountSource: boolean;
 }
 
+type ScalarMemberMarkerCurrent = UtteranceConjunctionCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent;
+
 interface UtterancePendingScalarsCurrent {
   readonly stage: "pending-scalars";
-  readonly marker: UtteranceConjunctionCurrent;
+  readonly marker: ScalarMemberMarkerCurrent;
   readonly hasAmountSource: boolean;
 }
 
@@ -22069,10 +22071,12 @@ interface UtteranceMarkedSourceQuery extends HpsgActiveConstraint {
 
 interface UtteranceSequenceQuery extends HpsgActiveConstraint {
   readonly stage: "sequence-marker";
+  readonly pending: NonNullable<HpsgUtterance["pending"]>;
 }
 
 interface UtteranceImplicitThenQuery extends HpsgActiveConstraint {
   readonly stage: "implicit-then-marker";
+  readonly pending: NonNullable<HpsgUtterance["pending"]>;
 }
 
 interface UtterancePendingQuery extends HpsgActiveConstraint {
@@ -22099,9 +22103,11 @@ type UtteranceAlternativeQuery = Omit<UtteranceConjunctionQuery, "stage"> & {
 };
 type UtteranceTimeMarkerQuery = UtteranceConjunctionQuery | UtteranceAlternativeQuery;
 
+type ScalarMemberMarkerQuery = UtteranceConjunctionQuery | UtteranceSequenceQuery | UtteranceImplicitThenQuery;
+
 interface UtterancePendingScalarsQuery extends HpsgActiveConstraint {
   readonly stage: "pending-scalars";
-  readonly marker: UtteranceConjunctionQuery;
+  readonly marker: ScalarMemberMarkerQuery;
   readonly hasAmountSource: boolean;
 }
 
@@ -22454,7 +22460,7 @@ function scalarMembersQuery(multiple: boolean, hasAmountSource: boolean,
 }
 
 function pendingScalarsQuery(
-  marker: UtteranceConjunctionQuery, hasAmountSource: boolean
+  marker: ScalarMemberMarkerQuery, hasAmountSource: boolean
 ): UtterancePendingScalarsQuery {
   return { stage: "pending-scalars",
     key: "utterance-current-pending-scalars:" + marker.key + ":" + Number(hasAmountSource), marker, hasAmountSource };
@@ -22485,8 +22491,23 @@ function scalarAmountRead(input: UtteranceCurrent | UtteranceCurrentConstraint):
 }
 
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
-  return !!scalarAmountRead(input) || input.stage === "scalar-members" &&
-    input.hasAmountSource && (!("multiple" in input) || input.multiple);
+  if (scalarAmountRead(input)) return true;
+  if (input.stage === "scalar-members") return input.hasAmountSource && (!("multiple" in input) || input.multiple);
+  // A real positive Method can have a latent withholding port without
+  // selecting any negative directive. Its actual Amount is still available
+  // to the original positioned-member equation.
+  return input.stage === "scalar-source" && !input.source.directiveScope && input.source.scopeOwner &&
+    input.receiving?.kind === "scalar-administration" && !!input.receiving.bound &&
+    !!input.receiving.doseRange;
+}
+
+function retainsScalarMemberMarker(active: HpsgActiveConstraint | undefined,
+  marker: ScalarMemberMarkerCurrent | ScalarMemberMarkerQuery): boolean {
+  if (marker.stage === "conjunction-marker") return retainsPendingTimeMarker(active, marker.receiving?.marker);
+  const chosen = (active as UtteranceConstraint | undefined)?.pending, actual = marker.pending;
+  return !!chosen && !chosen.condition && chosen.kind === actual.kind &&
+    !!chosen.implicit === !!actual.implicit &&
+    chosen.sourceRange.start === actual.sourceRange.start && chosen.sourceRange.end === actual.sourceRange.end;
 }
 
 function implicitScalarMemberMarker(active: HpsgActiveConstraint | undefined,
@@ -22529,7 +22550,7 @@ function scalarMemberTransport(state: UtteranceConstraint,
     if (right.stage === "implicit-delimiter" &&
         (closed && left.stage === "scalar-members" && left.hasAmountSource ||
           left.stage === "pending-scalars" && left.hasAmountSource &&
-            retainsPendingTimeMarker(state, left.marker.receiving?.marker) ||
+            retainsScalarMemberMarker(state, left.marker) ||
           one && left.stage === "scalar-source" && scalarAmountRead(left))) return "retain";
   }
   const amount = left.stage === "scalar-source" && !left.source.directiveScope &&
@@ -22552,7 +22573,7 @@ function scalarMemberTransport(state: UtteranceConstraint,
   const empty = right.stage === "scalar-source" && right.receiving?.kind === "empty-marker";
   if (!(right.stage === "scope-predicate" && right.source.executable || scalarLocalTime(right) || directive || empty)) return;
   if (left.stage === "pending-scalars" && left.hasAmountSource &&
-      retainsPendingTimeMarker(state, left.marker.receiving?.marker)) return "retain";
+      retainsScalarMemberMarker(state, left.marker)) return "retain";
   if (left.stage === "scalar-members" && left.hasAmountSource && (!("multiple" in left) || left.multiple) &&
       !state.pending && state.members > 1) return "retain";
 }
@@ -22873,7 +22894,7 @@ export function utteranceCurrentQuery(
         return scalarMembersQuery(current.stage === "scalar-members", scalarCurrentHasAmountSource(current),
           current.stage === "scalar-amount" ? current.receiving : undefined);
       if (current.stage === "pending-scalars")
-        return pendingScalarsQuery(this.classify(current.marker) as UtteranceConjunctionQuery, current.hasAmountSource);
+        return pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery, current.hasAmountSource);
       if (current.stage === "independent-source")
         return independentSourceQuery(current.source, current.owner.ownerAtTail, current.memberRead.fields);
       if (current.stage === "marked-source")
@@ -22898,7 +22919,7 @@ export function utteranceCurrentQuery(
       const prefix = current.stage === "sequence-marker" ? "utterance-current-sequence:"
         : current.stage === "implicit-then-marker" ? "utterance-current-implicit-then:"
         : current.stage === "alternative-marker" ? "utterance-current-alternative:" : "utterance-current-conjunction:";
-      return { stage: current.stage,
+      return { stage: current.stage, pending: current.pending,
         receiving: current.stage === "conjunction-marker" || current.stage === "alternative-marker" ? current.receiving : undefined,
         key: prefix + span.start + ":" + span.end + ":" + range.start + ":" + range.end };
     },
@@ -22970,6 +22991,9 @@ export function utteranceCurrentQuery(
             return pendingScalarsQuery({ stage: "conjunction-marker", receiving, key: left.key }, true);
           if (left.stage === "conjunction-marker" && scalarMemberSeries(right) &&
               retainsPendingTimeMarker(active, left.receiving?.marker)) return pendingScalarsQuery(left, true);
+          if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
+              scalarMemberSeries(right) && retainsScalarMemberMarker(active, left))
+            return pendingScalarsQuery(left, true);
           const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
           if (members === "join") return scalarMembersQuery(true, true);
           if (members === "retain") return left;
@@ -22984,7 +23008,7 @@ export function utteranceCurrentQuery(
             // scalar's real Dose endpoint. Only that member is refined.
             if (left.stage === "scalar-members" && left.multiple && left.hasAmountSource)
               return scopedScalarsQuery(normalizeProcedureMemberFields(right.memberFields | ProcedureMemberField.Dose), right.ownerAtTail, right.source.site);
-            if (left.stage === "pending-scalars" && left.hasAmountSource)
+            if (left.stage === "pending-scalars" && left.hasAmountSource && left.marker.stage === "conjunction-marker")
               return pendingScopedScalarsQuery(scopedScalarsQuery(normalizeProcedureMemberFields(right.memberFields | ProcedureMemberField.Dose), right.ownerAtTail, right.source.site), left.marker);
           }
           if (left.stage === "conjunction-marker" && right.stage === "scoped-scalars")
@@ -23098,6 +23122,9 @@ export function utteranceCurrentQuery(
           if (left.stage === "conjunction-marker" && scalarMemberSeries(right) &&
               retainsPendingTimeMarker(active, left.receiving.marker))
             return { stage: "pending-scalars", marker: left, hasAmountSource: true };
+          if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
+              scalarMemberSeries(right) && retainsScalarMemberMarker(active, left))
+            return { stage: "pending-scalars", marker: left, hasAmountSource: true };
           const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
           if (members === "join") return { stage: "scalar-members", hasAmountSource: true };
           if (members === "retain") return left;
@@ -23113,7 +23140,7 @@ export function utteranceCurrentQuery(
             if (left.stage === "scalar-members" && left.hasAmountSource)
               return { stage: "scoped-scalars", owner: right.owner,
                 memberRead: { fields: normalizeProcedureMemberFields(right.memberRead.fields | ProcedureMemberField.Dose) } };
-            if (left.stage === "pending-scalars" && left.hasAmountSource)
+            if (left.stage === "pending-scalars" && left.hasAmountSource && left.marker.stage === "conjunction-marker")
               return { stage: "pending-scoped-scalars", marker: left.marker,
                 body: { stage: "scoped-scalars", owner: right.owner,
                   memberRead: { fields: normalizeProcedureMemberFields(right.memberRead.fields | ProcedureMemberField.Dose) } } };
@@ -23195,7 +23222,7 @@ export function utteranceCurrentQuery(
             query.stage === "unmeasured-time-pair" && state.members === 2))
           return { ...state, featureBound: query.bound };
         if (query.stage === "pending-scalars" &&
-            retainsPendingTimeMarker(state, query.marker.receiving?.marker)) return state;
+            retainsScalarMemberMarker(state, query.marker)) return state;
         if (query.stage === "scalar-members" && query.multiple && query.hasAmountSource &&
             !state.pending && state.members > 1)
           return { ...state, featureBound: 2 * (end - start +
