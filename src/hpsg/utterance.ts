@@ -22434,6 +22434,22 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         !modifier.coordinationMarker && modifier.hasClock && administration.hasClock &&
         administration.dimensions === ScalarModifierDimension.Time)
       return scalarAdministrationReceiving(context, administration, start, end);
+    if (source.kind === "scalar-unification" && source.positionedTime &&
+        left?.kind === "scalar-administration" && !left.bound && !left.incoming &&
+        !left.guarded && left.doseRange && left.ownedEventRange && !left.hasClock &&
+        left.dimensions === ScalarModifierDimension.Time &&
+        right?.kind === "scalar-modifier" && right.dimensions === ScalarModifierDimension.Time &&
+        right.independentClock && right.timeFrontier?.clock && !right.eventFragment && !right.eventChoice &&
+        !right.route && !right.procedureSchedule && !(left.outgoing && right.coordinationMarker)) {
+      const link = left.outgoing ?? right.coordinationMarker, range = link?.sourceRange;
+      if (link?.coordination === "conjunction" && !link.implicit && range &&
+          left.doseRange.end <= left.ownedEventRange.start && left.ownedEventRange.end <= range.start &&
+          range.end <= right.timeFrontier.clock.start)
+        // The proven local Event and Clock are two positions on this same
+        // Amount. The consumed linker does not open another dosage phase.
+        return scalarAdministrationReceiving(context, { ...left, outgoing: undefined,
+          hasClock: true, timed: true, clockRange: right.timeFrontier.clock }, start, end);
+    }
     if (administration && !administration.bound && administration.doseRange && modifier &&
         (modifier.coordinationMarker || administration.incoming)) {
       const bothLinks = !!modifier.coordinationMarker && !!administration.incoming;
@@ -22450,6 +22466,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           amount.end <= time.start && time.end <= link.start &&
           modifier.dimensions === ScalarModifierDimension.Time && !(administration.dimensions & modifier.dimensions))
         return scalarAdministrationReceiving(context, { ...administration, outgoing: marker,
+          ownedEventRange: administration.ownedEventRange ?? modifier.timeFrontier?.event,
           independentPhaseOrigin: administration.independentPhaseOrigin || modifier.independentPhaseOrigin ? true : undefined,
           dimensions: administration.dimensions | modifier.dimensions,
           timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
@@ -22667,7 +22684,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     overlap === ScalarModifierDimension.Time &&
     !(left.route && !left.productRoute || right.route && !right.productRoute ||
       left.procedureSchedule || right.procedureSchedule) &&
-    !!left.eventCadence && !!leftTime?.event && !!rightTime?.clock && leftTime.event.end <= rightTime.clock.start;
+    (left.eventCadence || source.kind === "scalar-unification" && source.positionedTime &&
+      dimensions === ScalarModifierDimension.Time && coordinationMarker?.coordination === "conjunction" &&
+      left.eventFragment && !left.hasClock && right.independentClock && !right.eventFragment &&
+      !left.eventChoice && !right.eventChoice) &&
+    !!leftTime?.event && !!rightTime?.clock && leftTime.event.end <= rightTime.clock.start;
   const doseLimitOverlap = overlap !== 0 &&
     !(overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax));
   // A start date and its duration or end date occupy complementary
@@ -24106,6 +24127,19 @@ function scalarMemberTransport(state: UtteranceConstraint,
         !next.route && !next.procedureSchedule && marker.sourceRange.end <= next.position.firstDay &&
         !(next.dimensions & ~(ScalarModifierDimension.Day | ScalarModifierDimension.Time))) return "join";
   }
+  if (closed && state.members === 2 && amount?.doseRange && !amount.bound && !amount.guarded &&
+      !amount.incoming && !amount.outgoing && amount.ownedEventRange && !amount.hasClock &&
+      amount.dimensions === ScalarModifierDimension.Time && right.stage === "pending-time" &&
+      right.marker.stage === "conjunction-marker" && !right.pendingRecipientMarker && !right.rawRecipient && !right.localSite) {
+    const marker = right.marker.receiving?.marker, clock = right.body.receiving;
+    const range = marker?.sourceRange;
+    if (range && !marker.implicit && amount.doseRange.end <= amount.ownedEventRange.start &&
+        amount.ownedEventRange.end <= range.start && clock?.kind === "scalar-modifier" &&
+        clock.dimensions === ScalarModifierDimension.Time && clock.independentClock &&
+        clock.timeFrontier?.clock && range.end <= clock.timeFrontier.clock.start &&
+        !clock.coordinationMarker && !clock.route && !clock.procedureSchedule && !clock.eventChoice)
+      return "join"; // Retain the selected two-position view without inventing a second Amount.
+  }
   const signedSuccessor = right.stage === "pending-scalars" && right.hasAmountSource ||
     right.stage === "scalar-source" && right.receiving?.kind === "scalar-administration" && !!right.receiving.incoming;
   if (closed && (scalarMemberSeries(left) || amount?.doseRange && amount.bound && signedSuccessor) &&
@@ -24160,8 +24194,19 @@ function scalarMemberTransport(state: UtteranceConstraint,
   }
   if (left.stage === "pending-scalars" && left.hasAmountSource &&
       retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
-      right.receiving?.kind === "scalar-modifier" && observesPendingScalarTiming(right.receiving))
-    return "retain";
+      right.receiving?.kind === "scalar-modifier") {
+    const observed = right.receiving;
+    if (observesPendingScalarTiming(observed)) return "retain";
+    const linker = observed.coordinationMarker, local = linker?.sourceRange;
+    const clock = observed.timeFrontier?.clock, incoming = state.pending?.sourceRange;
+    if (state.members === 1 && local && incoming && incoming.end <= local.start &&
+        linker.coordination === "conjunction" && !linker.implicit && !observed.leadingMarker &&
+        clock && local.end <= clock.start && observed.dimensions === ScalarModifierDimension.Time &&
+        observed.independentClock && !observed.eventChoice && !observed.route && !observed.procedureSchedule)
+      // Native refinement consumed an inner position but left the original
+      // outer Amount link unchanged. The Clock stays on the selected edge.
+      return "retain";
+  }
   if (one && left.stage === "scalar-source" &&
       (scalarAmountRead(left) || left.receiving?.kind === "scalar-administration" &&
         left.receiving.bound && left.receiving.directiveClosed && !!left.receiving.doseRange) &&
