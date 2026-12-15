@@ -2487,6 +2487,7 @@ export function composeScopePredicateConstraint(
   // Guard attachment preserves the target's selected schedule. The
   // resulting current interface must retain the same position role.
   if (target.positionedTime) original = positionedCalendarSource(original);
+  if (target.immediate) original = immediateSource(original);
   if (directive && !leftPredicate && target.measuredProhibition) {
     const key = original.key + "|measured-prohibition:" + target.measuredProhibition;
     return guardedScalarDescriptor(retainRegisteredFollowUp(
