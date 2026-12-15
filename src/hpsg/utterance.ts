@@ -24197,6 +24197,10 @@ function rejectsNewMemberForProcedureActivity(active: HpsgActiveConstraint | und
     state.members !== (left.memberCount ?? 2);
 }
 
+function localProcedureContinuation(link: NonNullable<HpsgUtterance["pending"]>): boolean {
+  return !link.condition && (link.kind === "sequence" || link.kind === "independent" && !!link.implicit);
+}
+
 function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
   context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: P, right: P, start: number, split: number, end: number
@@ -24564,14 +24568,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const bound = terminalDirectiveBound(left.source.features);
     return { ...bound, localProcedureActivity: true, key: bound.key + ":procedure-activity" };
   }
-  if (state.pending?.kind === "independent" && state.pending.implicit &&
-      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+  if (state.pending && localProcedureContinuation(state.pending) &&
+      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" || left.stage === "sequence-marker") &&
       equalStructuredValues(left.pending, state.pending) && right.stage === "closed-directive-pair" &&
       right.localProcedureSeries && !right.outerPending && state.members === (right.memberCount ?? 2))
     return { ...right, outerPending: state.pending, key: right.key + ":preceding-boundary:" +
       state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
   if (!state.pending && right.stage === "closed-directive-pair" && right.localProcedureSeries &&
-      right.outerPending?.kind === "independent" && right.outerPending.implicit) {
+      right.outerPending && localProcedureContinuation(right.outerPending)) {
     const leftCount = left.stage === "scalar-source" && left.source.localProcedureActivity === "bound" ? 1 :
       left.stage === "closed-directive-pair" && left.localProcedureSeries && !left.outerPending ? left.memberCount ?? 2 : undefined;
     if (leftCount !== undefined && state.members === leftCount + (right.memberCount ?? 2))
@@ -24579,8 +24583,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         key: "closed-directive-pair:procedure-activity:" + state.members };
   }
   if (!state.pending && right.stage === "terminal-directive-observation" && right.localProcedureActivity &&
-      (right.outerPending?.kind === "independent" && right.outerPending.implicit ||
-       right.outerPending?.kind === "sequence" && !right.outerPending.condition)) {
+      right.outerPending && localProcedureContinuation(right.outerPending)) {
     const count = left.stage === "scalar-source" && left.source.localProcedureActivity === "bound" ? 1 :
       left.stage === "closed-directive-pair" && left.localProcedureSeries ? left.memberCount ?? 2 : undefined;
     if (count !== undefined && state.members === count + 1)

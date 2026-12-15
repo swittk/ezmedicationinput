@@ -3529,8 +3529,10 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     let linkEnd = end;
     if (end < limit) {
       const link = unique(end, t => {
-        const kind = (t as PreparedConjunctionConstraint | ImplicitThenConstraint).kind;
-        return kind === (localMaterial ? "implicit-then-marker" : "conjunction-marker");
+        const link = t as PreparedConjunctionConstraint | ImplicitThenConstraint | ProcedureSequenceMarkerConstraint;
+        if (!localMaterial) return link.kind === "conjunction-marker";
+        return link.kind === "implicit-then-marker" ||
+          link.kind === "procedure-sequence-marker" && !link.implicit && link.relation === AdviceRelation.Then;
       });
       if (!link || link.end <= end) return;
       linkEnd = link.end;
