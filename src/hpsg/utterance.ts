@@ -22978,6 +22978,7 @@ interface InstructionTextObservation extends HpsgActiveConstraint {
   readonly courseEndPrefix?: TextRange;
   readonly courseLink?: TextRange;
   readonly separatedText?: TextRange;
+  readonly textEvidence?: TextRange;
   readonly authoredInstruction?: TextRange;
 }
 interface OpenAlternativePair extends HpsgActiveConstraint {
@@ -23031,6 +23032,7 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly measuredGroup?: true;
   readonly scopedTail?: true;
   readonly outerPending?: HpsgUtterance["pending"];
+  readonly textAdjunctBaseKey?: string;
   readonly featureBound: number;
   readonly directiveAlternative?: "local" | "bound";
   readonly leadingGuard?: ConditionalLinkObservation;
@@ -24911,6 +24913,20 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { ...left, orderedProcedureEnd,
       key: "closed-directive-pair:amount-procedure:" + state.members + ":" + orderedProcedureEnd };
   }
+  if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      !left.outerPending && !left.trailingAlternative && !left.outgoingProcedureScopeLink &&
+      right.stage === "instruction-text") {
+    const previous = context.tokens[split - 1];
+    const text = right.separatedText ?? (right.textEvidence && isPunctuation(normalizeTokenLower(previous))
+      ? right.textEvidence : undefined);
+    if (text && previous.sourceEnd <= text.start) {
+      // The registered extension already retained the uncoded adjunct.
+      // Its authored extent changes the bound, not the directive owner.
+      const textAdjunctBaseKey = left.textAdjunctBaseKey ?? left.key;
+      const featureBound = left.featureBound + right.featureBound;
+      return { ...left, featureBound, textAdjunctBaseKey, key: textAdjunctBaseKey + ":separate-text:" + featureBound };
+    }
+  }
   if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending &&
       !left.trailingAlternative && !left.alternativeTail && state.members === (left.memberCount ?? 2) &&
       right.stage === "instruction-text" && right.separatedText &&
@@ -25614,8 +25630,13 @@ export function utteranceCurrentQuery(
           return { stage: "instruction-text", key: "separated-instruction-text:" +
             range.start + ":" + range.end, featureBound: 1, separatedText };
         }
-        if (sign.type === "instruction-sign")
-          return { stage: "instruction-text", key: "instruction-text:1", featureBound: 1 };
+        if (sign.type === "instruction-sign") {
+          const evidence = range && range.start === first.sourceStart &&
+            range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd ? range : undefined;
+          return { stage: "instruction-text", key: evidence
+            ? "instruction-text:1:" + evidence.start + ":" + evidence.end : "instruction-text:1",
+            featureBound: 1, textEvidence: evidence };
+        }
       }
       if (valence.instructionActions?.[0]?.predicate.semanticClass === "repeat") {
         const repeat = measuredRepeatObservation(independentActions.classify(context, sign, 0));
