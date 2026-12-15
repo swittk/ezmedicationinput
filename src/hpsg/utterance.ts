@@ -41,7 +41,7 @@ import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_UNIT_BY_NORMALIZED_FORM, DEFAULT_UNIT
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
-import { elapsedDurationInUnit, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
+import { elapsedDurationInUnit, isPunctuation, type HpsgClauseContext, UNRESOLVED_CALENDAR_WARNING } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionFeature, HpsgInstructionRelation, HpsgDaughterJoin, HpsgNativePhraseRule, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, terminalClockStop, displacedMeasuredWindow, displacedActivitySchedule, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
@@ -22067,6 +22067,7 @@ interface InstructionTextObservation extends HpsgActiveConstraint {
 }
 interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
+  readonly hasAmountSource?: true;
 }
 /** A one-member Utterance may receive an authored guard after its
  * directive closes. Keep the actual bound without selecting its scope
@@ -22090,6 +22091,10 @@ interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly leadingGuard?: ConditionalLinkObservation;
   readonly prefix?: OpenDirectivePrefix;
   readonly followUp?: true;
+  readonly signedTarget?: true;
+  readonly precedingTime?: TextRange;
+  readonly precedingAmount?: DetachedAmountObservation;
+  readonly signedMemberMarker?: ScalarCoordinationReceivingRead["marker"];
 }
 
 function conditionalLinkObservation(sign: HpsgSign): ConditionalLinkObservation | undefined {
@@ -22119,6 +22124,8 @@ function procedureProgramObservation(active: HpsgActiveConstraint | undefined): 
 interface MarkedDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "marked-directive-observation";
   readonly featureBound: number;
+  readonly selectedPosition?: true;
+  readonly signedTarget?: true;
 }
 
 function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
@@ -22137,7 +22144,8 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
         action.span.start !== sign.tokens[1]?.sourceStart ||
         action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
         valence.instructionCondition || valence.instructionConditionAntecedents?.length) return;
-    return markedDirectiveBound(2 * sign.tokens.length + 4);
+    return markedDirectiveBound(2 * sign.tokens.length + 4, undefined,
+      !warning && action.polarity === AdvicePolarity.Negate ? true : undefined);
   }
   if (valence.instructionConditionAntecedents?.length !== 1 ||
       !valence.instructionConditionAntecedents[0].clinicalCondition) return;
@@ -22150,12 +22158,16 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   if (!selected?.withholding && (!selected?.programBoundary?.implicit ||
       action.polarity !== AdvicePolarity.Negate || !action.args.some(arg => arg.role === AdviceArgumentRole.Time &&
         (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return;
-  return markedDirectiveBound(2 * sign.tokens.length + 4);
+  const target = selected?.conditionTarget;
+  const positioned = selected?.withholding && !selected.unresolved && target?.sourceActionRanges?.length &&
+    (target.when?.length || target.timeOfDay?.length) ? true : undefined;
+  return markedDirectiveBound(2 * sign.tokens.length + 4, positioned, positioned);
 }
 
-function markedDirectiveBound(featureBound: number): MarkedDirectiveObservation {
-  return { stage: "marked-directive-observation",
-    key: "utterance-marked-directive-observation:" + featureBound, featureBound };
+function markedDirectiveBound(featureBound: number, selectedPosition?: true, signedTarget?: true): MarkedDirectiveObservation {
+  return { stage: "marked-directive-observation", selectedPosition, signedTarget,
+    key: "utterance-marked-directive-observation:" + featureBound + ":" +
+      Number(!!selectedPosition) + ":" + Number(!!signedTarget), featureBound };
 }
 
 function observedTerminalDirective(sign: HpsgSign): TerminalDirectiveObservation | undefined {
@@ -22177,20 +22189,22 @@ function receivedDirective(active: HpsgActiveConstraint | undefined,
   TerminalDirectiveObservation | undefined {
   const u = active as UtteranceConstraint;
   if (u?.kind !== "utterance" || u.pending || u.members !== 1) return;
-  return terminalDirectiveBound(body.features + modifier.featureBound);
+  return terminalDirectiveBound(body.features + modifier.featureBound, undefined, undefined, undefined,
+    undefined, modifier.signedTarget);
 }
 
 function terminalDirectiveObservation(body: ScalarUnificationConstraint | GuardedScalarConstraint,
   predicate: ScopePredicateConstraint): TerminalDirectiveObservation {
-  return terminalDirectiveBound(body.features + 2 * predicate.sourceWidth);
+  return terminalDirectiveBound(body.features + 2 * predicate.sourceWidth, undefined, undefined, undefined,
+    undefined, body.directiveScope === "target" && body.signedNegative && predicate.executable ? true : undefined);
 }
 
 function terminalDirectiveBound(featureBound: number, leadingGuard?: ConditionalLinkObservation,
   prefix?: OpenDirectivePrefix, directiveAlternative?: TerminalDirectiveObservation["directiveAlternative"],
-  followUp?: true): TerminalDirectiveObservation {
-  return { stage: "terminal-directive-observation", leadingGuard, prefix, directiveAlternative, followUp,
+  followUp?: true, signedTarget?: true): TerminalDirectiveObservation {
+  return { stage: "terminal-directive-observation", leadingGuard, prefix, directiveAlternative, followUp, signedTarget,
     key: "utterance-terminal-directive-observation:" + featureBound + (leadingGuard ? ":" + leadingGuard.key : "") +
-      (prefix ? ":" + prefix.predicate.key + ":" + (prefix.time?.key ?? "") + ":" + (prefix.amount?.key ?? "") + ":" + Number(!!prefix.productRoute) : "") + (directiveAlternative ? ":" + directiveAlternative : "") + (followUp ? ":follow-up" : ""), featureBound };
+      (prefix ? ":" + prefix.predicate.key + ":" + (prefix.time?.key ?? "") + ":" + (prefix.amount?.key ?? "") + ":" + Number(!!prefix.productRoute) : "") + (directiveAlternative ? ":" + directiveAlternative : "") + (followUp ? ":follow-up" : "") + (signedTarget ? ":signed-target" : ""), featureBound };
 }
 
 interface DetachedAmountObservation extends HpsgActiveConstraint {
@@ -22662,6 +22676,7 @@ function scalarAmountRead(input: UtteranceCurrent | UtteranceCurrentConstraint):
 }
 
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  if (input.stage === "closed-directive-pair") return !!input.hasAmountSource;
   if (scalarAmountRead(input)) return true;
   if (input.stage === "scalar-members") return input.hasAmountSource && (!("multiple" in input) || input.multiple);
   // A real positive Method can have a latent withholding port without
@@ -22705,10 +22720,15 @@ function scalarMemberTransport(state: UtteranceConstraint,
   "join" | "retain" | "retain-right" | "incompatible" | undefined {
   const closed = !state.pending && state.members > 1;
   const one = !state.pending && state.members === 1;
+  if (closed && state.members === 2 && left.stage === "detached-amount" &&
+      right.stage === "closed-directive-pair" && right.hasAmountSource)
+    // The actual measured preceding daughter retains its own Amount.
+    // The existing right-hand signed scope does not fill that slot.
+    return "join";
   if (one && left.stage === "detached-amount") {
     // The detached Amount must meet its actual Method, not refine a
     // distinct Amount in a one-member native result.
-    const recipient = scalarAmountRead(right);
+    const recipient = right.stage === "terminal-directive-observation" ? right.precedingAmount : scalarAmountRead(right);
     if (recipient?.literalAmount !== undefined && recipient.doseRange &&
         left.doseRange.end <= recipient.doseRange.start &&
         left.literalAmount !== recipient.literalAmount) return "incompatible";
@@ -22744,7 +22764,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
     // The registered marked Follow-up is an original adjunct; it cannot
     // supply its own Amount or grow the selected medication series.
     return "retain";
-  const directive = right.stage === "scalar-source" && !!right.source.directiveScope &&
+  const directive = right.stage === "marked-directive-observation" && !!right.selectedPosition ||
+    right.stage === "scalar-source" && !!right.source.directiveScope &&
     right.source.pendingEnd === undefined ||
     left.stage === "pending-scalars" &&
     (right.stage === "terminal-directive-observation" && !!right.followUp ||
@@ -22924,16 +22945,47 @@ function transportUnmeasuredTime<T extends UtterancePendingTimeCurrent | Utteran
 function guardEndpointAsAmount(context: HpsgClauseContext,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, split: number): boolean {
-  if (left.stage !== "scalar-source" || right.stage !== "terminal-directive-observation" ||
-      !right.leadingGuard || left.source.type !== "dose-sign") return false;
-  const amount = scalarAmountRead(left);
-  return !!amount && !amount.bound && !amount.guarded && amount.literalAmount !== undefined &&
-    isGuardMeasurementEndpoint(context, start, split);
+  if (left.stage !== "scalar-source") return false;
+  const receivesScope = right.stage === "terminal-directive-observation" && !!right.leadingGuard ||
+    right.stage === "marked-directive-observation" && !!right.signedTarget ||
+    right.stage === "scalar-source" && right.source.directiveScope === "target" &&
+      right.source.signedNegative && !(right.source.traits & SIGN_TRAIT_BITS.dose);
+  if (!receivesScope) return false;
+  const amount = scalarAmountRead(left), range = amount?.doseRange;
+  if (!amount || amount.bound || amount.guarded || amount.timed || amount.literalAmount === undefined ||
+      !range || range.start < context.tokens[start].sourceStart) return false;
+  // Adjacent punctuation is not part of the measured guard's terminal Amount.
+  if (context.tokens[split - 1].sourceEnd > range.end &&
+      isPunctuation(normalizeTokenLower(context.tokens[split - 1]))) split--;
+  if (split <= start || context.tokens[split - 1].sourceEnd !== range.end) return false;
+  const numeral = range.start === context.tokens[start].sourceStart ? start : split - 1;
+  if (context.tokens[numeral].sourceStart !== range.start) return false;
+  // A scalar read can span part of the comparator. Reject it only when
+  // the registered guard owns that entire prefix as well as the numeral.
+  return isGuardMeasurementEndpoint(context, numeral, split, context.tokens[start].sourceStart);
+}
+
+function retainSignedMember(observation: TerminalDirectiveObservation, featureBound: number,
+  precedingTime?: TextRange, marker?: ScalarCoordinationReceivingRead["marker"]): TerminalDirectiveObservation {
+  const value = terminalDirectiveBound(featureBound, observation.leadingGuard, observation.prefix,
+    observation.directiveAlternative, observation.followUp, observation.signedTarget);
+  const timeKey = precedingTime ? ":" + precedingTime.start + ":" + precedingTime.end : "";
+  const markerKey = marker ? ":" + marker.coordination + ":" + Number(!!marker.implicit) + ":" +
+    marker.sourceRange?.start + ":" + marker.sourceRange?.end : "";
+  return { ...value, precedingTime, signedMemberMarker: marker, precedingAmount: observation.precedingAmount,
+    key: value.key + timeKey + markerKey + (observation.precedingAmount ? ":" + observation.precedingAmount.key : "") };
 }
 
 /** Transport one original marked/terminal member. This records only
  * the bound of the actual selected source, not a reason, recipient, or
  * inferred schedule. The receiving rule still owns every clinical choice. */
+function signedTargetReceipt(value: UtteranceCurrent | UtteranceCurrentConstraint): number | undefined {
+  if (value.stage === "terminal-directive-observation" && value.signedTarget) return value.featureBound;
+  if (value.stage === "scalar-source" && value.source.kind === "guarded-scalar" &&
+      !!value.source.directiveScope && value.source.signedNegative && value.source.pendingEnd === undefined)
+    return value.source.features;
+}
+
 function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrentConstraint>(
   context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
   left: P, right: P, start: number, split: number, end: number
@@ -22961,7 +23013,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       (right.receiving.timeFrontier?.event || right.receiving.selectedCadenceRange) && !right.receiving.coordinationMarker &&
       !right.receiving.procedureSchedule && !right.receiving.route &&
       !(right.receiving.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence)))
-    return terminalDirectiveBound(left.featureBound + right.source.features + 4);
+    return retainSignedMember(left, left.featureBound + right.source.features + 4,
+      left.precedingTime, left.signedMemberMarker);
   const width = end - split + context.tokens[end - 1].sourceEnd - context.tokens[split].sourceStart;
   if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
@@ -22980,6 +23033,44 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
+  if (!state.pending && state.members === 2 && right.stage === "closed-directive-pair" &&
+      left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier" &&
+      !left.receiving.procedureSchedule && !left.receiving.route &&
+      left.receiving.dimensions === ScalarModifierDimension.Time)
+    // The preceding local Time only refines the original incidence.
+    // The two closed prior owners are not projected as a Dose donor.
+    return right;
+  if (right.stage === "terminal-directive-observation" && right.signedTarget && state.members === 1) {
+    if (left.stage === "conjunction-marker" && retainsPendingTimeMarker(active, left.receiving?.marker))
+      return retainSignedMember(right, right.featureBound, right.precedingTime, left.receiving?.marker);
+    if (!state.pending && left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier") {
+      const read = left.receiving, time = read.timeFrontier?.event, marker = read.coordinationMarker;
+      if (time && !read.procedureSchedule && !read.route && !(read.dimensions & ~ScalarModifierDimension.Time) &&
+          (!marker || marker.coordination === "conjunction" && marker.sourceRange &&
+           time.end <= marker.sourceRange.start && marker.sourceRange.end <= context.tokens[split].sourceStart))
+        return retainSignedMember(right, left.source.features + right.featureBound, time);
+    }
+    if (!state.pending && left.stage === "detached-amount" && right.precedingTime &&
+        left.doseRange.end <= right.precedingTime.start)
+      return retainSignedMember(right, right.featureBound + 2 * (split - start +
+        left.doseRange.end - left.doseRange.start), right.precedingTime);
+  }
+  if (!state.pending && left.stage === "scalar-source") {
+    const signed = signedTargetReceipt(right);
+    if (signed !== undefined) {
+      if (state.members === 1 && scalarLocalTime(left)) {
+        const time = left.receiving?.kind === "scalar-modifier" ? left.receiving.timeFrontier?.event : undefined;
+        const receipt = terminalDirectiveBound(left.source.features + signed, undefined, undefined, undefined, undefined, true);
+        return time ? retainSignedMember(receipt, receipt.featureBound, time) : receipt;
+      }
+      if (state.members === 1 && left.receiving?.kind === "scalar-administration" && left.receiving.timed &&
+          left.receiving.bound && left.receiving.doseRange && left.receiving.doseRange.end <= context.tokens[split].sourceStart)
+        return terminalDirectiveBound(left.source.features + signed, undefined, undefined, undefined, undefined, true);
+      if (state.members === 2 && left.receiving?.kind === "scalar-administration" &&
+          left.receiving.timed && left.receiving.doseRange)
+        return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
+    }
+  }
   // A closed pair retains both original members on the edge. It cannot
   // supply the single-member receipt or serve as a scalar dose donor.
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
@@ -23001,7 +23092,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return terminalDirectiveBound(left.source.features + right.featureBound, undefined, undefined, "bound");
 
   if (left.stage === "marked-directive-observation" && right.stage === "implicit-delimiter" &&
-      !state.pending && end === context.limit) return terminalDirectiveBound(left.featureBound);
+      !state.pending && end === context.limit)
+    return terminalDirectiveBound(left.featureBound, undefined, undefined, undefined, undefined, left.signedTarget);
   if (!state.pending && left.stage === "instruction-text" && right.stage === "terminal-directive-observation")
     return terminalDirectiveBound(left.featureBound + right.featureBound);
   if (!state.pending && right.stage === "terminal-directive-observation" &&
@@ -23039,9 +23131,21 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return terminalDirectiveBound(2 * (end - start +
       context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart));
   if (left.stage === "scalar-source" &&
-      (left.receiving?.kind === "scalar-administration" && left.receiving.bound || left.source.measuredProhibition) &&
-      right.stage === "marked-directive-observation" && !state.pending)
-    return receivedDirective(state, left.source, right);
+      (left.receiving?.kind === "scalar-administration" &&
+        (left.receiving.bound || right.stage === "marked-directive-observation" && !!right.selectedPosition &&
+          left.receiving.timed && left.receiving.doseRange) || left.source.measuredProhibition) &&
+      right.stage === "marked-directive-observation" && !state.pending) {
+    const receipt = receivedDirective(state, left.source, right);
+    const read = left.receiving;
+    if (receipt?.signedTarget && read?.kind === "scalar-administration" && read.doseRange &&
+        read.literalAmount !== undefined && read.timed && read.incoming?.coordination === "conjunction") {
+      const range = read.doseRange, amount = read.literalAmount;
+      const precedingAmount: DetachedAmountObservation = { stage: "detached-amount", doseRange: range,
+        literalAmount: amount, key: "utterance-detached-amount:" + range.start + ":" + range.end + ":" + amount };
+      return retainSignedMember({ ...receipt, precedingAmount }, receipt.featureBound);
+    }
+    return receipt;
+  }
   if (left.stage === "terminal-directive-observation" && right.stage === "scalar-source" &&
       right.source.directiveCoordination === "marked-ancillary" && !state.pending)
     // The original extension preserves the existing member and adds a

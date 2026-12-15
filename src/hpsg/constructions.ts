@@ -2797,7 +2797,8 @@ const precedingMeasurementHeads = new WeakMap<HpsgClauseContext,
 
 /** A complete registered measured guard owns its terminal numeral read.
  * Other uses of the same lexeme remain available to other native rules. */
-export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: number, end: number): boolean {
+export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: number, end: number,
+  sourceStart = context.tokens[start].sourceStart): boolean {
   let row = precedingMeasurementHeads.get(context);
   if (!row) {
     row = { heads: [], head: -1, markerEnd: -1 };
@@ -2820,7 +2821,7 @@ export function isGuardMeasurementEndpoint(context: HpsgClauseContext, start: nu
   const value = context.state.input.slice(first, last);
   for (const sign of intrinsicConditionCandidatesAt(context, head)) {
     const guard = sign.synsem.valence.instructionCondition;
-    if (!guard?.clinicalGuard || guard.sourceEnd !== last) continue;
+    if (!guard?.clinicalGuard || guard.sourceStart > sourceStart || guard.sourceEnd !== last) continue;
     let condition = guard.clinicalCondition;
     while (condition?.kind === "all" || condition?.kind === "any")
       condition = condition.conditions[condition.conditions.length - 1];
