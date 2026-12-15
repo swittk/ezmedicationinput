@@ -21941,6 +21941,21 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           dimensions: administration.dimensions | modifier.dimensions,
           timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
     }
+    // A bare amount between two separate Event phrases can receive
+    // either neighbour first. Preserve the original dose and both
+    // incidences for the parent to resolve without inferring a schedule.
+    if (administration && !administration.bound && administration.doseRange &&
+        !administration.incoming && !administration.guarded && !administration.hasClock &&
+        modifier?.timeFrontier?.event && !modifier.hasClock && !modifier.coordinationMarker &&
+        !modifier.procedureSchedule && !modifier.route &&
+        administration.dimensions === ScalarModifierDimension.Time &&
+        modifier.dimensions === ScalarModifierDimension.Time) {
+      const amount = administration.doseRange, event = modifier.timeFrontier.event;
+      const first = context.tokens[start].sourceStart, last = context.tokens[end - 1].sourceEnd;
+      if (left === modifier ? event.end <= amount.start && amount.end < last :
+          first < amount.start && amount.end <= event.start)
+        return scalarAdministrationReceiving(context, administration, start, end);
+    }
     if (administration && modifier && !modifier.coordinationMarker &&
         (!(administration.dimensions & modifier.dimensions & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax)) ||
         !administration.bound && administration.dimensions === ScalarModifierDimension.Cadence &&
