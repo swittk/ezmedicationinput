@@ -3,7 +3,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
+import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint, closedCalendarExclusion } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -21466,6 +21466,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
       ...(dayOnset ? ["dayOnset", "singleDayOnset"] : []), "recurrenceRanges", "independentFrequency", "independentCadence", "independentPhaseOrigin", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
       ...(dose ? ["doseRanges"] : recipient ? [] : ["coordinationRanges"])]) &&
     onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections",
+      ...(closedCalendarExclusion(cont.clinicalAdjunct) ? ["clinicalAdjunct"] : []),
       ...(dose ? guarded ? ["scopeClosed"] : ["coordinationMarker"] : ["coordinationMarker"])]) &&
     (!cont.eventSyntax || cont.eventSyntax.kind === "phrase") &&
     !cont.eventSelections?.some(event => event.representation !== "schedule") &&
@@ -22000,6 +22001,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number): ScalarReceivingRead | undefined {
   if (!context || source.preparationBinding && source.members !== 1) return;
+  // Preserve the actual head's receiving dependencies; the excluded Calendar
+  // remains on the unifier's native payload, not an independent time choice.
+  if (source.calendarExclusion && !right) {
+    if (left?.kind === "scalar-modifier") return scalarModifierReceivingAt(context, left, start, end);
+    if (left?.kind === "scalar-administration") return scalarAdministrationReceiving(context, left, start, end);
+  }
   if (source.localProcedureActivity === "marked" && right?.kind === "coordination-marker") return right;
   if (source.calendarHold === "attached" && left?.kind === "scalar-administration" && left.bound && left.doseRange)
     return scalarAdministrationReceiving(context, left, start, end);

@@ -1251,6 +1251,7 @@ type DirectiveScope = "target" | "fronted" | "postposed";
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localProcedureActivity?: "open" | "bound" | "marked";
+  readonly calendarExclusion?: true;
   readonly localProcedureAnchor?: true;
   readonly pendingProcedureActivityEnd?: number;
   readonly amountOwner?: TextRange;
@@ -1541,8 +1542,22 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       (amount.end <= site.start || site.end <= amount.start));
 }
 
+// A closed Calendar restriction is a typed adjunct, never a new dose.
+function calendarExclusionSource(source: ScalarUnificationConstraint): ScalarUnificationConstraint {
+  const key = source.key + "|calendar-exclusion";
+  return { ...source, key, countFreeKey: key, calendarExclusion: true };
+}
+
+export function closedCalendarExclusion(calendar: HpsgSynsem["cont"]["clinicalAdjunct"]): boolean {
+  return !!calendar && !!(calendar.excludedDates?.length || calendar.excludedWeekdays?.length) &&
+    onlyProcedureFields(calendar, ["excludedDates", "excludedWeekdays", "localRanges", "evidence"]) &&
+    calendar.localRanges.length === 1 && calendar.evidence.length === 1 &&
+    calendar.evidence[0].kind === "calendar-exclusion";
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
+  const calendarExclusion = closedCalendarExclusion(cont.clinicalAdjunct);
   const clinical = guarded && !!head.dose && !!cont.clinicalAdjunct?.condition &&
     !cont.clinicalAdjunct.withholding && !cont.clinicalAdjunct.conditionTarget && !cont.clinicalAdjunct.unresolved;
   const activity = scalarActivityTime(sign.synsem);
@@ -1560,7 +1575,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
         : ["site", "prn", "temporal", "instructionActions", "instructionDirectives", "instructionAmounts", "instructionWithholding", "instructionCoordinations", "instructions"]) ||
       !onlyProcedureFields(cont, guarded
         ? ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "scopeClosed", ...(clinical ? ["clinicalAdjunct"] : [])]
-        : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]) ||
+        : ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", ...(calendarExclusion ? ["clinicalAdjunct"] : [])]) ||
       nonlocal && !onlyProcedureFields(nonlocal, []) ||
       head.dose?.attachmentClass === "procedure" || head.route?.attachmentClass === "procedure" && !objectRoute ||
       head.schedule?.attachmentClass === "procedure" && !unownedActivity ||
@@ -1706,13 +1721,14 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (value.selectedScope === "procedure" || value.owner &&
           (!action || selectedActionOrigin(value.owner) !== selectedActionOrigin(action))) return;
   }
-  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && !authoredTime && sign.type !== "connector-sign") return;
+  if (!method && !head.route && !head.dose && !head.schedule && !site && !valence.prn && !authoredTime && !calendarExclusion && sign.type !== "connector-sign") return;
   const previousEnd = sign.tokens[sign.tokens.length - 1].sourceEnd;
   const pendingStart = action && action.span.start < sign.tokens[0].sourceStart ? action.span.start : undefined;
   const pendingEnd = action && action.span.end > previousEnd ? action.span.end : undefined;
   const result = scalarConstraint(sign.type, signTraits(sign), !!head.route, !!head.schedule, !!valence.prn,
     !!head.schedule?.repeatCycle, cont.clauseKind, prepared ? 2 : action ? 1 : 0, owned,
     scopeOwner, sign.tokens.length, !!binding?.preparation, pendingStart, pendingEnd);
+  if (calendarExclusion) return calendarExclusionSource(result);
   if (sign.type === "connector-sign" && cont.coordinationMarker?.coordination === "disjunction" &&
       !cont.coordinationMarker.implicit && context?.clinicalCache.immediateSuccessors) {
     const key = result.key + "|alternative";
@@ -1822,8 +1838,9 @@ function localProcedureActivity(sign: HpsgSign): ScalarUnificationConstraint | u
 }
 
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
-  return readScalarConstraint(sign, false, context) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
+  const result = readScalarConstraint(sign, false, context) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? localProcedureActivity(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
+  return result;
 }
 
 /** The independent Action's original Site valence carries its own selected
@@ -2222,6 +2239,17 @@ function composeScalarConstraintFields(
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
   if (!selected) return;
   const operation = selected.construction.operation;
+  const exclusion = right.calendarExclusion && right.type === "clinical-adjunct-sign";
+  if (exclusion && (!left.schedule && !(left.traits & SIGN_TRAIT_BITS.dose) ||
+      left.calendarExclusion || operation !== "unify" || selected.construction.headSide === "right")) return;
+  // A later Time adjunct refines an already restricted head. An
+  // unsaturated Calendar adjunct has no head for that Time to select.
+  const carryExclusion = left.calendarExclusion && left.type !== "clinical-adjunct-sign" &&
+    left.schedule && !right.calendarExclusion && right.schedule &&
+    !right.members && !(right.traits & SIGN_TRAIT_BITS.dose) &&
+    operation === "unify" && selected.construction.headSide !== "right";
+  if (left.calendarExclusion && !carryExclusion || right.calendarExclusion && !exclusion) return;
+
   const leftRelative = left.type === "site-relative-marker-sign" ||
     left.type === "site-predicate-sign" || left.type === "site-relative-clause";
   const rightRelative = right.type === "site-relative-marker-sign" ||
@@ -2268,6 +2296,7 @@ function composeScalarConstraintFields(
   const result = scalarConstraint(selected.motherType, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  if (exclusion || carryExclusion) return calendarExclusionSource(result);
   return left.immediate || right.immediate ? immediateSource(result) : result;
 }
 
