@@ -2130,9 +2130,13 @@ function composeScalarConstraintFields(
         selected.construction.headSide !== "left") return;
     const result = scalarConstraint(selected.motherType, left.traits, false, false, false, false,
       left.clause, left.members, left.owned + right.owned, true, left.sourceWidth + right.sourceWidth, false);
-    const key = result.key + "|local-procedure-activity-bound";
-    return { ...result, key, countFreeKey: key, localProcedureActivity: "bound" };
+    const key = result.key + "|local-procedure-activity-bound" +
+      (left.localProcedureAnchor ? "|bound-material" : "");
+    return { ...result, key, countFreeKey: key, localProcedureActivity: "bound",
+      localProcedureAnchor: left.localProcedureAnchor };
   }
+  if (left.localProcedureAnchor && !left.localProcedureActivity ||
+      right.localProcedureAnchor && !right.localProcedureActivity) return;
   if (left.selectedProcedureSite || right.selectedProcedureSite) {
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
         right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route || right.schedule ||
@@ -2640,7 +2644,7 @@ export function selectedMaterialActivityAnchor(sign: HpsgSign): ScalarUnificatio
   const arg = event.arguments[0], high = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   if (!arg.span || arg.span.end !== high || owner.span.end !== high ||
       (arg.role !== AdviceArgumentRole.Substance && arg.role !== AdviceArgumentRole.Material) ||
-      arg.relation !== AdviceRelation.With || owner.args.indexOf(arg) < 0) return;
+      arg.relation !== AdviceRelation.With || owner.args.length !== 1 || owner.args[0] !== arg) return;
   const owned = scalarSourceOwned(sign);
   if (owned === undefined) return;
   const value = scalarConstraint(sign.type, signTraits(sign), false, false, false, false, cont.clauseKind,
@@ -3220,6 +3224,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       if (state.kind === "scope-predicate")
         return { left: scalar | (state.clinical && !state.marked ? PredicateBoundaryRole : 0), right: state.marked ? 0 : scalar | RepeatModifier };
       if (state.kind === "scalar-unification" || state.kind === "guarded-scalar") {
+        if (state.localProcedureAnchor && !state.localProcedureActivity) return { left: LocalProcedureActivityRole, right: 0 };
         if (state.repeatSlots) return {
           left: state.repeatSlots === RepeatFields.SelectAmount || state.repeatSlots === RepeatFields.Measured || state.repeatSlots & RepeatFields.Head && !(state.repeatSlots & RepeatFields.Marked)
             ? RepeatModifier | DirectiveConjunctLeft : 0,

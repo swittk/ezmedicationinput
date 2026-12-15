@@ -326,10 +326,18 @@ function closedIndependentProcedure(sign: HpsgSign): boolean {
   if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       frame.span.start !== sign.tokens[0].sourceStart ||
       frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
-  return cont.eventSelections.some(event => event.owner === frame && event.representation === "instruction" &&
-    event.arguments?.some(arg => arg.role === AdviceArgumentRole.Activity &&
-      (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
-      frame.args.indexOf(arg) >= 0));
+  let activity = false, material = false;
+  for (const event of cont.eventSelections) {
+    if (event.owner !== frame || event.representation !== "instruction") continue;
+    for (const arg of event.arguments ?? []) {
+      if (frame.args.indexOf(arg) < 0) continue;
+      if (arg.role === AdviceArgumentRole.Activity &&
+          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) activity = true;
+      if ((arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance) &&
+          arg.relation === AdviceRelation.With) material = true;
+    }
+  }
+  return activity && material;
 }
 
 function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"], context: HpsgClauseContext): boolean {
@@ -20777,8 +20785,6 @@ function unchangedUtteranceAdmission(context: HpsgClauseContext) {
 }
 
 function projectIndependentActions(input: HpsgActiveConstraint, start: number): UtteranceConstraint | null {
-  const anchor = materialActivityAnchor(input);
-  if (anchor) return projectScalarReceiving(anchor, undefined, start);
   const scalar = input as ScalarUnificationConstraint | GuardedScalarConstraint;
   if ((scalar.kind === "scalar-unification" || scalar.kind === "guarded-scalar") && scalar.repeatSlots) {
     const administration = !!(scalar.traits & SIGN_TRAIT_BITS.dose);
@@ -22385,7 +22391,7 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
   }
-  if (source.localProcedureActivity === "bound") {
+  if (source.localProcedureActivity === "bound" && source.localProcedureAnchor) {
     const mode = UtteranceRole.BeforeImplicitCoordination | UtteranceRole.BeforeIndependent;
     const accepts = 1 | 4 | UtteranceRole.ImplicitIndependent;
     return { key: "foreign-procedure-activity:" + source.key, members: 1, rankMode: 12,
@@ -22396,7 +22402,7 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode,
         right: UtteranceRole.AfterPhrase | accepts } };
   }
-  if (source.selectedProcedureSite === "closed" || source.localProcedureAnchor) {
+  if (source.selectedProcedureSite === "closed" || source.localProcedureActivity === "bound") {
     // The completed Action owns the Site and can take a terminal delimiter
     // or participate as a procedure adjunct. It supplies no Dose or Route.
     return { key: "foreign-procedure-site:" + source.key, members: 1, rankMode: 12,
@@ -23076,12 +23082,13 @@ function boundSelectedSiteAmount(context: HpsgClauseContext, source: ScalarUnifi
  * scope and application field through the original temporal selections. Other
  * Method classes need their actual argument-changing source equation. */
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
-  const source = scalarScopeConstraint(sign, context?.options, context) ?? selectedMaterialActivityAnchor(sign);
+  const source = scalarScopeConstraint(sign, context?.options, context) ??
+    (!independentActionConstraint(sign) ? selectedMaterialActivityAnchor(sign) : undefined);
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   const scalar = scalarProcedureSource(source);
   const actions = sign.synsem.valence.instructionActions;
   if (!scalar ||
-      scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
+      !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         actions[0].predicate.semanticClass !== "administration") return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
   if (sign.synsem.head.dose?.actionBinding && !receiving &&
@@ -24403,7 +24410,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", key: "closed-directive-pair:procedure-activity" };
   if (state.pending && state.members === 1 && right.stage === "scalar-source" &&
       right.source.localProcedureActivity === "bound" &&
-      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
+       left.stage === "sequence-marker" && right.source.localProcedureAnchor && !state.pending.condition) &&
       equalStructuredValues(left.pending, state.pending)) {
     const bound = terminalDirectiveBound(right.source.features);
     return { ...bound, localProcedureActivity: true, outerPending: state.pending,
@@ -25545,6 +25553,9 @@ export function utteranceCurrentQuery(
           nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
             adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
           nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+      if (producer === independentActions && query.stage === "scalar-source" &&
+          query.source.localProcedureAnchor && !query.source.localProcedureActivity)
+        return undefined; // Only the original local Activity uses this receiving observation.
       if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key) {
         const source = query.source;
         // A site-relative clause is selected only by the registered
