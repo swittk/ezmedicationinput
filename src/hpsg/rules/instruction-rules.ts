@@ -2828,6 +2828,52 @@ function coordinatedElapsedAdjuncts(context: HpsgClauseContext, link: number): H
     return [source(end)];
 }
 
+/** Reuse the registered guard's lexical head by source position. The
+ * same token is read once even when several opaque spans compete. */
+const precedingGuardHeads = new WeakMap<HpsgClauseContext, {
+  heads: number[]; head: number; throughEnd: number;
+}>();
+
+function precedingGuardHead(context: HpsgClauseContext, stop: number): number {
+  let state = precedingGuardHeads.get(context);
+  if (!state) precedingGuardHeads.set(context, state = { heads: [], head: -1, throughEnd: -1 });
+  while (state.heads.length < stop) {
+    const at = state.heads.length, token = context.tokens[at];
+    if (isInstructionSeparator(context, at)) {
+      state.head = -1;
+      state.throughEnd = -1;
+    } else if (token.sourceStart >= state.throughEnd) {
+      const lead = intrinsicConditionMarkerAt(context, at);
+      if (lead) { state.head = at; state.throughEnd = lead.markerEnd; }
+    }
+    state.heads.push(state.head);
+  }
+  return state.heads[stop - 1] ?? -1;
+}
+
+/** An already recognized compound condition owns its last measured
+ * arm. That arm is not another opaque medication instruction. An exact
+ * registered Action or instruction is considered separately by the caller. */
+function isClosedMeasurementCoordinate(context: HpsgClauseContext, start: number, range: { start: number; end: number }): boolean {
+  if (start < 2) return false;
+  const marker = coordinationConnectorKind(normalizeTokenLower(context.tokens[start - 1]));
+  if (marker !== "conjunction" && marker !== "disjunction") return false;
+  const text = context.state.input.slice(range.start, range.end);
+  const index = precedingGuardHead(context, start - 1);
+  if (index < 0) return false;
+  const lead = intrinsicConditionMarkerAt(context, index);
+  if (!lead || lead.markerEnd >= range.start) return false;
+  for (const sign of intrinsicConditionCandidatesAt(context, index)) {
+    const guard = sign.synsem.valence.instructionCondition, condition = guard?.clinicalCondition;
+    if (!guard?.clinicalGuard || guard.sourceEnd !== range.end ||
+        (condition?.kind !== "all" && condition?.kind !== "any")) continue;
+    let tail = condition.conditions[condition.conditions.length - 1];
+    while (tail?.kind === "all" || tail?.kind === "any") tail = tail.conditions[tail.conditions.length - 1];
+    if (tail?.kind === "measurement" && tail.text === text) return true;
+  }
+  return false;
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -3933,8 +3979,8 @@ function matchLicensedInstructionBody(
     // Unstructured prose cannot end inside a registered conditional
     // head. A real selected Action or complete registered instruction at
     // the same source keeps its own native reading.
-    if (!hasStructuredInstruction && range.end < (intrinsicConditionMarkerAt(context, bodyStart)?.markerEnd ?? range.end))
-      return [];
+    if (!hasStructuredInstruction && (range.end < (intrinsicConditionMarkerAt(context, bodyStart)?.markerEnd ?? range.end) ||
+        isClosedMeasurementCoordinate(context, bodyStart, range))) return [];
     if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective &&
         !boundedTemporalNominal && !unresolvedTail) {
       return [];

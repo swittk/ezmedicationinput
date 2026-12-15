@@ -20940,6 +20940,7 @@ interface ScalarAdministrationReceivingRead {
   readonly kind: "scalar-administration";
   /** The existing head-marker construction retained a leading coordinator. */
   readonly incoming?: ScalarCoordinationReceivingRead["marker"];
+  readonly outgoing?: ScalarCoordinationReceivingRead["marker"];
   /** Fixed authored scalar compared by the original administrative Amount slot. */
   readonly literalAmount?: number;
   readonly bound?: true;
@@ -21045,6 +21046,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.unmeasuredSite ? "|site:" + read.unmeasuredSite.start + ":" + read.unmeasuredSite.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
+    (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
     (read.bound ? "|selected-dose:" + (cadence?.start ?? "") + ":" + (cadence?.end ?? "") + ":" + (prn?.start ?? "") + ":" + (prn?.end ?? "") + ":" + (course?.start ?? "") + ":" + (course?.end ?? "") + ":" + (read.clockRange?.start ?? "") + ":" + (read.clockRange?.end ?? "") + ":" +
       (read.eventChoiceRange?.start ?? "") + ":" + (read.eventChoiceRange?.end ?? "") + ":" + (read.activityRange?.start ?? "") + ":" + (read.activityRange?.end ?? "") + ":" +
@@ -21262,9 +21264,15 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
   const constraints = actual.nativeConstraints;
   if (!constraints?.administration || !constraints.terminalBody || constraints.connective ||
       constraints.adjunct || constraints.terminal || constraints.frontedPendingRight || constraints.acceptsMarker !== 8) return;
-  const incoming = sign.synsem.cont.coordinationMarker, amount = doseSource(sign);
-  if (incoming && (incoming.coordination !== "conjunction" || incoming.implicit ||
-      !incoming.sourceRange || !amount || incoming.sourceRange.end > amount.start)) return;
+  const mark = sign.synsem.cont.coordinationMarker, amount = doseSource(sign);
+  let incoming: typeof mark, outgoing: typeof mark;
+  if (mark) {
+    const range = mark.sourceRange;
+    if (mark.coordination !== "conjunction" || mark.implicit || !range || !amount) return;
+    if (range.end <= amount.start) incoming = mark;
+    else if (!bound && amount.end <= range.start) outgoing = mark;
+    else return;
+  }
   const timing = sign.synsem.valence.temporal;
   const clockRange = bound && timing?.clocks?.length === 1 && sign.synsem.head.schedule?.timeOfDay?.length
     ? timing.clocks[0].sourceRange : undefined;
@@ -21298,7 +21306,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     if (supported && outside > last) openDirectiveEnd = outside;
   }
   const literalAmount = fixedScalarDose(dose);
-  const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, literalAmount,
+  const read = scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "", bound, incoming, outgoing, literalAmount,
     boundCadence: cadence, boundPrn: prn, boundCourse: bound ? selectedScalarCourseRange(sign.synsem) : undefined,
     boundOccurrenceRange: bound ? selectedOccurrenceBoundRange(sign.synsem) : undefined,
     clockRange, eventChoiceRange,
@@ -21587,6 +21595,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     return;
   }
   if (source.type === "head-marker-phrase") {
+    if (right?.kind === "coordination-marker" && right.marker.coordination === "conjunction" &&
+        !right.marker.implicit && right.marker.sourceRange && left?.kind === "scalar-administration" &&
+        left.doseRange && !left.bound && !left.outgoing && left.doseRange.end <= right.marker.sourceRange.start)
+      return scalarAdministrationReceiving(context, { ...left, outgoing: right.marker }, start, end);
     if (left?.kind === "coordination-marker" && left.marker.coordination === "conjunction" &&
         !left.marker.implicit && left.marker.sourceRange && right?.kind === "scalar-administration" &&
         right.doseRange && !right.incoming && left.marker.sourceRange.end <= right.doseRange.start)
