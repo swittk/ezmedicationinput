@@ -22752,9 +22752,10 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
   if (source && (source.kind === "scalar-unification" || source.kind === "guarded-scalar") &&
       (!(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
-          (!(source.traits & SIGN_TRAIT_BITS.site) || source.kind === "scalar-unification" &&
-            source.members === 1 && (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
-              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
+          (source.calendarHold === "attached" || !(source.traits & SIGN_TRAIT_BITS.site) ||
+            source.kind === "scalar-unification" && source.members === 1 &&
+            (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
+             source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase" || source.type === "clause-sign")))) return source;
 }
 
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
@@ -24707,7 +24708,7 @@ export function utteranceCurrentQuery(
           courseResultModifier(context, scalar, left, right, start, end);
         if (course) return scalarSourceQuery(scalar, scalarProcedureFields(scalar, 0), course);
       }
-      if (scalar?.calendarHold === "marked" && left.stage === "implicit-delimiter" && right.stage === "scalar-source")
+      if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return scalarSourceQuery(scalar, 0);
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const read = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
@@ -24861,7 +24862,7 @@ export function utteranceCurrentQuery(
         if (course) return { stage: "scalar-source", source: scalar,
           memberRead: { fields: scalarProcedureFields(scalar, 0) }, receiving: course };
       }
-      if (scalar?.calendarHold === "marked" && left.stage === "implicit-delimiter" && right.stage === "scalar-source")
+      if (scalar?.calendarHold === "marked" && (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") && right.stage === "scalar-source")
         return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (scalar && left.stage === "bound-amount-owner" && right.stage === "scalar-source") {
         const receiving = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);

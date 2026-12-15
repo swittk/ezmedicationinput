@@ -52,7 +52,7 @@ import { composeLocalizedRecords } from "../localization";
 import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
 import { ROUTE_SNOMED, routeAdjunctLabels } from "../maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../snomed";
-import { registeredBilateralBodySiteDefinition } from "../body-site-target";
+import { bodySiteSelectionIncludes, registeredBilateralBodySiteDefinition } from "../body-site-target";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
@@ -7028,6 +7028,28 @@ function unifyClinicalAdjunctsAndCoordination(
       }
     }
   }
+  const standingSite = left.valence.site;
+  const referencedDose = pending?.dose;
+  if (pending?.site && !pending.members && !pending.quantifier && !pending.condition &&
+      !pending.durationBounded && !pending.allocationUnresolved && !pending.hasUnconsumedSource &&
+      !pending.timeOfDay?.length && !pending.when?.length && !pending.clockRanges?.length &&
+      !pending.clockWindow && !pending.clockLimit && pending.offset === undefined &&
+      pending.offsetMin === undefined && pending.offsetMax === undefined &&
+      (pending.excludedWeekdays?.length || pending.excludedDates?.length) &&
+      dose?.actionBinding && !dose.defaulted && dose.attachmentClass !== "procedure" &&
+      referencedDose?.unit === dose.unit && referencedDose?.value === undefined &&
+      !referencedDose?.defaulted && !referencedDose?.range && !referencedDose?.comparator &&
+      left.head.dose === dose && !right.head.dose && !left.valence.instructionWithholding?.some(x => !x.requiresNegation) &&
+      standingSite?.coding?.code && standingSite.actionOwner &&
+      selectedActionOrigin(standingSite.actionOwner) === selectedActionOrigin(dose.actionBinding.administration ?? dose.actionBinding.frame) &&
+      bodySiteSelectionIncludes(pending.site, standingSite as typeof standingSite & { coding: NonNullable<typeof standingSite.coding> }) &&
+      calendarWithholding?.frames.length === 1 && right.valence.instructionActions?.length === 1 &&
+      selectedActionOrigin(calendarWithholding.frames[0]) === selectedActionOrigin(right.valence.instructionActions[0]))
+    // The right reference has selected the original sole anatomical
+    // administration; preserve its numeric Amount and commit its calendar
+    // with the same restriction operation as other selected exclusions.
+    clinicalAdjunct = { ...clinicalAdjunct!, excludedWeekdays: appendUnique(clinicalAdjunct?.excludedWeekdays, pending.excludedWeekdays),
+      excludedDates: appendUnique(clinicalAdjunct?.excludedDates, pending.excludedDates) };
   schedule = selectCalendarRestriction(schedule, clinicalAdjunct, constraints);
   const scopedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
   const adviceWithholding = selectedUnresolvedWithholdingAdvice(left, right, dose, instructionWithholding, instructionActions);
@@ -9658,18 +9680,30 @@ export function commandRole(daughter: HpsgConditionInput | NativeUnificationSour
  * and the grammar must agree on that boundary. */
 export function selectsHoldCalendar(sign: HpsgConditionInput): boolean {
   const { instructionActions: actions, instructionWithholding: holds } = sign.synsem.valence;
-  if (sign.type !== "head-complement-phrase" || actions?.length !== 1 || holds?.length !== 1) return false;
-  const action = actions[0], hold = holds[0], target = hold.target;
-  const amount = target.dose;
+  if (actions?.length !== 1 || holds?.length !== 1) return false;
+  const action = actions[0], hold = holds[0], target = hold.target, amount = target.dose;
   const measured = amount && amount.value !== undefined && amount.unit && !amount.range &&
     !amount.comparator && !amount.defaulted && Object.keys(target).length === 1;
-  if (hold.adviceOnly || hold.requiresNegation || target.hasUnconsumedSource ||
-      !(amount ? measured : target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
-      action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
-      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) || action.args.length !== 2) return false;
-  const [object, calendar] = action.args;
   const end = conditionInputToken(sign.tokens, sign.tokens.length - 1)!.sourceEnd;
-  return object.role === AdviceArgumentRole.Object && object.span?.end === end &&
+  const [object, local] = action.args;
+  // A named or unit-only reference is not a measured Amount. Its
+  // already covered anatomical argument may still leave exactly one
+  // authored Calendar slot on this withholding Action.
+  const localSite = action.args.length === 3 && local?.role === AdviceArgumentRole.Site &&
+    local.span?.end === end && !!local.coding?.code && local.coding.system === target.site?.coding?.system &&
+    local.coding.code === target.site?.coding?.code;
+  const reference = localSite && amount?.value === undefined && !!amount?.unit && !amount.range &&
+    !amount.comparator && !amount.defaulted;
+  if (sign.type !== "head-complement-phrase" && !(reference && sign.type === "instruction-sign") ||
+      hold.adviceOnly || hold.requiresNegation || target.hasUnconsumedSource ||
+      !(amount ? measured || reference : target.quantifier === "both" || target.when?.length || target.timeOfDay?.length === 1) ||
+      action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+      selectedActionOrigin(hold.frame) !== selectedActionOrigin(action) ||
+      action.args.length !== (localSite ? 3 : 2)) return false;
+  const calendar = localSite ? action.args[2] : local;
+  return object.role === AdviceArgumentRole.Object && (localSite
+    ? object.span !== undefined && object.span.end <= local.span!.start
+    : object.span?.end === end) &&
     calendar.role === AdviceArgumentRole.Time && calendar.relation === AdviceRelation.On &&
     !!calendar.span && end <= calendar.span.start && calendar.span.end === action.span.end;
 }
@@ -13365,7 +13399,7 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
 ): NativeScalarUnificationSource<TProducing> | undefined {
   const operation = producing.kind !== "scope-predicate" && producing.siteOperation ||
     (producing.kind !== "scope-predicate" &&
-      (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached")
+      (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached" && !producing.calendarSequence)
       ? "coordinate-actions" : "unify");
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);

@@ -2512,6 +2512,9 @@ describe("selected optional action meaning", () => {
     const clause = parsed.meta.canonical.clauses.find(value => value.additionalInstructions?.some(
       instruction => instruction.frames?.some(frame => frame.predicate.lemma === "withhold-administration")
     ))!;
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    expect(clause.dose).toMatchObject({ value: 1, unit: "drop" });
+    expect(clause.clinicalAdjuncts?.excludedWeekdays).toEqual(["mon"]);
     const instruction = clause.additionalInstructions!.find(value => value.frames?.some(
       frame => frame.predicate.lemma === "withhold-administration"
     ))!;

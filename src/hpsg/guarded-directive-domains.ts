@@ -1248,6 +1248,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   readonly calendarHold?: "open" | "closed" | "targeted" | "dated" | "conditioned" | "marked" | "selected" | "attached";
+  readonly calendarSequence?: true;
   readonly measuredProhibition?: "bare" | "time" | "need" | "both";
   readonly relativeTime?: true;
   readonly selectedProcedureSite?: "pending" | "closed";
@@ -1805,11 +1806,12 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
   const bare = sign.type === "instruction-sign" && action.args.length === 1 &&
     !hold.adviceOnly && hold.frame.predicate.semanticClass === "withhold-administration" &&
     !Object.keys(hold.target).length;
-  const time = action.args[bare ? 0 : 1];
-  const targeted = bare || (!dose || !!sign.span.start) && selectsHoldCalendar(sign);
+  const typedCalendar = selectsHoldCalendar(sign);
+  const time = action.args[bare ? 0 : typedCalendar ? action.args.length - 1 : 1];
+  const targeted = bare || (!dose || !!sign.span.start) && typedCalendar;
   if ((dose && !sign.span.start || targeted) &&
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-      (bare || sign.type === "head-complement-phrase" && action.args.length === 2 &&
+      (bare || typedCalendar || sign.type === "head-complement-phrase" && action.args.length === 2 &&
         action.args[0].role === AdviceArgumentRole.Object &&
         action.args[0].span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd) &&
       time.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
@@ -1972,7 +1974,7 @@ function composeScalarConstraintFields(
       false, false, false, false, left.clause, 1, left.owned + right.owned, true,
       left.sourceWidth + right.sourceWidth, false, undefined, undefined, "target");
     if (left.calendarHold === "targeted") return calendarState(held, "dated");
-    if (left.calendarHold === "marked") return calendarState(held, "selected");
+    if (left.calendarHold === "marked") return calendarState(held, "selected", left.calendarSequence);
     const key = held.key + "|calendar-hold";
     return { ...held, calendarHold: "closed", key, countFreeKey: key };
   }
@@ -2277,6 +2279,7 @@ export interface ImplicitThenConstraint extends HpsgActiveConstraint {
   readonly features: 0;
   readonly owned: 0;
   readonly sequence?: ProcedureSequenceMarkerConstraint;
+  readonly calendarBoundary?: PredicateBoundaryConstraint;
 }
 
 /** A lexical Method or conjunction can participate in both original operations.
@@ -2310,9 +2313,10 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
   return { kind: "predicate-boundary", key, countFreeKey: key, traits, sourceWidth, owned, members: 0, features: 0 };
 }
 
-function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>): ScalarUnificationConstraint {
-  const key = value.key + "|calendar:" + calendarHold;
-  return { ...value, calendarHold, key, countFreeKey: key };
+function calendarState(value: ScalarUnificationConstraint, calendarHold: NonNullable<ScalarUnificationConstraint["calendarHold"]>,
+  calendarSequence?: true): ScalarUnificationConstraint {
+  const key = value.key + "|calendar:" + calendarHold + (calendarSequence ? ":sequence" : "");
+  return { ...value, calendarHold, calendarSequence, key, countFreeKey: key };
 }
 const HoldBoundary = 1 << 18, HoldRecipient = 1 << 19;
 const PredicateBoundaryRole = 4096;
@@ -2773,7 +2777,15 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     }
     if (value?.kind === "implicit-then-marker") {
       const sequence = procedureSequenceMarkerConstraint(sign);
-      if (sequence) return { ...value, sequence, key: value.key + "|" + sequence.key, countFreeKey: value.key + "|" + sequence.key };
+      const width = scalarSourceOwned(sign);
+      if (sequence || width !== undefined) {
+        const key = value.key + (sequence ? "|" + sequence.key : "");
+        return { ...value, sequence, key, countFreeKey: key,
+          calendarBoundary: width === undefined ? undefined : {
+            kind: "predicate-boundary", key, traits: signTraits(sign), sourceWidth: sign.tokens.length,
+            owned: width, members: 0, features: 0
+          } };
+      }
     }
     // Preserve every existing native producer choice. Only a still
     // unclassified actual leaf can enter the separate sequence-only ingress.
@@ -2830,7 +2842,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
         right: (state.stage === "recipient" ? 8 : 0) | scalar
       };
-      if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left, right: sparse.right };
+      if (state.kind === "implicit-then-marker") return { left: 2 | sparse.left | (state.calendarBoundary ? HoldBoundary : 0), right: sparse.right };
       if (state.kind === "marked-independent-actions") return { left: 0, right: 0 };
       const marked = !state.incoming && !state.terminal && state.members >= 2 && state.amountFree &&
         state.commandRole === BoundaryRole.Open && state.eventsInherited;
@@ -2918,20 +2930,27 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const key = guarded.key + "|calendar:conditioned";
         return { ...guarded, calendarHold: "conditioned", key, countFreeKey: key } as GuardedScalarConstraint;
       }
-      if (a.kind === "predicate-boundary" && b.kind === "scalar-unification" && b.calendarHold === "targeted") {
-        const schema = selectSchema(a.traits, b.traits, undefined, undefined, false);
+      const calendarBoundary = a.kind === "predicate-boundary" ? a :
+        a.kind === "implicit-then-marker" ? a.calendarBoundary : undefined;
+      if (calendarBoundary && b.kind === "scalar-unification" && b.calendarHold === "targeted") {
+        const schema = selectSchema(calendarBoundary.traits, b.traits, undefined, undefined, false);
         if (schema?.motherType !== "head-marker-phrase") return;
         return calendarState(scalarConstraint(schema.motherType, b.traits | SIGN_TRAIT_BITS.marked,
-          false, false, false, false, b.clause, 1, a.owned + b.owned, true,
-          a.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked");
+          false, false, false, false, b.clause, 1, calendarBoundary.owned + b.owned, true,
+          calendarBoundary.sourceWidth + b.sourceWidth, false, undefined, b.pendingEnd, "target"), "marked",
+          a.kind === "implicit-then-marker" ? true : undefined);
       }
       if (b.kind === "scalar-unification" && b.calendarHold === "selected" && a.kind === "scalar-unification") {
         if (a.members !== 1 || !a.schedule || !a.scopeOwner || a.pendingEnd !== undefined || a.preparationBinding ||
             !(a.traits & SIGN_TRAIT_BITS.dose) || !(a.traits & SIGN_TRAIT_BITS["administration-head"])) return;
-        const schema = selectSchema(a.traits, b.traits | SIGN_TRAIT_BITS["marked-action"], undefined, undefined, false);
-        if (schema?.construction.operation !== "coordinate-actions") return;
+        // Preserve the original outer relation. An implicit Then is a
+        // procedure sequence, not a fabricated conjunct.
+        const traits = b.calendarSequence ? b.traits : b.traits | SIGN_TRAIT_BITS["marked-action"];
+        const schema = selectSchema(a.traits, traits, undefined, undefined, false);
+        if (b.calendarSequence ? schema?.construction.kind !== "procedure-sequence" ||
+            schema.construction.operation !== "unify" : schema?.construction.operation !== "coordinate-actions") return;
         return calendarState(scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, a.prn, a.cycle,
-          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "attached");
+          a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "attached", b.calendarSequence);
       }
       const coordination = composeDirectiveCoordination(a, b);
       if (coordination) return coordination;
