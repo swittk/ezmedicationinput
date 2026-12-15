@@ -19247,6 +19247,7 @@ function schedulePosition(s: HpsgSynsem): WeekdayPosition | undefined {
   for (const a of schedule.timeOfDay ?? schedule.when ?? []) time = time === undefined || time === a ? a : true;
   let firstDay = Infinity, lastDay = -1, firstTime = Infinity, lastTime = -1;
   for (const d of t.constraints ?? []) {
+    if (!d.value.dayOfWeek?.length) continue;
     if (d.owner) return undefined;
     firstDay = Math.min(firstDay, d.sourceRange.start);
     lastDay = Math.max(lastDay, d.sourceRange.start);
@@ -21258,7 +21259,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []), ...((windowInstruction || unresolvedInstruction) ? ["instructions"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
-      "recurrenceRanges", "independentFrequency", "independentCadence", "countCadences", "dailyFrequencyDefault",
+      "recurrenceRanges", "independentFrequency", "independentCadence", "countCadences", "dailyFrequencyDefault", "weeklySelectorFrequency",
       ...(dose ? ["doseRanges"] : recipient ? [] : ["coordinationRanges"])]) &&
     onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections",
       ...(dose ? guarded ? ["scopeClosed"] : ["coordinationMarker"] : ["coordinationMarker"])]) &&
