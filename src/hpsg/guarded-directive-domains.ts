@@ -23,7 +23,7 @@ import { selectsHoldCalendar, commandRole, BoundaryRole, durationProcedure, sele
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
-import { eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
+import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
 import { normalizeTokenLower } from "./lexical-classes";
 
 const trailingEventMeasures = new WeakMap<HpsgClauseContext, Map<number, number>>();
@@ -50,6 +50,21 @@ function hasAuthoredEventMeasure(context: HpsgClauseContext | undefined, boundar
     }
   }
   return (endings.get(range.end) ?? -1) > range.start;
+}
+
+/** A source-complete registered Event leaves a Method waiting for
+ * one exact Time daughter, not an arbitrary untyped adjacent schedule. */
+function hasSelectedEventNominal(context: HpsgClauseContext | undefined, boundary: number,
+  argument: AdviceFrame["args"][number], target: readonly EventTiming[] | undefined): boolean {
+  const range = argument.span, relation = argument.relation;
+  const token = context?.tokens[boundary], first = context?.tokens[boundary + 1];
+  if (!context || !token || !first || !range || argument.quantity || argument.conceptId ||
+      argument.authoredPhrase || target?.length !== 1 || first.sourceStart !== range.start ||
+      (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
+      mealRelationFromToken(normalizeTokenLower(token)) !== relation) return false;
+  const { parts, members } = eventExpressionPartsAt(context, boundary + 1);
+  const event = relatedEventTimingExpression(parts, relation);
+  return !!event && event.timing === target[0] && members[event.length - 1]?.sourceEnd === range.end;
 }
 
 import { scopeSelectedSite, unmeasuredRepeat } from "./action-scope";
@@ -1733,7 +1748,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           hold.target.timeOfDay[0] === pending.normalized;
         if (!clock && !unresolvedWindow && (!hold.target.when?.length ||
             (pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After) ||
-            !hasAuthoredEventMeasure(context, sign.span.end, pending))) return;
+            !hasAuthoredEventMeasure(context, sign.span.end, pending) &&
+              !hasSelectedEventNominal(context, sign.span.end, pending, hold.target.when))) return;
       }
     }
   }

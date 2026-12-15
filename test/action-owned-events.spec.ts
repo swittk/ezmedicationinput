@@ -39,5 +39,29 @@ for (const [locale, source, relation] of [
 
 it("keeps the route of a repeated administration without an object", () => {
   const parsed = parseSig("Take after meals; Take after meals", { locale: "en" });
+  expect(parsed.meta.leftoverText ?? "").toBe("");
   expect(parsed.fhir.map(row => row.route?.coding?.[0]?.code)).toEqual(["26643006", "26643006"]);
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.amounts?.length ?? 0).toBe(0);
+      expect(row.schedule?.recurrence?.anchors).toEqual(["PC"]);
+    }
+  }
+});
+
+it("keeps multiple independently timed named instructions without combining their targets", () => {
+  const text = "Take Averin before breakfast; take Belora after dinner; take Celoran before breakfast; take Davoran after dinner";
+  const parsed = parseSig(text, { locale: "en" });
+  expect(parsed.meta.leftoverText ?? "").toBe("");
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows.every(row => !row.amounts?.length && !row.choice)).toBe(true);
+    const objects = rows.flatMap(row => row.syntax?.instructionGraph?.actions?.map(action =>
+      action.args.map(arg => arg.normalized)) ?? []);
+    expect(objects).toEqual([["averin", "CM"], ["belora", "CV"], ["celoran", "CM"], ["davoran", "CV"]]);
+  }
 });

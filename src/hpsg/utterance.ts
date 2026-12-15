@@ -23049,7 +23049,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
   readonly localProcedureSeries?: true;
   readonly hasAmountSource?: true;
-  readonly hasLiteralObjectMember?: true;
+  readonly hasClosedUndosedMethod?: true;
   readonly orderedProcedureEnd?: number;
   readonly frontedActivity?: TextRange;
   readonly frontedActivitySite?: TextRange;
@@ -25249,28 +25249,32 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
   if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
+  const ownsClosedUndosedMethod = (read: ScalarAdministrationReceivingRead | undefined) =>
+    !!read?.unmeasured && !read.guarded && !read.doseRange && !read.requiredSite && !read.requiredTime &&
+    !!read.directiveClosed && !!(read.unmeasuredObject || read.ownedEventRange);
   const named = (input: P) => input.stage === "scalar-source" && input.source.pendingEnd === undefined &&
-    input.receiving?.kind === "scalar-administration" && input.receiving.unmeasuredObject &&
-    input.receiving.directiveClosed ? input.receiving : undefined;
+    input.receiving?.kind === "scalar-administration" && ownsClosedUndosedMethod(input.receiving)
+    ? input.receiving : undefined;
   const group = (input: P) => {
     const local = named(input);
-    if (local) return { members: 1, literal: true, local, amount: false, pending: undefined };
-    if (input.stage === "closed-directive-pair" && input.hasLiteralObjectMember &&
+    if (local) return { members: 1, undosed: true, local, amount: false, pending: undefined };
+    if (input.stage === "closed-directive-pair" && input.hasClosedUndosedMethod &&
         !input.trailingAlternative && !input.alternativeTail)
-      return { members: input.memberCount ?? 2, literal: true, amount: !!input.hasAmountSource,
+      return { members: input.memberCount ?? 2, undosed: true, amount: !!input.hasAmountSource,
         pending: input.outerPending, local: undefined };
     if (input.stage === "terminal-directive-observation" &&
         !input.prefix && !input.leadingGuard && !input.trailingAlternative && !input.directiveAlternative) {
       const local = input.selectedAdministration;
-      if (!input.outerPending || local?.unmeasuredObject && !local.doseRange)
-        return { members: 1, literal: !!local?.unmeasuredObject, pending: input.outerPending,
+      const closed = ownsClosedUndosedMethod(local);
+      if (!input.outerPending || closed)
+        return { members: 1, undosed: closed, pending: input.outerPending,
           local, amount: !!local?.doseRange };
     }
   };
   const pendingKey = (pending: HpsgUtterance["pending"]) => pending
     ? ":" + pending.kind + ":" + Number(!!pending.implicit) + ":" + pending.sourceRange.start + ":" + pending.sourceRange.end : "";
   const firstGroup = group(left), secondGroup = group(right);
-  const retainedNamedLink = secondGroup?.literal && state.pending && !state.pending.condition &&
+  const retainedNamedLink = secondGroup?.undosed && state.pending && !state.pending.condition &&
     (left.stage === "conjunction-marker" || left.stage === "alternative-marker"
       ? retainsPendingTimeMarker(active, left.receiving?.marker)
       : (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
@@ -25278,26 +25282,27 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (retainedNamedLink && secondGroup && !secondGroup.pending && state.pending && state.members === secondGroup.members) {
     // The original connective is now an exterior dependency of the
     // already-closed member or group, not a timing/dose within it.
-    if (right.stage === "scalar-source" && secondGroup.local?.unmeasuredObject &&
-        state.pending.sourceRange.end <= secondGroup.local.unmeasuredObject.start) {
+    const local = secondGroup.local;
+    const extent = local?.unmeasuredObject ?? local?.ownedEventRange;
+    if (right.stage === "scalar-source" && local && extent && state.pending.sourceRange.end <= extent.start) {
       const receipt = terminalDirectiveBound(right.source.features);
-      return { ...receipt, selectedAdministration: secondGroup.local, outerPending: state.pending,
-        key: receipt.key + ":named-member:" + secondGroup.local.key + pendingKey(state.pending) };
+      return { ...receipt, selectedAdministration: local, outerPending: state.pending,
+        key: receipt.key + ":undosed-member:" + local.key + pendingKey(state.pending) };
     }
     if (right.stage === "closed-directive-pair")
       return { ...right, outerPending: state.pending, key: right.key + pendingKey(state.pending) };
   }
-  if (!state.pending && firstGroup && !firstGroup.literal && left.stage === "terminal-directive-observation" &&
-      right.stage === "closed-directive-pair" && secondGroup?.literal && secondGroup.pending &&
+  if (!state.pending && firstGroup && !firstGroup.undosed && left.stage === "terminal-directive-observation" &&
+      right.stage === "closed-directive-pair" && secondGroup?.undosed && secondGroup.pending &&
       !secondGroup.pending.condition && state.members === secondGroup.members &&
       context.tokens[split - 1].sourceEnd <= secondGroup.pending.sourceRange.start) {
     // A separated earlier directive can remain an adjunct of the native
     // group without adding a member. Its content stays on the original
     // edge, distinct from the right group's actual closed recipients.
-    return { ...right, outerPending: undefined, key: "closed-object-members:" + state.members +
+    return { ...right, outerPending: undefined, key: "closed-undosed-members:" + state.members +
       (secondGroup.amount ? ":amount" : "") + ":prefix-directive" };
   }
-  if (firstGroup && secondGroup && (firstGroup.literal || secondGroup.literal) &&
+  if (firstGroup && secondGroup && (firstGroup.undosed || secondGroup.undosed) &&
       state.members === firstGroup.members + secondGroup.members &&
       (firstGroup.pending ? equalStructuredValues(firstGroup.pending, state.pending) : !state.pending) &&
       (!secondGroup.pending || !secondGroup.pending.condition &&
@@ -25306,18 +25311,18 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // Event, amount or relation vector. Both binary groupings retain
     // the same exterior dependency and the same original source edges.
     const amount = firstGroup.amount || secondGroup.amount;
-    return { stage: "closed-directive-pair", hasLiteralObjectMember: true, memberCount: state.members,
+    return { stage: "closed-directive-pair", hasClosedUndosedMethod: true, memberCount: state.members,
       outerPending: state.pending, hasAmountSource: amount ? true : undefined,
-      key: "closed-object-members:" + state.members + (amount ? ":amount" : "") + pendingKey(state.pending) };
+      key: "closed-undosed-members:" + state.members + (amount ? ":amount" : "") + pendingKey(state.pending) };
   }
   if (!state.pending && state.members === 2 && named(left) && right.stage === "pending-scalars" &&
       right.hasAmountSource && (right.marker.stage === "implicit-then-marker" || right.marker.stage === "sequence-marker"))
     // A distinct later measured Action supplies its own dose; the
     // original named Object never becomes an Amount or its default.
-    return { stage: "closed-directive-pair", hasLiteralObjectMember: true, hasAmountSource: true,
-      memberCount: state.members, key: "closed-object-members:2:amount" };
+    return { stage: "closed-directive-pair", hasClosedUndosedMethod: true, hasAmountSource: true,
+      memberCount: state.members, key: "closed-undosed-members:2:amount" };
   if (right.stage === "implicit-delimiter" && end === context.limit &&
-      left.stage === "closed-directive-pair" && (left.hasLiteralObjectMember || left.orderedProcedureEnd !== undefined) &&
+      left.stage === "closed-directive-pair" && (left.hasClosedUndosedMethod || left.orderedProcedureEnd !== undefined) &&
       (left.outerPending ? equalStructuredValues(state.pending, left.outerPending) : !state.pending) &&
       state.members === (left.memberCount ?? 2)) return left;
   if (state.members !== 1) return;
