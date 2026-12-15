@@ -1446,13 +1446,24 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
       if (argument.role === AdviceArgumentRole.Site &&
           (argument.administrationTargetCount ?? 1) !== 1) return;
     if (!hold.targetComplete) {
-      // The positive Method's actual Site is still ahead of this source.
-      // Its negation target remains latent until another rule selects it.
+      // The affirmative head can have one actual argument ahead of this
+      // source. Its negative target stays latent until the original
+      // complement/adjunct closes that same positive source.
       const target = hold.targetSource, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-      if (head.dose || !method || !target?.length ||
-          target[0].start !== action.span.start || target[target.length - 1].end !== action.span.end ||
-          action.span.end <= end || !action.args.some(argument => argument.role === AdviceArgumentRole.Site &&
-            argument.span && end <= argument.span.start && argument.span.end === action.span.end)) return;
+      if (!method || !target?.length || target[0].start !== action.span.start ||
+          target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
+      let pending: AdviceFrame["args"][number] | undefined;
+      for (const argument of action.args) {
+        const span = argument.span;
+        if (!span || span.end <= end) continue;
+        if (pending || span.start < end || span.end !== action.span.end) return;
+        pending = argument;
+      }
+      if (!pending) return;
+      if (head.dose) {
+        if (!head.dose.actionBinding || pending.role !== AdviceArgumentRole.Time ||
+            !hold.target.when?.length && !hold.target.timeOfDay?.length) return;
+      } else if (pending.role !== AdviceArgumentRole.Site) return;
     }
   }
   if (binding && (!action || binding.preparation && !prepared ||
