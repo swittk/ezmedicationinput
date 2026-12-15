@@ -1183,13 +1183,14 @@ function eventMother(context: HpsgClauseContext, left: HpsgSign, type: HpsgType,
 }
 
 // Keep immutable selections on the actual supported offer; resolve live material ownership on every attempt.
-function eventProposal(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign, fact: EventConclusion) {
+function eventProposal(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign, fact: EventConclusion,
+  select: (selection: HpsgEventSelection, distinctOffsets?: boolean) => EventSelectionProposal) {
   const { type, headSide } = fact;
   const groups = fact.syntax.kind === "offset-groups" ? {
-    modifiers: fact.syntax.groups.map(group => selectionProposal(context, { ...group })),
-    shared: selectionProposal(context, { ...fact.syntax.shared }, true)
+    modifiers: fact.syntax.groups.map(group => select(group)),
+    shared: select(fact.syntax.shared, true)
   } : undefined;
-  const phrase = fact.syntax.kind === "phrase" ? selectionProposal(context, { ...fact.syntax.selection }) : undefined;
+  const phrase = fact.syntax.kind === "phrase" ? select(fact.syntax.selection) : undefined;
   return () => {
     const syntax = fact.syntax.kind === "offset-groups" ? {
       kind: "positions" as const,
@@ -3076,15 +3077,29 @@ function eventEquations(context: HpsgClauseContext) {
     }
     return typeof fact === "object" ? supportedEvent(fact, left, right) : fact;
   }
+  // The Event equation owns an immutable selected meaning, not one
+  // mutation of that meaning per proof offer. Material publication still
+  // reads currentSelection for every actual demand.
+  let ordinarySelections: WeakMap<HpsgEventSelection, EventSelectionProposal> | undefined;
+  let distinctSelections: WeakMap<HpsgEventSelection, EventSelectionProposal> | undefined;
+  function select(source: HpsgEventSelection, distinctOffsets = false): EventSelectionProposal {
+    const cache = distinctOffsets
+      ? distinctSelections ??= new WeakMap() : ordinarySelections ??= new WeakMap();
+    const prior = cache.get(source);
+    if (prior) return prior;
+    const proposal = selectionProposal(context, { ...source }, distinctOffsets);
+    cache.set(source, proposal);
+    return proposal;
+  }
   let proposals: WeakMap<HpsgDaughterDeduction, {
     left: HpsgSign; right: HpsgSign; value: EventProposal
   }> | undefined;
   function proposal(left: HpsgSign, right: HpsgSign, fact: EventConclusion, deduction?: HpsgDaughterDeduction): EventProposal {
-    if (!deduction) return eventProposal(context, left, right, fact);
+    if (!deduction) return eventProposal(context, left, right, fact, select);
     const offers = proposals ??= new WeakMap();
     let current = offers.get(deduction);
     if (!current || current.left !== left || current.right !== right) {
-      current = { left, right, value: eventProposal(context, left, right, fact) };
+      current = { left, right, value: eventProposal(context, left, right, fact, select) };
       offers.set(deduction, current);
     }
     return current.value;
