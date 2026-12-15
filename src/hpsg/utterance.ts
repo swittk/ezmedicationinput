@@ -23610,7 +23610,12 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const nonLimitOverlap = overlap & ~(ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax);
   const joinsCadence = !marker && nonLimitOverlap === ScalarModifierDimension.Cadence &&
     !!cadence && !!owner.read.boundCadence && owner.read.boundCadence.end <= cadence.start;
-  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || immediateModifier))) return;
+  const previousClock = owner.read.clockRange;
+  const joinsClocks = !marker && nonLimitOverlap === ScalarModifierDimension.Time && owner.read.bound &&
+    !!owner.read.doseRange && !!previousClock && !!clock && time.independentClock &&
+    !event && !eventChoice && !priorEvent && !owner.read.eventChoiceRange && previousClock.end <= clock.start;
+
+  if (!observed || observed !== time.dimensions || nonLimitOverlap && !joinsCadence && !(nonLimitOverlap === ScalarModifierDimension.Day && joinsDays) && !(nonLimitOverlap === ScalarModifierDimension.Time && (joinsTime || joinsEvents || joinsClocks || immediateModifier))) return;
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||
@@ -23630,7 +23635,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     boundStatedCount: time.statedCount?.range ?? owner.read.boundStatedCount,
     boundDosePeriodMaxRange: unionTextRanges(owner.read.boundDosePeriodMaxRange, time.dosePeriodMaxRange),
     boundDoseAdminMaxRange: unionTextRanges(owner.read.boundDoseAdminMaxRange, time.doseAdminMaxRange),
-    clockRange: clock ?? owner.read.clockRange,
+    clockRange: joinsClocks ? { start: previousClock.start, end: clock.end } : clock ?? previousClock,
     eventChoiceRange: joinsEvents && marker?.coordination === "disjunction"
       ? { start: priorEvent.start, end: event.end } : eventChoice ?? owner.read.eventChoiceRange,
     immediateEventOwner: event ? !priorEvent && time.position?.time === EventTiming.Immediate ? true : undefined

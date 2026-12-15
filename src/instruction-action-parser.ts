@@ -4296,13 +4296,17 @@ function authoredClockArgument(parts: Lexeme[], at: number, end: number, input: 
 
 /** A measured administration can select an unresolved interval without
  * interpreting its connector as a destination or its last hour as a point. */
-function pendingClockAmount(
+function measuredClockAmount(
   parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions
 ): ReturnType<typeof boundedClockDoseNominal> {
   if (start + 4 >= limit) return;
   const context = { tokens: parts, options, limit };
   const measure = medicationAmountAt(context, start);
-  if (!measure?.unit || measure.range || incompleteClockRangeAt(context, measure.end) !== limit) return;
+  if (!measure?.unit || measure.range) return;
+  // Positive and signed measured Actions share the declared clock interval.
+  // Its internal connector is not the next argument's governor.
+  const window = framedClockRangeAt(parts, measure.end, limit) ?? clockRangeAt(parts, measure.end, limit);
+  if (window ? window.end !== limit : incompleteClockRangeAt(context, measure.end) !== limit) return;
   if (options?.instructionConceptMap &&
       (resolveMedicationInstructionConcept(sourceFor(parts, start, limit, input), options) ||
        resolveMedicationInstructionConcept(sourceFor(parts, measure.end, limit, input), options))) return;
@@ -6589,7 +6593,7 @@ function buildActionFrame(
       definition.argumentParser === "amount-duration")
       ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options, "bare")
     : definition.semanticClass === "administration" && (!definition.argumentParser || definition.argumentParser === "default")
-      ? pendingClockAmount(parts, argumentStart, argumentLimit, input, offset, options)
+      ? measuredClockAmount(parts, argumentStart, argumentLimit, input, offset, options)
       : undefined;
   let relationStart = definition.semanticClass === "repeat"
     ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object)
