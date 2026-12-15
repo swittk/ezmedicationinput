@@ -13323,9 +13323,16 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeScalarUnificationSource<TProducing> | undefined {
-  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput,
-    () => selectUnification(leftInput, rightInput, context, requiredHead),
-    "unify", context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
+  const operation = producing.kind !== "scope-predicate" && producing.directiveCoordination === "coordinated"
+    ? "coordinate-actions" : "unify";
+  const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
+    const selection = selectUnification(leftInput, rightInput, context, requiredHead);
+    if (!selection || operation !== "coordinate-actions" ||
+        selection.selectedConstruction.construction.operation !== "coordinate-actions") return selection;
+    const { prepared } = selection;
+    return { ...selection, deduceSpecial: () => actionCoordinationSynsem(
+      selection.left, selection.right, prepared.selectedLeft, prepared.selectedRight, context) };
+  }, operation, context, acceptMother, completeSourceLimit, temporal, requiredHead, projectClosedProgram);
   if (!selected) return;
   const { selectedConstruction: construction, prepared, finalized, score, recordSchedule } = selected;
   const semantic = finalized.relationView ? finalized.relationView.materialize(finalized.synsem) : finalized.synsem;
@@ -14608,7 +14615,7 @@ export function unificationDaughterPorts(context: HpsgUnificationContext, routes
 function selectedCombinedMeaning(
   left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
   leftInput: HpsgFinalizationInput, rightInput: HpsgFinalizationInput,
-  select: () => UnificationSelection | undefined, requiredOperation: "unify" | "scope" | undefined,
+  select: () => UnificationSelection | undefined, requiredOperation: "unify" | "scope" | "coordinate-actions" | undefined,
   context: HpsgUnificationContext, acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
   requiredHead?: "administration" | "preparation-use",

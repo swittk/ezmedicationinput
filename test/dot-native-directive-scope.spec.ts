@@ -47,3 +47,25 @@ it.each(["Hold if dizzy.", "If dizzy, hold."])(
     ]);
   }
 );
+
+it.each([
+  ["Take 1 tablet daily. If you feel dizzy, sit down and skip this dose.",
+    ["sit-down", "withhold-administration"], true],
+  ["Take 1 tablet daily. Skip this dose and sit down if you feel dizzy.",
+    ["withhold-administration", "sit-down"], true],
+  ["If you feel dizzy, skip this dose and sit down.",
+    ["withhold-administration", "sit-down"], false]
+] as const)("retains both source actions under the same condition: %s", (source, lemmas, measured) => {
+  const result = parseSig(source, { locale: "en" });
+  expect(result.meta.leftoverText).toBeUndefined();
+  const members = result.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+  expect(members).toHaveLength(1);
+  const member = members[0];
+  expect(member.amounts?.length ?? 0).toBe(measured ? 1 : 0);
+  expect(member.predicate).toMatchObject({
+    kind: "not", condition: { kind: "state", name: "you feel dizzy" }
+  });
+  const graph = member.syntax!.instructionGraph!;
+  expect(graph.actions.map(action => action.predicate.lemma)).toEqual(lemmas);
+  expect(graph.relations?.filter(link => link.kind === "if").map(link => link.toActionIndex)).toEqual([0, 1]);
+});

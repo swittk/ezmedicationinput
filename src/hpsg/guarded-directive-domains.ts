@@ -1243,6 +1243,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
   readonly relativeTime?: true;
+  readonly directiveCoordination?: "ancillary" | "marked-ancillary" | "marked-target" | "coordinated";
   readonly kind: "scalar-unification";
   readonly type: HpsgSign["type"];
   readonly traits: number;
@@ -1251,7 +1252,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly prn: boolean;
   readonly cycle: boolean;
   readonly clause: HpsgSynsem["cont"]["clauseKind"];
-  readonly members: 0 | 1 | 2;
+  readonly members: number;
   /** The retained actual Action, if present, is neither Warning nor Caution. */
   readonly scopeOwner: boolean;
   /** The selected Dose retains an actual preparation owner distinct from its recipient. */
@@ -1266,7 +1267,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
 
 function scalarConstraint(
   type: HpsgSign["type"], traits: number, route: boolean, schedule: boolean, prn: boolean, cycle: boolean,
-  clause: HpsgSynsem["cont"]["clauseKind"], members: 0 | 1 | 2, owned: number,
+  clause: HpsgSynsem["cont"]["clauseKind"], members: number, owned: number,
   scopeOwner: boolean, sourceWidth: number, preparationBinding: boolean,
   pendingStart?: number, pendingEnd?: number, directiveScope?: DirectiveScope, signedNegative?: true
 ): ScalarUnificationConstraint {
@@ -1591,6 +1592,75 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
     cont.clauseKind, 1, owned, true, sign.tokens.length, false, undefined, pendingEnd, "target", action.polarity === AdvicePolarity.Negate ? true : undefined);
 }
 
+/** A closed ancillary command has an original Action and Directive,
+ * but no Dose, Method, Event, or independent clinical receiver. It can
+ * supply a conjunct of a selected signed target without becoming a dose. */
+function ancillaryDirectiveOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
+  if (sign.type !== "instruction-sign" || !frame || !directive ||
+      frame.force !== AdviceForce.Instruction || frame.polarity || frame.modality ||
+      valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      directive.frame !== frame || !onlyProcedureFields(head, []) ||
+      !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
+      !onlyProcedureFields(cont, ["clauseKind"]) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined || !selectedDirectiveClosure(sign).closed ||
+      frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      hasDirectiveGovernor(valence.instructionActions)) return;
+  return withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
+}
+
+function withDirectiveCoordination(value: ScalarUnificationConstraint,
+  role: NonNullable<ScalarUnificationConstraint["directiveCoordination"]>): ScalarUnificationConstraint {
+  const key = value.key + "|" + role;
+  return { ...value, key, countFreeKey: key, directiveCoordination: role };
+}
+
+function signedConjunct(value: Pick<ScalarUnificationConstraint, "directiveScope" | "pendingEnd">): boolean {
+  return value.directiveScope === "target" && value.pendingEnd === undefined;
+}
+
+function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentActionInput): ScalarUnificationConstraint | undefined {
+  const markerFirst = a.kind === "conjunction-marker", markerLast = b.kind === "conjunction-marker";
+  const first = a.kind === "scalar-unification" ? a : undefined;
+  const second = b.kind === "scalar-unification" ? b : undefined;
+  if (markerFirst || markerLast) {
+    const source = markerFirst ? second : first;
+    if (!source || source.directiveCoordination && source.directiveCoordination !== "ancillary" &&
+        source.directiveCoordination !== "coordinated" ||
+        !signedConjunct(source) && source.directiveCoordination !== "ancillary") return;
+    const marker = markerFirst ? a : b;
+    if (marker.kind !== "conjunction-marker") return;
+    const connector = SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS.marker;
+    const schema = selectSchema(markerFirst ? connector : source.traits, markerFirst ? source.traits : connector);
+    if (schema?.construction.kind !== "head-marker" ||
+        schema.construction.headSide !== (markerFirst ? "right" : "left")) return;
+    const result = scalarConstraint(schema.motherType, source.traits | SIGN_TRAIT_BITS.marked, source.route,
+      source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
+      source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
+      source.directiveScope, source.signedNegative);
+    return withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary");
+  }
+  if (!first || !second) return;
+  const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
+  const rightMarked = second.directiveCoordination === "marked-target" || second.directiveCoordination === "marked-ancillary";
+  if (leftMarked === rightMarked) return;
+  const marked = leftMarked ? first : second, plain = leftMarked ? second : first;
+  const target = marked.directiveCoordination === "marked-target" ? marked : plain;
+  if (marked.directiveCoordination === "marked-target" ? plain.directiveCoordination !== "ancillary" : !signedConjunct(plain)) return;
+  const traits = (value: ScalarUnificationConstraint) => value.traits |
+    (value === marked ? SIGN_TRAIT_BITS["marked-action"] : 0);
+  const schema = selectSchema(traits(first), traits(second), undefined, undefined, false);
+  if (schema?.construction.operation !== "coordinate-actions") return;
+  return withDirectiveCoordination(scalarConstraint(schema.motherType,
+    (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
+    target.route, target.schedule, false, false, target.clause, first.members + second.members,
+    first.owned + second.owned, true, first.sourceWidth + second.sourceWidth, false,
+    undefined, undefined, "target", target.signedNegative), "coordinated");
+}
+
 /** The original ordered schema supplies the construction part of I.
  * Source endpoints discharge only a real outstanding lexical extent.
  * Original value/ownership/current equations still own their coupled facts. */
@@ -1699,7 +1769,7 @@ export function guardedScalarConstraint(sign: HpsgSign): GuardedScalarConstraint
 }
 
 export function scalarScopeConstraint(sign: HpsgSign): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign) ?? scalarUnificationConstraint(sign);
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign) ?? scalarUnificationConstraint(sign) ?? ancillaryDirectiveOperand(sign);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
@@ -1711,10 +1781,10 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   const scopePredicate = value.kind === "scope-predicate";
   return {
     scopePredicate,
-    scopeTarget: value.kind !== "scope-predicate" && (value.directiveScope === "target" && value.pendingEnd === undefined || value.scopeOwner && !value.preparationBinding &&
+    scopeTarget: value.kind !== "scope-predicate" && (signedConjunct(value) && value.directiveCoordination !== "marked-target" || value.scopeOwner && !value.preparationBinding &&
       !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
       !(value.traits & SIGN_TRAIT_BITS.condition)),
-    scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime
+    scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime && !value.directiveCoordination
   };
 }
 
@@ -1849,6 +1919,8 @@ function predicateBoundaryConstraint(sign: HpsgSign): PredicateBoundaryConstrain
 
 const PredicateBoundaryRole = 4096;
 const SignedTimeScopeRole = 8192;
+const DirectiveMarkerFromLeft = 16384, DirectiveMarkerFromRight = 32768;
+const DirectiveConjunctLeft = 65536, DirectiveConjunctRight = 131072;
 
 type IndependentActionInput = PredicateBoundaryConstraint | IndependentActionConstraint | MarkedIndependentActionConstraint | ImplicitThenConstraint |
   PreparedUnificationInput | ScalarScopeConstraint | ProcedureActionInput | ProcedureEventConstraint |
@@ -2335,11 +2407,17 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // Only an open signed Time endpoint can consume a relative Event.
         // Bare guarded and measured operands never enter that join.
         const pendingTime = state.directiveScope === "target" && state.pendingEnd !== undefined;
-        return { left: scalar | (pendingTime ? SignedTimeScopeRole : 0),
-          right: scalar | (!state.members && (state.relativeTime || state.schedule &&
+        const marked = state.directiveCoordination === "marked-ancillary" || state.directiveCoordination === "marked-target";
+        const plain = !marked && (state.kind === "scalar-unification" && signedConjunct(state) ||
+          state.directiveCoordination === "ancillary");
+        return { left: scalar | (pendingTime ? SignedTimeScopeRole : 0) |
+            (plain ? DirectiveMarkerFromLeft | DirectiveConjunctLeft : marked ? DirectiveConjunctRight : 0),
+          right: scalar | (plain ? DirectiveMarkerFromRight | DirectiveConjunctRight : marked ? DirectiveConjunctLeft : 0) |
+            (!state.members && (state.relativeTime || state.schedule &&
             state.traits & SIGN_TRAIT_BITS["event-adjunct"]) ? SignedTimeScopeRole : 0) };
       }
-      if (state.kind === "conjunction-marker") return { left: scalar, right: 4 | scalar };
+      if (state.kind === "conjunction-marker")
+        return { left: scalar | DirectiveMarkerFromRight, right: 4 | scalar | DirectiveMarkerFromLeft };
       if (state.kind === "prepared-transfer") return {
         left: (state.stage === "preparation" ? 4 : state.stage === "marked" ? 8 : 0) | scalar,
         right: (state.stage === "recipient" ? 8 : 0) | scalar
@@ -2416,6 +2494,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const key = ["marked-scope-predicate", mark.motherType, traits, sourceWidth, owned].join("|");
         return { ...a, type: mark.motherType, traits, marked: true, sourceWidth, owned, key, countFreeKey: key };
       }
+      const coordination = composeDirectiveCoordination(a, b);
+      if (coordination) return coordination;
       const leftScalar = scalarInput(a), rightScalar = scalarInput(b);
       if (leftScalar && rightScalar)
         return composeScalarScopeConstraint(leftScalar, rightScalar,

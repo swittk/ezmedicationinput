@@ -18564,8 +18564,14 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
   if (terminalInstruction(sign)) return true;
   const { head, valence, cont } = sign.synsem;
   if (!head.dose && cont.scopeClosed && cont.clinicalAdjunct?.withholding &&
-      valence.instructionConditionAntecedents?.length === 1 && valence.instructionActions?.length === 1 &&
-      closed(sign) && selectedDirectiveClosure(sign).closed) return true;
+      valence.instructionConditionAntecedents?.length === 1 && valence.instructionActions?.length &&
+      closed(sign) && selectedDirectiveClosure(sign).closed) {
+    const actions = valence.instructionActions, scope = valence.instructionConditionAntecedents[0];
+    if (actions.length === 1) return true;
+    const selected = selectedActionOccurrences(actions);
+    if (scope.frames.length === actions.length &&
+        scope.frames.every((frame, index) => selected.current(frame) === actions[index])) return true;
+  }
   if (sign.type === "procedure-sequence-phrase" && sign.construction?.kind === "procedure-sequence" &&
       !head.method && !head.dose && !head.schedule && !valence.site &&
       valence.instructionActions?.length && closed(sign) && selectedDirectiveClosure(sign).closed)
@@ -21712,6 +21718,17 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
 
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined): UtteranceConstraint | null {
+  if (source.directiveCoordination) {
+    // The original unscoped coordinator and closed Action are adjunct
+    // operands, not measured, independent or terminal members. The actual
+    // marker remains only in their native source until coordination C.
+    return { key: "foreign-action-adjunct:" + source.key, members: 1, rankMode: 12,
+      actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
+  }
   if (source.directiveScope && source.pendingEnd === undefined) {
     // An open predicate must close against its actual directive first.
     // Its already-complete negative target is a terminal adjunct, never a dose.
@@ -21863,17 +21880,35 @@ interface MarkedDirectiveObservation extends HpsgActiveConstraint {
 
 function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation | undefined {
   const { head, valence, cont } = sign.synsem, selected = cont.clinicalAdjunct;
-  if (sign.type !== "utterance-adjunct-phrase" || !cont.scopeClosed ||
+  if (sign.type !== "utterance-adjunct-phrase" ||
       sign.construction?.kind !== "head-marker" || sign.construction.leftType !== "connector-sign" ||
-      head.dose || head.method || valence.instructionActions?.length !== 1 ||
-      valence.instructionConditionAntecedents?.length !== 1 ||
-      !valence.instructionConditionAntecedents[0].clinicalCondition ||
+      head.dose || head.method || !valence.instructionActions?.length ||
       !selectedDirectiveClosure(sign).closed) return;
-  const action = valence.instructionActions[0];
+  const actions = valence.instructionActions, action = actions[0];
+  if (!cont.scopeClosed) {
+    const withholding = valence.instructionWithholding;
+    if (actions.length !== 1 || withholding?.length !== 1 || withholding[0].requiresNegation ||
+        selectedActionOrigin(withholding[0].frame) !== selectedActionOrigin(action) ||
+        action.span.start !== sign.tokens[1]?.sourceStart ||
+        action.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+        valence.instructionCondition || valence.instructionConditionAntecedents?.length) return;
+    return markedDirectiveBound(2 * sign.tokens.length + 4);
+  }
+  if (valence.instructionConditionAntecedents?.length !== 1 ||
+      !valence.instructionConditionAntecedents[0].clinicalCondition) return;
+  if (actions.length !== 1) {
+    const guard = valence.instructionConditionAntecedents[0];
+    const owners = selectedActionOccurrences(actions);
+    if (!selected?.withholding || guard.frames.length !== actions.length ||
+        guard.frames.some((frame, index) => owners.current(frame) !== actions[index])) return;
+  }
   if (!selected?.withholding && (!selected?.programBoundary?.implicit ||
       action.polarity !== AdvicePolarity.Negate || !action.args.some(arg => arg.role === AdviceArgumentRole.Time &&
         (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return;
-  const featureBound = 2 * sign.tokens.length + 4;
+  return markedDirectiveBound(2 * sign.tokens.length + 4);
+}
+
+function markedDirectiveBound(featureBound: number): MarkedDirectiveObservation {
   return { stage: "marked-directive-observation",
     key: "utterance-marked-directive-observation:" + featureBound, featureBound };
 }
@@ -22469,12 +22504,23 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (left.stage === "scalar-source" && left.receiving?.kind === "scalar-administration" &&
       left.receiving.bound && right.stage === "marked-directive-observation" && !state.pending)
     return receivedDirective(state, left.source, right);
+  if (left.stage === "terminal-directive-observation" && right.stage === "scalar-source" &&
+      right.source.directiveCoordination === "marked-ancillary" && !state.pending)
+    // The original extension preserves the existing member and adds a
+    // disjoint, source-confirmed Action. Only the feature bound is reused.
+    return terminalDirectiveBound(left.featureBound + right.source.features + 4);
+  if (left.stage === "scalar-source" && right.stage === "scalar-source" && !state.pending &&
+      left.source.directiveCoordination === "marked-ancillary" && right.source.directiveScope === "target")
+    return terminalDirectiveBound(left.source.features + right.source.features + 4);
   const complete = (input: P) => input.stage === "terminal-directive-observation" ||
     input.stage === "scalar-source" && input.source.directiveScope && input.source.pendingEnd === undefined;
   if ((left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
       complete(right) && state.pending?.sourceRange.end === context.tokens[split - 1].sourceEnd) return right;
   if (state.pending) return;
   if (right.stage === "implicit-delimiter" && end === context.limit && complete(left)) return left;
+  if (left.stage === "terminal-directive-observation" && right.stage === "scope-predicate" &&
+      !right.source.marked)
+    return terminalDirectiveBound(left.featureBound + 2 * right.source.sourceWidth);
   if (left.stage !== "scope-predicate" || !left.source.marked) return;
   if (right.stage === "terminal-directive-observation")
     return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth);
