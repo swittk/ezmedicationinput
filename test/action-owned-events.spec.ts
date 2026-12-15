@@ -2,28 +2,36 @@ import { expect, it } from "vitest";
 import { importCanonicalCourse, parseSig } from "../src";
 
 for (const [locale, source, relation] of [
-  ["en", "Take Averin before breakfast; take Belora after dinner", "then"],
-  ["th", "กิน Averin ก่อนอาหารเช้า; กิน Belora หลังอาหารเย็น", "then"],
+  ["en", "Take Averin before breakfast; take Belora after dinner", "independent"],
+  ["th", "กิน Averin ก่อนอาหารเช้า; กิน Belora หลังอาหารเย็น", "independent"],
   ["en", "Take Averin before breakfast or take Belora after dinner", "disjunction"],
   ["en", "Take Averin before breakfast and take Belora after dinner", "conjunction"],
   ["en", "Take Averin before breakfast then take Belora after dinner", "then"]
 ] as const) {
   it("keeps each object with its own selected event in " + source, () => {
     const parsed = parseSig(source, { locale });
+    expect(parsed.meta.leftoverText ?? "").toBe("");
     const course = parsed.meta.canonical.course;
     if (!course) throw new Error("Expected a course with both selected actions");
-    for (const input of [course, parsed.fhir, parsed.fhirNext]) {
-      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
-      expect(graph?.actions).toMatchObject([
+    for (const wire of [course, parsed.fhir, parsed.fhirNext]) {
+      const restored = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+      const administrations = restored.stages.flatMap(stage => stage.administrations);
+      const actions = administrations.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+      expect(administrations.every(row => !row.amounts?.length)).toBe(true);
+      expect(actions).toMatchObject([
         { args: [{ role: "object", normalized: "averin" }, { role: "time", relation: "before", normalized: "CM" }] },
         { args: [{ role: "object", normalized: "belora" }, { role: "time", relation: "after", normalized: "CV" }] }
       ]);
-      if (relation === "then") {
-        expect(graph?.relations).toMatchObject([{ kind: "then", fromActionIndex: 0, toActionIndex: 1 }]);
+      if (relation === "disjunction") {
+        const first = administrations[0].choice, second = administrations[1].choice;
+        expect(first?.groupId).toBeTruthy();
+        expect(second?.groupId).toBe(first?.groupId);
+        expect(second?.branchId).not.toBe(first?.branchId);
+        expect(first?.selectionBehavior ?? "exactly-one").toBe("exactly-one");
+        expect(second?.selectionBehavior ?? "exactly-one").toBe("exactly-one");
       } else {
-        expect(graph?.connectorSpans).toMatchObject([{
-          coordination: relation, actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
-        }]);
+        expect(administrations.every(row => !row.choice)).toBe(true);
+        expect(restored.stages).toHaveLength(relation === "then" ? 2 : 1);
       }
     }
   });

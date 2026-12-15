@@ -1535,7 +1535,8 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
 /** A literal native Object has been consumed by its own Method. It is
  * neither a measured Amount nor an open medication reference. Its
  * wording and identity stay on the original source. */
-export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseContext): TextRange | undefined {
+export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseContext,
+  allowOpenTime = false): TextRange | undefined {
   const protectedEnd = context?.clinicalCache.lexicalPredicateEnd?.[sign.span.start];
   if (protectedEnd && sign.span.end <= protectedEnd) return;
   const { head, valence } = sign.synsem, method = head.method;
@@ -1547,14 +1548,22 @@ export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseCo
       object?.role !== AdviceArgumentRole.Object || !object.span || object.relation ||
       object.medicationReferenceI18n || object.quantity || object.span.end > end ||
       action.span.start !== sign.tokens[0].sourceStart || !selectedActionOwnsMethod(action, method)) return;
-  // This lexical observation closes only the selected Object. A
-  // separate Time, condition or other argument has its own typed
-  // transfer; treating it as part of the Object can shadow that proof.
-  if (action.args.length !== 1 || action.span.end !== object.span.end) return;
+  // The literal Object is already closed on the Method even when an
+  // independently located Time still owes its actual daughter to that
+  // Method. Do not treat the whole frame as the consumed Object.
+  if (action.args.length === 1 && action.span.end !== object.span.end) return;
+  let time: TextRange | undefined;
+  for (let i = 1; i < action.args.length; i++) {
+    const argument = action.args[i], range = argument.span;
+    if (time || argument.role !== AdviceArgumentRole.Time || !range ||
+        range.start < object.span.end || range.end !== action.span.end ||
+        range.start >= range.end || !argument.normalized) return;
+    time = range;
+  }
   const amountEnd = context?.clinicalCache.lexicalAmountEnd?.get(object.span.start);
   if (amountEnd !== undefined && amountEnd <= object.span.end) return;
   const closure = selectedDirectiveClosure(sign);
-  if (closure.heads.length !== 1 || !closure.closed) return;
+  if (closure.heads.length !== 1 || !closure.closed && (!allowOpenTime || !time || time.start < end)) return;
   return object.span;
 }
 
@@ -1620,7 +1629,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const activity = scalarActivityTime(sign.synsem);
   const unownedActivity = activity && !activity.owner && !activity.administration &&
     !head.method && !head.dose && !valence.instructionActions?.length;
-  const localObject = closedLiteralActionObject(sign, context);
+  const localObject = closedLiteralActionObject(sign, context, true);
   const routeRange = head.route?.sourceRange, methodRange = head.method?.sourceRange;
   const objectRoute = !!(localObject && routeRange && methodRange && routeRange.start >= methodRange.start &&
     routeRange.end <= methodRange.end);
