@@ -5277,7 +5277,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           broadened = true;
           nextDomain = sections;
           nextPaths = staged;
-        } else if (sections?.completeProduct && !external && !releasedProduct) {
+        } else if (sections?.completeProduct && !releasedProduct) {
+          // The product owns only its local operands. At this exhausted
+          // chart cut, an outstanding exterior request disproves its
+          // ability to finish the root. Settle that single decision
+          // without invoking the product across the exterior boundary.
+          // Every request still belongs to the ordinary native agenda.
           releasedProduct = true;
           nextDomain = sections;
           nextPaths = staged;
