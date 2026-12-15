@@ -21662,7 +21662,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
         !valence.site.range || !valence.site.actionOwner ||
         selectedActionOrigin(valence.site.actionOwner) !== selectedActionOrigin(action)) ||
       valence.prn || cont.coordinationMarker ||
-      !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "sourceRanges", "attachmentClass"])) return;
+      !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass"])) return;
   const dimensions = scalarModifierDimensions(sign);
   let requiredSite: TextRange | undefined, requiredTime: TextRange | undefined;
   if (!closure.closed) {
@@ -22177,7 +22177,12 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         const times = modifier?.timeFrontier;
         const time = modifier?.immediateRange ?? times?.clock ?? times?.event ?? times?.authoredTime ??
           modifier?.selectedCadenceRange;
-        if (!time || time.start !== openTime.start || time.end !== openTime.end) return;
+        if (!time || time.start !== openTime.start || time.end !== openTime.end) {
+          // A registered temporal relation owns the complete Event, and
+          // that Event can in turn contain its selected lexical nominal.
+          const event = modifier?.eventFragment && times?.event;
+          if (!event || event.start > openTime.start || event.end !== openTime.end) return;
+        }
       }
       const event = recipient?.eventRange ?? modifier?.timeFrontier?.event, previous = prior.ownedEventRange;
       const outwardLink = left?.kind === "marked-bound-modifier" ? left.marker : undefined;

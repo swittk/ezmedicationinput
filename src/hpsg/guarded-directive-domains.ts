@@ -1685,7 +1685,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
             !hold.target.when?.length && !hold.target.timeOfDay?.length &&
             !(pendingWeekdays && hold.target.dose) &&
             !(hold.target.clockWindow && hold.target.dose)) return;
-      } else if (pending.role !== AdviceArgumentRole.Site) return;
+      } else if (pending.role !== AdviceArgumentRole.Site &&
+          (guarded || pending.role !== AdviceArgumentRole.Time || hold.target.dose || !hold.target.when?.length ||
+           pending.relation !== AdviceRelation.Before && pending.relation !== AdviceRelation.After)) return;
     }
   }
   if (binding && !action && sign.type === "dose-sign" && !binding.preparation && !binding.administration &&
