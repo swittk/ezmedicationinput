@@ -2478,11 +2478,14 @@ export function composeScopePredicateConstraint(
   traits |= SIGN_TRAIT_BITS.adjunct;
   if (target.members) traits |= SIGN_TRAIT_BITS.procedure;
   if (predicate.executable && !directive) traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
-  const original = scalarConstraint(selected.motherType, traits,
+  let original = scalarConstraint(selected.motherType, traits,
     target.route, target.schedule, target.prn || !directive && !advice && !procedure && !predicate.executable, target.cycle, target.clause, target.members,
     left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding,
     undefined, undefined, directive ? leftPredicate ? "fronted" : "postposed" : undefined,
     target.signedNegative);
+  // Guard attachment preserves the target's selected schedule. The
+  // resulting current interface must retain the same position role.
+  if (target.positionedTime) original = positionedCalendarSource(original);
   if (directive && !leftPredicate && target.measuredProhibition) {
     const key = original.key + "|measured-prohibition:" + target.measuredProhibition;
     return guardedScalarDescriptor(retainRegisteredFollowUp(
