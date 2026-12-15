@@ -22152,8 +22152,18 @@ function markedDirectiveObservation(sign: HpsgSign): MarkedDirectiveObservation 
   if (actions.length !== 1) {
     const guard = valence.instructionConditionAntecedents[0];
     const owners = selectedActionOccurrences(actions);
-    if (!selected?.withholding || guard.frames.length !== actions.length ||
-        guard.frames.some((frame, index) => owners.current(frame) !== actions[index])) return;
+    if (!selected?.withholding || guard.frames.length !== actions.length) return;
+    for (let i = 0; i < actions.length; i++) {
+      const frame = guard.frames[i], action = actions[i];
+      if (owners.current(frame) === action) continue;
+      // Closed scope can normalize its withholding argument after the
+      // guard observes the same occurrence. The original source, position,
+      // and selected facts must survive; aliases never choose a sibling.
+      const origin = selectedActionOrigin(frame);
+      if (owners.origins.get(origin)?.length !== 1 || selectedActionOrigin(action) !== origin ||
+          frame.span.start !== action.span.start || frame.span.end !== action.span.end ||
+          !preservesAdviceFrameFacts(frame, action)) return;
+    }
   }
   if (!selected?.withholding && (!selected?.programBoundary?.implicit ||
       action.polarity !== AdvicePolarity.Negate || !action.args.some(arg => arg.role === AdviceArgumentRole.Time &&
@@ -22757,7 +22767,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
   if (closed && right.stage === "scalar-members" && scalarMemberSeries(right) &&
       (left.stage === "scope-predicate" && left.source.executable && left.source.marked ||
         scalarLocalTime(left))) return "retain-right";
-  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
+  if (closed && (left.stage === "scalar-members" && left.hasAmountSource ||
+                 left.stage === "closed-directive-pair" && left.hasAmountSource && state.members === 2) &&
       right.stage === "scalar-source" && right.source.followUp && !(right.source.traits & SIGN_TRAIT_BITS.dose) &&
       (right.source.kind === "guarded-scalar" || right.source.directiveCoordination === "marked-ancillary" ||
         right.source.directiveCoordination === "ancillary"))
@@ -22946,7 +22957,7 @@ function guardEndpointAsAmount(context: HpsgClauseContext,
   left: UtteranceCurrent | UtteranceCurrentConstraint,
   right: UtteranceCurrent | UtteranceCurrentConstraint, start: number, split: number): boolean {
   if (left.stage !== "scalar-source") return false;
-  const receivesScope = right.stage === "terminal-directive-observation" && !!right.leadingGuard ||
+  const receivesScope = right.stage === "terminal-directive-observation" && (!!right.leadingGuard || !!right.signedTarget) ||
     right.stage === "marked-directive-observation" && !!right.signedTarget ||
     right.stage === "scalar-source" && right.source.directiveScope === "target" &&
       right.source.signedNegative && !(right.source.traits & SIGN_TRAIT_BITS.dose);
@@ -23040,6 +23051,18 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The preceding local Time only refines the original incidence.
     // The two closed prior owners are not projected as a Dose donor.
     return right;
+  if (state.members === 1 && left.stage === "conjunction-marker" &&
+      right.stage === "scalar-source" && right.source.directiveScope === "target" &&
+      right.source.signedNegative && right.source.pendingEnd === undefined &&
+      !(right.source.traits & SIGN_TRAIT_BITS.dose) && retainsPendingTimeMarker(active, left.receiving?.marker))
+    return retainSignedMember(terminalDirectiveBound(right.source.features, undefined, undefined, undefined,
+      undefined, true), right.source.features, undefined, left.receiving?.marker);
+  if (state.members === 1 && left.stage === "terminal-directive-observation" && left.signedTarget &&
+      right.stage === "scalar-source" && right.source.followUp &&
+      (right.source.directiveCoordination === "marked-ancillary" || right.source.directiveCoordination === "ancillary") &&
+      (!state.pending || retainsPendingTimeMarker(active, left.signedMemberMarker)))
+    return retainSignedMember(left, left.featureBound + right.source.features + 4,
+      left.precedingTime, left.signedMemberMarker);
   if (right.stage === "terminal-directive-observation" && right.signedTarget && state.members === 1) {
     if (left.stage === "conjunction-marker" && retainsPendingTimeMarker(active, left.receiving?.marker))
       return retainSignedMember(right, right.featureBound, right.precedingTime, left.receiving?.marker);
@@ -23152,8 +23175,19 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // disjoint, source-confirmed Action. Only the feature bound is reused.
     return terminalDirectiveBound(left.featureBound + right.source.features + 4);
   if (left.stage === "scalar-source" && right.stage === "scalar-source" && !state.pending &&
-      left.source.directiveCoordination === "marked-ancillary" && right.source.directiveScope === "target")
-    return terminalDirectiveBound(left.source.features + right.source.features + 4);
+      right.source.directiveScope === "target") {
+    if (left.source.directiveCoordination === "marked-ancillary")
+      return terminalDirectiveBound(left.source.features + right.source.features + 4, undefined, undefined, undefined,
+        undefined, left.source.followUp && right.source.signedNegative && !(right.source.traits & SIGN_TRAIT_BITS.dose)
+          ? true : undefined);
+    if (left.source.kind === "guarded-scalar" && left.source.followUp &&
+        !((left.source.traits | right.source.traits) & SIGN_TRAIT_BITS.dose) &&
+        right.source.signedNegative && right.source.pendingEnd === undefined)
+      // A guarded, registered advice daughter can precede the signed
+      // target. The original incidence retains scope and authored order.
+      return terminalDirectiveBound(left.source.features + right.source.features + 4, undefined, undefined, undefined,
+        undefined, true);
+  }
   const complete = (input: P) => input.stage === "terminal-directive-observation" ||
     input.stage === "procedure-program-observation" && !input.source.marker ||
     input.stage === "scalar-source" && (input.source.directiveScope && input.source.pendingEnd === undefined ||
@@ -23214,8 +23248,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // attached to their original incidence, not to a replacement reading.
     return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth, undefined, { predicate: left.source });
   if (left.stage !== "scope-predicate" || !left.source.marked) return;
-  if (right.stage === "terminal-directive-observation")
-    return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth);
+  if (right.stage === "terminal-directive-observation") {
+    const features = right.featureBound + 2 * left.source.sourceWidth;
+    if (left.source.executable && right.signedTarget)
+      return retainSignedMember(right, features, right.precedingTime);
+    return terminalDirectiveBound(features);
+  }
   if (right.stage === "scalar-source" && right.source.directiveScope === "target" &&
       right.source.pendingEnd === undefined && end === context.limit)
     return terminalDirectiveObservation(right.source, left.source);
