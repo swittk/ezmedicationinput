@@ -95,3 +95,22 @@ it("keeps qualified warm water on a twice-daily tablet with a registered qualifi
     registerInstructionActionLocaleAdapter(original);
   }
 });
+
+it.each([
+  ["Dissolve 1 tablet BID", undefined],
+  ["Dissolve 1 tablet in water twice daily", "water"],
+  ["Dissolve 1 tablet in warm water BID", "warm water"],
+] as const)("binds the authored cadence to the selected preparation: %s", (source, material) => {
+  const result = parseSig(source);
+  expect(result.meta.leftoverText ?? "").toBe("");
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0].quantity?.value).toBe(1);
+    expect(rows[0].schedule?.recurrence?.frequency).toBe(2);
+    const actions = rows[0].syntax?.instructionGraph?.actions;
+    expect(actions?.map(action => action.predicate.lemma)).toEqual(["dissolve"]);
+    expect(actions?.[0].args.find(argument => argument.role === AdviceArgumentRole.Substance)?.text)
+      .toBe(material);
+  }
+});
