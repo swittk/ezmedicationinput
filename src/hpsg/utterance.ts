@@ -15191,7 +15191,11 @@ function join(
             selectedActionOwnsMethod(action, recurring))) return undefined;
     }
     const combinedActs = pActs && nActs ? pActs.concat(nActs) : (pActs ?? nActs ?? []);
-    if (!(context.clinicalCache.explicitConjunction && preparationSource(prior.synsem) &&
+    const closedIndependentPair = !connective.condition && connective.kind === "independent" && connective.implicit &&
+      closedIndependentProcedure(memberSigns.get(prior) ?? left) &&
+      closedIndependentProcedure(memberSigns.get(next) ?? right);
+    // A closed procedural pair consumes no preparation Amount or recipient.
+    if (!closedIndependentPair && !(context.clinicalCache.explicitConjunction && preparationSource(prior.synsem) &&
         !prior.synsem.valence.site && localProcedureObject(next)) &&
         selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") {
       // The procedure test sees the left Amount before it acquires a
@@ -19335,6 +19339,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 
 interface NativeUtteranceConstraints {
   readonly postposedClosedProcedure?: true;
+  readonly closedLocalProcedure?: true;
   measuredProhibition?: boolean;
   localAlternateDirective?: true;
   conditionedCalendar?: true;
@@ -22510,7 +22515,7 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
-        adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: mode },
+        adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: mode, closedLocalProcedure: true },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode,
         right: UtteranceRole.AfterPhrase | accepts } };
   }
@@ -25977,7 +25982,10 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         connective.condition && bc?.localAlternateDirective ? true : undefined);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
-    if (rightComposed && right.pending && (leftAdministration || a && leadingProcedureOperand(a, right.pending, context))) {
+    const localProcedure = ac?.closedLocalProcedure && right.pending?.kind === "independent" &&
+      right.pending.implicit && !right.pending.condition;
+    if (rightComposed && right.pending &&
+        (leftAdministration || localProcedure || a && leadingProcedureOperand(a, right.pending, context))) {
       // The headless coordination must satisfy pairedWeekdayPositions.
       // There are no exclusions, offsets, Sites or other ellipsis licenses
       // in this family. A missing local Day or Time cannot be inherited.
