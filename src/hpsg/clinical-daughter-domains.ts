@@ -4623,7 +4623,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             // fold of each distinct attachment only when they also agree
             // on the complete restriction and its selected argument.
             const first = terminal[0].synsem.cont.clinicalAdjunct;
-            if (first?.conditionTarget?.site && terminal.every(modifier => {
+            // A single authored Clock can select one fixed recipient or stay
+            // explicitly unresolved. Require both folds to preserve the actual
+            // owners, links and choices before admitting the signed roots.
+            const clock = first?.conditionTarget?.timeOfDay?.length === 1 &&
+              !subsequent.length && !followingOperands && left && right &&
+              terminal.every((modifier, i) => ownsClockProjection(basis[2 * i], left, modifier) &&
+                ownsClockProjection(basis[2 * i + 1], right, modifier));
+            if ((first?.conditionTarget?.site || clock) && terminal.every(modifier => {
               const actual = modifier.synsem.cont.clinicalAdjunct;
               return actual && equalStructuredValues(actual.condition, first.condition) &&
                 equalStructuredValues(actual.conditionTarget, first.conditionTarget);
