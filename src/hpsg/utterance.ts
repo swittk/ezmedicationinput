@@ -22130,7 +22130,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
   readonly hasAmountSource?: true;
   readonly alternativeTail?: TextRange;
-  readonly signedAntecedent?: true;
+  readonly directiveAntecedent?: true;
   readonly trailingAlternative?: ConditionalLinkObservation;
   readonly outerPending?: HpsgUtterance["pending"];
   /** Other independently linked members stay in the original carrier. */
@@ -22154,6 +22154,8 @@ interface OpenDirectivePrefix {
 interface TerminalDirectiveObservation extends HpsgActiveConstraint {
   readonly stage: "terminal-directive-observation";
   readonly measuredGroup?: true;
+  readonly scopedTail?: true;
+  readonly outerPending?: HpsgUtterance["pending"];
   readonly featureBound: number;
   readonly directiveAlternative?: "local" | "bound";
   readonly leadingGuard?: ConditionalLinkObservation;
@@ -22909,7 +22911,8 @@ function scalarMemberTransport(state: UtteranceConstraint,
     // supply its own Amount or grow the selected medication series.
     return "retain";
   const directive = right.stage === "marked-directive-observation" &&
-      (!!right.selectedPosition || left.stage === "pending-scalars") ||
+      (!!right.selectedPosition || left.stage === "pending-scalars" ||
+        closed && left.stage === "scalar-members" && left.hasAmountSource) ||
     right.stage === "scalar-source" && !!right.source.directiveScope &&
     right.source.pendingEnd === undefined ||
     left.stage === "pending-scalars" &&
@@ -22918,6 +22921,17 @@ function scalarMemberTransport(state: UtteranceConstraint,
   // A delimiter with no semantic fields can follow a pending clinical
   // scope. It does not consume or replace the original signed coordinator.
   const empty = right.stage === "scalar-source" && right.receiving?.kind === "empty-marker";
+  if (left.stage === "pending-scalars" && left.hasAmountSource &&
+      retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Time &&
+      !right.receiving.route && !right.receiving.procedureSchedule) {
+    const later = right.receiving.coordinationMarker, time = right.receiving.timeFrontier?.event ??
+      right.receiving.timeFrontier?.clock, pending = state.pending;
+    if (pending && later?.coordination === "conjunction" && later.sourceRange && time &&
+        pending.sourceRange.end <= time.start && time.end <= later.sourceRange.start)
+      // The initial pending marker remains selected by the original incidence.
+      return "retain";
+  }
   if (left.stage === "pending-scalars" && left.hasAmountSource && left.marker.stage !== "conjunction-marker" &&
       retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && !right.receiving.coordinationMarker &&
@@ -23131,13 +23145,16 @@ function retainSignedMember(observation: TerminalDirectiveObservation, featureBo
     marker.sourceRange?.start + ":" + marker.sourceRange?.end : "";
   const timing = observation.precedingTiming, amount = observation.alternativeAmount;
   const trailing = observation.trailingAlternative, alternativeEnd = observation.alternativeEnd;
-  return { ...value, precedingTime, precedingTiming: timing,
+  const outerPending = observation.outerPending;
+  return { ...value, precedingTime, precedingTiming: timing, scopedTail: observation.scopedTail, outerPending,
     signedMemberMarker: marker, precedingAmount: observation.precedingAmount,
     alternativeAmount: amount, alternativeEnd, trailingAlternative: trailing,
     key: value.key + timeKey + markerKey + (observation.precedingAmount ? ":" + observation.precedingAmount.key : "") +
       (timing ? ":timing:" + timing.dimensions + ":" + timing.range.start + ":" + timing.range.end : "") +
       (amount ? ":amount:" + amount.start + ":" + amount.end + ":" + (alternativeEnd ?? "") : "") +
-      (trailing ? ":trailing:" + trailing.key : "") };
+      (trailing ? ":trailing:" + trailing.key : "") + (observation.scopedTail ? ":scoped-tail" : "") +
+      (outerPending ? ":outer:" + outerPending.kind + ":" + outerPending.sourceRange.start + ":" +
+        outerPending.sourceRange.end : "") };
 }
 
 /** Transport one original marked/terminal member. This records only
@@ -23156,6 +23173,19 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.pending && state.members === 1 && right.stage === "terminal-directive-observation" &&
+      !right.outerPending && (left.stage === "implicit-then-marker" || left.stage === "implicit-delimiter") &&
+      state.pending.kind === "independent" && equalStructuredValues(state.pending, left.pending))
+    return retainSignedMember({ ...right, outerPending: state.pending }, right.featureBound,
+      right.precedingTime, right.signedMemberMarker);
+  if (!state.pending && state.members === 2 && left.stage === "scalar-source" && scalarMemberSeries(left) &&
+      right.stage === "terminal-directive-observation" && right.outerPending?.kind === "independent" &&
+      right.outerPending.sourceRange.start >= context.tokens[split - 1].sourceEnd)
+    // A separately authored phase fills only the original leading link.
+    // The signed or measured source inside the right group stays put.
+    return { stage: "closed-directive-pair", hasAmountSource: true,
+      directiveAntecedent: right.signedTarget || right.scopedTail,
+      trailingAlternative: right.trailingAlternative, key: "closed-directive-pair:independent:" + right.key };
   if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       left.measuredGroup && right.stage === "marked-directive-observation")
     // The registered marked domain already selected the whole native
@@ -23172,7 +23202,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.precedingTime, left.signedMemberMarker);
     return { ...read, trailingAlternative: right, key: read.key + ":trailing:" + right.key };
   }
-  if (!state.pending && left.stage === "closed-directive-pair" && left.signedAntecedent &&
+  if (!state.pending && left.stage === "closed-directive-pair" && left.hasAmountSource &&
+      !left.outerPending && !left.trailingAlternative && state.members === (left.memberCount ?? 2) &&
+      right.stage === "scope-predicate" && right.source.clinical && right.source.executable) {
+    // The registered predicate refines the actual closed member, but
+    // cannot create another Amount or select an opposite branch.
+    return { ...left, directiveAntecedent: true, key: left.key + ":scoped" };
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && left.directiveAntecedent &&
       !left.trailingAlternative && right.stage === "conditional-link" &&
       state.members === (left.memberCount ?? 2)) {
     // The cue is a new pending relation on the original signed group;
@@ -23321,6 +23358,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return retainSignedMember(right, right.featureBound + 2 * (split - start +
         left.doseRange.end - left.doseRange.start), right.precedingTime);
   }
+  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
+      scalarMemberSeries(left) && right.stage === "terminal-directive-observation" &&
+      right.precedingAmount && !right.leadingGuard && !right.prefix &&
+      context.tokens[split - 1].sourceEnd <= right.precedingAmount.doseRange.start &&
+      (!right.signedMemberMarker?.sourceRange ||
+        context.tokens[split - 1].sourceEnd <= right.signedMemberMarker.sourceRange.start &&
+        right.signedMemberMarker.sourceRange.end <= right.precedingAmount.doseRange.start))
+    return { stage: "closed-directive-pair", hasAmountSource: true,
+      directiveAntecedent: right.signedTarget || right.scopedTail, trailingAlternative: right.trailingAlternative,
+      key: "closed-directive-pair:marked:" + right.key };
   if (!state.pending && left.stage === "scalar-source") {
     const signed = signedTargetReceipt(right);
     if (signed !== undefined) {
@@ -23334,7 +23381,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         return terminalDirectiveBound(left.source.features + signed, undefined, undefined, undefined, undefined, true);
       if (state.members === 2 && left.receiving?.kind === "scalar-administration" &&
           left.receiving.timed && left.receiving.doseRange)
-        return { stage: "closed-directive-pair", hasAmountSource: true, signedAntecedent: true,
+        return { stage: "closed-directive-pair", hasAmountSource: true, directiveAntecedent: true,
           key: "closed-directive-pair:signed-amount" };
     }
   }
@@ -23376,8 +23423,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   if (!state.pending && state.members > 2) {
     const precedingGroup = left.stage === "scalar-members" && left.hasAmountSource &&
       (left.hasIndependentLink || "multiple" in left && left.multiple && !left.trailingAlternative) ||
-      left.stage === "closed-directive-pair" && left.signedAntecedent && !left.trailingAlternative &&
-        state.members === (left.memberCount ?? 2) + 1;
+      left.stage === "closed-directive-pair" && left.hasAmountSource && !left.trailingAlternative &&
+        !left.outerPending && !left.alternativeTail && state.members === (left.memberCount ?? 2) + 1;
     if (precedingGroup && right.stage === "terminal-directive-observation" && right.leadingGuard &&
         right.alternativeAmount &&
         context.tokens[split - 1].sourceEnd <= right.leadingGuard.pending.sourceRange.start &&
@@ -23677,12 +23724,19 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // The native Time/Course refinement keeps the selected signed scope
     // and its still-open alternative link, when the original C does.
     return retainSignedMember(left, left.featureBound + right.source.features, left.precedingTime, left.signedMemberMarker);
+  if (state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
+      left.precedingAmount && right.stage === "scope-predicate" && right.source.executable &&
+      retainsPendingTimeMarker(active, left.signedMemberMarker))
+    // The real pending conjunction preserves its left frontier while
+    // the original recipient obtains the registered predicate.
+    return retainSignedMember(right.source.clinical && right.source.executable ? { ...left, scopedTail: true } : left,
+      left.featureBound + 2 * right.source.sourceWidth, left.precedingTime, left.signedMemberMarker);
   if (state.pending) return;
   if (left.stage === "terminal-directive-observation" && right.stage === "scope-predicate" &&
       (!right.source.marked || right.source.clinical && right.source.executable && !left.prefix &&
         !left.leadingGuard && !left.trailingAlternative))
-    return retainSignedMember(left, left.featureBound + 2 * right.source.sourceWidth,
-      left.precedingTime, left.signedMemberMarker);
+    return retainSignedMember(right.source.clinical && right.source.executable ? { ...left, scopedTail: true } : left,
+      left.featureBound + 2 * right.source.sourceWidth, left.precedingTime, left.signedMemberMarker);
   if (left.stage === "scope-predicate" && left.source.executable &&
       right.stage === "terminal-directive-observation" &&
       right.leadingGuard?.pending.condition?.alternative &&
@@ -23927,7 +23981,10 @@ export function utteranceCurrentQuery(
           if (left.stage === "conjunction-marker" && scalarMemberSeries(right) &&
               retainsPendingTimeMarker(active, left.receiving?.marker)) return pendingScalarsQuery(left, true);
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
-              scalarMemberSeries(right) && retainsScalarMemberMarker(active, left))
+              (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
+                right.read.bound && right.read.doseRange && !right.read.guarded &&
+                left.pending.sourceRange.end <= right.read.doseRange.start) &&
+              retainsScalarMemberMarker(active, left))
             return pendingScalarsQuery(left, true);
           const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
           if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right));
@@ -24059,7 +24116,10 @@ export function utteranceCurrentQuery(
               retainsPendingTimeMarker(active, left.receiving.marker))
             return { stage: "pending-scalars", marker: left, hasAmountSource: true };
           if ((left.stage === "sequence-marker" || left.stage === "implicit-then-marker") &&
-              scalarMemberSeries(right) && retainsScalarMemberMarker(active, left))
+              (scalarMemberSeries(right) || right.stage === "bound-amount-owner" &&
+                right.read.bound && right.read.doseRange && !right.read.guarded &&
+                left.pending.sourceRange.end <= right.read.doseRange.start) &&
+              retainsScalarMemberMarker(active, left))
             return { stage: "pending-scalars", marker: left, hasAmountSource: true };
           const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
           if (members === "join") return { stage: "scalar-members", hasAmountSource: true,
