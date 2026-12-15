@@ -2136,6 +2136,13 @@ function composeScalarConstraintFields(
   }
   if (left.localProcedureAnchor && !left.localProcedureActivity ||
       right.localProcedureAnchor && !right.localProcedureActivity) return;
+  // A preparation's selected Amount owns its local timing. A Route,
+  // another Amount or a linker must instead satisfy its original recipient
+  // or scope equation; none can be a modifier of this material occurrence.
+  const preparation = left.preparationBinding && left.members === 1 ? right :
+    right.preparationBinding && right.members === 1 ? left : undefined;
+  if (preparation && (!preparation.schedule || preparation.route || preparation.members ||
+      preparation.traits & (SIGN_TRAIT_BITS.dose | SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked))) return;
   if (left.selectedProcedureSite || right.selectedProcedureSite) {
     if (left.selectedProcedureSite !== "pending" || right.selectedProcedureSite ||
         right.members || !(right.traits & SIGN_TRAIT_BITS.site) || right.route || right.schedule ||

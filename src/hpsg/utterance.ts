@@ -3,7 +3,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
+import { RepeatFields, closedLiteralActionObject, closedProcedureActionObservation, closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, materialActivityAnchor, selectedMaterialActivityAnchor, preparedScalarUnificationConstraint, preparedTransferConstraint, type PreparedTransferConstraint, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -21210,6 +21210,7 @@ interface ScalarAdministrationReceivingRead {
   readonly unmeasuredSite?: TextRange;
   readonly unmeasuredObject?: TextRange;
   readonly requiredSite?: TextRange;
+  readonly requiredTime?: TextRange;
   // One source offset, independent of the number of coordinated days.
   // Values and frequency remain on the selected schedule.
   readonly lastDayStart?: number;
@@ -21325,6 +21326,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end : "") +
     (read.unmeasuredSite ? "|site:" + read.unmeasuredSite.start + ":" + read.unmeasuredSite.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
+    (read.requiredTime ? "|open-time:" + read.requiredTime.start + ":" + read.requiredTime.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
     (read.outgoing ? "|outgoing:" + scalarCoordinationReceiving(read.outgoing).key : "") +
     (read.literalAmount === undefined ? "" : "|literal-amount:" + read.literalAmount) +
@@ -21454,13 +21456,15 @@ function lastScalarQualifier(body: ScalarAdministrationReceivingRead): TextRange
 /** The postposed connective keeps the selected Amount and its last
  * modifier. The marked source still awaits the original right operand. */
 function markedBoundModifier(body: ScalarAdministrationReceivingRead,
-  marker: ScalarCoordinationReceivingRead["marker"], start: number): MarkedBoundModifierRead | undefined {
+  marker: ScalarCoordinationReceivingRead["marker"], start: number,
+  preparedEnd?: number): MarkedBoundModifierRead | undefined {
   const closedQualifier = marker.coordination === "conjunction" && body.bound && body.directiveClosed
     ? lastScalarQualifier(body) : undefined;
   // A Course can own an outgoing opposite without exposing the
   // guarded member's Time as a donor. C still consumes that actual link.
   const courseAlternative = marker.coordination === "disjunction" && body.bound ? body.boundCourse : undefined;
-  const base = (!body.guarded ? body.clockRange ?? body.ownedEventRange
+  const base = (preparedEnd === undefined ? undefined : { end: preparedEnd }) ??
+    (!body.guarded ? body.clockRange ?? body.ownedEventRange
     : undefined) ?? closedQualifier ?? courseAlternative ??
     (marker.coordination === "conjunction" && body.bound && body.clinicalQuantity && body.directiveClosed ? body.doseRange : undefined);
   if ((!body.bound && !body.unmeasured) || !marker.sourceRange || marker.implicit ||
@@ -21599,17 +21603,18 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       valence.prn || cont.coordinationMarker ||
       !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "sourceRanges", "attachmentClass"])) return;
   const dimensions = scalarModifierDimensions(sign);
-  let requiredSite: TextRange | undefined;
+  let requiredSite: TextRange | undefined, requiredTime: TextRange | undefined;
   if (!closure.closed) {
     const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
     for (const argument of action.args) {
       const range = argument.span;
       if (!range || range.end <= end) continue;
-      if (requiredSite || argument.role !== AdviceArgumentRole.Site || range.start < end ||
-          range.end !== action.span.end) return;
-      requiredSite = range;
+      if (range.start < end || range.end !== action.span.end || requiredSite || requiredTime) return;
+      if (argument.role === AdviceArgumentRole.Site && !valence.site) requiredSite = range;
+      else if (argument.role === AdviceArgumentRole.Time) requiredTime = range;
+      else return;
     }
-    if (!requiredSite || valence.site) return;
+    if (!requiredSite && !requiredTime) return;
   }
   if (head.schedule && dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time)) return;
   const relation = utteranceDaughterRelation(context), timing = valence.temporal;
@@ -21619,7 +21624,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   if (typeof l !== "number" || typeof r !== "number" || !constraints || constraints.connective ||
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
-    unmeasured: true, unmeasuredSite: valence.site?.range, unmeasuredObject: object, requiredSite, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
+    unmeasured: true, unmeasuredSite: valence.site?.range, unmeasuredObject: object, requiredSite, requiredTime, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
@@ -22041,6 +22046,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       if (required && (!site || required.start > site.start ||
           site.end !== required.end && (!recipient?.siteSource || recipient.siteSource.start > required.start ||
             recipient.siteSource.end !== required.end))) return;
+      const openTime = prior.requiredTime;
+      if (openTime) {
+        const times = modifier?.timeFrontier;
+        const time = modifier?.immediateRange ?? times?.clock ?? times?.event ?? times?.authoredTime ??
+          modifier?.selectedCadenceRange;
+        if (!time || time.start !== openTime.start || time.end !== openTime.end) return;
+      }
       const event = recipient?.eventRange ?? modifier?.timeFrontier?.event, previous = prior.ownedEventRange;
       const outwardLink = left?.kind === "marked-bound-modifier" ? left.marker : undefined;
       if (outwardLink && local.coordinationMarker) return;
@@ -22058,7 +22070,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         UtteranceRole.Terminal | UtteranceRole.Following;
       const rightRole = 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning;
       const body = scalarAdministrationReceiving(context, { ...prior, left: leftRole, right: rightRole,
-        unmeasuredSite: site, requiredSite: undefined, directiveClosed: true,
+        unmeasuredSite: site, requiredSite: undefined, requiredTime: undefined, directiveClosed: true,
         dimensions: prior.dimensions | local.dimensions, boundCadence: cadence, ownedEventRange: eventRange,
         hasClock: prior.hasClock || !!local.hasClock, timed: prior.timed || !!modifier?.timed,
         constraints: { administration: true, juxtaposition: Boolean(site && cadence && site.end <= cadence.start),
@@ -23120,10 +23132,11 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       return { stage: "scalar-source", source: scalar, receiving: reading, memberRead: procedureMemberRead(sign.synsem) };
     }
   }
-  const actions = sign.synsem.valence.instructionActions;
+  const actions = sign.synsem.valence.instructionActions, method = sign.synsem.head.method;
   if (!scalar ||
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
-        actions[0].predicate.semanticClass !== "administration") return null;
+        !closedLiteralActionObject(sign, context) &&
+        (!method || method.headClass !== "administration" || method.procedureHead || !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
   if (sign.synsem.head.dose?.actionBinding && !receiving &&
       (scalar.kind !== "scalar-unification" || scalar.pendingEnd === undefined ||
@@ -23277,6 +23290,18 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     authoredTimeRange: authoredTime ?? owner.read.authoredTimeRange,
     hasEventSelection: !!authoredTime || !!eventChoice || !!activity || !!event && time.eventFragment || owner.read.hasEventSelection }, start, end);
   return marker && !joinsEvents && !joinsDays ? markedBoundModifier(body, marker, start) : body;
+}
+
+/** Retain the outgoing marker only on its actual prepared-transfer Work. */
+function markedPreparationReceiving(context: HpsgClauseContext, active: HpsgActiveConstraint | undefined,
+  left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint,
+  start: number, split: number): MarkedBoundModifierRead | undefined {
+  const prepared = active as PreparedTransferConstraint | undefined;
+  if (prepared?.kind !== "prepared-transfer" || prepared.stage !== "marked" ||
+      left.stage !== "scalar-source" || !left.source.preparationBinding || left.source.members !== 1 ||
+      left.receiving?.kind !== "scalar-administration" || !left.receiving.bound ||
+      right.stage !== "conjunction-marker" || !right.receiving?.marker.sourceRange) return;
+  return markedBoundModifier(left.receiving, right.receiving.marker, start, context.tokens[split - 1].sourceEnd);
 }
 
 function scalarQueryInput(input: UtteranceCurrentConstraint): boolean {
@@ -25334,6 +25359,9 @@ export function utteranceCurrentQuery(
       if (producer !== independentActions) return null;
       const anchor = materialActivityAnchor(active);
       if (anchor) return scalarSourceQuery(anchor, scalarProcedureFields(anchor, 0));
+      const marked = markedPreparationReceiving(context, active, left, right, start, split);
+      if (marked && left.stage === "scalar-source")
+        return scalarSourceQuery(left.source, left.memberFields, marked);
       const program = measuredRepeatObservation(active) ?? procedureProgramObservation(active);
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
@@ -25509,6 +25537,8 @@ export function utteranceCurrentQuery(
         }
         return null;
       }
+      const marked = producer === independentActions && markedPreparationReceiving(context, active, left, right, start, split);
+      if (marked && left.stage === "scalar-source") return { ...left, receiving: marked };
       const program = producer === independentActions ? measuredRepeatObservation(active) ?? procedureProgramObservation(active) : undefined;
       if (program) return program;
       const predicate = active as ScopePredicateConstraint;
@@ -25590,12 +25620,33 @@ export function utteranceCurrentQuery(
       if (producer === independentActions && query.stage === "scalar-source" &&
           query.source.localProcedureAnchor && !query.source.localProcedureActivity)
         return undefined; // Only the original local Activity uses this receiving observation.
+      const prepared = active as PreparedTransferConstraint;
+      if (producer === independentActions && prepared.kind === "prepared-transfer" && prepared.stage === "marked" &&
+          query.stage === "scalar-source" && query.source.preparationBinding && query.source.members === 1 &&
+          query.receiving?.kind === "marked-bound-modifier") {
+        const source = { ...query.source, key: prepared.key, features: prepared.features, owned: prepared.owned };
+        return projectScalarReceiving(source, query.receiving, start);
+      }
       if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key) {
         const source = query.source;
         // A site-relative clause is selected only by the registered
         // Site construction. It has no independent utterance role.
         if (source.type === "site-relative-clause") return undefined;
         if (source.pendingProcedureActivityEnd !== undefined || source.amountOwner) return undefined;
+        if (!query.receiving && !source.members && source.traits & SIGN_TRAIT_BITS.dose &&
+            (source.type === "head-marker-phrase" || source.type === "clause-sign")) {
+          const boundary = context.tokens[end - 1].sourceEnd;
+          const origin = context.tokens[start].sourceStart;
+          const selecting = selectedActionValenceAt(context, origin, boundary);
+          // A marker inside an actual typed medium remains an internal
+          // choice. It is not a recipient with an unconsumed outer link.
+          if (selecting) for (const complement of selecting.complements) {
+            const { argument, span } = complement;
+            if (complement.attachmentClass === "procedure" && argument.relation && span &&
+                (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+                span.start < boundary && span.end > boundary) return undefined;
+          }
+        }
         if (!query.receiving && source.kind === "scalar-unification" &&
             source.members === 1 && source.scopeOwner && !source.directiveScope &&
             !source.selectedProcedureSite && !source.preparationBinding &&
