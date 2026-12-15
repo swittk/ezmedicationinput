@@ -1445,10 +1445,11 @@ function scalarSourceOwned(sign: HpsgSign): number | undefined {
  * not another target or a licence to expose its half-built record. */
 function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
   expectsAmount: boolean, expectsTime: boolean, selectedCourse: boolean,
-  administrationDurationValence = false): boolean {
+  administrationDurationValence = false, expectsSite = false): boolean {
   let amount: AdviceFrame["args"][number]["span"];
   let course: AdviceFrame["args"][number]["span"];
   let result: AdviceFrame["args"][number]["span"];
+  let site: TextRange | undefined;
   let firstTime = Infinity, lastTime = 0;
   let authoredTime = false, explicitCourse = false;
   for (const argument of action.args) {
@@ -1469,6 +1470,10 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
         if (bound || amount || !expectsAmount) return false;
         amount = span;
         break;
+      case AdviceArgumentRole.Site:
+        if (site || !expectsSite || !argument.coding?.code) return false;
+        site = span;
+        break;
       case AdviceArgumentRole.Time:
         if (!expectsTime || span.start < lastTime) return false;
         firstTime = Math.min(firstTime, span.start);
@@ -1479,6 +1484,15 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
         result = span;
         break;
       default: return false;
+    }
+  }
+  if (site) {
+    if (!course || site.end > course.start ||
+        amount && amount.start < site.end && site.start < amount.end) return false;
+    for (const argument of action.args) {
+      const span = argument.span;
+      if (argument.role === AdviceArgumentRole.Time && span && span.start < site.end && site.start < span.end)
+        return false;
     }
   }
   const extentEnd = result?.end ?? course?.end;
@@ -1640,7 +1654,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
           !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length),
           !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
-          !!method.durationValence)) continue;
+          !!method.durationValence, !!hold.target.site)) continue;
       if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
           !!hold.target.dose, hold.target.timeOfDay)) continue;
       if (method.durationValence && !action.args.length && !head.dose && !hold.target.dose) continue;

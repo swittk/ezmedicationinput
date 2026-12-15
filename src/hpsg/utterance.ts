@@ -885,11 +885,19 @@ function cadenceFragment(sign: HpsgSign): boolean {
 }
 /** A bounded administration can leave just the next phase's Event as its
  * head complement. The signed position must account for the entire fragment. */
+function closedBarePhaseEvent(sign: HpsgSign): boolean {
+  if (!bareEventFragment(sign)) return false;
+  const actual = sourceRange(sign), selected = sign.synsem.valence.temporal!.eventAnchors![0].sourceRange;
+  return actual.start === selected.start && actual.end === selected.end;
+}
+
 function boundedEventSuccessor(donor: HpsgUtteranceMember, sign: HpsgSign): boolean {
   const prior = donor.synsem, schedule = prior.head.schedule;
   if (!schedule?.duration || !prior.head.dose?.unit || prior.head.dose.actionBinding?.preparation ||
       prior.head.method?.headClass === "procedure" || donor.choice || prior.valence.prn ||
-      !timeAlternativeAntecedent(donor) || !eventFragment(sign)) return false;
+      !timeAlternativeAntecedent(donor)) return false;
+  if (closedBarePhaseEvent(sign)) return true;
+  if (!eventFragment(sign)) return false;
   const selections = sign.synsem.cont.eventSelections;
   if (selections?.length !== 1 || sign.synsem.valence.instructionActions?.length) return false;
   const event = selections[0], range = sourceRange(sign);
@@ -18900,7 +18908,7 @@ function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): numb
       independentClockTime(sign) || closedSelectedProcedureSite(sign) ? 1 : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ||
       localTerminalAlternative(sign) ? 2 : 0) |
-    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
+    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) || closedBarePhaseEvent(sign) || sequencedProcedureOperand(sign) ? 4 : 0);
 }
 /** An open marker selects its own modifier domain. In particular an
  * alternative has a left operand but no position for a fronted modifier.
@@ -21786,7 +21794,9 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   // These are the original acceptedUtteranceLinks predicates that remain
   // possible without an Action, Amount, Site, Condition or relative Time.
   const acceptsMarker = closed ? (read.nextDayEvent ? 5 : 0) | (read.eventFragment ? 8 : 0) | (read.independentClock ? 1 : 0) |
-    (read.clockFragment || read.bareEvent || cadence || prn ? 2 : 0) | (cadence || prn ? 4 : 0) : 0;
+    (read.clockFragment || read.bareEvent || cadence || prn ? 2 : 0) |
+    (cadence || prn || read.bareEvent && read.timeFrontier?.event?.start === range.start &&
+      read.timeFrontier.event.end === range.end ? 4 : 0) : 0;
   const treatmentIndexStart = read.treatmentIndexStart === range.start ? range.start : undefined;
   const slots = (closed && initialModifierCoversRange(start, read.initialCadenceRange, range)
     ? UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination : 0) |
@@ -21952,7 +21962,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
       if (first < end) eventTime = { start: first, end };
     }
   }
-  const independentEvent = !clockTime && !eventTime && !head.route &&
+  const independentEvent = !clockTime && !eventTime && head.route?.attachmentClass !== "procedure" &&
     (dimensions & ~(qualifierDimensions | ScalarModifierDimension.Day)) === ScalarModifierDimension.Time
     ? selectedScalarEventRange(sign.synsem) : undefined;
   const timeFrontier = clockTime || eventTime || independentEvent
@@ -22554,7 +22564,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     ScalarModifierDimension.OccurrenceBound | ScalarModifierDimension.StatedCount |
     ScalarModifierDimension.DosePeriodMax | ScalarModifierDimension.DoseAdminMax;
   const retainsTime = (read: ScalarModifierReceivingRead) =>
-    (!read.route || read.productRoute) && !read.eventFragment && !read.hasClock &&
+    // A bare Route has no use of a separately selected Time. Preserve
+    // that source frontier without making Route itself a position.
+    (!read.route || read.productRoute || !read.dimensions && !read.coordinationMarker && !read.procedureSchedule) &&
+    !read.eventFragment && !read.hasClock &&
     !(read.dimensions & ~(qualifierDimensions | ScalarModifierDimension.AuthoredTime | ScalarModifierDimension.ActivityTime));
   // A qualifier with no anchor cannot replace the registered Time.
   // Compute the same frontier whether it attaches before or after marking.
@@ -26552,7 +26565,7 @@ export function utterancePhraseRule(
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
           alternativeTiming(right) || connective.condition && localTerminalAlternative(right) ||
           !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
-        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right)) ||
+        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right) || !connective.implicit && !connective.condition && closedBarePhaseEvent(right) || !connective.implicit && !connective.condition && sequencedProcedureOperand(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.
