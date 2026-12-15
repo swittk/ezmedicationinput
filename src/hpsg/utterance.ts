@@ -20948,6 +20948,7 @@ function scalarCoordinationReceiving(marker: ScalarCoordinationReceivingRead["ma
       marker.sourceRange?.start, marker.sourceRange?.end].join("|") };
 }
 interface ScalarRecipientReceivingRead {
+  readonly timed: boolean;
   readonly kind: "scalar-recipient";
   readonly key: string;
   readonly eventRange?: TextRange;
@@ -21101,7 +21102,7 @@ function scalarRecipientReceivingRead(context: HpsgClauseContext, sign: HpsgSign
       constraints.terminal || constraints.juxtaposition || constraints.frontedPendingRight || constraints.acceptsMarker !== acceptsMarker) return;
   const cadence = valence.temporal?.independentCadence && valence.temporal.recurrenceRanges?.length === 1
     ? valence.temporal.recurrenceRanges[0] : undefined;
-  return scalarRecipientReceiving({ kind: "scalar-recipient", key: "",
+  return scalarRecipientReceiving({ kind: "scalar-recipient", key: "", timed: independentlyTimed(sign),
     dimensions: scalarModifierDimensions(sign), eventRange, coordinationMarker: marker,
     siteSource: valence.site.lookupRequest?.isProbe ? sourceRange(sign) : undefined, siteRange: valence.site.range, hasClock: !!head.schedule?.timeOfDay?.length, selectedCadenceRange: cadence,
     recurring, route: !!head.route, position, left, right, constraints });
@@ -21111,7 +21112,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
   const acceptsMarker = 4 | (read.recurring ? 8 : 0);
   // recipientFragment remains present; timedRecipientFragment additionally
   // observes the original recurring schedule. No Method or Action is added.
-  return { ...read, key: "scalar-recipient:" + read.dimensions + ":" + Number(read.recurring) + ":" +
+  return { ...read, key: "scalar-recipient:" + Number(read.timed) + ":" + read.dimensions + ":" + Number(read.recurring) + ":" +
       Number(read.route) + ":" + weekdayPositionKey(read.position) + ":" +
       (read.eventRange?.start ?? "") + ":" + (read.eventRange?.end ?? "") + ":" +
       (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" +
@@ -21558,12 +21559,25 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       const position = route ? undefined : recipient.position && modifier.position ?
         positionUnion(recipient.position, modifier.position) : recipient.position ?? modifier.position;
       if (!route && recipient.position && modifier.position && !position) return;
-      return scalarRecipientReceiving({ ...recipient, dimensions: recipient.dimensions | modifier.dimensions,
+      return scalarRecipientReceiving({ ...recipient, timed: recipient.timed || modifier.timed, dimensions: recipient.dimensions | modifier.dimensions,
         eventRange, coordinationMarker: linked ? undefined : marker,
         selectedCadenceRange: modifier.selectedCadenceRange ?? recipient.selectedCadenceRange,
         hasClock: recipient.hasClock || modifier.hasClock, recurring: recipient.recurring || modifier.recurring, route, position });
     }
-    if (administration && modifier && !modifier.coordinationMarker && !(administration.dimensions & modifier.dimensions)) {
+    // A Site on an unheaded Amount is a valence contribution. Preserve
+    // the Amount's roles and project the recipient's temporal fields once.
+    if (administration && !administration.bound && !administration.unmeasured &&
+        recipient?.siteRange && !recipient.coordinationMarker &&
+        source.traits & SIGN_TRAIT_BITS.dose && source.traits & SIGN_TRAIT_BITS.site &&
+        !(administration.dimensions & recipient.dimensions)) {
+      return scalarAdministrationReceiving(context, { ...administration,
+        dimensions: administration.dimensions | recipient.dimensions,
+        timed: administration.timed || recipient.timed,
+        hasClock: administration.hasClock || !!recipient.hasClock }, start, end);
+    }
+    if (administration && modifier && !modifier.coordinationMarker && (!(administration.dimensions & modifier.dimensions) ||
+        !administration.bound && administration.dimensions === ScalarModifierDimension.Cadence &&
+        !!modifier.cadenceRange && !(modifier.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)))) {
       return scalarAdministrationReceiving(context, { ...administration,
         dimensions: administration.dimensions | modifier.dimensions,
         timed: administration.timed || modifier.timed, hasClock: administration.hasClock || modifier.hasClock }, start, end);
@@ -21600,7 +21614,8 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       (right.eventFragment || right.bareEvent || right.bareTimeConstituents));
   // Two ordered independent recurrences can survive scalar unification.
   // Retain the selected cadence below without claiming a single bare range.
-  const cadencePair = dimensions === ScalarModifierDimension.Cadence && overlap && !coordinationMarker &&
+  const cadencePair = overlap === ScalarModifierDimension.Cadence &&
+    !(dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Course)) && !coordinationMarker &&
     left.cadenceRange && right.cadenceRange && left.cadenceRange.end <= right.cadenceRange.start;
   if (overlap && !joinsOpenTimes && !independentEvent && !cadencePair) return;
   // The original ownerless Clock/Event conjunction discharges here.
