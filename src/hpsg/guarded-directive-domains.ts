@@ -1572,7 +1572,7 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   const method = head.method, actions = valence.instructionActions, directives = valence.instructionDirectives;
   const binding = head.dose?.actionBinding;
   const prepared = binding?.preparation ? scalarPreparationRecipient(sign.synsem) : undefined;
-  if (method && !localObject && (method.headClass !== "administration" || !prepared && (method.procedureHead || method.doseReference))) return;
+  if (method && !localObject && (method.headClass !== "administration" || !prepared && (method.procedureHead && !binding || method.doseReference))) return;
   let action: AdviceFrame | undefined;
   if (prepared) action = prepared;
   else if (actions?.length) {
@@ -1586,7 +1586,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   // A completed target needs no source completion and cannot select a clinical
   // withholding operation without negating this same administration Action.
   for (const hold of valence.instructionWithholding ?? []) {
-    if (prepared || !action || action.predicate.semanticClass !== "administration" ||
+    if (prepared || !action ||
+        action.predicate.semanticClass !== "administration" &&
+          (!method || method.headClass !== "administration" || method.procedureHead && !binding || method.doseReference) ||
         action.force === AdviceForce.Warning || action.force === AdviceForce.Caution ||
         !hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
     // A retained latent recipient proof cannot choose a per-target

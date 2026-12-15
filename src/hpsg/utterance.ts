@@ -23233,7 +23233,9 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
   if (!scalar ||
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         !closedLiteralActionObject(sign, context) &&
-        (!method || method.headClass !== "administration" || method.procedureHead || !selectedActionOwnsMethod(actions[0], method))) return null;
+        (!method || method.headClass !== "administration" || method.doseReference ||
+          method.procedureHead && !sign.synsem.head.dose?.actionBinding ||
+          !selectedActionOwnsMethod(actions[0], method))) return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
   if (sign.synsem.head.dose?.actionBinding && !receiving &&
       (scalar.kind !== "scalar-unification" || scalar.pendingEnd === undefined ||
@@ -23249,11 +23251,11 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
   const { head, valence, cont } = sign.synsem;
   const binding = head.dose?.actionBinding, method = head.method, actions = valence.instructionActions;
   if (sign.type !== "head-complement-phrase" || sign.selectedScheduleDaughters || !binding || binding.preparation ||
-      method?.headClass !== "administration" || method.procedureHead || method.doseReference ||
+      method?.headClass !== "administration" || method.doseReference ||
       head.schedule || valence.temporal?.clocks?.length || valence.temporal?.eventAnchors?.length ||
       valence.site || valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
       cont.utterance || cont.coordinationMarker || !actions || actions.length !== 1 ||
-      actions[0].predicate.semanticClass !== "administration" || actions[0].polarity || actions[0].modality ||
+      actions[0].polarity || actions[0].modality ||
       !selectedActionOwnsMethod(actions[0], method) ||
       selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(actions[0])) return null;
   const targets = valence.instructionWithholding;
