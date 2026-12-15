@@ -22921,15 +22921,21 @@ function scalarMemberTransport(state: UtteranceConstraint,
   // A delimiter with no semantic fields can follow a pending clinical
   // scope. It does not consume or replace the original signed coordinator.
   const empty = right.stage === "scalar-source" && right.receiving?.kind === "empty-marker";
-  if (left.stage === "pending-scalars" && left.hasAmountSource &&
-      retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
+  const pendingTimeOwner = left.stage === "pending-scalars" && left.hasAmountSource &&
+    retainsScalarMemberMarker(state, left.marker);
+  const groupedTimeOwner = closed &&
+    (left.stage === "scalar-members" && left.hasAmountSource && !left.trailingAlternative ||
+      left.stage === "closed-directive-pair" && left.hasAmountSource && !left.outerPending &&
+        !left.trailingAlternative && state.members === (left.memberCount ?? 2));
+  if ((pendingTimeOwner || groupedTimeOwner) && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Time &&
       !right.receiving.route && !right.receiving.procedureSchedule) {
     const later = right.receiving.coordinationMarker, time = right.receiving.timeFrontier?.event ??
       right.receiving.timeFrontier?.clock, pending = state.pending;
-    if (pending && later?.coordination === "conjunction" && later.sourceRange && time &&
-        pending.sourceRange.end <= time.start && time.end <= later.sourceRange.start)
-      // The initial pending marker remains selected by the original incidence.
+    if (later?.coordination === "conjunction" && later.sourceRange && time &&
+        (!pending || pending.sourceRange.end <= time.start) && time.end <= later.sourceRange.start)
+      // The existing members and any leading marker stay selected. The
+      // following conjunction has not received another Amount on this edge.
       return "retain";
   }
   if (left.stage === "pending-scalars" && left.hasAmountSource && left.marker.stage !== "conjunction-marker" &&
@@ -23186,14 +23192,28 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", hasAmountSource: true,
       directiveAntecedent: right.signedTarget || right.scopedTail,
       trailingAlternative: right.trailingAlternative, key: "closed-directive-pair:independent:" + right.key };
-  if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
-      left.measuredGroup && right.stage === "marked-directive-observation")
-    // The registered marked domain already selected the whole native
-    // operand. This observes the same closure, without relocating its scope.
-    return terminalDirectiveBound(left.featureBound + right.featureBound, undefined, undefined,
-      undefined, undefined, right.signedTarget);
   if (state.members === 1 && left.stage === "terminal-directive-observation" &&
-      (!state.pending || retainsPendingTimeMarker(active, left.signedMemberMarker)) &&
+      (left.measuredGroup || left.outerPending && equalStructuredValues(state.pending, left.outerPending)) &&
+      right.stage === "marked-directive-observation") {
+    // The registered marked domain already selects its exact source.
+    // A leading independent edge remains open on that same operand.
+    const value = terminalDirectiveBound(left.featureBound + right.featureBound, undefined, undefined,
+      undefined, undefined, right.signedTarget);
+    return left.outerPending ? retainSignedMember({ ...value, outerPending: left.outerPending }, value.featureBound) : value;
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && !left.outerPending &&
+      !left.trailingAlternative && right.stage === "marked-directive-observation" &&
+      right.signedTarget && state.members === (left.memberCount ?? 2))
+    return { ...left, directiveAntecedent: true, key: left.key + ":scoped" };
+  if (!state.pending && state.members > 2 && left.stage === "scalar-members" && left.hasAmountSource &&
+      !left.trailingAlternative && right.stage === "terminal-directive-observation" && right.signedTarget &&
+      right.precedingAmount && !right.outerPending &&
+      context.tokens[split - 1].sourceEnd <= right.precedingAmount.doseRange.start)
+    return { stage: "closed-directive-pair", hasAmountSource: true, directiveAntecedent: true,
+      memberCount: state.members, key: "closed-directive-pair:actual-group:" + state.members + ":" + right.key };
+  if (state.members === 1 && left.stage === "terminal-directive-observation" &&
+      (!state.pending || retainsPendingTimeMarker(active, left.signedMemberMarker) ||
+        left.outerPending && equalStructuredValues(state.pending, left.outerPending)) &&
       (left.signedTarget || !left.prefix && !left.directiveAlternative && !left.followUp) &&
       !left.leadingGuard && !left.trailingAlternative && right.stage === "conditional-link") {
     // The opposite cue follows a closed signed source. It is not that
