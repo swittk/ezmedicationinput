@@ -20850,6 +20850,7 @@ interface ScalarModifierReceivingRead {
   readonly eventCadence?: true;
   readonly occurrenceBoundRange?: TextRange;
   readonly selectedCourseRange?: TextRange;
+  readonly followingCourseRange?: TextRange;
   readonly initialIndicationRange?: TextRange;
   readonly constraints: NativeUtteranceConstraints;
   readonly position?: WeekdayPosition;
@@ -20890,8 +20891,8 @@ interface ScalarAdministrationReceivingRead {
   readonly right: number;
   readonly constraints: NativeUtteranceConstraints;
 }
-interface MarkedBoundTimeRead {
-  readonly kind: "marked-bound-time";
+interface MarkedBoundModifierRead {
+  readonly kind: "marked-bound-modifier";
   readonly key: string;
   readonly body: ScalarAdministrationReceivingRead;
   readonly marker: ScalarCoordinationReceivingRead["marker"];
@@ -20932,7 +20933,7 @@ interface ScalarRecipientReceivingRead {
   readonly constraints: NativeUtteranceConstraints;
 }
 type ScalarReceivingRead = ScalarModifierReceivingRead | ScalarAdministrationReceivingRead |
-  ScalarEmptyMarkerRead | ScalarScopeReceivingRead | ScalarCoordinationReceivingRead | ScalarRecipientReceivingRead | MarkedBoundTimeRead;
+  ScalarEmptyMarkerRead | ScalarScopeReceivingRead | ScalarCoordinationReceivingRead | ScalarRecipientReceivingRead | MarkedBoundModifierRead;
 
 function scalarScopeReceivingRead(sign: HpsgSign): ScalarScopeReceivingRead {
   const condition = sign.synsem.valence.instructionCondition!;
@@ -20971,7 +20972,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
 }
 
 function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, recipient = false,
-  eventChoice = false): boolean {
+  eventChoice = false, followsCourse = false): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem;
   return onlyDefinedFields(head, dose ? ["dose", "route", "schedule"] : ["route", "schedule"]) &&
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, "dayOfWeek", "timeOfDay", "when",
@@ -20988,7 +20989,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
     !cont.eventSelections?.some(event => event.representation !== "schedule") &&
     !valence.temporal?.eventAnchors?.some(anchor => !!anchor.onset) &&
     !valence.temporal?.durations?.some(duration => duration.kind !== "duration" ||
-      duration.treatmentOrigin || duration.phaseOrigin || duration.followsCourse) &&
+      duration.treatmentOrigin || duration.phaseOrigin || duration.followsCourse && !followsCourse) &&
     (!nonlocal || onlyDefinedFields(nonlocal, []));
 }
 
@@ -21004,17 +21005,27 @@ function scalarModifierDimensions(sign: HpsgSign): number {
     (hasScheduleKeys(schedule, COURSE) ? ScalarModifierDimension.Course : 0);
 }
 
-/** The original postposed marker keeps the signed Clock and its selected
- * Amount, but the resulting administration is not closed yet. */
-function markedBoundTime(body: ScalarAdministrationReceivingRead,
-  marker: ScalarCoordinationReceivingRead["marker"], start: number): MarkedBoundTimeRead | undefined {
-  const base = body.clockRange ?? (marker.coordination === "conjunction" ? body.ownedEventRange : undefined);
-  if ((!body.bound && !body.unmeasured) || body.guarded || !base || !marker.sourceRange || marker.implicit ||
+function lastScalarQualifier(body: ScalarAdministrationReceivingRead): TextRange | undefined {
+  let last: TextRange | undefined;
+  for (const range of [body.boundPrn, body.boundCadence, body.boundCourse, body.boundOccurrenceRange])
+    if (range && (!last || range.end > last.end)) last = range;
+  return last;
+}
+
+/** The postposed connective keeps the selected Amount and its last
+ * modifier. The marked source still awaits the original right operand. */
+function markedBoundModifier(body: ScalarAdministrationReceivingRead,
+  marker: ScalarCoordinationReceivingRead["marker"], start: number): MarkedBoundModifierRead | undefined {
+  const closedQualifier = marker.coordination === "conjunction" && body.bound && body.directiveClosed
+    ? lastScalarQualifier(body) : undefined;
+  const base = (!body.guarded ? body.clockRange ?? (marker.coordination === "conjunction" ? body.ownedEventRange : undefined)
+    : undefined) ?? closedQualifier;
+  if ((!body.bound && !body.unmeasured) || !base || !marker.sourceRange || marker.implicit ||
       base.end > marker.sourceRange.start ||
       body.eventChoiceRange && marker.sourceRange.end > body.eventChoiceRange.start) return;
   const adjunct = !!body.directiveClosed;
-  return { kind: "marked-bound-time", body, marker,
-    key: "marked-bound-time:" + body.key + ":" + scalarCoordinationReceiving(marker).key,
+  return { kind: "marked-bound-modifier", body, marker,
+    key: "marked-bound-modifier:" + body.key + ":" + scalarCoordinationReceiving(marker).key,
     left: (start === 0 ? UtteranceRole.Pending : 0) |
       (adjunct ? UtteranceRole.BeforePhrase | (body.withholdingTarget ? UtteranceRole.Warning : 0) : 0),
     right: adjunct ? UtteranceRole.AfterPhrase | UtteranceRole.Following : 0,
@@ -21232,7 +21243,8 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     read.immediateRange?.start, read.immediateRange?.end, read.cadenceRange?.start, read.cadenceRange?.end,
     Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
     Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), read.initialCadenceRange?.start,
-    read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.eventCadence), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end, read.initialIndicationRange?.start, read.initialIndicationRange?.end,
+    read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.eventCadence), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
+    read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end, read.initialIndicationRange?.start, read.initialIndicationRange?.end,
     weekdayPositionKey(read.position)].join("|") + (read.eventChoice ? "|event-choice" : "") +
     (read.productRoute ? "|product-route" : "") +
     (read.timeFrontier ? "|open-time:" + [read.timeFrontier.clock?.start, read.timeFrontier.clock?.end,
@@ -21295,7 +21307,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const eventChoice = !!alternatives?.length && event?.representation === "schedule" &&
     event.coordination === "disjunction" && event.timing?.schedule.eventAlternatives === alternatives &&
     !head.schedule?.dayOfWeek?.length && !head.schedule?.when?.length;
-  if (source.kind !== "scalar-unification" || !scalarReceiverShape(sign, false, false, false, eventChoice)) return;
+  if (source.kind !== "scalar-unification" || !scalarReceiverShape(sign, false, false, false, eventChoice, true)) return;
   const position = eventChoice ? undefined : schedulePosition(sign.synsem);
   const hasPosition = !!(head.schedule?.dayOfWeek?.length || head.schedule?.timeOfDay?.length || head.schedule?.when?.length);
   // A Cadence or Course cannot conceal an unproved positional owner.
@@ -21304,6 +21316,11 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
   const coordinationMarker = cont.coordinationMarker;
   const cadence = hasScheduleKeys(head.schedule, CADENCE), prn = !!valence.prn?.enabled;
   const course = hasScheduleKeys(head.schedule, COURSE), occurrenceBoundRange = selectedOccurrenceBoundRange(sign.synsem);
+  const duration = valence.temporal?.durations;
+  const followingCourseRange = duration?.length === 1 && duration[0].followsCourse &&
+    !duration[0].selectedScope && course ? duration[0].sourceRange : undefined;
+  if (!followingCourseRange && duration?.some(value => value.followsCourse)) return;
+
   if (coordinationMarker && !head.schedule || valence.prn && !prn ||
       Boolean(head.schedule) !== Boolean(hasPosition || eventChoice || cadence || course || occurrenceBoundRange)) return;
   const dimensions = scalarModifierDimensions(sign) | (eventChoice ? ScalarModifierDimension.Time : 0);
@@ -21373,7 +21390,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
     eventCadence: independentEvent && cadence && !selectedCadenceRange && ranges?.length === 1 &&
       ranges[0].start === independentEvent.start && ranges[0].end === independentEvent.end ? true : undefined,
-    selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, occurrenceBoundRange, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
+    selectedCourseRange: course ? selectedScalarCourseRange(sign.synsem) : undefined, followingCourseRange, occurrenceBoundRange, initialIndicationRange, constraints, position }, sign.span.start, sign.span.end);
   // Bind this family only when all original observations agree. An unproved
   // source remains unrepresented; it does not become a negative admission.
   if (left !== (UtteranceRole.BeforePhrase | read.constraints.frontedPendingRight) ||
@@ -21394,14 +21411,29 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     right?.kind === "scalar-modifier" ? right : undefined;
   const recipient = left?.kind === "scalar-recipient" ? left :
     right?.kind === "scalar-recipient" ? right : undefined;
+  // This tag belongs to the original scoped construction, whether its
+  // selected dose has an authored Action or just an unheaded Amount.
+  const predicate = left?.kind === "scope-predicate" ? left : right?.kind === "scope-predicate" ? right : undefined;
+  if (source.kind === "guarded-scalar" && source.type === "conditional-instruction-phrase" && administration && predicate) {
+    const amount = administration.doseRange;
+    const targetStart = context.tokens[left?.kind === "scalar-administration" ? start : split].sourceStart;
+    const targetEnd = context.tokens[(right?.kind === "scalar-administration" ? end : split) - 1].sourceEnd;
+    // The original scope owns the target. Only a sole Amount target can
+    // create indicatedBareAmount; later scalar refinements retain its range.
+    const indicationRange = !administration.guarded && administration.indicationEligible && amount &&
+      targetStart === amount.start && targetEnd === amount.end ? predicate.indicationRange : undefined;
+    return scalarAdministrationReceiving(context, { ...administration, guarded: true,
+      boundPrn: predicate.indicationRange ?? administration.boundPrn,
+      dimensions: administration.dimensions | ScalarModifierDimension.Prn, indicationRange }, start, end);
+  }
   if (source.members) {
     if (left?.kind === "scalar-administration" && right?.kind === "coordination-marker" &&
-        source.kind === "scalar-unification" && source.type === "head-marker-phrase" &&
+        source.type === "head-marker-phrase" &&
         source.scopeOwner && source.members === 1)
-      return markedBoundTime(left, right.marker, start);
+      return markedBoundModifier(left, right.marker, start);
     const local = recipient ?? modifier;
     const prior = administration?.unmeasured ? administration :
-      left?.kind === "marked-bound-time" && left.body.unmeasured ? left.body : undefined;
+      left?.kind === "marked-bound-modifier" && left.body.unmeasured ? left.body : undefined;
     if (prior && local && source.kind === "scalar-unification" && source.scopeOwner &&
         source.members === 1 && (source.type === "head-adjunct-phrase" || source.type === "head-complement-phrase" ||
           source.type === "clause-sign") &&
@@ -21413,7 +21445,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
           site.end !== required.end && (!recipient?.siteSource || recipient.siteSource.start > required.start ||
             recipient.siteSource.end !== required.end))) return;
       const event = recipient?.eventRange ?? modifier?.timeFrontier?.event, previous = prior.ownedEventRange;
-      const outwardLink = left?.kind === "marked-bound-time" ? left.marker : undefined;
+      const outwardLink = left?.kind === "marked-bound-modifier" ? left.marker : undefined;
       if (outwardLink && local.coordinationMarker) return;
       const link = outwardLink ?? local.coordinationMarker, mark = link?.sourceRange;
       if (link && (link.coordination !== "conjunction" || link.implicit || !mark)) return;
@@ -21434,25 +21466,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         hasClock: prior.hasClock || !!local.hasClock, timed: prior.timed || !!modifier?.timed,
         constraints: { administration: true, juxtaposition: Boolean(site && cadence && site.end <= cadence.start),
           acceptsMarker: 8, adjunct: false, terminal: false, terminalBody: true, frontedPendingRight: 0 } }, start, end);
-      return link && !joined ? markedBoundTime(body, link, start) : body;
+      return link && !joined ? markedBoundModifier(body, link, start) : body;
     }
     if (administration?.bound && modifier)
       return completeBoundAdjunctRead(context, source, { read: administration }, modifier, start, end);
-    if (left?.kind === "marked-bound-time" && right?.kind === "scalar-modifier")
+    if (left?.kind === "marked-bound-modifier" && right?.kind === "scalar-modifier")
       return completeBoundAdjunctRead(context, source, { read: left.body }, right, start, end, left.marker);
     return;
-  }
-  const predicate = left?.kind === "scope-predicate" ? left : right?.kind === "scope-predicate" ? right : undefined;
-  if (source.kind === "guarded-scalar" && source.type === "conditional-instruction-phrase" && administration && predicate) {
-    const amount = administration.doseRange;
-    const targetStart = context.tokens[left?.kind === "scalar-administration" ? start : split].sourceStart;
-    const targetEnd = context.tokens[(right?.kind === "scalar-administration" ? end : split) - 1].sourceEnd;
-    // The original scope owns the target. Only a sole Amount target can
-    // create indicatedBareAmount; later scalar refinements retain its range.
-    const indicationRange = !administration.guarded && administration.indicationEligible && amount &&
-      targetStart === amount.start && targetEnd === amount.end ? predicate.indicationRange : undefined;
-    return scalarAdministrationReceiving(context, { ...administration, guarded: true,
-      dimensions: administration.dimensions | ScalarModifierDimension.Prn, indicationRange }, start, end);
   }
   if (source.type === "head-marker-phrase") {
     if (left?.kind === "empty-marker" && right?.kind === "scalar-recipient") return right;
@@ -21466,7 +21486,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const modifier = left?.kind === "scalar-modifier" ? left : right?.kind === "scalar-modifier" ? right : undefined;
     const marker = left?.kind === "coordination-marker" ? left.marker :
       right?.kind === "coordination-marker" ? right.marker : undefined;
-    if (modifier && modifier.dimensions & ~ScalarModifierDimension.Prn && marker)
+    if (modifier && modifier.dimensions && marker)
       return scalarModifierReceivingAt(context, { ...modifier,
         coordinationMarker: modifier.coordinationMarker ?? marker }, start, end);
     if (left?.kind === "empty-marker" && right?.kind === "scalar-modifier")
@@ -21596,13 +21616,14 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     selectedCadenceRange: left.selectedCadenceRange ?? right.selectedCadenceRange,
     eventCadence: left.eventCadence || right.eventCadence,
     selectedCourseRange: left.selectedCourseRange ?? right.selectedCourseRange,
+    followingCourseRange: left.followingCourseRange ?? right.followingCourseRange,
     occurrenceBoundRange: left.occurrenceBoundRange ?? right.occurrenceBoundRange,
     initialIndicationRange: left.initialIndicationRange ?? right.initialIndicationRange }, start, end);
 }
 
 function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedScalarConstraint,
   read: ScalarReceivingRead | undefined): UtteranceConstraint | null {
-  if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-time") return null;
+  if (!read || read.kind !== "scalar-modifier" && read.kind !== "scalar-administration" && read.kind !== "scalar-recipient" && read.kind !== "marked-bound-modifier") return null;
   const position = read.kind === "scalar-modifier" || read.kind === "scalar-recipient" ? read.position : undefined;
   return { key: "foreign-" + read.kind + ":" + source.key + ":" + read.key,
     members: 1, rankMode: 12, actionCount: read.kind === "scalar-administration" && (read.bound || read.unmeasured) ? source.members : 0,
@@ -21897,10 +21918,9 @@ function currentBoundAmountOwner(context: HpsgClauseContext, sign: HpsgSign): Ut
 function completeBoundAdjunctRead(context: HpsgClauseContext,
   source: ScalarUnificationConstraint | GuardedScalarConstraint,
   owner: Pick<UtteranceBoundAmountCurrent, "read">, time: ScalarReceivingRead | undefined,
-  start: number, end: number, pending?: ScalarCoordinationReceivingRead["marker"]): ScalarAdministrationReceivingRead | MarkedBoundTimeRead | undefined {
-  if (source.kind !== "scalar-unification" ||
-      source.members !== 1 || !source.scopeOwner || source.preparationBinding ||
-      time?.kind !== "scalar-modifier") return;
+  start: number, end: number, pending?: ScalarCoordinationReceivingRead["marker"]): ScalarAdministrationReceivingRead | MarkedBoundModifierRead | undefined {
+  if (source.members !== 1 || !source.scopeOwner || source.preparationBinding ||
+      time?.kind !== "scalar-modifier" || (source.kind === "guarded-scalar") !== owner.read.guarded) return;
   // The Route fills an original head-complement slot. The selected Dose
   // still owns its argument; no independent temporal field was consumed.
   if (source.type === "head-complement-phrase" && time.route && !time.dimensions &&
@@ -21915,7 +21935,21 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const prn = time.initialIndicationRange, course = time.selectedCourseRange;
   const clock = time.timeFrontier?.clock, eventChoice = time.timeFrontier?.eventChoice;
   if (pending && time.coordinationMarker) return;
-  const marker = pending ?? time.coordinationMarker;
+  let marker = pending ?? time.coordinationMarker;
+  // An authored conjunction of distinct non-position constraints can
+  // close on one selected Amount. The ordinary typed constructor still
+  // owns the merge; this view only retains the actual receiver's ranges.
+  const qualifierFields = ScalarModifierDimension.Prn | ScalarModifierDimension.Cadence |
+    ScalarModifierDimension.Course | ScalarModifierDimension.OccurrenceBound;
+  if (marker?.coordination === "conjunction" && !marker.implicit && marker.sourceRange &&
+      time.dimensions && !(time.dimensions & ~qualifierFields) && !(owner.read.dimensions & time.dimensions)) {
+    const prior = lastScalarQualifier(owner.read);
+    let next: TextRange | undefined;
+    for (const range of [prn, cadence, course, time.occurrenceBoundRange])
+      if (range && (!next || range.start < next.start)) next = range;
+    if (prior && next && prior.end <= marker.sourceRange.start && marker.sourceRange.end <= next.start)
+      marker = undefined;
+  }
   // A distinct Clock and Event share the Time feature without replacing
   // one another. Their value terms are still on the original daughter edges.
   const joinsTime = eventChoice && owner.read.clockRange && !owner.read.eventChoiceRange &&
@@ -21954,7 +21988,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
     activityRange: activity ?? owner.read.activityRange,
     authoredTimeRange: authoredTime ?? owner.read.authoredTimeRange,
     hasEventSelection: !!authoredTime || !!eventChoice || !!activity || !!event && time.eventFragment || owner.read.hasEventSelection }, start, end);
-  return marker && !joinsEvents ? markedBoundTime(body, marker, start) : body;
+  return marker && !joinsEvents ? markedBoundModifier(body, marker, start) : body;
 }
 
 function scalarQueryInput(input: UtteranceCurrentConstraint): boolean {
