@@ -3461,20 +3461,30 @@ function refineDefaultDirectObject(
   return { object, finalManner };
 }
 
-/** The registered anatomical prefix and the already selected Amount
- * occupy disjoint slots. A complete provider nominal still wins. */
-function measuredSitePrefix(c: ActionArgumentParseContext, start: number, end: number): AdviceArgument | undefined {
+/** A registered anatomical nominal and a measured Amount occupy
+ * disjoint source slots. Only a complete, already typed Site qualifies;
+ * an opaque Object or a provider-selected different role stays intact. */
+function measuredDirectSite(c: ActionArgumentParseContext, start: number, end: number,
+  allowPostposed = false): AdviceArgument | undefined {
   const { definition, parts, amount, input, offset, options } = c;
   const span = amount?.span;
   if (!definition.definesDose || !definition.acceptsAmount || !definition.administrationMethod ||
-      !span || !amount.quantity?.unit || start >= end ||
-      span.end !== offset + parts[end - 1].sourceEnd ||
-      span.start <= offset + parts[start].sourceStart) return;
-  const index = partIndexForAbsoluteSourceStart(parts, span.start, offset);
-  if (index === undefined || index <= start || index >= end) return;
-  const site = argumentFromParts(parts, start, index, input, undefined, options);
+      !span || !amount.quantity?.unit || start >= end) return;
+  const first = offset + parts[start].sourceStart, last = offset + parts[end - 1].sourceEnd;
+  let low = start, high = end;
+  if (first < span.start && span.end === last) {
+    const index = partIndexForAbsoluteSourceStart(parts, span.start, offset);
+    if (index === undefined || index <= start || index >= end) return;
+    high = index;
+  } else if (allowPostposed && span.start === first && span.end < last &&
+      !definition.argumentParserConfig?.directObjectRole && !definition.argumentParserConfig?.directObjectCategory) {
+    while (low < end && offset + parts[low].sourceEnd < span.end) low++;
+    if (low >= end - 1 || offset + parts[low].sourceEnd !== span.end) return;
+    low++;
+  } else return;
+  const site = argumentFromParts(parts, low, high, input, undefined, options);
   if (site?.role === AdviceArgumentRole.Site && site.coding?.code)
-    return { ...site, span: rangeFor(parts, start, index, offset) };
+    return { ...site, span: rangeFor(parts, low, high, offset) };
 }
 
 function appendDefaultRelationArguments(
@@ -3529,7 +3539,7 @@ function appendDefaultRelationArguments(
   if (complement && relationHasSemanticClass(relation, "locative") &&
       (unresolvedObjectArgument(complement) || fallbackRole === AdviceArgumentRole.Site &&
         complement.role === AdviceArgumentRole.Site && !hasAdviceArgumentFacts(complement))) {
-    const measuredSite = measuredSitePrefix(c, relIndex + 1, relationTargetEnd);
+    const measuredSite = measuredDirectSite(c, relIndex + 1, relationTargetEnd);
     if (measuredSite) {
       pushArgument(args, { ...measuredSite, relation });
       return { args, semanticEnd };
@@ -3868,7 +3878,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
        isPerDoseMarker(key(parts[argumentStart])) && argumentStart + 1 < objectEnd &&
        c.amount.span.start === offset + parts[argumentStart + 1].sourceStart));
   const measuredSite = !directSite && object && unresolvedObjectArgument(object)
-    ? measuredSitePrefix(c, argumentStart, objectEnd) : undefined;
+    ? measuredDirectSite(c, argumentStart, objectEnd, true) : undefined;
   const args = parsedArgs(amountOnly ? undefined : measuredSite ?? object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
