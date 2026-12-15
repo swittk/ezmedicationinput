@@ -1491,8 +1491,10 @@ export function closedLiteralActionObject(sign: HpsgSign, context?: HpsgClauseCo
 
 /** A measured Action may still owe its original anatomical recipient.
  * Certify the pending Amount/Site order without filling either slot. */
-function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean): boolean {
-  let amount: TextRange | undefined, site: TextRange | undefined;
+function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, expectsAmount: boolean,
+  selectedClocks: readonly string[] | undefined): boolean {
+  let amount: TextRange | undefined, site: TextRange | undefined, clocks: Set<string> | undefined;
+  let clockStart = Infinity, clockEnd = -1;
   for (const argument of action.args) {
     const span = argument.span;
     if (!span || span.end <= end) continue;
@@ -1502,9 +1504,18 @@ function pendingMeasuredSite(action: AdviceFrame, end: number, bound: boolean, e
       amount = span;
     } else if (argument.role === AdviceArgumentRole.Site && !site) {
       site = span;
+    } else if (argument.role === AdviceArgumentRole.Time && argument.normalized &&
+        selectedClocks?.length && (!argument.relation || argument.relation === AdviceRelation.On) &&
+        span.start >= clockEnd && (clocks ??= new Set(selectedClocks)).has(argument.normalized)) {
+      // This Time is already selected by the same Action. Keep the
+      // complete unresolved extent; do not transfer its value to Site.
+      clockStart = Math.min(clockStart, span.start);
+      clockEnd = span.end;
     } else return false;
   }
-  return !!site && site.end === action.span.end && (bound || !!amount && amount.end <= site.start);
+  return !!site && Math.max(site.end, clockEnd) === action.span.end &&
+    (clockEnd < 0 || site.end <= clockStart || clockEnd <= site.start) &&
+    (bound || !!amount && amount.end <= Math.min(site.start, clockStart));
 }
 
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
@@ -1575,7 +1586,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
           !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length),
           !!head.schedule?.duration)) continue;
-      if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding, !!hold.target.dose)) continue;
+      if (hold.target.site && pendingMeasuredSite(action, end, !!head.dose?.actionBinding,
+          !!hold.target.dose, hold.target.timeOfDay)) continue;
       let pending: AdviceFrame["args"][number] | undefined;
       for (const argument of action.args) {
         const span = argument.span;
@@ -2771,6 +2783,7 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
     const value = independentActionInput(sign, context.options, context) ?? procedureMethodInputConstraint(context, sign);
+
     if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };

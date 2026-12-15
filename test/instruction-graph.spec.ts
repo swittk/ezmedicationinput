@@ -2506,6 +2506,24 @@ describe("selected optional action meaning", () => {
     expect(JSON.stringify(parsed)).toBe(before);
   });
 
+  it("executes an anatomical weekday hold only on its authored clock and dose after both FHIR round trips", () => {
+    const source = "Instill 1 drop in the left eye at 08:00 daily. Skip the drops in the left eye on Mondays. Instill 2 drops in the right eye at 20:00 daily.";
+    const parsed = parsePublicSig(source, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const options = { orderedAt: "2027-01-03T00:00:00Z", from: "2027-01-03T00:00:00Z", timeZone: "UTC", limit: 5 };
+    for (const payload of [parsed.fhir, parsed.fhirNext]) {
+      const reopened = JSON.parse(JSON.stringify(payload));
+      const doses = nextDueDosesDetailed(reopened, options);
+      expect(doses.map(dose => [dose.time, dose.administration.amounts?.[0].quantity?.value])).toEqual([
+        ["2027-01-03T08:00:00+00:00", 1],
+        ["2027-01-03T20:00:00+00:00", 2],
+        ["2027-01-04T20:00:00+00:00", 2],
+        ["2027-01-05T08:00:00+00:00", 1],
+        ["2027-01-05T20:00:00+00:00", 2]
+      ]);
+    }
+  });
+
   it("keeps incomplete instruction ranges and distinct typed occurrences outside graph ownership", () => {
     const source = "Instill 1 drop in the left eye daily. Skip the drops in the left eye on Mondays.";
     const parsed = parsePublicSig(source);
