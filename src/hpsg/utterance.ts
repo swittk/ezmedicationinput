@@ -20978,7 +20978,7 @@ interface UtterancePendingScopedScalarsCurrent {
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
 const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048,
-  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768 }
+  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536 }
 
 // Retain separate occupancy for restrictions that can accompany a cadence.
 // Their actual dates, intervals and interpretation stay on the selected sign.
@@ -20987,7 +20987,8 @@ function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): 
   return (schedule.dayOfMonth?.length ? ScalarModifierDimension.MonthDay : 0) |
     (schedule.calendarEvents?.length ? ScalarModifierDimension.CalendarDate : 0) |
     (schedule.clockWindow ? ScalarModifierDimension.ClockWindow : 0) |
-    (schedule.eventWindow ? ScalarModifierDimension.ActivityWindow : 0);
+    (schedule.eventWindow ? ScalarModifierDimension.ActivityWindow : 0) |
+    (schedule.unresolvedClock ? ScalarModifierDimension.UnresolvedClock : 0);
 }
 const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDimension.CalendarDate |
   ScalarModifierDimension.ClockWindow | ScalarModifierDimension.ActivityWindow;
@@ -21234,15 +21235,20 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
   const windowInstruction = !dose && !recipient && head.schedule?.eventWindow &&
     valence.instructions?.length === 1 && !valence.instructions[0].frames?.length &&
     sign.type === "instruction-sign" && evidenceAt(sign, 0)?.rule === "hpsg.lex.instruction.administrationWindow";
+  // An explicitly unresolved clock has an authored timing role but
+  // provides neither a selected clock nor a positive-time endpoint.
+  const unresolvedInstruction = !dose && !recipient && head.schedule?.unresolvedClock &&
+    valence.instructions?.length === 1 && !valence.instructions[0].frames?.length &&
+    sign.type === "schedule-sign" && evidenceAt(sign, 0)?.rule === "hpsg.lex.schedule.unresolvedClock";
   return onlyDefinedFields(head, dose ? ["dose", "route", "schedule"] : ["route", "schedule"]) &&
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, "dayOfWeek", "timeOfDay", "when",
-      "dayOfMonth", "calendarEvents", "clockWindow", "eventWindow",
+      "dayOfMonth", "calendarEvents", "clockWindow", "eventWindow", "unresolvedClock",
       "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
       ...(selectedOccurrenceBoundRange(sign.synsem) ? ["occurrenceCap", "countMax"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerPeriod") ? ["maxDosePerPeriod"] : []),
       ...(selectedDoseLimitRange(sign, "maxDosePerAdministration") ? ["maxDosePerAdministration"] : []),
       ...(selectedScalarCount(sign.synsem) ? ["count"] : []), ...(eventChoice ? ["eventAlternatives"] : [])]) &&
-    onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []), ...(windowInstruction ? ["instructions"] : []),
+    onlyDefinedFields(valence, ["temporal", "prn", ...(recipient ? ["site"] : []), ...((windowInstruction || unresolvedInstruction) ? ["instructions"] : []),
       ...(guarded ? ["instructionConditionAntecedents"] : [])]) &&
     onlyDefinedFields(valence.temporal, ["constraints", "clocks", "eventAnchors", "durations",
       "recurrenceRanges", "independentFrequency", "independentCadence", "countCadences", "dailyFrequencyDefault",
@@ -23864,10 +23870,18 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return ("key" in left ? scalarMembersQuery(true, true, undefined, true) :
         { stage: "scalar-members", hasAmountSource: true, hasIndependentLink: true }) as P;
   }
-  if (!state.pending && left.stage === "scalar-source" && right.stage === "open-measured-phase") {
-    const read = left.receiving;
-    if (state.members === 2 && read?.kind === "scalar-administration" && read.bound &&
-        read.directiveClosed && read.doseRange && read.doseRange.end <= right.link.start)
+  if (!state.pending && state.members === 2 && right.stage === "open-measured-phase") {
+    const read = left.stage === "scalar-source" ? left.receiving : undefined;
+    const measured = read?.kind === "scalar-administration" && read.bound &&
+      read.directiveClosed && read.doseRange && read.doseRange.end <= right.link.start;
+    const terminal = left.stage === "terminal-directive-observation" &&
+      !left.outerPending && !left.leadingGuard && !left.prefix && !left.directiveAlternative &&
+      !left.trailingAlternative && right.dose && context.tokens[split - 1].sourceEnd <= right.link.start &&
+      right.link.end <= right.dose.start;
+    // The native join already consumed the phase link. The closed first
+    // member cannot supply or change the next Amount; its actual scope
+    // stays on its own original edge.
+    if (measured || terminal)
       return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
   }
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
