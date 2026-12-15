@@ -22894,6 +22894,9 @@ function scalarMemberTransport(state: UtteranceConstraint,
   if (left.stage === "pending-scalars" && left.hasAmountSource && right.stage === "scope-predicate" &&
       right.source.clinical && !right.source.executable && retainsScalarMemberMarker(state, left.marker))
     return "retain";
+  if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
+      right.stage === "scope-predicate" && right.source.clinical && !right.source.executable)
+    return "retain";
   if (!(right.stage === "scope-predicate" && right.source.executable || scalarLocalTime(right) || directive || empty)) return;
   if (left.stage === "pending-scalars" && left.hasAmountSource &&
       retainsScalarMemberMarker(state, left.marker)) return "retain";
@@ -23281,7 +23284,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
           key: "closed-directive-pair:signed-amount" };
     }
   }
-  if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" && left.signedTarget) {
+  if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
+      (left.signedTarget || !left.prefix && !left.leadingGuard && !left.directiveAlternative && !left.followUp)) {
     const cue = right.stage === "terminal-directive-observation" ? right.leadingGuard : left.trailingAlternative;
     const measured = right.stage === "scalar-source" && !right.source.directiveScope &&
       right.receiving?.kind === "scalar-administration" && !right.receiving.requiredSite &&
@@ -23289,7 +23293,8 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const range = right.stage === "terminal-directive-observation" ? right.alternativeAmount : measured?.doseRange;
     const pendingEnd = right.stage === "terminal-directive-observation" ? right.alternativeEnd : measured?.openDirectiveEnd;
     if (cue && range && range.start >= cue.pending.sourceRange.end &&
-        (!left.trailingAlternative || equalStructuredValues(left.trailingAlternative.pending, cue.pending))) {
+        (left.trailingAlternative ? equalStructuredValues(left.trailingAlternative.pending, cue.pending) :
+          context.tokens[split - 1].sourceEnd <= cue.pending.sourceRange.start)) {
       // A signed restriction and an opposite authored dose keep their
       // two actual sources. This transports no exclusive-choice decision.
       if (pendingEnd !== undefined) return { stage: "open-alternative-pair", alternative: cue, amount: range,
@@ -23601,7 +23606,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       (!state.pending || left.leadingGuard && equalStructuredValues(state.pending, left.leadingGuard.pending)))
     // The native Time/Course refinement keeps the selected signed scope
     // and its still-open alternative link, when the original C does.
-    return terminalDirectiveBound(left.featureBound + right.source.features, left.leadingGuard, left.prefix);
+    return retainSignedMember(left, left.featureBound + right.source.features, left.precedingTime, left.signedMemberMarker);
   if (state.pending) return;
   if (left.stage === "terminal-directive-observation" && right.stage === "scope-predicate" &&
       !right.source.marked)
