@@ -3555,7 +3555,10 @@ export function scopedLocalCoverage(context: HpsgClauseContext,
     if (i) splits[end] = [prior.end, start];
     if (linkEnd !== end) splits[linkEnd] = [end];
     for (let p = start; p < end; p++) ends[p] = p === start ? linkEnd : end;
-    for (let p = end; p < linkEnd; p++) ends[p] = cells[i + 1].end;
+    // A terminal delimiter has no following local body. Its closure
+    // stays on the full prefix split already recorded at linkEnd.
+    const nextEnd = cells[i + 1]?.end ?? linkEnd;
+    for (let p = end; p < linkEnd; p++) ends[p] = nextEnd;
   }
   return sealOrderedPrefix(limit, ends, splits);
 }
