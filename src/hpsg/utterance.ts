@@ -21149,7 +21149,7 @@ interface UtterancePendingScopedScalarsCurrent {
 /** Fixed observations of a closed scalar modifier in the original receiver.
  * The current relation retains predicate facts and ranges, never a Sign. */
 const enum ScalarModifierDimension { Day = 1, Time = 2, Cadence = 4, Prn = 8, Course = 16, AuthoredTime = 32, ActivityTime = 64, OccurrenceBound = 128, StatedCount = 256, DosePeriodMax = 512, DoseAdminMax = 1024, Division = 2048,
-  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536, OpenOccurrence = 131072, PhaseOrigin = 262144, AdminDuration = 524288 }
+  MonthDay = 4096, CalendarDate = 8192, ClockWindow = 16384, ActivityWindow = 32768, UnresolvedClock = 65536, OpenOccurrence = 131072, PhaseOrigin = 262144, AdminDuration = 524288, CycleDay = 1048576, RepeatCycle = 2097152 }
 
 // Retain separate occupancy for restrictions that can accompany a cadence.
 // Their actual dates, intervals and interpretation stay on the selected sign.
@@ -21163,11 +21163,15 @@ function scalarRestrictionDimensions(schedule: HpsgSynsem["head"]["schedule"]): 
     (schedule.phaseStartReference !== undefined || schedule.treatmentStartOffsetDays !== undefined
       ? ScalarModifierDimension.PhaseOrigin : 0) |
     (schedule.administrationDuration !== undefined || schedule.administrationDurationRange !== undefined
-      ? ScalarModifierDimension.AdminDuration : 0);
+      ? ScalarModifierDimension.AdminDuration : 0) |
+    (schedule.cycleDayConstraint ? ScalarModifierDimension.CycleDay : 0) |
+    (schedule.repeatCycle !== undefined || schedule.repeatCount !== undefined
+      ? ScalarModifierDimension.RepeatCycle : 0);
 }
 const scalarRestrictions = ScalarModifierDimension.MonthDay | ScalarModifierDimension.CalendarDate |
   ScalarModifierDimension.ClockWindow | ScalarModifierDimension.ActivityWindow | ScalarModifierDimension.UnresolvedClock |
-  ScalarModifierDimension.PhaseOrigin | ScalarModifierDimension.AdminDuration;
+  ScalarModifierDimension.PhaseOrigin | ScalarModifierDimension.AdminDuration |
+  ScalarModifierDimension.CycleDay | ScalarModifierDimension.RepeatCycle;
 
 /** Receiving occupancy for the two different registered Time sources.
  * The originating graph edge retains all branch witnesses and values. */
@@ -21444,6 +21448,7 @@ function scalarReceiverShape(sign: HpsgSign, dose: boolean, guarded = false, rec
   return onlyDefinedFields(head, dose ? ["dose", "route", "schedule"] : ["route", "schedule"]) &&
     onlyDefinedFields(head.schedule, [...CADENCE, ...COURSE, ...NEXT_ORIGIN, "dayOfWeek", "timeOfDay", "when",
       "dayOfMonth", "calendarEvents", "clockWindow", "eventWindow", "unresolvedClock",
+      "cycleDayConstraint", "repeatCycle", "repeatCount",
       "administrationDuration", "administrationDurationMax", "administrationDurationComparator",
       "administrationDurationUnit", "administrationDurationRange",
       "offset", "offsetMin", "offsetMax", "sourceRanges", "attachmentClass",
@@ -21619,6 +21624,7 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
         !durations?.length && schedule.sourceRanges?.length === 1) return schedule.sourceRanges[0];
     return;
   }
+  if (schedule.repeatCycle && schedule.sourceRanges?.length === 1) return schedule.sourceRanges[0];
   if (durations?.length !== 1) return;
   const duration = durations[0];
   if (duration.kind === "duration" && !duration.followsCourse) return duration.sourceRange;
@@ -21978,7 +21984,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
   source: ScalarUnificationConstraint | GuardedScalarConstraint,
   left: ScalarReceivingRead | undefined, right: ScalarReceivingRead | undefined,
   start: number, split: number, end: number): ScalarReceivingRead | undefined {
-  if (!context || source.cycle || source.preparationBinding && source.members !== 1) return;
+  if (!context || source.preparationBinding && source.members !== 1) return;
   if (source.localProcedureActivity === "marked" && right?.kind === "coordination-marker") return right;
   if (source.calendarHold === "attached" && left?.kind === "scalar-administration" && left.bound && left.doseRange)
     return scalarAdministrationReceiving(context, left, start, end);
