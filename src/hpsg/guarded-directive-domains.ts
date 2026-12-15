@@ -1414,6 +1414,43 @@ function scalarSourceOwned(sign: HpsgSign): number | undefined {
   return owned;
 }
 
+/** The original positive owner may still owe its Amount and ordered
+ * scheduled qualifiers. A fixed Course is an extent of that same Action,
+ * not another target or a licence to expose its half-built record. */
+function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
+  expectsAmount: boolean, expectsTime: boolean): boolean {
+  let amount: AdviceFrame["args"][number]["span"];
+  let course: AdviceFrame["args"][number]["span"];
+  let firstTime = Infinity, lastTime = end, authoredTime = false, statedCourseRelation = false;
+  for (const argument of action.args) {
+    const span = argument.span;
+    if (span && argument.role === AdviceArgumentRole.Time) authoredTime = true;
+    if (!span || span.end <= end) continue;
+    if (span.start < end || span.end > action.span.end) return false;
+    switch (argument.role) {
+      case AdviceArgumentRole.Amount:
+        if (bound || amount || !expectsAmount) return false;
+        amount = span;
+        break;
+      case AdviceArgumentRole.Time:
+        if (!expectsTime || span.start < lastTime) return false;
+        firstTime = Math.min(firstTime, span.start);
+        lastTime = span.end;
+        break;
+      case AdviceArgumentRole.Duration:
+        if (course || argument.relation !== undefined && argument.relation !== AdviceRelation.For) return false;
+        course = span;
+        statedCourseRelation = argument.relation === AdviceRelation.For;
+        break;
+      default: return false;
+    }
+  }
+  // A bare Duration without a scheduled source is not necessarily a
+  // Course: it can bind the duration of the individual administration.
+  return !!course && (statedCourseRelation || authoredTime) && course.end === action.span.end && lastTime <= course.start &&
+    (bound || !!amount && amount.end <= Math.min(firstTime, course.start));
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const clinical = guarded && !!head.dose && !!cont.clinicalAdjunct?.condition &&
@@ -1475,6 +1512,8 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
       const target = hold.targetSource, end = sign.tokens[sign.tokens.length - 1].sourceEnd;
       if (!method || !target?.length || target[0].start !== action.span.start ||
           target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
+      if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
+          !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length))) continue;
       let pending: AdviceFrame["args"][number] | undefined;
       for (const argument of action.args) {
         const span = argument.span;

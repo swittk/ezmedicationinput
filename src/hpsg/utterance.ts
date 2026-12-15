@@ -21650,9 +21650,22 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       dimensions: administration.dimensions | ScalarModifierDimension.Prn, indicationRange }, start, end);
   }
   if (source.type === "head-marker-phrase" && source.members === 1 && source.scopeOwner &&
+      left?.kind === "empty-marker") {
+    const observed = right?.kind === "scalar-administration" ? right :
+      right?.kind === "marked-bound-modifier" ? right.body : undefined;
+    if (observed?.bound && observed.doseRange && context.tokens[split - 1].sourceEnd <= observed.doseRange.start) {
+      // The leading marker carries no fields into the original Amount
+      // or any distinct open relation on its trailing boundary.
+      const body = scalarAdministrationReceiving(context, observed, start, end);
+      return right?.kind === "marked-bound-modifier" ? markedBoundModifier(body, right.marker, start) : body;
+    }
+  }
+  if (source.type === "head-marker-phrase" && source.members === 1 && source.scopeOwner &&
       right?.kind === "empty-marker" && left?.kind === "scalar-administration" && left.bound &&
       (source.pendingEnd !== undefined && source.pendingEnd > context.tokens[end - 1].sourceEnd ||
-       left.directiveClosed && left.boundCadence && left.boundCadence.end <= context.tokens[split].sourceStart))
+       left.directiveClosed && left.boundCadence && left.boundCadence.end <= context.tokens[split].sourceStart ||
+       source.kind === "guarded-scalar" && source.measuredClinicalScope && left.guarded && left.doseRange &&
+         left.doseRange.end <= context.tokens[split].sourceStart))
     return scalarAdministrationReceiving(context, left, start, end);
   if (source.kind === "guarded-scalar" && source.followUp && source.members === 1 &&
       !!(source.traits & SIGN_TRAIT_BITS.dose) && administration?.doseRange)
@@ -22474,7 +22487,8 @@ function scalarProcedureSource(active: HpsgActiveConstraint | undefined): Scalar
       (!(source.traits & SIGN_TRAIT_BITS["administration-head"]) ||
         source.scopeOwner && !source.preparationBinding &&
           (!(source.traits & SIGN_TRAIT_BITS.site) || source.kind === "scalar-unification" &&
-            source.members === 1 && (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" || source.type === "head-adjunct-phrase")))) return source;
+            source.members === 1 && (!(source.traits & SIGN_TRAIT_BITS.dose) || source.type === "head-complement-phrase" ||
+              source.type === "head-adjunct-phrase" || source.type === "head-marker-phrase")))) return source;
 }
 
 function scalarProcedureFields(source: ScalarUnificationConstraint | GuardedScalarConstraint,
@@ -22506,7 +22520,9 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
       scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         actions[0].predicate.semanticClass !== "administration") return null;
   const receiving = scalarReceivingRead(context, sign, scalar);
-  if (sign.synsem.head.dose?.actionBinding && !receiving) return null;
+  if (sign.synsem.head.dose?.actionBinding && !receiving &&
+      (scalar.kind !== "scalar-unification" || scalar.pendingEnd === undefined ||
+        scalar.pendingEnd <= sign.tokens[sign.tokens.length - 1].sourceEnd)) return null;
   return { stage: "scalar-source", source: scalar, memberRead: procedureMemberRead(sign.synsem), receiving,
     localAlternateDirective: localTerminalAlternative(sign) ? true : undefined };
 }
@@ -22606,6 +22622,7 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
   const openEnd = owner.read.openDirectiveEnd;
   const closesDirective = openEnd !== undefined &&
     (clock && clock.start <= openEnd && openEnd <= clock.end ||
+      course && course.start <= openEnd && openEnd <= course.end ||
       event && !marker && !priorEvent && event.end === openEnd && event.end === context.tokens[end - 1].sourceEnd);
   const body = scalarAdministrationReceiving(context, { ...owner.read,
     openDirectiveEnd: closesDirective ? undefined : openEnd,
@@ -22895,7 +22912,9 @@ function retainsScalarMemberMarker(active: HpsgActiveConstraint | undefined,
 
 function implicitScalarMemberMarker(active: HpsgActiveConstraint | undefined,
   left: UtteranceCurrent | UtteranceCurrentConstraint, right: UtteranceCurrent | UtteranceCurrentConstraint) {
-  if (left.stage !== "implicit-delimiter" || left.pending.kind !== "coordination" || !scalarMemberSeries(right)) return;
+  if (left.stage !== "implicit-delimiter" || left.pending.kind !== "coordination" ||
+      !(scalarMemberSeries(right) || right.stage === "bound-amount-owner" && right.read.bound &&
+        right.read.doseRange && !right.read.guarded && left.pending.sourceRange.end <= right.read.doseRange.start)) return;
   const receiving = scalarCoordinationReceiving({ coordination: "conjunction",
     implicit: true, sourceRange: left.pending.sourceRange });
   return retainsPendingTimeMarker(active, receiving.marker) ? receiving : undefined;
@@ -22906,6 +22925,22 @@ function scalarLocalTime(input: UtteranceCurrent | UtteranceCurrentConstraint): 
       input.receiving.coordinationMarker) return false;
   const { dimensions } = input.receiving;
   return !!dimensions && !(dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Course));
+}
+
+/** Only native ranges which have already selected their owner contribute
+ * to a pending member refinement. No missing timing axis is inferred. */
+function observesPendingScalarTiming(read: ScalarModifierReceivingRead): boolean {
+  if (!read.dimensions || read.route || read.procedureSchedule || read.coordinationMarker) return false;
+  const time = read.timeFrontier?.clock ?? read.timeFrontier?.event;
+  const day = read.position?.day ? read.position : undefined;
+  const positionTime = read.position?.time ? read.position.lastTime : undefined;
+  const cadence = read.selectedCadenceRange ?? (read.eventCadence ? read.timeFrontier?.event : undefined);
+  const course = read.selectedCourseRange;
+  const observed = (time || positionTime !== undefined ? ScalarModifierDimension.Time : 0) |
+    (day ? ScalarModifierDimension.Day : 0) |
+    (cadence ? ScalarModifierDimension.Cadence : 0) | (course ? ScalarModifierDimension.Course : 0);
+  return observed === read.dimensions && (!course || read.frontedCourse ||
+    Math.max(time?.end ?? 0, positionTime ?? 0, day?.lastDay ?? 0, cadence?.end ?? 0) <= course.start);
 }
 
 /** This is an observation of the original Utterance edge, not a
@@ -23006,12 +23041,9 @@ function scalarMemberTransport(state: UtteranceConstraint,
       // following conjunction has not received another Amount on this edge.
       return "retain";
   }
-  if (left.stage === "pending-scalars" && left.hasAmountSource && left.marker.stage !== "conjunction-marker" &&
+  if (left.stage === "pending-scalars" && left.hasAmountSource &&
       retainsScalarMemberMarker(state, left.marker) && right.stage === "scalar-source" &&
-      right.receiving?.kind === "scalar-modifier" && !right.receiving.coordinationMarker &&
-      !right.receiving.procedureSchedule && !right.receiving.route &&
-      (right.receiving.selectedCadenceRange || right.receiving.eventCadence && right.receiving.timeFrontier?.event) &&
-      !(right.receiving.dimensions & ~(ScalarModifierDimension.Time | ScalarModifierDimension.Cadence)))
+      right.receiving?.kind === "scalar-modifier" && observesPendingScalarTiming(right.receiving))
     return "retain";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource && right.stage === "scalar-source" &&
       right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Cadence &&
@@ -24322,8 +24354,18 @@ export function utteranceCurrentQuery(
           nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
             adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
           nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
-      if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key)
-        return projectScalarReceiving(query.source, query.receiving, start);
+      if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key) {
+        const source = query.source;
+        if (!query.receiving && source.kind === "scalar-unification" &&
+            source.members === 1 && source.scopeOwner && !source.directiveScope &&
+            !source.selectedProcedureSite && !source.preparationBinding &&
+            !!(source.traits & SIGN_TRAIT_BITS["administration-head"]) &&
+            source.pendingEnd !== undefined && source.pendingEnd > context.tokens[end - 1].sourceEnd)
+          // The selected Action owns source outside this operand. Keep
+          // its pending inputs in the original unification production.
+          return undefined;
+        return projectScalarReceiving(source, query.receiving, start);
+      }
       if (producer === independentActions && query.stage === "procedure-program-observation" && query.source.key === active.key)
         return projectIndependentActions(active, start);
       if (producer === utteranceProduction && query.stage === "pending-time" && isConstructedUtterance(active))
