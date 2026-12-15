@@ -20939,6 +20939,7 @@ type UtteranceTimeMarkerCurrent = UtteranceConjunctionCurrent | UtteranceAlterna
 interface UtteranceScalarsCurrent {
   readonly stage: "scalar-members";
   readonly hasAmountSource: boolean;
+  readonly hasIndependentLink?: true;
 }
 
 type ScalarMemberMarkerCurrent = UtteranceConjunctionCurrent | UtteranceSequenceCurrent | UtteranceImplicitThenCurrent;
@@ -20947,6 +20948,7 @@ interface UtterancePendingScalarsCurrent {
   readonly stage: "pending-scalars";
   readonly marker: ScalarMemberMarkerCurrent;
   readonly hasAmountSource: boolean;
+  readonly innerAlternative?: ConditionalLinkObservation;
 }
 
 /** The original scope owns the changed last member. This current view
@@ -22118,10 +22120,12 @@ interface OpenAlternativePair extends HpsgActiveConstraint {
   readonly alternative: ConditionalLinkObservation;
   readonly amount: TextRange;
   readonly pendingEnd: number;
+  readonly outerPending?: HpsgUtterance["pending"];
 }
 interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
   readonly hasAmountSource?: true;
+  readonly outerPending?: HpsgUtterance["pending"];
 }
 /** A one-member Utterance may receive an authored guard after its
  * directive closes. Keep the actual bound without selecting its scope
@@ -22340,6 +22344,7 @@ interface UtteranceScalarsQuery extends HpsgActiveConstraint {
   readonly multiple: boolean;
   readonly hasAmountSource: boolean;
   readonly receiving?: ScalarAdministrationReceivingRead;
+  readonly hasIndependentLink?: true;
 }
 
 interface UtteranceConjunctionQuery extends HpsgActiveConstraint {
@@ -22358,6 +22363,7 @@ interface UtterancePendingScalarsQuery extends HpsgActiveConstraint {
   readonly stage: "pending-scalars";
   readonly marker: ScalarMemberMarkerQuery;
   readonly hasAmountSource: boolean;
+  readonly innerAlternative?: ConditionalLinkObservation;
 }
 
 interface UtteranceScopedScalarsQuery extends HpsgActiveConstraint {
@@ -22707,17 +22713,34 @@ function scalarCurrentHasAmountSource(current: UtteranceAmountCurrent | Utteranc
 }
 
 function scalarMembersQuery(multiple: boolean, hasAmountSource: boolean,
-  receiving?: ScalarAdministrationReceivingRead): UtteranceScalarsQuery {
+  receiving?: ScalarAdministrationReceivingRead, hasIndependentLink?: true): UtteranceScalarsQuery {
   return { stage: "scalar-members",
     key: "utterance-current-scalars:" + Number(multiple) + ":" + Number(hasAmountSource) +
-      (receiving ? ":" + receiving.key : ""), multiple, hasAmountSource, receiving };
+      (receiving ? ":" + receiving.key : "") + (hasIndependentLink ? ":separate-link" : ""),
+    multiple, hasAmountSource, receiving, hasIndependentLink };
+}
+
+function scalarGroupHasIndependentLink(left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): true | undefined {
+  return (left.stage === "scalar-members" && left.hasIndependentLink ||
+    right.stage === "scalar-members" && right.hasIndependentLink ||
+    right.stage === "pending-scalars" &&
+      (right.marker.stage === "implicit-then-marker" || right.marker.stage === "sequence-marker")) ? true : undefined;
+}
+
+function innerOtherwiseCannotBindSequence(left: UtteranceCurrent | UtteranceCurrentConstraint,
+  right: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
+  // The original connective explicitly disallows a separate sequence
+  // inside its consequent. Do not expand an unlicensed group.
+  return left.stage === "conditional-link" && right.stage === "scalar-members" && !!right.hasIndependentLink;
 }
 
 function pendingScalarsQuery(
-  marker: ScalarMemberMarkerQuery, hasAmountSource: boolean
+  marker: ScalarMemberMarkerQuery, hasAmountSource: boolean, innerAlternative?: ConditionalLinkObservation
 ): UtterancePendingScalarsQuery {
   return { stage: "pending-scalars",
-    key: "utterance-current-pending-scalars:" + marker.key + ":" + Number(hasAmountSource), marker, hasAmountSource };
+    key: "utterance-current-pending-scalars:" + marker.key + ":" + Number(hasAmountSource) +
+      (innerAlternative ? ":" + innerAlternative.key : ""), marker, hasAmountSource, innerAlternative };
 }
 
 function scopedScalarsQuery(memberFields: number, ownerAtTail: boolean, site: boolean): UtteranceScopedScalarsQuery {
@@ -22745,7 +22768,7 @@ function scalarAmountRead(input: UtteranceCurrent | UtteranceCurrentConstraint):
 }
 
 function scalarMemberSeries(input: UtteranceCurrent | UtteranceCurrentConstraint): boolean {
-  if (input.stage === "closed-directive-pair") return !!input.hasAmountSource;
+  if (input.stage === "closed-directive-pair") return !!input.hasAmountSource && !input.outerPending;
   if (scalarAmountRead(input)) return true;
   if (input.stage === "scalar-members") return input.hasAmountSource && (!("multiple" in input) || input.multiple);
   // A real positive Method can have a latent withholding port without
@@ -23065,6 +23088,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
 ): TerminalDirectiveObservation | ClosedDirectivePair | OpenAlternativePair | P | undefined {
   const state = active as UtteranceConstraint | undefined;
   if (state?.kind !== "utterance") return;
+  if (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
+      !left.innerAlternative && left.hasAmountSource && right.stage === "conditional-link" &&
+      retainsScalarMemberMarker(active, left.marker)) {
+    // This is the actual inner Otherwise after a measured antecedent.
+    // The separate leading comma stays pending on its original recipient.
+    return ("key" in left ? pendingScalarsQuery(left.marker as ScalarMemberMarkerQuery, true, right) :
+      { ...left, innerAlternative: right }) as P;
+  }
   if (!state.pending && state.members === 2 && left.stage === "terminal-directive-observation" &&
       left.directiveAlternative === "bound" && right.stage === "pending-scalars" &&
       right.hasAmountSource && right.marker.stage !== "conjunction-marker")
@@ -23177,8 +23208,11 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       !right.receiving.route && !right.receiving.procedureSchedule
         ? right.receiving.timeFrontier?.clock ?? right.receiving.timeFrontier?.event : undefined;
     if (time && time.end === pendingEnd && time.start >= context.tokens[split].sourceStart) {
-      if (!state.pending && state.members === 2)
-        return { stage: "closed-directive-pair", hasAmountSource: true, key: "closed-directive-pair:amount" };
+      const outer = left.stage === "open-alternative-pair" ? left.outerPending : undefined;
+      if (state.members === 2 && (outer ? equalStructuredValues(state.pending, outer) : !state.pending))
+        return { stage: "closed-directive-pair", hasAmountSource: true, outerPending: outer,
+          key: "closed-directive-pair:amount" + (outer ? ":outer:" + outer.kind + ":" +
+            outer.sourceRange.start + ":" + outer.sourceRange.end : "") };
       if (left.stage === "terminal-directive-observation" && left.leadingGuard && left.alternativeAmount &&
           state.members === 1 && state.pending && equalStructuredValues(state.pending, left.leadingGuard.pending)) {
         // An actual Time closes only the already-observed extent. The
@@ -23189,12 +23223,21 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       }
     }
   }
-  if (!state.pending && state.members === 2 && left.stage === "scope-predicate" &&
-      left.source.marked && left.source.executable &&
-      (right.stage === "open-alternative-pair" || right.stage === "closed-directive-pair" && right.hasAmountSource))
-    // The original fronted predicate selects its actual member. A
-    // second planned Amount continues to own its own unfilled Time.
-    return right;
+  if (state.members === 2 && (right.stage === "open-alternative-pair" ||
+      right.stage === "closed-directive-pair" && right.hasAmountSource)) {
+    if (state.pending && !right.outerPending &&
+        (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+        equalStructuredValues(state.pending, left.pending))
+      return { ...right, outerPending: left.pending,
+        key: right.key + ":outer:" + left.pending.kind + ":" +
+          left.pending.sourceRange.start + ":" + left.pending.sourceRange.end };
+    if (!state.pending && left.stage === "scope-predicate" && left.source.marked && left.source.executable &&
+        (!right.outerPending || right.outerPending.sourceRange.end <= context.tokens[split - 1].sourceEnd)) {
+      // The original fronted predicate still selects its actual member.
+      // A second planned Amount owns its independently selected Time.
+      return right.outerPending ? { ...right, outerPending: undefined, key: right.key + ":resolved" } : right;
+    }
+  }
   // A closed pair retains both original members on the edge. It cannot
   // supply the single-member receipt or serve as a scalar dose donor.
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
@@ -23461,7 +23504,8 @@ export function utteranceCurrentQuery(
             owner: { site: owner.site, tail: owner.tail, ownerAtTail: owner.ownerAtTail } };
         }
         const hasAmountSource = scalarAmountSource(memberSigns.get(value.members[value.members.length - 1])!);
-        if (!value.pending) return body ?? { stage: "scalar-members", hasAmountSource };
+        if (!value.pending) return body ?? { stage: "scalar-members", hasAmountSource,
+          hasIndependentLink: value.links.some(link => link.kind === "independent" || link.kind === "sequence") ? true : undefined };
         const connector = connectiveSigns.get(value.pending);
         const marker = connector && currentConjunctionMarker(connector);
         if (marker && equalStructuredValues(value.pending, marker.pending) &&
@@ -23523,9 +23567,11 @@ export function utteranceCurrentQuery(
         // has no Utterance body. Keep that actual future read in I. Exact
         // quantities and member counts remain on the original source.
         return scalarMembersQuery(current.stage === "scalar-members", scalarCurrentHasAmountSource(current),
-          current.stage === "scalar-amount" ? current.receiving : undefined);
+          current.stage === "scalar-amount" ? current.receiving : undefined,
+          current.stage === "scalar-members" ? current.hasIndependentLink : undefined);
       if (current.stage === "pending-scalars")
-        return pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery, current.hasAmountSource);
+        return pendingScalarsQuery(this.classify(current.marker) as ScalarMemberMarkerQuery,
+          current.hasAmountSource, current.innerAlternative);
       if (current.stage === "independent-source")
         return independentSourceQuery(current.source, current.owner.ownerAtTail, current.memberRead.fields);
       if (current.stage === "marked-source")
@@ -23595,7 +23641,7 @@ export function utteranceCurrentQuery(
           return pendingTimeQuery(right, left, split);
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
-        if (guardEndpointAsAmount(context, left, right, start, split)) return undefined;
+        if (innerOtherwiseCannotBindSequence(left, right) || guardEndpointAsAmount(context, left, right, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && left.marker.stage === "conjunction-marker" &&
@@ -23627,14 +23673,14 @@ export function utteranceCurrentQuery(
               scalarMemberSeries(right) && retainsScalarMemberMarker(active, left))
             return pendingScalarsQuery(left, true);
           const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
-          if (members === "join") return scalarMembersQuery(true, true);
+          if (members === "join") return scalarMembersQuery(true, true, undefined, scalarGroupHasIndependentLink(left, right));
           if (members === "retain") return left;
           if (members === "retain-right") return right;
           if (members === "incompatible") return undefined;
           if (left.stage === "conjunction-marker" && right.stage === "scalar-members")
             return pendingScalarsQuery(left, right.hasAmountSource);
           if (left.stage === "scalar-members" && right.stage === "pending-scalars")
-            return scalarMembersQuery(true, right.hasAmountSource);
+            return scalarMembersQuery(true, right.hasAmountSource, undefined, scalarGroupHasIndependentLink(left, right));
           if (right.stage === "marked-source" && acceptsScalarScope(right.source, right.eventsInherited)) {
             // Native local scope closes the leading Then with the last
             // scalar's real Dose endpoint. Only that member is refined.
@@ -23731,7 +23777,7 @@ export function utteranceCurrentQuery(
           return { stage: "pending-time", body: right, marker: left, memberStart: split };
         if (left.stage === "pending-time" && right.stage === "implicit-delimiter" && end === context.limit &&
             retainsPendingTimeMarker(active, left.marker.receiving?.marker)) return left;
-        if (guardEndpointAsAmount(context, left, right, start, split)) return undefined;
+        if (innerOtherwiseCannotBindSequence(left, right) || guardEndpointAsAmount(context, left, right, start, split)) return undefined;
         const directive = transportDirectiveReceipt(context, active, left, right, start, split, end);
         if (directive) return directive;
         if (left.stage === "pending-time" && left.marker.stage === "conjunction-marker" &&
@@ -23759,7 +23805,8 @@ export function utteranceCurrentQuery(
               scalarMemberSeries(right) && retainsScalarMemberMarker(active, left))
             return { stage: "pending-scalars", marker: left, hasAmountSource: true };
           const members = scalarMemberTransport(active as UtteranceConstraint, left, right, end === context.limit);
-          if (members === "join") return { stage: "scalar-members", hasAmountSource: true };
+          if (members === "join") return { stage: "scalar-members", hasAmountSource: true,
+            hasIndependentLink: scalarGroupHasIndependentLink(left, right) };
           if (members === "retain") return left;
           if (members === "retain-right") return right;
           if (members === "incompatible") return undefined;
@@ -23768,7 +23815,8 @@ export function utteranceCurrentQuery(
             return { stage: "pending-scalars", marker: left, hasAmountSource: scalarCurrentHasAmountSource(right) };
           if ((left.stage === "scalar-amount" || left.stage === "scalar-members") &&
               right.stage === "pending-scalars")
-            return { stage: "scalar-members", hasAmountSource: right.hasAmountSource };
+            return { stage: "scalar-members", hasAmountSource: right.hasAmountSource,
+              hasIndependentLink: scalarGroupHasIndependentLink(left, right) };
           if (right.stage === "marked-source" && acceptsScalarScope(right.source, right.eventsInherited)) {
             if (left.stage === "scalar-members" && left.hasAmountSource)
               return { stage: "scoped-scalars", owner: right.owner,
@@ -23838,7 +23886,8 @@ export function utteranceCurrentQuery(
       if (producer === utteranceProduction && isConstructedUtterance(active)) {
         const state = active as UtteranceConstraint;
         if ((query.stage === "closed-directive-pair" || query.stage === "open-alternative-pair") &&
-            !state.pending && state.members === 2) return state;
+            state.members === 2 && (query.outerPending
+              ? equalStructuredValues(state.pending, query.outerPending) : !state.pending)) return state;
         if (query.stage === "terminal-directive-observation" && state.members === 1)
           return { ...state, featureBound: query.featureBound };
         if (query.stage === "procedure-program-observation" && state.members === 1)
