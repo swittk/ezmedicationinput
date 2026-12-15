@@ -1851,6 +1851,30 @@ function selectedAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bo
   if (selected === undefined) values[key] = selected = deduceAdjunctOperand(right, slot, adjacent) ?? false;
   return selected || undefined;
 }
+/** A selected, closed Scope whose consequent is advice, not an
+ * administration or an open withholding target. The actual caution stays
+ * on the advice Action after joining an adjacent medication. */
+function closedScopedAdvice(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  const conditions = valence.instructionConditionAntecedents;
+  if (head.method || head.dose || head.schedule || head.route || valence.prn ||
+      !actions?.length || !cont.scopeClosed || cont.utterance || cont.clinicalAdjunct?.withholding ||
+      valence.instructionWithholding?.length || conditions?.length !== 1 || !closed(sign) ||
+      !selectedDirectiveClosure(sign).closed) return false;
+  const scope = conditions[0];
+  if (!scope.clinicalCondition || !scope.predicate || scope.alternative || scope.frames.length !== actions.length) return false;
+  const owners = selectedActionOccurrences(actions);
+  let independent = false;
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    if (owners.current(scope.frames[i]) !== action || action.predicate.semanticClass === "administration" ||
+        action.polarity || action.modality ||
+        action.force !== AdviceForce.Sequence && action.force !== AdviceForce.Instruction) return false;
+    independent ||= !isFollowUpAction(action);
+  }
+  return independent;
+}
+
 function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: boolean): {
   type: HpsgSign["type"]; rule: string; boundary?: boolean;
 } | undefined {
@@ -1867,6 +1891,8 @@ function deduceAdjunctOperand(right: HpsgSign, slot: AdjunctSlot, adjacent: bool
     return { type: "head-marker-phrase", rule: "hpsg.cx.utterance.punctuated-linker" };
   // Method + Manner alone is a local adjunct, not an administration
   // awaiting a new Dose. The adjacent measured Method must license it.
+  if (implicit && adjacent && closedScopedAdvice(right))
+    return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.administration-instruction-adjunct" };
   if (implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   const negative = negativeAdjunct(right) && !separateInstructionWarning(right) || measuredProhibition(right);
@@ -2126,7 +2152,7 @@ export function markedAdjunctRule(
     return { ...query, project(producer, active, input, start, end) {
       const body = input as UtteranceCurrentConstraint;
       if (body.stage !== "scalar-source" || body.source.kind !== "guarded-scalar" ||
-          !body.source.directiveScope) return undefined;
+          !body.source.directiveScope && !body.source.independentAdvice) return undefined;
       return query.project(producer, active, body, start, end);
     } };
   },
@@ -21694,7 +21720,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
     const modifier = left?.kind === "scalar-modifier" ? left : right?.kind === "scalar-modifier" ? right : undefined;
     const marker = left?.kind === "coordination-marker" ? left.marker :
       right?.kind === "coordination-marker" ? right.marker : undefined;
-    if (modifier && modifier.dimensions && marker)
+    if (modifier && (modifier.dimensions || modifier.productRoute) && marker)
       return scalarModifierReceivingAt(context, { ...modifier,
         coordinationMarker: modifier.coordinationMarker ?? marker }, start, end);
     if (left?.kind === "empty-marker" && right?.kind === "scalar-modifier")
@@ -21892,13 +21918,14 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal,
         right: UtteranceRole.AfterPhrase | 4 } };
   }
-  if (source.kind === "guarded-scalar" && source.followUp && !source.directiveScope &&
-      source.members === 1 && !(source.traits & SIGN_TRAIT_BITS.dose)) {
+  if (source.kind === "guarded-scalar" && !source.directiveScope &&
+      (source.independentAdvice || source.followUp && source.members === 1) &&
+      !(source.traits & SIGN_TRAIT_BITS.dose)) {
     // Current scope already owns this standalone Action's predicate.
     // It is available as advice on the actual adjacent recipient, not
     // an independent administration nor a scalar donor.
-    return { key: "foreign-guarded-follow-up:" + source.key, members: 1, rankMode: 12,
-      actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+    return { key: "foreign-guarded-advice:" + source.key, members: 1, rankMode: 12,
+      actionCount: source.members, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
         adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
@@ -22204,6 +22231,8 @@ function markedDirectiveBound(featureBound: number, selectedPosition?: true, sig
 
 function observedTerminalDirective(sign: HpsgSign): TerminalDirectiveObservation | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
+  if (closedScopedAdvice(sign))
+    return terminalDirectiveBound(2 * sign.tokens.length + 4);
   if (head.dose || cont.utterance || valence.instructionActions?.length !== 1) return;
   const action = valence.instructionActions[0];
   if (closedTerminalInstruction(sign) || localTerminalAlternative(sign) || !head.method && !head.route && !head.schedule &&
@@ -22401,7 +22430,7 @@ function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarCo
  * scope and application field through the original temporal selections. Other
  * Method classes need their actual argument-changing source equation. */
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
-  const source = scalarScopeConstraint(sign);
+  const source = scalarScopeConstraint(sign, context?.options);
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   const scalar = scalarProcedureSource(source);
   const actions = sign.synsem.valence.instructionActions;
@@ -23247,6 +23276,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   const complete = (input: P) => input.stage === "terminal-directive-observation" ||
     input.stage === "procedure-program-observation" && !input.source.marker ||
     input.stage === "scalar-source" && (input.source.directiveScope && input.source.pendingEnd === undefined ||
+      input.source.independentAdvice && !(input.source.traits & SIGN_TRAIT_BITS.dose) ||
       input.source.selectedProcedureSite === "closed" ||
       input.receiving?.kind === "scalar-administration" && input.receiving.unmeasured &&
         input.source.pendingEnd === undefined && !!input.receiving.unmeasuredSite);
@@ -23751,6 +23781,7 @@ export function utteranceCurrentQuery(
           return { ...state, featureBound: query.source.features };
         if (state.members === 1 && query.stage === "scalar-source" &&
             (query.source.directiveScope && query.source.pendingEnd === undefined ||
+             query.source.independentAdvice && !(query.source.traits & SIGN_TRAIT_BITS.dose) ||
              query.source.selectedProcedureSite === "closed" ||
              query.source.pendingEnd === undefined && query.receiving?.kind === "scalar-administration" &&
                (query.receiving.unmeasured && !!query.receiving.unmeasuredSite ||

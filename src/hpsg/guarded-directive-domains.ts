@@ -7,10 +7,11 @@ import { preparedRecipientDomains, procedureSequenceConstraint, procedureSequenc
 import { procedureMethodInputConstraint, composeProcedureMethodConstraint,
   type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { independentActionTechnique, composeIndependentActionTechnique, type IndependentActionTechnique } from "./administration-technique";
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type ParseOptions } from "../types";
 import { inheritedOrderedEvents, selectedActionOrigin, selectedActionOccurrences, selectedActionOwnsMethod, intrinsicActionDirective, inheritedActionEvent, opaqueWorkflowArgument } from "./action-binding";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, isFollowUpAction } from "./action-directives";
 import { commandRole, BoundaryRole, durationProcedure, selectedDirectiveClosure, type NativeUnificationSource } from "./unification";
+import { frameActionDefinition } from "../instruction-graph-ownership";
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import type { HpsgEventSelection } from "./event-constituents";
 import { scopeSelectedSite } from "./action-scope";
@@ -1271,6 +1272,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly features: number;
   readonly owned: number;
   readonly followUp?: true;
+  readonly independentAdvice?: true;
 }
 
 function scalarConstraint(
@@ -1694,12 +1696,18 @@ function withholdingScopeTarget(sign: HpsgSign): ScalarUnificationConstraint | u
 /** A closed ancillary command has an original Action and Directive,
  * but no Dose, Method, Event, or independent clinical receiver. It can
  * supply a conjunct of a selected signed target without becoming a dose. */
-function ancillaryDirectiveOperand(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const frame = valence.instructionActions?.[0], directive = valence.instructionDirectives?.[0];
-  const followUp = frame?.force === AdviceForce.Sequence && isFollowUpAction(frame);
-  if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && followUp)) ||
-      !frame || !directive || frame.force !== AdviceForce.Instruction && !followUp || frame.polarity || frame.modality ||
+  const sequence = frame?.force === AdviceForce.Sequence && frame.predicate.semanticClass !== "administration";
+  const followUp = sequence && isFollowUpAction(frame);
+  // A condition-capable verb can select a non-medication object instead.
+  // Its registered medication effect stays unavailable absent its actual
+  // withholding valence. Ordinary procedure Actions keep their existing port.
+  const independent = !!(sequence && !followUp &&
+    frameActionDefinition(frame, options)?.argumentParserConfig?.medicationConditionEffect);
+  if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp))) ||
+      !frame || !directive || frame.force !== AdviceForce.Instruction && !independent && !followUp || frame.polarity || frame.modality ||
       valence.instructionActions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       directive.frame !== frame || !onlyProcedureFields(head, []) ||
       !onlyProcedureFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) ||
@@ -1710,7 +1718,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign): ScalarUnificationConstraint 
       hasDirectiveGovernor(valence.instructionActions)) return;
   const value = withDirectiveCoordination(scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
     cont.clauseKind, 1, owned, false, sign.tokens.length, false), "ancillary");
-  return retainRegisteredFollowUp(value, followUp);
+  return retainIndependentAdvice(retainRegisteredFollowUp(value, followUp), independent);
 }
 
 function retainRegisteredFollowUp<T extends ScalarUnificationConstraint>(value: T, followUp: boolean): T {
@@ -1748,8 +1756,9 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
       source.schedule, false, false, source.clause, source.members, source.owned + marker.owned,
       source.scopeOwner, source.sourceWidth + marker.sourceWidth, false, undefined, undefined,
       source.directiveScope, source.signedNegative);
-    return retainRegisteredFollowUp(
-      withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary"), !!source.followUp);
+    return retainIndependentAdvice(retainRegisteredFollowUp(
+      withDirectiveCoordination(result, signedConjunct(source) ? "marked-target" : "marked-ancillary"), !!source.followUp),
+    !!source.independentAdvice);
   }
   if (!first || !second) return;
   const leftMarked = first.directiveCoordination === "marked-target" || first.directiveCoordination === "marked-ancillary";
@@ -1757,16 +1766,21 @@ function composeDirectiveCoordination(a: IndependentActionInput, b: IndependentA
   if (leftMarked === rightMarked) return;
   const marked = leftMarked ? first : second, plain = leftMarked ? second : first;
   const target = marked.directiveCoordination === "marked-target" ? marked : plain;
-  if (marked.directiveCoordination === "marked-target" ? plain.directiveCoordination !== "ancillary" : !signedConjunct(plain)) return;
+  const independent = marked.directiveCoordination === "marked-ancillary" &&
+    !!(marked.independentAdvice || plain.independentAdvice) &&
+    (plain.directiveCoordination === "ancillary" || plain.directiveCoordination === "coordinated" && !plain.directiveScope);
+  if (!independent &&
+      (marked.directiveCoordination === "marked-target" ? plain.directiveCoordination !== "ancillary" : !signedConjunct(plain))) return;
   const traits = (value: ScalarUnificationConstraint) => value.traits |
     (value === marked ? SIGN_TRAIT_BITS["marked-action"] : 0);
   const schema = selectSchema(traits(first), traits(second), undefined, undefined, false);
   if (schema?.construction.operation !== "coordinate-actions") return;
-  return retainRegisteredFollowUp(withDirectiveCoordination(scalarConstraint(schema.motherType,
+  return retainIndependentAdvice(retainRegisteredFollowUp(withDirectiveCoordination(scalarConstraint(schema.motherType,
     (first.traits | second.traits) & ~SIGN_TRAIT_BITS.marked,
     target.route, target.schedule, false, false, target.clause, first.members + second.members,
-    first.owned + second.owned, true, first.sourceWidth + second.sourceWidth, false,
-    undefined, undefined, "target", target.signedNegative), "coordinated"), !!(first.followUp || second.followUp));
+    first.owned + second.owned, !independent, first.sourceWidth + second.sourceWidth, false,
+    undefined, undefined, independent ? undefined : "target", target.signedNegative),
+  "coordinated"), !!(first.followUp || second.followUp)), independent);
 }
 
 /** The original ordered schema supplies the construction part of I.
@@ -1926,13 +1940,19 @@ export function guardedScalarConstraint(sign: HpsgSign): GuardedScalarConstraint
   return value && guardedScalarDescriptor(value);
 }
 
-export function scalarScopeConstraint(sign: HpsgSign): ScalarScopeConstraint | undefined {
-  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign) ?? scalarUnificationConstraint(sign) ?? ancillaryDirectiveOperand(sign);
+export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions): ScalarScopeConstraint | undefined {
+  return scopePredicateConstraint(sign) ?? guardedScalarConstraint(sign) ?? scalarUnificationConstraint(sign) ?? ancillaryDirectiveOperand(sign, options);
 }
 
 /** Named candidate roles for this descriptor union only. The registered
  * producer owns its role-bit namespace. These are not semantic acceptance
  * or a proof of exclusion from other original receiving operations. */
+function independentAdviceOperand(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
+  return !value.directiveScope && !(value.traits & SIGN_TRAIT_BITS.dose) &&
+    (value.directiveCoordination === "ancillary" && (value.followUp || value.independentAdvice) ||
+      value.directiveCoordination === "coordinated" && !!value.independentAdvice);
+}
+
 export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   scopePredicate: boolean; scopeTarget: boolean; scalarUnification: boolean;
 } {
@@ -1940,7 +1960,7 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   return {
     scopePredicate,
     scopeTarget: value.kind !== "scope-predicate" && (signedConjunct(value) && value.directiveCoordination !== "marked-target" ||
-      value.directiveCoordination === "ancillary" && !!value.followUp || value.scopeOwner && !value.preparationBinding &&
+      independentAdviceOperand(value) || value.scopeOwner && !value.preparationBinding &&
       !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
       !(value.traits & SIGN_TRAIT_BITS.condition)),
     scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime && !value.directiveCoordination
@@ -1971,7 +1991,7 @@ export function composeScopePredicateConstraint(
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
       !scalarScopeReceivingRoles(target).scopeTarget) return;
   const directive = target.directiveScope === "target";
-  const advice = target.directiveCoordination === "ancillary" && !!target.followUp;
+  const advice = independentAdviceOperand(target);
   // An exact standalone Follow-up reads a registered clinical predicate.
   // An opaque longer reading cannot take the authored alternative cue
   // away from the preceding medication's already typed predicate.
@@ -1995,8 +2015,15 @@ export function composeScopePredicateConstraint(
     return guardedScalarDescriptor(retainRegisteredFollowUp(
       { ...original, key, countFreeKey: key, measuredProhibition: target.measuredProhibition }, !!target.followUp));
   }
-  return guardedScalarDescriptor(retainRegisteredFollowUp(
-    !directive && !advice && predicate.executable ? measuredClinicalScalar(original) : original, !!target.followUp));
+  const scoped = !directive && !advice && predicate.executable ? measuredClinicalScalar(original) : original;
+  const received = retainRegisteredFollowUp(scoped, !!target.followUp);
+  return guardedScalarDescriptor(retainIndependentAdvice(received, advice && !!target.independentAdvice));
+}
+
+function retainIndependentAdvice(value: ScalarUnificationConstraint, advice: boolean): ScalarUnificationConstraint {
+  if (!advice || value.independentAdvice) return value;
+  const key = value.key + "|independent-advice";
+  return { ...value, independentAdvice: true, key, countFreeKey: key };
 }
 
 /** The same ordinary scalar schema equation receives a guarded source.
@@ -2016,8 +2043,11 @@ export function composeGuardedScalarConstraint(
   const scalar = left.measuredClinicalScope || right.measuredClinicalScope ? measuredClinicalScalar(value) : value;
   // This original scalar refinement cannot drop its single closed
   // Action's advice interface when a temporal daughter is observed.
-  return guardedScalarDescriptor(retainRegisteredFollowUp(scalar,
-    scalar.members === 1 && !!(left.followUp || right.followUp)));
+  const original = retainRegisteredFollowUp(scalar, scalar.members === 1 && !!(left.followUp || right.followUp));
+  const independent = !!(left.independentAdvice && !right.members && scalar.members === left.members ||
+    right.independentAdvice && !left.members && scalar.members === right.members);
+  return guardedScalarDescriptor(retainIndependentAdvice(original,
+    independent && !((left.traits | right.traits) & SIGN_TRAIT_BITS.dose)));
 }
 
 /** One schema-only dispatch for the existing producer to bind. No role
@@ -2219,8 +2249,8 @@ export function leadingImplicitActionConstraint(source: IndependentActionConstra
   return markedActionConstraint(source);
 }
 
-function independentActionInput(sign: HpsgSign): IndependentActionInput | undefined {
-  const scalar = scalarScopeConstraint(sign);
+function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined): IndependentActionInput | undefined {
+  const scalar = scalarScopeConstraint(sign, options);
   const preparation = preparedTransferConstraint(sign);
   if (preparation) return sharedPreparedInput(preparation, scalar);
   const conjunction = preparedConjunctionConstraint(sign);
@@ -2546,7 +2576,7 @@ export function composeProcedureEventConstraint(left: HpsgActiveConstraint, righ
 // technique contradiction49199 is corrected by the shared native operation.
 export function independentActionProduction(): HpsgRestrictedProduction<HpsgClauseContext> {
   const input = (context: HpsgClauseContext, sign: HpsgSign): IndependentActionInput | undefined => {
-    const value = independentActionInput(sign) ?? procedureMethodInputConstraint(context, sign);
+    const value = independentActionInput(sign, context.options) ?? procedureMethodInputConstraint(context, sign);
     if (value?.kind === "scalar-unification" && value.selectedProcedureSite === "closed" && value.siteBoundary) {
       return { ...value, procedureSequence: procedureSequenceConstraintForSite(context, value.siteBoundary,
         sign.span.start, sign.span.end, value.owned) };
