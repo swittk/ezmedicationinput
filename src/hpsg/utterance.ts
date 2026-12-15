@@ -21595,6 +21595,11 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       right?.kind === "empty-marker" && left?.kind === "scalar-administration" && left.bound &&
       source.pendingEnd !== undefined && source.pendingEnd > context.tokens[end - 1].sourceEnd)
     return scalarAdministrationReceiving(context, left, start, end);
+  if (source.kind === "guarded-scalar" && source.followUp && source.members === 1 &&
+      !!(source.traits & SIGN_TRAIT_BITS.dose) && administration?.doseRange)
+    // This is the original medication read beside its scoped advice,
+    // not a guard transfer from the Action to the measured recipient.
+    return scalarAdministrationReceiving(context, administration, start, end);
   if (source.members) {
     if (left?.kind === "scalar-administration" && right?.kind === "coordination-marker" &&
         source.type === "head-marker-phrase" &&
@@ -21865,6 +21870,19 @@ function projectScalarReceiving(source: ScalarUnificationConstraint | GuardedSca
         adjunct: true, terminal: false, acceptsMarker: 4, frontedPendingRight: 0 },
       nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal,
         right: UtteranceRole.AfterPhrase | 4 } };
+  }
+  if (source.kind === "guarded-scalar" && source.followUp && !source.directiveScope &&
+      source.members === 1 && !(source.traits & SIGN_TRAIT_BITS.dose)) {
+    // Current scope already owns this standalone Action's predicate.
+    // It is available as advice on the actual adjacent recipient, not
+    // an independent administration nor a scalar donor.
+    return { key: "foreign-guarded-follow-up:" + source.key, members: 1, rankMode: 12,
+      actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
+      hasExternalRange: false,
+      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
+        adjunct: true, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal,
+        right: UtteranceRole.AfterPhrase | UtteranceRole.Following } };
   }
   if (source.directiveCoordination) {
     // The original unscoped coordinator and closed Action are adjunct
@@ -22720,8 +22738,9 @@ function scalarMemberTransport(state: UtteranceConstraint,
       (left.stage === "scope-predicate" && left.source.executable && left.source.marked ||
         scalarLocalTime(left))) return "retain-right";
   if (closed && left.stage === "scalar-members" && left.hasAmountSource &&
-      right.stage === "scalar-source" && (right.source.directiveCoordination === "marked-ancillary" || right.source.directiveCoordination === "ancillary") &&
-      right.source.followUp)
+      right.stage === "scalar-source" && right.source.followUp && !(right.source.traits & SIGN_TRAIT_BITS.dose) &&
+      (right.source.kind === "guarded-scalar" || right.source.directiveCoordination === "marked-ancillary" ||
+        right.source.directiveCoordination === "ancillary"))
     // The registered marked Follow-up is an original adjunct; it cannot
     // supply its own Amount or grow the selected medication series.
     return "retain";

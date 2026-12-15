@@ -1939,7 +1939,8 @@ export function scalarScopeReceivingRoles(value: ScalarScopeConstraint): {
   const scopePredicate = value.kind === "scope-predicate";
   return {
     scopePredicate,
-    scopeTarget: value.kind !== "scope-predicate" && (signedConjunct(value) && value.directiveCoordination !== "marked-target" || value.scopeOwner && !value.preparationBinding &&
+    scopeTarget: value.kind !== "scope-predicate" && (signedConjunct(value) && value.directiveCoordination !== "marked-target" ||
+      value.directiveCoordination === "ancillary" && !!value.followUp || value.scopeOwner && !value.preparationBinding &&
       !!(value.traits & SIGN_TRAIT_BITS.dose) && !!(value.traits & SIGN_TRAIT_BITS["scope-target"]) &&
       !(value.traits & SIGN_TRAIT_BITS.condition)),
     scalarUnification: !scopePredicate && !value.directiveScope && !value.relativeTime && !value.directiveCoordination
@@ -1970,7 +1971,12 @@ export function composeScopePredicateConstraint(
   if (predicate.kind !== "scope-predicate" || target.kind === "scope-predicate" ||
       !scalarScopeReceivingRoles(target).scopeTarget) return;
   const directive = target.directiveScope === "target";
-  if (directive ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
+  const advice = target.directiveCoordination === "ancillary" && !!target.followUp;
+  // An exact standalone Follow-up reads a registered clinical predicate.
+  // An opaque longer reading cannot take the authored alternative cue
+  // away from the preceding medication's already typed predicate.
+  if (advice && !predicate.executable) return;
+  if (directive || advice ? !predicate.clinical : predicate.clinical && !predicate.executable) return;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, true);
   if (!selected || selected.construction.operation !== "scope" ||
       selected.construction.headSide !== (leftPredicate ? "right" : "left")) return;
@@ -1980,7 +1986,7 @@ export function composeScopePredicateConstraint(
   if (target.members) traits |= SIGN_TRAIT_BITS.procedure;
   if (predicate.executable && !directive) traits |= SIGN_TRAIT_BITS["clinical-adjunct"];
   const original = scalarConstraint(selected.motherType, traits,
-    target.route, target.schedule, target.prn || !directive && !predicate.executable, target.cycle, target.clause, target.members,
+    target.route, target.schedule, target.prn || !directive && !advice && !predicate.executable, target.cycle, target.clause, target.members,
     left.owned + right.owned, target.scopeOwner, left.sourceWidth + right.sourceWidth, target.preparationBinding,
     undefined, undefined, directive ? leftPredicate ? "fronted" : "postposed" : undefined,
     target.signedNegative);
@@ -1990,7 +1996,7 @@ export function composeScopePredicateConstraint(
       { ...original, key, countFreeKey: key, measuredProhibition: target.measuredProhibition }, !!target.followUp));
   }
   return guardedScalarDescriptor(retainRegisteredFollowUp(
-    !directive && predicate.executable ? measuredClinicalScalar(original) : original, !!target.followUp));
+    !directive && !advice && predicate.executable ? measuredClinicalScalar(original) : original, !!target.followUp));
 }
 
 /** The same ordinary scalar schema equation receives a guarded source.
@@ -2006,8 +2012,12 @@ export function composeGuardedScalarConstraint(
 ): GuardedScalarConstraint | undefined {
   if (left.kind !== "guarded-scalar" && right.kind !== "guarded-scalar") return;
   const value = composeScalarConstraintFields(left, right, sourceStart, sourceEnd);
-  return value && guardedScalarDescriptor(left.measuredClinicalScope || right.measuredClinicalScope
-    ? measuredClinicalScalar(value) : value);
+  if (!value) return;
+  const scalar = left.measuredClinicalScope || right.measuredClinicalScope ? measuredClinicalScalar(value) : value;
+  // This original scalar refinement cannot drop its single closed
+  // Action's advice interface when a temporal daughter is observed.
+  return guardedScalarDescriptor(retainRegisteredFollowUp(scalar,
+    scalar.members === 1 && !!(left.followUp || right.followUp)));
 }
 
 /** One schema-only dispatch for the existing producer to bind. No role

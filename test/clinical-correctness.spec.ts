@@ -6219,6 +6219,27 @@ describe("independent wash phase ownership", () => {
 
 
 describe("registered guard boundaries and fractional endpoints", () => {
+
+  it("keeps a standalone compound clinical guard on Contact, not on a dose", () => {
+    const source = "ถ้าชีพจรต่ำกว่า 60 หรือความดันตัวบนต่ำกว่า 100 ให้ติดต่อคลินิก";
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], graph = member.syntax?.instructionGraph;
+      expect(member.amounts ?? []).toHaveLength(0);
+      expect(member.predicate).toBeUndefined();
+      expect(member.asNeeded).toBeFalsy();
+      expect(member.syntax?.leftovers ?? []).toHaveLength(0);
+      expect(graph?.actions).toHaveLength(1);
+      expect(graph?.actions[0].predicate.lemma).toBe("contact");
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: AdviceRelation.If, toActionIndex: 0 }));
+      expect(nextDueDoses(input, {
+        orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
+      })).toEqual([]);
+    }
+  });
+
   it.each(["ยกเว้นกรณี", "ยกเว้น กรณี", "ยกเว้นกรณีที่", "ยกเว้น กรณีที่"])("preserves the negated measurement selected by %s", marker => {
     const parsed = parseBatch(`กิน 1 เม็ด ทุกวัน ${marker} SBP > 160`);
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
