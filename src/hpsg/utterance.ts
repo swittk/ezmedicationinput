@@ -24812,6 +24812,15 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // is retained until the actual consequent closes against it.
     return ("key" in left ? scalarMembersQuery(true, true, undefined, left.hasIndependentLink, right)
       : { ...left, trailingAlternative: right }) as P;
+  if (right.stage === "instruction-text" && right.separatedText &&
+      context.tokens[split - 1].sourceEnd <= right.separatedText.start &&
+      (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
+        left.hasAmountSource && retainsScalarMemberMarker(active, left.marker) ||
+       !state.pending && state.members > 1 && left.stage === "scalar-members" &&
+        left.multiple && left.hasAmountSource))
+    // A separated uncoded adjunct fills no port on a pending measured
+    // member. Preserve its existing link without treating text as a Dose.
+    return left;
   if (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
       !left.innerAlternative && left.hasAmountSource && right.stage === "conditional-link" &&
       retainsScalarMemberMarker(active, left.marker)) {
