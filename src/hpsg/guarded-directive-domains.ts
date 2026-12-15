@@ -1420,7 +1420,8 @@ function scalarSourceOwned(sign: HpsgSign): number | undefined {
  * scheduled qualifiers. A fixed Course is an extent of that same Action,
  * not another target or a licence to expose its half-built record. */
 function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
-  expectsAmount: boolean, expectsTime: boolean, selectedCourse: boolean): boolean {
+  expectsAmount: boolean, expectsTime: boolean, selectedCourse: boolean,
+  administrationDurationValence = false): boolean {
   let amount: AdviceFrame["args"][number]["span"];
   let course: AdviceFrame["args"][number]["span"];
   let result: AdviceFrame["args"][number]["span"];
@@ -1456,7 +1457,10 @@ function pendingMeasuredCourse(action: AdviceFrame, end: number, bound: boolean,
       default: return false;
     }
   }
-  return !!course && (explicitCourse || authoredTime || selectedCourse) && (result?.end ?? course.end) === action.span.end && lastTime <= course.start &&
+  const extentEnd = result?.end ?? course?.end;
+  return !!course && (explicitCourse || administrationDurationValence || authoredTime || selectedCourse) &&
+    (extentEnd === action.span.end || administrationDurationValence && !result && extentEnd !== undefined && extentEnd < action.span.end) &&
+    lastTime <= course.start &&
     (!result || course.end <= result.start) &&
     (bound || !!amount && amount.end <= Math.min(firstTime, course.start));
 }
@@ -1554,7 +1558,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
           target[target.length - 1].end !== action.span.end || action.span.end <= end) return;
       if (pendingMeasuredCourse(action, end, !!head.dose?.actionBinding, !!hold.target.dose,
           !!(hold.target.when?.length || hold.target.timeOfDay?.length || hold.target.clockRanges?.length),
-          !!head.schedule?.duration)) continue;
+          !!(head.schedule?.duration || head.schedule?.administrationDuration || head.schedule?.administrationDurationRange),
+          !!method.durationValence)) continue;
+      if (method.durationValence && !action.args.length && !head.dose && !hold.target.dose) continue;
       let pending: AdviceFrame["args"][number] | undefined;
       for (const argument of action.args) {
         const span = argument.span;
