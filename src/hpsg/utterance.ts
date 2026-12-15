@@ -22761,6 +22761,7 @@ interface OpenAlternativePair extends HpsgActiveConstraint {
 }
 interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
+  readonly localProcedureSeries?: true;
   readonly hasAmountSource?: true;
   readonly literalObjectMembers?: true;
   readonly orderedProcedureEnd?: number;
@@ -24560,11 +24561,31 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     const bound = terminalDirectiveBound(left.source.features);
     return { ...bound, localProcedureActivity: true, key: bound.key + ":procedure-activity" };
   }
-  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
-      left.source.localProcedureActivity === "bound" &&
-      right.stage === "terminal-directive-observation" && right.localProcedureActivity &&
-      right.outerPending?.kind === "independent" && right.outerPending.implicit)
-    return { stage: "closed-directive-pair", key: "closed-directive-pair:procedure-activity" };
+  if (state.pending?.kind === "independent" && state.pending.implicit &&
+      (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
+      equalStructuredValues(left.pending, state.pending) && right.stage === "closed-directive-pair" &&
+      right.localProcedureSeries && !right.outerPending && state.members === (right.memberCount ?? 2))
+    return { ...right, outerPending: state.pending, key: right.key + ":preceding-boundary:" +
+      state.pending.sourceRange.start + ":" + state.pending.sourceRange.end };
+  if (!state.pending && right.stage === "closed-directive-pair" && right.localProcedureSeries &&
+      right.outerPending?.kind === "independent" && right.outerPending.implicit) {
+    const leftCount = left.stage === "scalar-source" && left.source.localProcedureActivity === "bound" ? 1 :
+      left.stage === "closed-directive-pair" && left.localProcedureSeries && !left.outerPending ? left.memberCount ?? 2 : undefined;
+    if (leftCount !== undefined && state.members === leftCount + (right.memberCount ?? 2))
+      return { stage: "closed-directive-pair", localProcedureSeries: true, memberCount: state.members,
+        key: "closed-directive-pair:procedure-activity:" + state.members };
+  }
+  if (!state.pending && right.stage === "terminal-directive-observation" && right.localProcedureActivity &&
+      right.outerPending?.kind === "independent" && right.outerPending.implicit) {
+    const count = left.stage === "scalar-source" && left.source.localProcedureActivity === "bound" ? 1 :
+      left.stage === "closed-directive-pair" && left.localProcedureSeries ? left.memberCount ?? 2 : undefined;
+    if (count !== undefined && state.members === count + 1)
+      return { stage: "closed-directive-pair", localProcedureSeries: true, memberCount: state.members,
+        key: "closed-directive-pair:procedure-activity:" + state.members };
+  }
+  if (!state.pending && left.stage === "closed-directive-pair" && left.localProcedureSeries &&
+      right.stage === "implicit-delimiter" && end === context.limit && state.members === (left.memberCount ?? 2))
+    return left;
   if (state.pending && state.members === 1 && right.stage === "scalar-source" &&
       right.source.localProcedureActivity === "bound" &&
       (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
