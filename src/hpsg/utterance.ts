@@ -15659,8 +15659,10 @@ function join(
       !successor.synsem.valence.instructionActions?.some(action =>
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Time))) {
     const amount = doseSource(predecessor.synsem), previous = memberSigns.get(predecessor);
-    if (previous && amount && amount.end <= predecessor.sourceRange.start &&
-        predecessor.synsem.head.schedule && hasScheduleKeys(predecessor.synsem.head.schedule, CADENCE)) {
+    const localDose = amount && predecessor.sourceRange.start <= amount.start && amount.end <= predecessor.sourceRange.end;
+    const inheritedCadence = amount && amount.end <= predecessor.sourceRange.start &&
+      predecessor.synsem.head.schedule && hasScheduleKeys(predecessor.synsem.head.schedule, CADENCE);
+    if (previous && amount && (localDose || inheritedCadence)) {
       const head = memberWithSynsem(previous, predecessor.synsem);
       const attached = composeSharedAdjunct(head, procedureSign, context);
       const incoming = a.links[a.links.length - 1];
