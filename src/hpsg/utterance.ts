@@ -22829,7 +22829,13 @@ function completeBoundAdjunctRead(context: HpsgClauseContext,
       !(owner.read.dimensions & ScalarModifierDimension.Division))
     return scalarAdministrationReceiving(context, { ...owner.read,
       dimensions: owner.read.dimensions | ScalarModifierDimension.Division }, start, end);
-  if (source.type !== "head-adjunct-phrase" || time.route) return;
+  // A Route and its independently bound scalar qualifiers can first
+  // arrive as one complement. The original head-complement equation
+  // owns Route agreement; this reader still checks each real qualifier.
+  const routeWithQualifiers = source.type === "head-complement-phrase" &&
+    source.route && source.schedule && time.route && !time.procedureSchedule &&
+    !time.coordinationMarker && !pending;
+  if (!routeWithQualifiers && (source.type !== "head-adjunct-phrase" || time.route)) return;
   // Read the admitted feature union, not the number or order of its
   // daughters. (Dose + Cadence) + PRN and Dose + (Cadence + PRN)
   // carry the same ranges through the same selected Action.
@@ -23703,6 +23709,13 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (state.pending && state.members === 1 && left.stage === "pending-scalars" &&
       left.hasAmountSource && retainsScalarMemberMarker(active, left.marker)) {
+    if (left.marker.stage !== "conjunction-marker" && right.stage === "scalar-source" &&
+        !right.source.members && right.source.route && right.receiving?.kind === "scalar-modifier" &&
+        right.receiving.route && !right.receiving.dimensions && !right.receiving.coordinationMarker &&
+        !right.receiving.procedureSchedule)
+      // The existing head owns this selected Route. Its outer sequence
+      // and original Amount remain pending on the same actual edge.
+      return left;
     if (right.stage === "instruction-text" && right.courseEndPrefix && left.outgoingCourse &&
         left.outgoingCourse.end <= right.courseEndPrefix.start)
       // The registered Until marker is not itself the stopping result.
