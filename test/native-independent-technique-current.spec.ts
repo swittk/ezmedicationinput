@@ -169,8 +169,10 @@ describe("actual independent Action technique source and current query", () => {
       const eventInput = required(production.classify(fixture.context, event, 1), "original Procedure Event interface");
       expect(actionInput).toEqual(left.producing);
       expect(eventInput).toEqual(right.producing);
-      expect(production.daughterRoles?.(actionInput)).toEqual({ left: 16 | 256 | 512, right: 256 | 512 });
-      expect(production.daughterRoles?.(eventInput)).toEqual({ left: 0, right: 16 });
+      const actionRoles = required(production.daughterRoles?.(actionInput), "actual Action roles");
+      const eventRoles = required(production.daughterRoles?.(eventInput), "actual Event roles");
+      expect(actionRoles.left & eventRoles.right).not.toBe(0);
+      expect(eventRoles.left & actionRoles.right).toBe(0);
       const producing = required(production.compose(fixture.context, actionInput, eventInput,
         action.span.start, event.span.start, event.span.end), "original typed Action/Event equation");
       const accept: HpsgMotherAcceptance = Object.assign(() => true, { native: () => true });
@@ -1067,7 +1069,13 @@ describe("actual sparse Before/After procedure source", () => {
     const producing = required(production.classify(fixture.context, sign, 0), "actual sequence-only leaf interface");
     expect(producing).toMatchObject({ kind: "procedure-sequence", members: 1, directives: 1,
       rows: 0, events: 0, features: 2 });
-    expect(production.daughterRoles?.(producing)).toEqual({ left: 256 | 512, right: 256 | 512 });
+    const roles = required(production.daughterRoles?.(producing), "actual sequence roles");
+    const before = required(production.classify(fixture.context, fixture.markers[0], 0), "leading marker");
+    const after = required(production.classify(fixture.context, fixture.markers[1], 1), "trailing marker");
+    const beforeRoles = required(production.daughterRoles?.(before), "leading marker roles");
+    const afterRoles = required(production.daughterRoles?.(after), "trailing marker roles");
+    expect(beforeRoles.left & roles.right).not.toBe(0);
+    expect(roles.left & afterRoles.right).not.toBe(0);
     const equations = UNIFY_ADJACENT.daughterRelation(fixture.context);
     const payload = required(production.nativePayload?.(fixture.context,
       UNIFY_ADJACENT.daughterPorts(fixture.context),

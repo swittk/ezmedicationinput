@@ -1440,6 +1440,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean): ScalarUnificati
     if (prepared || !action || action.predicate.semanticClass !== "administration" ||
         action.force === AdviceForce.Warning || action.force === AdviceForce.Caution ||
         !hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return;
+    // A retained latent recipient proof cannot choose a per-target
+    // interpretation. That Site keeps its original collective scope.
+    for (const argument of action.args)
+      if (argument.role === AdviceArgumentRole.Site &&
+          (argument.administrationTargetCount ?? 1) !== 1) return;
     if (!hold.targetComplete) {
       // The positive Method's actual Site is still ahead of this source.
       // Its negation target remains latent until another rule selects it.

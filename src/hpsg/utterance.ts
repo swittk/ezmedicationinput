@@ -19097,6 +19097,16 @@ interface WeekdayPosition {
   day?: string | true; time?: string | true;
   firstDay: number; lastDay: number; firstTime: number; lastTime: number;
 }
+/** The receiver distinguishes omitted, single and multiple positions.
+ * Length-prefix literal values so provider strings cannot alias a delimiter. */
+function positionValueKey(value: string | true | undefined): string {
+  return value === undefined ? "-" : value === true ? "+" : value.length + ":" + value;
+}
+function weekdayPositionKey(position: WeekdayPosition | undefined): string {
+  if (!position) return "";
+  return positionValueKey(position.day) + positionValueKey(position.time) + ":" +
+    [position.firstDay, position.lastDay, position.firstTime, position.lastTime].join(":");
+}
 function schedulePosition(s: HpsgSynsem): WeekdayPosition | undefined {
   const { head, valence: v, cont } = s, schedule = head.schedule, t = v.temporal;
   if (!schedule || !t || head.method || head.dose || head.route || v.instructionAmounts?.length ||
@@ -21058,7 +21068,7 @@ function scalarRecipientReceiving(read: ScalarRecipientReceivingRead): ScalarRec
   // recipientFragment remains present; timedRecipientFragment additionally
   // observes the original recurring schedule. No Method or Action is added.
   return { ...read, key: "scalar-recipient:" + read.dimensions + ":" + Number(read.recurring) + ":" +
-      Number(read.route) + ":" + JSON.stringify(read.position) + ":" +
+      Number(read.route) + ":" + weekdayPositionKey(read.position) + ":" +
       (read.eventRange?.start ?? "") + ":" + (read.eventRange?.end ?? "") + ":" +
       (read.siteRange?.start ?? "") + ":" + (read.siteRange?.end ?? "") + ":" +
       (read.selectedCadenceRange?.start ?? "") + ":" + (read.selectedCadenceRange?.end ?? "") + ":" + Number(!!read.hasClock) +
@@ -21221,7 +21231,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
     Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
     Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), read.initialCadenceRange?.start,
     read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.eventCadence), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end, read.initialIndicationRange?.start, read.initialIndicationRange?.end,
-    JSON.stringify(read.position)].join("|") + (read.eventChoice ? "|event-choice" : "") +
+    weekdayPositionKey(read.position)].join("|") + (read.eventChoice ? "|event-choice" : "") +
     (read.productRoute ? "|product-route" : "") +
     (read.timeFrontier ? "|open-time:" + [read.timeFrontier.clock?.start, read.timeFrontier.clock?.end,
       read.timeFrontier.eventChoice?.start, read.timeFrontier.eventChoice?.end,
