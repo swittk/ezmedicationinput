@@ -7914,8 +7914,8 @@ function withoutSiteRelativeContent(synsem: HpsgSynsem): HpsgSynsem {
 }
 
 function siteRelativeSynsem(
-  markerSign: HpsgSign,
-  predicateSign: HpsgSign,
+  markerSign: Pick<HpsgConditionInput, "synsem">,
+  predicateSign: Pick<HpsgConditionInput, "synsem">,
   context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const marker = markerSign.synsem.cont.siteRelativeMarker;
@@ -7986,8 +7986,8 @@ function locatedSiteSynsem(
 }
 
 function restrictedSiteSynsem(
-  headSign: HpsgSign,
-  relativeSign: HpsgSign,
+  headSign: Pick<HpsgConditionInput, "synsem">,
+  relativeSign: Pick<HpsgConditionInput, "synsem">,
   context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const restriction = relativeSign.synsem.cont.siteRestriction;
@@ -13363,13 +13363,18 @@ export function composeNativeScalarSource<TProducing extends NativeScalarResultC
   requiredHead?: "administration" | "preparation-use",
   projectClosedProgram?: (value: HpsgSynsem) => HpsgSynsem
 ): NativeScalarUnificationSource<TProducing> | undefined {
-  const operation = producing.kind !== "scope-predicate" &&
-    (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached")
-    ? "coordinate-actions" : "unify";
+  const operation = producing.kind !== "scope-predicate" && producing.siteOperation ||
+    (producing.kind !== "scope-predicate" &&
+      (producing.directiveCoordination === "coordinated" || producing.calendarHold === "attached")
+      ? "coordinate-actions" : "unify");
   const selected = selectedCombinedMeaning(leftSource, rightSource, leftInput, rightInput, () => {
     const selection = selectUnification(leftInput, rightInput, context, requiredHead);
-    if (!selection || operation !== "coordinate-actions" ||
-        selection.selectedConstruction.construction.operation !== "coordinate-actions") return selection;
+    if (!selection || selection.selectedConstruction.construction.operation !== operation) return selection;
+    if (operation === "form-site-relative")
+      return { ...selection, deduceSpecial: () => siteRelativeSynsem(selection.left, selection.right, context) };
+    if (operation === "restrict-site")
+      return { ...selection, deduceSpecial: () => restrictedSiteSynsem(selection.target, selection.nonHead, context) };
+    if (operation !== "coordinate-actions") return selection;
     const { prepared } = selection;
     return { ...selection, deduceSpecial: () => actionCoordinationSynsem(
       selection.left, selection.right, prepared.selectedLeft, prepared.selectedRight, context) };
@@ -14658,7 +14663,7 @@ export function unificationDaughterPorts(context: HpsgUnificationContext, routes
 function selectedCombinedMeaning(
   left: HpsgSign | NativeUnificationSource, right: HpsgSign | NativeUnificationSource,
   leftInput: HpsgFinalizationInput, rightInput: HpsgFinalizationInput,
-  select: () => UnificationSelection | undefined, requiredOperation: "unify" | "scope" | "coordinate-actions" | undefined,
+  select: () => UnificationSelection | undefined, requiredOperation: "unify" | "scope" | "coordinate-actions" | "form-site-relative" | "restrict-site" | undefined,
   context: HpsgUnificationContext, acceptMother?: HpsgMotherAcceptance, completeSourceLimit?: number,
   temporal?: import("./schedule-constituents").ScheduleConstituents,
   requiredHead?: "administration" | "preparation-use",

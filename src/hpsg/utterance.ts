@@ -21938,6 +21938,10 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
       return scalarAdministrationReceiving(context, left, start, end);
     return;
   }
+  if (source.type === "restricted-site-phrase" && left?.kind === "scalar-recipient" && !right)
+    // Source meaning still owns the relative predicate; timing and
+    // treatment-locus incidence remain on the existing Site.
+    return left;
   if (source.type === "clause-sign") {
     if (recipient && modifier && !modifier.procedureSchedule) {
       const existingEvent = recipient.eventRange, nextEvent = modifier.timeFrontier?.event;
@@ -24708,6 +24712,10 @@ export function utteranceCurrentQuery(
         const read = completeBoundAdjunctRead(context, scalar, left, right.receiving, start, end);
         return read ? scalarSourceQuery(scalar, scalarProcedureFields(scalar, left.fields), read) : null;
       }
+      if (scalar?.type === "site-relative-clause" && left.stage === "recipient-marker" &&
+          (right.stage === "recipient-predicate" ||
+           right.stage === "scalar-source" && right.source.type === "site-predicate-sign"))
+        return scalarSourceQuery(scalar, 0);
       if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
       if (scalar && scalarQueryInput(left) && scalarQueryInput(right))
         // The bound original scalar/scope equation owns this edge. Reading
@@ -24859,6 +24867,10 @@ export function utteranceCurrentQuery(
         return receiving ? { stage: "scalar-source", source: scalar, receiving,
           memberRead: { fields: scalarProcedureFields(scalar, left.fields) } } : null;
       }
+      if (scalar?.type === "site-relative-clause" && left.stage === "recipient-marker" &&
+          (right.stage === "recipient-predicate" ||
+           right.stage === "scalar-source" && right.source.type === "site-predicate-sign"))
+        return { stage: "scalar-source", source: scalar, memberRead: { fields: 0 } };
       if (incompatibleScalarAmounts(scalar, left, right) || crossesSelectedActionQualifier(context, left, right)) return undefined;
       if (scalar && scalarCurrentInput(left) && scalarCurrentInput(right))
         return { stage: "scalar-source", source: scalar, memberRead: { fields: scalarProcedureFields(scalar,
@@ -24895,6 +24907,9 @@ export function utteranceCurrentQuery(
           nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
       if (producer === independentActions && query.stage === "scalar-source" && query.source.key === active.key) {
         const source = query.source;
+        // A site-relative clause is selected only by the registered
+        // Site construction. It has no independent utterance role.
+        if (source.type === "site-relative-clause") return undefined;
         if (!query.receiving && source.kind === "scalar-unification" &&
             source.members === 1 && source.scopeOwner && !source.directiveScope &&
             !source.selectedProcedureSite && !source.preparationBinding &&

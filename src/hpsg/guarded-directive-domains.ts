@@ -1243,6 +1243,7 @@ export function composePreparedTransferConstraint(left: PreparedTransferConstrai
 type DirectiveScope = "target" | "fronted" | "postposed";
 
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
+  readonly siteOperation?: "form-site-relative" | "restrict-site";
   readonly courseResult?: TextRange;
   readonly directiveScope?: DirectiveScope;
   readonly signedNegative?: true;
@@ -1659,8 +1660,21 @@ function retainCourseResult<T extends ScalarUnificationConstraint | GuardedScala
   return { ...source, courseResult: range, key, countFreeKey: key };
 }
 
+function siteRelativeScalar(sign: HpsgSign): ScalarUnificationConstraint | undefined {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const current = sign.type === "site-relative-marker-sign" && cont.siteRelativeMarker ? "siteRelativeMarker" :
+    sign.type === "site-predicate-sign" && cont.sitePredicate ? "sitePredicate" :
+    sign.type === "site-relative-clause" && cont.siteRestriction ? "siteRestriction" : undefined;
+  if (!current || !onlyProcedureFields(head, []) || !onlyProcedureFields(valence, []) ||
+      !onlyProcedureFields(cont, [current]) || nonlocal && !onlyProcedureFields(nonlocal, [])) return;
+  const owned = scalarSourceOwned(sign);
+  if (owned === undefined) return;
+  return scalarConstraint(sign.type, signTraits(sign), false, false, false, false,
+    undefined, 0, owned, true, sign.tokens.length, false);
+}
+
 export function scalarUnificationConstraint(sign: HpsgSign, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
-  return readScalarConstraint(sign, false, context) ?? withholdingScopeTarget(sign) ??
+  return readScalarConstraint(sign, false, context) ?? siteRelativeScalar(sign) ?? withholdingScopeTarget(sign) ??
     authoredRelativeDirectiveTime(sign) ?? selectedProcedureSiteConstraint(sign) ?? courseResultConstraint(sign);
 }
 
@@ -1975,8 +1989,28 @@ function composeScalarConstraintFields(
       (right.traits & SIGN_TRAIT_BITS["administration-head"])) return;
   const members = left.members || right.members;
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, false);
-  if (!selected || selected.construction.operation !== "unify" ||
-      selected.motherType === "site-coordination-phrase") return;
+  if (!selected) return;
+  const operation = selected.construction.operation;
+  const leftRelative = left.type === "site-relative-marker-sign" ||
+    left.type === "site-predicate-sign" || left.type === "site-relative-clause";
+  const rightRelative = right.type === "site-relative-marker-sign" ||
+    right.type === "site-predicate-sign" || right.type === "site-relative-clause";
+  if (leftRelative || rightRelative) {
+    // Only the operations in the existing construction table can close a
+    // relative marker or consume the resulting relative as a Site modifier.
+    if (operation === "form-site-relative") {
+      const body = scalarConstraint(selected.motherType, SIGN_TRAIT_BITS.any | SIGN_TRAIT_BITS["site-relative"],
+        false, false, false, false, undefined, 0, left.owned + right.owned, true,
+        left.sourceWidth + right.sourceWidth, false);
+      return { ...body, siteOperation: operation };
+    }
+    if (operation !== "restrict-site" || selected.construction.headSide !== "left" || members) return;
+    const body = scalarConstraint(selected.motherType, left.traits & ~SIGN_TRAIT_BITS["site-location"],
+      left.route, left.schedule, left.prn, left.cycle, left.clause, 0, left.owned + right.owned,
+      left.scopeOwner, left.sourceWidth + right.sourceWidth, false);
+    return { ...body, siteOperation: operation };
+  }
+  if (operation !== "unify" || selected.motherType === "site-coordination-phrase") return;
   let traits = (left.traits | right.traits) & ~(SIGN_TRAIT_BITS.marker | SIGN_TRAIT_BITS.marked);
   if (selected.motherType !== "site-sign" && selected.motherType !== "restricted-site-phrase")
     traits &= ~(SIGN_TRAIT_BITS["site-head"] | SIGN_TRAIT_BITS["site-location"]);
