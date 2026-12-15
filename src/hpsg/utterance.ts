@@ -22889,6 +22889,11 @@ function scalarMemberTransport(state: UtteranceConstraint,
       right.receiving?.kind === "scalar-modifier" && right.receiving.dimensions === ScalarModifierDimension.Cadence &&
       right.receiving.selectedCadenceRange && !right.receiving.coordinationMarker &&
       !right.receiving.procedureSchedule && !right.receiving.route) return "retain";
+  // A clinical predicate with no executable guard cannot discharge the
+  // exact pending member link. Its native source remains on this incidence.
+  if (left.stage === "pending-scalars" && left.hasAmountSource && right.stage === "scope-predicate" &&
+      right.source.clinical && !right.source.executable && retainsScalarMemberMarker(state, left.marker))
+    return "retain";
   if (!(right.stage === "scope-predicate" && right.source.executable || scalarLocalTime(right) || directive || empty)) return;
   if (left.stage === "pending-scalars" && left.hasAmountSource &&
       retainsScalarMemberMarker(state, left.marker)) return "retain";
@@ -23223,7 +23228,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (!state.pending && state.members === 2 && left.stage === "closed-directive-pair" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
-  if (!state.pending && state.members === 2 && right.stage === "closed-directive-pair" &&
+  if (!state.pending && state.members === 2 && (right.stage === "closed-directive-pair" ||
+      right.stage === "open-alternative-pair" && !right.outerPending &&
+        context.tokens[split - 1].sourceEnd <= right.alternative.pending.sourceRange.start) &&
       left.stage === "scalar-source" && left.receiving?.kind === "scalar-modifier" &&
       !left.receiving.procedureSchedule && !left.receiving.route &&
       left.receiving.dimensions === ScalarModifierDimension.Time)
@@ -23321,8 +23328,16 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
         key: "closed-directive-pair:amount:" + memberCount + ":" +
           right.alternativeAmount.start + ":" + right.alternativeAmount.end };
     }
+    if (right.stage === "open-alternative-pair" && !right.outerPending &&
+        state.members === (right.memberCount ?? 2) + 1 &&
+        left.stage === "scalar-source" && scalarMemberSeries(left) &&
+        Math.max(context.tokens[split - 1].sourceEnd, left.source.pendingEnd ?? 0) <=
+          right.alternative.pending.sourceRange.start)
+      return { ...right, memberCount: state.members, key: right.key + ":preceded:" + state.members };
     if ((right.stage === "open-alternative-pair" || right.stage === "closed-directive-pair" && right.hasAmountSource) &&
-        right.outerPending?.kind === "independent" &&
+        right.outerPending &&
+        (right.outerPending.kind === "independent" || right.outerPending.kind === "coordination" &&
+          !right.outerPending.condition) &&
         right.outerPending.sourceRange.start >= context.tokens[split - 1].sourceEnd &&
         scalarMemberSeries(left))
       // The outer delimiter cannot retarget the incomplete Time on the
@@ -23378,12 +23393,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
   }
   if (state.members === 2 && (right.stage === "open-alternative-pair" ||
       right.stage === "closed-directive-pair" && right.hasAmountSource)) {
-    if (state.pending && !right.outerPending &&
-        (left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker") &&
-        equalStructuredValues(state.pending, left.pending))
-      return { ...right, outerPending: left.pending,
-        key: right.key + ":outer:" + left.pending.kind + ":" +
-          left.pending.sourceRange.start + ":" + left.pending.sourceRange.end };
+    const pending = left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker"
+      ? left.pending : left.stage === "conjunction-marker" &&
+        retainsPendingTimeMarker(active, left.receiving?.marker) ? state.pending : undefined;
+    if (pending && state.pending && !right.outerPending && equalStructuredValues(state.pending, pending))
+      return { ...right, outerPending: pending, key: right.key + ":outer:" + pending.kind + ":" +
+        pending.sourceRange.start + ":" + pending.sourceRange.end };
     if (!state.pending && left.stage === "scope-predicate" && left.source.marked && left.source.executable &&
         (!right.outerPending || right.outerPending.sourceRange.end <= context.tokens[split - 1].sourceEnd)) {
       // The original fronted predicate still selects its actual member.
@@ -23502,8 +23517,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       context.tokens[end - 1].sourceEnd - context.tokens[start].sourceStart));
   if (left.stage === "scalar-source" &&
       (left.receiving?.kind === "scalar-administration" &&
-        (left.receiving.bound || right.stage === "marked-directive-observation" && !!right.selectedPosition &&
-          left.receiving.timed && left.receiving.doseRange) || left.source.measuredProhibition) &&
+        (left.receiving.bound || right.stage === "marked-directive-observation" &&
+          left.receiving.timed && left.receiving.doseRange &&
+          (right.selectedPosition || !left.source.directiveScope && !left.receiving.requiredSite &&
+            !left.receiving.withholdingTarget && !left.receiving.unmeasured &&
+            left.source.pendingEnd === undefined &&
+            left.receiving.doseRange.end <= context.tokens[split].sourceStart)) || left.source.measuredProhibition) &&
       right.stage === "marked-directive-observation" && !state.pending) {
     const receipt = receivedDirective(state, left.source, right);
     const read = left.receiving;
