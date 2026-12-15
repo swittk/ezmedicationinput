@@ -7042,7 +7042,7 @@ function unifyClinicalAdjunctsAndCoordination(
       left.head.dose === dose && !right.head.dose && !left.valence.instructionWithholding?.some(x => !x.requiresNegation) &&
       standingSite?.coding?.code && standingSite.actionOwner &&
       selectedActionOrigin(standingSite.actionOwner) === selectedActionOrigin(dose.actionBinding.administration ?? dose.actionBinding.frame) &&
-      bodySiteSelectionIncludes(pending.site, standingSite as typeof standingSite & { coding: NonNullable<typeof standingSite.coding> }) &&
+      bodySiteSelectionIncludes(pending.site, { ...standingSite, coding: { ...standingSite.coding, code: standingSite.coding.code } }) &&
       calendarWithholding?.frames.length === 1 && right.valence.instructionActions?.length === 1 &&
       selectedActionOrigin(calendarWithholding.frames[0]) === selectedActionOrigin(right.valence.instructionActions[0]))
     // The right reference has selected the original sole anatomical

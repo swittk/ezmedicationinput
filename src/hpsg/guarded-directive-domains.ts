@@ -2947,8 +2947,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         // procedure sequence, not a fabricated conjunct.
         const traits = b.calendarSequence ? b.traits : b.traits | SIGN_TRAIT_BITS["marked-action"];
         const schema = selectSchema(a.traits, traits, undefined, undefined, false);
-        if (b.calendarSequence ? schema?.construction.kind !== "procedure-sequence" ||
-            schema.construction.operation !== "unify" : schema?.construction.operation !== "coordinate-actions") return;
+        if (!schema || (b.calendarSequence ? schema.construction.kind !== "procedure-sequence" ||
+            schema.construction.operation !== "unify" : schema.construction.operation !== "coordinate-actions")) return;
         return calendarState(scalarConstraint(schema.motherType, a.traits | b.traits, a.route, true, a.prn, a.cycle,
           a.clause, 2, a.owned + b.owned, true, a.sourceWidth + b.sourceWidth, false), "attached", b.calendarSequence);
       }
