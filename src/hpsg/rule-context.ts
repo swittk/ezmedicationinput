@@ -282,6 +282,8 @@ export interface HpsgClauseContext extends HpsgChartContext {
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;
+    /** Shared interior of the registered predicate alternatives starting at each lexical head. */
+    lexicalPredicateEnd?: Int32Array;
     /** Nearest preceding temporal governor at each visited token boundary. */
     conditionGovernors?: ({ index: number; relation: AdviceRelation } | undefined)[];
     /** Lexical extent facts share this operation's stable vocabulary and source. */

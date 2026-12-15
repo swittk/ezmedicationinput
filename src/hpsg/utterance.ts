@@ -2,7 +2,7 @@ import type { ProcedureAtomConstraint } from "./procedure-method-domains";
 import type { ProcedureSequenceConstraint } from "./procedure-sequence-domains";
 import type { IndependentActionSource, NativeUnificationSource } from "./unification";
 import { orderedRightOperands } from "./selected-operands";
-import { closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint } from "./guarded-directive-domains";
+import { closedSelectedProcedureSite, independentActionConstraint, implicitThenConstraint, leadingImplicitActionConstraint, markedIndependentActionConstraint, measuredIndependentActionSource, scalarActivityTime, scalarAuthoredEventTime, scalarScopeConstraint, type ScalarUnificationConstraint, type GuardedScalarConstraint, type ScopePredicateConstraint, type IndependentActionConstraint, type MarkedIndependentActionConstraint , closedLiteralActionObject } from "./guarded-directive-domains";
 import { JoinedVector, SourceCursor, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
@@ -21058,6 +21058,8 @@ interface ScalarAdministrationReceivingRead {
   /** The original Method is selected, with no Amount provided. */
   readonly unmeasured?: true;
   readonly unmeasuredSite?: TextRange;
+  readonly unmeasuredObject?: TextRange;
+  readonly requiredObjectTimeEnd?: number;
   readonly requiredSite?: TextRange;
   // One source offset, independent of the number of coordinated days.
   // Values and frequency remain on the selected schedule.
@@ -21166,6 +21168,7 @@ function scalarAdministrationReceiving(context: HpsgClauseContext, read: ScalarA
     read.doseRange?.end, Number(read.indicationEligible), Number(read.guarded),
     read.indicationRange?.start, read.indicationRange?.end, read.left, right, Number(juxtaposition)].join("|") +
     (read.lastDayStart === undefined ? "" : "|last-day:" + read.lastDayStart) +
+    (read.unmeasuredObject ? "|object:" + read.unmeasuredObject.start + ":" + read.unmeasuredObject.end + ":" + (read.requiredObjectTimeEnd ?? "") : "") +
     (read.unmeasuredSite ? "|site:" + read.unmeasuredSite.start + ":" + read.unmeasuredSite.end : "") +
     (read.requiredSite ? "|open-site:" + read.requiredSite.start + ":" + read.requiredSite.end : "") +
     (read.incoming ? "|incoming:" + scalarCoordinationReceiving(read.incoming).key : "") +
@@ -21415,8 +21418,8 @@ function selectedScalarCourseRange(synsem: HpsgSynsem): TextRange | undefined {
 function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign): ScalarAdministrationReceivingRead | undefined {
   const { head, valence, cont } = sign.synsem;
   const method = head.method, action = valence.instructionActions?.[0];
-  const closure = selectedDirectiveClosure(sign);
-  if (!method || head.dose || method.headClass !== "administration" || method.procedureHead ||
+  const closure = selectedDirectiveClosure(sign), object = closedLiteralActionObject(sign, context);
+  if (!method || head.dose || !object && (method.headClass !== "administration" || method.procedureHead) ||
       method.requiresPreparation || method.doseReference || !action ||
       !selectedActionOwnsMethod(action, method) || closure.heads.length !== 1 ||
       action.polarity || action.modality || valence.instructionActions?.length !== 1 ||
@@ -21427,7 +21430,8 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
       !onlyDefinedFields(head.schedule, [...CADENCE, "when", "timeOfDay", "sourceRanges", "attachmentClass"])) return;
   const dimensions = scalarModifierDimensions(sign);
   let requiredSite: TextRange | undefined;
-  if (!closure.closed) {
+  const requiredObjectTimeEnd = object && !closure.closed ? action.span.end : undefined;
+  if (!closure.closed && !requiredObjectTimeEnd) {
     const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
     for (const argument of action.args) {
       const range = argument.span;
@@ -21446,7 +21450,7 @@ function unmeasuredAdministrationRead(context: HpsgClauseContext, sign: HpsgSign
   if (typeof l !== "number" || typeof r !== "number" || !constraints || constraints.connective ||
       constraints.terminal) return;
   return scalarAdministrationReceiving(context, { kind: "scalar-administration", key: "",
-    unmeasured: true, unmeasuredSite: valence.site?.range, requiredSite, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
+    unmeasured: true, unmeasuredSite: valence.site?.range, unmeasuredObject: object, requiredObjectTimeEnd, requiredSite, left: l | (constraints.administration ? UtteranceRole.TreatmentIndex : 0), right: r,
     constraints, dimensions, guarded: false, indicationEligible: false, directiveClosed: closure.closed,
     timed: independentlyTimed(sign), hasClock: !!head.schedule?.timeOfDay?.length,
     boundCadence: timing?.independentCadence && timing.recurrenceRanges?.length === 1 ? timing.recurrenceRanges[0] : undefined,
@@ -21821,6 +21825,13 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         (source.schedule || recipient?.siteRange || prior.unmeasuredSite) && !source.prn &&
         !modifier?.procedureSchedule && !(local.dimensions & ~(ScalarModifierDimension.Cadence | ScalarModifierDimension.Time)) &&
         !(recipient && prior.unmeasuredSite)) {
+      if (prior.unmeasuredObject && (recipient || local.coordinationMarker || !modifier ||
+          !modifier.dimensions || prior.unmeasuredObject.end > context.tokens[split].sourceStart)) return;
+      if (prior.requiredObjectTimeEnd) {
+        const time = modifier?.timeFrontier?.clock ?? modifier?.timeFrontier?.event;
+        if (!time || time.end !== prior.requiredObjectTimeEnd ||
+            time.start < prior.unmeasuredObject!.end || source.pendingEnd !== undefined) return;
+      }
       const site = prior.unmeasuredSite ?? recipient?.siteRange, required = prior.requiredSite;
       if (required && (!site || required.start > site.start ||
           site.end !== required.end && (!recipient?.siteSource || recipient.siteSource.start > required.start ||
@@ -21842,7 +21853,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         UtteranceRole.Terminal | UtteranceRole.Following;
       const rightRole = 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning;
       const body = scalarAdministrationReceiving(context, { ...prior, left: leftRole, right: rightRole,
-        unmeasuredSite: site, requiredSite: undefined, directiveClosed: true,
+        unmeasuredSite: site, requiredSite: undefined, requiredObjectTimeEnd: undefined, directiveClosed: true,
         dimensions: prior.dimensions | local.dimensions, boundCadence: cadence, ownedEventRange: eventRange,
         hasClock: prior.hasClock || !!local.hasClock, timed: prior.timed || !!modifier?.timed,
         constraints: { administration: true, juxtaposition: Boolean(site && cadence && site.end <= cadence.start),
@@ -22400,6 +22411,7 @@ interface OpenAlternativePair extends HpsgActiveConstraint {
 interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
   readonly hasAmountSource?: true;
+  readonly literalObjectMembers?: true;
   readonly alternativeTail?: TextRange;
   readonly directiveAntecedent?: true;
   readonly trailingAlternative?: ConditionalLinkObservation;
@@ -22754,7 +22766,7 @@ function scalarSourceQuery(source: ScalarUnificationConstraint | GuardedScalarCo
  * scope and application field through the original temporal selections. Other
  * Method classes need their actual argument-changing source equation. */
 function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): UtteranceScalarSourceCurrent | UtteranceScopePredicateCurrent | null {
-  const source = scalarScopeConstraint(sign, context?.options);
+  const source = scalarScopeConstraint(sign, context?.options, context);
   if (source?.kind === "scope-predicate") return { stage: "scope-predicate", source, receiving: scalarScopeReceivingRead(sign) };
   const scalar = scalarProcedureSource(source);
   const actions = sign.synsem.valence.instructionActions;
@@ -24132,6 +24144,29 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
   if (!state.pending && state.members === 1 && left.stage === "terminal-directive-observation" &&
       right.stage === "scalar-source" && right.receiving?.kind === "empty-marker") return left;
+  const named = (input: P) => input.stage === "scalar-source" && input.source.pendingEnd === undefined &&
+    input.receiving?.kind === "scalar-administration" && input.receiving.unmeasuredObject &&
+    input.receiving.directiveClosed;
+  if (!state.pending && state.members >= 2 && named(right)) {
+    const prefix = left.stage === "closed-directive-pair" && left.literalObjectMembers ? left.memberCount ?? 2 :
+      named(left) ? 1 : 0;
+    // The original Utterance has already joined these selected members.
+    // Count them without carrying names or reselecting their schedules.
+    if (prefix && state.members === prefix + 1)
+      return { stage: "closed-directive-pair", literalObjectMembers: true,
+        memberCount: state.members,
+        ...(left.stage === "closed-directive-pair" && left.hasAmountSource ? { hasAmountSource: true as const } : {}),
+        key: "closed-object-members:" + state.members + (left.stage === "closed-directive-pair" && left.hasAmountSource ? ":amount" : "") };
+  }
+  if (!state.pending && state.members === 2 && named(left) && right.stage === "pending-scalars" &&
+      right.hasAmountSource && (right.marker.stage === "implicit-then-marker" || right.marker.stage === "sequence-marker"))
+    // A distinct later measured Action supplies its own dose; the
+    // original named Object never becomes an Amount or its default.
+    return { stage: "closed-directive-pair", literalObjectMembers: true, hasAmountSource: true,
+      memberCount: state.members, key: "closed-object-members:2:amount" };
+  if (right.stage === "implicit-delimiter" && end === context.limit &&
+      left.stage === "closed-directive-pair" && left.literalObjectMembers &&
+      !state.pending && state.members === (left.memberCount ?? 2)) return left;
   if (state.members !== 1) return;
   if (!state.pending && left.stage === "scalar-source" && left.source.kind === "guarded-scalar" &&
       right.stage === "terminal-directive-observation" && right.leadingGuard && right.directiveAlternative === "local")
@@ -24267,7 +24302,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       return terminalDirectiveBound(left.source.features + right.source.features + 4, undefined, undefined, undefined,
         undefined, true);
   }
-  const complete = (input: P) => input.stage === "terminal-directive-observation" ||
+  const complete = (input: P) => named(input) || input.stage === "terminal-directive-observation" ||
     input.stage === "procedure-program-observation" && !input.source.marker ||
     input.stage === "scalar-source" && (input.source.directiveScope && input.source.pendingEnd === undefined ||
       input.source.independentAdvice && !(input.source.traits & SIGN_TRAIT_BITS.dose) ||
@@ -24288,7 +24323,7 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     if (x !== undefined && y !== undefined) return terminalDirectiveBound(x + y + 4);
   }
   if ((left.stage === "implicit-delimiter" || left.stage === "implicit-then-marker" ||
-      left.stage === "sequence-marker" && (right.stage === "procedure-program-observation" ||
+      left.stage === "sequence-marker" && (named(right) || right.stage === "procedure-program-observation" ||
         right.stage === "terminal-directive-observation" ||
         right.stage === "scalar-source" && right.source.selectedProcedureSite === "closed")) &&
       complete(right) && state.pending?.sourceRange.end === context.tokens[split - 1].sourceEnd) return right;
@@ -24874,7 +24909,7 @@ export function utteranceCurrentQuery(
              query.source.independentAdvice && !(query.source.traits & SIGN_TRAIT_BITS.dose) ||
              query.source.selectedProcedureSite === "closed" ||
              query.source.pendingEnd === undefined && query.receiving?.kind === "scalar-administration" &&
-               (query.receiving.unmeasured && !!query.receiving.unmeasuredSite ||
+               (query.receiving.unmeasured && !!(query.receiving.unmeasuredSite || query.receiving.unmeasuredObject) ||
                 !state.pending && end === context.limit && query.receiving.bound && query.receiving.directiveClosed && query.receiving.doseRange)))
           return { ...state, featureBound: query.source.features };
         if (state.members === 1 && !state.pending &&
