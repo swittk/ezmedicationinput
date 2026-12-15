@@ -21176,6 +21176,7 @@ interface ScalarModifierReceivingRead {
   /** All contributing anchors are bare native nominal times. */
   readonly bareTimeConstituents?: true;
   readonly frontedCourse: boolean;
+  readonly treatmentIndexStart?: number;
   readonly initialCadenceRange?: TextRange;
   readonly selectedCadenceRange?: TextRange;
   readonly pairedCadence?: true;
@@ -21735,9 +21736,10 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   // possible without an Action, Amount, Site, Condition or relative Time.
   const acceptsMarker = closed ? (read.eventFragment ? 8 : 0) | (read.independentClock ? 1 : 0) |
     (read.clockFragment || read.bareEvent || cadence || prn ? 2 : 0) | (cadence || prn ? 4 : 0) : 0;
+  const treatmentIndexStart = read.treatmentIndexStart === range.start ? range.start : undefined;
   const slots = (closed && initialModifierCoversRange(start, read.initialCadenceRange, range)
     ? UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination : 0) |
-    ((!schedule && initialModifierCoversRange(start, read.initialIndicationRange, range) || read.frontedCourse && closed)
+    ((!schedule && initialModifierCoversRange(start, read.initialIndicationRange, range) || (read.frontedCourse || treatmentIndexStart !== undefined) && closed)
       ? UtteranceRole.BeforeImplicitCoordination : 0);
   const displaced = closed && read.eventFragment && !!context.clinicalCache.displacedEventGaps?.has(start);
   const left = (read.left & ~(UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination)) | slots;
@@ -21749,7 +21751,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
   const key = [read.dimensions, marker?.coordination, marker?.implicit, marker?.sourceRange?.start, marker?.sourceRange?.end,
     read.immediateRange?.start, read.immediateRange?.end, read.cadenceRange?.start, read.cadenceRange?.end,
     Number(read.immediateNeutral), Number(read.cadenceNeutral), Number(read.route), Number(read.recurring), Number(read.procedureSchedule), Number(read.timed), Number(read.hasClock), left, right, Number(read.eventFragment), Number(read.clockFragment),
-    Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), read.initialCadenceRange?.start,
+    Number(read.independentClock), Number(read.bareEvent), Number(!!read.bareTimeConstituents), Number(read.frontedCourse), treatmentIndexStart, read.initialCadenceRange?.start,
     read.initialCadenceRange?.end, read.selectedCadenceRange?.start, read.selectedCadenceRange?.end, Number(!!read.pairedCadence), Number(!!read.eventCadence), Number(!!read.courseStartOnly), read.selectedCourseRange?.start, read.selectedCourseRange?.end, read.followingCourseRange?.start,
     read.followingCourseRange?.end, read.occurrenceBoundRange?.start, read.occurrenceBoundRange?.end,
     read.openOccurrenceRange?.start, read.openOccurrenceRange?.end,
@@ -21765,7 +21767,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       read.timeFrontier.event?.start, read.timeFrontier.event?.end, read.timeFrontier.activity?.start,
       read.timeFrontier.activity?.end, read.timeFrontier.authoredTime?.start,
       read.timeFrontier.authoredTime?.end].join(":") : "");
-  return { ...read, key, left, right, constraints };
+  return { ...read, treatmentIndexStart, key, left, right, constraints };
 }
 
 function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgSign,
@@ -21915,6 +21917,7 @@ function scalarReceivingRead(context: HpsgClauseContext | undefined, sign: HpsgS
     independentClock: independentClockTimeBody(sign.synsem), bareEvent: bareEventFragmentBody(sign.synsem),
     bareTimeConstituents: independentEvent && !cont.eventSelections?.length &&
       anchors?.every(anchor => anchor.bare && anchor.event !== EventTiming.Immediate) ? true : undefined,
+    treatmentIndexStart: frontedTreatmentIndex(sign)?.start,
     frontedCourse: frontedDuration(sign.synsem), initialCadenceRange, selectedCadenceRange,
     eventCadence: independentEvent && cadence && !selectedCadenceRange && ranges?.length === 1 &&
       ranges[0].start === independentEvent.start && ranges[0].end === independentEvent.end ? true : undefined,
