@@ -44,12 +44,10 @@ export function selectedRelativePhaseInterval(synsem: HpsgSynsem): {
 /** Read an authored civil phase boundary without selecting its treatment
  * origin. A procedural elapsed duration is never a phase scalar. */
 export function civilPhaseIntervalDaughter(synsem: HpsgSynsem): HpsgDurationComplement | undefined {
-  const interval = synsem.head.schedule?.relativeAdministrationInterval;
-  const temporal = synsem.valence.temporal;
-  if (!interval || !temporal) return;
-  const daughter = selectedRelativePhaseInterval(synsem)?.daughter ??
-    (relativeDayOffset(synsem.head.schedule) === undefined ? undefined : singleComplement(temporal, "relative-interval"));
-  if (!daughter || daughter.owner || daughter.selectedScope === "procedure" ||
+  const daughter = selectedRelativePhaseInterval(synsem)?.daughter;
+  // Following-date indices and elapsed intervals already have their own
+  // selected Time/Delay ports. This port is for an unresolved civil origin.
+  if (daughter?.phaseOrigin !== "unresolved" || daughter.owner || daughter.selectedScope === "procedure" ||
       daughter.relation !== AdviceRelation.After && daughter.relation !== AdviceRelation.In) return;
   const open = synsem.valence.relativeInterval;
   if (open && (open.relation !== daughter.relation || open.sourceRange.start !== daughter.sourceRange.start ||
