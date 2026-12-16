@@ -26306,6 +26306,17 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     // link. The selected directive and both predicate operands remain
     // attached to their original incidence, not to a replacement reading.
     return terminalDirectiveBound(right.featureBound + 2 * left.source.sourceWidth, undefined, { predicate: left.source });
+  if (state.members === 1 && left.stage === "scope-predicate" &&
+      (left.source.clinical || left.receiving.indicationRange?.start === context.tokens[start].sourceStart &&
+        left.receiving.indicationRange.end === context.tokens[split - 1].sourceEnd) &&
+      right.stage === "terminal-directive-observation" && right.signedTarget &&
+      !right.leadingGuard && !right.trailingAlternative && !right.outerPending) {
+    // The original closed Utterance selected a fronted predicate and its
+    // signed target. Preserve that target on either registered marker form.
+    // No Amount, timing or predicate authority is introduced by this receipt.
+    return retainSignedMember({ ...right, scopedTail: true },
+      right.featureBound + 2 * left.source.sourceWidth, right.precedingTime, right.signedMemberMarker);
+  }
   if (left.stage !== "scope-predicate" || !left.source.marked) return;
   if (left.source.occurrenceAdvice && state.members === 1 &&
       right.stage === "scalar-source" && right.source.localMeasuredAdviceTarget)
