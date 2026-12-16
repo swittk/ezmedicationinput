@@ -16,6 +16,7 @@ describe("the selected elapsed dependency owns its independently measured succes
   it.each([
     ["Take 1 tablet now then take 2 tablets after 6 hours", "tab", 360, "07:00"],
     ["Take 1 tablet now then inject 2 mL after 6 hours", "mL", 360, "07:00"],
+    ["Take 1 tablet now then take 2 tablets in 30 minutes", "tab", 30, "01:30"],
     ["กิน 1 เม็ดทันที แล้วกิน 2 เม็ดหลัง 2 ชั่วโมง", "tab", 120, "03:00"]
   ] as const)("keeps both authored amounts and the elapsed endpoint in %s", (source, unit, delay, clock) => {
     for (const view of freshViews(source)) {

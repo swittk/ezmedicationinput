@@ -1,6 +1,6 @@
 import { exactSourceTokenIndex } from "./source-ranges";
 import { civilPhaseIntervalDaughter, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
-import { framesStartingAt } from "./procedural-context";
+import { framesStartingAt, selectedActionValenceAt } from "./procedural-context";
 import { closedAdviceAmount } from "./action-scope";
 import { isElapsedRepeatReference, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
@@ -1790,13 +1790,29 @@ function pendingRegisteredWeekday(argument: AdviceFrame["args"][number], context
     tokens[selected.end - 1].sourceEnd === end;
 }
 
+/** Do not register a free-standing elapsed offer where the local
+ * lexical owner actually asks for a cadence or a compound procedure. */
+function hasSelectedElapsedOwner(context: HpsgClauseContext, point: NativeElapsedPoint): boolean {
+  const frame = selectedActionValenceAt(context, point.range.start, point.range.end)?.frame;
+  if (!frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+      frame.span.end !== point.range.end) return false;
+  const head = exactSourceTokenIndex(context.tokens, "starts", frame.span.start);
+  if (head < 0 || !context.clinicalCache.immediateSuccessors?.has(head)) return false;
+  const repeat = frame.predicate.semanticClass === "repeat";
+  if (repeat && (frame.args.length > 2 || frame.args.length === 2 &&
+      frame.args[0].role !== AdviceArgumentRole.Amount)) return false;
+  for (const argument of frame.args)
+    if (isElapsedRepeatReference(argument) && elapsedPointSelects(point, argument)) return true;
+  return false;
+}
+
 function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgClauseContext): ScalarUnificationConstraint | undefined {
   const { head, valence, cont, nonlocal } = sign.synsem;
   if (!guarded && context?.clinicalCache.immediateSuccessors && sign.type === "schedule-sign" &&
       !head.dose && !head.method && !head.route && !valence.site && !valence.prn &&
       !valence.instructionActions?.length && !cont.condition && !cont.coordinationMarker && !nonlocal) {
     const elapsedPoint = intrinsicElapsedPoint(sign.synsem);
-    if (elapsedPoint) {
+    if (elapsedPoint && hasSelectedElapsedOwner(context, elapsedPoint)) {
       const owned = scalarSourceOwned(sign);
       if (owned === undefined) return;
       const value = scalarConstraint(sign.type, signTraits(sign), false, true, false, false,

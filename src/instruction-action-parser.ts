@@ -3528,14 +3528,21 @@ function appendDefaultRelationArguments(
       pushArgument(args, duration);
     return { args, semanticEnd };
   }
-  // Repeat can govern an elapsed IN interval. Only a complete measure
-  // fills this slot. A registered locative or a longer object keeps IN.
-  const elapsed = relation === AdviceRelation.In && c.definition.semanticClass === "repeat" &&
-    duration?.span && duration.quantity && relIndex + 1 < relationTargetEnd &&
-    duration.span.start === offset + parts[relIndex + 1].sourceStart &&
-    duration.span.end === offset + parts[relationTargetEnd - 1].sourceEnd &&
+  // The registered relation can select either a locative or an elapsed
+  // measure. A prior bound medication Amount and a complete measure
+  // license the latter; a registered nominal retains its own valence.
+  const measuredHead = c.amount?.quantity?.unit && c.amount.span &&
+    c.amount.span.end <= offset + parts[relIndex].sourceStart &&
+    definitionCanRepresentPrimaryAdministration(c.definition);
+  const elapsedCandidate = relation === AdviceRelation.In && relIndex + 1 < relationTargetEnd &&
+    (c.definition.semanticClass === "repeat" || measuredHead)
+    ? duration ?? parseAnyDurationArgument(parts, relIndex + 1, relationTargetEnd, input, offset)
+    : undefined;
+  const elapsed = elapsedCandidate?.span && elapsedCandidate.quantity &&
+    elapsedCandidate.span.start === offset + parts[relIndex + 1].sourceStart &&
+    elapsedCandidate.span.end === offset + parts[relationTargetEnd - 1].sourceEnd &&
     !resolveMedicationInstructionConcept(canonicalTokenRange(parts, relIndex + 1, relationTargetEnd), options)
-    ? { ...duration, relation } : undefined;
+    ? { ...elapsedCandidate, relation } : undefined;
   const relationDuration = elapsed ?? (relationHasGrammarFeature(relation, "durationComplement")
     ? parseAnyDurationArgument(parts, relIndex + 1, relationTargetEnd, input, offset)
     : undefined);
