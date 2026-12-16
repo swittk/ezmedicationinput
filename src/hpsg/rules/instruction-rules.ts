@@ -3656,6 +3656,7 @@ function matchLicensedInstructionBody(
     });
     const bodyTokens: Token[] = [];
     let disjunct: AdviceFrame | undefined;
+    let opaqueCoordinated = false;
     let unresolvedNumericNominal = false;
     let opaqueDurationEnd = -1;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
@@ -3690,6 +3691,7 @@ function matchLicensedInstructionBody(
       const opaqueListTail = opaqueNegative && bodyTokens.length
         ? opaqueDirectiveListTail(context, cursor, false, opaqueNegative.complement === "activity") : undefined;
       if (opaqueListTail) {
+        opaqueCoordinated = true;
         if (opaqueListTail.disjunct) disjunct = opaqueListTail.disjunct;
         bodyTokens.push(...opaqueListTail.tokens);
         cursor = opaqueListTail.tokens[opaqueListTail.tokens.length - 1].index;
@@ -3999,7 +4001,7 @@ function matchLicensedInstructionBody(
       !consumed.length && selectedFrame && firstTime?.role === AdviceArgumentRole.Time && firstTime.span &&
       firstTime.span.start < range.end && range.end < firstTime.span.end
       ? selectedInstructionTimes(context, selectedFrame, bodyStart, selectedInstruction) : undefined;
-    if (opaqueNegative && !hasStructuredInstruction && instructions.length === 1) {
+    if (opaqueCoordinated && !hasStructuredInstruction && instructions.length === 1) {
       const original = instructions[0], evidence = original.evidence;
       if (evidence?.length === 1 && evidence[0].spans?.length === 1 &&
           evidence[0].spans[0].start === range.start && evidence[0].spans[0].end === range.end)
