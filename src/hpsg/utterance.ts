@@ -6128,8 +6128,11 @@ function primaryMeasuredAntecedent(s: HpsgSynsem) {
 /** A fronted measurement or indication can license an adjacent measured command
  * when the selected predicate owns its entire administration. A free
  * guard after a dose cannot supply this evidence. */
+const measuredConsequentIntroducers = new WeakMap<HpsgClauseContext, ReadonlyMap<AdviceFrame, TextRange>>();
+
 function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
-  shared?: HpsgClosedInstructionCondition, localEnd?: number): boolean {
+  shared?: HpsgClosedInstructionCondition, localEnd?: number,
+  introducers?: ReadonlyMap<AdviceFrame, TextRange>): boolean {
   const s = sign.synsem, { head, valence, cont } = s;
   const guard = primaryMeasuredAntecedent(s), binding = head.dose?.actionBinding;
   const need = valence.prn?.sourceRange;
@@ -6154,9 +6157,11 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
       !binding || binding.preparation || binding.administration || !binding.argument.quantity ||
       valence.instructionActions?.length !== 1 || head.method?.headClass !== "administration") return false;
   const action = valence.instructionActions[0];
+  const local = introducers?.get(selectedActionOrigin(action));
   return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
-    guard.targetStart === action.span.start && (need && !indication ? action.span.end === amount.end :
+    (guard.targetStart === action.span.start || !!local && local.start === guard.targetStart &&
+      local.end <= action.span.start) && (need && !indication ? action.span.end === amount.end :
       action.span.end === (localEnd ?? guard.targetEnd) ||
       head.route?.sourceRanges?.some(r => r.start >= action.span.end && r.end === guard.targetEnd) ||
       (action.span.end === amount.end || action.span.end === valence.site?.range?.end) &&
@@ -7290,10 +7295,12 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   // without a comma. Neither predicate is an alternative for the other dose.
   // Each predicate has already closed over its own dose. Its position
   // relative to that dose is independent of the other conjunct.
+  const introducers = measuredConsequentIntroducers.get(context);
+  const pairedFronted = frontedMeasuredCommand(first, from, undefined, undefined, introducers) &&
+    frontedMeasuredCommand(second, to, undefined, undefined, introducers);
   const guarded = measuredGuardOwnsDose(second, to);
   const parallel = guarded && measuredGuardOwnsDose(first, from) ||
-    distinctMeasuredCommands(first, from, second, guarded) ||
-    frontedMeasuredCommand(first, from) && frontedMeasuredCommand(second, to);
+    distinctMeasuredCommands(first, from, second, guarded) || pairedFronted;
   const leftGroup = a && left.synsem.cont.utterance!.adjuncts?.[0]?.to === left.synsem.cont.utterance!.members.length - 1 &&
     frontedMeasuredGroup(left.synsem.cont.utterance!);
   const separateGroup = leftGroup && frontedMeasuredCommand(second, to) ||
@@ -7353,7 +7360,7 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
         condition.targetStart !== undefined && condition.targetEnd !== undefined &&
         condition.sourceEnd <= condition.targetStart && condition.sourceStart < to.start &&
         condition.targetStart <= to.start && to.end <= condition.targetEnd &&
-        !separateGroup && !(frontedMeasuredCommand(first, from) && frontedMeasuredCommand(second, to))) return false;
+        !separateGroup && !pairedFronted) return false;
   }
   return true;
 }
@@ -28049,7 +28056,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const limit = fragmentEnd ?? context.limit;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
     priorEnd: number; choice?: HpsgSign; otherHead?: HpsgSign; elapsed?: HpsgSign;
-    bound?: HpsgSign; alternateBounds?: HpsgSign[] }[] = [];
+    bound?: HpsgSign; alternateBounds?: HpsgSign[]; localDirective?: AdviceFrame }[] = [];
   function measuredEvent(head: HpsgSign, amount: HpsgSign, end: number) {
     const event = scalarEventAt(starts, amount.span.end, true, true);
     return event?.span.end === end && scalarMeasuredHead(head, amount, sourceRange(event));
@@ -28289,6 +28296,11 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     // No lexical edge or selected Action argument may reach across the
     // separator. A different Action, reference or later guard can
     // distinguish a global bracketing and keeps ordinary competition.
+    // A separate lexical reading of a word inside the chosen comparison
+    // stays in the local chart if its entire Action and arguments fit there.
+    // Only a reading with an outward dependency blocks this partition.
+    const guardEnd = guards[0].span.end;
+    const guardSourceStart = tokens[start].sourceStart, guardSourceEnd = tokens[guardEnd - 1].sourceEnd;
     for (let index = start; index < end; index++) {
       for (const { sign } of starts[index] ?? []) {
         if (!sign) continue;
@@ -28298,7 +28310,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
             index === endpoint?.span.start && sign.type === "instruction-sign");
         if (sign.span.end > (whole ? alternative!.end : end) || sign.selectedScheduleDaughters?.length || h.method?.doseReference ||
             nonlocal?.scopeRequirements?.length || valence.instructionReferences || valence.instructionSiteEllipsis ||
-            cont.utterance || !whole && valence.instructionActions?.some(f => f !== other && selectedActionOrigin(f) !== selectedActionOrigin(action))) return;
+            cont.utterance || !whole && valence.instructionActions?.some(f => f !== other && selectedActionOrigin(f) !== selectedActionOrigin(action) &&
+              !(sign.span.end <= guardEnd && f.span.start >= guardSourceStart && f.span.end <= guardSourceEnd &&
+                f.args.every(arg => !arg.span || arg.span.start >= guardSourceStart && arg.span.end <= guardSourceEnd)))) return;
         if (whole) continue;
         if (choice) {
           if (index < choice.span.start && sign.span.end > choice.span.start) return;
@@ -28383,7 +28397,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     }
     if (choice) choices++;
     members.push({ start, end, head, amount, guards, choice, otherHead: alternative?.head,
-      elapsed, bound, alternateBounds, priorEnd });
+      elapsed, bound, alternateBounds, localDirective: other, priorEnd });
     if (end === limit) break;
     priorEnd = end;
     start = next;
@@ -28553,7 +28567,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   // Locally complete positive Actions cross their signed member boundary
   // only through the registered linker or the next overt guard. Internal
   // cadence and duration readings stay in the ordinary native chart.
-  const sealed = !choices && !overlapping && !indications && !fragmentEnd &&
+  const sealed = !choices && !indications && !fragmentEnd &&
     members.every(arm => {
       const head = arm.head.synsem.valence.instructionActions![0];
       const link = arm.start ? soleGuardLeaf(starts, arm.priorEnd) : undefined;
@@ -28564,11 +28578,24 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
             marker(link)?.kind === "independent" || arm.start === arm.priorEnd + 1 && guardedConjunction(starts, arm.priorEnd)));
     });
   const nativeBoundary = sealed ? (() => {
-    const splits: number[][] = [];
-    for (let i = 1; i < members.length; i++) {
-      const arm = members[i];
-      splits[arm.end] = [arm.priorEnd];
+    const splits: number[][] = [], introducers = new Map<AdviceFrame, TextRange>();
+    for (const arm of members) {
+      if (arm.start) splits[arm.end] = [arm.priorEnd];
+      const first = arm.guards[0].span.end;
+      if (first + 1 !== arm.head.span.start) continue;
+      // The chosen prefix can belong to the consequent rather than the
+      // predicate, but it must be the actual local registered connector.
+      let introducer: HpsgSign | undefined;
+      for (const { sign } of starts[first] ?? []) {
+        if (sign?.type !== "connector-sign" || sign.span.end !== arm.head.span.start ||
+            sign.synsem.valence.instructionCondition) continue;
+        if (introducer) { introducer = undefined; break; }
+        introducer = sign;
+      }
+      if (introducer) introducers.set(
+        selectedActionOrigin(arm.head.synsem.valence.instructionActions![0]), sourceRange(introducer));
     }
+    if (introducers.size) measuredConsequentIntroducers.set(context, introducers);
     const admits = (start: number, end: number) =>
       end <= Math.abs(localEnd[start]) || start === 0 && !!completeEnds[end];
     const authoredRecurrence = new Map<number, { end: number; owner: AdviceFrame; time: TextRange; event: EventTiming }>();
@@ -28739,8 +28766,10 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           const head = branch && arm.otherHead ? arm.otherHead : arm.head;
           const origin = selectedActionOrigin(head.synsem.valence.instructionActions![0]);
           const guard = s.valence.instructionConditionAntecedents?.[0], binding = s.head.dose?.actionBinding;
+          const selected = binding && selectedActionOrigin(binding.administration ?? binding.frame);
+          const localDirective = !branch && arm.localDirective && selectedActionOrigin(arm.localDirective);
           if (!guard || s.valence.instructionConditionAntecedents!.length !== 1 || !selectedConditionPredicateSign(guard) ||
-              !binding || selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
+              !binding || selected !== origin && selected !== localDirective ||
               item.daughters || !!item.choice !== !!choice ||
               item.sourceRange.start !== (branch ? tokens[choice!.span.end].sourceStart : start) ||
               item.sourceRange.end !== tokens[(!branch && choice ? choice.span.start : arm.end) - 1].sourceEnd ||
@@ -28760,12 +28789,12 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           // The delimiter can belong to either side of this fronted
           // predicate. An alternative's second Method must still be
           // addressed directly, by the very same signed predicate.
-          const prefixed = !branch && arm.otherHead && arm.guards[0].span.end + 1 === arm.head.span.start &&
+          const prefixed = !branch && (arm.otherHead || localDirective) && arm.guards[0].span.end + 1 === arm.head.span.start &&
             guard.targetStart === tokens[arm.guards[0].span.end].sourceStart &&
             selectedConditionPredicateSign(guard)?.type === "medication-guard-phrase" &&
             origin.span.start === tokens[arm.head.span.start].sourceStart;
           if ((choices || overlapping) && (binding.preparation || guard.sourceStart !== start ||
-              !prefixed && guard.targetStart !== origin.span.start || guard.targetEnd !== item.sourceRange.end)) return false;
+              !prefixed && guard.targetStart !== selected?.span.start || guard.targetEnd !== item.sourceRange.end)) return false;
           // An overt PRN has its own source range. Require the same
           // predicate and its actual selected Action, not a second
           // derivation of the indication from that new Time range.
